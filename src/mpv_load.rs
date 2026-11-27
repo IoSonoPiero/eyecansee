@@ -253,6 +253,20 @@ mod tests {
         assert_eq!(parse_decoders("decoders"), None);
     }
 
+    /// On Windows the system's libmpv is looked for only next to the program, by its full path:
+    /// a name alone is also looked for in the current folder, which is the folder of a picture
+    /// opened with a double click. Elsewhere by its name, as the system finds its libraries.
+    #[test]
+    fn places_of_the_system_library() {
+        let names = ["libmpv-2.dll", "mpv-2.dll"];
+        let dir = Path::new("/opt/EyeCanSee");
+        let on_windows = places(&names, Some(dir), true);
+        assert_eq!(on_windows, [dir.join("libmpv-2.dll"), dir.join("mpv-2.dll")]);
+        assert!(on_windows.iter().all(|p| p.is_absolute()));
+        assert_eq!(places(&names, None, true), Vec::<PathBuf>::new(), "no folder of the program: nothing");
+        assert_eq!(places(&["libmpv.so.2"], Some(dir), false), [PathBuf::from("libmpv.so.2")]);
+    }
+
     /// The system's libmpv and what "Automatic" makes of it, on this computer:
     /// `cargo test system_mpv_live -- --ignored --nocapture`
     #[test]
