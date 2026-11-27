@@ -630,6 +630,25 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         verify_signature(&mut &file[..], minisig, NAME, "9.9.9", keys)
     }
 
+    /// The file waits in a folder other programs can write to, maybe for hours: it is checked
+    /// again just before it is installed, and one changed since it arrived is not installed but
+    /// removed.
+    #[test]
+    fn checked_again_before_install() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-before-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(NAME);
+        std::fs::write(&file, FILE).unwrap();
+        let ready = Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file: file.clone(), name: NAME.into(), minisig: SIGNED_A.into() };
+        let as_it_came = before_install(&ready, &[KEY_A]);
+        std::fs::write(&file, b"another program").unwrap();
+        let changed = before_install(&ready, &[KEY_A]);
+        let left = file.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(as_it_came, Ok(()));
+        assert!(changed.is_err() && !left, "{changed:?}, file left: {left}");
+    }
+
     #[test]
     fn signatures() {
         assert_eq!(verify(FILE, SIGNED_A, &[KEY_A]), Ok(()));
