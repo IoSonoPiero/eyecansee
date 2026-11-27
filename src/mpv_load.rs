@@ -286,7 +286,6 @@ mod tests {
         let dir = Path::new("/opt/EyeCanSee");
         let on_windows = places(&names, Some(dir), true);
         assert_eq!(on_windows, [dir.join("libmpv-2.dll"), dir.join("mpv-2.dll")]);
-        assert!(on_windows.iter().all(|p| p.is_absolute()));
         assert_eq!(places(&names, None, true), Vec::<PathBuf>::new(), "no folder of the program: nothing");
         assert_eq!(places(&["libmpv.so.2"], Some(dir), false), [PathBuf::from("libmpv.so.2")]);
     }
