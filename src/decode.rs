@@ -1174,6 +1174,45 @@ pub(crate) mod tests {
         assert!(too_large(decode_full(&psd, "x.psd")));
     }
 
+    /// ImageMagick, as `magick_init` leaves it, reads only pictures of the formats EyeCanSee
+    /// opens (by the extension it knows them by), not drawings, documents, scripts or addresses
+    /// (which can read other files or start other programs), and starts no other program: asked
+    /// to the library linked, its policy and the formats it knows.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn magick_reads_only_pictures_eyecansee_opens() {
+        use magick_rust::bindings::{IsRightsAuthorized, MagickBooleanType, PolicyDomain, PolicyRights};
+        use std::ffi::{CStr, CString};
+        magick_init();
+        let may = |domain, rights, what: &str| {
+            let c = CString::new(what).unwrap();
+            // SAFETY: ImageMagick started above; the name lives through the call.
+            unsafe { IsRightsAuthorized(domain, rights, c.as_ptr()) == MagickBooleanType::MagickTrue }
+        };
+        let mut n = 0;
+        // SAFETY: as above; the list is left to the end of the test.
+        let all = unsafe { magick_rust::bindings::MagickQueryFormats(c"*".as_ptr(), &mut n) };
+        let formats: Vec<String> = (0..n).map(|i| unsafe { CStr::from_ptr(*all.add(i)) }.to_string_lossy().into_owned()).collect();
+        assert!(formats.len() > 50, "{formats:?}");
+        let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);
+        let others: Vec<&String> = formats.iter().filter(|f| may(PolicyDomain::Coder, PolicyRights::Read, f) && !picture(f)).collect();
+        assert!(others.is_empty(), "read by ImageMagick, not pictures EyeCanSee opens: {others:?}");
+        for f in ["MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
+            assert!(!may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} read");
+        }
+        for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {
+            assert!(may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} not read");
+        }
+        for f in ["PSD", "EXIF", "XMP", "8BIM", "IPTC", "ICC"] {
+            assert!(may(PolicyDomain::Coder, PolicyRights::Write, f), "{f} not written");
+        }
+        assert!(!may(PolicyDomain::Delegate, PolicyRights::Execute, "gs"), "other programs started");
+        assert!(!may(PolicyDomain::Path, PolicyRights::Read, "@/etc/hosts"), "paths read from a list");
+        // A drawing of ImageMagick, given as a picture, is not read by its content.
+        let mvg = b"push graphic-context\nviewbox 0 0 4 4\nfill red\nrectangle 0,0 3,3\npop graphic-context\n";
+        assert!(magick(mvg, None).is_err(), "a drawing read");
+    }
+
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
     /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
