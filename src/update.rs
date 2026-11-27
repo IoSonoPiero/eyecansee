@@ -390,9 +390,22 @@ fn download(
     r
 }
 
-/// The file about to be installed, as it is now.
-fn before_install(_ready: &Ready, _keys: &[&str]) -> Result<(), String> {
-    Ok(())
+/// The file about to be installed, checked again as when it arrived (`verify_signature`): it
+/// waited in a folder other programs can write to (`%TEMP%`, next to the AppImage), maybe for
+/// hours. One that no longer passes is removed: the next check downloads it again.
+fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Kind::Store = ready.kind {
+        return Ok(());
+    }
+    let checked = std::fs::File::open(&ready.file)
+        .map_err(|e| e.to_string())
+        .and_then(|mut f| verify_signature(&mut f, &ready.minisig, &ready.name, &ready.version, keys));
+    if let Err(e) = &checked {
+        log!("update: {:?} not installed: {e}", ready.file);
+        let _ = std::fs::remove_file(&ready.file);
+    }
+    checked
 }
 
 /// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
