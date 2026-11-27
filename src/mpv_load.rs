@@ -3,7 +3,7 @@
 //! (`Api`). Split from `mpv.rs` on 2026-10-29.
 
 use std::ffi::{c_char, c_int, c_void};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::engine::{self, Source, Status};
@@ -137,8 +137,19 @@ fn version_of(lib: &libloading::Library) -> Option<Version> {
 fn system() -> Option<&'static Version> {
     static SYSTEM: OnceLock<Option<(libloading::Library, Version)>> = OnceLock::new();
     // SAFETY: libmpv runs no code of its own when loaded.
-    let found = || unsafe { NAMES.iter().find_map(|n| libloading::Library::new(n).ok()) };
+    let found = || unsafe { system_places().iter().find_map(|n| libloading::Library::new(n).ok()) };
     SYSTEM.get_or_init(|| found().and_then(|lib| version_of(&lib).map(|v| (lib, v)))).as_ref().map(|(_, v)| v)
+}
+
+/// Where the system's libmpv is looked for, in order.
+fn system_places() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    places(NAMES, exe.as_deref().and_then(Path::parent), cfg!(windows))
+}
+
+/// The libraries `names` looked for by the program in `exe_dir`, on Windows (`windows`) or not.
+fn places(names: &[&str], _exe_dir: Option<&Path>, _windows: bool) -> Vec<PathBuf> {
+    names.iter().map(PathBuf::from).collect()
 }
 
 fn downloaded() -> Option<PathBuf> {
@@ -172,7 +183,7 @@ fn load() -> Result<Api, String> {
     // SAFETY: libmpv runs no code of its own when loaded.
     let lib = unsafe {
         match src {
-            Source::System => NAMES.iter().find_map(|n| libloading::Library::new(n).ok()),
+            Source::System => system_places().iter().find_map(|n| libloading::Library::new(n).ok()),
             Source::Downloaded => downloaded.and_then(|p| libloading::Library::new(p).ok()),
         }
     }
