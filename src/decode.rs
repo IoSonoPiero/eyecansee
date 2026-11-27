@@ -1173,4 +1173,46 @@ pub(crate) mod tests {
         psd.extend([0u8; 64]);
         assert!(too_large(decode_full(&psd, "x.psd")));
     }
+
+    /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
+    /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
+    /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
+    /// `EYECANSEE_SAMPLES=… cargo test formats_outcome_live -- --ignored --nocapture | grep '^outcome'`
+    #[test]
+    #[ignore]
+    fn formats_outcome_live() {
+        let root = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set");
+        let (mut files, mut dirs) = (Vec::new(), vec![std::path::PathBuf::from(&root)]);
+        while let Some(d) = dirs.pop() {
+            for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if is_image(&p.to_string_lossy()) && !crate::model::is_model(&p.to_string_lossy()) && !crate::cad::is_cad(&p.to_string_lossy()) {
+                    files.push(p);
+                }
+            }
+        }
+        files.sort();
+        let said = |r: std::result::Result<DynamicImage, String>| match r {
+            Ok(img) => format!("ok {}x{}", img.width(), img.height()),
+            Err(e) => format!("error {}", e.chars().take(100).collect::<String>().replace(['\n', '\t'], " ")),
+        };
+        for p in files {
+            let name = p.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+            let bytes = std::fs::read(&p).unwrap();
+            let own = said(decode_full(&bytes, &name));
+            let renamed = said(decode_full(&bytes, "renamed.jpg"));
+            let thumb = thumbnail(&bytes, &name, 256).map(|t| format!("{}x{}", t.width(), t.height())).unwrap_or_else(|e| format!("error {}", e.chars().take(60).collect::<String>()));
+            let meta = if is_magick(&name) {
+                let m = magick_meta(&bytes);
+                format!("exif {} xmp {} irb {} icc {}", m.exif.is_some(), m.xmp.is_some(), m.irb.is_some(), m.icc.is_some())
+            } else if crate::psd::is_psd(&name) {
+                let written = decode_full(&bytes, &name).map_err(|e| e.to_string()).and_then(|img| crate::psd::encode(&img, &bytes));
+                format!("written again {}", written.is_ok())
+            } else {
+                String::new()
+            };
+            println!("outcome\t{name}\t{own}\t{renamed}\t{thumb}\t{meta}");
+        }
+    }
 }
