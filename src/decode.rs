@@ -674,7 +674,54 @@ pub(crate) fn magick_init() {
             }
         }
         magick_rust::magick_wand_genesis();
+        let policy = std::ffi::CString::new(magick_policy()).expect("no zero in the policy");
+        // SAFETY: ImageMagick started above; the policy and the exception live through the call.
+        let set = unsafe {
+            let e = magick_rust::bindings::AcquireExceptionInfo();
+            let set = magick_rust::bindings::SetMagickSecurityPolicy(policy.as_ptr(), e);
+            magick_rust::bindings::DestroyExceptionInfo(e);
+            set == magick_rust::bindings::MagickBooleanType::MagickTrue
+        };
+        if !set {
+            log!("ImageMagick: its policy was not set");
+        }
     });
+}
+
+/// What ImageMagick may do here: read the formats of `magick_reads`, write those EyeCanSee asks
+/// it for (a PSD saved again, the profiles `magick_meta` takes out, MIFF in the tests), start no
+/// other program, apply no filter module, read no list of files named in a file. The same on every
+/// system, whatever `policy.xml` the package brings.
+#[cfg(feature = "magick")]
+fn magick_policy() -> String {
+    let read = magick_reads().join(",");
+    format!(
+        r#"<policymap>
+  <policy domain="delegate" rights="none" pattern="*"/>
+  <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="path" rights="none" pattern="@*"/>
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read" pattern="{{{read}}}"/>
+  <policy domain="coder" rights="read|write" pattern="{{PSD,MIFF}}"/>
+  <policy domain="coder" rights="write" pattern="{{EXIF,XMP,8BIM,IPTC,ICC,ICM}}"/>
+</policymap>"#
+    )
+}
+
+/// The formats ImageMagick may read, by its names: the pictures EyeCanSee opens, by their
+/// extensions (those handed to it, `MAGICK`; the RAW files it develops when rawler cannot; the
+/// others, which may reach it by their content under a wrong extension, `decode_any`), never an
+/// SVG (`resvg` draws those). Not ImageMagick's drawings, documents, scripts, texts or addresses
+/// (MVG, MSL, PS, PDF, TEXT, URL…), which can read other files or start other programs.
+#[cfg(feature = "magick")]
+fn magick_reads() -> Vec<String> {
+    let image = image::ImageFormat::all().filter(|f| f.reading_enabled()).flat_map(|f| f.extensions_str().iter().copied());
+    let raw = rawler::decoders::supported_extensions().iter().copied();
+    let mut names: Vec<String> = MAGICK.iter().chain(EXTRA).chain(HEIF).chain(SONY_RAW).copied().chain(image).chain(raw).chain(["jxl", "jpeg", "tiff"]).map(str::to_uppercase).collect();
+    names.retain(|n| kind(&format!("x.{}", n.to_lowercase())).is_some_and(|k| k != Kind::Svg));
+    names.sort();
+    names.dedup();
+    names
 }
 
 #[cfg(feature = "magick")]
