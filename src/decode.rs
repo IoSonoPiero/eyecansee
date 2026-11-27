@@ -682,11 +682,18 @@ pub(crate) fn magick_init() {
             magick_rust::bindings::DestroyExceptionInfo(e);
             set == magick_rust::bindings::MagickBooleanType::MagickTrue
         };
-        if !set {
-            log!("ImageMagick: its policy was not set");
+        if set {
+            MAGICK_POLICY.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            log!("ImageMagick: its policy was not set: no file is given to it by its content");
         }
     });
 }
+
+/// ImageMagick has the policy of `magick_policy`: without it, it is given no file by its content
+/// (with no format named), whatever it is.
+#[cfg(feature = "magick")]
+static MAGICK_POLICY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What ImageMagick may do here: read the formats of `magick_reads`, write those EyeCanSee asks
 /// it for (a PSD saved again, the profiles `magick_meta` takes out, MIFF in the tests), start no
@@ -728,6 +735,9 @@ fn magick_reads() -> Vec<String> {
 fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
     use magick_rust::MagickWand;
     magick_init();
+    if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("ImageMagick: not used by the content without its policy".into());
+    }
     let mut wand = MagickWand::new();
     // The extension as a hint: some formats cannot be told from the content (PICT starts with
     // 512 empty bytes). A wrong one fails here and the caller tries again without it.
@@ -787,7 +797,8 @@ pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
     magick_init();
     let wand = MagickWand::new();
     let mut x = crate::meta_write::Extra::default();
-    if wand.ping_image_blob(bytes).is_err() {
+    // Read by its content: not without the policy (`MAGICK_POLICY`).
+    if !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) || wand.ping_image_blob(bytes).is_err() {
         return x;
     }
     let profile = |p: &str| wand.write_image_blob(p).ok().filter(|b| !b.is_empty());
