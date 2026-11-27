@@ -148,8 +148,15 @@ fn system_places() -> Vec<PathBuf> {
 }
 
 /// The libraries `names` looked for by the program in `exe_dir`, on Windows (`windows`) or not.
-fn places(names: &[&str], _exe_dir: Option<&Path>, _windows: bool) -> Vec<PathBuf> {
-    names.iter().map(PathBuf::from).collect()
+/// On Windows only next to the program, each by its full path: given a name alone, Windows also
+/// looks in the current folder, which is the folder of a picture opened with a double click.
+/// Elsewhere by the name, as the system finds its libraries.
+fn places(names: &[&str], exe_dir: Option<&Path>, windows: bool) -> Vec<PathBuf> {
+    match (windows, exe_dir) {
+        (true, Some(dir)) => names.iter().map(|n| dir.join(n)).collect(),
+        (true, None) => Vec::new(),
+        (false, _) => names.iter().map(PathBuf::from).collect(),
+    }
 }
 
 fn downloaded() -> Option<PathBuf> {
