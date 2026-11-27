@@ -141,6 +141,23 @@ fn system() -> Option<&'static Version> {
     SYSTEM.get_or_init(|| found().and_then(|lib| version_of(&lib).map(|v| (lib, v)))).as_ref().map(|(_, v)| v)
 }
 
+/// Windows: from here on a library asked for by its name alone is looked for only in the
+/// program's folder, in System32 and in folders added on purpose, no longer in the current folder
+/// or in the `PATH`. The current folder is often the folder of a picture opened with a double
+/// click, which holds whatever came with the picture. Called first in `main`, before any library
+/// is loaded by name; a library loaded with its full path (the video and CAD engines) is found
+/// as before. Nothing elsewhere.
+pub(crate) fn search_safely() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories};
+        // SAFETY: changes the folders this process looks in for libraries; no pointers.
+        if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) } == 0 {
+            log!("libraries: SetDefaultDllDirectories failed: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
 /// Where the system's libmpv is looked for, in order.
 fn system_places() -> Vec<PathBuf> {
     let exe = std::env::current_exe().ok();
