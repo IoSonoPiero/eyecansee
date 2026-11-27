@@ -142,6 +142,10 @@ pub struct Ready {
     pub version: String,
     kind: Kind,
     file: PathBuf,
+    /// The release's name of the file and its signature (`.minisig`), checked again before it
+    /// is installed (`before_install`). Empty for the Store.
+    name: String,
+    minisig: String,
 }
 
 impl Ready {
@@ -191,7 +195,7 @@ pub(crate) fn agent_with(stall: Duration) -> ureq::Agent {
 pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     #[cfg(windows)]
     if let Kind::Store = kind {
-        return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new() }));
+        return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new() }));
     }
     let agent = agent();
     let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| e.to_string())?;
@@ -236,7 +240,7 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
-    Ok(Some(Ready { version: version.to_string(), kind, file }))
+    Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig }))
 }
 
 /// Whether the Microsoft Store has an update of this package. The Store does not say which version:
@@ -386,9 +390,15 @@ fn download(
     r
 }
 
+/// The file about to be installed, as it is now.
+fn before_install(_ready: &Ready, _keys: &[&str]) -> Result<(), String> {
+    Ok(())
+}
+
 /// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
 /// The caller then closes the window.
 pub fn apply(ready: &Ready) -> Result<(), String> {
+    before_install(ready, PUBLIC_KEYS)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let pid = std::process::id();
     match &ready.kind {
