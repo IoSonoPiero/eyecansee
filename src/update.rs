@@ -643,6 +643,14 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         verify_signature(&mut &file[..], minisig, NAME, "9.9.9", keys)
     }
 
+    /// A file ready to install that will not pass `before_install`: a signature that is not its
+    /// own (S8 of 28/11, the red button after a refused update).
+    pub(crate) fn refused_ready(dir: &std::path::Path) -> Ready {
+        let file = dir.join(NAME);
+        std::fs::write(&file, b"another program").unwrap();
+        Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file, name: NAME.into(), minisig: SIGNED_A.into() }
+    }
+
     /// The file waits in a folder other programs can write to, maybe for hours: it is checked
     /// again just before it is installed, and one changed since it arrived is not installed but
     /// removed.

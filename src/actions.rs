@@ -472,4 +472,21 @@ mod tests {
             assert!(h.app.viewing.is_some() == (place == "viewer"), "still in the {place}");
         }
     }
+
+    /// S8 of 28/11 (Windows, an update changed after it arrived): the file was refused and
+    /// removed, but the red button "Install … and restart" stayed, and a second click said "file
+    /// not found". The button goes, and the update is looked for again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_refused_update_takes_its_button_away() {
+        if own_folder("actions::tests::a_refused_update_takes_its_button_away") {
+            return;
+        }
+        let dir = folder("refused-update", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.app.update = Some(crate::update::tests::refused_ready(&dir));
+        h.app.install_update(&h.ctx.clone());
+        assert!(h.app.error.is_some(), "the refusal not said");
+        assert!(h.app.update.is_none(), "the red button stayed for a file already removed");
+    }
 }
