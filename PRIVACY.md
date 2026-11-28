@@ -35,4 +35,4 @@ You can ask what is kept about you and ask for it to be deleted. The visit count
 
 ## Contact
 
-https://github.com/IoSonoPiero/eyecansee/issues, or by email to privacy@montinaro.info.
+https://github.com/IoSonoPiero/eyecansee/issues, or by email to privacy@eyecansee.app.
