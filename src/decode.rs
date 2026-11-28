@@ -180,9 +180,21 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
         Some(Kind::Heif)
     } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
         Some(Kind::Jxl)
+    } else if svg_content(bytes) {
+        Some(Kind::Svg)
     } else {
         None
     }
+}
+
+/// An SVG under another name: a markup text (after a UTF-8 BOM and spaces, it starts with `<`)
+/// whose first element within its first 8 KiB is `svg`. The XML declaration, comments and the
+/// doctype are not elements; usvg then judges the rest.
+fn svg_content(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(8192)];
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
+    let element = head.windows(2).position(|w| w[0] == b'<' && w[1].is_ascii_alphabetic());
+    head.starts_with(b"<") && element.is_some_and(|i| head[i + 1..].strip_prefix(b"svg").is_some_and(|r| r.first().is_some_and(|c| c.is_ascii_whitespace() || matches!(c, b'>' | b'/'))))
 }
 
 fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
