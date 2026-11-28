@@ -148,6 +148,28 @@ pub struct Ready {
     minisig: String,
 }
 
+/// Automatic looks for an update after one was refused before it was installed (S8): at most one
+/// until the next normal check (start, Help > Check for updates), so that a file changed again
+/// each time it arrives is not downloaded and refused without end (Piero, 28/11).
+static LOOKED_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub(crate) static LOOKS_AGAIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// After a refused update: whether to look for it again now.
+pub fn again_after_refusal() -> bool {
+    let again = true;
+    #[cfg(test)]
+    if again {
+        LOOKS_AGAIN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    again
+}
+
+/// A normal check (Help > Check for updates): one look again after a refusal is allowed anew.
+pub fn normal_check() {
+    LOOKED_AGAIN.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Ready {
     /// Whether it can still be installed: its file is there (`before_install` removes one that no
     /// longer passes its check; S8 of 28/11). The Store's has none.

@@ -397,7 +397,9 @@ impl App {
                 // gone, and the update looked for again, to be downloaded anew (S8 of 28/11).
                 if !ready.still_there() {
                     self.update = None;
-                    self.check_updates(ctx);
+                    if update::again_after_refusal() {
+                        self.check_updates(ctx);
+                    }
                 }
             }
         }
@@ -405,15 +407,14 @@ impl App {
 
     /// Help > Check for updates.
     fn check_updates_now(&mut self, ctx: &egui::Context) {
-        let id = if let Some(r) = &self.update {
+        if let Some(r) = &self.update {
             let found = if r.in_store() { "update-found-store" } else { "update-found" };
             self.update_note = Some(self.i18n.t_args(found, &[("version", &r.version)]));
             return;
-        } else if self.check_updates(ctx) {
-            "update-checking"
-        } else {
-            crate::update::not_updated_note()
-        };
+        }
+        // A normal check: one look again after a refused update is allowed anew (S8).
+        update::normal_check();
+        let id = if self.check_updates(ctx) { "update-checking" } else { crate::update::not_updated_note() };
         self.update_note = Some(self.i18n.t(id));
     }
 
@@ -494,5 +495,27 @@ mod tests {
         h.app.install_update(&h.ctx.clone());
         assert!(h.app.error.is_some(), "the refusal not said");
         assert!(h.app.update.is_none(), "the red button stayed for a file already removed");
+    }
+
+    /// S8: an update refused again after the one look made by itself is not looked for again
+    /// until a normal check: a file changed each time it arrives was downloaded and refused without
+    /// end, one click each time.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_refused_update_is_looked_for_once() {
+        use std::sync::atomic::Ordering;
+        if own_folder("actions::tests::a_refused_update_is_looked_for_once") {
+            return;
+        }
+        let dir = folder("refused-twice", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        crate::update::normal_check();
+        crate::update::LOOKS_AGAIN.store(0, Ordering::Relaxed);
+        for _ in 0..3 {
+            h.app.update = Some(crate::update::tests::refused_ready(&dir));
+            h.app.install_update(&h.ctx.clone());
+            assert!(h.app.update.is_none(), "the red button stayed");
+        }
+        assert_eq!(crate::update::LOOKS_AGAIN.load(Ordering::Relaxed), 1, "looked for again after every refusal");
     }
 }
