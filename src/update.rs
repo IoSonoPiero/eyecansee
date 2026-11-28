@@ -149,6 +149,12 @@ pub struct Ready {
 }
 
 impl Ready {
+    /// Whether it can still be installed: its file is there (`before_install` removes one that no
+    /// longer passes its check; S8 of 28/11). The Store's has none.
+    pub fn still_there(&self) -> bool {
+        self.file.as_os_str().is_empty() || self.file.exists()
+    }
+
     /// A newer version in the Microsoft Store: its button opens the Store page, nothing is installed here.
     pub fn in_store(&self) -> bool {
         #[cfg(windows)]
