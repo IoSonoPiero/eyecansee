@@ -584,11 +584,27 @@ mod tests {
             h.until(|app| app.files().len() == 30 && app.listing_pending.is_empty(), "the subfolder listed");
             h.frame(Vec::new());
         }
+        // The folders open in the left panel stay (it draws their subfolders). A node drawn for the
+        // first time while it is the open folder opens by itself, as with the test folder on a disk
+        // of its own (`/tmp` in the CI): the subfolders' nodes are closed here, all but sub3's.
+        // Whether the tree draws them at all depends on where the test folder is.
+        let ctx = h.ctx.clone();
+        let mut open = Vec::new();
+        for (id, dir) in h.app.tree_rows.clone() {
+            if dir.starts_with(&here) && dir != here {
+                let mut state = eframe::egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id, false);
+                state.set_open(dir.ends_with("sub3/"));
+                state.store(&ctx);
+                if dir.ends_with("sub3/") && !open.contains(&3) {
+                    open.push(3);
+                }
+            }
+        }
         h.app.go_up();
         h.until(|app| app.files().len() == 1 && app.listing_pending.is_empty(), "back up");
         h.frame(Vec::new());
         let kept: Vec<usize> = (0..5).filter(|k| h.app.listings.contains_key(&format!("{here}sub{k}/"))).collect();
-        assert!(kept.is_empty(), "the subfolders left kept: {kept:?}");
+        assert_eq!(kept, open, "the subfolders left kept, not only those open in the left panel");
         assert!(h.app.listings.contains_key(&here) && h.app.listings.contains_key(""), "the open folder and the way to it");
         // A folder let go is read again when visited.
         h.app.set_dir(format!("{here}sub0/"));
