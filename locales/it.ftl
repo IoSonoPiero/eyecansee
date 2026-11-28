@@ -800,7 +800,7 @@ error-drawing-too-many-placed = Il disegno ripete i suoi blocchi più di { $max 
 # A model refused before the cap of its triangles, because reading it would take too much memory (the tree of a 3MF or an AMF, the rows of a PLY in text, the data a glTF makes from nothing): no number.
 error-model-needs-too-much-memory = Il file chiederebbe troppa memoria per essere aperto.
 # A model that places the same parts so many times that reading them again would take too long: no number.
-error-model-takes-too-long = Il modello ripete le sue parti tante volte che aprirlo richiederebbe troppo tempo.
+error-model-takes-too-long = Il modello ripete le sue parti così tante volte che aprirlo richiederebbe troppo tempo.
 # A few words after a file's name in the list of a message ("a.gltf: manca il file a.bin"): no capital, no full stop.
 error-gltf-bin-missing-brief = manca il file { $detail }
 error-gltf-bin-outside-brief = i dati sono fuori dalla cartella del modello ({ $detail })
