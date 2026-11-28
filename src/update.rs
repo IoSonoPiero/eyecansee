@@ -157,7 +157,7 @@ pub(crate) static LOOKS_AGAIN: std::sync::atomic::AtomicUsize = std::sync::atomi
 
 /// After a refused update: whether to look for it again now.
 pub fn again_after_refusal() -> bool {
-    let again = true;
+    let again = !LOOKED_AGAIN.swap(true, std::sync::atomic::Ordering::Relaxed);
     #[cfg(test)]
     if again {
         LOOKS_AGAIN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
