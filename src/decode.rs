@@ -1026,6 +1026,40 @@ pub(crate) mod tests {
         assert_eq!(thumbnail(&png, "x.png", 2).unwrap().width(), 2);
     }
 
+    /// An SVG under another picture's name is recognised by its content and drawn by resvg, as
+    /// under its own name (at `SVG_SIDE`): ImageMagick may not read SVGs (`magick_reads`).
+    #[test]
+    fn an_svg_named_jpg_is_drawn_by_resvg() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
+        let starts = [
+            String::new(),
+            "\u{FEFF}".into(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- Created with an editor -->\n".into(),
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n<!ENTITY ns \"x\">\n]>\n".into(),
+        ];
+        for start in starts {
+            let bytes = format!("{start}{svg}").into_bytes();
+            let img = decode(&bytes, "x.jpg").map(|i| (i.size, i.pixels[0]));
+            assert_eq!(img, Ok(([2048, 1024], eframe::egui::Color32::RED)), "starting with {start:?}");
+            assert!(sniff(&bytes) == Some(Kind::Svg), "not recognised: {start:?}");
+            assert_eq!(decode_full(&bytes, "x.jpg").map(|i| (i.width(), i.height())), Ok((2048, 1024)));
+            assert_eq!(thumbnail(&bytes, "x.png", 64).map(|i| (i.width(), i.height())), Ok((64, 32)));
+        }
+        // Other XML, a page with an SVG inside, a text: not taken for SVGs, and not opened.
+        let others: [&[u8]; 6] = [
+            br#"<?xml version="1.0"?><note><to>x</to></note>"#,
+            br#"<!DOCTYPE html><html><body><svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/></body></html>"#,
+            br#"<svgfoo xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>"#,
+            b"< not a tag",
+            b"a text about <svg> files",
+            b"<",
+        ];
+        for bytes in others {
+            assert!(sniff(bytes).is_none(), "taken for an SVG: {:?}", String::from_utf8_lossy(bytes));
+            assert!(decode(bytes, "x.jpg").is_err());
+        }
+    }
+
     /// Regenerates `assets/eyecansee.ico` (icon of the Windows executable, see `build.rs`) from the
     /// SVG, to be run again if the SVG changes: `cargo test --no-default-features make_ico -- --ignored`.
     /// With `--features test-copy` it makes the red `assets/eyecansee-prova.ico` and `.png`.
