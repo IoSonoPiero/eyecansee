@@ -20,13 +20,8 @@ impl Window {
         if self.doc.scale != self.scaled {
             return;
         }
-        let still = self.hold.is_none() && !held;
-        // A highlighter is quick to make and is over text, read closely: sharper.
-        let side = |s: &Shape| match (still, s) {
-            (false, _) => 400.0,
-            (true, Shape::Highlight { .. }) => 3000.0,
-            _ => 1200.0,
-        };
+        let (moving, still) = (self.hold.is_some(), self.hold.is_none() && !held);
+        let side = |s: &Shape| preview_side(moving, held, s);
         self.filters_made += photo::refresh_layers(&mut self.doc, &original.image, side) as u64;
         if still && std::mem::replace(&mut self.hiders, photo::hiders_key(&self.doc)) != self.hiders {
             for o in &mut self.doc.objects {
@@ -86,6 +81,17 @@ impl Window {
     }
 }
 
+/// The longest side, in pixels, of a preview made now: 1200, a highlighter 3000 (quick to make,
+/// over text read closely); while something is dragged (`moving`) or a button `held` (the slider
+/// of a filter's amount), 400, to follow the pointer.
+pub(super) fn preview_side(moving: bool, held: bool, s: &Shape) -> f32 {
+    match (moving || held, s) {
+        (true, _) => 400.0,
+        (false, Shape::Highlight { .. }) => 3000.0,
+        _ => 1200.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Event, Modifiers, PointerButton, pos2};
@@ -137,3 +143,4 @@ mod tests {
         assert_eq!(preview_width(&h), 1200, "sharp again once let go");
     }
 }
+
