@@ -441,7 +441,7 @@ impl App {
             Some(Err(e)) if let Some(need) = crate::view_memory::need_of(e) => self.big_picture_card(ui, current, need),
             // The message is in the bar (`viewer_error`): here only its start, grey, on one line.
             Some(Err(_)) => crate::error_bar::short_on_dark(ui, &self.viewer_error().unwrap_or_default()),
-            None => crate::theme::loading(ui, self.i18n.t("loading-file"), Some(egui::Color32::from_gray(220))),
+            None => self.loading_view(ui, current),
         });
         if chosen.is_some() {
             self.act = chosen;

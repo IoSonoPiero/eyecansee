@@ -193,8 +193,10 @@ impl App {
         paint_sky(&painter, rect);
         match id {
             Some(id) => crate::paint::paint_frame(&painter, id, rect, Default::default()),
+            // The spinner and words of the file being read (`loading_view`), on to the card.
             None if self.model.gpu.is_some() => {
-                ui.put(egui::Rect::from_center_size(rect.center(), egui::vec2(32.0, 32.0)), egui::Spinner::new());
+                let text = self.i18n.t("loading-file");
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::theme::loading(ui, text, Some(egui::Color32::from_gray(220))));
             }
             None => {}
         }
@@ -496,6 +498,19 @@ fn axes_corner(painter: &egui::Painter, rect: egui::Rect, axes: [[f32; 3]; 3]) {
         painter.circle_filled(tip, 3.0, color);
         let label = centre + egui::vec2(x, y) * (LEN + 10.0);
         painter.text(label, egui::Align2::CENTER_CENTER, ["X", "Y", "Z"][i], egui::FontId::proportional(14.0), color);
+    }
+}
+
+impl App {
+    /// A file being read in the viewer: a spinner and its words; a 3D model already on the
+    /// background of its view, which keeps them until the model is on the card. Before, the
+    /// viewer's black went to the view's background with a small dark spinner, then the model
+    /// (Piero, 29/11/2026: "the window goes dark").
+    pub(crate) fn loading_view(&self, ui: &mut egui::Ui, current: usize) {
+        if self.files().get(current).is_some_and(|f| crate::model::is_model(&f.path)) {
+            paint_sky(ui.painter(), ui.max_rect());
+        }
+        crate::theme::loading(ui, self.i18n.t("loading-file"), Some(egui::Color32::from_gray(220)));
     }
 }
 
