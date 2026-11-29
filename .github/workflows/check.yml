@@ -32,6 +32,16 @@ jobs:
         run: |
           python3 tools/flatpak-cargo-sources.py | diff -q - flatpak/cargo-sources.json \
             || { echo "::error::run tools/flatpak-cargo-sources.py > flatpak/cargo-sources.json"; exit 1; }
+      # No library goes back to an older version in Cargo.lock without a reason written in the
+      # tool (2026-11-29: a cargo update moved tempfile from getrandom 0.4.3 to 0.3.4).
+      - name: Cargo.lock takes no library back
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 tools/lock-downgrades.py --test
+          case "$BASE" in ""|0000000000000000000000000000000000000000) exit 0;; esac
+          git fetch -q --depth=1 origin "$BASE"
+          python3 tools/lock-downgrades.py "$BASE"
       # The decoders and ImageMagick compiled by release.yml (same key): on main and its pull
       # requests that cache is readable, so they are not compiled again.
       - id: deps
