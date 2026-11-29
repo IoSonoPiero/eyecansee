@@ -110,10 +110,11 @@ impl App {
     pub(crate) fn first_start_at_start(&mut self, opened_with_address: bool) -> bool {
         let addons = crate::component::addons();
         let kinds: Vec<_> = addons.iter().map(|a| a.component.kind).collect();
-        let read = crate::first_start::to_read(&self.settings, &kinds, opened_with_address);
+        let updates = crate::component::updates(&addons);
+        let read = crate::first_start::to_read(&self.settings, &kinds, &updates, opened_with_address);
         let offers: Vec<_> = addons.iter().filter(|a| read.contains(&a.component.kind)).map(|a| (a.component.kind, crate::addons_ui::offers(&crate::component::have(a)))).collect();
         let before = self.settings.clone();
-        let plan = crate::first_start::at_start(&mut self.settings, &offers, crate::desktop_icon::ask_at_start, opened_with_address, crate::tips::today());
+        let plan = crate::first_start::at_start(&mut self.settings, (&offers, &updates), crate::desktop_icon::ask_at_start, opened_with_address, crate::tips::today());
         if self.settings != before {
             self.settings.save();
         }
@@ -718,7 +719,7 @@ mod tests {
     fn closing_asks_with_ticks_not_downloaded() {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let Some(kind) = rows.first().map(|r| r.0.component.kind) else { return };
-        let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect() };
+        let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         let mut open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false };
         let mut downloads = Downloads::default();
         assert!(open.leave(&downloads), "nothing ticked");
@@ -779,7 +780,7 @@ mod tests {
             h.app.downloads = Downloads::default();
             let mut rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
             rows[0].2 = true;
-            let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect() };
+            let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
             let open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false };
             h.app.first_start = Some(open);
             h.frame(Vec::new());
@@ -827,7 +828,7 @@ mod tests {
         }
         let mut h = Harness::new(&folder("first-start-pages/inner", &["a.png", "b.png", "c.png"]));
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
-        let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect() };
+        let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
@@ -880,7 +881,7 @@ mod tests {
         h.app.tip = None;
         h.app.settings.theme = ThemeChoice::System;
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
-        let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect() };
+        let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
@@ -895,7 +896,7 @@ mod tests {
     /// The window of three pages (Windows: the desktop icon in the middle, `buttons`).
     fn three_pages(h: &mut crate::audit_family_1::Harness, desktop: Desktop) {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
-        let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect() };
+        let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         h.frame(Vec::new());
         h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop, shown: None, reminded: false });
         h.frame(Vec::new());

@@ -425,6 +425,13 @@ fn button_id_in<'a>(dir: &Path, c: &Component, download: &'a str, update: &'a st
     if !dir.join(folder(c)).join(c.file).is_file() && older_in(dir, c) { update } else { download }
 }
 
+/// The add-ons with an older version downloaded and not the one wanted (`first_start::Updates`):
+/// the kind, and `<kind>-<version>` of the version wanted. Reads the disk only.
+pub(crate) fn updates(addons: &[Addon]) -> Vec<(&'static str, String)> {
+    let Some(d) = dir() else { return Vec::new() };
+    addons.iter().map(|a| a.component).filter(|c| !d.join(folder(c)).join(c.file).is_file() && older_in(&d, c)).map(|c| (c.kind, folder(&c))).collect()
+}
+
 fn older_in(dir: &Path, c: &Component) -> bool {
     let (keep, prefix) = (folder(c), format!("{}-", c.kind));
     std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
