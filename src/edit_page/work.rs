@@ -115,3 +115,37 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// While work aside is under way the status bar says which: "Preparing the save…" for any
+    /// of it was wrong after Resize (Piero, 29/11/2026, P1 step 5).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_status_says_which_work() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::work::tests::the_status_says_which_work") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("work-text"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        let ctx = h.ctx.clone();
+        let w = h.app.editor.as_mut().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        w.aside(&ctx, "test-work", move || {
+            let _ = rx.recv();
+            super::Done::Pasted(None)
+        });
+        let mut said = vec![w.working_text()];
+        w.aside.resampling = Some(None);
+        said.push(w.working_text());
+        w.aside.resampling = None;
+        w.aside.copying_part = true;
+        said.push(w.working_text());
+        w.aside.copying_part = false;
+        w.preparing = true;
+        said.push(w.working_text());
+        drop(tx);
+        assert_eq!(said, [Some("edit-working-paste"), Some("edit-working-resize"), Some("edit-working-copy"), Some("status-preparing")]);
+    }
+}
