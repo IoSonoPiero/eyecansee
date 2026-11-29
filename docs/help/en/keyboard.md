@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are looking at.
+All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing, and those of a window open over it while it is open; this page has them all.
 
 ## Everywhere
 

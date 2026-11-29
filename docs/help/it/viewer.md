@@ -64,7 +64,7 @@ Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza v
 
 In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
 
-Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD): finché il mouse ci sta sopra, o finché non ci fai clic di nuovo.
+Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD) e quelli per passare a un altro file e per uscire; con una finestra aperta sopra (un lavoro in corso, la guida, le Opzioni), anche i tasti di quella finestra. I tasti dei file (copia, rinomina, elimina…) funzionano anche nel visore e sono in [Tastiera](keyboard.md). L'elenco resta finché il mouse sta sul pulsante, o finché non ci fai clic di nuovo.
 
 ## La barra strumenti nel visore
 

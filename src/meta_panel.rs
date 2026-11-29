@@ -431,7 +431,11 @@ impl App {
     /// (`bar`: its height): in place of a band whose letters got smaller to fit. `ids`: the
     /// Fluent ids of the lists, one after the other (a tool of the editor, then the keys of every
     /// tool). A list taller than the window scrolls (#331), so no key is cut.
+    /// After the list of the screen, the keys of the windows open over it, while they are open
+    /// (Piero, 29/11: the Keys list says what is being done).
     pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar: f32) {
+        let ids: Vec<&str> = ids.iter().copied().chain(window_keys(!crate::box_keys::controls(ctx).is_empty(), self.help.open, self.options, self.asking())).collect();
+        let ids = ids.as_slice();
         let rows = self.keys_rows(ids);
         // The room above the status bar, less the title, the frame and a margin.
         let room = (ctx.content_rect().height() - bar - 90.0).max(120.0);
@@ -553,6 +557,12 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
     }
 }
 
+/// The Fluent ids of the keys of the windows open: a job under way in a corner (F6, `box_keys`),
+/// the guide, the Options, a window that asks (`App::asking`).
+fn window_keys(jobs: bool, guide: bool, options: bool, asking: bool) -> Vec<&'static str> {
+    [(jobs, "hint-jobs"), (guide, "hint-help-open"), (options, "hint-options-open"), (asking, "hint-asking")].into_iter().filter(|(on, _)| *on).map(|(_, id)| id).collect()
+}
+
 /// What the keys of the viewer say of the double click (`$double` in the `hint-*` texts, #349):
 /// `to_full`, "Goes to full screen" chosen in the Options.
 fn double_keys(to_full: bool) -> &'static str {
@@ -613,6 +623,33 @@ mod tests {
         }
     }
 
+    /// Piero, 29/11: the viewer lists the keys of what is being done, not those of the files
+    /// (copy, rename, delete, read again, bookmarks: in the guide), and F6 only while a job is
+    /// under way; a window open adds its own keys while it is open.
+    #[test]
+    fn keys_of_what_is_being_done() {
+        use crate::i18n::I18n;
+        let viewer = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-3d"];
+        for (lang, bookmarks) in [("en", "Ctrl + Shift + D"), ("it", "Ctrl + Maiusc + D")] {
+            let i18n = I18n::new(lang);
+            for id in viewer {
+                let text = i18n.t_args(id, &[("double", "x")]);
+                for key in ["F2", "F5", "F6", "Tab", "Ctrl + X", bookmarks] {
+                    assert!(!text.contains(key), "{lang} {id}: {key} in {text}");
+                }
+            }
+            for id in ["hint-grid", "hint-dup", "hint-edit-common"] {
+                assert!(!i18n.t(id).contains("F6"), "{lang} {id}");
+            }
+            for id in ["hint-cad", "hint-cad-layouts"] {
+                assert!(i18n.t_args(id, &[("double", "x")]).contains("| 1: 100% |"), "{lang} {id}");
+            }
+        }
+        assert!(super::window_keys(false, false, false, false).is_empty());
+        assert_eq!(super::window_keys(true, false, true, true), ["hint-jobs", "hint-options-open", "hint-asking"]);
+        assert_eq!(super::window_keys(false, true, false, false), ["hint-help-open"]);
+    }
+
     /// The keys listed for a file (#331): a sound file has its own list, without the turns, the
     /// frames and the saves of a video, which do nothing there.
     #[test]
@@ -669,9 +706,10 @@ mod tests {
         assert!(!has_double(&h), "the double click listed while the file is read, where it does nothing");
     }
 
-    /// A list of keys taller than the window scrolls (#331): on a screen 600 points high the
-    /// longest list of the viewer stays on it, title included, above the status bar, and uses the
-    /// room there; on a tall screen it is whole, also after a short list.
+    /// A list of keys taller than the window scrolls (#331): on a screen 600 points high a long
+    /// list (the grid's, with a job under way and the guide open: the viewer's are shorter since
+    /// 29/11) stays on it, title included, above the status bar, and uses the room there; on a
+    /// tall screen it is whole, also after a short list.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn keys_scroll_on_a_low_screen() {
@@ -690,10 +728,11 @@ mod tests {
             }
             h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))).expect("the keys window drawn")
         };
-        let low = shown(600.0, &["hint-image"]);
+        let long = ["hint-grid", "hint-jobs", "hint-help-open"];
+        let low = shown(600.0, &long);
         assert!(low.top() >= 0.0 && low.bottom() <= 600.0 - 30.0 && low.height() > 450.0, "{low:?}");
         shown(1000.0, &["hint-dup"]);
-        let tall = shown(1000.0, &["hint-image"]);
+        let tall = shown(1000.0, &long);
         assert!(tall.top() >= 0.0 && tall.height() > 600.0, "{tall:?}");
     }
 
