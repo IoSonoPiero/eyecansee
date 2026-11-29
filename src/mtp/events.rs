@@ -172,6 +172,25 @@ fn path_of(handles: &HashMap<String, ObjectHandle>, handle: ObjectHandle) -> Opt
 mod tests {
     use super::*;
 
+    /// R19: on Windows the ObjectAdded event of a copy the phone makes (Ctrl+V inside the phone)
+    /// comes before the copy returns and is marked ours (`Phone::marked`): taken as someone
+    /// else's, it made every folder unread, and the next file listed its destination again, one
+    /// listing a file (Redmi Note 9 Pro, WPD, 20 files: 42 listings, 22 after the 2.26; on Linux
+    /// 4). Someone else's object still makes them unread.
+    #[test]
+    fn an_own_object_told_before_it_is_marked_keeps_the_folders_read() {
+        let (own, added) = (Own::default(), Mutex::new(Vec::new()));
+        let complete = Mutex::new(HashSet::from(["S/b/".to_string()]));
+        let (copy, other) = (ObjectHandle(42), ObjectHandle(43));
+        added_event(&own, &complete, &added, copy);
+        own.mark(copy);
+        settle(&own, &complete, &added);
+        assert!(complete.lock().unwrap().contains("S/b/"), "the folder made unread by the event of our own copy");
+        assert!(added_event(&own, &complete, &added, other), "someone else's object is news");
+        settle(&own, &complete, &added);
+        assert!(complete.lock().unwrap().is_empty(), "someone else's object leaves the folder read whole");
+    }
+
     #[test]
     fn own_and_paths() {
         let own = Own::default();
