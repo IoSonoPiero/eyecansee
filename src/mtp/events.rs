@@ -75,19 +75,25 @@ impl Own {
 /// Objects added on the phone not told from ours yet (`added_event`, `settle`).
 pub(super) type Added = Arc<Mutex<Vec<ObjectHandle>>>;
 
-/// An ObjectAdded event for `h`: `true` when it is news, an object this app did not add; then no
-/// folder stays read whole (`cache::added`).
-pub(super) fn added_event(own: &Own, complete: &Mutex<HashSet<String>>, _added: &Mutex<Vec<ObjectHandle>>, h: ObjectHandle) -> bool {
+/// An ObjectAdded event for `h`: `true` when it is news, an object this app did not add yet. It
+/// waits in `added` until the folders read whole are used (`settle`): on Windows the event of a
+/// copy the phone makes comes before the copy returns and is marked ours (R19, 29/11/2026).
+pub(super) fn added_event(own: &Own, _complete: &Mutex<HashSet<String>>, added: &Mutex<Vec<ObjectHandle>>, h: ObjectHandle) -> bool {
     if own.is_own(h) {
         return false;
     }
-    super::cache::added(&mut complete.lock().unwrap());
+    added.lock().unwrap().push(h);
     true
 }
 
-/// Before the folders read whole are used: the objects added meanwhile that are not ours (none
-/// to wait for yet).
-pub(super) fn settle(_own: &Own, _complete: &Mutex<HashSet<String>>, _added: &Mutex<Vec<ObjectHandle>>) {}
+/// Before the folders read whole are used: an object added meanwhile that is still not ours
+/// leaves no folder read whole (`cache::added`); ours, marked since its event, change nothing.
+pub(super) fn settle(own: &Own, complete: &Mutex<HashSet<String>>, added: &Mutex<Vec<ObjectHandle>>) {
+    let waiting = std::mem::take(&mut *added.lock().unwrap());
+    if waiting.into_iter().any(|h| !own.is_own(h)) {
+        super::cache::added(&mut complete.lock().unwrap());
+    }
+}
 
 /// What the task needs of its `Phone`, shared with it.
 pub(super) struct Watch {

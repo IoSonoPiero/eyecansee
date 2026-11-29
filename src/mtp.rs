@@ -442,6 +442,8 @@ impl Phone {
 
     /// `names`, each with whether it is a folder, from the same listing (`Store::entries`).
     pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
+        // An object of someone else told before this listing: the folder read now stays read whole.
+        self.settle();
         #[cfg(test)]
         cache::LISTED.with(|n| n.set(n.get() + 1));
         if dir.is_empty() {
