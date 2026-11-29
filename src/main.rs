@@ -256,18 +256,14 @@ use i18n::I18n;
 use loader::{Loader, Msg};
 use settings::{Settings, WindowStart};
 use source::Listing;
+// Moved to their modules (R18), still reached as `crate::…`.
+pub(crate) use file_dialogs::PasteAsk;
+pub(crate) use grid::BarDrag;
+pub(crate) use options_tabs::OptTab;
 
 /// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
 fn version() -> &'static str {
     include_str!("../VERSION").trim()
-}
-
-/// Drag of the grid's scroll bar; `lost` when the pointer has left the window and egui has
-/// stopped following it.
-pub(crate) struct BarDrag {
-    /// Distance of the mouse from the top edge of the handle.
-    grab: f32,
-    lost: bool,
 }
 
 /// Part of the window that receives arrows and Tab.
@@ -277,35 +273,6 @@ pub(crate) enum Focus {
     /// Device highlighted in the Devices block (Enter opens it).
     Devices(usize),
     Tree,
-}
-
-/// A paste waiting for answers about names already in the destination.
-struct PasteAsk {
-    dir: String,
-    /// Still to ask; `None` until the loader has looked.
-    conflicts: Option<Vec<String>>,
-    choices: HashMap<String, transfer::Choice>,
-    /// "Apply to all".
-    all: bool,
-}
-
-/// Tabs of the Options window.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-enum OptTab {
-    #[default]
-    General,
-    Look,
-    Viewer,
-    Slideshow,
-    Video,
-    Editor,
-    Resize,
-    Deleting,
-    Thumbnails,
-    /// The diagnostic log (#189).
-    Diagnostics,
-    /// The add-ons, to download or update (#212).
-    Addons,
 }
 
 /// Images kept in memory around the one open in the viewer, on each side.

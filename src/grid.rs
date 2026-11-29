@@ -743,6 +743,14 @@ fn thumb_order(
         .collect()
 }
 
+/// Drag of the grid's scroll bar; `lost` when the pointer has left the window and egui has
+/// stopped following it.
+pub(crate) struct BarDrag {
+    /// Distance of the mouse from the top edge of the handle.
+    grab: f32,
+    lost: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{engine_sign, thumb_order, too_large_sign};

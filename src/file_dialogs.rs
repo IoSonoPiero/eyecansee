@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use eframe::egui::{self, Key};
 
-use crate::{App, PasteAsk, confirm, devices, source, theme, transfer};
+use crate::{App, confirm, devices, source, theme, transfer};
 use crate::human::human_time;
 use crate::navigation::shown;
 
@@ -576,6 +576,16 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
         }
     });
     answer
+}
+
+/// A paste waiting for answers about names already in the destination.
+pub(crate) struct PasteAsk {
+    pub(crate) dir: String,
+    /// Still to ask; `None` until the loader has looked.
+    pub(crate) conflicts: Option<Vec<String>>,
+    pub(crate) choices: HashMap<String, transfer::Choice>,
+    /// "Apply to all".
+    pub(crate) all: bool,
 }
 
 #[cfg(test)]
