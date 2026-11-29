@@ -15,7 +15,7 @@ Your images, videos, phones and drives are read and changed only on your compute
 
 ## Stored on your computer
 
-Settings, saved servers, the thumbnail cache and downloaded components, in the app's data folder. The Microsoft Store version removes them when it is uninstalled.
+Settings, saved servers, the thumbnail cache, downloaded components and, only while you turn it on in Options, the diagnostic log, in the app's data folder. The log stays on your computer and the app never sends it. It holds what the app does, with the names of the files, folders, servers and addresses involved, and the keys and clicks it receives, but not the letters you type in a field. Passwords are never written. The Microsoft Store version removes them when it is uninstalled.
 
 ## This website
 
