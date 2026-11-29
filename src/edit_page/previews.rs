@@ -82,12 +82,20 @@ impl Window {
 }
 
 /// The longest side, in pixels, of a preview made now: 1200, a highlighter 3000 (quick to make,
-/// over text read closely); while something is dragged (`moving`) or a button `held` (the slider
-/// of a filter's amount), 400, to follow the pointer.
+/// over text read closely); while something is dragged (`moving`), 400, to follow the pointer.
+/// While a button is `held` (the slider of a filter's amount) a filter's preview shows its
+/// amount as it is: stretched on the screen, one made small looks blurred by itself (Piero,
+/// 29/11/2026, a blur of 1 pixel). So 1200, and less only for a blur or pixels at least twice
+/// as large as a pixel of the preview, where the stretch does not show and the work is the
+/// largest: down to 400. The others held, 400.
 pub(super) fn preview_side(moving: bool, held: bool, s: &Shape) -> f32 {
-    match (moving || held, s) {
-        (true, _) => 400.0,
-        (false, Shape::Highlight { .. }) => 3000.0,
+    use crate::edit::filter::Filter;
+    match (moving, held, s) {
+        (true, ..) => 400.0,
+        (false, true, Shape::Filter { area, filter: Filter::Blur | Filter::Pixelate, amount, .. }) => (2.0 * area.w.max(area.h) / amount.max(1.0)).clamp(400.0, 1200.0),
+        (false, true, Shape::Filter { .. }) => 1200.0,
+        (false, true, _) => 400.0,
+        (false, false, Shape::Highlight { .. }) => 3000.0,
         _ => 1200.0,
     }
 }
@@ -127,8 +135,9 @@ mod tests {
     }
 
     /// Audit 5.14 (#295): the previews of the filters were made again at up to 1200 pixels in the
-    /// frame at every step of the slider of the amount, as the pointer moved it. Now at 400 while
-    /// a button is held, as during a drag on the image, and sharp again once let go.
+    /// frame at every step of the slider of the amount, as the pointer moved it. Now a strong blur
+    /// at 400 while a button is held, and sharp again once let go (a weak one stays at 1200, to
+    /// show its amount as it is: `a_held_slider_shows_the_amount_as_it_is`).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn audit_5_14_a_filter_follows_its_slider_small() {
@@ -141,7 +150,7 @@ mod tests {
         let mut h = Harness::new(&dir);
         super::super::defects::editor(&mut h, "a.png", Tool::Select);
         let area = Area { centre: Pt::new(0.0, 0.0), w: 2000.0, h: 1500.0, rot: 0.0 };
-        let filter = Shape::Filter { area, filter: crate::edit::filter::Filter::Blur, amount: 4.0, preview: Default::default() };
+        let filter = Shape::Filter { area, filter: crate::edit::filter::Filter::Blur, amount: 40.0, preview: Default::default() };
         h.app.editor.as_mut().unwrap().doc.objects.push(Obj { shape: filter, style: Style::default() });
         h.frame(Vec::new());
         assert_eq!(preview_width(&h), 1200);
@@ -150,7 +159,7 @@ mod tests {
         let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         h.frame(vec![Event::PointerMoved(at), button(true)]);
         if let Shape::Filter { amount, .. } = &mut h.app.editor.as_mut().unwrap().doc.objects[0].shape {
-            *amount = 6.0;
+            *amount = 60.0;
         }
         h.frame(Vec::new());
         let held = preview_width(&h);
