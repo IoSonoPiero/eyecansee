@@ -55,7 +55,7 @@ pub const VIDEO: Option<Component> = Some(Component {
     archive: true,
     sha256: "427287ecfb5b05bebad812410ac9f75c6dd8c1d0e4979581000621ad62d67191",
     size: 12_078_277,
-    shown: "1.2",
+    shown: "1.1",
 });
 
 /// FFmpeg 9.1 of BtbN/FFmpeg-Builds (`autobuild-2026-11-29-12-41`, `ffmpeg-n9.1-7-gb19b76de55-*-gpl-9.1`), only the
