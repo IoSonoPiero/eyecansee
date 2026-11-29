@@ -23,6 +23,7 @@ The order is indicative: features arrive when they are ready and tested on real 
 - Crop a video and rotate it by any angle, as a photo ([#129](https://github.com/IoSonoPiero/eyecansee/issues/129)).
 - Video: frame by frame with the keys and a finer timeline, to reach a precise moment ([#165](https://github.com/IoSonoPiero/eyecansee/issues/165)).
 - Video: subtitles, with a choice of the track ([#193](https://github.com/IoSonoPiero/eyecansee/issues/193)).
+- Video: a fuller player bar with the time left, the end time, jumps of 10 and 30 seconds, chapters, playback speed and a full screen button ([#374](https://github.com/IoSonoPiero/eyecansee/issues/374)).
 - 360° videos played as a sphere to look around in ([#308](https://github.com/IoSonoPiero/eyecansee/issues/308)).
 
 ### Devices and servers
