@@ -57,6 +57,8 @@ pub struct Phone {
     /// a copy checks there whether a name is taken, without listing the folder again for each file
     /// (70 files were 70 ever longer listings).
     complete: Arc<Mutex<HashSet<String>>>,
+    /// Objects added on the phone, told by their events, not known yet as ours (`events::settle`).
+    added: events::Added,
     /// One request at a time, in order of arrival. mtp-rs serialises too, but its lock lets the
     /// task that just released it take it again: during a copy the listing of the destination
     /// waited until the copy ended (4 s for 77 files). Taken around single mtp-rs calls only,
@@ -249,6 +251,7 @@ impl Phone {
             own: Arc::default(),
             _events: Mutex::new(None),
             complete: Arc::default(),
+            added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
             downloads: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
@@ -305,7 +308,7 @@ impl Phone {
                 if storages.is_empty() {
                     return Err(("error-no-storage", self.serial.clone()));
                 }
-                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone() };
+                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone() };
                 *self._events.lock().unwrap() = Some(events::start(watch));
                 Ok::<_, Error>((device, storages))
             })
@@ -571,10 +574,16 @@ impl Phone {
     /// Is there an item at `path`? Lists its folder only the first time.
     async fn taken(&self, path: &str) -> Result<bool, Error> {
         let dir = source::parent(path);
+        self.settle();
         if !self.complete.lock().unwrap().contains(&dir) {
             self.names(&dir).await?;
         }
         Ok(self.handles.lock().unwrap().contains_key(path))
+    }
+
+    /// The folders read whole, once the objects added meanwhile are told from ours (`events::settle`).
+    pub(super) fn settle(&self) {
+        events::settle(&self.own, &self.complete, &self.added);
     }
 
     /// Creates a folder whose parent exists; nothing if it is already there.

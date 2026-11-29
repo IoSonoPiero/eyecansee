@@ -72,6 +72,23 @@ impl Own {
     }
 }
 
+/// Objects added on the phone not told from ours yet (`added_event`, `settle`).
+pub(super) type Added = Arc<Mutex<Vec<ObjectHandle>>>;
+
+/// An ObjectAdded event for `h`: `true` when it is news, an object this app did not add; then no
+/// folder stays read whole (`cache::added`).
+pub(super) fn added_event(own: &Own, complete: &Mutex<HashSet<String>>, _added: &Mutex<Vec<ObjectHandle>>, h: ObjectHandle) -> bool {
+    if own.is_own(h) {
+        return false;
+    }
+    super::cache::added(&mut complete.lock().unwrap());
+    true
+}
+
+/// Before the folders read whole are used: the objects added meanwhile that are not ours (none
+/// to wait for yet).
+pub(super) fn settle(_own: &Own, _complete: &Mutex<HashSet<String>>, _added: &Mutex<Vec<ObjectHandle>>) {}
+
 /// What the task needs of its `Phone`, shared with it.
 pub(super) struct Watch {
     pub serial: String,
@@ -80,6 +97,7 @@ pub(super) struct Watch {
     /// The folders read whole (`Phone::complete`): one may have a new child now.
     pub complete: Arc<Mutex<HashSet<String>>>,
     pub own: Arc<Own>,
+    pub added: Added,
 }
 
 /// Starts the task of a phone just opened. It stops when the returned sender is dropped (the
@@ -121,9 +139,10 @@ async fn run(w: Watch, mut stop: tokio::sync::oneshot::Receiver<()>) {
 impl Watch {
     fn event(&self, event: DeviceEvent) {
         match event {
-            DeviceEvent::ObjectAdded { handle } if !self.own.is_own(handle) => {
-                super::cache::added(&mut self.complete.lock().unwrap());
-                push(&self.serial, Change::Added);
+            DeviceEvent::ObjectAdded { handle } => {
+                if added_event(&self.own, &self.complete, &self.added, handle) {
+                    push(&self.serial, Change::Added);
+                }
             }
             DeviceEvent::ObjectRemoved { handle } if !self.own.is_own(handle) => {
                 // Gone from the phone: its path is known only if a listing saw it.
