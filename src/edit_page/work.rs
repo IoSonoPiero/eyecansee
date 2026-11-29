@@ -62,6 +62,12 @@ impl Window {
         !self.aside.jobs.is_empty()
     }
 
+    /// What the status bar says, next to its spinner, while a save is prepared or work aside is
+    /// under way: a Fluent id, `None` when nothing is.
+    pub(super) fn working_text(&self) -> Option<&'static str> {
+        (self.preparing || self.working()).then_some("status-preparing")
+    }
+
     /// The results arrived since the last frame: the photo shown, the others returned. A job
     /// that stopped without one (a fault) is dropped with what waited for it.
     pub(super) fn arrived(&mut self, ctx: &egui::Context) -> Vec<Done> {
