@@ -735,6 +735,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     // Before the first line of the log: where it goes (Options > Diagnostics, #189).
     logging::start(settings::log_switch());
+    mpv_load::search_safely();
     logging::install_panic_hook();
     // Each start marked, also in a log file shared with an earlier instance.
     log!("EyeCanSee {} started, process {}", version(), std::process::id());

@@ -3,7 +3,7 @@
 //! (`Api`). Split from `mpv.rs` on 2026-10-29.
 
 use std::ffi::{c_char, c_int, c_void};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::engine::{self, Source, Status};
@@ -137,8 +137,43 @@ fn version_of(lib: &libloading::Library) -> Option<Version> {
 fn system() -> Option<&'static Version> {
     static SYSTEM: OnceLock<Option<(libloading::Library, Version)>> = OnceLock::new();
     // SAFETY: libmpv runs no code of its own when loaded.
-    let found = || unsafe { NAMES.iter().find_map(|n| libloading::Library::new(n).ok()) };
+    let found = || unsafe { system_places().iter().find_map(|n| libloading::Library::new(n).ok()) };
     SYSTEM.get_or_init(|| found().and_then(|lib| version_of(&lib).map(|v| (lib, v)))).as_ref().map(|(_, v)| v)
+}
+
+/// Windows: from here on a library asked for by its name alone is looked for only in the
+/// program's folder, in System32 and in folders added on purpose, no longer in the current folder
+/// or in the `PATH`. The current folder is often the folder of a picture opened with a double
+/// click, which holds whatever came with the picture. Called first in `main`, before any library
+/// is loaded by name; a library loaded with its full path (the video and CAD engines) is found
+/// as before. Nothing elsewhere.
+pub(crate) fn search_safely() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories};
+        // SAFETY: changes the folders this process looks in for libraries; no pointers.
+        if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) } == 0 {
+            log!("libraries: SetDefaultDllDirectories failed: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
+/// Where the system's libmpv is looked for, in order.
+fn system_places() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    places(NAMES, exe.as_deref().and_then(Path::parent), cfg!(windows))
+}
+
+/// The libraries `names` looked for by the program in `exe_dir`, on Windows (`windows`) or not.
+/// On Windows only next to the program, each by its full path: given a name alone, Windows also
+/// looks in the current folder, which is the folder of a picture opened with a double click.
+/// Elsewhere by the name, as the system finds its libraries.
+fn places(names: &[&str], exe_dir: Option<&Path>, windows: bool) -> Vec<PathBuf> {
+    match (windows, exe_dir) {
+        (true, Some(dir)) => names.iter().map(|n| dir.join(n)).collect(),
+        (true, None) => Vec::new(),
+        (false, _) => names.iter().map(PathBuf::from).collect(),
+    }
 }
 
 fn downloaded() -> Option<PathBuf> {
@@ -172,7 +207,7 @@ fn load() -> Result<Api, String> {
     // SAFETY: libmpv runs no code of its own when loaded.
     let lib = unsafe {
         match src {
-            Source::System => NAMES.iter().find_map(|n| libloading::Library::new(n).ok()),
+            Source::System => system_places().iter().find_map(|n| libloading::Library::new(n).ok()),
             Source::Downloaded => downloaded.and_then(|p| libloading::Library::new(p).ok()),
         }
     }
@@ -240,6 +275,19 @@ mod tests {
         assert_eq!(parse_decoders(json).unwrap(), ["h264", "libopenh264", "hevc_qsv"]);
         assert_eq!(parse_decoders("[]").unwrap(), Vec::<String>::new());
         assert_eq!(parse_decoders("decoders"), None);
+    }
+
+    /// On Windows the system's libmpv is looked for only next to the program, by its full path:
+    /// a name alone is also looked for in the current folder, which is the folder of a picture
+    /// opened with a double click. Elsewhere by its name, as the system finds its libraries.
+    #[test]
+    fn places_of_the_system_library() {
+        let names = ["libmpv-2.dll", "mpv-2.dll"];
+        let dir = Path::new("/opt/EyeCanSee");
+        let on_windows = places(&names, Some(dir), true);
+        assert_eq!(on_windows, [dir.join("libmpv-2.dll"), dir.join("mpv-2.dll")]);
+        assert_eq!(places(&names, None, true), Vec::<PathBuf>::new(), "no folder of the program: nothing");
+        assert_eq!(places(&["libmpv.so.2"], Some(dir), false), [PathBuf::from("libmpv.so.2")]);
     }
 
     /// The system's libmpv and what "Automatic" makes of it, on this computer:

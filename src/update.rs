@@ -158,9 +158,41 @@ pub struct Ready {
     pub version: String,
     kind: Kind,
     file: PathBuf,
+    /// The release's name of the file and its signature (`.minisig`), checked again before it
+    /// is installed (`before_install`). Empty for the Store.
+    name: String,
+    minisig: String,
+}
+
+/// Automatic looks for an update after one was refused before it was installed (S8): at most one
+/// until the next normal check (start, Help > Check for updates), so that a file changed again
+/// each time it arrives is not downloaded and refused without end (Piero, 28/11).
+static LOOKED_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub(crate) static LOOKS_AGAIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// After a refused update: whether to look for it again now.
+pub fn again_after_refusal() -> bool {
+    let again = !LOOKED_AGAIN.swap(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    if again {
+        LOOKS_AGAIN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    again
+}
+
+/// A normal check (Help > Check for updates): one look again after a refusal is allowed anew.
+pub fn normal_check() {
+    LOOKED_AGAIN.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 impl Ready {
+    /// Whether it can still be installed: its file is there (`before_install` removes one that no
+    /// longer passes its check; S8 of 28/11). The Store's has none.
+    pub fn still_there(&self) -> bool {
+        self.file.as_os_str().is_empty() || self.file.exists()
+    }
+
     /// A newer version in the Microsoft Store: its button opens the Store page, nothing is installed here.
     pub fn in_store(&self) -> bool {
         #[cfg(windows)]
@@ -207,7 +239,7 @@ pub(crate) fn agent_with(stall: Duration) -> ureq::Agent {
 pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     #[cfg(windows)]
     if let Kind::Store = kind {
-        return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new() }));
+        return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new() }));
     }
     let agent = agent();
     let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| e.to_string())?;
@@ -252,7 +284,7 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
-    Ok(Some(Ready { version: version.to_string(), kind, file }))
+    Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig }))
 }
 
 /// Whether the Microsoft Store has an update of this package. The Store does not say which version:
@@ -402,9 +434,28 @@ fn download(
     r
 }
 
+/// The file about to be installed, checked again as when it arrived (`verify_signature`): it
+/// waited in a folder other programs can write to (`%TEMP%`, next to the AppImage), maybe for
+/// hours. One that no longer passes is removed: the next check downloads it again.
+fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Kind::Store = ready.kind {
+        return Ok(());
+    }
+    let checked = std::fs::File::open(&ready.file)
+        .map_err(|e| e.to_string())
+        .and_then(|mut f| verify_signature(&mut f, &ready.minisig, &ready.name, &ready.version, keys));
+    if let Err(e) = &checked {
+        log!("update: {:?} not installed: {e}", ready.file);
+        let _ = std::fs::remove_file(&ready.file);
+    }
+    checked
+}
+
 /// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
 /// The caller then closes the window.
 pub fn apply(ready: &Ready) -> Result<(), String> {
+    before_install(ready, PUBLIC_KEYS)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let pid = std::process::id();
     match &ready.kind {
@@ -718,6 +769,33 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
 
     fn verify(file: &[u8], minisig: &str, keys: &[&str]) -> Result<(), String> {
         verify_signature(&mut &file[..], minisig, NAME, "9.9.9", keys)
+    }
+
+    /// A file ready to install that will not pass `before_install`: a signature that is not its
+    /// own (S8 of 28/11, the red button after a refused update).
+    pub(crate) fn refused_ready(dir: &std::path::Path) -> Ready {
+        let file = dir.join(NAME);
+        std::fs::write(&file, b"another program").unwrap();
+        Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file, name: NAME.into(), minisig: SIGNED_A.into() }
+    }
+
+    /// The file waits in a folder other programs can write to, maybe for hours: it is checked
+    /// again just before it is installed, and one changed since it arrived is not installed but
+    /// removed.
+    #[test]
+    fn checked_again_before_install() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-before-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(NAME);
+        std::fs::write(&file, FILE).unwrap();
+        let ready = Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file: file.clone(), name: NAME.into(), minisig: SIGNED_A.into() };
+        let as_it_came = before_install(&ready, &[KEY_A]);
+        std::fs::write(&file, b"another program").unwrap();
+        let changed = before_install(&ready, &[KEY_A]);
+        let left = file.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(as_it_came, Ok(()));
+        assert!(changed.is_err() && !left, "{changed:?}, file left: {left}");
     }
 
     #[test]
