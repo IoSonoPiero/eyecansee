@@ -9,7 +9,7 @@ A viewer and manager for photos, videos, 3D models and CAD drawings, with an ima
   <a href="#appimage"><img src="https://img.shields.io/badge/AppImage-1D3557?style=for-the-badge&logo=linux&logoColor=white" height="28" alt="AppImage"/></a>
 </p>
 
-Website: [eyecansee.montinaro.info](https://eyecansee.montinaro.info/)
+Website: [eyecansee.app](https://eyecansee.app/)
 
 It is under active development. This page lists only what works now: new features arrive step by step, each one only when it is ready and tested.
 

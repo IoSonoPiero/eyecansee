@@ -93,6 +93,7 @@ mod host_question;
 mod human;
 mod help_icons;
 mod i18n;
+mod input_log;
 mod jobs_report;
 mod kept;
 mod licenses;
@@ -607,6 +608,8 @@ struct App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
+        input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
         // change one step late: the portal's, or the registry's.
         #[cfg(any(target_os = "linux", windows))]
@@ -732,6 +735,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     // Before the first line of the log: where it goes (Options > Diagnostics, #189).
     logging::start(settings::log_switch());
+    mpv_load::search_safely();
     logging::install_panic_hook();
     // Each start marked, also in a log file shared with an earlier instance.
     log!("EyeCanSee {} started, process {}", version(), std::process::id());
