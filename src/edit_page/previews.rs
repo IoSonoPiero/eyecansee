@@ -100,6 +100,24 @@ mod tests {
     use crate::audit_family_1::{Harness, own_folder};
     use crate::edit::doc::{Area, Obj, Preview, Pt, Shape, Style};
 
+    /// While the slider of a filter's amount is held, a preview that shows the amount wrong is
+    /// worse than a slow one: a blur of 1 pixel made at 400 pixels a side and stretched on the
+    /// screen looked blurred until the button was let go, and Gray grey and soft (Piero,
+    /// 29/11/2026, P1 step 8). Only a strong blur or big pixels, where the stretch does not show,
+    /// are made small; and anything moved with the mouse, as before.
+    #[test]
+    fn a_held_slider_shows_the_amount_as_it_is() {
+        use crate::edit::doc::{Area, Preview, Pt, Shape};
+        use crate::edit::filter::Filter;
+        let filter = |filter, amount| Shape::Filter { area: Area { centre: Pt::new(0.0, 0.0), w: 12000.0, h: 6000.0, rot: 0.0 }, filter, amount, preview: Preview::default() };
+        let held = |f, amount| super::preview_side(false, true, &filter(f, amount));
+        assert_eq!(
+            [held(Filter::Blur, 1.0), held(Filter::Gray, 0.0), held(Filter::Brightness, 50.0), held(Filter::Sharpen, 2.0), held(Filter::Blur, 600.0), held(Filter::Pixelate, 1200.0)],
+            [1200.0, 1200.0, 1200.0, 1200.0, 400.0, 400.0]
+        );
+        assert_eq!(super::preview_side(true, false, &filter(Filter::Blur, 1.0)), 400.0, "moved with the mouse");
+    }
+
     /// The width of the preview of the filter, the first object.
     fn preview_width(h: &Harness) -> u32 {
         match &h.app.editor.as_ref().unwrap().doc.objects[0].shape {
