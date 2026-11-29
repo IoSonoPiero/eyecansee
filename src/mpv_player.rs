@@ -147,6 +147,16 @@ pub struct Player {
 /// streams unless asked; 150 MB is a few minutes of a phone's video.
 const BACK_CACHE: [(&str, &str); 3] = [("cache", "yes"), ("demuxer-seekable-cache", "yes"), ("demuxer-max-back-bytes", "150MiB")];
 
+/// The decoders mpv may use, copied back to memory. On Linux mpv 0.41's own list for
+/// `auto-copy-safe` without its first, `vulkan-copy` (its log, 29/11/2026): H.264 and HEVC
+/// videos started Vulkan at every open, for nothing on an NVIDIA card (then `nvdec-copy`), and two
+/// players starting it at once could crash the system's Vulkan loader (R22). An mpv that takes no
+/// list falls back to `auto-copy-safe` (`Mpv::new`). Windows keeps mpv's list: `d3d11va-copy` first.
+#[cfg(target_os = "linux")]
+pub(crate) const HWDEC: &str = "nvdec-copy,vaapi-copy,vdpau-copy";
+#[cfg(not(target_os = "linux"))]
+pub(crate) const HWDEC: &str = "auto-copy-safe";
+
 impl Player {
     /// `repaint` is called at every new frame, from the player's thread. `volume` (0-100) and
     /// `mute` are set before the first frame plays.
@@ -166,7 +176,7 @@ impl Player {
         let mute = if mute { "yes" } else { "no" };
         let (start, seek) = start_options(at);
         // track-auto-selection=no: no track until the rotation is set (`start_tracks`, #173).
-        let mut options = vec![("hwdec", "auto-copy-safe"), ("track-auto-selection", "no"), ("keep-open", "yes"), ("audio-client-name", "EyeCanSee"), ("sub-auto", "no"), ("volume", volume.as_str()), ("mute", mute)];
+        let mut options = vec![("hwdec", HWDEC), ("track-auto-selection", "no"), ("keep-open", "yes"), ("audio-client-name", "EyeCanSee"), ("sub-auto", "no"), ("volume", volume.as_str()), ("mute", mute)];
         options.extend(BACK_CACHE);
         options.extend(start.iter().map(|(k, v)| (*k, v.as_str())));
         let mut mpv = Mpv::new(&options, move || s.change(|st| st.dirty = true))?;
@@ -811,7 +821,7 @@ mod tests {
             let out = std::process::Command::new("ffmpeg").args(&args).output().expect("ffmpeg");
             assert!(out.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&out.stderr));
             // Before #173: mpv chose by itself, with the player's options of then.
-            let options = [("hwdec", "auto-copy-safe"), ("keep-open", "yes"), ("audio-client-name", "EyeCanSee"), ("sub-auto", "no"), ("volume", "0"), ("mute", "yes")];
+            let options = [("hwdec", HWDEC), ("keep-open", "yes"), ("audio-client-name", "EyeCanSee"), ("sub-auto", "no"), ("volume", "0"), ("mute", "yes")];
             let mut before = Mpv::new(&options, || {}).unwrap();
             before.load(Input::File(file.clone())).unwrap();
             let before = tracks_chosen(&before);
@@ -903,5 +913,34 @@ mod tests {
         assert_eq!(judge(false, None, at_end(true, false, true)), None);
         assert_eq!(judge(false, None, at_end(false, false, false)), None);
         assert_eq!(judge(false, None, at_end(true, true, false)), None);
+    }
+
+    /// R22 (29/11/2026): on Linux mpv is given its decoders without Vulkan, and takes the list.
+    /// With `auto-copy-safe` mpv 0.41 tried `vulkan-copy` first for every H.264 or HEVC video,
+    /// and two players starting Vulkan at once could crash the system's Vulkan loader. mpv's own
+    /// log says which decoders it tried. Skipped without libmpv (the CI).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vulkan_is_not_among_the_decoders_tried() {
+        assert!(!HWDEC.starts_with("auto") && !HWDEC.contains("vulkan"), "{HWDEC}");
+        if !crate::mpv::available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        let log = std::env::temp_dir().join(format!("eyecansee-r22-{}.log", std::process::id()));
+        let video = concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"); // H.264
+        let mut mpv = Mpv::new(&[("hwdec", HWDEC), ("ao", "null"), ("log-file", log.to_str().unwrap())], || {}).unwrap();
+        mpv.load(Input::File(video.into())).unwrap();
+        let t = Instant::now();
+        while mpv.string("hwdec-current").is_none() && t.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(mpv.string("hwdec").as_deref(), Some(HWDEC), "mpv refused the list");
+        drop(mpv);
+        let said = std::fs::read_to_string(&log).unwrap();
+        let _ = std::fs::remove_file(&log);
+        assert!(said.contains("Looking at hwdec"), "mpv chose no decoder: {said}");
+        let vulkan: Vec<_> = said.lines().filter(|l| l.contains("hwdec") && l.contains("vulkan")).collect();
+        assert!(vulkan.is_empty(), "{vulkan:#?}");
     }
 }

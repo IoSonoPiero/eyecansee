@@ -110,7 +110,13 @@ impl Mpv {
             // unrotated frame (libmpv_sw.c, mpv 0.41): a phone's portrait video (rotation 90 in
             // the file) aborted on an assertion. The rotation is applied by us: see `rotation`.
             for (k, v) in [("vo", "libmpv"), ("terminal", "no"), ("video-rotate", "no")].iter().chain(UNTRUSTED).chain(options) {
-                (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr());
+                let refused = (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr()) < 0;
+                // A list of decoders (`mpv_player::HWDEC`) refused by an older mpv: its own list,
+                // as before (no Vulkan decoding there), not decoding by the processor alone.
+                if refused && *k == "hwdec" {
+                    log!("mpv refused hwdec {v:?}: auto-copy-safe");
+                    (api.set_option_string)(handle, c"hwdec".as_ptr(), c"auto-copy-safe".as_ptr());
+                }
             }
             if (api.initialize)(handle) < 0 {
                 return Err("mpv_initialize failed".into());
@@ -842,7 +848,7 @@ pub(crate) mod tests {
         let signal = Arc::new(Signal::default());
         let s = signal.clone();
         // `EYECANSEE_HWDEC=no`: decoded by the processor too, as on a computer without a card that decodes it.
-        let hwdec = std::env::var("EYECANSEE_HWDEC").unwrap_or_else(|_| "auto-copy-safe".into());
+        let hwdec = std::env::var("EYECANSEE_HWDEC").unwrap_or_else(|_| crate::mpv_player::HWDEC.into());
         // `EYECANSEE_MPV_OPTS=zimg-scaler=bilinear,zimg-dither=no`: more of mpv's options.
         let extra = std::env::var("EYECANSEE_MPV_OPTS").unwrap_or_default();
         let mut options = vec![("hwdec", hwdec.as_str()), ("ao", "null"), ("untimed", "yes"), ("video-sync", "desync")];
