@@ -95,9 +95,10 @@
           <li>Export as a 3D model keeps textures and materials in OBJ, shows its progress and can be cancelled</li>
           <li>The CAD engine is now Open CASCADE 8.0.2</li>
           <li>Messages put each sentence on a line of its own and show names and folders in bold, and lists of names can be copied whole</li>
-          <li>Many fixes in the editor, in saving and metadata, in copies and in videos</li>
+          <li>Faster with large folders, 3D models, drawings and the editor; many fixes in saving, metadata, copies and videos</li>
           <li>Security: crafted pictures, 3D models, drawings and servers can no longer close EyeCanSee or fill the memory, and downloads are checked before they are unpacked</li>
           <li>Linux: the temporary copies of videos and of CAD models can no longer be read by other users of the computer</li>
+          <li>Linux: a video can no longer close EyeCanSee while mpv tries to decode it with Vulkan</li>
         </ul>
       </description>
     </release>
