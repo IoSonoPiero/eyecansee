@@ -15,6 +15,13 @@ use resvg::{tiny_skia, usvg};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+// ImageMagick (R21): in `decode/magick.rs`, still reached as `crate::decode::…`.
+mod magick;
+use magick::*;
+pub use magick::{is_magick, magick_meta};
+#[cfg(feature = "magick")]
+pub(crate) use magick::magick_init;
+
 // ponytail: 8192 is supported by any recent GPU; viewing larger photos at 100% needs tiling
 pub(crate) const MAX_SIDE: u32 = 8192;
 
@@ -689,179 +696,11 @@ fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
     })
 }
 
-/// Universal fallback. Recognises the format from the content: formats without a signature
-/// (e.g. TGA) only get here if their dedicated decoder already exists.
-#[cfg(feature = "magick")]
-pub(crate) fn magick_init() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        // On Windows ImageMagick ships beside the exe (zip and installer): without these it looks
-        // for its coders only where the registry of an installed ImageMagick says.
-        #[cfg(windows)]
-        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
-            for (var, sub) in [
-                ("MAGICK_CODER_MODULE_PATH", "modules/coders"),
-                ("MAGICK_CODER_FILTER_PATH", "modules/filters"),
-                ("MAGICK_CONFIGURE_PATH", ""),
-            ] {
-                if std::env::var_os(var).is_none() && dir.join("modules").is_dir() {
-                    // SAFETY: once, before ImageMagick starts; no other code of ours reads these.
-                    unsafe { std::env::set_var(var, dir.join(sub)) };
-                }
-            }
-        }
-        magick_rust::magick_wand_genesis();
-        let policy = std::ffi::CString::new(magick_policy()).expect("no zero in the policy");
-        // SAFETY: ImageMagick started above; the policy and the exception live through the call.
-        let set = unsafe {
-            let e = magick_rust::bindings::AcquireExceptionInfo();
-            let set = magick_rust::bindings::SetMagickSecurityPolicy(policy.as_ptr(), e);
-            magick_rust::bindings::DestroyExceptionInfo(e);
-            set == magick_rust::bindings::MagickBooleanType::MagickTrue
-        };
-        if set {
-            MAGICK_POLICY.store(true, std::sync::atomic::Ordering::Relaxed);
-        } else {
-            log!("ImageMagick: its policy was not set: no file is given to it by its content");
-        }
-    });
-}
-
-/// ImageMagick has the policy of `magick_policy`: without it, it is given no file by its content
-/// (with no format named), whatever it is.
-#[cfg(feature = "magick")]
-static MAGICK_POLICY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// What ImageMagick may do here: read the formats of `magick_reads`, write those EyeCanSee asks
-/// it for (a PSD saved again, the profiles `magick_meta` takes out, MIFF in the tests), start no
-/// other program, apply no filter module, read no list of files named in a file. The same on every
-/// system, whatever `policy.xml` the package brings.
-#[cfg(feature = "magick")]
-fn magick_policy() -> String {
-    let read = magick_reads().join(",");
-    format!(
-        r#"<policymap>
-  <policy domain="delegate" rights="none" pattern="*"/>
-  <policy domain="filter" rights="none" pattern="*"/>
-  <policy domain="path" rights="none" pattern="@*"/>
-  <policy domain="coder" rights="none" pattern="*"/>
-  <policy domain="coder" rights="read" pattern="{{{read}}}"/>
-  <policy domain="coder" rights="read|write" pattern="{{PSD,MIFF}}"/>
-  <policy domain="coder" rights="write" pattern="{{EXIF,XMP,8BIM,IPTC,ICC,ICM}}"/>
-</policymap>"#
-    )
-}
-
-/// The formats ImageMagick may read, by its names: the pictures EyeCanSee opens, by their
-/// extensions (those handed to it, `MAGICK`; the RAW files it develops when rawler cannot; the
-/// others, which may reach it by their content under a wrong extension, `decode_any`), never an
-/// SVG (`resvg` draws those). Not ImageMagick's drawings, documents, scripts, texts or addresses
-/// (MVG, MSL, PS, PDF, TEXT, URL…), which can read other files or start other programs.
-#[cfg(feature = "magick")]
-fn magick_reads() -> Vec<String> {
-    let image = image::ImageFormat::all().filter(|f| f.reading_enabled()).flat_map(|f| f.extensions_str().iter().copied());
-    let raw = rawler::decoders::supported_extensions().iter().copied();
-    let mut names: Vec<String> = MAGICK.iter().chain(EXTRA).chain(HEIF).chain(SONY_RAW).copied().chain(image).chain(raw).chain(["jxl", "jpeg", "tiff"]).map(str::to_uppercase).collect();
-    names.retain(|n| kind(&format!("x.{}", n.to_lowercase())).is_some_and(|k| k != Kind::Svg));
-    names.sort();
-    names.dedup();
-    names
-}
-
-#[cfg(feature = "magick")]
-fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
-    use magick_rust::MagickWand;
-    magick_init();
-    if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("ImageMagick: not used by the content without its policy".into());
-    }
-    let mut wand = MagickWand::new();
-    // The extension as a hint: some formats cannot be told from the content (PICT starts with
-    // 512 empty bytes). A wrong one fails here and the caller tries again without it.
-    if let Some(f) = format {
-        wand.set_format(f)?;
-    }
-    magick_size(bytes, format)?;
-    wand.read_image_blob(bytes)?;
-    // Files with several images (GIF, MNG, layered PSD): the first is shown. An XCF gives one
-    // image per layer and no merged one: its layers are flattened, keeping the transparency.
-    wand.set_first_iterator();
-    if wand.get_image_format().is_ok_and(|f| f == "XCF") {
-        let mut none = magick_rust::PixelWand::new();
-        none.set_color("none")?;
-        wand.set_image_background_color(&none)?;
-        wand = wand.merge_image_layers(magick_rust::LayerMethod::Flatten)?;
-    }
-    wand.auto_orient();
-    let (w, h) = (wand.get_image_width(), wand.get_image_height());
-    let data = wand.export_image_pixels(0, 0, w, h, "RGBA").ok_or("ImageMagick: pixel export failed")?;
-    Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w as u32, h as u32, data).ok_or("ImageMagick: buffer")?))
-}
-
-/// The size of every picture in the file (and of its canvas), from the headers only, checked
-/// before ImageMagick reads the pixels. A file it cannot ping is left to `read_image_blob`.
-#[cfg(feature = "magick")]
-fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<()> {
-    let mut ping = magick_rust::MagickWand::new();
-    if let Some(f) = format {
-        ping.set_format(f)?;
-    }
-    if ping.ping_image_blob(bytes).is_err() {
-        return Ok(());
-    }
-    ping.set_first_iterator();
-    loop {
-        let (pw, ph, ..) = ping.get_image_page();
-        crate::pixel_limit::check(ping.get_image_width() as u64, ping.get_image_height() as u64)?;
-        crate::pixel_limit::check(pw as u64, ph as u64)?;
-        if !ping.next_image() {
-            return Ok(());
-        }
-    }
-}
-
-/// Is `name` one of the formats handed to ImageMagick (`MAGICK`)?
-pub fn is_magick(name: &str) -> bool {
-    kind(name) == Some(Kind::Magick)
-}
-
-/// The metadata of a file ImageMagick reads, as it hands out its profiles: EXIF, XMP, the
-/// Photoshop block (or the bare IPTC) and the colour profile. The profile only when it is RGB:
-/// the pixels are exported as RGB (`magick`), so a CMYK or grey profile would not describe them.
-#[cfg(feature = "magick")]
-pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
-    use magick_rust::MagickWand;
-    magick_init();
-    let wand = MagickWand::new();
-    let mut x = crate::meta_write::Extra::default();
-    // Read by its content: not without the policy (`MAGICK_POLICY`).
-    if !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) || wand.ping_image_blob(bytes).is_err() {
-        return x;
-    }
-    let profile = |p: &str| wand.write_image_blob(p).ok().filter(|b| !b.is_empty());
-    // ImageMagick keeps the EXIF with the "Exif\0\0" of a JPEG segment in front.
-    x.exif = profile("exif").map(|e| e.strip_prefix(b"Exif\0\0").map(<[u8]>::to_vec).unwrap_or(e));
-    x.xmp = profile("xmp");
-    x.irb = profile("8bim").or_else(|| profile("iptc").map(|i| crate::meta_write::irb_of_iim(&i)));
-    x.icc = profile("icc").filter(|p| crate::encode::profile_fits(p, false));
-    x
-}
-
-#[cfg(not(feature = "magick"))]
-pub fn magick_meta(_: &[u8]) -> crate::meta_write::Extra {
-    crate::meta_write::Extra::default()
-}
-
 // Builds without libheif or ImageMagick (features `heif`, `magick`), for example the first one on
 // Windows: those formats stay out of the list and a file recognised from its content gives this error.
 #[cfg(not(feature = "heif"))]
 fn heif(_: &[u8]) -> Result<DynamicImage> {
     Err("HEIF/AVIF: not included in this build".into())
-}
-
-#[cfg(not(feature = "magick"))]
-fn magick(_: &[u8], _: Option<&str>) -> Result<DynamicImage> {
-    Err("ImageMagick: not included in this build".into())
 }
 
 #[cfg(test)]
