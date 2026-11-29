@@ -98,7 +98,7 @@
           <li>Faster with large folders, 3D models, drawings and the editor; many fixes in saving, metadata, copies and videos</li>
           <li>Security: crafted pictures, 3D models, drawings and servers can no longer close EyeCanSee or fill the memory, and downloads are checked before they are unpacked</li>
           <li>Linux: the temporary copies of videos and of CAD models can no longer be read by other users of the computer</li>
-          <li>Linux: a video can no longer close EyeCanSee while mpv tries to decode it with Vulkan</li>
+          <li>Linux: in rare cases a video could crash EyeCanSee while mpv first tried Vulkan decoding; mpv now goes straight to the graphics card's own decoders</li>
         </ul>
       </description>
     </release>
