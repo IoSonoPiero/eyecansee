@@ -277,8 +277,7 @@ pub(crate) mod tests {
     fn titles_with_their_version() {
         let it = crate::i18n::I18n::new("it");
         let titles: Vec<String> = crate::component::addons().iter().map(|a| super::title(&it, a)).collect();
-        let video = if cfg!(windows) { "Motore video 1.0" } else { "Motore video 1.1" };
-        assert_eq!(titles, vec![video.to_string(), "FFmpeg 9.0".to_string(), "Motore CAD 1.1".to_string()]);
+        assert_eq!(titles, ["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"]);
     }
 
     use super::*;
