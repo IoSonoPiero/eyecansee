@@ -180,9 +180,21 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
         Some(Kind::Heif)
     } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
         Some(Kind::Jxl)
+    } else if svg_content(bytes) {
+        Some(Kind::Svg)
     } else {
         None
     }
+}
+
+/// An SVG under another name: a markup text (after a UTF-8 BOM and spaces, it starts with `<`)
+/// whose first element within its first 8 KiB is `svg`. The XML declaration, comments and the
+/// doctype are not elements; usvg then judges the rest.
+fn svg_content(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(8192)];
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
+    let element = head.windows(2).position(|w| w[0] == b'<' && w[1].is_ascii_alphabetic());
+    head.starts_with(b"<") && element.is_some_and(|i| head[i + 1..].strip_prefix(b"svg").is_some_and(|r| r.first().is_some_and(|c| c.is_ascii_whitespace() || matches!(c, b'>' | b'/'))))
 }
 
 fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -674,13 +686,70 @@ pub(crate) fn magick_init() {
             }
         }
         magick_rust::magick_wand_genesis();
+        let policy = std::ffi::CString::new(magick_policy()).expect("no zero in the policy");
+        // SAFETY: ImageMagick started above; the policy and the exception live through the call.
+        let set = unsafe {
+            let e = magick_rust::bindings::AcquireExceptionInfo();
+            let set = magick_rust::bindings::SetMagickSecurityPolicy(policy.as_ptr(), e);
+            magick_rust::bindings::DestroyExceptionInfo(e);
+            set == magick_rust::bindings::MagickBooleanType::MagickTrue
+        };
+        if set {
+            MAGICK_POLICY.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            log!("ImageMagick: its policy was not set: no file is given to it by its content");
+        }
     });
+}
+
+/// ImageMagick has the policy of `magick_policy`: without it, it is given no file by its content
+/// (with no format named), whatever it is.
+#[cfg(feature = "magick")]
+static MAGICK_POLICY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What ImageMagick may do here: read the formats of `magick_reads`, write those EyeCanSee asks
+/// it for (a PSD saved again, the profiles `magick_meta` takes out, MIFF in the tests), start no
+/// other program, apply no filter module, read no list of files named in a file. The same on every
+/// system, whatever `policy.xml` the package brings.
+#[cfg(feature = "magick")]
+fn magick_policy() -> String {
+    let read = magick_reads().join(",");
+    format!(
+        r#"<policymap>
+  <policy domain="delegate" rights="none" pattern="*"/>
+  <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="path" rights="none" pattern="@*"/>
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read" pattern="{{{read}}}"/>
+  <policy domain="coder" rights="read|write" pattern="{{PSD,MIFF}}"/>
+  <policy domain="coder" rights="write" pattern="{{EXIF,XMP,8BIM,IPTC,ICC,ICM}}"/>
+</policymap>"#
+    )
+}
+
+/// The formats ImageMagick may read, by its names: the pictures EyeCanSee opens, by their
+/// extensions (those handed to it, `MAGICK`; the RAW files it develops when rawler cannot; the
+/// others, which may reach it by their content under a wrong extension, `decode_any`), never an
+/// SVG (`resvg` draws those). Not ImageMagick's drawings, documents, scripts, texts or addresses
+/// (MVG, MSL, PS, PDF, TEXT, URL…), which can read other files or start other programs.
+#[cfg(feature = "magick")]
+fn magick_reads() -> Vec<String> {
+    let image = image::ImageFormat::all().filter(|f| f.reading_enabled()).flat_map(|f| f.extensions_str().iter().copied());
+    let raw = rawler::decoders::supported_extensions().iter().copied();
+    let mut names: Vec<String> = MAGICK.iter().chain(EXTRA).chain(HEIF).chain(SONY_RAW).copied().chain(image).chain(raw).chain(["jxl", "jpeg", "tiff"]).map(str::to_uppercase).collect();
+    names.retain(|n| kind(&format!("x.{}", n.to_lowercase())).is_some_and(|k| k != Kind::Svg));
+    names.sort();
+    names.dedup();
+    names
 }
 
 #[cfg(feature = "magick")]
 fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
     use magick_rust::MagickWand;
     magick_init();
+    if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("ImageMagick: not used by the content without its policy".into());
+    }
     let mut wand = MagickWand::new();
     // The extension as a hint: some formats cannot be told from the content (PICT starts with
     // 512 empty bytes). A wrong one fails here and the caller tries again without it.
@@ -740,7 +809,8 @@ pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
     magick_init();
     let wand = MagickWand::new();
     let mut x = crate::meta_write::Extra::default();
-    if wand.ping_image_blob(bytes).is_err() {
+    // Read by its content: not without the policy (`MAGICK_POLICY`).
+    if !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) || wand.ping_image_blob(bytes).is_err() {
         return x;
     }
     let profile = |p: &str| wand.write_image_blob(p).ok().filter(|b| !b.is_empty());
@@ -968,6 +1038,40 @@ pub(crate) mod tests {
         assert_eq!(thumbnail(&png, "x.png", 2).unwrap().width(), 2);
     }
 
+    /// An SVG under another picture's name is recognised by its content and drawn by resvg, as
+    /// under its own name (at `SVG_SIDE`): ImageMagick may not read SVGs (`magick_reads`).
+    #[test]
+    fn an_svg_named_jpg_is_drawn_by_resvg() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
+        let starts = [
+            String::new(),
+            "\u{FEFF}".into(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- Created with an editor -->\n".into(),
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n<!ENTITY ns \"x\">\n]>\n".into(),
+        ];
+        for start in starts {
+            let bytes = format!("{start}{svg}").into_bytes();
+            let img = decode(&bytes, "x.jpg").map(|i| (i.size, i.pixels[0]));
+            assert_eq!(img, Ok(([2048, 1024], eframe::egui::Color32::RED)), "starting with {start:?}");
+            assert!(sniff(&bytes) == Some(Kind::Svg), "not recognised: {start:?}");
+            assert_eq!(decode_full(&bytes, "x.jpg").map(|i| (i.width(), i.height())), Ok((2048, 1024)));
+            assert_eq!(thumbnail(&bytes, "x.png", 64).map(|i| (i.width(), i.height())), Ok((64, 32)));
+        }
+        // Other XML, a page with an SVG inside, a text: not taken for SVGs, and not opened.
+        let others: [&[u8]; 6] = [
+            br#"<?xml version="1.0"?><note><to>x</to></note>"#,
+            br#"<!DOCTYPE html><html><body><svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/></body></html>"#,
+            br#"<svgfoo xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>"#,
+            b"< not a tag",
+            b"a text about <svg> files",
+            b"<",
+        ];
+        for bytes in others {
+            assert!(sniff(bytes).is_none(), "taken for an SVG: {:?}", String::from_utf8_lossy(bytes));
+            assert!(decode(bytes, "x.jpg").is_err());
+        }
+    }
+
     /// Regenerates `assets/eyecansee.ico` (icon of the Windows executable, see `build.rs`) from the
     /// SVG, to be run again if the SVG changes: `cargo test --no-default-features make_ico -- --ignored`.
     /// With `--features test-copy` it makes the red `assets/eyecansee-prova.ico` and `.png`.
@@ -1172,5 +1276,86 @@ pub(crate) mod tests {
         psd.extend([0, 0]);
         psd.extend([0u8; 64]);
         assert!(too_large(decode_full(&psd, "x.psd")));
+    }
+
+    /// ImageMagick, as `magick_init` leaves it, reads only pictures of the formats EyeCanSee
+    /// opens (by the extension it knows them by), not drawings, documents, scripts or addresses
+    /// (which can read other files or start other programs), and starts no other program: asked
+    /// to the library linked, its policy and the formats it knows.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn magick_reads_only_pictures_eyecansee_opens() {
+        use magick_rust::bindings::{IsRightsAuthorized, MagickBooleanType, PolicyDomain, PolicyRights};
+        use std::ffi::{CStr, CString};
+        magick_init();
+        let may = |domain, rights, what: &str| {
+            let c = CString::new(what).unwrap();
+            // SAFETY: ImageMagick started above; the name lives through the call.
+            unsafe { IsRightsAuthorized(domain, rights, c.as_ptr()) == MagickBooleanType::MagickTrue }
+        };
+        let mut n = 0;
+        // SAFETY: as above; the list is left to the end of the test.
+        let all = unsafe { magick_rust::bindings::MagickQueryFormats(c"*".as_ptr(), &mut n) };
+        let formats: Vec<String> = (0..n).map(|i| unsafe { CStr::from_ptr(*all.add(i)) }.to_string_lossy().into_owned()).collect();
+        assert!(formats.len() > 50, "{formats:?}");
+        let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);
+        let others: Vec<&String> = formats.iter().filter(|f| may(PolicyDomain::Coder, PolicyRights::Read, f) && !picture(f)).collect();
+        assert!(others.is_empty(), "read by ImageMagick, not pictures EyeCanSee opens: {others:?}");
+        for f in ["MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
+            assert!(!may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} read");
+        }
+        for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {
+            assert!(may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} not read");
+        }
+        for f in ["PSD", "EXIF", "XMP", "8BIM", "IPTC", "ICC"] {
+            assert!(may(PolicyDomain::Coder, PolicyRights::Write, f), "{f} not written");
+        }
+        assert!(!may(PolicyDomain::Delegate, PolicyRights::Execute, "gs"), "other programs started");
+        assert!(!may(PolicyDomain::Path, PolicyRights::Read, "@/etc/hosts"), "paths read from a list");
+        // A drawing of ImageMagick, given as a picture, is not read by its content.
+        let mvg = b"push graphic-context\nviewbox 0 0 4 4\nfill red\nrectangle 0,0 3,3\npop graphic-context\n";
+        assert!(magick(mvg, None).is_err(), "a drawing read");
+    }
+
+    /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
+    /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
+    /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
+    /// `EYECANSEE_SAMPLES=… cargo test formats_outcome_live -- --ignored --nocapture | grep '^outcome'`
+    #[test]
+    #[ignore]
+    fn formats_outcome_live() {
+        let root = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set");
+        let (mut files, mut dirs) = (Vec::new(), vec![std::path::PathBuf::from(&root)]);
+        while let Some(d) = dirs.pop() {
+            for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if is_image(&p.to_string_lossy()) && !crate::model::is_model(&p.to_string_lossy()) && !crate::cad::is_cad(&p.to_string_lossy()) {
+                    files.push(p);
+                }
+            }
+        }
+        files.sort();
+        let said = |r: std::result::Result<DynamicImage, String>| match r {
+            Ok(img) => format!("ok {}x{}", img.width(), img.height()),
+            Err(e) => format!("error {}", e.chars().take(100).collect::<String>().replace(['\n', '\t'], " ")),
+        };
+        for p in files {
+            let name = p.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+            let bytes = std::fs::read(&p).unwrap();
+            let own = said(decode_full(&bytes, &name));
+            let renamed = said(decode_full(&bytes, "renamed.jpg"));
+            let thumb = thumbnail(&bytes, &name, 256).map(|t| format!("{}x{}", t.width(), t.height())).unwrap_or_else(|e| format!("error {}", e.chars().take(60).collect::<String>()));
+            let meta = if is_magick(&name) {
+                let m = magick_meta(&bytes);
+                format!("exif {} xmp {} irb {} icc {}", m.exif.is_some(), m.xmp.is_some(), m.irb.is_some(), m.icc.is_some())
+            } else if crate::psd::is_psd(&name) {
+                let written = decode_full(&bytes, &name).map_err(|e| e.to_string()).and_then(|img| crate::psd::encode(&img, &bytes));
+                format!("written again {}", written.is_ok())
+            } else {
+                String::new()
+            };
+            println!("outcome\t{name}\t{own}\t{renamed}\t{thumb}\t{meta}");
+        }
     }
 }
