@@ -1,6 +1,6 @@
 # 3D models
 
-3D models appear in the grid next to the pictures, with a picture of the model as their thumbnail. In the viewer the graphics card draws them, and you can turn them and look at them from every side.
+3D models appear in the grid next to the pictures, with a picture of the model as their thumbnail. In the viewer the graphics card draws them, and you can turn them and look at them from every side. While a model is being read, the viewer shows the background of the 3D view with a spinner and **Loading the file…**, until the model appears.
 
 ![3D models](../img/model-3d.webp)
 

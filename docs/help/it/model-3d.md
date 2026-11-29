@@ -1,6 +1,6 @@
 # Modelli 3D
 
-I modelli 3D compaiono nella griglia insieme alle foto, con un'immagine del modello come miniatura. Nel visore li disegna la scheda video, e puoi girarli e guardarli da ogni lato.
+I modelli 3D compaiono nella griglia insieme alle foto, con un'immagine del modello come miniatura. Nel visore li disegna la scheda video, e puoi girarli e guardarli da ogni lato. Mentre un modello si legge, il visore mostra lo sfondo della vista 3D con un cerchio che gira e **Caricamento del file in corso…**, finché il modello compare.
 
 ![Modelli 3D](../img/model-3d.webp)
 
