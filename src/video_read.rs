@@ -939,29 +939,41 @@ mod tests {
                 }
             }
         }
+        // No time limits, which a loaded machine can pass (R20, 29/11/2026: the close comes back in
+        // under 1 ms, but this test once failed in the whole suite): the read waits for `release`,
+        // so the close must come back while the read is still under way, and the read ends only
+        // after it, by itself. A close that waited for the read would never come back: 10 s, then
+        // the test fails saying so.
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&std::env::temp_dir().to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "v.mp4", 100, false));
         let (ended, dropped) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (under, done) = (Under(ended.clone(), dropped.clone()), ended.clone());
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let go = release.clone();
         let work = async move {
             let _under = under;
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            let _ = started_tx.send(());
+            go.notified().await;
             done.store(true, Ordering::Relaxed);
             Ok::<_, String>(())
         };
         let r = reader.clone();
         let waiting = std::thread::spawn(move || r.until_closed(work));
-        std::thread::sleep(Duration::from_millis(100));
-        let t = Instant::now();
+        // Closed only once the read is under way: before, the close would not even start it.
+        started.recv_timeout(Duration::from_secs(10)).expect("the read did not start");
         reader.cancel();
-        let r = waiting.join().unwrap();
-        let closed = t.elapsed();
+        let (back_tx, back) = std::sync::mpsc::channel();
+        std::thread::spawn(move || back_tx.send(waiting.join().unwrap()));
+        let r = back.recv_timeout(Duration::from_secs(10)).expect("the close waited for the read");
+        assert_eq!(r, Err(said(("error-cancelled", String::new()))));
+        assert!(!ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed), "the read ended or was let go at the close");
+        release.notify_one();
+        let t = Instant::now();
         while !ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(r, Err(said(("error-cancelled", String::new()))));
-        assert!(closed < Duration::from_millis(300), "the close waited {closed:?} for the read");
         assert!(!dropped.load(Ordering::Relaxed), "the read was let go half way at the close");
         assert!(ended.load(Ordering::Relaxed), "the read did not end by itself");
     }
