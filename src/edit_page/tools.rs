@@ -228,7 +228,7 @@ impl App {
             }
             if let Some(id) = w.working_text() {
                 ui.add(egui::Spinner::new().color(Color32::WHITE));
-                ui.label(i18n.t(id));
+                ui.label(crate::theme::alert(i18n.t(id)));
             }
             if let Some((note, until)) = &w.note {
                 if ui.input(|i| i.time) < *until {

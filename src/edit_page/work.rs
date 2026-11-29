@@ -1,8 +1,9 @@
 //! The editor's work done aside (audit 5.14, #295): the photo resampled after Resize, Undo or
 //! Redo (`follow_size`), the part chosen copied (Copy, Cut), an image of another program pasted.
 //! The frame asks, a thread of its own does it, a later frame takes the result; meanwhile the
-//! status bar says "Preparing…". Until 0.78.0 all of it was done inside the frame, the window
-//! still for that time (a photo of 20 000 pixels a side, a part of 8000, 200 megapixels pasted).
+//! status bar says which, in yellow (`working_text`). Until 0.78.0 all of it was done inside the
+//! frame, the window still for that time (a photo of 20 000 pixels a side, a part of 8000, 200
+//! megapixels pasted).
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -62,10 +63,17 @@ impl Window {
         !self.aside.jobs.is_empty()
     }
 
-    /// What the status bar says, next to its spinner, while a save is prepared or work aside is
-    /// under way: a Fluent id, `None` when nothing is.
+    /// What the status bar says, in yellow next to its spinner, while a save is prepared or work
+    /// aside is under way, the one it is about: a Fluent id, `None` when nothing is. "Preparing
+    /// to save…" for any of it was wrong after Resize (Piero, 29/11/2026).
     pub(super) fn working_text(&self) -> Option<&'static str> {
-        (self.preparing || self.working()).then_some("status-preparing")
+        Some(match () {
+            _ if self.preparing => "status-preparing",
+            _ if !self.working() => return None,
+            _ if self.aside.resampling.is_some() => "edit-working-resize",
+            _ if self.aside.copying_part => "edit-working-copy",
+            _ => "edit-working-paste",
+        })
     }
 
     /// The results arrived since the last frame: the photo shown, the others returned. A job
