@@ -230,7 +230,7 @@ impl App {
             let r = Rect::from_two_pos(start, at);
             let mut marked = before.clone();
             marked.extend((up..total).filter(|&p| cell_rect(p).shrink(6.0).intersects(r)).filter_map(|p| self.item_path(p - up)));
-            self.marked = marked;
+            self.marked = marked.into();
             let accent = crate::theme::accent(ui.visuals());
             ui.painter().rect(r, 2.0, accent.gamma_multiply(0.15), egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             // Near the top or bottom edge the grid scrolls, to reach the cells out of sight.
@@ -695,7 +695,7 @@ impl App {
         let order = thumb_order(selected, visible, near, keep, nfiles, |i| self.thumbs.contains_key(&i), |i| {
             self.generated.contains(&i)
         });
-        loader.set_thumb_queue(self.generation, order.into_iter().map(|i| (i, listing.files[i].clone())).collect());
+        loader.set_thumb_queue(self.generation, order, || listing.files.clone());
         self.thumb_queue_key = Some(key);
     }
 }
@@ -743,10 +743,39 @@ fn thumb_order(
         .collect()
 }
 
+/// Drag of the grid's scroll bar; `lost` when the pointer has left the window and egui has
+/// stopped following it.
+pub(crate) struct BarDrag {
+    /// Distance of the mouse from the top edge of the handle.
+    grab: f32,
+    lost: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{engine_sign, thumb_order, too_large_sign};
     use crate::icons::Icon;
+
+    /// Audit 1.9: a row scrolled rewrites the thumbnail queue with the positions only: it held a
+    /// copy of the file (path, size, date) of nearly every file of the folder, at every row.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn thumbnail_queue_without_copies_of_the_files() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("grid::tests::thumbnail_queue_without_copies_of_the_files") {
+            return;
+        }
+        const N: usize = 3000;
+        let names: Vec<String> = (0..N).map(|i| format!("a-photo-with-the-long-name-a-camera-gives-it-{i:05}.png")).collect();
+        let mut h = Harness::new(&folder("queue-copies", &names.iter().map(String::as_str).collect::<Vec<_>>()));
+        h.until(|app| app.files().len() == N && app.listing_pending.is_empty(), "the folder listed");
+        h.frame(Vec::new());
+        h.app.prefetch_thumbs(10..14, 8, 1, 0, N);
+        let ((), held) = crate::test_alloc::peak(|| h.app.prefetch_thumbs(20..24, 8, 1, 0, N));
+        let per_file = held / N;
+        eprintln!("{held} bytes held to queue {N} thumbnails, {per_file} a file");
+        assert!(per_file < 64, "{held} bytes held to queue {N} thumbnails: {per_file} a file");
+    }
 
     #[test]
     fn engine_sign_audio() {

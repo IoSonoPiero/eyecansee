@@ -1,5 +1,6 @@
 //! Viewer: the image at full window, zoom and pan, its keys, the images read ahead.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{self, Key};
@@ -7,97 +8,45 @@ use eframe::egui::{self, Key};
 use crate::navigation::Go;
 use crate::actions::Act;
 use crate::{AROUND, App, browser, paint, zoom};
+// Full screen moved to its module (R18), still reached as `crate::viewer::…`.
+pub(crate) use crate::full_screen::{ahead, bare, enter_full, full_label, full_screen, full_step, toggle_full};
+
+/// The images the viewer moves among (`App::viewer_set`): the whole folder, or the marked ones
+/// (positions in `files()`, in order).
+pub(crate) enum Among {
+    Folder(usize),
+    Marked(Arc<[usize]>),
+}
+
+impl Among {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Among::Folder(n) => *n,
+            Among::Marked(m) => m.len(),
+        }
+    }
+
+    /// The `k`-th of them, as a position in `files()`.
+    pub(crate) fn get(&self, k: usize) -> usize {
+        match self {
+            Among::Folder(_) => k,
+            Among::Marked(m) => m[k],
+        }
+    }
+
+    /// Where the file at `i` in `files()` is among them.
+    pub(crate) fn find(&self, i: usize) -> Option<usize> {
+        match self {
+            Among::Folder(n) => (i < *n).then_some(i),
+            Among::Marked(m) => m.binary_search(&i).ok(),
+        }
+    }
+}
 
 /// An Esc left full screen and has not been let go yet: it does not close EyeCanSee (#320).
 // ponytail: one flag for the one window; a release missed while the window had no focus costs one
 // more Esc, never a close.
 static ESC_FROM_FULL: AtomicBool = AtomicBool::new(false);
-
-/// The window is at full screen (F11).
-pub(crate) fn full_screen(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
-}
-
-/// F11 and the Full screen entry of the menus (#358): full screen in and out.
-pub(crate) fn toggle_full(ctx: &egui::Context) {
-    if full_screen(ctx) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-    } else {
-        enter_full(ctx);
-    }
-}
-
-/// The Fluent id of the Full screen entry: at full screen it is the way out (#358).
-pub(crate) fn full_label(full: bool) -> &'static str {
-    if full { "menu-leave-full-screen" } else { "menu-full-screen" }
-}
-
-/// Asks for full screen (#171). On Windows the window is as large as the monitor a moment before
-/// its first picture of that size is ready (33 ms on a fast card, 50 to 130 on a laptop's), and
-/// until then Windows shows the last picture drawn, stretched over the new size (DirectX 12, chosen
-/// for this in `render_gpu::adapter_selector`): the small window with its bars over the whole
-/// screen, which flashed. So two frames are drawn first as the full screen will be, squeezed into
-/// the window (`ahead`), and stretched they are the full screen's picture, only less sharp. Two, a
-/// refresh apart (`pace`): one alone was not always shown before the window changed size (a
-/// playing video). Recorded on 18/11. With Vulkan (chosen in the Options, or no DirectX 12) the
-/// last picture is not always stretched: at once, as up to 0.76.2. On Linux too, where the
-/// desktop waits for the picture of the new size.
-pub(crate) fn enter_full(ctx: &egui::Context) {
-    ask_full(ctx, crate::render_gpu::stretches());
-}
-
-/// `enter_full`: through the frames drawn `ahead`, or at once.
-fn ask_full(ctx: &egui::Context, ahead: bool) {
-    if ahead {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("enter-full"), 2u8));
-        ctx.request_repaint();
-    } else {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-    }
-}
-
-/// Once a frame: the frames left before full screen (`enter_full`); with the last one the window
-/// is told to change (eframe runs the commands after presenting the frame).
-pub(crate) fn full_step(ctx: &egui::Context) {
-    let id = egui::Id::unique("enter-full");
-    match ctx.data_mut(|d| d.remove_temp::<u8>(id)) {
-        Some(left) if left > 1 => {
-            ctx.data_mut(|d| d.insert_temp(id, left - 1));
-            ctx.request_repaint();
-        }
-        // Kept, at 0, for this frame's `bare` and `ahead`; gone at the next.
-        Some(1) => {
-            ctx.data_mut(|d| d.insert_temp(id, 0u8));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-        }
-        _ => {}
-    }
-}
-
-/// In the frames before full screen (`enter_full`).
-fn entering(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<u8>(egui::Id::unique("enter-full"))).is_some()
-}
-
-/// The viewer without its bars: at full screen, and in the frames before it.
-pub(crate) fn bare(ctx: &egui::Context) -> bool {
-    full_screen(ctx) || entering(ctx)
-}
-
-/// `draw` in `ui`; in the frames before full screen, laid out for the whole monitor and its
-/// pictures squeezed into the window (`paint::set_squeeze`).
-pub(crate) fn ahead<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let ctx = ui.ctx().clone();
-    let monitor = ctx.input(|i| i.viewport().monitor_size).filter(|_| entering(&ctx) && !full_screen(&ctx));
-    let Some(monitor) = monitor else { return draw(ui) };
-    let whole = egui::Rect::from_min_size(egui::Pos2::ZERO, monitor);
-    paint::set_squeeze(&ctx, Some(paint::squeeze(ctx.content_rect().size(), monitor)));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(whole));
-    child.set_clip_rect(whole);
-    let drawn = draw(&mut child);
-    paint::set_squeeze(&ctx, None);
-    drawn
-}
 
 impl App {
     /// Esc in the viewer, `close`: pressed in this pass (taken already).
@@ -309,20 +258,29 @@ impl App {
 
     /// The images the viewer moves among, as positions in `files()`: the marked ones when it
     /// shows one of them and they are more than one (as the slideshow), otherwise the folder.
-    pub(crate) fn viewer_set(&self) -> Vec<usize> {
+    /// Asked at every frame: the marked ones are found again only when the marks or the listing
+    /// change (`selection::Marked`, audit 4.11).
+    pub(crate) fn viewer_set(&self) -> Among {
         let files = self.files();
-        let marked: Vec<usize> = files.iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, _)| i).collect();
-        if marked.len() > 1 && self.viewing.is_some_and(|v| marked.contains(&v)) { marked } else { (0..files.len()).collect() }
+        if self.marked.len() > 1
+            && self.viewing.and_then(|v| files.get(v)).is_some_and(|f| self.marked.contains(&f.path))
+        {
+            let marked = self.marked.positions(files, self.generation);
+            if marked.len() > 1 {
+                return Among::Marked(marked);
+            }
+        }
+        Among::Folder(files.len())
     }
 
     /// Requests the open image and its neighbours (among those it moves through), frees the
     /// distant ones.
     pub(crate) fn prefetch_full(&mut self, current: usize) {
         let set = self.viewer_set();
-        let Some(at) = set.iter().position(|&i| i == current) else { return };
+        let Some(at) = set.find(current) else { return };
         let (Some(loader), Some(Ok(listing))) = (&self.loader, self.listings.get(&self.dir)) else { return };
         let n = set.len();
-        let near = |r: usize| (0..=r).flat_map(move |d| [at + d, at + n * r - d]).map(|p| set[p % n]).collect::<Vec<_>>();
+        let near = |r: usize| (0..=r).flat_map(move |d| [at + d, at + n * r - d]).map(|p| set.get(p % n)).collect::<Vec<_>>();
         for i in near(AROUND) {
             // A video's still is not needed here (the player shows it) and reading it would slow
             // down the player's start on a slow disk (dashcam on USB 2: 8 s, 2026-10-27).
@@ -399,7 +357,7 @@ impl App {
             Some(Err(e)) if let Some(need) = crate::view_memory::need_of(e) => self.big_picture_card(ui, current, need),
             // The message is in the bar (`viewer_error`): here only its start, grey, on one line.
             Some(Err(_)) => crate::error_bar::short_on_dark(ui, &self.viewer_error().unwrap_or_default()),
-            None => crate::theme::loading(ui, self.i18n.t("loading-file"), Some(egui::Color32::from_gray(220))),
+            None => self.loading_view(ui, current),
         });
         if chosen.is_some() {
             self.act = chosen;
@@ -592,19 +550,84 @@ mod tests {
     use super::*;
     use egui::{Event, Modifiers};
 
+    /// Audit 4.11: what a frame of the viewer asks of the images it moves among (`prefetch_full`
+    /// and the window's title, at every frame: 30 to 60 a second while a video plays) does not
+    /// grow with the folder, 50 000 files, with none marked and with all of them marked. Each
+    /// frame made a list of them twice, and with marks looked up every file among them twice.
     #[test]
-    fn full_screen_after_two_frames_drawn_ahead() {
-        // With DirectX 12 two frames without bars first; otherwise the command goes at once.
-        for (ahead, frames) in [(true, 2), (false, 0)] {
-            let ctx = egui::Context::default();
-            assert!(!bare(&ctx));
-            ask_full(&ctx, ahead);
-            let drawn = (0..5).filter(|_| {
-                full_step(&ctx);
-                bare(&ctx)
-            });
-            assert_eq!(drawn.count(), frames);
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_frame_of_the_viewer_does_not_list_the_folder_4_11() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::a_frame_of_the_viewer_does_not_list_the_folder_4_11") {
+            return;
         }
+        const N: usize = 50_000;
+        let mut h = Harness::new(&folder("viewer-4-11", &["a.png"]));
+        let dir = h.app.dir.clone();
+        let files: Vec<crate::source::File> = (0..N).map(|i| crate::source::File { path: format!("{dir}f{i:05}.png"), size: 1, modified: String::new() }).collect();
+        let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        h.app.listings.insert(dir, Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.viewing = Some(N / 2);
+        let frame = |h: &mut Harness| crate::test_alloc::peak(|| {
+            h.app.prefetch_full(N / 2);
+            h.app.update_title(&h.ctx);
+        }).1;
+        // The first frame asks for the neighbours and changes the title.
+        frame(&mut h);
+        let none = frame(&mut h);
+        for p in paths {
+            h.app.marked.insert(p);
+        }
+        frame(&mut h);
+        let all = frame(&mut h);
+        assert!(h.app.title.contains(&(N / 2 + 1).to_string()), "{}", h.app.title);
+        eprintln!("a frame of the viewer among {N} files: {none} bytes with nothing marked, {all} with every file marked");
+        assert!(none < 64 << 10 && all < 64 << 10, "a frame held {none} bytes with nothing marked, {all} with every file marked");
+    }
+
+    /// Audit 4.11: the marked files found once are those that would be found again, after every
+    /// change of the marks or of the listing: a mark taken off and put back, a file deleted,
+    /// renamed, the order changed, Ctrl+A, the marks taken off.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_marked_files_kept_are_those_of_now_4_11() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::the_marked_files_kept_are_those_of_now_4_11") {
+            return;
+        }
+        let mut h = Harness::new(&folder("among-4-11", &["a.png", "b.png", "c.png", "d.png", "e.png"]));
+        h.until(|app| app.files().len() == 5, "five files");
+        let same = |h: &Harness, what: &str| {
+            let files = h.app.files();
+            let marked: Vec<usize> = files.iter().enumerate().filter(|(_, f)| h.app.marked.contains(&f.path)).map(|(i, _)| i).collect();
+            let fresh = if marked.len() > 1 && h.app.viewing.is_some_and(|v| marked.contains(&v)) { marked } else { (0..files.len()).collect() };
+            let set = h.app.viewer_set();
+            assert_eq!((0..set.len()).map(|k| set.get(k)).collect::<Vec<_>>(), fresh, "{what}");
+        };
+        let path = |h: &Harness, i: usize| h.app.files()[i].path.clone();
+        for i in [0, 2, 4] {
+            let p = path(&h, i);
+            h.app.marked.insert(p);
+        }
+        h.app.viewing = Some(2);
+        same(&h, "three marked");
+        let c = path(&h, 2);
+        h.app.marked.remove(&path(&h, 4));
+        same(&h, "a mark taken off");
+        h.app.marked.insert(path(&h, 3));
+        same(&h, "another put on");
+        h.app.remove_item(&path(&h, 0), false);
+        h.app.viewing = h.app.files().iter().position(|f| f.path == c);
+        same(&h, "a file marked deleted");
+        h.app.set_sort(crate::settings::SortBy::Name, true);
+        same(&h, "the order the other way");
+        h.app.select_all();
+        same(&h, "Ctrl+A");
+        let d = path(&h, 0);
+        h.app.renamed(&d, &format!("{d}.x"));
+        same(&h, "a file renamed");
+        h.app.marked.clear();
+        same(&h, "no marks");
     }
 
     fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {

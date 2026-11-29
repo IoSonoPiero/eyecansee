@@ -17,12 +17,12 @@ impl App {
             return;
         }
         let Some(w) = &mut self.editor else { return };
-        let Some(Ok((original, ..))) = &w.original else { return };
+        let Some(original) = w.photo() else { return };
         if w.copying {
             return;
         }
         w.copying = true;
-        let (doc, original, tx, ctx) = (w.doc.clone(), original.clone(), self.tx.clone(), ctx.clone());
+        let (doc, tx, ctx) = (w.doc.clone(), self.tx.clone(), ctx.clone());
         let size = watch_size(w);
         crate::logging::spawn_named("edit-copy", move || {
             // A fault while it is made is said, not a Copy greyed out for ever (audit 5.15).
@@ -64,31 +64,48 @@ impl App {
 
     /// The part chosen with Selection copied as it is seen: the photo with the filters, the
     /// highlighters, the objects drawn and the cover boxes (it was the photo alone: user,
-    /// 2026-11-06), as a magnifier of 1× with its objects makes it. `false` when there is none.
+    /// 2026-11-06), as a magnifier of 1× with its objects makes it. Made in a thread aside from
+    /// the document as it is now (audit 5.14: up to 8000 × 8000, the window still meanwhile), the
+    /// clipboard and Paste have it once it comes (`part_copied`). `false` when there is none.
     fn copy_part(&mut self, ctx: &egui::Context) -> bool {
-        use crate::edit::doc::{Pixels, Preview};
         let Some(w) = &mut self.editor else { return false };
-        let (Some(area), Some(Ok((original, ..)))) = (w.marquee, &w.original) else { return false };
-        let area = w.doc.on_pixels(area, (original.image.width(), original.image.height()));
-        let filtered: Vec<crate::edit::photo::Filtered> = w.doc.objects.iter().filter_map(|f| if let Shape::Filter { preview: Preview(Some((a, _, p))), .. } = &f.shape { Some((*a, p.image())) } else { None }).collect();
-        let fonts = crate::decode::usvg_options();
-        let pixels = Pixels::new(crate::edit::photo::lens(&w.doc, &original.image, &area, (1.0, 8000), &filtered, Some((&w.doc.objects, &fonts))));
-        let img = pixels.image();
-        ctx.copy_image(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()));
-        if let Some(size) = watch_size(w) {
-            let (part, ctx) = (pixels.clone(), ctx.clone());
-            crate::logging::spawn_named("edit-copy-check", move || {
-                let img = part.image();
-                if let Some(n) = crate::edit::clip_limit::too_large(img.as_raw(), img.width(), img.height())
-                    && size.send(n).is_ok()
-                {
-                    ctx.request_repaint();
-                }
-            });
-        }
+        let (Some(area), Some(photo)) = (w.marquee, w.photo()) else { return false };
+        let (area, mut doc) = (w.doc.on_pixels(area, w.upright()), w.doc.clone());
+        let size = watch_size(w);
+        w.aside.copying_part = true;
+        w.aside(ctx, "edit-copy-part", move || {
+            use crate::edit::doc::{Pixels, Preview};
+            // The photo at the document's size, also while it is resampled (`follow_size`), and
+            // the previews of the filters and highlighters that waited for it, as the page makes them.
+            let photo = crate::edit::resize::at_size(&photo, doc.scale);
+            crate::edit::photo::refresh_layers(&mut doc, &photo.image, |s| if matches!(s, Shape::Highlight { .. }) { 3000.0 } else { 1200.0 });
+            let filtered: Vec<crate::edit::photo::Filtered> = doc.objects.iter().filter_map(|f| if let Shape::Filter { preview: Preview(Some((a, _, p))), .. } = &f.shape { Some((*a, p.image())) } else { None }).collect();
+            let fonts = crate::decode::usvg_options();
+            let pixels = Pixels::new(crate::edit::photo::lens(&doc, &photo.image, &area, (1.0, 8000), &filtered, Some((&doc.objects, &fonts))));
+            let img = pixels.image();
+            if let Some(size) = size
+                && let Some(n) = crate::edit::clip_limit::too_large(img.as_raw(), img.width(), img.height())
+            {
+                let _ = size.send(n);
+            }
+            let shown = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+            super::work::Done::Part(area, pixels, shown)
+        });
+        true
+    }
+
+    /// The part copied (`copy_part`) came: in the clipboard, kept for Paste, and pasted when a
+    /// Paste waited for it.
+    pub(super) fn part_copied(&mut self, ctx: &egui::Context, w: &mut super::Window, (area, pixels, shown): (crate::edit::doc::Area, crate::edit::doc::Pixels, ColorImage)) {
+        ctx.copy_image(shown);
         w.clip = Some((area, pixels));
         w.note = Some((self.i18n.t("edit-part-copied"), ctx.input(|i| i.time) + 4.0));
-        true
+        w.aside.copying_part = false;
+        if std::mem::take(&mut w.aside.paste_after)
+            && let Some((area, pixels)) = w.clip_patch(None)
+        {
+            w.put_patch(area, pixels);
+        }
     }
 
     /// Ctrl+X or Cut: the part copied, then covered with the colour of the empty corners (white
@@ -123,13 +140,13 @@ impl App {
     /// silent, as when the clipboard holds text).
     pub(crate) fn edit_paste(&mut self, ctx: &egui::Context, img: Option<std::sync::Arc<ColorImage>>) {
         let Some(w) = &mut self.editor else { return };
-        // An image of another size in the clipboard was copied elsewhere after the part: it wins.
-        let clip = w.clip.as_ref().filter(|(_, p)| img.as_ref().is_none_or(|i| i.size == [p.image().width() as usize, p.image().height() as usize]));
-        let (area, pixels) = match (clip, img) {
-            (Some((a, p)), _) => {
-                let step = w.long() / 40.0;
-                (crate::edit::doc::Area { centre: Pt::new(a.centre.x + step, a.centre.y + step), ..*a }, p.clone())
-            }
+        // The part being copied: the clipboard does not have it yet, the Paste waits for it.
+        if w.aside.copying_part {
+            w.aside.paste_after = true;
+            return;
+        }
+        let (area, pixels) = match (w.clip_patch(img.as_deref()), img) {
+            (Some(patch), _) => patch,
             (None, Some(img)) => {
                 let [iw, ih] = img.size;
                 if !crate::edit::resize::fits(iw, ih) {
@@ -137,18 +154,21 @@ impl App {
                     self.error = Some(self.i18n.t_args("edit-paste-too-big", &[("w", &iw.to_string()), ("h", &ih.to_string()), ("max", &max), ("mp", &mp)]));
                     return;
                 }
-                let Some(patch) = clipboard_patch(w, &img) else { return };
-                patch
+                // Its pixels made aside (audit 5.14: up to 200 megapixels), and the PNG that draws
+                // them, which the first frame drawing it made (audit 5.12); the patch once they come.
+                w.aside(ctx, "edit-paste", move || {
+                    let pixels = patch_pixels(&img);
+                    pixels.as_ref().map(crate::edit::doc::Pixels::png_base64);
+                    super::work::Done::Pasted(pixels)
+                });
+                return;
             }
             (None, None) => {
                 w.note = Some((self.i18n.t("edit-paste-none"), ctx.input(|i| i.time) + 4.0));
                 return;
             }
         };
-        w.doc.objects.push(Obj { shape: Shape::Patch { area, pixels, mirrored: false }, style: Style::default() });
-        w.selected = Some(w.doc.objects.len() - 1);
-        w.choose(Tool::Select);
-        w.marquee = None;
+        w.put_patch(area, pixels);
     }
 
     pub(crate) fn on_edit_copy(&mut self, ctx: &egui::Context, r: Result<ColorImage, String>) {
@@ -167,19 +187,44 @@ impl App {
     }
 }
 
-/// An image from the clipboard of another program as a patch: in the middle of the result, at
-/// most 80% of it. `None` for one larger than the editor takes (audit 5.10).
-fn clipboard_patch(w: &super::Window, img: &ColorImage) -> Option<(crate::edit::doc::Area, crate::edit::doc::Pixels)> {
+impl super::Window {
+    /// The part copied as a patch a little aside of where it was; none when `img`, the image in
+    /// the clipboard, is of another size: copied elsewhere after the part, it wins.
+    fn clip_patch(&self, img: Option<&ColorImage>) -> Option<(crate::edit::doc::Area, crate::edit::doc::Pixels)> {
+        let (a, p) = self.clip.as_ref().filter(|(_, p)| img.is_none_or(|i| i.size == [p.image().width() as usize, p.image().height() as usize]))?;
+        let step = self.long() / 40.0;
+        Some((crate::edit::doc::Area { centre: Pt::new(a.centre.x + step, a.centre.y + step), ..*a }, p.clone()))
+    }
+
+    /// A patch pasted: selected, with Select chosen to move it.
+    fn put_patch(&mut self, area: crate::edit::doc::Area, pixels: crate::edit::doc::Pixels) {
+        self.doc.objects.push(Obj { shape: Shape::Patch { area, pixels, mirrored: false }, style: Style::default() });
+        self.selected = Some(self.doc.objects.len() - 1);
+        self.choose(Tool::Select);
+        self.marquee = None;
+    }
+}
+
+/// The pixels of an image from the clipboard of another program, for a patch. `None` for one
+/// larger than the editor takes (audit 5.10).
+fn patch_pixels(img: &ColorImage) -> Option<crate::edit::doc::Pixels> {
     if !crate::edit::resize::fits(img.size[0], img.size[1]) {
         return None;
     }
     let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    let image = image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, rgba)?;
-    let c = w.doc.crop;
-    let k = (0.8 * c.w / image.width() as f32).min(0.8 * c.h / image.height() as f32).min(1.0);
-    // Upright on the screen, in the middle of what is shown.
-    let centre = crate::edit::geom::turned(Pt::new(c.cx, c.cy), -w.doc.angle);
-    Some((crate::edit::doc::Area { centre, w: image.width() as f32 * k, h: image.height() as f32 * k, rot: -w.doc.angle }, crate::edit::doc::Pixels::new(image)))
+    image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, rgba).map(crate::edit::doc::Pixels::new)
+}
+
+impl super::Window {
+    /// The pixels of an image of another program came (`patch_pixels`): a patch in the middle of
+    /// the result, at most 80% of it, upright on the screen.
+    pub(super) fn pasted_in(&mut self, pixels: crate::edit::doc::Pixels) {
+        let (pw, ph) = (pixels.image().width() as f32, pixels.image().height() as f32);
+        let c = self.doc.crop;
+        let k = (0.8 * c.w / pw).min(0.8 * c.h / ph).min(1.0);
+        let centre = crate::edit::geom::turned(Pt::new(c.cx, c.cy), -self.doc.angle);
+        self.put_patch(crate::edit::doc::Area { centre, w: pw * k, h: ph * k, rot: -self.doc.angle }, pixels);
+    }
 }
 
 /// On X11, where other programs get at most about 16 MB of a copy (`clip_limit`), where to send its
@@ -238,16 +283,66 @@ mod tests {
         assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut pasted), (None, true)));
     }
 
+    /// Audit 5.14 (#295): Copy of the part chosen with Selection made it at full size (up to
+    /// 8000 × 8000, a pixel at a time, with the objects) inside the frame, the window still
+    /// meanwhile. The frame asks; the part comes from a thread aside, for Paste too.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_5_14_the_part_is_copied_aside() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::audit_5_14_the_part_is_copied_aside") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("five-fourteen-part"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Marquee);
+        h.app.editor.as_mut().unwrap().marquee = Some(crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w: 100.0, h: 80.0, rot: 0.0 });
+        crate::edit::photo::LENSES.with(|n| n.set(0));
+        h.frame(vec![Event::Copy]);
+        let made = crate::edit::photo::LENSES.with(|n| n.get());
+        eprintln!("parts made in the frame of Copy: {made}");
+        assert_eq!(made, 0, "the part made in the frame");
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.clip.is_some()), "the part copied");
+        let w = h.app.editor.as_ref().unwrap();
+        assert_eq!((w.clip.as_ref().unwrap().1.image().width(), w.note.is_some()), (100, true));
+    }
+
+    /// A Paste while the part is being copied waits for it, and pastes it once it comes: the
+    /// clipboard still has what it had before (here an image of another size, which would win).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_waits_for_the_part_being_copied() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::a_paste_waits_for_the_part_being_copied") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("five-fourteen-paste-waits"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Marquee);
+        h.app.editor.as_mut().unwrap().aside.copying_part = true;
+        let before = std::sync::Arc::new(ColorImage::filled([7, 7], egui::Color32::RED));
+        h.app.edit_paste(&h.ctx.clone(), Some(before));
+        let mut w = h.app.editor.take().unwrap();
+        assert!(w.doc.objects.is_empty() && w.aside.paste_after, "pasted what the clipboard had before");
+        let area = crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w: 30.0, h: 20.0, rot: 0.0 };
+        let pixels = crate::edit::doc::Pixels::new(image::RgbaImage::new(30, 20));
+        h.app.part_copied(&h.ctx.clone(), &mut w, (area, pixels, ColorImage::filled([30, 20], egui::Color32::RED)));
+        let patch = w.doc.objects.last().and_then(|o| if let Shape::Patch { pixels, .. } = &o.shape { Some(pixels.image().width()) } else { None });
+        assert_eq!((patch, w.selected, w.aside.copying_part), (Some(30), Some(0), false));
+    }
+
     /// An image pasted from another program larger than the editor takes (20 000 pixels a side)
     /// is refused: it had no limit (audit 5.10). One that fits becomes a patch.
     #[test]
     fn pasted_image_within_the_limit() {
-        let mut w = super::super::Window::new("p/a.png".into(), Default::default(), super::super::Tool::Select);
-        w.doc = crate::edit::doc::Doc::new(64, 48, None);
         let max = crate::edit::resize::MAX_SIDE as usize;
-        assert!(clipboard_patch(&w, &ColorImage::filled([30, 20], egui::Color32::RED)).is_some());
-        assert!(clipboard_patch(&w, &ColorImage::filled([max, 2], egui::Color32::RED)).is_some());
-        assert!(clipboard_patch(&w, &ColorImage::filled([max + 1, 2], egui::Color32::RED)).is_none());
-        assert!(clipboard_patch(&w, &ColorImage::filled([2, max + 1], egui::Color32::RED)).is_none());
+        let patch = patch_pixels(&ColorImage::filled([30, 20], egui::Color32::RED)).unwrap();
+        assert!(patch_pixels(&ColorImage::filled([max, 2], egui::Color32::RED)).is_some());
+        assert!(patch_pixels(&ColorImage::filled([max + 1, 2], egui::Color32::RED)).is_none());
+        assert!(patch_pixels(&ColorImage::filled([2, max + 1], egui::Color32::RED)).is_none());
+        // In the middle of the result, at most 80% of it.
+        let mut w = super::super::Window::new("p/a.png".into(), Default::default(), super::super::Tool::Select);
+        w.doc = crate::edit::doc::Doc::new(20, 48, None);
+        w.pasted_in(patch);
+        let a = *w.doc.objects[0].shape.area().unwrap();
+        assert!((a.w - 16.0).abs() < 1e-3 && (a.h - 16.0 * 20.0 / 30.0).abs() < 1e-3, "{a:?}");
     }
 }

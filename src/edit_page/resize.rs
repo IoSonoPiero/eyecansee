@@ -28,23 +28,52 @@ impl Window {
     }
 
     /// The photo shown follows the document's size, after Resize, Undo and Redo: resampled from
-    /// the original each time (never twice). The next objects' widths and the view follow it.
+    /// the original each time (never twice), in a thread aside (audit 5.14: the window stood
+    /// still meanwhile); until it comes the photo before is drawn at the new size.
     pub(super) fn follow_size(&mut self, ctx: &egui::Context) {
-        if self.doc.scale == self.scaled {
+        let scale = self.doc.scale;
+        if scale == self.scaled || self.aside.resampling == Some(scale) {
             return;
         }
-        let (Some(full), Some(Ok((_, _, size)))) = (self.full.clone(), &self.original) else { return };
-        let (size, start) = (*size, std::time::Instant::now());
-        let photo = match self.doc.scale {
-            Some(s) => Arc::new(resize::resample(&full, s)),
-            None => full,
-        };
-        let tex = crate::mipmap::Picture::now(ctx, "edit-original", crate::decode::preview(&photo.image), crate::mipmap::SMALLEST_PICTURE);
-        log!("edit: photo at {:?} in {:?}", self.doc.scale, start.elapsed());
-        let before = self.long();
+        let (Some(full), Some(Ok(_))) = (self.full.clone(), &self.original) else { return };
+        self.aside.resampling = Some(scale);
+        self.aside(ctx, "edit-resample", move || {
+            let start = std::time::Instant::now();
+            let photo = match scale {
+                Some(s) => Arc::new(resize::resample(&full, s)),
+                None => full,
+            };
+            let preview = crate::decode::preview(&photo.image);
+            let halves = crate::mipmap::picture_halves(&preview);
+            log!("edit: photo at {scale:?} in {:?}", start.elapsed());
+            super::work::Done::Photo(scale, photo, preview, halves)
+        });
+    }
+
+    /// The photo the document is drawn on, for what is made from it (Save, Copy, Save as…): the
+    /// one shown, or while that is being resampled the original, which `resize::at_size` takes
+    /// to the document's size (the one shown would give the size before: a Save right after Undo
+    /// of a Resize wrote the file at the size undone).
+    pub(super) fn photo(&self) -> Option<Arc<crate::encode::Original>> {
+        let Some(Ok((shown, ..))) = &self.original else { return None };
+        Some(if self.doc.scale == self.scaled { shown.clone() } else { self.full.clone().unwrap_or_else(|| shown.clone()) })
+    }
+
+    /// The photo at `scale` resampled (`follow_size`): shown, unless the document went to another
+    /// size meanwhile. The next objects' widths and the view follow it.
+    pub(super) fn photo_arrived(&mut self, ctx: &egui::Context, scale: Option<resize::Scale>, photo: Arc<crate::encode::Original>, (preview, halves): (egui::ColorImage, Vec<egui::ColorImage>)) {
+        if self.aside.resampling == Some(scale) {
+            self.aside.resampling = None;
+        }
+        let Some(Ok((before, _, size))) = &self.original else { return };
+        if scale != self.doc.scale || scale == self.scaled {
+            return;
+        }
+        let long = |o: &crate::encode::Original| o.image.width().max(o.image.height()) as f32;
+        let (k, size) = (long(&photo) / long(before), *size);
+        let tex = crate::mipmap::Picture::new(ctx, "edit-original", preview, halves);
         self.original = Some(Ok((photo, tex, size)));
-        self.scaled = self.doc.scale;
-        let k = self.long() / before;
+        self.scaled = scale;
         // In whole pixels, as the properties bar has them.
         for (_, s) in &mut self.styles {
             s.width = (s.width * k).round().max(1.0);
@@ -161,4 +190,109 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
         }
     });
     ui.end_row();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::super::{Tool, Window};
+    use crate::edit::resize::{RESAMPLES, Scale};
+    use eframe::egui;
+
+    /// A page on a photo of 400 × 300, read.
+    pub(in crate::edit_page) fn read(ctx: &egui::Context) -> Window {
+        let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Select);
+        let photo = Arc::new(crate::encode::Original::with_meta(image::DynamicImage::new_rgb8(400, 300), &[]));
+        let tex = crate::mipmap::Picture::now(ctx, "test", crate::decode::preview(&photo.image), crate::mipmap::SMALLEST_PICTURE);
+        w.full = Some(photo.clone());
+        w.original = Some(Ok((photo, tex, 0)));
+        w.doc = crate::edit::doc::Doc::new(400, 300, None);
+        w
+    }
+
+    /// Audit 5.14 (#295): after Resize, and Undo or Redo across it, the frame resampled the whole
+    /// photo (up to 20 000 pixels a side) and made its preview: the window stood still meanwhile.
+    /// The frame only asks; a thread aside resamples.
+    #[test]
+    fn the_photo_is_resampled_aside() {
+        let ctx = egui::Context::default();
+        let mut w = read(&ctx);
+        w.doc.scale = Some(Scale { w: 200, h: 150, filter: crate::batch::Filter::Lanczos3 });
+        RESAMPLES.with(|n| n.set(0));
+        w.follow_size(&ctx);
+        let n = RESAMPLES.with(|n| n.get());
+        eprintln!("photos resampled in the frame: {n}");
+        assert_eq!(n, 0, "the photo resampled in the frame");
+        assert!(w.working(), "the status bar says Preparing");
+        // Meanwhile the page is at the new size, drawn from the photo before.
+        assert_eq!(w.upright(), (200, 150));
+        w.follow_size(&ctx);
+        let start = std::time::Instant::now();
+        while w.working() {
+            assert!(start.elapsed().as_secs() < 10, "the photo never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            w.arrived(&ctx);
+        }
+        let Some(Ok((photo, ..))) = &w.original else { panic!() };
+        assert_eq!((photo.image.width(), photo.image.height(), w.scaled), (200, 150, w.doc.scale));
+    }
+
+    /// While the photo is resampled, what is made from it starts from the original (taken to the
+    /// document's size by `at_size`), not from the photo shown, of the size before.
+    #[test]
+    fn made_from_the_original_while_resampled() {
+        let ctx = egui::Context::default();
+        let mut w = read(&ctx);
+        let shown = |w: &Window| if let Some(Ok((o, ..))) = &w.original { o.clone() } else { panic!() };
+        assert!(Arc::ptr_eq(&w.photo().unwrap(), &shown(&w)));
+        w.doc.scale = Some(Scale { w: 200, h: 150, filter: crate::batch::Filter::Nearest });
+        w.follow_size(&ctx);
+        assert!(Arc::ptr_eq(&w.photo().unwrap(), w.full.as_ref().unwrap()));
+        let start = std::time::Instant::now();
+        while w.working() {
+            assert!(start.elapsed().as_secs() < 10, "the photo never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            w.arrived(&ctx);
+        }
+        assert!(Arc::ptr_eq(&w.photo().unwrap(), &shown(&w)));
+        // Undo: the original's size, the photo shown still of the other.
+        w.doc.scale = None;
+        let made = w.photo().unwrap();
+        assert_eq!((made.image.width(), made.image.height()), (400, 300));
+    }
+
+    /// Resize, then Undo before the photo comes, then Redo: one photo made, the one asked last
+    /// shown; a photo for a size the document left is dropped.
+    #[test]
+    fn only_the_last_size_is_shown() {
+        let ctx = egui::Context::default();
+        let mut w = read(&ctx);
+        let half = Some(Scale { w: 200, h: 150, filter: crate::batch::Filter::Lanczos3 });
+        w.doc.scale = half;
+        w.follow_size(&ctx);
+        w.doc.scale = None;
+        w.follow_size(&ctx);
+        w.doc.scale = half;
+        w.follow_size(&ctx);
+        assert_eq!(w.jobs_under_way(), 1, "asked twice for the same size");
+        let wait = |w: &mut Window| {
+            let start = std::time::Instant::now();
+            while w.working() {
+                assert!(start.elapsed().as_secs() < 10, "the photo never came");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                w.arrived(&ctx);
+            }
+        };
+        wait(&mut w);
+        assert_eq!((w.upright(), w.scaled), ((200, 150), half));
+        // Undo before the photo comes back: the one at the original's size.
+        w.doc.scale = None;
+        w.follow_size(&ctx);
+        w.doc.scale = Some(Scale { w: 100, h: 75, filter: crate::batch::Filter::Nearest });
+        w.follow_size(&ctx);
+        wait(&mut w);
+        let Some(Ok((photo, ..))) = &w.original else { panic!() };
+        assert_eq!((photo.image.width(), w.scaled), (100, w.doc.scale));
+    }
 }

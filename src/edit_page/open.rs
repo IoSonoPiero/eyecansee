@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use eframe::egui::{self, ColorImage};
+use eframe::egui;
 
 use super::{Place, Tool, Window};
 use crate::App;
@@ -57,7 +57,10 @@ impl App {
     /// Why the editor is off for the item (`off::editor_id`): no picture (a video, an audio file,
     /// a 3D model, a CAD drawing), several, or one found animated.
     pub(crate) fn edit_off(&self, path: Option<String>) -> Option<String> {
-        let files = self.files_chosen(path);
+        let files = match path {
+            None => self.files_chosen_now(),
+            path => std::rc::Rc::new(self.files_chosen(path)),
+        };
         let pictures: Vec<&String> = files.iter().filter(|p| crate::decode::is_image(p)).collect();
         // A video that turns here is told so; an AVI only that the editor is for pictures.
         let video = files.iter().any(|p| crate::decode::is_video(p) && crate::video_turn::holds_rotation(p));
@@ -110,6 +113,7 @@ impl App {
         let turn = if self.viewing.is_some() { self.turn } else { Turn::default() };
         let mut w = Window::new(path.clone(), turn, tool);
         loader.load_original(w.asked, path, true, false);
+        fonts_aside();
         let store = loader.store();
         w.remote = crate::kept::remote(&store).then_some(if matches!(store, crate::source::Store::Mtp(_)) { "edit-remote-phone" } else { "edit-remote-server" });
         // Every save goes where the image is, whatever the grid opens meanwhile.
@@ -123,17 +127,18 @@ impl App {
     /// writes it.
     pub(crate) fn open_new_image(&mut self, ctx: &egui::Context, image: image::DynamicImage, name: &str) {
         let Some(loader) = &self.loader else { return };
+        fonts_aside();
         let mut w = Window::new(format!("{}{name}.png", self.dir), Turn::default(), Tool::Select);
         w.place = Some(Place { store: loader.store(), base: self.base.clone() });
         w.new = true;
         w.styles = self.settings.edit_styles.clone();
         self.editor = Some(w);
         let original = Arc::new(Original::with_meta(image, &[]));
-        let preview = crate::decode::preview(&original.image);
+        let preview = crate::mipmap::Halved::of(crate::decode::preview(&original.image));
         self.editor_original(ctx, Ok((original, preview, 0)));
     }
 
-    pub(crate) fn editor_original(&mut self, ctx: &egui::Context, r: Result<(Arc<Original>, ColorImage, u64), String>) {
+    pub(crate) fn editor_original(&mut self, ctx: &egui::Context, r: Result<(Arc<Original>, crate::mipmap::Halved, u64), String>) {
         let Some(w) = &mut self.editor else { return };
         // Opened before it was known: off from now on.
         if r.as_ref().is_err_and(|e| e == super::ANIMATED) {
@@ -142,7 +147,7 @@ impl App {
         // The photo as read; at the document's size from the next frame (`follow_size`).
         w.full = r.as_ref().ok().map(|(original, ..)| original.clone());
         w.scaled = None;
-        w.original = Some(r.map(|(original, preview, size)| (original, crate::mipmap::Picture::now(ctx, "edit-original", preview, crate::mipmap::SMALLEST_PICTURE), size)));
+        w.original = Some(r.map(|(original, preview, size)| (original, crate::mipmap::Picture::halved(ctx, "edit-original", preview), size)));
         if w.history.is_some() {
             return;
         }
@@ -183,6 +188,14 @@ async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u
     };
     log!("animated {path:?}: {found} ({})", if told.is_some() { "from its start" } else { "read whole" });
     found
+}
+
+/// The fonts of the texts and bubbles loaded in a thread as the page opens, while its picture
+/// is read: the first frame that draws letters waited for every font of the system (audit 5.14).
+fn fonts_aside() {
+    if !crate::decode::fonts_loaded() {
+        crate::logging::spawn_named("edit-fonts", || drop(crate::decode::usvg_options()));
+    }
 }
 
 #[cfg(test)]

@@ -72,6 +72,29 @@ impl Own {
     }
 }
 
+/// Objects added on the phone not told from ours yet (`added_event`, `settle`).
+pub(super) type Added = Arc<Mutex<Vec<ObjectHandle>>>;
+
+/// An ObjectAdded event for `h`: `true` when it is news, an object this app did not add yet. It
+/// waits in `added` until the folders read whole are used (`settle`): on Windows the event of a
+/// copy the phone makes comes before the copy returns and is marked ours (R19, 29/11/2026).
+pub(super) fn added_event(own: &Own, _complete: &Mutex<HashSet<String>>, added: &Mutex<Vec<ObjectHandle>>, h: ObjectHandle) -> bool {
+    if own.is_own(h) {
+        return false;
+    }
+    added.lock().unwrap().push(h);
+    true
+}
+
+/// Before the folders read whole are used: an object added meanwhile that is still not ours
+/// leaves no folder read whole (`cache::added`); ours, marked since its event, change nothing.
+pub(super) fn settle(own: &Own, complete: &Mutex<HashSet<String>>, added: &Mutex<Vec<ObjectHandle>>) {
+    let waiting = std::mem::take(&mut *added.lock().unwrap());
+    if waiting.into_iter().any(|h| !own.is_own(h)) {
+        super::cache::added(&mut complete.lock().unwrap());
+    }
+}
+
 /// What the task needs of its `Phone`, shared with it.
 pub(super) struct Watch {
     pub serial: String,
@@ -80,6 +103,7 @@ pub(super) struct Watch {
     /// The folders read whole (`Phone::complete`): one may have a new child now.
     pub complete: Arc<Mutex<HashSet<String>>>,
     pub own: Arc<Own>,
+    pub added: Added,
 }
 
 /// Starts the task of a phone just opened. It stops when the returned sender is dropped (the
@@ -121,9 +145,10 @@ async fn run(w: Watch, mut stop: tokio::sync::oneshot::Receiver<()>) {
 impl Watch {
     fn event(&self, event: DeviceEvent) {
         match event {
-            DeviceEvent::ObjectAdded { handle } if !self.own.is_own(handle) => {
-                super::cache::added(&mut self.complete.lock().unwrap());
-                push(&self.serial, Change::Added);
+            DeviceEvent::ObjectAdded { handle } => {
+                if added_event(&self.own, &self.complete, &self.added, handle) {
+                    push(&self.serial, Change::Added);
+                }
             }
             DeviceEvent::ObjectRemoved { handle } if !self.own.is_own(handle) => {
                 // Gone from the phone: its path is known only if a listing saw it.
@@ -152,6 +177,25 @@ fn path_of(handles: &HashMap<String, ObjectHandle>, handle: ObjectHandle) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R19: on Windows the ObjectAdded event of a copy the phone makes (Ctrl+V inside the phone)
+    /// comes before the copy returns and is marked ours (`Phone::marked`): taken as someone
+    /// else's, it made every folder unread, and the next file listed its destination again, one
+    /// listing a file (Redmi Note 9 Pro, WPD, 20 files: 42 listings, 22 after the 2.26; on Linux
+    /// 4). Someone else's object still makes them unread.
+    #[test]
+    fn an_own_object_told_before_it_is_marked_keeps_the_folders_read() {
+        let (own, added) = (Own::default(), Mutex::new(Vec::new()));
+        let complete = Mutex::new(HashSet::from(["S/b/".to_string()]));
+        let (copy, other) = (ObjectHandle(42), ObjectHandle(43));
+        added_event(&own, &complete, &added, copy);
+        own.mark(copy);
+        settle(&own, &complete, &added);
+        assert!(complete.lock().unwrap().contains("S/b/"), "the folder made unread by the event of our own copy");
+        assert!(added_event(&own, &complete, &added, other), "someone else's object is news");
+        settle(&own, &complete, &added);
+        assert!(complete.lock().unwrap().is_empty(), "someone else's object leaves the folder read whole");
+    }
 
     #[test]
     fn own_and_paths() {

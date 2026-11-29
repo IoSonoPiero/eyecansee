@@ -4,7 +4,6 @@
 
 use eframe::egui;
 
-use crate::OptTab;
 use crate::i18n::I18n;
 use crate::icons::Line;
 
@@ -97,6 +96,25 @@ fn row(ui: &mut egui::Ui, selected: bool, name: &str, icon: Line) -> bool {
     crate::icons::line_in(ui.ctx(), icon, ICON, if selected { accent } else { v.text_color() }).paint_at(ui, at);
     ui.painter().galley(egui::pos2(at.right() + PAD, rect.center().y - galley.size().y / 2.0), galley, ink);
     response.clicked()
+}
+
+/// Tabs of the Options window.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(crate) enum OptTab {
+    #[default]
+    General,
+    Look,
+    Viewer,
+    Slideshow,
+    Video,
+    Editor,
+    Resize,
+    Deleting,
+    Thumbnails,
+    /// The diagnostic log (#189).
+    Diagnostics,
+    /// The add-ons, to download or update (#212).
+    Addons,
 }
 
 #[cfg(test)]

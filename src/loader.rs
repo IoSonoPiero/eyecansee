@@ -2,7 +2,7 @@
 //! Images for the viewer start straight away; thumbnails go through a priority queue that the
 //! UI rewrites when the selection or the visible rows change.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,9 @@ use crate::source::{self, File, Listing, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
 use crate::video_read::{slow_video, video_input_copied, video_meta, video_still, SLOW};
+use trash_folders::{drop_empty_trash, trash_contents};
+
+mod trash_folders;
 
 /// Error id of an image left out of "Save": animated, several pages, a Motion Photo (`save_back::can_turn_in_place`).
 pub const SKIPPED: &str = "save-skipped";
@@ -74,8 +77,8 @@ pub enum Msg {
     /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
     Update(Result<Option<crate::update::Ready>, String>),
     /// The picture of a page (Save in another format, the editor), with the number it was asked
-    /// with (`convert::ask`): the original decoded, its preview and file size.
-    Original(u64, Result<(Arc<crate::encode::Original>, ColorImage, u64), String>),
+    /// with (`convert::ask`): the original decoded, its preview with its halved copies and file size.
+    Original(u64, Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>),
     /// The editor's result for the clipboard.
     /// The result for Copy, or why it could not be made (audit 5.15).
     EditCopy(Result<ColorImage, String>),
@@ -92,9 +95,9 @@ pub enum Msg {
     /// The part of the sphere a 360° panorama read by the viewer covers (`pano::detect`, #188);
     /// `None`: the picture read is no panorama.
     Pano(String, Option<crate::pano::Pano>),
-    /// The image encoded with the options of `generation`, and the encoded file decoded back
-    /// (`None`: no decoder for that format in this build).
-    Encoded(u64, Result<(Arc<Vec<u8>>, Option<ColorImage>), String>),
+    /// The image encoded with the options of `generation`, and the encoded file decoded back with
+    /// its halved copies (`None`: no decoder for that format in this build).
+    Encoded(u64, Result<(Arc<Vec<u8>>, Option<crate::mipmap::Halved>), String>),
     /// The converted image written: the path asked for, and the path written or an error.
     Saved(String, Result<String, source::Error>),
     /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
@@ -233,14 +236,26 @@ impl Loader {
 
     pub fn next_generation(&self) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
-        self.set_thumb_queue(generation, Vec::new());
+        self.set_thumb_queue(generation, Vec::new(), Vec::new);
         generation
     }
 
-    /// Replaces the thumbnail queue: the order is the priority.
-    pub fn set_thumb_queue(&self, generation: u64, items: Vec<(usize, File)>) {
-        *self.queue.lock().unwrap() = ThumbQueue { generation, items: items.into(), taken: 0, slow: BTreeMap::new(), closed: false };
+    /// Replaces the thumbnail queue: positions in the folder's files, the order is the priority.
+    /// `files` copies them, once for each generation: the queues after it keep that copy.
+    pub fn set_thumb_queue(&self, generation: u64, order: Vec<usize>, files: impl FnOnce() -> Vec<File>) {
+        self.queue.lock().unwrap().replace(generation, order, files);
         self.wake.notify_waiters();
+    }
+
+    /// The files the thumbnail queue holds for its generation.
+    #[cfg(test)]
+    pub fn thumb_files(&self) -> Arc<Vec<File>> {
+        self.queue.lock().unwrap().files.clone()
+    }
+
+    /// The files of the folder changed in place (a file renamed): the next queue copies them again.
+    pub fn forget_thumb_files(&self) {
+        self.queue.lock().unwrap().files = Arc::default();
     }
 
     /// Maintenance of this source's thumbnail cache, in the background; then the space limit.
@@ -339,32 +354,6 @@ impl Loader {
         });
     }
 
-    pub fn restore(&self, path: String, conflict: source::Conflict) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            let r = crate::sidecar_follow::restore(&op, &path, conflict).await;
-            let ok = r.is_ok();
-            let trash = source::trash_of(&path);
-            let _ = tx.send(at(&base, Msg::Restored(path, r)));
-            if ok {
-                drop_empty_trash(&op, &base, trash, &tx).await;
-            }
-            ctx.request_repaint();
-        });
-    }
-
-    pub fn trash_items(&self, trash: String) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            let m = match op.children(&trash).await {
-                Ok(paths) => Msg::TrashItems(paths),
-                Err(e) => Msg::Restored(trash, Err(e)),
-            };
-            let _ = tx.send(at(&base, m));
-            ctx.request_repaint();
-        });
-    }
-
     pub fn rename(&self, path: String, new_name: String) {
         let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
@@ -408,7 +397,7 @@ impl Loader {
                     if !edit {
                         original.hdr = crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new()).map(|s| Arc::new(s.beside(original.sidecar.clone())));
                     }
-                    let preview = decode::preview(&original.image);
+                    let preview = crate::mipmap::Halved::of(decode::preview(&original.image));
                     Ok((Arc::new(original), preview, size))
                 })
                 .await
@@ -426,7 +415,7 @@ impl Loader {
         self.rt.spawn_blocking(move || {
             let r = decode::cad_render(&drawing, decode::CAD_SIDE, None).map(|img| {
                 let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(img).into_rgb8());
-                let preview = decode::preview(&image);
+                let preview = crate::mipmap::Halved::of(decode::preview(&image));
                 (Arc::new(crate::encode::Original::with_meta(image, &[])), preview, file_size)
             });
             let _ = tx.send(Msg::Original(asked, r));
@@ -440,7 +429,7 @@ impl Loader {
         self.rt.spawn_blocking(move || {
             // Opaque: no note about transparency in the window.
             let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(crate::render3d::render(&mesh, &view, size[0], size[1], 2)).into_rgb8());
-            let preview = decode::preview(&image);
+            let preview = crate::mipmap::Halved::of(decode::preview(&image));
             let mut original = crate::encode::Original::with_meta(image, &[]);
             original.notes = mesh.warnings.clone();
             let _ = tx.send(Msg::Original(asked, Ok((Arc::new(original), preview, file_size))));
@@ -751,30 +740,10 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
     }
 }
 
-/// A trash folder left empty goes, so its strip does not say there is something to restore.
-/// A trash folder left with nothing in it (Android's trashed files of its folder count) goes.
-async fn drop_empty_trash(op: &Store, base: &str, trash: String, tx: &Sender<Msg>) {
-    if op.names(&trash).await.is_ok_and(|n| n.is_empty()) && android_trashed_files(op, &trash).await.is_empty() {
-        let how = source::Deletion::Permanent;
-        let r = op.delete(&trash, how).await;
-        let _ = tx.send(at(base, Msg::Deleted(trash, how, r)));
-    }
-}
-
 /// `m`, about paths of the source `base` (`Msg::At`).
 fn at(base: &str, m: Msg) -> Msg {
     Msg::At(base.to_string(), Box::new(m))
 }
-
-/// Whether the trash folder exists, and Android's trashed files of its folder.
-async fn trash_contents(op: &Store, trash: &str) -> (bool, Vec<String>) {
-    (op.is_dir(trash).await, android_trashed_files(op, trash).await)
-}
-
-async fn android_trashed_files(op: &Store, trash: &str) -> Vec<String> {
-    op.list(&source::parent(trash)).await.map(|l| l.trashed.into_iter().map(|f| f.path).collect()).unwrap_or_default()
-}
-
 
 /// The first item of the first level of `dirs` that the grid does not show, preferring a visible
 /// name to a hidden one: (its name, its folder). One reading per folder.
@@ -896,33 +865,6 @@ mod tests {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Emptying and dropping a trash with Android's trashed files in the folder: the folder may not
-    /// exist, and it stays while such files are there.
-    #[test]
-    fn android_trash_folder() {
-        let dir = std::env::temp_dir().join(format!("eyecansee-android-trash-{}", std::process::id()));
-        let p = dir.join("p");
-        std::fs::create_dir_all(&p).unwrap();
-        std::fs::write(p.join(".trashed-1-a.jpg"), b"x").unwrap();
-        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let trash = format!("p/{TRASH_DIR}/");
-        assert_eq!(rt.block_on(trash_contents(&op, &trash)), (false, vec!["p/.trashed-1-a.jpg".to_string()]));
-        std::fs::create_dir_all(p.join(TRASH_DIR)).unwrap();
-        assert!(rt.block_on(trash_contents(&op, &trash)).0);
-        let (tx, rx) = std::sync::mpsc::channel();
-        rt.block_on(drop_empty_trash(&op, "test://", trash.clone(), &tx));
-        assert!(p.join(TRASH_DIR).is_dir() && rx.try_recv().is_err(), "kept while Android's file is there");
-        std::fs::remove_file(p.join(".trashed-1-a.jpg")).unwrap();
-        rt.block_on(drop_empty_trash(&op, "test://", trash.clone(), &tx));
-        let deleted = match rx.try_recv() {
-            Ok(Msg::At(_, m)) => *m,
-            m => panic!("not a message of its source: {}", m.is_ok()),
-        };
-        assert!(!p.join(TRASH_DIR).exists() && matches!(deleted, Msg::Deleted(t, _, Ok(())) if t == trash));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1505,6 +1447,30 @@ mod tests {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
         (Loader::new(rt.handle().clone(), op, format!("{}/", dir.display()), tx, egui::Context::default()), rx, dir)
+    }
+
+    /// Audit 1.9: the files of the thumbnail queue are copied once for a generation, again after
+    /// a file renamed in place (`forget_thumb_files`) and for a new generation.
+    #[test]
+    fn thumb_queue_files_copied_once_a_generation() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (loader, _rx, dir) = loader_on(&rt, "queue-files");
+        let copies = std::cell::Cell::new(0);
+        let files = || {
+            copies.set(copies.get() + 1);
+            vec![File { path: "a.png".into(), size: 1, modified: String::new() }]
+        };
+        // No position queued: nothing read, the workers stay idle.
+        let generation = loader.next_generation();
+        loader.set_thumb_queue(generation, Vec::new(), files);
+        loader.set_thumb_queue(generation, Vec::new(), files);
+        assert_eq!(copies.get(), 1, "copied again for the same generation");
+        loader.forget_thumb_files();
+        loader.set_thumb_queue(generation, Vec::new(), files);
+        assert_eq!(copies.get(), 2, "not copied again after a rename");
+        loader.set_thumb_queue(loader.next_generation(), Vec::new(), files);
+        assert_eq!(copies.get(), 3, "not copied for a new generation");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Audit 1.2: the generation of a new loader (another source opened) is never one of the

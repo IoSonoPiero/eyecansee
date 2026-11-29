@@ -226,9 +226,9 @@ impl App {
             if let Some(address) = &self.held_open {
                 ui.label(crate::theme::alert(i18n.t_args("edit-open-later", &[("name", crate::source::name(&crate::address::without_password(address)))])));
             }
-            if w.preparing {
+            if let Some(id) = w.working_text() {
                 ui.add(egui::Spinner::new().color(Color32::WHITE));
-                ui.label(i18n.t("status-preparing"));
+                ui.label(crate::theme::alert(i18n.t(id)));
             }
             if let Some((note, until)) = &w.note {
                 if ui.input(|i| i.time) < *until {
