@@ -8,16 +8,17 @@
 # Output: target/mpv-linux/libmpv-linux-x64-<mpv>-<rev>.tar.gz (libmpv.so.2 and the few libraries it
 # needs that a desktop may lack, with RUNPATH $ORIGIN).
 set -euo pipefail
-MPV=0.42.0 FFMPEG=9.0.2 DAV1D=1.5.5 PLACEBO=7.387.0 MESON=1.12.1
-# The build of this mpv version: one more when a library inside changes (2: dav1d 1.5.5, #172).
-REV=2
+MPV=0.42.0 FFMPEG=9.1 DAV1D=1.5.5 PLACEBO=7.387.0 MESON=1.12.1
+# The build of this mpv version: one more when a library inside changes (2: dav1d 1.5.5, #172;
+# 3: FFmpeg 9.1, #172).
+REV=3
 # What each source must be (tools/fetch.sh). To update a version: its new SHA-256 or commit here,
 # checked against what the project publishes. FFmpeg: the release tarball, whose signature (FFmpeg's
 # release key FCF986EA15E6E293A5644F10B4322F04D67658D8) was checked; FFmpeg publishes no SHA-256.
 # dav1d: VideoLAN's release tarball and its published .sha256. mpv: the tag's archive, for which mpv
 # publishes no hash (the commit inside it is the tag's). libplacebo: the commit its tag points to.
 # meson: the SHA-256 that PyPI lists for its wheel and its source.
-FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 DAV1D_SHA256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 MPV_SHA256=bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
 PLACEBO_COMMIT=275f7dea27924cdd34ab2e6c20e448b6bc4fab65

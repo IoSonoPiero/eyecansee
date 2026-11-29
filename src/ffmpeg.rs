@@ -773,6 +773,7 @@ mod tests {
         assert_eq!(version_text("ffmpeg version 8.1.3 Copyright (c) 2000-2026 the FFmpeg developers\nbuilt with gcc"), "8.1.3");
         assert_eq!(parse_version("8.1.3"), Some((8, 1)));
         assert_eq!(parse_version("n9.0-20261026"), Some((9, 0)));
+        assert_eq!(parse_version("n9.1-7-gb19b76de55-20261129"), Some((9, 1)));
         assert_eq!(parse_version("7.1"), Some((7, 1)));
         assert_eq!(parse_version("4"), Some((4, 0)));
         assert_eq!(parse_version("N-121000-g1234567"), None, "a git build: taken as recent");

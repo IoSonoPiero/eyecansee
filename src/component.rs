@@ -27,60 +27,61 @@ pub struct Component {
     pub shown: &'static str,
 }
 
-/// libmpv for Windows: `libmpv-2.dll` of mpv-winbuild-cmake (shinchiro) 20261021, mpv git
-/// e471496c56, self-contained (121 MB, 47 MB compressed).
+/// libmpv for Windows: `libmpv-2.dll` of zhongfly/mpv-winbuild 2026-11-29 (shinchiro's
+/// mpv-winbuild-cmake scripts, whose own releases stopped on 2026-11-11), mpv git 6a98198312,
+/// self-contained (124 MB, 49 MB compressed). Before: shinchiro 20261021 (#172).
 #[cfg(windows)]
 pub const VIDEO: Option<Component> = Some(Component {
     kind: "libmpv",
-    version: "20261021",
+    version: "20261129",
     file: "libmpv-2.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/libmpv-2-windows-x64-20261021.dll.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/libmpv-2-windows-x64-20261129.dll.gz",
     archive: false,
-    sha256: "f9cd5b1783024cb09bb5feb713166fdf822f3dee87d6adf8ad2aa52a29405c12",
-    size: 46_998_894,
-    shown: "1.0",
-});
-
-/// libmpv for Linux, used when the system has none (the AppImage on a live system):
-/// `tools/build-mpv-linux.sh`, mpv 0.42.0 with FFmpeg 9.0.2, dav1d 1.5.5 and libplacebo inside,
-/// built on Ubuntu 22.04 (glibc 2.35), with libass and three libraries it needs (28 MB, 12 MB
-/// compressed). Build 2 (#172): build 1 had dav1d 1.5.4.
-#[cfg(not(windows))]
-pub const VIDEO: Option<Component> = Some(Component {
-    kind: "libmpv",
-    version: "0.42.0-2",
-    file: "libmpv.so.2",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/libmpv-linux-x64-0.42.0-2.tar.gz",
-    archive: true,
-    sha256: "c83044c27aa5027cdb2b82a43f936cc7ffcffb7d2f93b9e6fe7c3c2ac4a49433",
-    size: 11_926_228,
+    sha256: "985145e6d4ff5feaafdb7339798d5df01c4bdd56cf5e2bd7a62f1565bb33fb73",
+    size: 48_758_994,
     shown: "1.1",
 });
 
-/// FFmpeg 9.0 of BtbN/FFmpeg-Builds (`ffmpeg-n9.0-latest-*-gpl-9.0`, built 2026-10-26), only the
+/// libmpv for Linux, used when the system has none (the AppImage on a live system):
+/// `tools/build-mpv-linux.sh`, mpv 0.42.0 with FFmpeg 9.1, dav1d 1.5.5 and libplacebo inside,
+/// built on Ubuntu 22.04 (glibc 2.35), with libass and three libraries it needs (28 MB, 12 MB
+/// compressed). Build 3 (#172): build 2 had FFmpeg 9.0.2, build 1 also dav1d 1.5.4.
+#[cfg(not(windows))]
+pub const VIDEO: Option<Component> = Some(Component {
+    kind: "libmpv",
+    version: "0.42.0-3",
+    file: "libmpv.so.2",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/libmpv-linux-x64-0.42.0-3.tar.gz",
+    archive: true,
+    sha256: "427287ecfb5b05bebad812410ac9f75c6dd8c1d0e4979581000621ad62d67191",
+    size: 12_078_277,
+    shown: "1.2",
+});
+
+/// FFmpeg 9.1 of BtbN/FFmpeg-Builds (`autobuild-2026-11-29-12-41`, `ffmpeg-n9.1-7-gb19b76de55-*-gpl-9.1`), only the
 /// `ffmpeg` program and its licence: converts videos (`ffmpeg.rs`). Used when the system has none.
 #[cfg(windows)]
 pub const FFMPEG: Option<Component> = Some(Component {
     kind: "ffmpeg",
-    version: "9.0-20261026",
+    version: "9.1-20261129",
     file: "ffmpeg.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/ffmpeg-windows-x64-9.0-20261026.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/ffmpeg-windows-x64-9.1-20261129.tar.gz",
     archive: true,
-    sha256: "45e0fcc058ada98efa54abd1fa08e13ab3398b81003bbd39803c55b05998fcb2",
-    size: 63_690_885,
-    shown: "9.0",
+    sha256: "84f20c56e296f65e0e13aeeb45f577c63ef4d2844f10e0604669b8f88830f02e",
+    size: 67_319_701,
+    shown: "9.1",
 });
 
 #[cfg(not(windows))]
 pub const FFMPEG: Option<Component> = Some(Component {
     kind: "ffmpeg",
-    version: "9.0-20261026",
+    version: "9.1-20261129",
     file: "ffmpeg",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/ffmpeg-linux-x64-9.0-20261026.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/ffmpeg-linux-x64-9.1-20261129.tar.gz",
     archive: true,
-    sha256: "869db08c1b8220c382759b0dd966667d2885462a7fbbf4913cd45e3f20e695b9",
-    size: 67_805_579,
-    shown: "9.0",
+    sha256: "f341d6fa64fc8d35a65d413cf513df0f9ce264ea64cfab8f631aad4a2f426691",
+    size: 71_121_207,
+    shown: "9.1",
 });
 
 /// The CAD engine (`occt.rs`): Open CASCADE Technology 8.0.2 with our C interface

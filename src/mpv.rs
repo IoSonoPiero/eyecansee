@@ -778,10 +778,14 @@ pub(crate) mod tests {
         panic!("no video size");
     }
 
-    /// `EYECANSEE_VIDEO=<file> [EYECANSEE_VIDEO_SIZE=<longer side drawn>] cargo test --release video_live -- --ignored --nocapture`
+    /// `EYECANSEE_VIDEO=<file> [EYECANSEE_VIDEO_SIZE=<longer side drawn>] [EYECANSEE_MPV_DOWNLOADED=1] cargo test --release video_live -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn video_live() {
+        // The downloaded engine instead of the system's (`XDG_DATA_HOME`/`LOCALAPPDATA` where it is).
+        if std::env::var_os("EYECANSEE_MPV_DOWNLOADED").is_some() {
+            crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);
+        }
         let path = std::path::PathBuf::from(std::env::var("EYECANSEE_VIDEO").expect("EYECANSEE_VIDEO"));
         let t = Instant::now();
         let img = still(Input::File(path.clone()), 256).unwrap();
