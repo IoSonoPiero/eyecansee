@@ -82,6 +82,7 @@ mod error_bar;
 mod frame;
 mod frames;
 mod frames_view;
+mod full_screen;
 mod help_spot;
 mod ftp;
 mod gps_track;
