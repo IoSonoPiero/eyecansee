@@ -40,6 +40,8 @@ pub(crate) struct Api {
     pub(crate) render_free: unsafe extern "C" fn(Render),
     pub(crate) stream_cb_add_ro: unsafe extern "C" fn(Handle, *const c_char, *mut c_void, OpenFn) -> c_int,
     pub(crate) free: unsafe extern "C" fn(*mut c_void),
+    /// Its client API, major and minor (`api_pair`).
+    pub(crate) version: (u32, u32),
     pub(crate) _lib: std::mem::ManuallyDrop<libloading::Library>,
 }
 
@@ -246,6 +248,9 @@ fn open(lib: libloading::Library) -> Result<Api, String> {
             render_free: sym!("mpv_render_context_free"),
             stream_cb_add_ro: sym!("mpv_stream_cb_add_ro"),
             free: sym!("mpv_free"),
+            // `c_ulong` is 32 bits on Windows and 64 on Linux.
+            #[allow(clippy::unnecessary_cast)]
+            version: api_pair(lib.get::<unsafe extern "C" fn() -> std::ffi::c_ulong>(b"mpv_client_api_version\0").map_err(|e| e.to_string())?() as u64),
             _lib: lib,
         })
     }
