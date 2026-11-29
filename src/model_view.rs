@@ -190,15 +190,7 @@ impl App {
             None => self.model_cpu_picture(ui.ctx(), &path, &mesh, view, size),
         };
         let painter = ui.painter_at(rect);
-        let [top, bottom] = render3d::BACKGROUND.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
-        let mut sky = egui::Mesh::default();
-        sky.colored_vertex(rect.left_top(), top);
-        sky.colored_vertex(rect.right_top(), top);
-        sky.colored_vertex(rect.right_bottom(), bottom);
-        sky.colored_vertex(rect.left_bottom(), bottom);
-        sky.add_triangle(0, 1, 2);
-        sky.add_triangle(0, 2, 3);
-        painter.add(sky);
+        paint_sky(&painter, rect);
         match id {
             Some(id) => crate::paint::paint_frame(&painter, id, rect, Default::default()),
             None if self.model.gpu.is_some() => {
@@ -505,6 +497,19 @@ fn axes_corner(painter: &egui::Painter, rect: egui::Rect, axes: [[f32; 3]; 3]) {
         let label = centre + egui::vec2(x, y) * (LEN + 10.0);
         painter.text(label, egui::Align2::CENTER_CENTER, ["X", "Y", "Z"][i], egui::FontId::proportional(14.0), color);
     }
+}
+
+/// The background of the 3D view (`render3d::BACKGROUND`), from top to bottom, over `rect`.
+pub(crate) fn paint_sky(painter: &egui::Painter, rect: egui::Rect) {
+    let [top, bottom] = render3d::BACKGROUND.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
+    let mut sky = egui::Mesh::default();
+    sky.colored_vertex(rect.left_top(), top);
+    sky.colored_vertex(rect.right_top(), top);
+    sky.colored_vertex(rect.right_bottom(), bottom);
+    sky.colored_vertex(rect.left_bottom(), bottom);
+    sky.add_triangle(0, 1, 2);
+    sky.add_triangle(0, 2, 3);
+    painter.add(sky);
 }
 
 #[cfg(test)]
