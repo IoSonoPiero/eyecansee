@@ -41,7 +41,7 @@ The volume, and whether the audio is off, are kept for the next videos and the n
 | Double click | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | F11 | Full screen: the video alone, its bar over the picture while the mouse moves |
 
-**F2** renames the video and **Del** deletes it, as for pictures. The **Keys** button in the status bar lists the keys of the player; the keys for files (copy, rename, delete…) are in [Keyboard](keyboard.md).
+**F2** renames the video and **Del** deletes it, as for pictures. The **Keys** button in the status bar lists the keys of the player; the keys for files (copy, rename, delete…) are in [Keyboard shortcuts](keyboard.md).
 
 ## Audio files
 
