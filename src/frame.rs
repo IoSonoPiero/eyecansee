@@ -316,9 +316,12 @@ mod tests {
 
     /// The commands drawn in the last frame (anything that takes a click) whose right edge is past
     /// the window's, with where they are.
+    /// Commands past the window's right edge. One clipped by a panel inside the window (a long
+    /// folder name in the left panel's tree, as in `/tmp` with `systemd-private-…`) does not count:
+    /// nobody sees it or clicks it past the edge; one clipped only by the window does.
     fn past_the_edge(h: &Harness) -> Vec<egui::Rect> {
         let edge = h.size.x + 0.5;
-        h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().filter(|w| w.visible && w.sense.interactive() && w.rect.right() > edge).map(|w| w.rect).collect::<Vec<_>>()).collect())
+        h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().filter(|w| w.visible && w.sense.interactive() && w.rect.right() > edge && w.interact_rect.right() >= edge - 1.5).map(|w| w.rect).collect::<Vec<_>>()).collect())
     }
 
     /// Frames at the least size, then nothing past the window's right edge in `what`.
