@@ -88,6 +88,7 @@ mod ftp;
 mod gps_track;
 mod gpu_start;
 mod grid;
+mod grid_bar;
 mod help;
 mod help_search;
 mod host_question;
@@ -259,7 +260,7 @@ use settings::{Settings, WindowStart};
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
 pub(crate) use file_dialogs::PasteAsk;
-pub(crate) use grid::BarDrag;
+pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
 
 /// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
