@@ -30,17 +30,19 @@ use std::fs::{File, Metadata, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::replaced::Away;
 use crate::source::{self, Error, Store};
 
 use super::Chunks;
 
-/// `file`, the local path of `path` of `op`, replaced by the file of `chunks`.
-pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, chunks: Chunks) -> Result<(), Error> {
+/// `file`, the local path of `path` of `op`, replaced by the file of `chunks`; the file replaced
+/// sent `away` (a paste, #377: `crate::replaced`), and where it went, or deleted for good (`None`).
+pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, chunks: Chunks, away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let real = real_file(&file);
     // `Store::recover` leaves the hidden file alone, also next to the file a link leads to.
     let saving: Vec<String> = [Some(path.to_string()), store_path(op, &real)].into_iter().flatten().collect();
     source::SAVING.lock().unwrap().extend(saving.iter().cloned());
-    let r = tokio::task::spawn_blocking(move || replace(&file, &real, chunks)).await;
+    let r = tokio::task::spawn_blocking(move || replace(&file, &real, chunks, away)).await;
     let mut s = source::SAVING.lock().unwrap();
     for p in &saving {
         s.remove(p);
@@ -79,15 +81,16 @@ fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
 }
 
 /// The work of `write_over`, in a thread where waiting on the disk is fine. `file` is the path
-/// asked for, `real` the file it leads to.
-fn replace(file: &Path, real: &Path, mut chunks: Chunks) -> Result<(), Error> {
+/// asked for, `real` the file it leads to. A file reached through a link, one with more than one
+/// name, or one written in place is not sent `away`: it is replaced as before (#377).
+fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let original = match OpenOptions::new().write(true).open(real) {
         Ok(f) => f,
         // Gone since it was seen, or a link that leads nowhere: a new file, written through the
         // link as before (the file it names is made).
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let f = new_file(file, false).map_err(at(file, "write"))?;
-            return write_new(f, file, &mut chunks, None);
+            return write_new(f, file, &mut chunks, None).map(|()| None);
         }
         Err(e) => return Err(at(real, "open")(e)),
     };
@@ -101,15 +104,26 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks) -> Result<(), Error> {
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
             log!("replace {real:?}: no hidden file next to it ({e}), written in place");
-            return write_in_place(real, &mut chunks);
+            return write_in_place(real, &mut chunks).map(|()| None);
         }
         Err(e) => return Err(at(&temp, "write")(e)),
     };
     write_new(f, &temp, &mut chunks, (!shared).then_some((real, &meta)))?;
+    // The new file whole: the one it replaces goes to the trash, then the new one takes its name.
+    let gone = match away.filter(|_| !shared && real == file).map(|how| crate::replaced::put_away(real, how)) {
+        Some(Err(e)) => {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
+        }
+        Some(Ok(a)) => Some(a),
+        None => None,
+    };
     let placed = if shared {
         // Under its own name the new file is known whole: a copy cut short is made again.
         let whole = real.with_file_name(crate::trash::in_place_name(&own));
         std::fs::rename(&temp, &whole).and_then(|()| copy_in_place(&whole, real))
+    } else if gone.is_some() {
+        std::fs::rename(&temp, real)
     } else {
         put_over(&temp, real)
     };
@@ -117,8 +131,11 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks) -> Result<(), Error> {
         // Only the file still under ".eyecansee-new"; one left as ".eyecansee-inplace" is whole
         // and its copy failed: `Store::recover` makes it again.
         let _ = std::fs::remove_file(&temp);
+        if let Some(a) = &gone {
+            crate::replaced::back_now(a);
+        }
     }
-    placed.map_err(at(real, "replace"))
+    placed.map(|()| gone).map_err(at(real, "replace"))
 }
 
 /// The file of `chunks` written into `f`, just made as `to`, flushed to the disk (as OpenDAL's

@@ -73,12 +73,19 @@ pub struct Progress {
     pub did: Mutex<Vec<crate::file_undo::Did>>,
     /// The undo of this paste, made at its end (`file_undo::seal`); unset when it did nothing.
     pub undo: OnceLock<crate::file_undo::Last>,
+    /// What becomes of a file of this computer the paste replaces (#377): the app's go to the trash.
+    pub replaced: crate::replaced::Replaced,
 }
 
 impl Progress {
     /// `from` arrived whole as `to` (`file_undo::Did::Item`).
     pub(super) fn arrived(&self, from: &str, to: &str) {
         self.did.lock().unwrap().push(crate::file_undo::Did::Item { from: from.to_string(), to: to.to_string() });
+    }
+
+    /// The file at `to`, replaced, went `away` (`file_undo::Did::Replaced`).
+    pub(crate) fn went(&self, to: &str, away: crate::replaced::Away) {
+        self.did.lock().unwrap().push(crate::file_undo::Did::Replaced { to: to.to_string(), away });
     }
 
     /// The folder `to` made by a merge for `from` (`file_undo::Did::Dir`).

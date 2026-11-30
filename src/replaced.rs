@@ -1,0 +1,256 @@
+//! A file of this computer that a paste replaces (Replace, in the window of a name already there;
+//! a drop too) goes to the trash instead of being deleted for good, and Undo of the paste puts it
+//! back (#377, Piero, 30/11). It goes as Delete sends a file of that place: to the system trash, or
+//! to `.EyeCanSee-trash` in its folder where there is none (a USB stick on Windows). The new file
+//! is whole under its hidden name first (#90), then the old one goes, then the new one takes the
+//! name; a trash that refuses stops the paste of that file, the old one left as it was. Phones,
+//! servers and gvfs have no trash: there the file is deleted for good, as before.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::file_undo::Why;
+use crate::source::{Deletion, Error, Store, TRASH_DIR, name};
+use crate::transfer::Progress;
+
+/// What a paste does with a file of this computer it replaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Replaced {
+    /// Deleted for good, as up to 0.78.0: unless the app says otherwise (`Trash`), so that a test
+    /// never sends anything to the trash of the user.
+    #[default]
+    Deleted,
+    /// To the trash, as Delete sends a file of that place: the app's pastes.
+    Trash,
+    /// That way: the tests (`TrashFolder`, never the system trash).
+    #[cfg(test)]
+    Into(Deletion),
+}
+
+impl Replaced {
+    /// How the file `path` of `to` goes when a paste replaces it; `None`: deleted for good (also
+    /// on a phone, a server or through gvfs).
+    pub fn how(self, to: &Store, path: &str) -> Option<Deletion> {
+        to.local_file(path).filter(|_| !to.gvfs(path))?;
+        let how = match self {
+            Replaced::Deleted => return None,
+            Replaced::Trash => to.deletion(path, false, crate::settings::RemoteDelete::default()),
+            #[cfg(test)]
+            Replaced::Into(how) => how,
+        };
+        (how != Deletion::Permanent).then_some(how)
+    }
+}
+
+/// Where a replaced file went, to come back from there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Away {
+    /// The system trash: its place (its folder's links resolved, as the trash keeps it), its size,
+    /// and the seconds (since 1970) between which it went.
+    System { place: PathBuf, size: u64, from: i64, to: i64 },
+    /// The `.EyeCanSee-trash` of its folder, as `held`, with its size and time of change.
+    Folder { place: PathBuf, held: PathBuf, size: u64, modified: Option<SystemTime> },
+}
+
+impl Away {
+    /// Where it was, and goes back to.
+    pub fn place(&self) -> &Path {
+        match self {
+            Away::System { place, .. } | Away::Folder { place, .. } => place,
+        }
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// `file` as the trash writes its place: the links of its folder resolved, without the "\\?\" of
+/// Windows (the Recycle Bin gives "C:\…").
+fn as_kept(file: &Path) -> PathBuf {
+    let (Some(dir), Some(own)) = (file.parent(), file.file_name()) else { return file.to_path_buf() };
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\").to_string()).join(own)
+}
+
+/// The file (or link) `file` sent `how`: to the system trash, or to the `.EyeCanSee-trash` of its
+/// folder under a free name. Refused: `error-replaced-trash`, and the file stays where it is.
+pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
+    let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let failed = |e: &dyn std::fmt::Display| ("error-replaced-trash", format!("{own}: {e}"));
+    let meta = file.symlink_metadata().map_err(|e| failed(&e))?;
+    if how == Deletion::TrashFolder {
+        let trash = file.with_file_name(TRASH_DIR);
+        std::fs::create_dir_all(&trash).map_err(|e| failed(&e))?;
+        let taken = std::fs::read_dir(&trash).map_err(|e| failed(&e))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let held = trash.join(crate::source::free_name(&taken, &own));
+        std::fs::rename(file, &held).map_err(|e| failed(&e))?;
+        return Ok(Away::Folder { place: file.to_path_buf(), held, size: meta.len(), modified: meta.modified().ok() });
+    }
+    let (place, from) = (as_kept(file), now());
+    ::trash::delete(file).map_err(|e| failed(&e))?;
+    log!("paste: {file:?}, replaced, sent to the trash");
+    Ok(Away::System { place, size: meta.len(), from, to: now() })
+}
+
+/// The items of the system trash, read once for an undo, before anything of it goes there: the
+/// copy undone may go there under the same place, in the same second, as the file it replaced.
+#[derive(Default)]
+pub struct Trash(Vec<::trash::TrashItem>);
+
+impl Trash {
+    /// Read only when one of `away` is in the system trash.
+    pub fn read<'a>(mut away: impl Iterator<Item = &'a Away>) -> Trash {
+        if !away.any(|a| matches!(a, Away::System { .. })) {
+            return Trash::default();
+        }
+        Trash(::trash::os_limited::list().unwrap_or_else(|e| {
+            log!("undo: the trash could not be read: {e}");
+            Vec::new()
+        }))
+    }
+
+    /// The item `away` became: at its place, gone between its times (a second either side, as
+    /// the trash of Linux writes them), of its size; the last one.
+    fn find(&self, away: &Away) -> Option<::trash::TrashItem> {
+        let Away::System { place, size, from, to } = away else { return None };
+        let same_place = |i: &::trash::TrashItem| Path::new(i.original_path().to_string_lossy().trim_start_matches(r"\\?\")) == place.as_path();
+        let same_size = |i: &::trash::TrashItem| matches!(::trash::os_limited::metadata(i).map(|m| m.size), Ok(::trash::TrashItemSize::Bytes(s)) if s == *size);
+        self.0.iter().filter(|i| same_place(i) && (from - 1..=to + 1).contains(&i.time_deleted) && same_size(i)).max_by_key(|i| i.time_deleted).cloned()
+    }
+}
+
+/// The replaced file back at its place from the trash, never over another item: `Taken` when its
+/// place has one, `Gone` when it is no longer in the trash as it went there.
+pub fn bring_back(away: &Away, trash: &Trash) -> Result<(), Why> {
+    if away.place().symlink_metadata().is_ok() {
+        return Err(Why::Taken);
+    }
+    match away {
+        Away::Folder { place, held, size, modified } => {
+            let meta = held.symlink_metadata().map_err(|_| Why::Gone)?;
+            if meta.len() != *size || meta.modified().ok() != *modified {
+                return Err(Why::Gone);
+            }
+            std::fs::rename(held, place).map_err(|e| Why::Failed(e.to_string()))?;
+            // The trash folder goes when nothing else is in it.
+            if let Some(dir) = held.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
+            Ok(())
+        }
+        Away::System { .. } => match ::trash::os_limited::restore_all([trash.find(away).ok_or(Why::Gone)?]) {
+            Ok(()) => Ok(()),
+            Err(::trash::Error::RestoreCollision { .. }) => Err(Why::Taken),
+            Err(e) => Err(Why::Failed(e.to_string())),
+        },
+    }
+}
+
+/// `bring_back`, off the async threads.
+pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>) -> Result<(), Why> {
+    let (away, trash) = (away.clone(), trash.clone());
+    tokio::task::spawn_blocking(move || bring_back(&away, &trash)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
+}
+
+/// A replaced file whose new one could not take its name after all: back at once.
+pub fn back_now(away: &Away) {
+    let r = bring_back(away, &Trash::read(std::iter::once(away)));
+    log!("paste: {:?} back from the trash, the new file not in its place: {r:?}", away.place());
+}
+
+/// What is at the place of a rename over a file (`renamed`).
+enum Aside {
+    /// Nothing to send (no file there, or a folder: merged, not renamed over).
+    Nothing,
+    /// The rename would go to another disk: not tried, the item is copied (`write_replacing` then).
+    OtherDisk,
+    Trashed(Away),
+}
+
+/// A move on the same device: `src` of `from` renamed `dest` (in `to_dir` of `to`); `there`: an
+/// item is there, which a rename on this computer replaces. When the paste sends replaced files to
+/// the trash (`Progress::replaced`) that file goes there first, and comes back if the rename fails;
+/// across disks the rename is not tried. Whether it moved (not: it is copied after).
+pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<bool, Error> {
+    let aside = match p.replaced.how(to, dest).filter(|_| there) {
+        Some(how) => aside(from, src, to, dest, how).await?,
+        None => Aside::Nothing,
+    };
+    let away = match aside {
+        Aside::OtherDisk => return Ok(false),
+        Aside::Trashed(a) => Some(a),
+        Aside::Nothing => None,
+    };
+    if from.move_into(src, to_dir, name(dest)).await.is_err() {
+        if let Some(a) = away {
+            let _ = tokio::task::spawn_blocking(move || back_now(&a)).await;
+        }
+        return Ok(false);
+    }
+    if let Some(a) = away {
+        p.went(dest, a);
+    }
+    Ok(true)
+}
+
+async fn aside(from: &Store, src: &str, to: &Store, dest: &str, how: Deletion) -> Result<Aside, Error> {
+    let (Some(src), Some(dest)) = (from.local_file(src), to.local_file(dest)) else { return Ok(Aside::Nothing) };
+    tokio::task::spawn_blocking(move || match dest.symlink_metadata() {
+        Ok(m) if !m.is_dir() && !same_disk(&src, &dest) => Ok(Aside::OtherDisk),
+        Ok(m) if !m.is_dir() => put_away(&dest, how).map(Aside::Trashed),
+        _ => Ok(Aside::Nothing),
+    })
+    .await
+    .map_err(|e| ("error-detail", e.to_string()))?
+}
+
+/// Whether a rename of `src` to `dest` stays on one disk: the same device on Linux; on Windows the
+/// same drive (a disk mounted in a folder of another passes: its rename fails, and the file
+/// replaced comes back from the trash at once).
+#[cfg(unix)]
+fn same_disk(src: &Path, dest: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let dev = |p: &Path| p.symlink_metadata().map(|m| m.dev()).ok();
+    dest.parent().is_some_and(|dir| dev(src).is_some() && dev(src) == dev(dir))
+}
+
+#[cfg(windows)]
+fn same_disk(src: &Path, dest: &Path) -> bool {
+    let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase());
+    drive(src).is_some() && drive(src) == drive(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file in the `.EyeCanSee-trash` of its folder comes back only to a free place: with an item
+    /// there, `Taken` and it stays in the trash; once the place is free, back, and the trash goes.
+    /// One changed in the trash, or gone from it: `Gone`.
+    #[test]
+    fn back_only_to_a_free_place() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-replaced-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        let away = put_away(&file, Deletion::TrashFolder).unwrap();
+        let none = Trash::default();
+        std::fs::write(&file, b"another").unwrap();
+        assert_eq!(bring_back(&away, &none), Err(Why::Taken));
+        assert_eq!(std::fs::read(dir.join(TRASH_DIR).join("x.jpg")).unwrap(), b"old");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(bring_back(&away, &none), Ok(()));
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert!(!dir.join(TRASH_DIR).exists());
+        // Changed in the trash (another size), then gone from it.
+        let away = put_away(&file, Deletion::TrashFolder).unwrap();
+        std::fs::write(dir.join(TRASH_DIR).join("x.jpg"), b"longer").unwrap();
+        assert_eq!(bring_back(&away, &none), Err(Why::Gone));
+        std::fs::remove_file(dir.join(TRASH_DIR).join("x.jpg")).unwrap();
+        assert_eq!(bring_back(&away, &none), Err(Why::Gone));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
