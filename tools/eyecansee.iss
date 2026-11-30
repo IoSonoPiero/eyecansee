@@ -231,7 +231,7 @@ Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "EyeCanSee.Video"
 ; "Open with EyeCanSee" in the right-click menu of the same types, whatever program opens them:
 ; SystemFileAssociations holds the verbs of an extension that do not depend on its default
-; program. In the classic menu (Windows 10, and Show more options on Windows 11): the new menu of
+; program. In the classic menu (Show more options on Windows 11): the new menu of
 ; Windows 11 shows only commands of packaged extensions (IExplorerCommand), not these verbs.
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"

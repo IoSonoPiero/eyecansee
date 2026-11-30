@@ -1052,15 +1052,15 @@ desktop-icon-there = An icon that starts EyeCanSee is already on the desktop.
 default-app-title = Default app
 default-app-text =
     Windows lets only you choose the app that opens each type of file.
-    The button opens the page of EyeCanSee in the Default apps of Windows: there you choose the types it opens.
+    The button opens EyeCanSee in Default apps in Windows Settings: there you choose the types it opens.
 default-app-button = Make EyeCanSee the default…
-default-app-hint = Opens the page of EyeCanSee in the Default apps of Windows, where you choose the types of file it opens. Windows lets only you make this choice.
+default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where you choose the file types it opens. Windows leaves this choice to you.
 default-app-later = You can do it at any time from Tools > Options… > General.
-default-app-opened = The Settings of Windows are open on EyeCanSee: choose the types there, then come back here.
-default-app-failed = The Settings of Windows could not be opened.
+default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
+default-app-failed = Windows Settings could not be opened.
 default-app-explain =
-    This copy of EyeCanSee is **not registered in Windows**: the zip copy writes nothing in the system.
-    To open a type of file with it, right-click a file of that type and choose **Open with > Choose another app**.
+    This copy of EyeCanSee is **not registered in Windows**: the zip copy writes nothing to the system.
+    To open a file type with it, right-click a file of that type and choose **Open with > Choose another app**.
     Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
     More in the guide (F1).
 convert-file-size = { $size } on disk
