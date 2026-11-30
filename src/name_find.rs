@@ -190,6 +190,8 @@ impl App {
         let Some(f) = &mut self.names.filter else { return };
         let (mut changed, mut close, mut to_grid) = (false, false, false);
         ui.horizontal(|ui| {
+            // Off the grid's border, as the cells are (Piero, P2 of 30/11).
+            ui.add_space(6.0);
             ui.label(i18n.t("filter-label"));
             let field = egui::TextEdit::singleline(&mut f.text).id(field_id()).hint_text(i18n.t("filter-hint")).desired_width(260.0);
             let r = ui.add(field);
