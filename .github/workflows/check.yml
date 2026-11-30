@@ -15,12 +15,17 @@ on:
   pull_request:
     branches: [main]
     paths-ignore: [README.md]
+  # Every Monday, only the deny job (the others check code that did not change): a new advisory
+  # shows up also in a week without commits (audit 7.9). GitHub runs it on main only.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -73,6 +78,7 @@ jobs:
           tools/build-appimage.sh --check
 
   windows:
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -92,11 +98,11 @@ jobs:
           $env:APPDATA = "$env:RUNNER_TEMP\roaming"; $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
           cargo test --locked --no-default-features --features heif,magick
 
-  # Known vulnerabilities and licences of the crates (deny.toml).
+  # Known vulnerabilities, licences, banned crates and sources of the crates (deny.toml).
   deny:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
-          command: check advisories licenses
+          command: check advisories licenses bans sources
