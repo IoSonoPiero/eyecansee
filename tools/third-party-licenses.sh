@@ -26,6 +26,24 @@ declare -A C_NO_NOTICE=(
     [wayland-backend]="a small shim of the crate itself, under the crate's licence"
 )
 unlisted=()
+# The standard texts appended at the end: a crate without a licence file must be covered by them.
+STANDARD=(MIT Apache-2.0 BSD-3-Clause BSL-1.0 OFL-1.1 Ubuntu-font-1.0)
+uncovered=()
+# covered <SPDX expression>: true when the texts at the end are enough for it ("MIT OR Apache-2.0"
+# needs one of the two, "X AND Y" or "X WITH Y" both; "/" is the old way of writing OR). The
+# expression becomes a shell arithmetic one, each licence 1 or 0 (audit 7.7).
+covered() {
+    local t e=
+    for t in $(sed -E 's/[()/]/ & /g' <<<"$1"); do
+        case $t in
+            AND|WITH) e+=" && " ;;
+            OR|/) e+=" || " ;;
+            "("|")") e+=" $t " ;;
+            *) [[ " ${STANDARD[*]} " == *" $t "* ]] && e+=1 || e+=0 ;;
+        esac
+    done
+    [[ -n $e ]] && (( e ))
+}
 {
     echo "Third-party software included in EyeCanSee"
     echo "=========================================="
@@ -59,6 +77,7 @@ unlisted=()
         fi
         if [[ ${#files[@]} -eq 0 ]]; then
             missing+=("$name $ver ($lic)")
+            covered "$lic" || uncovered+=("$name $ver ($lic)")
             echo "(no licence file in the package: the full text of $lic is at the end of this file)"
             continue
         fi
@@ -75,7 +94,7 @@ unlisted=()
     printf '=%.0s' {1..78}; echo
     echo "Standard licence texts (from the SPDX License List)"
     printf '=%.0s' {1..78}; echo
-    for id in MIT Apache-2.0 BSD-3-Clause BSL-1.0 OFL-1.1 Ubuntu-font-1.0; do
+    for id in "${STANDARD[@]}"; do
         echo; echo "--- $id"
         cat "tools/licenses/$id.txt"; echo
     done
@@ -83,6 +102,11 @@ unlisted=()
 echo "crates: $(wc -l <<<"$pkgs")"
 echo "without licence file: ${#missing[@]}"
 printf '%s\n' "${missing[@]}"
+if [[ ${#uncovered[@]} -gt 0 ]]; then
+    echo "Without a licence file and with a licence whose text is not at the end (add tools/licenses/<id>.txt and its id to STANDARD):" >&2
+    printf '%s\n' "${uncovered[@]}" >&2
+    exit 1
+fi
 if [[ ${#unlisted[@]} -gt 0 ]]; then
     echo "C or C++ inside without its copyright notice (add tools/licenses/c/<crate>.txt):" >&2
     printf '%s\n' "${unlisted[@]}" >&2

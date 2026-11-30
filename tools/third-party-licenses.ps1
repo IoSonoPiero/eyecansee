@@ -26,6 +26,23 @@ $cNoNotice = @{
     "wayland-backend" = "a small shim of the crate itself, under the crate's licence"
 }
 $unlisted = @()
+# The standard texts appended at the end: a crate without a licence file must be covered by them.
+$standard = "MIT", "Apache-2.0", "BSD-3-Clause", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0"
+$uncovered = @()
+# True when the texts at the end are enough for an SPDX expression ("MIT OR Apache-2.0" needs one of
+# the two, "X AND Y" or "X WITH Y" both; "/" is the old way of writing OR): each licence becomes
+# $true or $false, the operators -and and -or, and nothing else reaches Invoke-Expression (audit 7.7).
+function Test-Covered([string]$expr) {
+    $parts = foreach ($t in (($expr -replace '([()/])', ' $1 ') -split '\s+' | Where-Object { $_ })) {
+        if ($t -ceq 'AND' -or $t -ceq 'WITH') { '-and' }
+        elseif ($t -ceq 'OR' -or $t -eq '/') { '-or' }
+        elseif ($t -eq '(' -or $t -eq ')') { $t }
+        elseif ($standard -contains $t) { '$true' }
+        else { '$false' }
+    }
+    if (-not $parts) { return $false }
+    return [bool](Invoke-Expression ($parts -join ' '))
+}
 foreach ($p in $pkgs) {
     $dir = Split-Path $p.manifest_path
     $files = @(Get-ChildItem -Path $dir -File) | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE|COPYRIGHT)' }
@@ -48,6 +65,7 @@ foreach ($p in $pkgs) {
         [void]$sb.AppendLine("--- C or C++ library inside")
         [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 -LiteralPath $notice))
     } elseif ($csrc -and -not $inside -and -not $cNoNotice.ContainsKey($p.name)) { $unlisted += "$($p.name) $($p.version)" }
+    if (-not $files -and -not (Test-Covered $p.license)) { $uncovered += "$($p.name) $($p.version) ($($p.license))" }
     if (-not $files) { $missing += "$($p.name) $($p.version) ($($p.license))"; [void]$sb.AppendLine("(no licence file in the package: the full text of $($p.license) is at the end of this file)"); continue }
     foreach ($f in $files) {
         [void]$sb.AppendLine("")
@@ -67,7 +85,7 @@ foreach ($p in $pkgs) {
 [void]$sb.AppendLine("=" * 78)
 [void]$sb.AppendLine("Standard licence texts (from the SPDX License List)")
 [void]$sb.AppendLine("=" * 78)
-foreach ($id in "MIT", "Apache-2.0", "BSD-3-Clause", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0") {
+foreach ($id in $standard) {
     $text = Get-Content -Raw "$PSScriptRoot\licenses\$id.txt"
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("--- $id")
@@ -78,4 +96,5 @@ foreach ($id in "MIT", "Apache-2.0", "BSD-3-Clause", "BSL-1.0", "OFL-1.1", "Ubun
 "without licence file: $($missing.Count)"
 $missing
 if ($pkgs.Count -lt 100) { throw "cargo metadata gave $($pkgs.Count) crates" }
+if ($uncovered) { throw "Without a licence file and with a licence whose text is not at the end (add tools\licenses\<id>.txt and its id to `$standard): $($uncovered -join ', ')" }
 if ($unlisted) { throw "C or C++ inside without its copyright notice (add tools\licenses\c\<crate>.txt): $($unlisted -join ', ')" }
