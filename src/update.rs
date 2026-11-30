@@ -303,11 +303,26 @@ fn store_update() -> Result<bool, String> {
 /// Opens EyeCanSee's page in the Microsoft Store app.
 #[cfg(windows)]
 pub fn open_store() -> Result<(), String> {
-    // Through the handler Windows registered for the address, as a link: `explorer <uri>` opened
-    // Documents instead. No console window; the address has no `&` for cmd.
+    open_uri(STORE_PAGE)
+}
+
+/// Opens an address of a Windows app (the Store, Settings) through the handler Windows registered
+/// for it, as a link: `explorer <uri>` opened Documents instead. No console window. The address
+/// must have no `&`, `^` or `"` for cmd (a `%` alone stays as it is: cmd expands only `%name%`).
+#[cfg(windows)]
+pub fn open_uri(uri: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("cmd").args(["/C", "start", "", STORE_PAGE]).creation_flags(CREATE_NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string())
+    if uri.contains(['&', '^', '"', '|', '<', '>']) {
+        return Err(format!("not an address for cmd: {uri}"));
+    }
+    std::process::Command::new("cmd").args(["/C", "start", "", uri]).creation_flags(CREATE_NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// Off Windows there is no such address.
+#[cfg(not(windows))]
+pub fn open_uri(uri: &str) -> Result<(), String> {
+    Err(format!("Windows only: {uri}"))
 }
 
 /// Download address of `<name>.minisig`: without it there is no update.

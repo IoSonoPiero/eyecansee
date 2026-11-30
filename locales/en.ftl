@@ -1048,6 +1048,21 @@ desktop-icon-failed = The icon could not be created.
 desktop-icon-not-removed = The icon could not be removed.
 desktop-icon-made = The icon **{ $name }** is on the desktop.
 desktop-icon-there = An icon that starts EyeCanSee is already on the desktop.
+# EyeCanSee as the default app on Windows (#325): Options > General, first-start window, message.
+default-app-title = Default app
+default-app-text =
+    Windows lets only you choose the app that opens each type of file.
+    The button opens the page of EyeCanSee in the Default apps of Windows: there you choose the types it opens.
+default-app-button = Make EyeCanSee the default…
+default-app-hint = Opens the page of EyeCanSee in the Default apps of Windows, where you choose the types of file it opens. Windows lets only you make this choice.
+default-app-later = You can do it at any time from Tools > Options… > General.
+default-app-opened = The Settings of Windows are open on EyeCanSee: choose the types there, then come back here.
+default-app-failed = The Settings of Windows could not be opened.
+default-app-explain =
+    This copy of EyeCanSee is **not registered in Windows**: the zip copy writes nothing in the system.
+    To open a type of file with it, right-click a file of that type and choose **Open with > Choose another app**.
+    Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
+    More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
 convert-format = Format

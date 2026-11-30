@@ -2,9 +2,154 @@
 //! opens a type of file: EyeCanSee registers itself with the types it opens (the installer, the
 //! Store package, the test copy's script) and opens the Windows page where the user chooses.
 
+use crate::desktop_icon::Copy;
+
+/// Where Windows keeps the registration of a copy installed by a program (Inno Setup, the test
+/// copy's script): `Software\RegisteredApplications` of the user or of the PC.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Hive {
+    User,
+    Machine,
+}
+
+/// What **Make EyeCanSee the default…** does in this copy.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Way {
+    /// Opens this address: the Default apps page of Windows on EyeCanSee.
+    Open(String),
+    /// Windows does not know this copy (the zip copy, or an installed one whose registration is
+    /// gone): a message says how to choose EyeCanSee from a file.
+    Explain,
+}
+
+/// The name of the copy in `RegisteredApplications`, as the installer and the test copy's script
+/// write it: the same as its desktop icon.
+pub(crate) fn name(copy: Copy) -> &'static str {
+    crate::desktop_icon::base_name(copy)
+}
+
+/// What the button does, from the copy, the AUMID of the Store package and where the name of the
+/// copy is registered. Windows 11 opens the page of the app named by the parameter (from the
+/// update of April 2023, Microsoft, "Launch the Default Apps settings page"); an older Windows
+/// opens Default apps. The Store package is known by its AUMID; without it, Default apps.
+pub(crate) fn way(copy: Copy, aumid: Option<&str>, registered: impl Fn(Hive) -> bool) -> Way {
+    let open = |key: &str, value: &str| Way::Open(format!("ms-settings:defaultapps?{key}={}", escape(value)));
+    match copy {
+        Copy::Store => aumid.map_or_else(|| Way::Open("ms-settings:defaultapps".into()), |a| open("registeredAUMID", a)),
+        Copy::Zip => Way::Explain,
+        Copy::Installer | Copy::Test => {
+            if registered(Hive::User) {
+                open("registeredAppUser", name(copy))
+            } else if registered(Hive::Machine) {
+                open("registeredAppMachine", name(copy))
+            } else {
+                Way::Explain
+            }
+        }
+    }
+}
+
+/// A value of the address, escaped as `Uri.EscapeDataString` does: the unreserved characters of
+/// RFC 3986 as they are, every other byte as `%XX`.
+fn escape(value: &str) -> String {
+    value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// What the button does here; `None` where there is no button: off Windows, a development build.
+pub(crate) fn here() -> Option<Way> {
+    let me = crate::desktop_icon::me()?;
+    Some(way(me.copy, me.aumid.as_deref(), |hive| registry::has(hive, name(me.copy))))
+}
+
+/// Whether the first-start window shows its page: in a copy Windows knows (Debug only, for the
+/// screenshots on Linux: `EYECANSEE_DEFAULT_PAGE=1`).
+pub(crate) fn ask_at_start() -> bool {
+    if cfg!(debug_assertions) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some() {
+        return true;
+    }
+    matches!(here(), Some(Way::Open(_)))
+}
+
+/// Opens the address of `Way::Open`, through the handler Windows registered for it.
+pub(crate) fn open(uri: &str) -> Result<(), String> {
+    log!("default app: opening {uri}");
+    crate::update::open_uri(uri)
+}
+
+impl crate::App {
+    /// **Make EyeCanSee the default…** in Options > General: opens the Windows page, or says how
+    /// to choose EyeCanSee from a file where Windows does not know this copy; a failure in a
+    /// message.
+    pub(crate) fn make_default(&mut self) {
+        let Some(way) = here() else { return };
+        log!("default app: {way:?}");
+        let (text, warning) = match way {
+            Way::Open(uri) => match open(&uri) {
+                Ok(()) => return,
+                Err(e) => (format!("{}\n\n{e}", self.i18n.t("default-app-failed")), true),
+            },
+            Way::Explain => {
+                let folder = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.display().to_string())).unwrap_or_default();
+                (self.i18n.t_args("default-app-explain", &[("folder", &crate::save_dialogs::md(&folder))]), false)
+            }
+        };
+        let notice = crate::save_dialogs::Notice::new(self.i18n.t("default-app-title"), text);
+        self.notice = Some(crate::save_dialogs::Notice { warning, help: Some("help:options"), ..notice });
+    }
+}
+
+#[cfg(windows)]
+mod registry {
+    use super::Hive;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+
+    /// Whether `Software\RegisteredApplications` of `hive` has the value `name`.
+    pub(super) fn has(hive: Hive, name: &str) -> bool {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (key, value) = (wide(r"Software\RegisteredApplications"), wide(name));
+        let root = if hive == Hive::User { HKEY_CURRENT_USER } else { HKEY_LOCAL_MACHINE };
+        // SAFETY: both strings end with a NUL; no buffer for the data: only whether it is there.
+        let read = unsafe { RegGetValueW(root, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        read == ERROR_SUCCESS
+    }
+}
+
+/// Off Windows `desktop_icon::me` is `None`: never reached.
+#[cfg(not(windows))]
+mod registry {
+    pub(super) fn has(_hive: super::Hive, _name: &str) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
     use std::collections::BTreeMap;
+
+    /// The page of each copy: the Store by its AUMID, escaped; the installer and the test copy by
+    /// the name they registered, of the user first; the zip copy and a copy not registered get the
+    /// message.
+    #[test]
+    fn the_page_of_each_copy() {
+        let page = |s: &str| Way::Open(format!("ms-settings:defaultapps?{s}"));
+        assert_eq!(way(Copy::Store, Some("Maker.App_abc!App"), |_| false), page("registeredAUMID=Maker.App_abc%21App"));
+        assert_eq!(way(Copy::Store, None, |_| false), Way::Open("ms-settings:defaultapps".into()));
+        assert_eq!(way(Copy::Installer, None, |_| true), page("registeredAppUser=EyeCanSee"));
+        assert_eq!(way(Copy::Installer, None, |h| h == Hive::Machine), page("registeredAppMachine=EyeCanSee"));
+        assert_eq!(way(Copy::Test, None, |h| h == Hive::User), page("registeredAppUser=EyeCanSee%20prova"));
+        assert_eq!(way(Copy::Installer, None, |_| false), Way::Explain);
+        assert_eq!(way(Copy::Zip, None, |_| true), Way::Explain);
+    }
+
+    /// The test copy registers itself under the name the button looks for, in the user's hive.
+    #[test]
+    fn the_test_copy_registers_its_name() {
+        let script = include_str!("../tools/test-copy/install-windows.ps1");
+        assert!(script.contains(&format!("$name = \"{}\"", name(Copy::Test))), "install-windows.ps1");
+        assert!(script.contains(r"HKCU:\Software\RegisteredApplications"), "install-windows.ps1");
+    }
 
     /// The value of `Name: "…"` in a line of an Inno Setup section.
     fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {

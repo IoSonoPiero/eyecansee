@@ -31,7 +31,7 @@ enum Icon {
 
 /// The line under the choices.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Line<'a> {
+pub(crate) enum Line<'a> {
     /// Faint, as the last line of the other pages.
     Weak(&'static str),
     Plain(&'static str),
@@ -139,8 +139,9 @@ fn answer(ui: &mut egui::Ui, width: f32, text: &str, marked: bool, open: bool) -
     response.clicked()
 }
 
-/// The line under the choices, in the middle of what is left of the page.
-fn line(ui: &mut egui::Ui, line: Line, i18n: &I18n) {
+/// The line under the choices, in the middle of what is left of the page; also under the button
+/// of the default app page (`first_start_default.rs`).
+pub(crate) fn line(ui: &mut egui::Ui, line: Line, i18n: &I18n) {
     match line {
         Line::Weak(id) => {
             ui.centered_and_justified(|ui| ui.label(egui::RichText::new(i18n.t(id)).weak()));

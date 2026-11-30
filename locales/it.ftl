@@ -1061,6 +1061,21 @@ desktop-icon-failed = Non è stato possibile creare l'icona.
 desktop-icon-not-removed = Non è stato possibile togliere l'icona.
 desktop-icon-made = L'icona **{ $name }** è sul desktop.
 desktop-icon-there = Sul desktop c'è già un'icona che avvia EyeCanSee.
+# EyeCanSee come app predefinita su Windows (#325): Opzioni > Generale, finestra del primo avvio, messaggio.
+default-app-title = App predefinita
+default-app-text =
+    Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
+    Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi che apre.
+default-app-button = Rendi EyeCanSee predefinito…
+default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
+default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
+default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
+default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
+default-app-explain =
+    Questa copia di EyeCanSee **non è registrata in Windows**: la copia zip non scrive nulla nel sistema.
+    Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
+    Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
+    Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
 convert-format = Formato
