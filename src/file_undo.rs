@@ -376,6 +376,13 @@ mod tests {
         Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap())
     }
 
+    /// "folder/file" from the end of a path: on Windows the temporary folder can come back with
+    /// another spelling (8.3 short name, `\\?\` prefix), so the test does not compare prefixes.
+    fn last_two(p: &Path) -> String {
+        let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+        format!("{}/{}", name(p.parent().unwrap()), name(p))
+    }
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("eyecansee-undo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -457,7 +464,7 @@ mod tests {
         std::fs::remove_file(dir.join("b").join(TRASH_DIR).join("w.jpg")).unwrap();
         let report = run(&rt, last);
         assert_eq!(report.done, 2, "w.jpg and the sidecar: {report:?}");
-        let mut left: Vec<(String, Why)> = report.left.iter().map(|(p, w)| (Path::new(crate::source::shown_path(&p.to_string_lossy())).strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), w.clone())).collect();
+        let mut left: Vec<(String, Why)> = report.left.iter().map(|(p, w)| (last_two(p), w.clone())).collect();
         left.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(left, [("b/w.jpg".into(), Why::Gone), ("b/x.jpg".into(), Why::Changed), ("b/x.jpg".into(), Why::InTrash)]);
         assert_eq!((read(&dir, "b/x.jpg"), read(&dir, &format!("b/{TRASH_DIR}/x.jpg"))), ("photo, edited".into(), "old x".into()));
