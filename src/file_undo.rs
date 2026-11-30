@@ -457,7 +457,7 @@ mod tests {
         std::fs::remove_file(dir.join("b").join(TRASH_DIR).join("w.jpg")).unwrap();
         let report = run(&rt, last);
         assert_eq!(report.done, 2, "w.jpg and the sidecar: {report:?}");
-        let mut left: Vec<(String, Why)> = report.left.iter().map(|(p, w)| (p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), w.clone())).collect();
+        let mut left: Vec<(String, Why)> = report.left.iter().map(|(p, w)| (Path::new(crate::source::shown_path(&p.to_string_lossy())).strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), w.clone())).collect();
         left.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(left, [("b/w.jpg".into(), Why::Gone), ("b/x.jpg".into(), Why::Changed), ("b/x.jpg".into(), Why::InTrash)]);
         assert_eq!((read(&dir, "b/x.jpg"), read(&dir, &format!("b/{TRASH_DIR}/x.jpg"))), ("photo, edited".into(), "old x".into()));

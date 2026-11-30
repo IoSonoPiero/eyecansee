@@ -221,7 +221,7 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &str, report: &Repo
             .left
             .iter()
             .filter(|(_, why)| f(why))
-            .map(|(path, why)| Entry { name: path.to_string_lossy().trim_end_matches(['/', '\\']).to_string(), why: if let Why::Failed(e) = why { e.clone() } else { String::new() }, whole: None })
+            .map(|(path, why)| Entry { name: crate::source::shown_path(&path.to_string_lossy()).trim_end_matches(['/', '\\']).to_string(), why: if let Why::Failed(e) = why { e.clone() } else { String::new() }, whole: None })
             .collect()
     };
     let parts = vec![
@@ -388,6 +388,19 @@ mod tests {
             assert_eq!(n.title, i18n.t("undo-partly-title"));
             let stopped = undone_notice(&i18n, false, &undone_text(&i18n, false, 1, ""), &Report { done: 1, left: Vec::new(), rest: vec![] });
             assert!(!stopped.warning, "nothing left: no list");
+        }
+    }
+
+    /// #377 on Windows: the items left are listed as File Explorer writes them, without the "\\?\"
+    /// of the paths the undo works on (seen in winvm, 30/11: "\\?\C:\prova-377\…").
+    #[test]
+    fn left_listed_without_the_prefix_of_windows() {
+        let i18n = I18n::new("en");
+        let left = vec![(PathBuf::from(r"\\?\C:\Photos\In\x.jpg"), Why::Changed), (PathBuf::from(r"\\?\C:\Photos\In\w.jpg"), Why::InTrash), (PathBuf::from(r"\\?\E:\Old\sub\"), Why::Taken)];
+        let text = plain(&undone_notice(&i18n, true, "", &Report { done: 0, left, rest: Vec::new() }).text);
+        assert!(!text.contains(r"\\?\"), "{text}");
+        for path in [r"- C:\Photos\In\x.jpg", r"- C:\Photos\In\w.jpg", r"- E:\Old\sub"] {
+            assert!(text.contains(path), "{path} in {text}");
         }
     }
 }
