@@ -363,4 +363,44 @@ mod tests {
         assert_eq!(shown_position(4.2, 10.0, false), 4.2);
         assert_eq!(shown_position(0.0, 0.0, true), 0.0);
     }
+
+    /// #374, #231: the widest bar (chapters, full screen, a speed written beside the gear, the
+    /// time of a video of more than 10 hours) in a window at its least width (`frame::LEAST_WINDOW`),
+    /// with the app's fonts, in English and Italian: with the viewer's margin and the bar's own (8
+    /// points each side), its last button ends inside the window. `parts` keeps the timeline at
+    /// `TIMELINE_MIN` at least, so in a narrower window the buttons after it would go past the edge.
+    #[test]
+    fn the_widest_bar_fits_the_least_window() {
+        use super::widths;
+        use crate::i18n::I18n;
+        use crate::video_times::{Part, parts, speed_text};
+        let least = crate::frame::LEAST_WINDOW[0];
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let speed = speed_text(1.75, &i18n.t("decimal-separator"));
+            let end = i18n.t_args("video-ends-at", &[("time", "23:58")]);
+            let mut right = 0.0;
+            for _ in 0..2 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(least, 300.0))), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    let w = widths(ui, "10:30:00 / 11:00:00", Some(&end), Some(&speed));
+                    let list = parts(least - 32.0, &w, true, true);
+                    let width = |p: &Part| match p {
+                        Part::Time => w.time,
+                        Part::EndTime => w.end.unwrap_or(0.0),
+                        Part::Timeline(t) => *t,
+                        Part::Volume => w.volume,
+                        Part::Speed => w.speed,
+                        _ => w.button,
+                    };
+                    right = 16.0 + list.iter().map(width).sum::<f32>() + w.gap * (list.len() - 1) as f32;
+                })
+                .textures_delta
+                .clear();
+            }
+            assert!(right <= least, "{lang}: the bar ends {right} points from the left, past a window {least} wide");
+        }
+    }
 }

@@ -16,7 +16,7 @@ Double-click a video, or select it and press **Enter**: it opens in the viewer, 
 - ![Full screen](icon://maximize) at the right end of the bar, or **F11**, shows the video alone on the whole screen, its bar over the picture while the mouse moves; there ![Leave full screen](icon://minimize) goes back to the window. Audio files have no such button.
 - A click on the time, or **T**, switches between the time and the length ("0:42 / 2:41:18") and the time left ("−2:40:36"). The choice is kept for the next videos and the next time EyeCanSee starts; at first the length is shown.
 - Next to the time, **Ends at 19:43** says at what time of the clock the video ends, once its length is known.
-- In a narrow window the timeline gets shorter first; then the end time and the volume slider make room for it (the ![Audio off](icon://volume-2) button stays).
+- In a narrow window the timeline gets shorter first; then the end time and the volume slider make room for it (the ![Audio off](icon://volume-2) button stays). The window cannot be made narrower than where every button of the bar still fits.
 - **.** and **,** go one frame forward and back, and pause the video there. Going back takes longer, a second or so on a large video: meanwhile the status bar says **Preparing the previous frame…**, and each press is kept, one frame after the other.
 - At the end the last frame stays; playing again starts from the beginning.
 
