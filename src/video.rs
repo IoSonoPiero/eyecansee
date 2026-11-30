@@ -33,6 +33,8 @@ pub(crate) struct Playing {
     opened: std::time::Instant,
     /// The frames kept for , (`video_back`).
     back: crate::video_back::Buffer,
+    /// A click waiting for a possible double click before it pauses (`video_click`, R24).
+    click: crate::video_click::Click,
 }
 
 /// How long a video may take to its first frame without a spinner: a quicker one does not flash
@@ -112,7 +114,8 @@ impl App {
 
     /// Space in the viewer of a video: from the frame kept shown, if any (`video_back`).
     pub(crate) fn toggle_video(&mut self) {
-        if let Some(Playing { player: Ok(p), back, .. }) = &mut self.video {
+        if let Some(Playing { player: Ok(p), back, click, .. }) = &mut self.video {
+            click.cancel();
             // After the seek of `leave`, `toggle` could still read the old end and start again
             // from 0:00 (Fable's review): play.
             if back.leave(p).is_some() { p.play() } else { p.toggle() }
@@ -233,7 +236,8 @@ impl App {
         let turn = self.turn.turns_only();
         let sound = (&mut self.settings.video_volume, &mut self.settings.video_mute);
         let bare = crate::viewer::bare(ui.ctx());
-        let Some(response) = draw(ui, v, (sound, turn), &self.i18n, wait, bare) else { return };
+        let wait_double = self.settings.double_click_full;
+        let Some(response) = draw(ui, v, (sound, turn), &self.i18n, wait, (bare, wait_double)) else { return };
         if response.hovered() {
             v.wheel += ui.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { unit, delta, .. } = e { crate::viewer::notches(*unit, *delta) } else { 0.0 }).sum::<f32>());
         }
@@ -471,7 +475,7 @@ impl App {
         if let Err(e) = &player {
             log!("motion photo {path:?}: ERROR {e}");
         }
-        Playing { path, no_engine: !self.engine(), player, texture: None, wheel: 0.0, copying: None, hide: Default::default(), opened: std::time::Instant::now(), back: Default::default() }
+        Playing { path, no_engine: !self.engine(), player, texture: None, wheel: 0.0, copying: None, hide: Default::default(), opened: std::time::Instant::now(), back: Default::default(), click: Default::default() }
     }
 
     /// Why the video open for `path` does not play, when no card says it (the engine to
@@ -541,7 +545,7 @@ impl App {
         if let Some(at) = at {
             log!("video {path:?}: opened at {:.3} s, paused {}, at the end {}", at.time, at.paused, at.at_end);
         }
-        Playing { path, no_engine: !self.engine(), player, texture: None, wheel: 0.0, copying, hide: Default::default(), opened: std::time::Instant::now(), back: Default::default() }
+        Playing { path, no_engine: !self.engine(), player, texture: None, wheel: 0.0, copying, hide: Default::default(), opened: std::time::Instant::now(), back: Default::default(), click: Default::default() }
     }
 }
 
@@ -561,8 +565,9 @@ fn said(failure: &mpv::Failure) -> String {
 /// pause. The response of the area, for the double click, the menu and the wheel, as for images.
 /// `wait`: the share and the text of the copy that comes before playing, while it lasts.
 /// `bare`: at full screen, the video on the whole screen and the bar over it, shown while the
-/// mouse moves (#43).
-fn draw(ui: &mut egui::Ui, v: &mut Playing, (sound, turn): ((&mut u32, &mut bool), Turn), i18n: &I18n, wait: Option<(f32, String)>, bare: bool) -> Option<egui::Response> {
+/// mouse moves (#43). `wait_double`: a double click goes to full screen, so the click waits for
+/// it before pausing (`video_click`, R24).
+fn draw(ui: &mut egui::Ui, v: &mut Playing, (sound, turn): ((&mut u32, &mut bool), Turn), i18n: &I18n, wait: Option<(f32, String)>, (bare, wait_double): (bool, bool)) -> Option<egui::Response> {
     let Ok(player) = &v.player else { return None };
     let copying = wait.is_some();
     let rect = ui.available_rect_before_wrap();
@@ -593,7 +598,12 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, (sound, turn): ((&mut u32, &mut bool
     if decode::is_audio(&v.path) && !player.paused() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
-    if response.clicked() {
+    let delay = wait_double.then(|| ui.ctx().options(|o| o.input_options.max_double_click_delay));
+    let (clicked, again) = v.click.step(ui.input(|i| i.time), response.clicked(), response.double_clicked(), delay);
+    if let Some(again) = again {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(again));
+    }
+    if clicked {
         if v.back.leave(player).is_some() { player.play() } else { player.toggle() }
     }
     let bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
@@ -615,6 +625,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, (sound, turn): ((&mut u32, &mut bool
         v.back.clear(player);
     }
     if toggle {
+        v.click.cancel();
         if v.back.leave(player).is_some() { player.play() } else { player.toggle() }
     }
     Some(response)
