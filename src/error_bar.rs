@@ -419,4 +419,27 @@ mod tests {
         h.frame(Vec::new());
         assert!(h.app.error.is_some(), "the error left the editor's page with the next frame");
     }
+
+    /// Piero, 28/11: an error with a name in it (the address of a server without its host) is in
+    /// bold only in a message window; the bar paints its words with the name as it is, no `**`.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_bar_paints_no_stars() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("error_bar::tests::the_bar_paints_no_stars") {
+            return;
+        }
+        let mut h = Harness::new(&folder("bar-stars", &["a.png"]));
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            h.app.open_source(&h.ctx.clone(), "sftp:///al*b_1/c_d.jpg");
+            h.keep_painted = true;
+            h.frame(Vec::new());
+            let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
+            let bar = h.app.i18n.error("error-no-host", "sftp:///al*b_1/c_d.jpg");
+            assert_eq!(h.app.error.as_deref(), Some(bar.as_str()), "{lang}");
+            assert!(texts.iter().any(|t| t.contains("sftp:///al*b_1/c_d.jpg")), "{lang}: the address not painted: {texts:?}");
+            assert!(!texts.iter().any(|t| t.contains("**")), "{lang}: stars painted: {texts:?}");
+        }
+    }
 }

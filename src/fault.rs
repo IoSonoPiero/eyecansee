@@ -588,4 +588,26 @@ mod tests {
             quoted("error-trash-failed", denied, "b_c*.jpg");
         }
     }
+
+    /// Piero, 28/11: `error` is the text of the places that show it as it is (the error bar, the
+    /// log, Copy), never with the `**` of a message window. Not only the `error-` and `fault-`
+    /// messages: every id the program may hand to it (a picture too large, a file left out by
+    /// Convert, a model or a drawing beyond its cap, a GLB cut short), whatever the detail.
+    #[test]
+    fn error_is_plain_for_every_id() {
+        let ftl = include_str!("../locales/en.ftl");
+        let ids: Vec<&str> = ftl.lines().filter_map(|l| l.split_once(" =").map(|(id, _)| id)).filter(|id| !id.starts_with('#') && !id.contains(' ')).collect();
+        assert!(ids.len() > 1000, "{} ids", ids.len());
+        let too_large = format!("{}\u{1}a_b*.jpg", crate::pixel_limit::TOO_LARGE);
+        let details = ["al*bum_1", "c*d.jpg\u{1}550 read error", "1000 10 a*b", too_large.as_str(), ""];
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            for id in &ids {
+                for d in details {
+                    let plain = i18n.error(id, d);
+                    assert!(!plain.contains("**"), "{lang} {id} {d:?}: {plain}");
+                }
+            }
+        }
+    }
 }
