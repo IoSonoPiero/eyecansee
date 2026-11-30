@@ -36,6 +36,7 @@ L'ultimo è un alias di `~/.ssh/config`. Senza utente, FTP entra come `anonymous
 - Naviga, guarda, copia, sposta, rinomina, elimina e converti come sul computer. Rinomine e spostamenti, cartelle comprese, li fa il server stesso, quindi sono veloci.
 - Eliminare sposta il file in una cartella nascosta `.EyeCanSee-trash` accanto al file, a meno che tu non abbia scelto altro nelle opzioni (vedi [Eliminare e cestino](delete.md)).
 - Un'immagine modificata viene prima tenuta su questo computer e poi mandata: se l'invio non riesce, l'originale sul server resta com'era, e una finestra propone **Riprova**, **Salva come…** e **Apri la cartella**.
+- Un'immagine, un modello 3D o un disegno riaperto si legge dalla sua copia su questo computer finché sul server non è cambiato: non viene scaricato di nuovo (vedi [Dischi e chiavette](devices.md)).
 - I video partono mentre vengono letti, un pezzo alla volta, senza essere copiati interi.
 - Le modifiche fatte sul server da altri programmi non si vedono da sole: premi **F5**.
 

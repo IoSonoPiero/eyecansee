@@ -148,7 +148,7 @@ impl crate::App {
         // A 3D model in the viewer: its picture as shown.
         if frame.is_none() && !self.convert_model(&path, w.asked) && !self.convert_sheet(&path, w.asked) {
             let Some(loader) = &self.loader else { return };
-            loader.load_original(w.asked, path, false, false);
+            loader.load_original(w.asked, path.clone(), self.listed(&path), false, false);
         }
         if let Some(at) = frame {
             w.frame = Some(at);

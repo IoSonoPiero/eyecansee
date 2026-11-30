@@ -24,7 +24,8 @@ pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
 }
 
 /// The app's cache folder (`~/.cache/eyecansee`, `%LOCALAPPDATA%\eyecansee`, the test copy's own),
-/// made if missing: the thumbnails, and the copies of the pictures open (`open_copy`).
+/// made if missing: the thumbnails, and the copies of the files opened from phones and servers
+/// (`open_copy`).
 pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
