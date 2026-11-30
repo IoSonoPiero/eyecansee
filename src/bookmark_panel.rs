@@ -259,6 +259,29 @@ mod tests {
         h.until(|a| same(&a.display(&a.dir), &far), "Faraway opened with Enter");
     }
 
+    /// #351: Enter on a bookmark whose place is gone says so, as the drop-down; Enter then closes
+    /// the message, and does not open the bookmark again under it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn enter_on_a_bookmark_gone() {
+        if own_folder("bookmark_panel::tests::enter_on_a_bookmark_gone") {
+            return;
+        }
+        let (mut h, far) = with_two("bm-panel-gone");
+        h.app.settings.bookmarks.push(Bookmark { name: "Gone".into(), address: format!("{far}gone/") });
+        let dir = h.app.dir.clone();
+        h.app.focus = Focus::Bookmarks(2);
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(h.app.notice.is_some(), "no message for a bookmark gone");
+        h.key(Key::Enter);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+            assert!(h.app.notice.is_none(), "Enter did not close the message, or opened it again");
+        }
+        assert_eq!((h.app.dir.as_str(), h.app.settings.bookmarks.len()), (dir.as_str(), 3), "the folder changed, or the bookmark went away");
+    }
+
     /// #351: Remove of the right-click menu takes the bookmark away from the list; the keyboard on
     /// a bookmark no longer there moves to the last one, and to the grid with none left, where the
     /// block is gone.
