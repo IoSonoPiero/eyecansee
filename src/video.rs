@@ -8,13 +8,7 @@ use crate::i18n::I18n;
 use crate::transform::Turn;
 use crate::{App, browser, decode, mpv};
 
-/// Height of the bar under the video.
-const BAR: f32 = 40.0;
-/// Width of the volume slider, and the volume a key or a wheel notch adds or takes away.
-const VOLUME_WIDTH: f32 = 90.0;
-const VOLUME_STEP: i32 = 5;
-/// Width of the volume written after its slider ("100 %").
-const VOLUME_VALUE: f32 = 44.0;
+use crate::video_bar::{BAR, VOLUME_STEP, controls};
 
 /// The video open in the viewer; dropped (and so stopped) when the viewer shows something else.
 pub(crate) struct Playing {
@@ -46,37 +40,6 @@ fn spin_in(waited: std::time::Duration) -> Option<std::time::Duration> {
     SPIN_AFTER.checked_sub(waited).filter(|left| !left.is_zero())
 }
 
-/// Where the video engine is, for the card shown in its place.
-enum Engine {
-    Missing,
-    Downloading(u64),
-    Failed(String),
-    /// Downloaded, active after a restart; why the restart could not start, if it could not.
-    Ready(Option<String>),
-    /// The system's is too old and nothing is downloaded yet (`mpv::MIN_API`).
-    TooOld { found: String, required: &'static str },
-    /// The system's cannot play what phones record and nothing is downloaded yet (issue #67).
-    Lacks { found: String, missing: String },
-    /// The Options say "the system's only" and there is none: nothing to download.
-    SystemOnly,
-}
-
-enum Click {
-    Download,
-    Restart,
-}
-
-/// The Fluent id of the metadata panel's note for a video or an audio file without the engine:
-/// never the library's own error.
-fn note_id(state: &Engine) -> &'static str {
-    match state {
-        Engine::Ready(_) => "video-component-restart-needed",
-        Engine::SystemOnly => "video-engine-system-only",
-        Engine::TooOld { .. } => "video-engine-old",
-        Engine::Lacks { .. } => "video-engine-lacks",
-        Engine::Missing | Engine::Downloading(_) | Engine::Failed(_) => "meta-video-engine",
-    }
-}
 
 /// Seconds a jump with Ctrl and an arrow moves a video (issue #10).
 pub(crate) const JUMP: f64 = 5.0;
@@ -276,191 +239,6 @@ impl App {
         (paint_fitted(painter, rect, player, &mut v.texture, Turn::default()), player.ended())
     }
 
-    /// libmpv can play videos: also the engine just downloaded, at once, as FFmpeg and the CAD
-    /// engine (the restart asked for on 2026-10-27 seemed slow). A restart is
-    /// offered only when it cannot be loaded (`Engine::Ready`: the first load right after the
-    /// download failed once on Windows, 2026-10-27).
-    fn engine(&self) -> bool {
-        mpv::available()
-    }
-
-    /// The engine just downloaded and loaded: the videos' thumbnails that failed without it are
-    /// made again, and the download is done with.
-    fn engine_arrived(&mut self) {
-        let done = self.downloads.video.as_ref().is_some_and(|d| matches!(*d.result.lock().unwrap(), Some(Ok(()))));
-        if !done || !self.engine() {
-            return;
-        }
-        log!("video engine downloaded: used at once");
-        self.downloads.video = None;
-        let videos = self.files().iter().filter(|f| decode::is_played(&f.path)).map(|f| f.path.clone()).collect();
-        self.on_forgotten(videos);
-    }
-
-    /// Without libmpv where it can be downloaded: what it is, its size and the button; then the
-    /// progress; then the restart that activates it.
-    fn component_ui(&mut self, ui: &mut egui::Ui, c: crate::component::Component) {
-        let state = self.engine_state(ui.ctx(), c);
-        if let Some(click) = self.engine_card(ui, c, &state) {
-            self.engine_click(ui.ctx(), c, click);
-        }
-    }
-
-    fn engine_state(&self, ctx: &egui::Context, c: crate::component::Component) -> Engine {
-        let state = self.engine_now(c);
-        if matches!(state, Engine::Downloading(_)) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(300));
-        }
-        state
-    }
-
-    /// Where the engine is now (`engine_state` also asks for repaints while it downloads).
-    fn engine_now(&self, c: crate::component::Component) -> Engine {
-        let result = self.downloads.video.as_ref().map(|d| (d.done.load(std::sync::atomic::Ordering::Relaxed), d.result.lock().unwrap().clone()));
-        let on_disk = crate::component::path(&c).is_some_and(|p| p.is_file());
-        // Downloaded, or on disk but not loadable: a restart activates it (`engine`).
-        match &result {
-            Some((done, None)) => Engine::Downloading(*done),
-            Some((_, Some(Err(e)))) => Engine::Failed(e.clone()),
-            _ if on_disk => Engine::Ready(self.restart_error.clone()),
-            _ => match mpv::status() {
-                crate::engine::Status::TooOld { found, required } => Engine::TooOld { found, required },
-                crate::engine::Status::Lacks { found, missing } => Engine::Lacks { found, missing },
-                crate::engine::Status::SystemOnly => Engine::SystemOnly,
-                _ => Engine::Missing,
-            },
-        }
-    }
-
-    /// The metadata panel of a video or an audio file when the engine is missing: why, in words,
-    /// with how to get it, in place of libmpv's raw "libmpv-2.dll not found".
-    pub(crate) fn engine_note(&self) -> String {
-        let Some(c) = crate::component::VIDEO else { return self.i18n.t("video-no-mpv") };
-        let state = self.engine_now(c);
-        match note_id(&state) {
-            "video-engine-old" | "video-engine-lacks" => self.engine_ask(&state, c),
-            id => self.i18n.t_args(id, &[("size", &self.human_size(c.size))]),
-        }
-    }
-
-    fn engine_click(&mut self, ctx: &egui::Context, c: crate::component::Component, click: Click) {
-        match click {
-            Click::Download => {
-                let ctx = ctx.clone();
-                self.downloads.video = Some(crate::component::start(c, move || ctx.request_repaint()));
-            }
-            Click::Restart => match crate::update::restart() {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                Err(e) => {
-                    log!("restart: ERROR {e}");
-                    self.restart_error = Some(e);
-                }
-            },
-        }
-    }
-
-    /// In the menu bar, as the update button: the engine to download when the open folder has
-    /// videos and libmpv is missing, then the restart that activates it. Nothing on a computer
-    /// with libmpv or where there is no component to download.
-    pub(crate) fn engine_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(c) = crate::component::VIDEO else { return };
-        self.engine_arrived();
-        if self.engine() {
-            return;
-        }
-        let state = self.engine_state(ui.ctx(), c);
-        let videos = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.files.iter().any(|f| decode::is_played(&f.path)));
-        if matches!(state, Engine::SystemOnly) || (!videos && matches!(state, Engine::Missing | Engine::TooOld { .. } | Engine::Lacks { .. })) {
-            return;
-        }
-        let t = |id: &str, args: &[(&str, &str)]| self.i18n.t_args(id, args);
-        // Red, as the update button (see `menu_bar`).
-        let red = crate::theme::alert_button;
-        let click = match &state {
-            Engine::Missing | Engine::Failed(_) | Engine::TooOld { .. } | Engine::Lacks { .. } => {
-                let hover = self.engine_ask(&state, c);
-                let id = crate::component::button_id(&c, "video-component-button", "video-component-update-button");
-                let button = ui.add(red(t(id, &[("size", &self.human_size(c.size))]))).on_hover_text(hover);
-                button.clicked().then_some(Click::Download)
-            }
-            Engine::SystemOnly => None,
-            Engine::Downloading(done) => {
-                let text = t("video-component-progress", &[("done", &self.human_size(*done)), ("total", &self.human_size(c.size))]);
-                ui.add_enabled(false, egui::Button::new(text));
-                None
-            }
-            Engine::Ready(_) => ui.add(red(t("video-component-restart", &[]))).clicked().then_some(Click::Restart),
-        };
-        if let Some(click) = click {
-            self.engine_click(ui.ctx(), c, click);
-        }
-    }
-
-    /// Why the engine is to be downloaded, with its size: for the card and the menu bar's button.
-    fn engine_ask(&self, state: &Engine, c: crate::component::Component) -> String {
-        let size = self.human_size(c.size);
-        match state {
-            Engine::TooOld { found, required } => self.i18n.t_args("video-engine-old", &[("found", found), ("required", required), ("size", &size)]),
-            Engine::Lacks { found, missing } => self.i18n.t_args("video-engine-lacks", &[("found", found), ("missing", missing), ("size", &size)]),
-            _ => self.i18n.t_args(crate::component::button_id(&c, "video-component-ask", "video-component-ask-update"), &[("size", &size)]),
-        }
-    }
-
-    /// The card of `component_ui`, in the middle of the viewer, and what was clicked.
-    fn engine_card(&self, ui: &mut egui::Ui, c: crate::component::Component, state: &Engine) -> Option<Click> {
-        let t = |id: &str, args: &[(&str, &str)]| self.i18n.t_args(id, args);
-        let light = Color32::from_gray(230);
-        let mut click = None;
-        let big = |text: String| egui::Button::new(egui::RichText::new(text).size(15.0)).min_size(egui::vec2(220.0, 34.0));
-        ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() / 2.0 - 110.0).max(0.0));
-            let card = egui::Frame::new().fill(Color32::from_gray(34)).stroke(egui::Stroke::new(1.0, Color32::from_gray(60))).corner_radius(10.0).inner_margin(24.0);
-            card.show(ui, |ui| {
-                ui.set_max_width(460.0);
-                ui.vertical_centered(|ui| {
-                    let title = egui::FontId::new(20.0, egui::FontFamily::Name(crate::BOLD.into()));
-                    ui.label(egui::RichText::new(t("video-component-title", &[])).font(title).color(light));
-                    ui.add_space(10.0);
-                    let wrap = |ui: &mut egui::Ui, text: egui::RichText| ui.add(egui::Label::new(text).wrap());
-                    match state {
-                        Engine::SystemOnly => {
-                            wrap(ui, egui::RichText::new(t("video-engine-system-only", &[])).color(light));
-                        }
-                        Engine::Missing | Engine::Failed(_) | Engine::TooOld { .. } | Engine::Lacks { .. } => {
-                            wrap(ui, egui::RichText::new(self.engine_ask(state, c)).color(light));
-                            if let Engine::Failed(e) = state {
-                                ui.add_space(6.0);
-                                crate::error_bar::inline_on_dark(ui, &t("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
-                            }
-                            ui.add_space(14.0);
-                            let id = crate::component::VIDEO.as_ref().map_or("video-component-download", |c| crate::component::button_id(c, "video-component-download", "video-component-update"));
-                            if ui.add(big(t(id, &[]))).clicked() {
-                                click = Some(Click::Download);
-                            }
-                        }
-                        Engine::Downloading(done) => {
-                            let (d, total) = (self.human_size(*done), self.human_size(c.size));
-                            wrap(ui, egui::RichText::new(t("video-component-progress", &[("done", &d), ("total", &total)])).color(light));
-                            ui.add_space(10.0);
-                            ui.add(egui::ProgressBar::new(*done as f32 / c.size as f32).desired_width(360.0));
-                        }
-                        Engine::Ready(error) => {
-                            wrap(ui, egui::RichText::new(t("video-component-restart-needed", &[])).color(light));
-                            if let Some(e) = error {
-                                ui.add_space(6.0);
-                                crate::error_bar::inline_on_dark(ui, e);
-                            }
-                            ui.add_space(14.0);
-                            if ui.add(big(t("video-component-restart", &[]))).clicked() {
-                                click = Some(Click::Restart);
-                            }
-                        }
-                    }
-                });
-            });
-        });
-        click
-    }
 
     /// The video of a Motion Photo (`motion.rs`), played from memory under the photo's path.
     pub(crate) fn open_motion(&self, ctx: &egui::Context, path: String, video: Arc<Vec<u8>>) -> Playing {
@@ -720,146 +498,6 @@ fn frame_sizes(video: [u32; 2], room: [f32; 2]) -> ([u32; 2], [u32; 2]) {
     (if scale > 1.0 { video } else { shown }, shown)
 }
 
-/// Play/pause, time, position, then sound off and volume. On the viewer's dark background in both themes.
-/// What was asked: the timeline sought, and play or pause (done by the caller, after the frames
-/// kept: `video_back`). `held`: a frame kept is shown, or being made: the time and the bar stay on
-/// it and the button on play, while mpv goes back and steps forward underneath (Piero, 23/11/2026).
-fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, sound: (&mut u32, &mut bool), i18n: &I18n, held: Option<f64>) -> (bool, bool) {
-    let builder = egui::UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center));
-    ui.scope_builder(builder, |ui| {
-        let (mut sought, mut toggle) = (false, false);
-        crate::theme::on_dark(ui);
-        let light = Color32::from_gray(225);
-        let paused = held.is_some() || player.paused();
-        let (icon, tip) = if paused { (crate::icons::Line::Play, "video-play") } else { (crate::icons::Line::Pause, "video-pause") };
-        if ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, light))).on_hover_text(i18n.t(tip)).clicked() {
-            toggle = true;
-        }
-        let length = player.duration();
-        let pos = held.unwrap_or_else(|| shown_position(player.position(), length, player.ended()));
-        ui.label(egui::RichText::new(format!("{} / {}", mpv::clock(pos), mpv::clock(length))).color(light).monospace());
-        // Room on the right for the sound: the button (as wide as the play one), the slider and
-        // the volume.
-        let sound_width = VOLUME_WIDTH + VOLUME_VALUE + 4.0 * ui.spacing().item_spacing.x + 34.0;
-        ui.spacing_mut().slider_width = (ui.available_width() - sound_width).max(40.0);
-        let mut at = pos;
-        let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false)));
-        // The part of the bar the handle's centre runs on (egui's `SliderCore::position_range`).
-        let track = egui::Rangef::new(r.rect.left(), r.rect.right()).shrink(r.rect.height() / 2.5);
-        let id = r.id.with("target");
-        let mut target = ui.data(|d| d.get_temp::<Option<f64>>(id)).flatten();
-        // With Shift held while dragging, the time moves FINE times slower than the pointer, from
-        // where it was when Shift was pressed (#165).
-        let fine_id = r.id.with("fine");
-        let pointer = r.interact_pointer_pos().map(|p| p.x);
-        if r.dragged() && ui.input(|i| i.modifiers.shift) && let Some(x) = pointer {
-            let anchor = ui.data(|d| d.get_temp::<(f32, f64)>(fine_id)).unwrap_or((x, target.unwrap_or(pos)));
-            at = fine(anchor, x, track.span(), length);
-            ui.data_mut(|d| d.insert_temp(fine_id, anchor));
-        } else {
-            ui.data_mut(|d| d.remove::<(f32, f64)>(fine_id));
-            // A click or a drag goes to the time shown under the pointer, worked out the same way
-            // (`time_at`), not to egui's own reading of the bar (Piero, 23/11: "near, not it").
-            if r.changed() && let Some(x) = pointer {
-                at = time_at(x, track, length);
-            }
-        }
-        for (to, exact) in timeline_seeks(&mut target, r.changed(), r.dragged(), r.drag_stopped(), at) {
-            if exact {
-                log!("video: timeline to {to:.3} s, exact");
-            }
-            player.seek(to, exact);
-            sought = true;
-        }
-        ui.data_mut(|d| d.insert_temp(id, target));
-        // The time under the pointer, before clicking (#165).
-        if let Some(p) = r.hover_pos() {
-            r.on_hover_text_at_pointer(mpv::clock(time_at(p.x, track, length)));
-        }
-        sound_controls(ui, player, sound, i18n);
-        (sought, toggle)
-    })
-    .inner
-}
-
-/// How many times slower than the pointer a drag with Shift moves the time (#165).
-const FINE: f64 = 10.0;
-
-/// The time under the pointer at `x` on a timeline whose handle runs along `track`, of `length`
-/// seconds (#165).
-fn time_at(x: f32, track: egui::Rangef, length: f64) -> f64 {
-    let f = if track.span() > 0.0 { ((x - track.min) / track.span()).clamp(0.0, 1.0) } else { 0.0 };
-    f64::from(f) * length
-}
-
-/// The time of a drag with Shift: from `anchor` (pointer and time when Shift was pressed), `FINE`
-/// times slower than the pointer along a track `width` pixels long, within the video.
-fn fine(anchor: (f32, f64), x: f32, width: f32, length: f64) -> f64 {
-    if width <= 0.0 {
-        return anchor.1;
-    }
-    (anchor.1 + f64::from(x - anchor.0) / f64::from(width) * length / FINE).clamp(0.0, length)
-}
-
-/// The seeks of the timeline in one frame (`at`: the bar's value now): while dragging, to the
-/// nearest keyframe (fast); when let go, exact to the point chosen, kept in `target` between
-/// frames: by then the bar shows where the player is, the keyframe (#165, Piero 23/11/2026: a
-/// click "goes before or after the point clicked"). A click that does not move is exact at once.
-fn timeline_seeks(target: &mut Option<f64>, changed: bool, dragged: bool, stopped: bool, at: f64) -> Vec<(f64, bool)> {
-    let mut seeks = Vec::new();
-    if changed && dragged {
-        *target = Some(at);
-        seeks.push((at, false));
-    } else if changed {
-        *target = None;
-        seeks.push((at, true));
-    }
-    if stopped && let Some(to) = target.take() {
-        seeks.push((to, true));
-    }
-    seeks
-}
-
-/// Where the time and the bar stand: at the end of a video played to its end. mpv keeps the last
-/// frame there, whose own time is one frame before the length: the time read 0:09 / 0:10 and the
-/// bar stopped short of its end.
-fn shown_position(pos: f64, length: f64, ended: bool) -> f64 {
-    if ended && length > 0.0 { length } else { pos }
-}
-
-/// Sound off and volume; off, not hidden, for a video without sound (and while it loads).
-fn sound_controls(ui: &mut egui::Ui, player: &mpv::Player, (volume, mute): (&mut u32, &mut bool), i18n: &I18n) {
-    let audio = player.has_audio();
-    let (icon, tip) = if *mute { (crate::icons::Line::Mute, "video-unmute") } else { (crate::icons::Line::Volume, "video-mute") };
-    let tip = if audio { i18n.t(tip) } else { i18n.t("video-no-audio") };
-    let button = ui.add_enabled(audio, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, Color32::from_gray(225))));
-    if button.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
-        *mute = !*mute;
-        player.set_mute(*mute);
-    }
-    ui.spacing_mut().slider_width = VOLUME_WIDTH;
-    // A mark every 10, the volume after it; in the light grey of the bar, in both themes.
-    let light = Color32::from_gray(225);
-    let r = ui
-        .add_enabled_ui(audio, |ui| {
-            ui.visuals_mut().override_text_color = Some(light);
-            let marks = crate::ticked::Marks::new(&(0..=100), Some(f64::from(VOLUME_STEP)));
-            let r = crate::ticked::add(ui, egui::Slider::new(volume, 0..=100).show_value(false), &marks);
-            let shown = egui::Label::new(egui::RichText::new(format!("{volume} %")).color(light).monospace());
-            ui.add_sized([VOLUME_VALUE, ui.spacing().interact_size.y], shown);
-            r
-        })
-        .inner;
-    let r = r.on_hover_text(i18n.t_args("video-volume", &[("volume", &volume.to_string())])).on_disabled_hover_text(&tip);
-    if r.changed() {
-        player.set_volume(*volume);
-    }
-    // The arrows change the volume through `viewer_keys`: a focused slider would move as well.
-    if r.has_focus() {
-        r.surrender_focus();
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -871,41 +509,6 @@ mod tests {
         assert!(it.contains("L'audio non si può riprodurre: non si è potuta aprire nessuna uscita audio."), "{it}");
         let en = crate::i18n::I18n::new("en").cannot_load("a.mp3", &id);
         assert!(en.contains("The audio cannot be played: no audio output could be opened."), "{en}");
-    }
-
-    /// #165: the time under the pointer, and a drag with Shift ten times finer.
-    #[test]
-    fn timeline_time_under_pointer_and_fine_drag_165() {
-        use super::{fine, time_at};
-        let track = egui::Rangef::new(100.0, 1100.0);
-        assert_eq!(time_at(100.0, track, 200.0), 0.0);
-        assert_eq!(time_at(600.0, track, 200.0), 100.0);
-        assert_eq!(time_at(1500.0, track, 200.0), 200.0);
-        assert_eq!(time_at(50.0, track, 200.0), 0.0);
-        // 100 pixels of a 1000-pixel track on 200 s: 20 s without Shift, 2 s with it.
-        assert!((fine((500.0, 80.0), 600.0, 1000.0, 200.0) - 82.0).abs() < 1e-9);
-        assert!((fine((500.0, 80.0), 400.0, 1000.0, 200.0) - 78.0).abs() < 1e-9);
-        assert_eq!(fine((500.0, 1.0), 0.0, 1000.0, 200.0), 0.0);
-        assert_eq!(fine((500.0, 80.0), 600.0, 0.0, 200.0), 80.0);
-    }
-
-    /// #165, a click on the timeline lands where clicked (Piero, 23/11/2026: "it goes before or
-    /// after the point clicked"). A click almost always moves the pointer a little: it is a drag,
-    /// which seeks to keyframes while held; when let go the bar already shows the keyframe the
-    /// player is at, and the exact seek went there instead of to the point chosen.
-    #[test]
-    fn timeline_release_lands_where_chosen_165() {
-        use super::timeline_seeks;
-        let mut target = None;
-        // Pressed and moved to 60 s: a fast seek, to the nearest keyframe (58 s).
-        assert_eq!(timeline_seeks(&mut target, true, true, false, 60.0), vec![(60.0, false)]);
-        // Let go: the bar shows 58 s, where the player is; the exact seek goes to 60 s.
-        assert_eq!(timeline_seeks(&mut target, false, false, true, 58.0), vec![(60.0, true)]);
-        // Nothing left for the next frames.
-        assert_eq!(timeline_seeks(&mut target, false, false, false, 60.0), vec![]);
-        // A click that does not move: exact at once, nothing more when let go.
-        assert_eq!(timeline_seeks(&mut target, true, false, false, 30.0), vec![(30.0, true)]);
-        assert_eq!(timeline_seeks(&mut target, false, false, false, 30.0), vec![]);
     }
     /// The spinner of a video waits half a second: a video quicker to its first frame never shows it.
     #[test]
@@ -1002,14 +605,6 @@ mod tests {
         assert_eq!(it.cannot_load("a.mp4", "video-no-frame\u{1}"), "Impossibile aprire a.mp4\nNessun fotogramma si può mostrare: il video è rovinato.");
     }
 
-    #[test]
-    fn at_the_end_the_time_and_the_bar_reach_the_length() {
-        use super::shown_position;
-        assert_eq!(shown_position(9.958, 10.0, true), 10.0);
-        assert_eq!(shown_position(4.2, 10.0, false), 4.2);
-        assert_eq!(shown_position(0.0, 0.0, true), 0.0);
-    }
-
     /// A jump of 5 seconds back from 3 lands at 0, forward near the end stops just before it.
     #[test]
     fn jumps_stay_in_the_video() {
@@ -1057,34 +652,5 @@ mod tests {
         let (drawn, shown) = super::frame_sizes(super::turned([1280, 720], quarter), [1175.0, 661.0]);
         assert_eq!((shown, super::turned(drawn, quarter)), ([372, 661], [661, 372]));
         assert!(super::same_shape([661, 372], [1280, 720]), "the frame asked has the file's shape");
-    }
-
-    /// Without the engine the metadata panel says why in the user's language, never the
-    /// library's error ("libmpv-2.dll not found"); every state has its message in both languages.
-    #[test]
-    fn engine_note_in_words() {
-        use super::{Engine, note_id};
-        let states = [
-            Engine::Missing,
-            Engine::Downloading(10),
-            Engine::Failed("x".into()),
-            Engine::Ready(None),
-            Engine::TooOld { found: "mpv 0.32".into(), required: "1.109" },
-            Engine::Lacks { found: "mpv 0.36".into(), missing: "HEVC".into() },
-            Engine::SystemOnly,
-        ];
-        assert_eq!(note_id(&Engine::Missing), "meta-video-engine");
-        assert_eq!(note_id(&Engine::SystemOnly), "video-engine-system-only");
-        assert_eq!(note_id(&Engine::Ready(None)), "video-component-restart-needed");
-        for lang in ["en", "it"] {
-            let i18n = crate::i18n::I18n::new(lang);
-            for state in &states {
-                let id = note_id(state);
-                let text = i18n.t_args(id, &[("size", "10 MB"), ("found", "f"), ("required", "r"), ("missing", "m")]);
-                assert!(text != id && !text.contains("not found") && !text.contains("libmpv-2.dll"), "{lang} {id}: {text}");
-            }
-        }
-        let it = crate::i18n::I18n::new("it").t_args("meta-video-engine", &[("size", "10 MB")]);
-        assert!(it.contains("motore video") && it.contains("10 MB"), "{it}");
     }
 }
