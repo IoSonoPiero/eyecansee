@@ -42,6 +42,8 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Home, End | First, last item |
 | Enter | Open the folder or the image; on **..** go up |
 | Backspace | Parent folder |
+| Letters | Go to the first name that starts so (**\*** for any letters); with the box of the letters open, **↓** and **↑** go to the next and the previous one, **Backspace** takes back a letter and **Esc** closes it (see [The thumbnail grid](grid.md), "Finding a file by its name") |
+| **Ctrl + I** | Filter: only the names that match (**Esc** closes it) |
 | **Ctrl + A** | Select everything in the folder |
 | Tab | Next item; from the last one to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |

@@ -4,7 +4,7 @@ Most actions work on the files you select in the grid: copying, deleting, conver
 
 ## One item
 
-Click a thumbnail or a folder, or move with the arrows. The selected item has a thick border and a tinted tile. When you enter a folder, nothing is selected; when you go up, the folder you came from is selected.
+Click a thumbnail or a folder, move with the arrows, or type the start of its name (see [The thumbnail grid](grid.md), "Finding a file by its name"). The selected item has a thick border and a tinted tile. When you enter a folder, nothing is selected; when you go up, the folder you came from is selected.
 
 ## Several items
 
