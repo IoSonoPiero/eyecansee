@@ -69,6 +69,8 @@ pub struct Settings {
     /// Volume of the videos, 0-100, and sound off: as left in the viewer.
     pub video_volume: u32,
     pub video_mute: bool,
+    /// The bar under a video writes the time left in place of the length (#374): the length at first.
+    pub video_time_left: bool,
     /// Slideshow: seconds each image stays, the passage between images, start again after the last.
     pub slideshow_secs: f32,
     pub slideshow_fade: crate::slideshow::Fade,
@@ -284,6 +286,7 @@ impl Default for Settings {
             video_engine: EngineChoice::SystemIfRecent,
             video_volume: 100,
             video_mute: false,
+            video_time_left: false,
             slideshow_secs: 5.0,
             slideshow_fade: crate::slideshow::Fade::Cross,
             slideshow_loop: true,
@@ -556,7 +559,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "video_time_left"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

@@ -14,66 +14,110 @@ pub(crate) const VOLUME_STEP: i32 = 5;
 /// Width of the volume written after its slider ("100 %").
 const VOLUME_VALUE: f32 = 44.0;
 
-/// Play/pause, time, position, then sound off and volume. On the viewer's dark background in both themes.
-/// What was asked: the timeline sought, and play or pause (done by the caller, after the frames
-/// kept: `video_back`). `held`: a frame kept is shown, or being made: the time and the bar stay on
-/// it and the button on play, while mpv goes back and steps forward underneath (Piero, 23/11/2026).
-pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, sound: (&mut u32, &mut bool), i18n: &I18n, held: Option<f64>) -> (bool, bool) {
+/// What the bar shows beside the player's own state.
+pub(crate) struct Bar {
+    /// A frame kept is shown, or being made: the time and the timeline stay on it and the button
+    /// on play, while mpv goes back and steps forward underneath (Piero, 23/11/2026).
+    pub held: Option<f64>,
+    /// The time left in place of the length (#374).
+    pub time_left: bool,
+}
+
+/// What a click on the bar asked: done by the caller, by the same functions as the keys.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Ask {
+    /// Play or pause.
+    Toggle,
+    /// The timeline moved the video: the frames kept are no longer around it (`video_back`).
+    Sought,
+    /// The time left in place of the length, and back (#374).
+    TimeLeft,
+}
+
+/// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
+/// both themes. What was asked, for the caller.
+pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, sound: (&mut u32, &mut bool), i18n: &I18n, bar: &Bar) -> Vec<Ask> {
     let builder = egui::UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center));
     ui.scope_builder(builder, |ui| {
-        let (mut sought, mut toggle) = (false, false);
+        let mut asks = Vec::new();
         crate::theme::on_dark(ui);
-        let light = Color32::from_gray(225);
-        let paused = held.is_some() || player.paused();
-        let (icon, tip) = if paused { (crate::icons::Line::Play, "video-play") } else { (crate::icons::Line::Pause, "video-pause") };
-        if ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, light))).on_hover_text(i18n.t(tip)).clicked() {
-            toggle = true;
-        }
         let length = player.duration();
-        let pos = held.unwrap_or_else(|| shown_position(player.position(), length, player.ended()));
-        ui.label(egui::RichText::new(format!("{} / {}", mpv::clock(pos), mpv::clock(length))).color(light).monospace());
+        let pos = bar.held.unwrap_or_else(|| shown_position(player.position(), length, player.ended()));
+        if play_button(ui, player, i18n, bar) {
+            asks.push(Ask::Toggle);
+        }
+        if time_label(ui, pos, length, i18n, bar) {
+            asks.push(Ask::TimeLeft);
+        }
         // Room on the right for the sound: the button (as wide as the play one), the slider and
         // the volume.
         let sound_width = VOLUME_WIDTH + VOLUME_VALUE + 4.0 * ui.spacing().item_spacing.x + 34.0;
-        ui.spacing_mut().slider_width = (ui.available_width() - sound_width).max(40.0);
-        let mut at = pos;
-        let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false)));
-        // The part of the bar the handle's centre runs on (egui's `SliderCore::position_range`).
-        let track = egui::Rangef::new(r.rect.left(), r.rect.right()).shrink(r.rect.height() / 2.5);
-        let id = r.id.with("target");
-        let mut target = ui.data(|d| d.get_temp::<Option<f64>>(id)).flatten();
-        // With Shift held while dragging, the time moves FINE times slower than the pointer, from
-        // where it was when Shift was pressed (#165).
-        let fine_id = r.id.with("fine");
-        let pointer = r.interact_pointer_pos().map(|p| p.x);
-        if r.dragged() && ui.input(|i| i.modifiers.shift) && let Some(x) = pointer {
-            let anchor = ui.data(|d| d.get_temp::<(f32, f64)>(fine_id)).unwrap_or((x, target.unwrap_or(pos)));
-            at = fine(anchor, x, track.span(), length);
-            ui.data_mut(|d| d.insert_temp(fine_id, anchor));
-        } else {
-            ui.data_mut(|d| d.remove::<(f32, f64)>(fine_id));
-            // A click or a drag goes to the time shown under the pointer, worked out the same way
-            // (`time_at`), not to egui's own reading of the bar (Piero, 23/11: "near, not it").
-            if r.changed() && let Some(x) = pointer {
-                at = time_at(x, track, length);
-            }
-        }
-        for (to, exact) in timeline_seeks(&mut target, r.changed(), r.dragged(), r.drag_stopped(), at) {
-            if exact {
-                log!("video: timeline to {to:.3} s, exact");
-            }
-            player.seek(to, exact);
-            sought = true;
-        }
-        ui.data_mut(|d| d.insert_temp(id, target));
-        // The time under the pointer, before clicking (#165).
-        if let Some(p) = r.hover_pos() {
-            r.on_hover_text_at_pointer(mpv::clock(time_at(p.x, track, length)));
+        if timeline(ui, player, pos, length, (ui.available_width() - sound_width).max(40.0)) {
+            asks.push(Ask::Sought);
         }
         sound_controls(ui, player, sound, i18n);
-        (sought, toggle)
+        asks
     })
     .inner
+}
+
+/// The light grey of the bar's icons and texts.
+const LIGHT: Color32 = Color32::from_gray(225);
+
+/// Play or pause: true when clicked.
+fn play_button(ui: &mut egui::Ui, player: &mpv::Player, i18n: &I18n, bar: &Bar) -> bool {
+    let paused = bar.held.is_some() || player.paused();
+    let (icon, tip) = if paused { (crate::icons::Line::Play, "video-play") } else { (crate::icons::Line::Pause, "video-pause") };
+    ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, LIGHT))).on_hover_text(i18n.t(tip)).clicked()
+}
+
+/// The time, "0:42 / 2:41:18" or the time left "−2:40:36": a click switches (#374), true then.
+fn time_label(ui: &mut egui::Ui, pos: f64, length: f64, i18n: &I18n, bar: &Bar) -> bool {
+    let text = crate::video_times::time_text(pos, length, bar.time_left);
+    let tip = if bar.time_left { "video-time-total" } else { "video-time-left" };
+    let label = egui::Label::new(egui::RichText::new(text).color(LIGHT).monospace()).sense(egui::Sense::click()).selectable(false);
+    ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(i18n.t(tip)).clicked()
+}
+
+/// The timeline, `width` points wide: a click or a drag moves the video there. True when it did.
+fn timeline(ui: &mut egui::Ui, player: &mpv::Player, pos: f64, length: f64, width: f32) -> bool {
+    let mut sought = false;
+    ui.spacing_mut().slider_width = width;
+    let mut at = pos;
+    let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false)));
+    // The part of the bar the handle's centre runs on (egui's `SliderCore::position_range`).
+    let track = egui::Rangef::new(r.rect.left(), r.rect.right()).shrink(r.rect.height() / 2.5);
+    let id = r.id.with("target");
+    let mut target = ui.data(|d| d.get_temp::<Option<f64>>(id)).flatten();
+    // With Shift held while dragging, the time moves FINE times slower than the pointer, from
+    // where it was when Shift was pressed (#165).
+    let fine_id = r.id.with("fine");
+    let pointer = r.interact_pointer_pos().map(|p| p.x);
+    if r.dragged() && ui.input(|i| i.modifiers.shift) && let Some(x) = pointer {
+        let anchor = ui.data(|d| d.get_temp::<(f32, f64)>(fine_id)).unwrap_or((x, target.unwrap_or(pos)));
+        at = fine(anchor, x, track.span(), length);
+        ui.data_mut(|d| d.insert_temp(fine_id, anchor));
+    } else {
+        ui.data_mut(|d| d.remove::<(f32, f64)>(fine_id));
+        // A click or a drag goes to the time shown under the pointer, worked out the same way
+        // (`time_at`), not to egui's own reading of the bar (Piero, 23/11: "near, not it").
+        if r.changed() && let Some(x) = pointer {
+            at = time_at(x, track, length);
+        }
+    }
+    for (to, exact) in timeline_seeks(&mut target, r.changed(), r.dragged(), r.drag_stopped(), at) {
+        if exact {
+            log!("video: timeline to {to:.3} s, exact");
+        }
+        player.seek(to, exact);
+        sought = true;
+    }
+    ui.data_mut(|d| d.insert_temp(id, target));
+    // The time under the pointer, before clicking (#165).
+    if let Some(p) = r.hover_pos() {
+        r.on_hover_text_at_pointer(mpv::clock(time_at(p.x, track, length)));
+    }
+    sought
 }
 
 /// How many times slower than the pointer a drag with Shift moves the time (#165).
@@ -126,14 +170,14 @@ fn sound_controls(ui: &mut egui::Ui, player: &mpv::Player, (volume, mute): (&mut
     let audio = player.has_audio();
     let (icon, tip) = if *mute { (crate::icons::Line::Mute, "video-unmute") } else { (crate::icons::Line::Volume, "video-mute") };
     let tip = if audio { i18n.t(tip) } else { i18n.t("video-no-audio") };
-    let button = ui.add_enabled(audio, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, Color32::from_gray(225))));
+    let button = ui.add_enabled(audio, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, LIGHT)));
     if button.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
         *mute = !*mute;
         player.set_mute(*mute);
     }
     ui.spacing_mut().slider_width = VOLUME_WIDTH;
     // A mark every 10, the volume after it; in the light grey of the bar, in both themes.
-    let light = Color32::from_gray(225);
+    let light = LIGHT;
     let r = ui
         .add_enabled_ui(audio, |ui| {
             ui.visuals_mut().override_text_color = Some(light);

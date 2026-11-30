@@ -106,6 +106,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Space | Play and pause |
 | **Ctrl + ←**, **Ctrl + →** | 5 seconds back, forward |
 | **.**, **,** | One frame forward, back (paused; not on an audio file) |
+| T | Time left or length |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the video right, left (see [Rotating and flipping](rotate.md)) |
 | **Ctrl + Z**, **Ctrl + Y** | Undo, redo a turn not saved |
 | **Ctrl + S** | Save the turn of the video |

@@ -222,6 +222,7 @@ mod video_bar;
 mod video_engine;
 mod video_click;
 mod video_copy;
+mod video_times;
 mod video_turn;
 mod video_full;
 mod video_frame;

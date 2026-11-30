@@ -146,6 +146,10 @@ impl App {
             for _ in 0..frames.unsigned_abs() {
                 self.video_frame_step(frames > 0);
             }
+            // T: the time left in place of the length, and back (#374).
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
+                self.toggle_time_left();
+            }
         }
         let (next, prev, first, last, close, space) = ctx.input(|i| {
             let any = |keys: &[Key]| keys.iter().any(|k| i.key_pressed(*k));

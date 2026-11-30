@@ -8,7 +8,7 @@ use crate::i18n::I18n;
 use crate::transform::Turn;
 use crate::{App, browser, decode, mpv};
 
-use crate::video_bar::{BAR, VOLUME_STEP, controls};
+use crate::video_bar::{Ask, BAR, Bar, VOLUME_STEP, controls};
 
 /// The video open in the viewer; dropped (and so stopped) when the viewer shows something else.
 pub(crate) struct Playing {
@@ -197,10 +197,16 @@ impl App {
         let Some(v) = &mut self.video else { return };
         // A turn not saved yet, shown as it will be saved (#125): given to the frames as they are drawn.
         let turn = self.turn.turns_only();
-        let sound = (&mut self.settings.video_volume, &mut self.settings.video_mute);
-        let bare = crate::viewer::bare(ui.ctx());
-        let wait_double = self.settings.double_click_full;
-        let Some(response) = draw(ui, v, (sound, turn), &self.i18n, wait, (bare, wait_double)) else { return };
+        let look = Look {
+            sound: (&mut self.settings.video_volume, &mut self.settings.video_mute),
+            turn,
+            i18n: &self.i18n,
+            wait,
+            bare: crate::viewer::bare(ui.ctx()),
+            wait_double: self.settings.double_click_full,
+            time_left: self.settings.video_time_left,
+        };
+        let Some((response, asks)) = draw(ui, v, look) else { return };
         if response.hovered() {
             v.wheel += ui.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { unit, delta, .. } = e { crate::viewer::notches(*unit, *delta) } else { 0.0 }).sum::<f32>());
         }
@@ -218,6 +224,29 @@ impl App {
         if chosen.is_some() {
             self.act = chosen;
         }
+        self.video_asks(asks);
+    }
+
+    /// What the bar asked (`video_bar::Ask`), done by the same functions as the keys.
+    fn video_asks(&mut self, asks: Vec<Ask>) {
+        for ask in asks {
+            match ask {
+                Ask::Toggle => self.toggle_video(),
+                // The timeline went elsewhere: the frames kept are no longer around it.
+                Ask::Sought => {
+                    if let Some(Playing { player: Ok(p), back, .. }) = &mut self.video {
+                        back.clear(p);
+                    }
+                }
+                Ask::TimeLeft => self.toggle_time_left(),
+            }
+        }
+    }
+
+    /// A click on the time and T: the time left in place of the length, and back; the choice is
+    /// kept for the next videos and the next start (#374).
+    pub(crate) fn toggle_time_left(&mut self) {
+        self.settings.video_time_left = !self.settings.video_time_left;
     }
 
     /// The slideshow on a video: played whole at full screen (over its still, which the passage
@@ -339,13 +368,29 @@ fn said(failure: &mpv::Failure) -> String {
     failure.said()
 }
 
+/// How `draw` shows a video, from the settings and the viewer.
+struct Look<'a> {
+    /// The volume and the sound off, changed by the bar.
+    sound: (&'a mut u32, &'a mut bool),
+    /// A turn not saved yet.
+    turn: Turn,
+    i18n: &'a I18n,
+    /// The share and the text of the copy that comes before playing, while it lasts.
+    wait: Option<(f32, String)>,
+    /// At full screen: the video on the whole screen and the bar over it, shown while the mouse
+    /// moves (#43).
+    bare: bool,
+    /// A double click goes to full screen, so the click waits for it before pausing (`video_click`, R24).
+    wait_double: bool,
+    /// The bar writes the time left (#374).
+    time_left: bool,
+}
+
 /// The video fitted to the area (frames drawn at that size by mpv) and its bar. Click: play or
-/// pause. The response of the area, for the double click, the menu and the wheel, as for images.
-/// `wait`: the share and the text of the copy that comes before playing, while it lasts.
-/// `bare`: at full screen, the video on the whole screen and the bar over it, shown while the
-/// mouse moves (#43). `wait_double`: a double click goes to full screen, so the click waits for
-/// it before pausing (`video_click`, R24).
-fn draw(ui: &mut egui::Ui, v: &mut Playing, (sound, turn): ((&mut u32, &mut bool), Turn), i18n: &I18n, wait: Option<(f32, String)>, (bare, wait_double): (bool, bool)) -> Option<egui::Response> {
+/// pause. The response of the area, for the double click, the menu and the wheel, as for images,
+/// and what the bar asked.
+fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Response, Vec<Ask>)> {
+    let Look { sound, turn, i18n, wait, bare, wait_double, time_left } = look;
     let Ok(player) = &v.player else { return None };
     let copying = wait.is_some();
     let rect = ui.available_rect_before_wrap();
@@ -384,29 +429,21 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, (sound, turn): ((&mut u32, &mut bool
     if clicked {
         if v.back.leave(player).is_some() { player.play() } else { player.toggle() }
     }
-    let bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
-    let (mut sought, mut toggle) = (false, false);
-    let held = v.back.held_at();
+    let rect_bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
+    let mut asks = Vec::new();
+    let bar = Bar { held: v.back.held_at(), time_left };
     if !bare {
         v.hide.reset();
-        (sought, toggle) = controls(ui, bar, player, sound, i18n, held);
-    } else if let Some(opacity) = bar_shown(ui, &mut v.hide, bar) {
+        asks = controls(ui, rect_bar, player, sound, i18n, &bar);
+    } else if let Some(opacity) = bar_shown(ui, &mut v.hide, rect_bar) {
         // Over the picture: on a dark band, fading in and out.
-        ui.painter().rect_filled(bar, 0.0, Color32::from_black_alpha((170.0 * opacity) as u8));
+        ui.painter().rect_filled(rect_bar, 0.0, Color32::from_black_alpha((170.0 * opacity) as u8));
         ui.scope(|ui| {
             ui.set_opacity(opacity);
-            (sought, toggle) = controls(ui, bar, player, sound, i18n, held);
+            asks = controls(ui, rect_bar, player, sound, i18n, &bar);
         });
     }
-    // The timeline went elsewhere: the frames kept are no longer around it.
-    if sought {
-        v.back.clear(player);
-    }
-    if toggle {
-        v.click.cancel();
-        if v.back.leave(player).is_some() { player.play() } else { player.toggle() }
-    }
-    Some(response)
+    Some((response, asks))
 }
 
 /// The phone or the server gives no data (`mpv::Player::stalled`): said in the middle of the
