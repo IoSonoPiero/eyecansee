@@ -134,18 +134,10 @@ impl App {
         let video = self.viewing_video() || self.playing_motion();
         // On a 3D model the arrows turn it.
         let model = self.viewed_mesh().is_some();
-        // On a video Ctrl and the arrows jump back and forward (issue #10), not to another file: taken
-        // first, so the arrows left below are those without Ctrl.
+        // The player's keys, taken first: Ctrl and the arrows jump back and forward (issue #10), not
+        // to another file, so the arrows left below are those without Ctrl.
         if video {
-            let jumps = ctx.input_mut(take_jumps);
-            if jumps != 0 {
-                self.video_jump(jumps as f64 * crate::video::JUMP);
-            }
-            // . and , one frame forward and back, paused (#165, as in mpv).
-            let frames = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, Key::Period) as i32 - i.count_and_consume_key(egui::Modifiers::NONE, Key::Comma) as i32);
-            for _ in 0..frames.unsigned_abs() {
-                self.video_frame_step(frames > 0);
-            }
+            self.player_keys(ctx);
         }
         let (next, prev, first, last, close, space) = ctx.input(|i| {
             let any = |keys: &[Key]| keys.iter().any(|k| i.key_pressed(*k));
@@ -207,6 +199,44 @@ impl App {
         }
         // Ctrl+R and Ctrl+Shift+R: in `global_keys`, for the grid too.
         self.save_keys(ctx);
+    }
+
+    /// The keys of a video or an audio file in the viewer, taken before those of the viewer:
+    /// jumps, frames, chapters, the time left (#10, #165, #374).
+    fn player_keys(&mut self, ctx: &egui::Context) {
+        let jumps = ctx.input_mut(take_jumps);
+        if jumps != 0 {
+            self.video_jump(jumps as f64 * crate::video::JUMP);
+        }
+        // Shift + . and , one step faster and slower (#374, as Jellyfin): taken before . and ,
+        // alone, which read them with Shift too.
+        let speed = ctx.input_mut(take_speed_keys);
+        if speed != 0 {
+            self.video_speed_step(speed);
+        }
+        // . and , one frame forward and back, paused (#165, as in mpv).
+        let frames = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, Key::Period) as i32 - i.count_and_consume_key(egui::Modifiers::NONE, Key::Comma) as i32);
+        for _ in 0..frames.unsigned_abs() {
+            self.video_frame_step(frames > 0);
+        }
+        // Ctrl + Page Down and Up: next and previous chapter (#374), taken before Page Down and
+        // Up alone (next and previous file), which read them with Ctrl too; without chapters
+        // they do nothing.
+        let chapters = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageDown) as i32 - i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageUp) as i32);
+        if chapters != 0 {
+            self.video_chapter(chapters > 0);
+        }
+        // J and L, and the buttons beside Play: 10 seconds back, 30 forward (#374, as Jellyfin).
+        let (back, on) = ctx.input_mut(|i| (i.count_and_consume_key(egui::Modifiers::NONE, Key::J), i.count_and_consume_key(egui::Modifiers::NONE, Key::L)));
+        // Added up: a second jump in the same frame would start from the same time.
+        let by = on as f64 * crate::video_times::JUMP_ON - back as f64 * crate::video_times::JUMP_BACK;
+        if by != 0.0 {
+            self.video_jump(by);
+        }
+        // T: the time left in place of the length, and back (#374).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
+            self.toggle_time_left();
+        }
     }
 
     /// Ctrl+S and Ctrl+Shift+S: Ctrl+Shift+S only where Save as… is on (not on a video or an audio
@@ -545,6 +575,33 @@ fn take_jumps(i: &mut egui::InputState) -> i32 {
     on as i32 - back as i32
 }
 
+/// Shift + . and Shift + , (#374), whatever character the keyboard gives with them: steps faster
+/// (more than 0) and slower. Where egui has no key for that character (> and < of the US keyboard)
+/// it says Period and Comma with Shift; where it is : and ; (Italian, German keyboards) Colon and
+/// Semicolon, from the keys of . and , (`physical_key`: Shift + ; of the US keyboard, also Colon,
+/// is not one of them).
+fn take_speed_keys(i: &mut egui::InputState) -> i32 {
+    let mut steps = 0;
+    i.events.retain(|e| {
+        let step = match e {
+            egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } if modifiers.shift && !modifiers.command && !modifiers.alt => speed_key(*key, *physical_key),
+            _ => 0,
+        };
+        steps += step;
+        step == 0
+    });
+    steps
+}
+
+/// One step faster (1), slower (-1), or not a key of the speed (0): see `take_speed_keys`.
+fn speed_key(key: Key, physical: Option<Key>) -> i32 {
+    match (key, physical) {
+        (Key::Period, _) | (Key::Colon, Some(Key::Period) | None) => 1,
+        (Key::Comma, _) | (Key::Semicolon, Some(Key::Comma) | None) => -1,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +712,29 @@ mod tests {
         i.events = vec![key(Key::ArrowRight, true, Modifiers::NONE), Event::ModifiersChanged(Modifiers::COMMAND)];
         assert_eq!(take_jumps(&mut i), 0);
         assert!(i.key_pressed(Key::ArrowRight));
+    }
+
+    /// #374: Shift + . and , change the speed on a US keyboard (Period and Comma with Shift) and on
+    /// an Italian one (: and ; from the keys of . and ,); . and , alone stay for the frames, and
+    /// Shift + ; of a US keyboard (a colon too) is not a speed key.
+    #[test]
+    fn speed_keys_on_us_and_italian_keyboards() {
+        let shift = Modifiers::SHIFT;
+        let typed = |key, physical, modifiers| Event::Key { key, physical_key: physical, pressed: true, repeat: false, modifiers };
+        let mut i = egui::InputState::default();
+        i.events = vec![
+            typed(Key::Period, Some(Key::Period), shift),
+            typed(Key::Colon, Some(Key::Period), shift),
+            typed(Key::Semicolon, Some(Key::Comma), shift),
+            typed(Key::Comma, Some(Key::Comma), shift),
+            typed(Key::Comma, Some(Key::Comma), shift),
+            typed(Key::Period, Some(Key::Period), Modifiers::NONE),
+            typed(Key::Colon, Some(Key::Semicolon), shift),
+        ];
+        assert_eq!(take_speed_keys(&mut i), -1);
+        // Left for the frames: . alone; and the US colon.
+        assert_eq!(i.events.len(), 2);
+        assert!(i.key_pressed(Key::Period) && i.key_pressed(Key::Colon));
     }
 
     #[test]

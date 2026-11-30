@@ -45,6 +45,14 @@ cp "$FILES/formati/RAW/Google - Pixel 6 Pro - 16bit (4-3).dng" "$H/Lake Garda.dn
 mkdir -p "$D/Pictures/Panoramas"
 cp "$FILES/panorami/drone-den-bosch-1-360.jpg" "$D/Pictures/Panoramas/Lake panorama.jpg"
 cp "$FILES/panorami/drone-den-bosch-360.jpg" "$D/Pictures/Panoramas/Drone sphere.jpg"
+# A video with chapters, for the player's bar (#374): Bees on flowers with six chapters, made with
+# ffmpeg (copied, not encoded again), alone in a folder no other scene opens.
+mkdir -p "$D/Documents/Lesson"
+printf ';FFMETADATA1\n' > "$WORK/chapters.txt"
+for i in 0 1 2 3 4 5; do
+    printf '[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\ntitle=Part %d\n' $((i * 16700)) $(((i + 1) * 16700)) $((i + 1)) >> "$WORK/chapters.txt"
+done
+ffmpeg -loglevel error -y -i "$P/Bees on flowers.webm" -i "$WORK/chapters.txt" -map 0 -map_metadata 1 -map_chapters 1 -c copy "$D/Documents/Lesson/Bees, in chapters.mkv"
 # The folder of the FTP server of the scenes with `ftp-server` (tools/shots.sh): the 13 photos.
 mkdir -p "$WORK/ftp/Photos"
 cp "$P"/*.jpg "$WORK/ftp/Photos/"

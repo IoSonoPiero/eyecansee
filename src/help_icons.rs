@@ -40,11 +40,11 @@ const LUCIDE: &[(&str, &str)] = lucide_table![
     "focus", "folder-plus", "gift", "grid-3x3", "hand", "heart",
     "highlighter", "house", "image-plus", "images", "image", "info",
     "layout-grid", "lightbulb", "link", "list-ordered", "lock-open", "lock",
-    "log-out", "mail", "map-pin", "message-circle", "message-square", "moon",
+    "log-out", "mail", "map-pin", "maximize", "message-circle", "message-square", "minimize", "moon",
     "mouse-pointer-2", "move-up-right", "palette", "party-popper", "pause", "pencil", "phone",
     "pipette", "plane", "play", "presentation", "puzzle", "redo-2", "refresh-cw",
     "rocket", "rotate-ccw-square", "rotate-cw-square", "save", "scaling", "scan-search",
-    "scissors", "search", "server", "settings", "shield-check", "slash",
+    "scissors", "search", "server", "settings", "shield-check", "skip-back", "skip-forward", "slash",
     "sparkles", "spotlight", "square-dashed", "square-pen", "square-split-horizontal", "square-split-vertical",
     "square", "stamp", "star", "sun", "target", "text-cursor-input",
     "thumbs-down", "thumbs-up", "trash", "triangle-exclamation-point", "trophy", "type",
@@ -54,7 +54,7 @@ const LUCIDE: &[(&str, &str)] = lucide_table![
 
 /// Our line icons (`icons::line_svg`): the heads and kinds of line, the bubbles not from Lucide,
 /// the lit star of a bookmark.
-const OWN: [(&str, Line); 13] = [
+const OWN: [(&str, Line); 15] = [
     ("head-filled", Line::HeadFilled),
     ("head-open", Line::HeadOpen),
     ("head-double", Line::HeadDouble),
@@ -68,6 +68,8 @@ const OWN: [(&str, Line); 13] = [
     ("star-filled", Line::StarFilled),
     ("to-front", Line::ToFront),
     ("to-back", Line::ToBack),
+    ("jump-back", Line::JumpBack),
+    ("jump-on", Line::JumpOn),
 ];
 
 /// The coloured icons, with the `color-` prefix.
