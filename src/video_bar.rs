@@ -5,6 +5,7 @@ use eframe::egui::{self, Color32, Rect, vec2};
 
 use crate::i18n::I18n;
 use crate::mpv;
+use crate::video_times::{Part, Widths, parts};
 
 /// Height of the bar under the video.
 pub(crate) const BAR: f32 = 40.0;
@@ -21,6 +22,8 @@ pub(crate) struct Bar {
     pub held: Option<f64>,
     /// The time left in place of the length (#374).
     pub time_left: bool,
+    /// The clock time now, for the time the video ends at (#374).
+    pub now: jiff::civil::Time,
 }
 
 /// What a click on the bar asked: done by the caller, by the same functions as the keys.
@@ -41,21 +44,23 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
     ui.scope_builder(builder, |ui| {
         let mut asks = Vec::new();
         crate::theme::on_dark(ui);
+        let (volume, mute) = sound;
         let length = player.duration();
         let pos = bar.held.unwrap_or_else(|| shown_position(player.position(), length, player.ended()));
-        if play_button(ui, player, i18n, bar) {
-            asks.push(Ask::Toggle);
+        let time = crate::video_times::time_text(pos, length, bar.time_left);
+        let end = crate::video_times::ends_at(bar.now, pos, length).map(|t| i18n.t_args("video-ends-at", &[("time", &t.strftime("%H:%M").to_string())]));
+        let widths = widths(ui, &time, end.as_deref());
+        for part in parts(ui.available_width(), &widths) {
+            match part {
+                Part::Play if play_button(ui, player, i18n, bar) => asks.push(Ask::Toggle),
+                Part::Time if time_label(ui, time.clone(), i18n, bar) => asks.push(Ask::TimeLeft),
+                Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), bar.now),
+                Part::Timeline(width) if timeline(ui, player, pos, length, width) => asks.push(Ask::Sought),
+                Part::Mute => mute_button(ui, player, &mut *mute, i18n),
+                Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
+                _ => {}
+            }
         }
-        if time_label(ui, pos, length, i18n, bar) {
-            asks.push(Ask::TimeLeft);
-        }
-        // Room on the right for the sound: the button (as wide as the play one), the slider and
-        // the volume.
-        let sound_width = VOLUME_WIDTH + VOLUME_VALUE + 4.0 * ui.spacing().item_spacing.x + 34.0;
-        if timeline(ui, player, pos, length, (ui.available_width() - sound_width).max(40.0)) {
-            asks.push(Ask::Sought);
-        }
-        sound_controls(ui, player, sound, i18n);
         asks
     })
     .inner
@@ -68,15 +73,37 @@ const LIGHT: Color32 = Color32::from_gray(225);
 fn play_button(ui: &mut egui::Ui, player: &mpv::Player, i18n: &I18n, bar: &Bar) -> bool {
     let paused = bar.held.is_some() || player.paused();
     let (icon, tip) = if paused { (crate::icons::Line::Play, "video-play") } else { (crate::icons::Line::Pause, "video-pause") };
-    ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, LIGHT))).on_hover_text(i18n.t(tip)).clicked()
+    ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT))).on_hover_text(i18n.t(tip)).clicked()
 }
 
+/// The widths of the parts of the bar (`video_times::parts`), with the texts of the time and of
+/// the end time.
+fn widths(ui: &egui::Ui, time: &str, end: Option<&str>) -> Widths {
+    let wide = |text: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(text.to_owned(), style.resolve(ui.style()), LIGHT).size().x;
+    let gap = ui.spacing().item_spacing.x;
+    Widths {
+        button: ICON + 2.0 * ui.spacing().button_padding.x,
+        time: wide(time, egui::TextStyle::Monospace),
+        end: end.map(|e| wide(e, egui::TextStyle::Body)),
+        volume: VOLUME_WIDTH + gap + VOLUME_VALUE,
+        gap,
+    }
+}
+
+/// Side of the icons of the bar.
+const ICON: f32 = 18.0;
+
 /// The time, "0:42 / 2:41:18" or the time left "−2:40:36": a click switches (#374), true then.
-fn time_label(ui: &mut egui::Ui, pos: f64, length: f64, i18n: &I18n, bar: &Bar) -> bool {
-    let text = crate::video_times::time_text(pos, length, bar.time_left);
+fn time_label(ui: &mut egui::Ui, text: String, i18n: &I18n, bar: &Bar) -> bool {
     let tip = if bar.time_left { "video-time-total" } else { "video-time-left" };
     let label = egui::Label::new(egui::RichText::new(text).color(LIGHT).monospace()).sense(egui::Sense::click()).selectable(false);
     ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(i18n.t(tip)).clicked()
+}
+
+/// "Ends at 19:43" (#374), looked at again when the minute changes: a paused video sends no frames.
+fn end_label(ui: &mut egui::Ui, text: String, now: jiff::civil::Time) {
+    ui.label(egui::RichText::new(text).color(Color32::from_gray(190)));
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs((60 - i64::from(now.second().clamp(0, 59))) as u64));
 }
 
 /// The timeline, `width` points wide: a click or a drag moves the video there. True when it did.
@@ -165,30 +192,34 @@ fn shown_position(pos: f64, length: f64, ended: bool) -> f64 {
     if ended && length > 0.0 { length } else { pos }
 }
 
-/// Sound off and volume; off, not hidden, for a video without sound (and while it loads).
-fn sound_controls(ui: &mut egui::Ui, player: &mpv::Player, (volume, mute): (&mut u32, &mut bool), i18n: &I18n) {
+/// Sound off and on; off, not hidden, for a video without sound (and while it loads).
+fn mute_button(ui: &mut egui::Ui, player: &mpv::Player, mute: &mut bool, i18n: &I18n) {
     let audio = player.has_audio();
     let (icon, tip) = if *mute { (crate::icons::Line::Mute, "video-unmute") } else { (crate::icons::Line::Volume, "video-mute") };
     let tip = if audio { i18n.t(tip) } else { i18n.t("video-no-audio") };
-    let button = ui.add_enabled(audio, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, LIGHT)));
+    let button = ui.add_enabled(audio, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT)));
     if button.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
         *mute = !*mute;
         player.set_mute(*mute);
     }
+}
+
+/// The volume's slider, a mark every 10, the volume after it, in the light grey of the bar in both
+/// themes; off for a video without sound.
+fn volume_slider(ui: &mut egui::Ui, player: &mpv::Player, volume: &mut u32, i18n: &I18n) {
+    let audio = player.has_audio();
     ui.spacing_mut().slider_width = VOLUME_WIDTH;
-    // A mark every 10, the volume after it; in the light grey of the bar, in both themes.
-    let light = LIGHT;
     let r = ui
         .add_enabled_ui(audio, |ui| {
-            ui.visuals_mut().override_text_color = Some(light);
+            ui.visuals_mut().override_text_color = Some(LIGHT);
             let marks = crate::ticked::Marks::new(&(0..=100), Some(f64::from(VOLUME_STEP)));
             let r = crate::ticked::add(ui, egui::Slider::new(volume, 0..=100).show_value(false), &marks);
-            let shown = egui::Label::new(egui::RichText::new(format!("{volume} %")).color(light).monospace());
+            let shown = egui::Label::new(egui::RichText::new(format!("{volume} %")).color(LIGHT).monospace());
             ui.add_sized([VOLUME_VALUE, ui.spacing().interact_size.y], shown);
             r
         })
         .inner;
-    let r = r.on_hover_text(i18n.t_args("video-volume", &[("volume", &volume.to_string())])).on_disabled_hover_text(&tip);
+    let r = r.on_hover_text(i18n.t_args("video-volume", &[("volume", &volume.to_string())])).on_disabled_hover_text(i18n.t("video-no-audio"));
     if r.changed() {
         player.set_volume(*volume);
     }

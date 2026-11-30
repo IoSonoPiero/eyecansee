@@ -431,7 +431,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
     }
     let rect_bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
     let mut asks = Vec::new();
-    let bar = Bar { held: v.back.held_at(), time_left };
+    let bar = Bar { held: v.back.held_at(), time_left, now: jiff::Zoned::now().time() };
     if !bare {
         v.hide.reset();
         asks = controls(ui, rect_bar, player, sound, i18n, &bar);

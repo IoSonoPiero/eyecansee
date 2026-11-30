@@ -32,6 +32,7 @@ video-unmute = Riattiva l'audio (M)
 video-volume = Volume { $volume } (frecce su e giù, rotellina del mouse sul video)
 video-time-left = Mostra il tempo che manca (T)
 video-time-total = Mostra la durata (T)
+video-ends-at = Finisce alle { $time }
 video-no-audio = Questo video non ha l'audio
 video-not-video = Il file non è un video, o è rovinato.
 video-no-frame = Nessun fotogramma si può mostrare: il video è rovinato.

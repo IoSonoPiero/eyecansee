@@ -33,6 +33,7 @@ video-unmute = Audio on (M)
 video-volume = Volume { $volume } (up and down arrows, mouse wheel on the video)
 video-time-left = Show the time left (T)
 video-time-total = Show the length (T)
+video-ends-at = Ends at { $time }
 video-no-audio = This video has no audio
 video-not-video = The file is not a video, or it is damaged.
 video-no-frame = No frame can be shown: the video is damaged.
