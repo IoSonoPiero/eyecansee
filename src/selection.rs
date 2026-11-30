@@ -44,6 +44,12 @@ impl Marked {
         self.set.clear();
     }
 
+    /// Only the marks `keep` keeps (the filter of #350: none on a file it hides).
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
+        *self.found.get_mut() = None;
+        self.set.retain(keep);
+    }
+
     /// The positions in `files` (a listing of `generation`) of the marked ones, in order.
     pub(crate) fn positions(&self, files: &[File], generation: u64) -> Arc<[usize]> {
         let key = (generation, files.len());

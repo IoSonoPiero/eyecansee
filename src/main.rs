@@ -157,6 +157,8 @@ mod mpv_load;
 mod mpv_player;
 mod mpv_stream;
 mod mtp;
+mod name_find;
+mod name_match;
 mod navigation;
 mod occt;
 mod open_copy;
@@ -311,6 +313,8 @@ struct App {
     /// range starts.
     marked: selection::Marked,
     anchor: usize,
+    /// The jump to a name typed in the grid and the filter of Ctrl+I (#350).
+    names: name_find::Names,
     /// Rectangle being dragged on the grid: corner where it started (grid coordinates, so it
     /// follows scrolling) and the marks there were already (kept with Ctrl).
     band: Option<(egui::Pos2, HashSet<String>)>,

@@ -41,6 +41,18 @@ Le cartelle vengono sempre prima, in ordine di nome. I nomi sono ordinati senza 
 
 La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini, video e file audio.
 
+## Trovare un file dal nome
+
+**Scrivi** nella griglia: una piccola casella in basso dice **Vai a:** con ciò che hai scritto, e la selezione va alla prima cartella o al primo file il cui nome comincia così, dopo quello selezionato. Maiuscole e minuscole non contano, e nemmeno gli accenti (`perche` trova `Perché`), e **\*** vale per lettere qualsiasi (`*mare` trova `Vacanze al mare.jpg`).
+
+- **↓** e **↑** vanno al nome successivo e al precedente che corrisponde, ripartendo da capo in fondo alla cartella.
+- **Backspace** toglie l'ultima lettera; **Invio** apre ciò che è selezionato; **Esc** chiude la casella e lascia la selezione dov'è.
+- Quando nessun nome corrisponde, le lettere diventano rosse e la selezione non si muove. La casella si chiude da sola dopo 5 secondi senza tasti, e la lettera dopo comincia una ricerca nuova.
+
+**Ctrl + I**, o **Visualizza > Filtra…**, mostra solo le cartelle e i file il cui nome **contiene** ciò che scrivi nel campo sopra la griglia (`mare`), o che **corrispondono** quando c'è un **\*** (`*.jpg`: i nomi che finiscono con `.jpg`; `IMG_*`: quelli che cominciano con `IMG_`). La griglia segue mentre scrivi. **Invio** o **↓** tornano alla griglia col filtro acceso, e **Ctrl + I** di nuovo al campo. La barra di stato dice che il filtro è acceso e quanti elementi mostra (**Filtro "mare": 3 su 40**).
+
+Col filtro acceso il visore, la presentazione e **Ctrl + A** vedono solo i file mostrati, e un file che il filtro nasconde non è più selezionato. **Esc**, o il pulsante ![Chiudi](icon://x) in fondo al campo, lo chiude e mostra di nuovo tutto; lo stesso aprendo un'altra cartella. Per il filtro la cartella non viene riletta, quindi è veloce anche su telefoni e server; **F5** lo tiene.
+
 ## Grandezza delle miniature
 
 Il cursore in fondo a destra nella barra strumenti, accanto a ![Dimensione miniature](icon://image), ingrandisce o rimpicciolisce le miniature, in sette misure da 64 a 256 pixel: si ferma su ciascuna, segnata da una tacca sotto, e la misura è scritta accanto. Le celle si allargano su tutta la larghezza della griglia.

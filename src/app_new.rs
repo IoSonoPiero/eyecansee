@@ -39,6 +39,7 @@ impl App {
             marked: Default::default(),
             band: None,
             anchor: 0,
+            names: Default::default(),
             focus: Focus::Grid,
             tree_rows: Vec::new(),
             tree_split: 0,

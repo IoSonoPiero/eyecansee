@@ -4,7 +4,7 @@ Quasi tutte le azioni lavorano sui file che selezioni nella griglia: copiare, el
 
 ## Un elemento
 
-Fai clic su una miniatura o su una cartella, oppure muoviti con le frecce. L'elemento selezionato ha un bordo spesso e la casella colorata. Entrando in una cartella non è selezionato niente; risalendo è selezionata la cartella da cui vieni.
+Fai clic su una miniatura o su una cartella, muoviti con le frecce, oppure scrivi l'inizio del suo nome (vedi [La griglia delle miniature](grid.md), "Trovare un file dal nome"). L'elemento selezionato ha un bordo spesso e la casella colorata. Entrando in una cartella non è selezionato niente; risalendo è selezionata la cartella da cui vieni.
 
 ## Più elementi
 

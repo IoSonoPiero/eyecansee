@@ -76,6 +76,7 @@ impl App {
                 unseen: l.unseen.clone(),
                 played: Default::default(),
             };
+            self.filter_removed(&dir, &gone);
             self.swap_listing(&dir, new);
         }
     }
@@ -111,6 +112,7 @@ impl App {
     /// a renamed one, it follows the new name.
     pub(crate) fn renamed(&mut self, old: &str, new: &str) {
         self.marked.remove(old);
+        self.filter_renamed(old, new);
         let dir = source::parent(old);
         if dir == self.dir {
             self.select_after = Some(new.to_string());

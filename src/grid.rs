@@ -54,6 +54,8 @@ impl App {
             focus_frame(ui);
         }
         self.trash_bar(ui);
+        self.filter_keys(ui.ctx());
+        self.filter_bar(ui);
         let Some((ndirs, nfiles)) = self.grid_counts(ui) else { return };
         let n = ndirs + nfiles;
         // First cell "..", to go up with the mouse too; not at the root, where there is no up.
@@ -121,9 +123,10 @@ impl App {
         });
         if n == 0 {
             let font = egui::TextStyle::Body.resolve(ui.style());
-            ui.painter().text(out.inner_rect.center(), Align2::CENTER_CENTER, self.i18n.t("folder-empty"), font, ui.visuals().text_color());
+            ui.painter().text(out.inner_rect.center(), Align2::CENTER_CENTER, self.empty_text(), font, ui.visuals().text_color());
         }
         self.grid_rect = Some(out.inner_rect);
+        self.jump_box(ui.ctx(), out.inner_rect);
         self.track_bar(ui, out.inner_rect, content, out.state.clamped_offset().y);
         self.prefetch_thumbs(visible_rows, cols, up, ndirs, nfiles);
         if go_up {
@@ -209,7 +212,7 @@ impl App {
             // A phone without storage: as an error above.
             let text = match self.folder_error() {
                 Some(e) => error_bar::short_text(ui, &e).size(16.0),
-                None => egui::RichText::new(self.i18n.t("folder-empty")),
+                None => egui::RichText::new(self.empty_text()),
             };
             ui.centered_and_justified(|ui| ui.add(egui::Label::new(text).truncate().selectable(false)));
             return None;
