@@ -465,24 +465,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A trash that refuses the file to replace (its trash folder cannot be made): the paste of it
-    /// stops, said, and nothing changed: the file there as it was, the one pasted where it was, no
+    /// A trash that refuses the file to replace (its trash folder cannot be made): that file is not
+    /// replaced, the rest is pasted (Piero, 30/11), and the paste tells which and why for its
+    /// message: the file there as it was, the one pasted where it was (also its sidecar), no
     /// hidden file left. A copy (written, then put in place) and a move on one disk (a rename).
     #[test]
     fn a_trash_that_refuses_replaces_nothing() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         for cut in [false, true] {
             let dir = folder(if cut { "refused-move" } else { "refused-copy" });
-            std::fs::remove_file(dir.join("a/x.jpg.xmp")).unwrap();
+            std::fs::write(dir.join("a/w.jpg"), b"w").unwrap();
             std::fs::write(dir.join("b/x.jpg"), b"old").unwrap();
             std::fs::write(dir.join("b").join(TRASH_DIR), b"a file where the trash folder goes").unwrap();
             let op = store(&dir);
-            let e = paste_as(&rt, &op, (&["a/x.jpg"], cut, replace(&["a/x.jpg"])), TO_TRASH).err();
-            assert_eq!(e.map(|e| e.0), Some("error-replaced-trash"), "cut {cut}");
-            assert_eq!((read(&dir, "b/x.jpg"), read(&dir, "a/x.jpg")), ("old".into(), "photo".into()));
+            let clip = Clip { op: op.clone(), base: "/".into(), paths: vec!["a/x.jpg".into(), "a/w.jpg".into()], cut, text: String::new() };
+            let p = Progress { replaced: TO_TRASH, ..Default::default() };
+            let (_, r) = rt.block_on(crate::transfer::run(&clip, &op, "/", "b/", &replace(&["a/x.jpg"]), &p));
+            assert_eq!(r, Ok(()), "cut {cut}: the rest pasted");
+            let kept = p.not_replaced.lock().unwrap().clone();
+            assert_eq!(kept.iter().map(|(src, dest, e)| (src.as_str(), dest.as_str(), e.0)).collect::<Vec<_>>(), [("a/x.jpg", "b/x.jpg", crate::fault::REPLACED_TRASH)]);
+            assert!(kept[0].2.1.starts_with("x.jpg\u{1}"), "{kept:?}");
+            assert_eq!((read(&dir, "b/x.jpg"), read(&dir, "a/x.jpg"), read(&dir, "a/x.jpg.xmp")), ("old".into(), "photo".into(), "sidecar".into()), "cut {cut}");
+            assert_eq!((read(&dir, "b/w.jpg"), dir.join("a/w.jpg").exists()), ("w".into(), !cut));
             let mut names: Vec<String> = std::fs::read_dir(dir.join("b")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
             names.sort();
-            assert_eq!(names, [TRASH_DIR, "x.jpg"]);
+            assert_eq!(names, [TRASH_DIR, "w.jpg", "x.jpg"]);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

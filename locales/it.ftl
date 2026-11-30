@@ -339,6 +339,14 @@ undo-gone-why = { $n ->
     [one] È stato tolto dal cestino, o ripristinato, dopo l'incolla.
    *[other] Sono stati tolti dal cestino, o ripristinati, dopo l'incolla.
 }
+not-replaced-heading = { $n ->
+    [one] 1 file non sostituito:
+   *[other] { $n } file non sostituiti:
+}
+not-replaced-why = { $n ->
+    [one] Il cestino non ha preso il file già presente: è intatto, e quello incollato è rimasto dov'era.
+   *[other] Il cestino non ha preso i file già presenti: sono intatti, e quelli incollati sono rimasti dov'erano.
+}
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto
 transfer-links-heading = { $n ->

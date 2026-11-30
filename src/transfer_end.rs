@@ -108,15 +108,19 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: &str, r: 
     }
     let links = transfer::links_to_say(r, p).unwrap_or_default();
     let (names, left, failed) = (p.refused.lock().unwrap(), p.left.lock().unwrap(), p.failed.lock().unwrap());
-    if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() {
+    let kept = p.not_replaced.lock().unwrap();
+    if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() {
         return None;
     }
+    // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
+    let kept = kept.iter().map(|(_, dest, (id, detail))| Entry { name: dest.clone(), why: detail.split_once('\u{1}').map_or(detail.as_str(), |(_, raw)| raw).to_string(), whole: Some(format!("{dest}: {}", i18n.error(id, detail).replace('\n', " "))) });
     let failed = failed.iter().map(|(path, (id, detail))| Entry { name: path.clone(), why: i18n.brief(id, detail).unwrap_or_default(), whole: Some(format!("{path}: {}", i18n.error(id, detail).replace('\n', " "))) });
     let parts = vec![
         Part::named(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, &links),
         Part::named(i18n, "name-refused-heading", "name-refused-why", &names),
         Part::named(i18n, "move-left-heading", "move-left-why", &left),
         Part::of(i18n, "copy-failed-heading", "copy-failed-why", failed.collect()),
+        Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     let title = match (r.is_ok(), cut) {
         (true, false) => "transfer-copied",
@@ -232,6 +236,21 @@ mod tests {
         assert_eq!(two.title, "Move finished");
         assert_eq!(plain(&two.text), "To /in/\n\n2 files not read:\nThey were not copied: they stayed where they were.\n- a/b.jpg: the server stopped sending it before its end\n- a/c.jpg");
         assert!(two.copy.unwrap().ends_with("\n- a/c.jpg: timeout"));
+    }
+
+    /// #377 (Piero, 30/11): the files a paste did not replace because the trash refused the file
+    /// there, under a heading of their own with the system's words; the copy itself worked.
+    #[test]
+    fn files_not_replaced_told() {
+        for (lang, title, heading) in [("en", "Copy finished", "1 file not replaced:"), ("it", "Copia finita", "1 file non sostituito:")] {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, "x.jpg\u{1}Permission denied".into())));
+            let n = super::transfer_notice(&crate::i18n::I18n::new(lang), false, "/b/", &Ok(()), &p).unwrap();
+            assert_eq!(n.title, title);
+            let text = plain(&n.text);
+            assert!(n.warning && text.contains(heading) && text.contains("- b/x.jpg: Permission denied"), "{text}");
+            assert!(n.copy.unwrap().contains("b/x.jpg: \"x.jpg\""), "the whole sentence in Copy");
+        }
     }
 
     /// The end of a copy that left links to folders out (#183; L17 of 2026-11-21: it was the copy

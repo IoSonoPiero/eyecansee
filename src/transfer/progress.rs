@@ -75,6 +75,10 @@ pub struct Progress {
     pub undo: OnceLock<crate::file_undo::Last>,
     /// What becomes of a file of this computer the paste replaces (#377): the app's go to the trash.
     pub replaced: crate::replaced::Replaced,
+    /// Files not replaced because the trash refused the file there (#377, Piero, 30/11): source,
+    /// destination and why. The rest is pasted; a message at the end names them, and a move keeps
+    /// them where they were.
+    pub not_replaced: Mutex<Vec<(String, String, Error)>>,
 }
 
 impl Progress {

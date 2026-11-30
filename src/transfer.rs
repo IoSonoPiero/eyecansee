@@ -22,6 +22,7 @@ pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
 pub(crate) use through_pc::remove_left;
 
+use crate::replaced::Renamed;
 use names::Names;
 
 /// What Ctrl+C or Ctrl+X took: the source it came from, which can be different from the one
@@ -429,6 +430,14 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
             };
             match copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
                 Ok(()) => {}
+                // The trash refused the file it would replace (#377): left out, said at the end.
+                Err(Fail::Stop(e)) if e.0 == crate::fault::REPLACED_TRASH => {
+                    p.not_replaced.lock().unwrap().push((from.clone(), dest.clone(), e));
+                    if i < photos && !sides.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
                 Err(Fail::Stop(e)) => return Err(e),
                 Err(Fail::Source(e)) => {
                     left_out(&clip.op, &from, e, p).await?;
@@ -522,8 +531,11 @@ async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut 
         exists = false;
     }
     let thumb = (!src.ends_with('/')).then(|| thumbcache::stored(&clip.base, &src)).flatten();
-    if !crate::replaced::renamed(&clip.op, &src, (to, to_dir, &dest), exists, p).await? {
-        return Ok(Some((src, dest, exists, sides)));
+    match crate::replaced::renamed(&clip.op, &src, (to, to_dir, &dest), exists, p).await? {
+        Renamed::Moved => {}
+        Renamed::Copy => return Ok(Some((src, dest, exists, sides))),
+        // Left where it is, with its sidecars, and said at the end: nothing to copy.
+        Renamed::Kept => return Ok(Some((String::new(), String::new(), false, Vec::new()))),
     }
     keep_thumbnail(thumb, &dest, None);
     gone.push(src.clone());
@@ -535,8 +547,9 @@ async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut 
             there = false;
         }
         match crate::replaced::renamed(&clip.op, &s, (to, to_dir, &d), there, p).await? {
-            true => p.arrived(&s, &d),
-            false => left.push((s, d, there)),
+            Renamed::Moved => p.arrived(&s, &d),
+            Renamed::Copy => left.push((s, d, there)),
+            Renamed::Kept => {}
         }
     }
     // The photo moved already: its sidecars are copied alone, as files of no photo, after it.
@@ -660,9 +673,10 @@ enum Fail {
     Stop(Error),
 }
 
-/// Whether the file `path` of the source was left out of the copy, not read (`Progress::failed`).
+/// Whether the file `path` of the source was left out of the copy: not read (`Progress::failed`),
+/// or the file it would replace kept by a trash that refused it (`Progress::not_replaced`).
 fn failed(path: &str, p: &Progress) -> bool {
-    p.failed.lock().unwrap().iter().any(|(f, _)| f == path)
+    p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
 }
 
 /// The file `src` that could not be read, `e`: left out, and the copy goes on, unless its folder

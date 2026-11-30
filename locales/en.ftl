@@ -340,6 +340,14 @@ undo-gone-why = { $n ->
     [one] It was removed from the trash, or put back, after the paste.
    *[other] They were removed from the trash, or put back, after the paste.
 }
+not-replaced-heading = { $n ->
+    [one] 1 file not replaced:
+   *[other] { $n } files not replaced:
+}
+not-replaced-why = { $n ->
+    [one] The trash did not take the file already there: it is unchanged, and the one pasted stayed where it was.
+   *[other] The trash did not take the files already there: they are unchanged, and the ones pasted stayed where they were.
+}
 transfer-copy-stopped = Copy stopped
 transfer-move-stopped = Move stopped
 transfer-links-heading = { $n ->

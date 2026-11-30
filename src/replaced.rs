@@ -175,17 +175,33 @@ enum Aside {
     Trashed(Away),
 }
 
+/// What `renamed` did.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Renamed {
+    Moved,
+    /// Not moved: copied after (another disk, or the rename failed).
+    Copy,
+    /// Left where it is: the trash refused the file it would replace (`Progress::not_replaced`).
+    Kept,
+}
+
 /// A move on the same device: `src` of `from` renamed `dest` (in `to_dir` of `to`); `there`: an
 /// item is there, which a rename on this computer replaces. When the paste sends replaced files to
 /// the trash (`Progress::replaced`) that file goes there first, and comes back if the rename fails;
-/// across disks the rename is not tried. Whether it moved (not: it is copied after).
-pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<bool, Error> {
+/// across disks the rename is not tried.
+pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<Renamed, Error> {
     let aside = match p.replaced.how(to, dest).filter(|_| there) {
-        Some(how) => aside(from, src, to, dest, how).await?,
+        Some(how) => match aside(from, src, to, dest, how).await {
+            Err(e) if e.0 == crate::fault::REPLACED_TRASH => {
+                p.not_replaced.lock().unwrap().push((src.to_string(), dest.to_string(), e));
+                return Ok(Renamed::Kept);
+            }
+            r => r?,
+        },
         None => Aside::Nothing,
     };
     let away = match aside {
-        Aside::OtherDisk => return Ok(false),
+        Aside::OtherDisk => return Ok(Renamed::Copy),
         Aside::Trashed(a) => Some(a),
         Aside::Nothing => None,
     };
@@ -193,12 +209,12 @@ pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store
         if let Some(a) = away {
             let _ = tokio::task::spawn_blocking(move || back_now(&a)).await;
         }
-        return Ok(false);
+        return Ok(Renamed::Copy);
     }
     if let Some(a) = away {
         p.went(dest, a);
     }
-    Ok(true)
+    Ok(Renamed::Moved)
 }
 
 async fn aside(from: &Store, src: &str, to: &Store, dest: &str, how: Deletion) -> Result<Aside, Error> {
