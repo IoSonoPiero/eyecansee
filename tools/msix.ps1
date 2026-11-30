@@ -15,8 +15,6 @@ if (Test-Path $layout) { Remove-Item -Recurse -Force $layout }
 Copy-Item -Recurse $Pkg $layout
 # The logos in every size and theme (tools/msix-logos.sh); the manifest names the plain ones.
 Copy-Item -Recurse "$here\msix\Assets" "$layout\Assets"
-# The translated names of the manifest (ms-resource:), indexed by makepri below.
-Copy-Item -Recurse "$here\msix\Strings" "$layout\Strings"
 
 # The installer's "Open with" extensions: one list for both.
 $types = Select-String -Path "$here\eyecansee.iss" -Pattern '\\(\.[a-z0-9]+)\\OpenWithProgids' |

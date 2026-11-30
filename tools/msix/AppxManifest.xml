@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Microsoft Store package. tools/msix.ps1 fills in @VERSION@ and @FILETYPES@ (the same
-     extensions as the installer's "Open with", read from tools/eyecansee.iss) and brings the
-     translated names (Strings\<language>\Resources.resw, indexed into resources.pri).
+     extensions as the installer's "Open with", read from tools/eyecansee.iss).
      The identity is the one Partner Center reserved for EyeCanSee: never change it. -->
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-         xmlns:uap2="http://schemas.microsoft.com/appx/manifest/uap/windows10/2"
-         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap uap2 uap3 rescap">
+         IgnorableNamespaces="uap rescap">
   <Identity Name="PierluigiMontinaro.EyeCanSee"
             Publisher="CN=F2E8FA38-D8A9-4E9C-9A63-42325AA480E6"
             Version="@VERSION@"
@@ -37,11 +34,6 @@
             <uap:SupportedFileTypes>
 @FILETYPES@
             </uap:SupportedFileTypes>
-            <!-- "Open with EyeCanSee" in the right-click menu of these types, whatever app opens
-                 them (#325), in the language of Windows. -->
-            <uap2:SupportedVerbs>
-              <uap3:Verb Id="openwitheyecansee" Parameters="&quot;%1&quot;">ms-resource:OpenWithEyeCanSee</uap3:Verb>
-            </uap2:SupportedVerbs>
           </uap:FileTypeAssociation>
         </uap:Extension>
       </Extensions>
