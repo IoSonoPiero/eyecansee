@@ -710,7 +710,7 @@ impl eframe::App for App {
         self.windows(&ctx);
 
         #[cfg(debug_assertions)]
-        debug_shot::debug_screenshot(&ctx);
+        self.debug_screenshot(&ctx);
     }
 }
 

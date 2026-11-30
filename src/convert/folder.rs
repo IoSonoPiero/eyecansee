@@ -126,18 +126,30 @@ fn other_folder(address: &str, base: &str, dir: &str) -> Result<Option<source::S
 
 /// The folder the file goes into, and Browse… to choose another (the chooser opens after drawing).
 pub(super) fn folder_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, shown: &str) {
-    ui.horizontal(|ui| {
-        ui.label(i18n.t("convert-folder"));
-        // What the row leaves after the button: a long address is cut, whole when pointed at.
-        let room = (ui.available_width() - 110.0).max(80.0);
+    // A long address is cut, whole when pointed at.
+    let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
             ui.set_max_width(room);
             ui.add(egui::Label::new(egui::RichText::new(shown).strong()).truncate()).on_hover_text(shown);
         });
+    };
+    let mut under = false;
+    ui.horizontal(|ui| {
+        ui.label(i18n.t("convert-folder"));
+        // What the row leaves after the button; with less than 80 points the address goes on the
+        // row under it: Browse… went past the window's edge in a narrow window (G2, 30/11).
+        let room = ui.available_width() - 110.0;
+        under = room < 80.0;
+        if !under {
+            address(ui, room);
+        }
         if ui.add_enabled(!w.saving, egui::Button::new(i18n.t("batch-browse"))).clicked() {
             w.browse = true;
         }
     });
+    if under {
+        address(ui, ui.available_width());
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,12 @@
 # Collects name, version, licence and licence texts of every crate linked into EyeCanSee, for the
 # THIRD-PARTY-LICENSES.txt file shipped with each release. Crates without a licence file are covered
 # by the standard texts from the SPDX License List, appended at the end.
-# Usage: .\tools\third-party-licenses.ps1 -Project . -Out THIRD-PARTY-LICENSES.txt
-param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick")
+# Usage: .\tools\third-party-licenses.ps1 -Project . -Out THIRD-PARTY-LICENSES.txt [-Windows]
+# -Windows adds the C libraries of the Windows packages (libheif, libde265 and dav1d from vcpkg,
+# ImageMagick's NOTICE.txt, the Visual C++ runtime next to it), with VCPKG_ROOT and IMAGE_MAGICK_DIR
+# set: one place for the release zip (release.yml) and the test copy (test-copy\pack-windows.ps1),
+# which had the same twenty lines each (audit 7.14).
+param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows)
 Push-Location $Project
 $json = cargo metadata --format-version 1 --filter-platform $Target $Features.Split(' ') 2>$null | ConvertFrom-Json
 Pop-Location
@@ -26,6 +30,23 @@ $cNoNotice = @{
     "wayland-backend" = "a small shim of the crate itself, under the crate's licence"
 }
 $unlisted = @()
+# The standard texts appended at the end: a crate without a licence file must be covered by them.
+$standard = "MIT", "Apache-2.0", "BSD-3-Clause", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0"
+$uncovered = @()
+# True when the texts at the end are enough for an SPDX expression ("MIT OR Apache-2.0" needs one of
+# the two, "X AND Y" or "X WITH Y" both; "/" is the old way of writing OR): each licence becomes
+# $true or $false, the operators -and and -or, and nothing else reaches Invoke-Expression (audit 7.7).
+function Test-Covered([string]$expr) {
+    $parts = foreach ($t in (($expr -replace '([()/])', ' $1 ') -split '\s+' | Where-Object { $_ })) {
+        if ($t -ceq 'AND' -or $t -ceq 'WITH') { '-and' }
+        elseif ($t -ceq 'OR' -or $t -eq '/') { '-or' }
+        elseif ($t -eq '(' -or $t -eq ')') { $t }
+        elseif ($standard -contains $t) { '$true' }
+        else { '$false' }
+    }
+    if (-not $parts) { return $false }
+    return [bool](Invoke-Expression ($parts -join ' '))
+}
 foreach ($p in $pkgs) {
     $dir = Split-Path $p.manifest_path
     $files = @(Get-ChildItem -Path $dir -File) | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE|COPYRIGHT)' }
@@ -48,6 +69,7 @@ foreach ($p in $pkgs) {
         [void]$sb.AppendLine("--- C or C++ library inside")
         [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 -LiteralPath $notice))
     } elseif ($csrc -and -not $inside -and -not $cNoNotice.ContainsKey($p.name)) { $unlisted += "$($p.name) $($p.version)" }
+    if (-not $files -and -not (Test-Covered $p.license)) { $uncovered += "$($p.name) $($p.version) ($($p.license))" }
     if (-not $files) { $missing += "$($p.name) $($p.version) ($($p.license))"; [void]$sb.AppendLine("(no licence file in the package: the full text of $($p.license) is at the end of this file)"); continue }
     foreach ($f in $files) {
         [void]$sb.AppendLine("")
@@ -67,15 +89,39 @@ foreach ($p in $pkgs) {
 [void]$sb.AppendLine("=" * 78)
 [void]$sb.AppendLine("Standard licence texts (from the SPDX License List)")
 [void]$sb.AppendLine("=" * 78)
-foreach ($id in "MIT", "Apache-2.0", "BSD-3-Clause", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0") {
+foreach ($id in $standard) {
     $text = Get-Content -Raw "$PSScriptRoot\licenses\$id.txt"
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("--- $id")
     [void]$sb.AppendLine($text)
+}
+if ($Windows) {
+    $bar = "=" * 78
+    # The C libraries built by vcpkg are linked into the executable: their licences and sources too.
+    $sources = [ordered]@{ libheif = "https://github.com/strukturag/libheif"
+                           libde265 = "https://github.com/strukturag/libde265"
+                           dav1d = "https://code.videolan.org/videolan/dav1d" }
+    foreach ($p in $sources.Keys) {
+        $line = & "$env:VCPKG_ROOT\vcpkg.exe" list $p | Where-Object { $_ -match "^${p}:x64-windows-static\s" }
+        if (-not $line) { throw "$p not installed by vcpkg in $env:VCPKG_ROOT" }
+        $ver = ($line -split '\s+')[1]
+        [void]$sb.AppendLine("`n$bar`n$p $ver (linked into eyecansee.exe, built with vcpkg)`nSource: $($sources[$p])`n$bar`n")
+        [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$env:VCPKG_ROOT\installed\x64-windows-static\share\$p\copyright"))
+    }
+    # ImageMagick: NOTICE.txt holds its licence and those of the libraries it brings. IM_VERSION is
+    # set on GitHub Actions (.github/actions/windows-deps); on a build machine it is read from magick.exe.
+    $im = $env:IM_VERSION
+    if (-not $im) { $im = ((& "$env:IMAGE_MAGICK_DIR\magick.exe" -version | Select-Object -First 1) -split '\s+')[2] }
+    [void]$sb.AppendLine("`n$bar`nImageMagick $im (DLLs and modules\ next to eyecansee.exe, official Windows build)`nSource: https://github.com/ImageMagick/ImageMagick`n$bar`n")
+    [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$env:IMAGE_MAGICK_DIR\NOTICE.txt"))
+    # The Microsoft Visual C++ runtime that ImageMagick's build brings next to it: redistributable files.
+    $msvc = (Get-ChildItem "$env:IMAGE_MAGICK_DIR\*.dll" | Where-Object { $_.Name -match '^(vcruntime|msvcp|vcomp|mfc|concrt)\d' } | ForEach-Object Name) -join ', '
+    [void]$sb.AppendLine("`n$bar`nMicrosoft Visual C++ runtime ($msvc, next to eyecansee.exe, from the ImageMagick Windows build)`nCopyright (c) Microsoft Corporation. Redistributable files of Microsoft Visual Studio, distributed under its licence terms: https://learn.microsoft.com/visualstudio/releases/2022/redistribution`n$bar`n")
 }
 [System.IO.File]::WriteAllText($Out, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
 "crates: $($pkgs.Count)"
 "without licence file: $($missing.Count)"
 $missing
 if ($pkgs.Count -lt 100) { throw "cargo metadata gave $($pkgs.Count) crates" }
+if ($uncovered) { throw "Without a licence file and with a licence whose text is not at the end (add tools\licenses\<id>.txt and its id to `$standard): $($uncovered -join ', ')" }
 if ($unlisted) { throw "C or C++ inside without its copyright notice (add tools\licenses\c\<crate>.txt): $($unlisted -join ', ')" }

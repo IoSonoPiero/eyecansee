@@ -625,25 +625,89 @@ enum Press {
     Cancel,
 }
 
+/// The field of the name is never wider than this.
+const NAME_MOST: f32 = 420.0;
+/// With less room than this after its label, the field goes under the label.
+const NAME_LEAST: f32 = 100.0;
+
+/// How the row of the name goes in its column (G2, 30/11: in Italian in a window 700 points
+/// wide Cancel went past the window's edge). The fields are the width of the name field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NameRow {
+    /// Label, field, Save and Cancel on one row, the field narrowed first, to `FIELD_MIN`.
+    One(f32),
+    /// Label and field, Save and Cancel on the row under them.
+    Two(f32),
+    /// The label alone, the field under it, then the buttons.
+    Three(f32),
+}
+
+/// `NameRow` for a column `room` wide, the field `natural` wide where it fits, the label and the
+/// buttons (Save, Cancel and the spinner while saving, with the room between them) as wide as given.
+fn name_layout(room: f32, natural: f32, label: f32, buttons: f32, gap: f32) -> NameRow {
+    let left = room - label - buttons - 2.0 * gap;
+    if left >= crate::toolbar_end::FIELD_MIN.min(natural) {
+        return NameRow::One(natural.min(left));
+    }
+    let after_label = room - label - gap;
+    if after_label >= NAME_LEAST {
+        NameRow::Two(after_label.min(NAME_MOST))
+    } else {
+        NameRow::Three(room.min(NAME_MOST))
+    }
+}
+
 /// Name of the new file, Save and Cancel (the one clicked); the name it will really get if taken.
 fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_name: &str) -> Option<Press> {
     let t = |id| i18n.t(id);
     let mut press = None;
-    ui.horizontal(|ui| {
-        ui.label(t("convert-name"));
-        ui.add(egui::TextEdit::singleline(&mut w.name).desired_width((half - 200.0).clamp(160.0, 420.0)));
-        let ready = matches!(w.result, Some(Ok(_))) && !w.busy && !w.saving && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
-        if ui.add_enabled(ready, egui::Button::new(t("convert-save"))).clicked() {
+    let (label, save, cancel) = (t("convert-name"), t("convert-save"), t("convert-cancel"));
+    let s = ui.spacing();
+    let (gap, pad, spinner) = (s.item_spacing.x, 2.0 * s.button_padding.x, s.interact_size.y);
+    let text = |s: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(s.to_string(), style.resolve(ui.style()), egui::Color32::WHITE).size().x;
+    let saving = w.saving;
+    let mut wide = text(&save, egui::TextStyle::Button) + text(&cancel, egui::TextStyle::Button) + 2.0 * pad + gap;
+    if saving {
+        wide += gap + spinner;
+    }
+    let layout = name_layout(ui.available_width(), (half - 200.0).clamp(160.0, NAME_MOST), text(&label, egui::TextStyle::Body), wide, gap);
+    let ready = matches!(w.result, Some(Ok(_))) && !w.busy && !saving && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
+    let mut buttons = |ui: &mut egui::Ui| {
+        if ui.add_enabled(ready, egui::Button::new(save.as_str())).clicked() {
             press = Some(Press::Save);
         }
         // Not while the file is being written: it would be written all the same.
-        if ui.add_enabled(!w.saving, egui::Button::new(t("convert-cancel"))).clicked() {
+        if ui.add_enabled(!saving, egui::Button::new(cancel.as_str())).clicked() {
             press = Some(Press::Cancel);
         }
-        if w.saving {
+        if saving {
             ui.spinner();
         }
-    });
+    };
+    let mut name = |ui: &mut egui::Ui, width: f32| {
+        ui.add(egui::TextEdit::singleline(&mut w.name).desired_width(width));
+    };
+    match layout {
+        NameRow::One(field) => {
+            ui.horizontal(|ui| {
+                ui.label(label.as_str());
+                name(ui, field);
+                buttons(ui);
+            });
+        }
+        NameRow::Two(field) => {
+            ui.horizontal(|ui| {
+                ui.label(label.as_str());
+                name(ui, field);
+            });
+            ui.horizontal(buttons);
+        }
+        NameRow::Three(field) => {
+            ui.label(label.as_str());
+            name(ui, field);
+            ui.horizontal(buttons);
+        }
+    }
     if final_name != crate::batch::typed_name(&w.name, w.options.format) && !w.name.trim().is_empty() {
         // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
         // column: the row above can be wider in a narrow window, and the line went with it.
@@ -916,6 +980,77 @@ mod tests {
         let line = h.painted.iter().find(|(t, _)| t.trim_start().starts_with(head)).unwrap_or_else(|| panic!("no yellow line: {:?}", h.painted));
         assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
+    }
+
+    /// G2 (30/11): in Italian in a window 700 points wide or less, the row of the name went past
+    /// the column and Cancel was cut at the window's edge; Browse… and the name of the metadata
+    /// list went past it in narrower windows. In both languages, every 20 points from a 400 point
+    /// window (the narrowest the toolbar is made for, #231), Save, Cancel and Browse… are whole
+    /// inside the window, and from 460 points no control of the page goes past its right edge (at
+    /// 400 some labels of the options do, by a few points); in Italian at 620 Save is under the
+    /// name; where the rows fit (the guide's picture is taken 1000 wide), Save stays on the row of
+    /// the name and the metadata list is drawn as before, whole, with its name beside it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn nothing_cut_in_a_narrow_window() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::nothing_cut_in_a_narrow_window") {
+            return;
+        }
+        let mut h = Harness::new(&folder("save-as-cut", &["Tramonto.jpg"]));
+        h.keep_painted = true;
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy), "the picture encoded");
+        for lang in ["en", "it"] {
+            h.app.i18n = I18n::new(lang);
+            for width in (400..=1280).step_by(20).map(|w| w as f32) {
+                let window = eframe::egui::vec2(width, 760.0);
+                h.size = window;
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                }
+                let painted = |text: &str| h.painted.iter().find(|(t, _)| t == text).map(|(_, r)| *r).unwrap_or_else(|| panic!("{lang} {width}: {text:?} not painted"));
+                // The text of a button 8 points inside the window's edge: the button whole.
+                let button = |id: &str| {
+                    let r = painted(&h.app.i18n.t(id));
+                    assert!(r.right() <= width - 8.0 && r.bottom() <= window.y, "{lang} {width}: {id} cut, at {r:?}");
+                    r.center().y
+                };
+                let (save, _, _) = (button("convert-save"), button("convert-cancel"), button("batch-browse"));
+                if width >= 460.0 {
+                    let right = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().map(|w| w.rect.right())).fold(f32::MIN, f32::max));
+                    assert!(right <= width + 0.5, "{lang} {width}: a control up to {right}, past the window's right edge");
+                }
+                let field = painted("Tramonto.jpg").center().y;
+                if lang == "it" && width == 620.0 {
+                    assert!(save > field + 10.0, "it 620: Save not under the name ({save} against {field})");
+                }
+                if width >= 1000.0 {
+                    assert!((field - save).abs() < 3.0, "{lang} {width}: Save off the row of the name ({save} against {field})");
+                    // The metadata list as before: its text whole, its name beside it.
+                    let kept = h.app.i18n.t(crate::meta_strip::Keep::All.label());
+                    let (list, name) = (painted(&kept), painted(&h.app.i18n.t("meta-keep")));
+                    let font = eframe::egui::TextStyle::Button.resolve(&h.ctx.global_style());
+                    let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(kept.clone(), font, eframe::egui::Color32::WHITE).size().x);
+                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0, "{lang} {width}: the metadata list changed: {list:?}, {whole}, {name:?}");
+                }
+            }
+        }
+    }
+
+    /// The row of the name: on one row with the field narrowed to `FIELD_MIN` at most, then the
+    /// buttons under it, then the label alone.
+    #[test]
+    fn name_row_layout() {
+        let (natural, label, buttons, gap) = (280.0, 90.0, 120.0, 8.0);
+        assert_eq!(name_layout(600.0, natural, label, buttons, gap), NameRow::One(natural));
+        assert_eq!(name_layout(90.0 + 120.0 + 16.0 + 200.0, natural, label, buttons, gap), NameRow::One(200.0));
+        assert_eq!(name_layout(90.0 + 120.0 + 16.0 + 160.0, natural, label, buttons, gap), NameRow::One(160.0));
+        assert_eq!(name_layout(90.0 + 120.0 + 16.0 + 159.0, natural, label, buttons, gap), NameRow::Two(287.0));
+        assert_eq!(name_layout(90.0 + 8.0 + 100.0, natural, label, buttons, gap), NameRow::Two(100.0));
+        assert_eq!(name_layout(90.0 + 8.0 + 99.0, natural, label, buttons, gap), NameRow::Three(197.0));
+        assert_eq!(name_layout(1000.0, 500.0, label, buttons, gap), NameRow::One(500.0));
     }
 
     /// Audit 3.10: the name the new file gets was worked out at every frame from a set of every

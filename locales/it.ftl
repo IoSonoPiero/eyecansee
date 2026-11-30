@@ -1705,6 +1705,13 @@ batch-skipped = { $n ->
 }
 batch-none = Nessuna di queste **{ $n } immagini** si può risalvare: il loro formato non si può scrivere (HEIC, RAW…).
     Aprile una alla volta e usa **Salva come…**.
+# A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
+batch-busy = { $n ->
+    [one] Un salvataggio di **{ $name }** è ancora in corso.
+        Riprova appena quel salvataggio finisce.
+   *[other] Il salvataggio di queste **{ $n } immagini** è ancora in corso.
+        Riprova appena quel salvataggio finisce.
+}
 batch-save-as-hint = Con **Salva come…** la salvi già ruotata in un file nuovo, nel formato che scegli.
     L'originale resta com'è.
 status-saving-n = Salvataggio in corso: { $n }…
