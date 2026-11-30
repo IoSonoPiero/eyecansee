@@ -105,13 +105,12 @@ impl App {
         let Some((paths, op)) = self.batch_turn.clone() else { return };
         let Some(loader) = &self.loader else { return };
         // Images still being saved stay out: they would be turned twice.
-        let paths = paths.into_iter().filter(|p| !self.saving.contains(p));
-        let paths: Vec<String> = paths.collect();
+        let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
         // One folder: the reason, if any, is the same for all.
         let refused = paths.first().and_then(|p| loader.no_overwrite(p));
         let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && (encode::saves_back(p) || crate::video_turn::turned_by(p, op)));
         if ok.is_empty() {
-            self.batch_turn_none(ctx, &skipped, refused, op);
+            self.batch_turn_none(ctx, (&skipped, &busy), refused, op);
             return;
         }
         let how = ok.first().map_or(source::Deletion::Permanent, |p| loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete));
@@ -166,11 +165,16 @@ impl App {
     }
 
     /// Not one of the images can be saved over itself: say why instead of "up to 0 images will be
-    /// overwritten", and for a single image offer "Save as…", already turned.
-    fn batch_turn_none(&mut self, ctx: &egui::Context, skipped: &[String], refused: Option<&str>, op: transform::Op) {
+    /// overwritten", and for a single image offer "Save as…", already turned. None `skipped`: they
+    /// are all `busy`, still being saved, which is the reason (R25: it said that "these 0 images"
+    /// had a format that cannot be written).
+    fn batch_turn_none(&mut self, ctx: &egui::Context, (skipped, busy): (&[String], &[String]), refused: Option<&str>, op: transform::Op) {
         let single = (skipped.len() == 1).then(|| skipped[0].clone());
         let mut text = if let Some(id) = refused {
             self.i18n.t(id)
+        } else if skipped.is_empty() {
+            let name = busy.first().map_or(String::new(), |p| md(source::name(p)));
+            self.i18n.t_args("batch-busy", &[("n", &busy.len().to_string()), ("name", &name)])
         } else if let Some(p) = &single {
             self.i18n.t_args("save-format", &[("name", &md(source::name(p)))])
         } else {
@@ -588,6 +592,45 @@ pub(crate) mod tests {
         assert_eq!(say("it", 2, 2, "tf-rotate-cw").1, "**2 video** sono stati ruotati di 90° in senso orario e salvati sopra gli originali.");
         assert_eq!(say("it", 3, 1, "tf-rotate-cw").0, "Immagini e video ruotati");
         assert_eq!(say("it", 0, 0, "tf-rotate-cw").1, "Nessuna immagine è stata salvata.");
+    }
+
+    /// R25 (as #376): a turn from the grid of images all still being saved said that none of
+    /// "these 0 images" could be saved back, their format not writable. It says that their save is
+    /// still in progress, naming the image when there is one, in both languages.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn turning_images_being_saved_says_so() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Key, Modifiers};
+        if own_folder("save_dialogs::tests::turning_images_being_saved_says_so") {
+            return;
+        }
+        let mut h = Harness::new(&folder("turn-busy", &["a.png", "b.png"]));
+        h.until(|a| a.files().len() == 2, "both listed");
+        h.keep_painted = true;
+        let paths: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
+        h.app.saving.extend(paths.iter().cloned());
+        for (lang, all, said) in [("en", true, "A save of these 2 images is still in progress."), ("it", true, "Il salvataggio di queste 2 immagini è ancora in corso."), ("en", false, "A save of a.png is still in progress."), ("it", false, "Un salvataggio di a.png è ancora in corso.")] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            h.app.focus = crate::Focus::Grid;
+            if all {
+                h.app.select_all();
+            } else {
+                h.app.marked.clear();
+                (h.app.cursor, h.app.selected) = (true, 0);
+            }
+            h.blur();
+            h.frame(Vec::new());
+            h.key_with(Key::R, Modifiers::COMMAND);
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            assert!(h.app.batch_turn.is_some(), "{lang} {all}: no window for the turn");
+            let text: String = h.painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+            assert!(text.contains(said), "{lang} {all}: not said that the save is in progress: {text}");
+            h.key(Key::Escape);
+            assert!(h.app.batch_turn.is_none(), "{lang} {all}: Esc did not close the window");
+        }
     }
 
     /// Bold, code (a fingerprint, its stars and backslashes as they are) and escaped marks.

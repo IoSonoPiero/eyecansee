@@ -1636,6 +1636,13 @@ batch-skipped = { $n ->
 }
 batch-none = None of these **{ $n } images** can be saved back: their format cannot be written (HEIC, RAW…).
     Open them one at a time and use **Save as…**.
+# A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
+batch-busy = { $n ->
+    [one] A save of **{ $name }** is still in progress.
+        Try again as soon as that save ends.
+   *[other] A save of these **{ $n } images** is still in progress.
+        Try again as soon as that save ends.
+}
 batch-save-as-hint = **Save as…** saves it already rotated to a new file, in the format you choose.
     The original stays as it is.
 status-saving-n = Saving: { $n }…
