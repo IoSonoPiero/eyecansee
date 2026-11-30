@@ -32,10 +32,12 @@ fn leaf(ui: &mut Ui, icon: Icon, text: impl Into<egui::WidgetText>) -> egui::Res
 }
 
 /// `leaf`, highlighted when `selected` (the bookmark of the place open, #351).
+/// Cut short with "…" where the panel ends: a long name (the last folder of this computer, shown
+/// whole) made the panel as wide as itself, 1000 points of a window of 1280.
 pub(crate) fn leaf_row(ui: &mut Ui, icon: Icon, text: impl Into<egui::WidgetText>, selected: bool) -> egui::Response {
     ui.horizontal(|ui| {
         ui.add_space(ui.spacing().icon_width);
-        ui.selectable_label(selected, (icons::image(ui.ctx(), icon, TREE_ICON), text.into()))
+        ui.add(egui::Button::selectable(selected, (icons::image(ui.ctx(), icon, TREE_ICON), text.into())).truncate())
     })
     .inner
 }
@@ -393,7 +395,7 @@ impl App {
     fn way_home(&mut self, ui: &mut Ui, internal: &[Device], remote: bool) {
         block_title(ui, &self.i18n.t("this-computer"));
         let home = std::env::home_dir().map_or("/".into(), |h| h.to_string_lossy().into_owned());
-        let r = ui.selectable_label(false, (icons::image(ui.ctx(), Icon::Home, TREE_ICON), home.as_str()));
+        let r = ui.add(egui::Button::selectable(false, (icons::image(ui.ctx(), Icon::Home, TREE_ICON), home.as_str())).truncate());
         self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
         let mut go = r.clicked().then_some(home.clone());
         // The folders of this computer last open, to go back there.
