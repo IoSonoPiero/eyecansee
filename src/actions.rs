@@ -31,6 +31,8 @@ pub(crate) enum Act {
     DesktopIcon,
     /// Ctrl+A in the grid.
     SelectAll,
+    /// Edit > Undo, Ctrl+Z in the grid: the last move or copy of files (#377).
+    UndoFiles,
     /// Save as… of Rotate and crop, from the message saying it cannot save over the original.
     RotateSaveAs,
     /// Item (`None` = the selected one or the one in the viewer); `true`: for good (Shift+Del).
@@ -170,7 +172,7 @@ impl Act {
             Act::EditCut => Line::Cut,
             Act::EditPaste(_) => Line::Paste,
             Act::Save => Line::Save,
-            Act::Restore(_) => Line::Undo,
+            Act::Restore(_) | Act::UndoFiles => Line::Undo,
             Act::Cut(_) => Line::Cut,
             Act::Paste(_) => Line::Paste,
             Act::Quit => Line::Quit,
@@ -341,6 +343,7 @@ impl App {
             Act::Save => self.ask_save(),
             Act::Submenu(_) | Act::Off(_) => {}
             Act::Restore(path) => self.ask_restore(path),
+            Act::UndoFiles => self.undo_files(ctx),
             Act::Copy(path) => self.clip(ctx, path, false),
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),

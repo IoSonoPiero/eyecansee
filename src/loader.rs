@@ -297,6 +297,7 @@ impl Loader {
         transfer::announce(&clip, &to.op, &to.dir, &progress);
         self.rt.spawn(async move {
             let (gone, r) = transfer::run(&clip, &to.op, &to.base, &to.dir, &choices, &progress).await;
+            crate::file_undo::seal(&clip, &to.op, &to.base, &progress).await;
             for path in &gone {
                 thumbcache::delete(&clip.base, path);
             }

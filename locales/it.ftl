@@ -166,6 +166,9 @@ help-nothing-found = Nessun risultato.
 help-previous-match = Risultato precedente
 help-next-match = Risultato successivo
 menu-copy = Copia
+menu-undo = Annulla
+menu-undo-move = Annulla lo spostamento
+menu-undo-copy = Annulla la copia
 menu-cut = Taglia
 menu-paste = Incolla
 menu-paste-into = Incolla in questa cartella
@@ -266,6 +269,45 @@ transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir 
 transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima di Annulla.
 transfer-done-before-error = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'interruzione.
 transfer-moved-before-error = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'interruzione.
+# Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
+undo-moving-title = Annullo lo spostamento
+undo-copying-title = Annullo la copia
+undo-counts = { $n } di { $total } elementi
+undo-moved = { $n ->
+    [one] **1 elemento** rimesso in **{ $dir }**.
+   *[other] **{ $n } elementi** rimessi in **{ $dir }**.
+}
+undo-trashed = { $n ->
+    [one] **1 copia** spostata nel cestino.
+   *[other] **{ $n } copie** spostate nel cestino.
+}
+undo-partly-title = Annullato in parte
+undo-stopped-title = Annullamento fermato
+undo-stopped-rest = Il resto si può ancora annullare con **Ctrl + Z**.
+undo-changed-heading = { $n ->
+    [one] 1 elemento lasciato com'è:
+   *[other] { $n } elementi lasciati come sono:
+}
+undo-changed-why-move = { $n ->
+    [one] È stato cambiato, rinominato o tolto dopo lo spostamento.
+   *[other] Sono stati cambiati, rinominati o tolti dopo lo spostamento.
+}
+undo-changed-why-copy = { $n ->
+    [one] È stato cambiato, rinominato o tolto dopo la copia.
+   *[other] Sono stati cambiati, rinominati o tolti dopo la copia.
+}
+undo-taken-heading = { $n ->
+    [one] 1 elemento non rimesso al suo posto:
+   *[other] { $n } elementi non rimessi al loro posto:
+}
+undo-taken-why = { $n ->
+    [one] Nella sua cartella c'è già un elemento con quel nome.
+   *[other] Nelle loro cartelle ci sono già elementi con quei nomi.
+}
+undo-failed-heading = { $n ->
+    [one] 1 elemento non annullato per un errore:
+   *[other] { $n } elementi non annullati per un errore:
+}
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto
 transfer-links-heading = { $n ->
@@ -1012,7 +1054,7 @@ hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: s
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti delle barre | F1: guida
 hint-image = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pano = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-grid = Frecce: sposta | Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera | Esc: chiudi la casella, poi il filtro | Ctrl + I: filtro, solo i nomi che corrispondono | Ctrl + A: seleziona tutto | Tab, Maiusc + Tab: elemento successivo, precedente, poi i dispositivi e le cartelle | ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un dispositivo: lo apre | Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Trascina su una cartella: sposta lì (su un altro dispositivo: copia) | Ctrl, Maiusc quando lasci: copia, sposta | Esc durante il trascinamento: annulla | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine | Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
+hint-grid = Frecce: sposta | Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera | Esc: chiudi la casella, poi il filtro | Ctrl + I: filtro, solo i nomi che corrispondono | Ctrl + A: seleziona tutto | Tab, Maiusc + Tab: elemento successivo, precedente, poi i dispositivi e le cartelle | ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un dispositivo: lo apre | Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Z: annulla l'ultimo spostamento o copia di file | Trascina su una cartella: sposta lì (su un altro dispositivo: copia) | Ctrl, Maiusc quando lasci: copia, sposta | Esc durante il trascinamento: annulla | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine | Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
 hint-dup = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte) | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
 hint-video = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | . ,: un fotogramma avanti, indietro | ↑ ↓, rotellina: volume | M: audio sì e no | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-audio = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | ↑ ↓, rotellina: volume | M: audio sì e no | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
@@ -2147,6 +2189,10 @@ off-save-drawing = Un disegno CAD non si salva sopra il suo file: Salva come… 
 off-save-played = Niente da salvare: prima ruota il video; i file audio non si modificano nel visore.
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
+off-undo-nothing = Nessuno spostamento o copia di file da annullare.
+off-undo-remote = L'ultimo spostamento o copia era con un telefono o un server.
+    Si annullano solo quelli tra cartelle di questo computer.
+off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
 off-trash-clip = Gli elementi del cestino non si tagliano né si copiano: prima ripristinali.
 off-trash-rename = Gli elementi del cestino non si rinominano: prima ripristinali.
 off-trash-change = Un file del cestino non si modifica né si salva: prima ripristinalo.

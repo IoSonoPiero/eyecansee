@@ -79,6 +79,8 @@ mod ffmpeg;
 mod ffmpeg_ask;
 mod ffmpeg_files;
 mod file_dialogs;
+mod file_undo;
+mod file_undo_app;
 mod folder_pick;
 mod fonts;
 mod error_bar;
@@ -387,6 +389,8 @@ struct App {
     turn: transform::Turn,
     /// Ctrl+Z and Ctrl+Y on `turn` (#157).
     turn_steps: turn_undo::Steps,
+    /// Undo of the last move or copy of files (#377).
+    files_undo: file_undo_app::Files,
     /// "Save" asked and prepared: the image, its turn, the file to write and whether it lost
     /// quality, for the confirmation of the overwrite.
     save_ready: Option<(String, transform::Turn, Arc<Vec<u8>>, bool)>,
