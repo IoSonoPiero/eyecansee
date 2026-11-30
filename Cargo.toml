@@ -155,6 +155,11 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 # Whether the clipboard goes through X11, as arboard decides it (edit/clip_limit.rs); already built
 # for arboard, with the same (no) features.
 wl-clipboard-rs = "0.9.4"
+# The open window brought to the front with the activation token of a later start (window_front.rs,
+# #368), on winit's own connection to the compositor; already built for winit, with its features.
+raw-window-handle = "0.6.2"
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 # Functions longer than the limit in clippy.toml fail the check (check.yml runs clippy with -D warnings).
 [lints.clippy]

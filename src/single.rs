@@ -13,7 +13,7 @@
 //!
 //! Linux: after the address the start sends a second line, `activation <token>`, with the token the
 //! program that started it gave (`XDG_ACTIVATION_TOKEN`, empty if none): on Wayland the copy's
-//! window comes to the front only with it (#368). A copy of 0.78.0 or before
+//! window comes to the front only with it (#368, `window_front.rs`). A copy of 0.78.0 or before
 //! reads the first line only; a start of 0.78.0 or before sends no second line, and the copy waits
 //! `NEXT` for it. Windows: the address alone, as before (named pipes have no time limits).
 
@@ -512,7 +512,8 @@ impl App {
     }
 
     /// Every pass, also with the window hidden (`App::logic`): the addresses handed over go to the
-    /// window as `Msg::Open`, and their starts are told so (#192).
+    /// window as `Msg::Open`, and their starts are told so (#192). The window comes to the front
+    /// here, with the newest token, before the address may wait behind a question (#368).
     pub(crate) fn answer_handed(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(inbox) = &self.single else { return };
         let handed = inbox.take();
@@ -524,6 +525,9 @@ impl App {
             let _ = self.tx.send(Msg::Open(address));
         }
         ctx.request_repaint();
+        #[cfg(target_os = "linux")]
+        crate::window_front::bring(ctx, frame, token);
+        #[cfg(not(target_os = "linux"))]
         let _ = (frame, token);
     }
 }

@@ -237,6 +237,8 @@ mod video_read;
 mod viewer;
 mod watch;
 mod window_close;
+#[cfg(target_os = "linux")]
+mod window_front;
 #[cfg(any(windows, test))]
 mod window_place;
 mod xmp;
