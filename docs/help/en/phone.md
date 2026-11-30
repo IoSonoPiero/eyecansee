@@ -69,4 +69,5 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 - Deleting on a phone moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
 - A phone accepts file names of at most 254 characters (an emoji counts as two): a longer name is refused, and nothing is copied.
 - On a phone, videos get their thumbnail after the pictures, since a video is often read whole to make it.
+- A picture, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
 - Only one copy of EyeCanSee runs at a time, because a phone can be used by only one program.

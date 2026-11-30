@@ -112,7 +112,7 @@ impl App {
         // From the viewer: as it is shown there.
         let turn = if self.viewing.is_some() { self.turn } else { Turn::default() };
         let mut w = Window::new(path.clone(), turn, tool);
-        loader.load_original(w.asked, path, true, false);
+        loader.load_original(w.asked, path.clone(), self.listed(&path), true, false);
         fonts_aside();
         let store = loader.store();
         w.remote = crate::kept::remote(&store).then_some(if matches!(store, crate::source::Store::Mtp(_)) { "edit-remote-phone" } else { "edit-remote-server" });

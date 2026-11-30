@@ -359,6 +359,11 @@ impl App {
         }
     }
 
+    /// The file `path` as the open folder's listing gives it (size and date), if there.
+    pub(crate) fn listed(&self, path: &str) -> Option<File> {
+        self.files().iter().find(|f| f.path == path).cloned()
+    }
+
     /// Next, previous, first, last: same action from the keyboard and from the Go menu.
     /// In the viewer it changes image (after the last one back to the first only with `wrap_around`,
     /// otherwise it stops there), in the grid it moves the selection.
