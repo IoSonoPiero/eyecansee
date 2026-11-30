@@ -110,7 +110,10 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::De
     };
     write_new(f, &temp, &mut chunks, (!shared).then_some((real, &meta)))?;
     // The new file whole: the one it replaces goes to the trash, then the new one takes its name.
-    let gone = match away.filter(|_| !shared && real == file).map(|how| crate::replaced::put_away(real, how)) {
+    let away = away.filter(|_| !shared && real == file);
+    // Windows: what is not content of the old file, kept for the new one (`ReplaceFileW` did it).
+    let like = away.map(|_| super::like::take(real, &temp));
+    let gone = match away.map(|how| crate::replaced::put_away(real, how)) {
         Some(Err(e)) => {
             let _ = std::fs::remove_file(&temp);
             return Err(e);
@@ -123,7 +126,7 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::De
         let whole = real.with_file_name(crate::trash::in_place_name(&own));
         std::fs::rename(&temp, &whole).and_then(|()| copy_in_place(&whole, real))
     } else if gone.is_some() {
-        std::fs::rename(&temp, real)
+        std::fs::rename(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real)))
     } else {
         put_over(&temp, real)
     };
@@ -232,7 +235,7 @@ fn keep(f: &File, real: &Path, meta: &Metadata) {
     let _ = real;
 }
 
-/// On Windows `ReplaceFileW` does it (`put_over`).
+/// On Windows `ReplaceFileW` does it (`put_over`), or `like` when the old file goes to the trash.
 #[cfg(windows)]
 fn keep(_: &File, _: &Path, _: &Metadata) {}
 
@@ -403,6 +406,67 @@ mod tests {
             println!("no user xattrs on {dir:?}: not checked");
         }
         assert_eq!(names(&dir), ["a.jpg"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #377: a file replaced by a paste goes to the trash, and on Linux the new file still takes
+    /// its permissions and extended attributes (given before it goes).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sent_to_the_trash_keeps_permissions() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let (dir, op, rt) = setup("trash-keeps");
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let c = |s: &str| std::ffi::CString::new(s).unwrap();
+        let (path, attr) = (c(file.to_str().unwrap()), c("user.eyecansee"));
+        // SAFETY: C strings and buffers of the length given.
+        let xattrs = unsafe { libc::setxattr(path.as_ptr(), attr.as_ptr(), b"kept".as_ptr().cast(), 4, 0) } == 0;
+        let away = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder))).unwrap();
+        assert!(away.is_some(), "sent to the trash");
+        assert_eq!(std::fs::read(dir.join(crate::source::TRASH_DIR).join("a.jpg")).unwrap(), b"old");
+        assert_eq!((std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().mode() & 0o7777), (b"new".to_vec(), 0o640));
+        if xattrs {
+            let mut buf = [0u8; 16];
+            let n = unsafe { libc::getxattr(path.as_ptr(), attr.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+            assert_eq!(&buf[..n.max(0) as usize], b"kept");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #377 (Piero, 30/11): a file replaced by a paste goes to the trash (here the `.EyeCanSee-trash`
+    /// of its folder), and the new one takes what is not content of it, as `ReplaceFileW` gave:
+    /// the other streams (`Zone.Identifier`), the creation time, the attributes, the ACL.
+    #[cfg(windows)]
+    #[test]
+    fn sent_to_the_trash_leaves_what_is_not_content() {
+        use std::os::windows::fs::{FileTimesExt, MetadataExt};
+        let (dir, op, rt) = setup("like");
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        let zone = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+        std::fs::write(dir.join("a.jpg:Zone.Identifier"), zone).unwrap();
+        let created = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_times(std::fs::FileTimes::new().set_created(created)).unwrap();
+        // An ACL of its own, not the folder's: nothing inherited, Everyone may read, the user all.
+        let user = std::env::var("USERNAME").unwrap();
+        let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", "*S-1-1-0:(R)", &format!("{user}:(F)")]).output().unwrap();
+        assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
+        assert!(std::process::Command::new("attrib").arg("+h").arg(&file).status().unwrap().success());
+        let own = super::super::like::security(&file).unwrap();
+        std::fs::write(dir.join("fresh.jpg"), b"x").unwrap();
+        assert_ne!(super::super::like::security(&dir.join("fresh.jpg")), Some(own.clone()), "the folder's ACL would pass for kept");
+        let away = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder))).unwrap();
+        assert!(away.is_some(), "sent to the trash");
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read(dir.join(crate::source::TRASH_DIR).join("a.jpg")).unwrap(), b"old");
+        assert_eq!(std::fs::read(dir.join("a.jpg:Zone.Identifier")).unwrap(), zone);
+        let meta = std::fs::metadata(&file).unwrap();
+        assert_eq!(meta.created().unwrap(), created);
+        assert_ne!(meta.file_attributes() & 2, 0, "hidden");
+        assert_eq!(super::super::like::security(&file), Some(own), "the ACL");
+        let _ = std::process::Command::new("attrib").arg("-h").arg(&file).status();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

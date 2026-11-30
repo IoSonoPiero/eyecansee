@@ -5,7 +5,20 @@
 use crate::loader::SKIPPED;
 use crate::source::{self, Store};
 
+#[cfg(windows)]
+mod like;
 mod local;
+
+/// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
+/// one it replaces, before that one goes to the trash.
+#[cfg(not(windows))]
+mod like {
+    pub(super) struct Like;
+    pub(super) fn take(_: &std::path::Path, _: &std::path::Path) -> Like {
+        Like
+    }
+    pub(super) fn give(_: &Like, _: &std::path::Path) {}
+}
 
 pub(crate) use local::{closed_folder, copy_in_place};
 
