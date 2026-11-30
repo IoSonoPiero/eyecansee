@@ -114,8 +114,7 @@ sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: l'originale è intatto.
     ({ $detail })
-error-replaced-trash = Il file già presente **non si è potuto spostare nel cestino**: non è stato sostituito ed è intatto.
-    ({ $detail })
+error-replaced-trash = **"{ $name }"**, già presente, non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** non si può leggere (non è UTF-8 valido).
     Rinominalo nel gestore dei file per aprirlo.

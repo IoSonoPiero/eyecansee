@@ -372,7 +372,7 @@ mod tests {
             let i18n = I18n::new(lang);
             let report = Report {
                 done: 2,
-                left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed)],
+                left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed), (PathBuf::from("/d/b/w.jpg"), Why::InTrash), (PathBuf::from("/d/b/u.jpg"), Why::Gone)],
                 rest: Vec::new(),
             };
             let intro = undone_text(&i18n, true, 2, "/d/a");
@@ -380,6 +380,11 @@ mod tests {
             let n = undone_notice(&i18n, true, &intro, &report);
             let text = plain(&n.text);
             assert!(n.warning && text.contains("- /d/b/sub\n- /d/b/x.jpg") && text.contains("- /d/a/v.jpg"), "{text}");
+            // #377: the files replaced, under headings of their own.
+            for (path, heading, why) in [("/d/b/w.jpg", "undo-in-trash-heading", "undo-in-trash-why"), ("/d/b/u.jpg", "undo-gone-heading", "undo-gone-why")] {
+                let one = |id: &str| plain(&i18n.t_args(id, &[("n", "1")]));
+                assert!(text.contains(&format!("{}\n{}\n- {path}", one(heading), one(why))), "{lang}: {text}");
+            }
             assert_eq!(n.title, i18n.t("undo-partly-title"));
             let stopped = undone_notice(&i18n, false, &undone_text(&i18n, false, 1, ""), &Report { done: 1, left: Vec::new(), rest: vec![] });
             assert!(!stopped.warning, "nothing left: no list");

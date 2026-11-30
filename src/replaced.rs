@@ -75,10 +75,10 @@ fn as_kept(file: &Path) -> PathBuf {
 }
 
 /// The file (or link) `file` sent `how`: to the system trash, or to the `.EyeCanSee-trash` of its
-/// folder under a free name. Refused: `error-replaced-trash`, and the file stays where it is.
+/// folder under a free name. Refused: `fault::REPLACED_TRASH`, and the file stays where it is.
 pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
     let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let failed = |e: &dyn std::fmt::Display| ("error-replaced-trash", format!("{own}: {e}"));
+    let failed = |e: &dyn std::fmt::Display| (crate::fault::REPLACED_TRASH, format!("{own}\u{1}{e}"));
     let meta = file.symlink_metadata().map_err(|e| failed(&e))?;
     if how == Deletion::TrashFolder {
         let trash = file.with_file_name(TRASH_DIR);
@@ -111,12 +111,18 @@ impl Trash {
         }))
     }
 
-    /// The item `away` became: at its place, gone between its times (a second either side, as
-    /// the trash of Linux writes them), of its size; the last one.
+    /// The item `away` became: at its place (capitals apart on Windows), gone between its times
+    /// (a second either side, as the trash of Linux writes them), not of another size; the last.
     fn find(&self, away: &Away) -> Option<::trash::TrashItem> {
         let Away::System { place, size, from, to } = away else { return None };
-        let same_place = |i: &::trash::TrashItem| Path::new(i.original_path().to_string_lossy().trim_start_matches(r"\\?\")) == place.as_path();
-        let same_size = |i: &::trash::TrashItem| matches!(::trash::os_limited::metadata(i).map(|m| m.size), Ok(::trash::TrashItemSize::Bytes(s)) if s == *size);
+        let same_place = |i: &::trash::TrashItem| {
+            let (was, place) = (i.original_path(), place.to_string_lossy());
+            let was = was.to_string_lossy();
+            let was = was.trim_start_matches(r"\\?\");
+            if cfg!(windows) { was.to_lowercase() == place.to_lowercase() } else { Path::new(was) == Path::new(&*place) }
+        };
+        // A size the trash cannot tell does not count against it.
+        let same_size = |i: &::trash::TrashItem| !matches!(::trash::os_limited::metadata(i).map(|m| m.size), Ok(::trash::TrashItemSize::Bytes(s)) if s != *size);
         self.0.iter().filter(|i| same_place(i) && (from - 1..=to + 1).contains(&i.time_deleted) && same_size(i)).max_by_key(|i| i.time_deleted).cloned()
     }
 }

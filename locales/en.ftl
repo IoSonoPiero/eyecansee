@@ -115,8 +115,7 @@ sftp-rsa-key = **{ $host }** opened with an RSA key.
     This warning appears once per server each time EyeCanSee starts.
 error-trash-failed = The original could not be moved to the trash: the original is unchanged.
     ({ $detail })
-error-replaced-trash = The file already there **could not be moved to the trash**: it was not replaced and is unchanged.
-    ({ $detail })
+error-replaced-trash = **"{ $name }"**, already there, could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** cannot be read (it is not valid UTF-8).
     Rename it in the file manager to open it.
