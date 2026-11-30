@@ -1,8 +1,12 @@
 # Collects name, version, licence and licence texts of every crate linked into EyeCanSee, for the
 # THIRD-PARTY-LICENSES.txt file shipped with each release. Crates without a licence file are covered
 # by the standard texts from the SPDX License List, appended at the end.
-# Usage: .\tools\third-party-licenses.ps1 -Project . -Out THIRD-PARTY-LICENSES.txt
-param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick")
+# Usage: .\tools\third-party-licenses.ps1 -Project . -Out THIRD-PARTY-LICENSES.txt [-Windows]
+# -Windows adds the C libraries of the Windows packages (libheif, libde265 and dav1d from vcpkg,
+# ImageMagick's NOTICE.txt, the Visual C++ runtime next to it), with VCPKG_ROOT and IMAGE_MAGICK_DIR
+# set: one place for the release zip (release.yml) and the test copy (test-copy\pack-windows.ps1),
+# which had the same twenty lines each (audit 7.14).
+param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows)
 Push-Location $Project
 $json = cargo metadata --format-version 1 --filter-platform $Target $Features.Split(' ') 2>$null | ConvertFrom-Json
 Pop-Location
@@ -90,6 +94,29 @@ foreach ($id in $standard) {
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("--- $id")
     [void]$sb.AppendLine($text)
+}
+if ($Windows) {
+    $bar = "=" * 78
+    # The C libraries built by vcpkg are linked into the executable: their licences and sources too.
+    $sources = [ordered]@{ libheif = "https://github.com/strukturag/libheif"
+                           libde265 = "https://github.com/strukturag/libde265"
+                           dav1d = "https://code.videolan.org/videolan/dav1d" }
+    foreach ($p in $sources.Keys) {
+        $line = & "$env:VCPKG_ROOT\vcpkg.exe" list $p | Where-Object { $_ -match "^${p}:x64-windows-static\s" }
+        if (-not $line) { throw "$p not installed by vcpkg in $env:VCPKG_ROOT" }
+        $ver = ($line -split '\s+')[1]
+        [void]$sb.AppendLine("`n$bar`n$p $ver (linked into eyecansee.exe, built with vcpkg)`nSource: $($sources[$p])`n$bar`n")
+        [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$env:VCPKG_ROOT\installed\x64-windows-static\share\$p\copyright"))
+    }
+    # ImageMagick: NOTICE.txt holds its licence and those of the libraries it brings. IM_VERSION is
+    # set on GitHub Actions (.github/actions/windows-deps); on a build machine it is read from magick.exe.
+    $im = $env:IM_VERSION
+    if (-not $im) { $im = ((& "$env:IMAGE_MAGICK_DIR\magick.exe" -version | Select-Object -First 1) -split '\s+')[2] }
+    [void]$sb.AppendLine("`n$bar`nImageMagick $im (DLLs and modules\ next to eyecansee.exe, official Windows build)`nSource: https://github.com/ImageMagick/ImageMagick`n$bar`n")
+    [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$env:IMAGE_MAGICK_DIR\NOTICE.txt"))
+    # The Microsoft Visual C++ runtime that ImageMagick's build brings next to it: redistributable files.
+    $msvc = (Get-ChildItem "$env:IMAGE_MAGICK_DIR\*.dll" | Where-Object { $_.Name -match '^(vcruntime|msvcp|vcomp|mfc|concrt)\d' } | ForEach-Object Name) -join ', '
+    [void]$sb.AppendLine("`n$bar`nMicrosoft Visual C++ runtime ($msvc, next to eyecansee.exe, from the ImageMagick Windows build)`nCopyright (c) Microsoft Corporation. Redistributable files of Microsoft Visual Studio, distributed under its licence terms: https://learn.microsoft.com/visualstudio/releases/2022/redistribution`n$bar`n")
 }
 [System.IO.File]::WriteAllText($Out, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
 "crates: $($pkgs.Count)"
