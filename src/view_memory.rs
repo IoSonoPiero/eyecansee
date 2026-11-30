@@ -11,7 +11,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::decode::MAX_SIDE;
-use crate::source::Store;
+use crate::source::{File, Store};
 use crate::thumb_memory::{self, Estimate, FIXED, JPEG_PROGRESSIVE, JPEG_WHOLE, times};
 
 /// Bytes per pixel shown, besides the decoding: the picture reduced to the texture limit, or made
@@ -140,11 +140,12 @@ impl NotRead {
     }
 }
 
-/// The bytes of the picture `path` (`size` bytes, if known) to open for `what`, unless it is too
-/// large for the memory and not opened `anyway`: the viewer shows a card for it, the pages ask
-/// about it. 3D models, drawings and videos are read as they are: they have limits of their own.
-pub async fn read(op: &Store, path: &str, size: Option<u64>, what: Use, anyway: bool) -> Result<Vec<u8>, NotRead> {
-    read_for(op, path, size, (what, anyway), (thumb_memory::ram(), ONCE)).await
+/// The bytes of the picture `path` to open for `what`, unless it is too large for the memory and
+/// not opened `anyway`: the viewer shows a card for it, the pages ask about it. 3D models,
+/// drawings and videos are read as they are: they have limits of their own. `listed`: the file as
+/// its folder's listing gives it (size and date), if known.
+pub async fn read(op: &Store, path: &str, listed: Option<&File>, what: Use, anyway: bool) -> Result<Vec<u8>, NotRead> {
+    read_for(op, path, listed.filter(|f| f.path == path), (what, anyway), (thumb_memory::ram(), ONCE)).await
 }
 
 /// 3D models, drawings and videos: read as they are, with limits of their own.
@@ -153,11 +154,11 @@ pub fn own_limits(path: &str) -> bool {
 }
 
 /// `read` on a computer with `ram`, a file up to `once` bytes read whole at once.
-async fn read_for(op: &Store, path: &str, size: Option<u64>, (what, anyway): (Use, bool), (ram, once): (u64, u64)) -> Result<Vec<u8>, NotRead> {
+async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway): (Use, bool), (ram, once): (u64, u64)) -> Result<Vec<u8>, NotRead> {
     let r = if anyway || own_limits(path) {
         op.read(path).await.map_err(NotRead::Failed)
     } else {
-        read_within(op, path, size, once, |bytes, size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram)).await
+        read_within(op, path, listed.map(|f| f.size), once, |bytes, size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram)).await
     };
     // Kept on this computer while open, for the saves (`open_copy`).
     if let Ok(bytes) = &r {
@@ -270,7 +271,7 @@ impl App {
         self.full.remove(&index);
         if let Some(loader) = &self.loader {
             self.pending.insert(index);
-            loader.load_full(self.generation, index, path, None, wanted);
+            loader.load_full(self.generation, index, path.clone(), self.listed(&path), wanted);
         }
     }
 
@@ -301,7 +302,7 @@ impl App {
             Some(true) => {
                 *original = None;
                 if let Some(loader) = &self.loader {
-                    loader.load_original(number, path.to_string(), edit, true);
+                    loader.load_original(number, path.to_string(), self.listed(path), edit, true);
                 }
                 true
             }
