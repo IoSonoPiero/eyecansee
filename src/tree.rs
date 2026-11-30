@@ -8,8 +8,17 @@ use crate::browser::{context_menu, focus_frame, selection_fill};
 use crate::devices::Device;
 use crate::icons::{self, Icon};
 use crate::navigation::Go;
-use crate::{App, Focus};
+use crate::App;
 use crate::source;
+
+/// Part of the window that receives arrows and Tab.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Focus {
+    Grid,
+    /// Device highlighted in the Devices block (Enter opens it).
+    Devices(usize),
+    Tree,
+}
 
 /// Side of the icons in the left panel, in points.
 const TREE_ICON: f32 = 16.0;

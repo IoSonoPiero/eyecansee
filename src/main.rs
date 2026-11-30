@@ -267,19 +267,11 @@ use source::Listing;
 pub(crate) use file_dialogs::PasteAsk;
 pub(crate) use grid::BarDrag;
 pub(crate) use options_tabs::OptTab;
+pub(crate) use tree::Focus;
 
 /// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
 fn version() -> &'static str {
     include_str!("../VERSION").trim()
-}
-
-/// Part of the window that receives arrows and Tab.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Focus {
-    Grid,
-    /// Device highlighted in the Devices block (Enter opens it).
-    Devices(usize),
-    Tree,
 }
 
 /// Images kept in memory around the one open in the viewer, on each side.
