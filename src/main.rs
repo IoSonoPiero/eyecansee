@@ -90,6 +90,7 @@ mod ftp;
 mod gps_track;
 mod gpu_start;
 mod grid;
+mod grid_keys;
 mod help;
 mod help_search;
 mod host_question;
@@ -158,6 +159,8 @@ mod mpv_load;
 mod mpv_player;
 mod mpv_stream;
 mod mtp;
+mod name_find;
+mod name_match;
 mod navigation;
 mod occt;
 mod open_copy;
@@ -220,6 +223,7 @@ mod update;
 mod vault_page;
 mod video;
 mod video_back;
+mod video_click;
 mod video_copy;
 mod video_turn;
 mod video_full;
@@ -312,6 +316,8 @@ struct App {
     /// range starts.
     marked: selection::Marked,
     anchor: usize,
+    /// The jump to a name typed in the grid and the filter of Ctrl+I (#350).
+    names: name_find::Names,
     /// Rectangle being dragged on the grid: corner where it started (grid coordinates, so it
     /// follows scrolling) and the marks there were already (kept with Ctrl).
     band: Option<(egui::Pos2, HashSet<String>)>,

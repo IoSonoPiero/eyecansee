@@ -115,6 +115,8 @@ pub(crate) enum Act {
     Sort(settings::SortBy),
     SortDesc,
     Show(settings::Show),
+    /// View > Filter… (Ctrl+I, #350).
+    Filter,
     /// View > Layers (Ctrl+L): the layers panel of a CAD drawing, open and closed.
     Layers,
     /// View > Measure (M): the Measure tool on a drawing or a model, on and off.
@@ -362,6 +364,7 @@ impl App {
             Act::Sort(by) => self.set_sort(by, self.settings.sort_desc),
             Act::SortDesc => self.set_sort(self.settings.sort_by, !self.settings.sort_desc),
             Act::Show(show) => self.set_show(show),
+            Act::Filter => self.open_filter(),
             Act::Layers => self.model.cad.panel = !self.model.cad.panel,
             Act::Measure => self.toggle_measure(),
             Act::Compare => self.start_compare(ctx),

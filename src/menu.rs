@@ -195,6 +195,8 @@ impl App {
                 pick(act, ui.radio(self.settings.show == show, t(show.label())), Act::Show(show));
             }
         });
+        // #350: only the names that match, as Ctrl+I in Dolphin and Gwenview.
+        entry(ui, act, self.grid_off(), item(t("menu-filter"), t("key-filter")), Act::Filter);
         // A CAD drawing in the viewer: its layers panel.
         let tick = if self.cad_layers_shown() { "✔ " } else { "" };
         entry(ui, act, self.cad_layers_off(), item(format!("{tick}{}", t("menu-layers")), t("key-layers")), Act::Layers);
@@ -311,6 +313,11 @@ impl App {
                 let (icon, id) = if clip.cut { (icons::Icon::Cut, "status-cut") } else { (icons::Icon::Copied, "status-copied") };
                 ui.add(icons::image(ui.ctx(), icon, 16.0));
                 ui.label(self.i18n.t_args(id, &[("n", &clip.paths.len().to_string())]));
+                ui.separator();
+            }
+            if let Some(f) = self.filter_on() {
+                let (n, total) = ((l.dirs.len() + l.files.len()).to_string(), f.total().unwrap_or_default().to_string());
+                ui.label(egui::RichText::new(self.i18n.t_args("status-filter", &[("text", &f.text), ("n", &n), ("total", &total)])).strong());
                 ui.separator();
             }
             ui.label(self.i18n.t_args("status-folders", &[("n", &l.dirs.len().to_string())]));
