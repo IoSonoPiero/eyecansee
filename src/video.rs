@@ -262,11 +262,11 @@ impl App {
         if chosen.is_some() {
             self.act = chosen;
         }
-        self.video_asks(asks);
+        self.video_asks(ui.ctx(), asks);
     }
 
     /// What the bar asked (`video_bar::Ask`), done by the same functions as the keys.
-    fn video_asks(&mut self, asks: Vec<Ask>) {
+    fn video_asks(&mut self, ctx: &egui::Context, asks: Vec<Ask>) {
         for ask in asks {
             match ask {
                 Ask::Toggle => self.toggle_video(),
@@ -280,6 +280,7 @@ impl App {
                 Ask::Jump(seconds) => self.video_jump(seconds),
                 Ask::Chapter(on) => self.video_chapter(on),
                 Ask::Speed(speed) => self.video_speed(speed),
+                Ask::Full => self.full_screen_act(ctx),
             }
         }
     }
@@ -472,7 +473,8 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
     }
     let rect_bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
     let mut asks = Vec::new();
-    let bar = Bar { held: v.back.held_at(), time_left, now: jiff::Zoned::now().time() };
+    let full = (!decode::is_audio(&v.path)).then(|| crate::viewer::full_screen(ui.ctx()));
+    let bar = Bar { held: v.back.held_at(), time_left, now: jiff::Zoned::now().time(), full };
     if !bare {
         v.hide.reset();
         asks = controls(ui, rect_bar, player, sound, i18n, &bar);

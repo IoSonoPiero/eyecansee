@@ -102,6 +102,8 @@ pub(crate) enum Part {
     Volume,
     /// The gear, with the speed's menu.
     Speed,
+    /// Full screen in and out.
+    Full,
 }
 
 /// The widths of the parts, measured by the bar: a button, the time, the end time (none while the
@@ -119,10 +121,10 @@ pub(crate) struct Widths {
 /// The narrowest the timeline gets before the end time goes, then the volume slider.
 pub(crate) const TIMELINE_MIN: f32 = 40.0;
 
-/// The parts that fit `room` points, in their order, the chapter buttons with `chapters`.
-/// Narrower, the timeline shrinks first down to `TIMELINE_MIN`, then the end time goes, then the
-/// volume slider (the button stays).
-pub(crate) fn parts(room: f32, w: &Widths, chapters: bool) -> Vec<Part> {
+/// The parts that fit `room` points, in their order, the chapter buttons with `chapters`, Full
+/// screen with `full` (not for an audio file, which has no picture). Narrower, the timeline shrinks
+/// first down to `TIMELINE_MIN`, then the end time goes, then the volume slider (the button stays).
+pub(crate) fn parts(room: f32, w: &Widths, chapters: bool, full: bool) -> Vec<Part> {
     let list = |end: bool, volume: bool| {
         let mut list = Vec::new();
         if chapters {
@@ -141,6 +143,9 @@ pub(crate) fn parts(room: f32, w: &Widths, chapters: bool) -> Vec<Part> {
             list.push(Part::Volume);
         }
         list.push(Part::Speed);
+        if full {
+            list.push(Part::Full);
+        }
         list
     };
     let width = |p: &Part| match p {
@@ -262,25 +267,26 @@ mod tests {
         let w = Widths { button: 30.0, time: 120.0, end: Some(90.0), volume: 140.0, speed: 30.0, gap: 4.0 };
         let names = |parts: &[Part]| parts.iter().map(|p| if let Timeline(_) = p { Timeline(0.0) } else { *p }).collect::<Vec<_>>();
         let timeline = |parts: &[Part]| parts.iter().find_map(|p| if let Timeline(t) = p { Some(*t) } else { None }).unwrap();
-        let all = vec![Back, Play, On, Time, EndTime, Timeline(0.0), Mute, Volume, Speed];
-        // Wide: all, the timeline gets the rest: 4 buttons, time, end, volume, gear, 8 gaps = 532.
-        let wide = parts(1000.0, &w, false);
+        let all = vec![Back, Play, On, Time, EndTime, Timeline(0.0), Mute, Volume, Speed, Full];
+        // Wide: all, the timeline gets the rest: 5 buttons, time, end, volume, gear, 9 gaps = 566.
+        let wide = parts(1000.0, &w, false, true);
         assert_eq!(names(&wide), all);
-        assert_eq!(timeline(&wide), 1000.0 - 532.0);
+        assert_eq!(timeline(&wide), 1000.0 - 566.0);
         // Narrower: the timeline down to its least, all still there.
-        assert_eq!(names(&parts(572.0, &w, false)), all);
-        assert_eq!(timeline(&parts(572.0, &w, false)), TIMELINE_MIN);
+        assert_eq!(names(&parts(606.0, &w, false, true)), all);
+        assert_eq!(timeline(&parts(606.0, &w, false, true)), TIMELINE_MIN);
         // Then the end time goes, then the volume slider; the order of the rest stays.
-        assert_eq!(names(&parts(571.0, &w, false)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume, Speed]);
-        let no_volume = parts(350.0, &w, false);
-        assert_eq!(names(&no_volume), vec![Back, Play, On, Time, Timeline(0.0), Mute, Speed]);
+        assert_eq!(names(&parts(605.0, &w, false, true)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume, Speed, Full]);
+        let no_volume = parts(350.0, &w, false, true);
+        assert_eq!(names(&no_volume), vec![Back, Play, On, Time, Timeline(0.0), Mute, Speed, Full]);
         // Narrower still: nothing more goes, the timeline keeps its least.
-        assert_eq!(names(&parts(100.0, &w, false)), names(&no_volume));
-        assert_eq!(timeline(&parts(100.0, &w, false)), TIMELINE_MIN);
-        // The length not known: no end time.
-        assert_eq!(names(&parts(1000.0, &Widths { end: None, ..w }, false)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume, Speed]);
+        assert_eq!(names(&parts(100.0, &w, false, true)), names(&no_volume));
+        assert_eq!(timeline(&parts(100.0, &w, false, true)), TIMELINE_MIN);
+        // The length not known: no end time; an audio file: no Full screen.
+        assert_eq!(names(&parts(1000.0, &Widths { end: None, ..w }, false, true)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume, Speed, Full]);
+        assert_eq!(names(&parts(1000.0, &w, false, false)), vec![Back, Play, On, Time, EndTime, Timeline(0.0), Mute, Volume, Speed]);
         // With chapters, their buttons at the ends of the jumps, kept as the rest narrows.
-        assert_eq!(names(&parts(1000.0, &w, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, EndTime, Timeline(0.0), Mute, Volume, Speed]);
-        assert_eq!(names(&parts(100.0, &w, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, Timeline(0.0), Mute, Speed]);
+        assert_eq!(names(&parts(1000.0, &w, true, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, EndTime, Timeline(0.0), Mute, Volume, Speed, Full]);
+        assert_eq!(names(&parts(100.0, &w, true, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, Timeline(0.0), Mute, Speed, Full]);
     }
 }

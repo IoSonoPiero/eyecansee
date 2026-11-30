@@ -40,7 +40,7 @@ const LUCIDE: &[(&str, &str)] = lucide_table![
     "focus", "folder-plus", "gift", "grid-3x3", "hand", "heart",
     "highlighter", "house", "image-plus", "images", "image", "info",
     "layout-grid", "lightbulb", "link", "list-ordered", "lock-open", "lock",
-    "log-out", "mail", "map-pin", "message-circle", "message-square", "moon",
+    "log-out", "mail", "map-pin", "maximize", "message-circle", "message-square", "minimize", "moon",
     "mouse-pointer-2", "move-up-right", "palette", "party-popper", "pause", "pencil", "phone",
     "pipette", "plane", "play", "presentation", "puzzle", "redo-2", "refresh-cw",
     "rocket", "rotate-ccw-square", "rotate-cw-square", "save", "scaling", "scan-search",

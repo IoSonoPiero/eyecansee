@@ -25,6 +25,9 @@ pub(crate) struct Bar {
     pub time_left: bool,
     /// The clock time now, for the time the video ends at (#374).
     pub now: jiff::civil::Time,
+    /// Full screen's button, in (`true`: at full screen, the way out) or none for an audio file,
+    /// which has no picture (#374).
+    pub full: Option<bool>,
 }
 
 /// What a click on the bar asked: done by the caller, by the same functions as the keys.
@@ -42,6 +45,8 @@ pub(crate) enum Ask {
     Chapter(bool),
     /// This speed (#374).
     Speed(f64),
+    /// Full screen in or out, as F11 (#374).
+    Full,
 }
 
 /// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
@@ -61,7 +66,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
         let widths = widths(ui, &time, end.as_deref(), shown_speed.as_deref());
         let all = player.chapters();
         let chapters = shown_chapters(&all);
-        for part in parts(ui.available_width(), &widths, !chapters.is_empty()) {
+        for part in parts(ui.available_width(), &widths, !chapters.is_empty(), bar.full.is_some()) {
             match part {
                 Part::ChapterBack if icon_button(ui, Line::ChapterBack, &i18n.t("video-chapter-back"), true) => asks.push(Ask::Chapter(false)),
                 Part::Back if jump_button(ui, Line::JumpBack, JUMP_BACK, &i18n.t("video-back")) => asks.push(Ask::Jump(-JUMP_BACK)),
@@ -74,6 +79,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
                 Part::Mute => mute_button(ui, player, &mut *mute, i18n),
                 Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
                 Part::Speed => asks.extend(speed_menu(ui, speed, shown_speed.clone(), i18n).map(Ask::Speed)),
+                Part::Full if full_button(ui, bar.full == Some(true), i18n) => asks.push(Ask::Full),
                 _ => {}
             }
         }
@@ -121,6 +127,12 @@ fn widths(ui: &egui::Ui, time: &str, end: Option<&str>, speed: Option<&str>) -> 
         speed: button + speed.map_or(0.0, |s| ui.spacing().icon_spacing + wide(s, egui::TextStyle::Button)),
         gap,
     }
+}
+
+/// Full screen, or the way out at full screen, as View > Full screen and F11: true when clicked.
+fn full_button(ui: &mut egui::Ui, full: bool, i18n: &I18n) -> bool {
+    let (icon, tip) = if full { (Line::LeaveFull, "video-leave-full") } else { (Line::FullScreen, "video-full") };
+    icon_button(ui, icon, &i18n.t(tip), true)
 }
 
 /// The gear, with the speed written beside it when it is not the normal one, and its menu of the

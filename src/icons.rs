@@ -230,6 +230,9 @@ pub enum Line {
     /// Previous and next chapter of a video (#374), Lucide's skip-back and skip-forward.
     ChapterBack,
     ChapterOn,
+    /// Full screen in and out from the video's bar (#374), Lucide's maximize and minimize.
+    FullScreen,
+    LeaveFull,
 }
 
 macro_rules! lucide {
@@ -310,7 +313,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Bookmark => lucide!("bookmark").into(),
         Line::Palette | Line::Puzzle => tab_svg(icon).into(),
         Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
-        Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn => video_svg(icon),
+        Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
         Line::HeadOpen => own("M3 12h17M15 7l5 5-5 5"),
         Line::HeadDouble => format!(r#"{LINE}<path d="M9 12h6"/><path d="M10 7l-7 5 7 5zM14 7l7 5-7 5z" fill="currentColor"/></svg>"#).into(),
@@ -347,6 +350,8 @@ fn video_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Mute => lucide!("volume-x").into(),
         Line::ChapterBack => lucide!("skip-back").into(),
         Line::ChapterOn => lucide!("skip-forward").into(),
+        Line::FullScreen => lucide!("maximize").into(),
+        Line::LeaveFull => lucide!("minimize").into(),
         _ => lucide!("play").into(),
     }
 }
