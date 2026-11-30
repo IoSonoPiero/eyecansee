@@ -84,7 +84,7 @@ impl App {
         match &result {
             Some((done, None)) => Engine::Downloading(*done),
             Some((_, Some(Err(e)))) => Engine::Failed(e.clone()),
-            _ if on_disk => Engine::Ready(self.restart_error.clone()),
+            _ if on_disk => Engine::Ready(self.restart_error.clone().or_else(mpv::load_error)),
             _ => match mpv::status() {
                 crate::engine::Status::TooOld { found, required } => Engine::TooOld { found, required },
                 crate::engine::Status::Lacks { found, missing } => Engine::Lacks { found, missing },

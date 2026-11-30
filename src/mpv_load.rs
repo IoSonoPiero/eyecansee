@@ -206,18 +206,63 @@ fn load() -> Result<Api, String> {
     // downloaded component.
     let downloaded = downloaded();
     let src = engine::pick(engine::choice(), system().map(|v| v.fit() == engine::Fit::Yes), downloaded.is_some()).ok_or_else(|| format!("{} not found", NAMES[0]))?;
-    // SAFETY: libmpv runs no code of its own when loaded.
-    let lib = unsafe {
-        match src {
-            Source::System => system_places().iter().find_map(|n| libloading::Library::new(n).ok()),
-            Source::Downloaded => downloaded.and_then(|p| libloading::Library::new(p).ok()),
-        }
+    let lib = match src {
+        // SAFETY: libmpv runs no code of its own when loaded.
+        Source::System => unsafe { system_places().iter().find_map(|n| libloading::Library::new(n).ok()) }.ok_or_else(|| format!("{} not found", NAMES[0])),
+        Source::Downloaded => downloaded.ok_or_else(|| format!("{} not found", NAMES[0])).and_then(|p| open_downloaded(&p)),
     }
-    .ok_or_else(|| format!("{} not found", NAMES[0]))?;
+    .inspect_err(|e| failed(e))?;
     let version = version_of(&lib).map(|v| v.text()).unwrap_or_default();
     log!("libmpv: {src:?}, {version}");
     let _ = USED.set((src, version));
     open(lib)
+}
+
+/// The downloaded libmpv. On Windows it asks for `vulkan-1.dll`, which only a video card's driver
+/// installs: without one (a virtual machine, the basic display driver) Windows refuses it with
+/// error 126, and the restart asked for never helped. The loader that comes in the component is
+/// then loaded first, by its full path, and libmpv once more: a computer with its own keeps it.
+fn open_downloaded(p: &Path) -> Result<libloading::Library, String> {
+    // SAFETY: libmpv and the Vulkan loader run no code of their own when loaded.
+    let first = match unsafe { libloading::Library::new(p) } {
+        Ok(lib) => return Ok(lib),
+        Err(e) => why(&e),
+    };
+    let loader = p.with_file_name("vulkan-1.dll");
+    if !loader.is_file() {
+        return Err(first);
+    }
+    // SAFETY: as above. Kept loaded for good: libmpv's import of it resolves to this module.
+    let vulkan = unsafe { libloading::Library::new(&loader) }.map_err(|e| format!("{first}; {}: {}", loader.display(), why(&e)))?;
+    std::mem::forget(vulkan);
+    // SAFETY: as above.
+    unsafe { libloading::Library::new(p) }.map_err(|e| why(&e))
+}
+
+/// A library that could not be loaded, with the system's reason ("The specified module could not
+/// be found. (os error 126)"), which libloading keeps as the source of its own message.
+fn why(e: &libloading::Error) -> String {
+    match std::error::Error::source(e) {
+        Some(s) => format!("{e}: {s}"),
+        None => e.to_string(),
+    }
+}
+
+/// The last reason the video engine could not be loaded, for the add-on's card; logged when it
+/// changes, not at every frame that asks again.
+static FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn failed(e: &str) {
+    let mut last = FAILED.lock().unwrap_or_else(|p| p.into_inner());
+    if last.as_deref() != Some(e) {
+        log!("libmpv: ERROR {e}");
+        *last = Some(e.to_string());
+    }
+}
+
+/// Why the downloaded engine is on disk but not in use (`video.rs`, the restart card).
+pub fn load_error() -> Option<String> {
+    FAILED.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// The functions we call, from the library found. `ManuallyDrop`: a library we could not use
@@ -264,6 +309,23 @@ pub fn available() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A downloaded libmpv that cannot be loaded says why; with a `vulkan-1.dll` next to it, that
+    /// one is tried first (here neither is a library: the message names the loader).
+    #[test]
+    fn downloaded_engine_errors() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-mpv-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join("libmpv-2.dll");
+        std::fs::write(&lib, b"not a library").unwrap();
+        let alone = open_downloaded(&lib).err().unwrap();
+        assert!(!alone.is_empty() && !alone.contains("vulkan-1.dll"), "{alone}");
+        std::fs::write(dir.join("vulkan-1.dll"), b"not a library either").unwrap();
+        let with_loader = open_downloaded(&lib).err().unwrap();
+        assert!(with_loader.starts_with(&alone) && with_loader.contains("vulkan-1.dll"), "{with_loader}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn api_versions() {

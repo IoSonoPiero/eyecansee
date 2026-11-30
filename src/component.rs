@@ -29,16 +29,20 @@ pub struct Component {
 
 /// libmpv for Windows: `libmpv-2.dll` of zhongfly/mpv-winbuild 2026-11-29 (shinchiro's
 /// mpv-winbuild-cmake scripts, whose own releases stopped on 2026-11-11), mpv git 6a98198312,
-/// self-contained (124 MB, 49 MB compressed). Before: shinchiro 20261021 (#172).
+/// self-contained (124 MB) but for `vulkan-1.dll`, which Windows has only with a video card
+/// driver: the Khronos loader 1.4.350.1 (Fedora's mingw64-vulkan-loader, Apache-2.0) comes
+/// next to it, with its licence (49 MB compressed; `mpv_load::open_downloaded`). The archive
+/// took the place of the bare `.dll.gz` of the same day, which no published version used
+/// (Piero, 30/11/2026). Before: shinchiro 20261021 (#172).
 #[cfg(windows)]
 pub const VIDEO: Option<Component> = Some(Component {
     kind: "libmpv",
     version: "20261129",
     file: "libmpv-2.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/libmpv-2-windows-x64-20261129.dll.gz",
-    archive: false,
-    sha256: "985145e6d4ff5feaafdb7339798d5df01c4bdd56cf5e2bd7a62f1565bb33fb73",
-    size: 48_758_994,
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/libmpv-2-windows-x64-20261129.tar.gz",
+    archive: true,
+    sha256: "a9f9fc943fc68623f69bfb7f53b8a7880af305757af2b3b9fc924b3b452902f7",
+    size: 49_167_477,
     shown: "1.1",
 });
 
