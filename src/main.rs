@@ -57,6 +57,7 @@ mod convert;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
+mod default_app;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
