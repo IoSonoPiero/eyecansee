@@ -585,7 +585,7 @@ mod tests {
 
     /// #357: the Thumbnails tab, with the copies of the files from phones and servers under the
     /// thumbnail cache, fits the window (357 points high, for every tab) in both languages, with
-    /// either Empty asking: its last control is inside, and the window as high as with General.
+    /// either Empty asking: its controls are inside, and the window as large as with General.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_thumbnails_tab_fits_with_its_questions() {
@@ -594,9 +594,10 @@ mod tests {
         }
         let mut h = options("opt-fits");
         let window = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::unique("options"))).expect("no Options window");
-        let lowest = |h: &Harness| {
-            let widgets = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).flat_map(|(_, w)| w.iter().map(|w| w.rect.bottom())).collect::<Vec<_>>());
-            widgets.into_iter().fold(f32::MIN, f32::max)
+        // The lowest and the rightmost edge of the window's controls.
+        let edges = |h: &Harness| {
+            let rects = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).flat_map(|(_, w)| w.iter().map(|w| w.rect)).collect::<Vec<_>>());
+            rects.into_iter().fold((f32::MIN, f32::MIN), |(b, r), w| (b.max(w.bottom()), r.max(w.right())))
         };
         for lang in ["en", "it"] {
             h.app.i18n = crate::i18n::I18n::new(lang);
@@ -604,16 +605,18 @@ mod tests {
             for _ in 0..3 {
                 h.frame(Vec::new());
             }
-            let general = window(&h).height();
+            let general = window(&h);
             h.app.options_tab = OptTab::Thumbnails;
             for asking in [None, Some(super::Emptying::Thumbnails), Some(super::Emptying::Copies)] {
                 h.app.purge_confirm = asking.map(|what| (what, (1234, 567 << 20)));
                 for _ in 0..3 {
                     h.frame(Vec::new());
                 }
-                let (rect, low) = (window(&h), lowest(&h));
-                assert!(rect.height() <= general + 0.5, "{lang} {asking:?}: the window grew to {} points (General {general})", rect.height());
+                let (rect, (low, right)) = (window(&h), edges(&h));
+                assert!(rect.height() <= general.height() + 0.5, "{lang} {asking:?}: the window grew to {} points (General {})", rect.height(), general.height());
+                assert!(rect.width() <= general.width() + 0.5, "{lang} {asking:?}: the window widened to {} points (General {})", rect.width(), general.width());
                 assert!(low <= rect.bottom(), "{lang} {asking:?}: a control at {low}, under the window's bottom {}", rect.bottom());
+                assert!(right <= rect.right(), "{lang} {asking:?}: a control up to {right}, past the window's right edge {}", rect.right());
             }
         }
     }
