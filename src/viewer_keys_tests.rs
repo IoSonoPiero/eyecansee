@@ -140,3 +140,29 @@ fn a_drawing_after_a_model_can_be_measured() {
         assert!(h.app.measure_off().is_none(), "measuring {measuring}, back with {back:?}: the drawing opened after the model cannot be measured (Measure on: {})", h.app.model.measure.on);
     }
 }
+
+/// #374: on a video Ctrl + Page Down and Up are the chapters' (nothing without chapters), not the
+/// next and previous file; Page Down and Up alone still are.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_page_down_on_a_video_stays_on_it() {
+    if own_folder("viewer_keys_tests::ctrl_page_down_on_a_video_stays_on_it") {
+        return;
+    }
+    let dir = folder("keys-374", &[]);
+    for name in ["a.mp4", "b.mp4"] {
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join(name)).unwrap();
+    }
+    let mut h = Harness::new(&dir);
+    h.app.settings.video_mute = true;
+    h.app.viewing = Some(0);
+    h.frame(Vec::new());
+    h.key_with(Key::PageDown, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert_eq!(h.app.viewing, Some(0), "Ctrl + Page Down went to another file");
+    h.key(Key::PageDown);
+    h.until(|a| a.viewing == Some(1), "Page Down to the next file");
+    h.key_with(Key::PageUp, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert_eq!(h.app.viewing, Some(1), "Ctrl + Page Up went to another file");
+}

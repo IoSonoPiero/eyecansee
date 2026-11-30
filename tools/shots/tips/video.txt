@@ -1,5 +1,5 @@
 # Tip "Videos and audio": Bees on flowers in the viewer of a small window, with the player's bar;
-# no words in it.
+# its end time is in words.
 open /home/demo/Pictures/Holiday
 set window_start "remember"
 set window_size [800, 540]
