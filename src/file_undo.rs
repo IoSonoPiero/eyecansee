@@ -489,18 +489,19 @@ mod tests {
         u.cancel.store(true, Ordering::Relaxed);
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &u, other), Err(None));
         assert!(!dir.join("c/sub").exists() && std::fs::read(dir.join("b/sub/z.bin")).unwrap().len() == 2 << 20);
-        // An error in the copy: the same, said.
+        // An error in the copy: the same, said. Only where a file without permissions cannot be
+        // read: root reads it all the same (the CI runs the tests as root in a container, and the
+        // item went back whole there, so the file was not where the test looked for it).
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o000)).unwrap();
-            let unreadable = std::fs::File::open(dir.join("b/sub/z.bin")).is_err();
-            let r = back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other);
-            std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
-            if unreadable {
+            if std::fs::File::open(dir.join("b/sub/z.bin")).is_err() {
+                let r = back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other);
                 assert!(matches!(r, Err(Some(Why::Failed(_)))), "{r:?}");
                 assert!(!dir.join("c/sub").exists() && dir.join("b/sub/z.bin").exists());
             }
+            std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
         }
         // Done: at its place whole, gone from where it was put.
         let u = Undoing::default();
