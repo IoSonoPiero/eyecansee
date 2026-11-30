@@ -13,7 +13,7 @@ use eframe::egui::{Color32, ColorImage};
 use image::RgbaImage;
 
 use crate::mpv_load::{Api, api};
-pub use crate::mpv_load::{available, status};
+pub use crate::mpv_load::{available, load_error, status};
 pub(crate) use crate::mpv_stream::OpenFn;
 pub use crate::mpv_stream::Reader;
 pub use crate::mpv_player::{Failure, Place, Player, wait_closed};
