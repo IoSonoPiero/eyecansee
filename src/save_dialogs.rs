@@ -619,7 +619,6 @@ pub(crate) mod tests {
                 h.app.marked.clear();
                 (h.app.cursor, h.app.selected) = (true, 0);
             }
-            h.blur();
             h.frame(Vec::new());
             h.key_with(Key::R, Modifiers::COMMAND);
             for _ in 0..3 {
@@ -631,6 +630,17 @@ pub(crate) mod tests {
             h.key(Key::Escape);
             assert!(h.app.batch_turn.is_none(), "{lang} {all}: Esc did not close the window");
         }
+        // Left open until the save ends, the window becomes the question of the turn.
+        h.app.select_all();
+        h.frame(Vec::new());
+        h.key_with(Key::R, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        h.app.saving.clear();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let text: String = h.painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("Fino a 2 immagini verranno modificate e salvate sopra gli originali."), "the question of the turn not asked once saved: {text}");
     }
 
     /// Bold, code (a fingerprint, its stars and backslashes as they are) and escaped marks.
