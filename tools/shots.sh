@@ -86,8 +86,12 @@ if [[ ${1:-} == --inside ]]; then
         fi
         conf=/home/demo/.config/eyecansee
         rm -rf "$conf" && mkdir -p "$conf"
-        # Settings: the common ones, then the scene's `set <key> <json>` lines.
+        # Settings: the common ones, the demo bookmarks with the line `bookmarks` (stage.sh), then
+        # the scene's `set <key> <json>` lines.
         settings=$(cat "$WORK/settings.json")
+        if grep -q '^bookmarks' "$scene"; then
+            settings=$(jq -c --slurpfile b "$WORK/bookmarks.json" '.bookmarks = $b[0]' <<<"$settings")
+        fi
         while read -r _ key value; do
             settings=$(jq -c --arg k "$key" --argjson v "$value" '.[$k] = $v' <<<"$settings")
         done < <(grep -E '^set ' "$scene" || true)

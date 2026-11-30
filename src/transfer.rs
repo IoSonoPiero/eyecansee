@@ -288,7 +288,7 @@ async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool), plan: Ve
             *p.current.lock().unwrap() = name(&src).to_string();
             let made = (!src.is_empty()).then(|| dest.clone());
             let folder = src.ends_with('/');
-            match renamed_on_device(clip, (to, to_dir, &mut told), (src, dest, exists, sides), gone).await? {
+            match renamed_on_device(clip, (to, to_dir, &mut told), (src, dest, exists, sides), (gone, p)).await? {
                 Some(entry) => {
                     p.total.fetch_sub(size, Ordering::Relaxed);
                     p.files_total.fetch_sub(1, Ordering::Relaxed);
@@ -373,6 +373,10 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         let (src, dest, _, sides) = item;
         if !src.is_empty() && copied.contains(src) {
             p.made.lock().unwrap().push(dest.clone());
+            // A folder merged into one there: its files and folders made were told one by one.
+            if !(item.2 && src.ends_with('/')) {
+                p.arrived(src, dest);
+            }
         }
         // Moved between devices: the original goes only once all of it has been copied, its
         // sidecars before it (stopped between the two, the photo stays with no sidecar of its
@@ -405,6 +409,9 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
     for (i, (from, dest, size)) in list.into_iter().enumerate() {
         if from.ends_with('/') {
             if merging {
+                if i > 0 && there.has(to, &dest).await == Some(false) {
+                    p.made_dir(&from, &dest);
+                }
                 there.made(to, &dest).await;
             }
             to.create_dir(&dest).await?;
@@ -433,6 +440,10 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 }
             }
             keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
+            // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
+            if merging || i >= photos {
+                p.arrived(&from, &dest);
+            }
             if i < photos {
                 p.files.fetch_add(1, Ordering::Relaxed);
             }
@@ -493,7 +504,7 @@ fn skips(clip: &Clip, here: &HashSet<String>, choices: &HashMap<String, Choice>)
 /// alone once the photo moved. `told`: the folders of the files already told apart from `to_dir`
 /// (`originals::not_the_same`), once per folder: whether `to_dir` is the folder of a file reached
 /// through a link does not change from one file to the next.
-async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut HashSet<String>), (src, dest, mut exists, sides): Planned, gone: &mut Vec<String>) -> Result<Option<Planned>, Error> {
+async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut HashSet<String>), (src, dest, mut exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
     // Phones, servers and gvfs rename only onto a free name: what is there goes first.
     let overwrites = |d: &str| to.local_file(d).is_none() || to.gvfs(d);
     // On this computer a rename replaces a file: one not seen as there, as one with other capitals
@@ -516,14 +527,16 @@ async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut 
     }
     keep_thumbnail(thumb, &dest, None);
     gone.push(src.clone());
+    p.arrived(&src, &dest);
     let mut left = Vec::new();
     for (s, d, mut there) in sides {
         if there && overwrites(&d) {
             to.delete(&d, Deletion::Permanent).await?;
             there = false;
         }
-        if clip.op.move_into(&s, to_dir, name(&d)).await.is_err() {
-            left.push((s, d, there));
+        match clip.op.move_into(&s, to_dir, name(&d)).await {
+            Ok(_) => p.arrived(&s, &d),
+            Err(_) => left.push((s, d, there)),
         }
     }
     // The photo moved already: its sidecars are copied alone, as files of no photo, after it.
@@ -1366,7 +1379,7 @@ mod tests {
             assert_eq!(e.0, "error-exists");
             let clip = Clip { op: op.clone(), base: "test-claim://".into(), paths: vec!["a/x.jpg".into()], cut: true, text: String::new() };
             let planned = ("a/x.jpg".to_string(), "b/x.jpg".to_string(), false, Vec::new());
-            let e = renamed_on_device(&clip, (&op, "b/", &mut HashSet::new()), planned, &mut Vec::new()).await.unwrap_err();
+            let e = renamed_on_device(&clip, (&op, "b/", &mut HashSet::new()), planned, (&mut Vec::new(), &Progress::default())).await.unwrap_err();
             assert_eq!(e.0, "error-exists");
         });
         assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"there");

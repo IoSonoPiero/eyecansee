@@ -18,7 +18,7 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | F5 | Rilegge la cartella aperta, solo quella (nel visore resta sull'immagine aperta) |
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** | Nel visore: annulla, ripete una rotazione o riflessione non salvata |
+| **Ctrl + Z**, **Ctrl + Y** | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |
 
 Nelle finestre che dicono com'è andata un'operazione, **Invio** o **Esc** chiudono la finestra; dopo i suoi pulsanti **Tab** raggiunge la piccola icona di copia (**Copia il messaggio**), e **Invio** su di essa copia il testo. Nelle finestre che chiedono una scelta, all'apertura è evidenziato un pulsante: la scelta principale, oppure **Annulla** quando la scelta principale non si può annullare (eliminare definitivamente o in un cestino, eliminare cartelle, salvare sopra molte foto o sopra un originale eliminato definitivamente, fidarsi di un server nuovo, eliminare un server salvato o la password principale) o farebbe perdere dati. **Tab**, **Maiusc + Tab** e le frecce passano tra i pulsanti e gli altri controlli della finestra, nell'ordine che hanno sullo schermo. **Invio** o **Spazio** premono quello evidenziato (su una casella, un elenco o un link spuntano la casella, aprono l'elenco o il link; in un elenco aperto le frecce e **Invio** scelgono, ed **Esc** chiude solo l'elenco). **Esc** annulla. Quando un nome è già usato, è evidenziato **Tieni entrambi**. Con questa guida aperta sopra la finestra, **Esc** va prima alla guida (due la chiudono, come ovunque), **Invio** non risponde alla finestra, e ciò che scrivi nel campo di ricerca della guida resta lì.
@@ -45,9 +45,10 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Lettere | Va al primo nome che comincia così (**\*** per lettere qualsiasi); con la casella delle lettere aperta, **↓** e **↑** vanno al successivo e al precedente, **Backspace** toglie una lettera ed **Esc** la chiude (vedi [La griglia delle miniature](grid.md), "Trovare un file dal nome") |
 | **Ctrl + I** | Filtro: solo i nomi che corrispondono (**Esc** lo chiude) |
 | **Ctrl + A** | Seleziona tutto nella cartella |
-| Tab | Elemento successivo; dall'ultimo passa ai dispositivi |
+| Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
+| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
 | **Ctrl + Maiusc + N** | Nuova cartella |
 | Canc | Elimina (vedi [Eliminare e cestino](delete.md)) |
@@ -60,7 +61,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 
 Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, trascinando dallo spazio vuoto della griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione), e trascinando miniature su una cartella le si sposta sullo stesso dispositivo e le si copia su un altro (premuti quando si lascia, **Ctrl** copia e **Maiusc** sposta; **Esc** annulla). Vedi [Selezionare i file](selection.md) e [Copiare e spostare](copy-move.md).
 
-## Nell'albero delle cartelle e nei dispositivi
+## Nell'albero delle cartelle, nei segnalibri e nei dispositivi
 
 | Tasto | Azione |
 |---|---|
@@ -69,9 +70,11 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
 | Tab | Cartella successiva; dall'ultima passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna alle cartelle), altrimenti alla griglia |
-| **Maiusc + Tab** | Cartella precedente; dalla prima passa all'ultimo dispositivo |
+| **Maiusc + Tab** | Cartella precedente; dalla prima passa all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro |
 
-Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle del computer, **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
+Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
+
+Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle del computer, **Maiusc + Tab** al precedente e dal primo all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia.
 
 ## Nel visore: immagini
 

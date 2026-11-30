@@ -20,6 +20,7 @@ impl App {
             return;
         }
         self.name_keys(ctx);
+        self.undo_files_key(ctx);
         let total = n + up;
         let pos = match (self.cursor, self.up_selected) {
             (true, _) if n > 0 => Some(self.selected.min(n - 1) + up),

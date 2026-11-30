@@ -27,6 +27,7 @@ mod batch_page;
 mod batch_summary;
 mod batch_video;
 mod bar_rows;
+mod bookmark_panel;
 mod bookmarks;
 mod box_keys;
 mod browser;
@@ -79,6 +80,8 @@ mod ffmpeg;
 mod ffmpeg_ask;
 mod ffmpeg_files;
 mod file_dialogs;
+mod file_undo;
+mod file_undo_app;
 mod folder_pick;
 mod fonts;
 mod error_bar;
@@ -274,19 +277,11 @@ use source::Listing;
 pub(crate) use file_dialogs::PasteAsk;
 pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
+pub(crate) use tree::Focus;
 
 /// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
 fn version() -> &'static str {
     include_str!("../VERSION").trim()
-}
-
-/// Part of the window that receives arrows and Tab.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Focus {
-    Grid,
-    /// Device highlighted in the Devices block (Enter opens it).
-    Devices(usize),
-    Tree,
 }
 
 /// Images kept in memory around the one open in the viewer, on each side.
@@ -392,6 +387,8 @@ struct App {
     turn: transform::Turn,
     /// Ctrl+Z and Ctrl+Y on `turn` (#157).
     turn_steps: turn_undo::Steps,
+    /// Undo of the last move or copy of files (#377).
+    files_undo: file_undo_app::Files,
     /// "Save" asked and prepared: the image, its turn, the file to write and whether it lost
     /// quality, for the confirmation of the overwrite.
     save_ready: Option<(String, transform::Turn, Arc<Vec<u8>>, bool)>,

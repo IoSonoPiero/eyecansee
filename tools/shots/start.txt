@@ -1,10 +1,10 @@
 # The whole window on the Holiday folder: Lake Garda selected (camera data and its place), the
-# metadata panel open without its Image box, so that Location fits. Also the crop of the side panel (Devices, Servers, This computer).
+# metadata panel open without its Image box, so that Location fits. No bookmarks: the side panel,
+# with them, is the scene side-panel.
 open /home/demo/Pictures/Holiday
 set meta_collapsed false
 set meta_hidden ["image"]
 3 select Lake Garda.dng
-9 shot side-panel 0 87 240 488
 width 1000
 9.3 shot
 9.8 end

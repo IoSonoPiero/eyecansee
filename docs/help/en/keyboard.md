@@ -18,7 +18,7 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | F5 | Read the open folder again, and only that one (in the viewer, the open image stays shown) |
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the picture 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected pictures are saved after asking (see [Rotating and flipping](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** | In the viewer: undo, redo an unsaved turn or flip |
+| **Ctrl + Z**, **Ctrl + Y** | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
 
 In windows that report how an operation went, **Enter** or **Esc** closes the window; after its buttons, **Tab** reaches the small copy icon (**Copy the message**), and **Enter** on it copies the text. In windows that ask for a choice, one button is highlighted when the window opens: the main choice, or **Cancel** when the main choice cannot be undone (deleting for good or in a trash, deleting folders, saving over many pictures or over an original deleted for good, trusting a new server, deleting a saved server or the master password) or would lose data. **Tab**, **Shift + Tab** and the arrows move between the buttons and the other controls of the window, in their order on screen. **Enter** or **Space** presses the highlighted one (on a check box, a list or a link, they tick the box, open the list or open the link; in an open list, the arrows and **Enter** choose, and **Esc** closes only the list). **Esc** cancels. When a name is already taken, **Keep both** is highlighted. With this guide open over the window, **Esc** goes to the guide first (two close it, as everywhere), **Enter** does not answer the window, and what you type in the guide's search field stays there.
@@ -45,9 +45,10 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Letters | Go to the first name that starts so (**\*** for any letters); with the box of the letters open, **↓** and **↑** go to the next and the previous one, **Backspace** takes back a letter and **Esc** closes it (see [The thumbnail grid](grid.md), "Finding a file by its name") |
 | **Ctrl + I** | Filter: only the names that match (**Esc** closes it) |
 | **Ctrl + A** | Select everything in the folder |
-| Tab | Next item; from the last one to the devices |
+| Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
+| **Ctrl + Z** | Undo the last move or copy of files (see [Copying and moving](copy-move.md)) |
 | F2 | Rename (see [Renaming and new folders](rename.md)) |
 | **Ctrl + Shift + N** | New folder |
 | Del | Delete (see [Deleting and the trash](delete.md)) |
@@ -60,7 +61,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 
 With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, dragging from the empty space of the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection), and dragging thumbnails onto a folder moves them on the same device and copies them onto another (held when letting go, **Ctrl** copies and **Shift** moves; **Esc** cancels). See [Selecting files](selection.md) and [Copying and moving](copy-move.md).
 
-## In the folder tree and the devices
+## In the folder tree, the bookmarks and the devices
 
 | Key | Action |
 |---|---|
@@ -69,9 +70,11 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
 | Tab | Next folder; from the last one to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the folders), otherwise to the grid |
-| **Shift + Tab** | Previous folder; from the first one to the last device |
+| **Shift + Tab** | Previous folder; from the first one to the last device, or without devices to the last bookmark |
 
-In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last item of the grid.
+In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
+
+In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last bookmark, or without bookmarks to the last item of the grid.
 
 ## In the viewer: images
 

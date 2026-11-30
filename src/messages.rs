@@ -454,6 +454,7 @@ impl App {
             p.links_skipped.lock().unwrap().len()
         );
         let to = crate::navigation::shown(&base, &dir);
+        self.undo_after_paste(&p);
         self.moved_away(&base, &gone);
         if base == self.base {
             self.remove_items(&gone.iter().map(|path| (path.clone(), false)).collect::<Vec<_>>());

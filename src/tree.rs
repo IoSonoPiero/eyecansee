@@ -1,5 +1,5 @@
-//! Left panel: the Devices block and the folder tree of "This computer", with their keys and Tab
-//! between the parts of the window.
+//! Left panel: the Devices block (after the Bookmarks block, `bookmark_panel`) and the folder tree
+//! of "This computer", with their keys and Tab between the parts of the window.
 
 use eframe::egui::{self, Color32, Key, Rect, ScrollArea, Ui, collapsing_header::CollapsingState};
 
@@ -9,17 +9,33 @@ use crate::devices::Device;
 use crate::drag::To;
 use crate::icons::{self, Icon};
 use crate::navigation::Go;
-use crate::{App, Focus};
+use crate::App;
 use crate::source;
+
+/// Part of the window that receives arrows and Tab.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Focus {
+    Grid,
+    /// Bookmark highlighted in the Bookmarks block (Enter opens it, #351).
+    Bookmarks(usize),
+    /// Device highlighted in the Devices block (Enter opens it).
+    Devices(usize),
+    Tree,
+}
 
 /// Side of the icons in the left panel, in points.
 const TREE_ICON: f32 = 16.0;
 
 /// Item without an arrow, aligned with the tree nodes that have one.
 fn leaf(ui: &mut Ui, icon: Icon, text: impl Into<egui::WidgetText>) -> egui::Response {
+    leaf_row(ui, icon, text, false)
+}
+
+/// `leaf`, highlighted when `selected` (the bookmark of the place open, #351).
+pub(crate) fn leaf_row(ui: &mut Ui, icon: Icon, text: impl Into<egui::WidgetText>, selected: bool) -> egui::Response {
     ui.horizontal(|ui| {
         ui.add_space(ui.spacing().icon_width);
-        ui.selectable_label(false, (icons::image(ui.ctx(), icon, TREE_ICON), text.into()))
+        ui.selectable_label(selected, (icons::image(ui.ctx(), icon, TREE_ICON), text.into()))
     })
     .inner
 }
@@ -36,7 +52,7 @@ fn folder_line(ui: &mut Ui, shown: &str, address: &str) -> egui::Response {
 }
 
 /// Title of a block of the left panel: small grey capitals, so it does not look like an item.
-fn block_title(ui: &mut Ui, text: &str) {
+pub(crate) fn block_title(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text.to_uppercase()).size(11.0).strong().color(ui.visuals().weak_text_color()));
 }
 
@@ -44,7 +60,7 @@ impl App {
     /// External devices (if any) above the source's tree. The titles of the two blocks stay
     /// still: each block has its own scroll area.
     pub(crate) fn tree(&mut self, ui: &mut Ui) {
-        // A click on a device then corrects it to `Focus::Devices`.
+        // A click on a bookmark or a device then corrects it to `Focus::Bookmarks` or `Focus::Devices`.
         if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
             self.focus = Focus::Tree;
         }
@@ -56,6 +72,7 @@ impl App {
         // Once drawing is finished, as for the grid.
         match self.focus {
             Focus::Tree => self.tree_keys(ui.ctx()),
+            Focus::Bookmarks(i) => self.bookmark_panel_keys(ui.ctx(), i),
             Focus::Devices(i) => self.devices_keys(ui.ctx(), i),
             Focus::Grid => {}
         }
@@ -164,16 +181,18 @@ impl App {
         if back { self.tab_to_tree(true) } else { self.tab_to_grid(false) }
     }
 
-    /// Tab: next image in the grid, then the devices one by one, then the folders of the
-    /// computer (or of the open device) one by one, then the boxes of a work under way
-    /// (`box_keys`), then the grid again from the first item. Shift+Tab (`back`) goes round the
-    /// same way in reverse.
+    /// Tab: next image in the grid, then the bookmarks one by one (#351), then the devices, then
+    /// the folders of the computer (or of the open device) one by one, then the boxes of a work
+    /// under way (`box_keys`), then the grid again from the first item. Shift+Tab (`back`) goes
+    /// round the same way in reverse.
     pub(crate) fn tab(&mut self, ctx: &egui::Context, back: bool) {
+        let nbm = self.settings.bookmarks.len();
         let ndev = self.external().len();
         let n = self.items();
         let (rows, at) = self.tab_rows();
         let boxes = crate::box_keys::controls(ctx);
         let to_tree = |app: &mut Self| app.tab_to_tree(back);
+        let to_bookmarks = |app: &mut Self, i: usize| app.focus_bookmark(i);
         let to_devices = |app: &mut Self, i: usize| {
             app.focus = Focus::Devices(i);
             app.scroll_to_device = true;
@@ -181,8 +200,10 @@ impl App {
         let to_grid = |app: &mut Self| app.tab_to_grid(back);
         match (self.focus, back) {
             (Focus::Grid, false) if n > 0 && (!self.cursor || self.selected + 1 < n) => self.go(Go::Next),
-            (Focus::Grid, false) if ndev > 0 => to_devices(self, 0),
-            (Focus::Grid, false) => to_tree(self),
+            (Focus::Grid, false) if nbm > 0 => to_bookmarks(self, 0),
+            (Focus::Bookmarks(i), false) if i + 1 < nbm => to_bookmarks(self, i + 1),
+            (Focus::Grid | Focus::Bookmarks(_), false) if ndev > 0 => to_devices(self, 0),
+            (Focus::Grid | Focus::Bookmarks(_), false) => to_tree(self),
             (Focus::Devices(i), false) if i + 1 < ndev => to_devices(self, i + 1),
             (Focus::Devices(_), false) => to_tree(self),
             (Focus::Tree, false) => match at {
@@ -196,10 +217,14 @@ impl App {
             (Focus::Tree, true) => match at {
                 Some(at) if at > 0 => self.set_dir(rows[at - 1].clone()),
                 _ if ndev > 0 => to_devices(self, ndev - 1),
+                _ if nbm > 0 => to_bookmarks(self, nbm - 1),
                 _ => to_grid(self),
             },
             (Focus::Devices(i), true) if i > 0 => to_devices(self, i - 1),
+            (Focus::Devices(_), true) if nbm > 0 => to_bookmarks(self, nbm - 1),
             (Focus::Devices(_), true) => to_grid(self),
+            (Focus::Bookmarks(i), true) if i > 0 && nbm > 0 => to_bookmarks(self, (i - 1).min(nbm - 1)),
+            (Focus::Bookmarks(_), true) => to_grid(self),
         }
         ctx.request_repaint();
     }
@@ -400,6 +425,7 @@ impl App {
         // On Windows the internal drives go under "This computer", in drive letter order.
         let (mut internal, external): (Vec<_>, Vec<_>) = self.devices.iter().cloned().partition(|d| d.internal);
         internal.sort_by(|a, b| a.path.cmp(&b.path));
+        self.bookmark_block(ui);
         if !external.is_empty() {
             block_title(ui, &self.i18n.t("devices"));
             // At most half of the panel, the rest goes to the computer's tree.
