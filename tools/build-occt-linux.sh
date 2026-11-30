@@ -7,6 +7,8 @@
 # inside, so that it runs on older distributions too.
 # Output: target/occt-linux/occt-linux-x64-<version>-<build>.tar.gz (libecs_occt.so, licences, source).
 set -euo pipefail
+# From the repository's folder wherever it is started: podman mounts it (audit 7.6).
+cd "$(dirname "$0")/.."
 OCCT=8.0.2 TAG=V8_0_2 BUILD=1
 # SHA-256 of the tag's archive (tools/fetch.sh), the same as in build-occt-windows.ps1. OCCT publishes
 # no hash of its sources; the commit inside the archive is the tag's. To update: the new one here.
@@ -21,9 +23,11 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq build-essential cmake ninja-build curl ca-certificates >/dev/null
-source "$(dirname "$0")/fetch.sh"
+source tools/fetch.sh
 
 B=$(mktemp -d -p /cache)
+# The build folder goes also when the script stops halfway (audit 7.6).
+trap 'rm -rf "$B"' EXIT
 P=$B/prefix
 fetch "https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/$TAG.tar.gz" $OCCT_SHA256 "$B/occt.tar.gz"
 tar xzf "$B/occt.tar.gz" -C "$B"
@@ -64,4 +68,3 @@ NAME=occt-linux-x64-$OCCT-$BUILD.tar.gz
 tar -C "$OUT" --owner=0 --group=0 --sort=name --mtime=@0 -czf "/src/target/occt-linux/$NAME" .
 ls -la "$OUT" "/src/target/occt-linux/$NAME"
 sha256sum "/src/target/occt-linux/$NAME"
-rm -rf "$B"
