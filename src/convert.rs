@@ -984,11 +984,12 @@ mod tests {
 
     /// G2 (30/11): in Italian in a window 700 points wide or less, the row of the name went past
     /// the column and Cancel was cut at the window's edge; Browse… and the name of the metadata
-    /// list went past it in narrower windows. In both languages, from a 400 point window (the
-    /// narrowest the toolbar is made for, #231) Save, Cancel and Browse… are whole inside the
-    /// window, and from 460 points no control of the page goes past its right edge (at 400 some
-    /// labels of the options do, by a few points); where the row fits (the guide's picture is
-    /// taken 1000 wide), Save stays on the row of the name.
+    /// list went past it in narrower windows. In both languages, every 20 points from a 400 point
+    /// window (the narrowest the toolbar is made for, #231), Save, Cancel and Browse… are whole
+    /// inside the window, and from 460 points no control of the page goes past its right edge (at
+    /// 400 some labels of the options do, by a few points); in Italian at 620 Save is under the
+    /// name; where the rows fit (the guide's picture is taken 1000 wide), Save stays on the row of
+    /// the name and the metadata list is drawn as before, whole, with its name beside it.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn nothing_cut_in_a_narrow_window() {
@@ -1003,26 +1004,36 @@ mod tests {
         h.until(|app| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy), "the picture encoded");
         for lang in ["en", "it"] {
             h.app.i18n = I18n::new(lang);
-            for width in [400.0, 460.0, 520.0, 580.0, 620.0, 700.0, 760.0, 820.0, 1000.0, 1280.0] {
+            for width in (400..=1280).step_by(20).map(|w| w as f32) {
                 let window = eframe::egui::vec2(width, 760.0);
                 h.size = window;
                 for _ in 0..3 {
                     h.frame(Vec::new());
                 }
-                let at = |id: &str| {
-                    let text = h.app.i18n.t(id);
-                    let (_, r) = h.painted.iter().find(|(t, _)| *t == text).unwrap_or_else(|| panic!("{lang} {width}: {text:?} not painted"));
-                    assert!(r.right() <= width + 0.5 && r.bottom() <= window.y, "{lang} {width}: {text:?} cut, at {r:?}");
+                let painted = |text: &str| h.painted.iter().find(|(t, _)| t == text).map(|(_, r)| *r).unwrap_or_else(|| panic!("{lang} {width}: {text:?} not painted"));
+                // The text of a button 8 points inside the window's edge: the button whole.
+                let button = |id: &str| {
+                    let r = painted(&h.app.i18n.t(id));
+                    assert!(r.right() <= width - 8.0 && r.bottom() <= window.y, "{lang} {width}: {id} cut, at {r:?}");
                     r.center().y
                 };
-                let (save, _, _) = (at("convert-save"), at("convert-cancel"), at("batch-browse"));
+                let (save, _, _) = (button("convert-save"), button("convert-cancel"), button("batch-browse"));
                 if width >= 460.0 {
                     let right = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().map(|w| w.rect.right())).fold(f32::MIN, f32::max));
                     assert!(right <= width + 0.5, "{lang} {width}: a control up to {right}, past the window's right edge");
                 }
+                let field = painted("Tramonto.jpg").center().y;
+                if lang == "it" && width == 620.0 {
+                    assert!(save > field + 10.0, "it 620: Save not under the name ({save} against {field})");
+                }
                 if width >= 1000.0 {
-                    let field = h.painted.iter().find(|(t, _)| t == "Tramonto.jpg").map(|(_, r)| r.center().y).expect("the name not painted");
                     assert!((field - save).abs() < 3.0, "{lang} {width}: Save off the row of the name ({save} against {field})");
+                    // The metadata list as before: its text whole, its name beside it.
+                    let kept = h.app.i18n.t(crate::meta_strip::Keep::All.label());
+                    let (list, name) = (painted(&kept), painted(&h.app.i18n.t("meta-keep")));
+                    let font = eframe::egui::TextStyle::Button.resolve(&h.ctx.global_style());
+                    let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(kept.clone(), font, eframe::egui::Color32::WHITE).size().x);
+                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0, "{lang} {width}: the metadata list changed: {list:?}, {whole}, {name:?}");
                 }
             }
         }
