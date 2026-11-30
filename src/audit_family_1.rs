@@ -73,6 +73,17 @@ pub(crate) fn folder(name: &str, names: &[&str]) -> PathBuf {
     dir
 }
 
+/// The texts of `shapes`, with the rectangle each one covers.
+fn painted<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<(String, egui::Rect)>) {
+    for s in shapes {
+        match s {
+            egui::Shape::Vec(v) => painted(v.iter(), out),
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            _ => {}
+        }
+    }
+}
+
 /// The app without a screen, started on `dir` as from the command line.
 pub(crate) struct Harness {
     pub ctx: egui::Context,
@@ -94,6 +105,11 @@ pub(crate) struct Harness {
     /// to be discarded (`request_discard`: a new grid, a bar measured); the second pass gets no
     /// events (#360).
     pub two_passes: Vec<egui::Key>,
+    /// The size of the window, in points (1280 × 800 unless a test makes it narrower).
+    pub size: egui::Vec2,
+    /// When on, the texts painted in the last frame, each with where it was drawn (`painted`).
+    pub keep_painted: bool,
+    pub painted: Vec<(String, egui::Rect)>,
 }
 
 impl Harness {
@@ -114,13 +130,13 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new() }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new() }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
     pub fn frame(&mut self, events: Vec<egui::Event>) {
         let twice = events.iter().any(|e| matches!(e, egui::Event::Key { key, .. } if self.two_passes.contains(key)));
-        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), events, max_texture_side: Some(16384), ..Default::default() };
+        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), ..Default::default() };
         if self.full {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
         }
@@ -144,6 +160,10 @@ impl Harness {
         self.copied = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).next_back();
         // No painter: the textures are dropped as handled.
         out.textures_delta.clear();
+        if self.keep_painted {
+            self.painted.clear();
+            painted(out.shapes.iter().map(|c| &c.shape), &mut self.painted);
+        }
     }
 
     /// One frame in which the window's ✕ is pressed: whether the app lets the window close (it

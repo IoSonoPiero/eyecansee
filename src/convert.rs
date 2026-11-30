@@ -645,8 +645,12 @@ fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_nam
         }
     });
     if final_name != crate::batch::typed_name(&w.name, w.options.format) && !w.name.trim().is_empty() {
-        // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap.
-        ui.add(egui::Label::new(crate::theme::alert(i18n.t_plain("convert-exists", &[("name", final_name)]))).wrap());
+        // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
+        // column: the row above can be wider in a narrow window, and the line went with it.
+        ui.scope(|ui| {
+            ui.set_max_width(half);
+            ui.add(egui::Label::new(crate::theme::alert(i18n.t_plain("convert-exists", &[("name", final_name)]))).wrap());
+        });
     }
     if let Some(e) = &w.error {
         crate::error_bar::inline(ui, e.as_str());
@@ -885,6 +889,33 @@ mod tests {
         h.until(|app| app.convert.is_none(), "saved");
         assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), before, "the original written over");
         assert!(dir.join("a (2).jpg").is_file(), "the new file not beside it: {:?}", std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+    }
+
+    /// Piero, 28/11: the yellow line that says the name is taken (`convert-exists`) wraps inside
+    /// its column. In Italian in a window 700 points wide the row of the name, Save and Cancel
+    /// is wider than the column, and the line wrapped as wide as that row: its end was cut off
+    /// at the window's edge ("verrà salvato com").
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn name_taken_wraps_inside_a_narrow_window() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::name_taken_wraps_inside_a_narrow_window") {
+            return;
+        }
+        let mut h = Harness::new(&folder("save-as-narrow", &["Tramonto.jpg"]));
+        h.size = eframe::egui::vec2(700.0, 760.0);
+        h.app.i18n = I18n::new("it");
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy), "the picture encoded");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let head = h.app.i18n.t_plain("convert-exists", &[("name", "")]);
+        let head = head.split(':').next().unwrap();
+        let line = h.painted.iter().find(|(t, _)| t.trim_start().starts_with(head)).unwrap_or_else(|| panic!("no yellow line: {:?}", h.painted));
+        assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
+        assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
     }
 
     /// Audit 3.10: the name the new file gets was worked out at every frame from a set of every

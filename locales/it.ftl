@@ -1209,6 +1209,8 @@ edit-overwrite-again = **{ $name }**, già sovrascritto, viene riscritto con le 
     L'originale è già nel cestino: ciò che era stato scritto prima viene sostituito.
 edit-copy-gone = La copia salvata prima non c'è più o è stata cambiata da un altro programma: ne è stata fatta una nuova.
 edit-off-sending = Il salvataggio di prima è ancora in invio.
+edit-overwrite-busy = Un salvataggio di **{ $name }** è ancora in corso.
+    Potrai sovrascriverlo appena quel salvataggio finisce.
 edit-save-more = Altri modi di salvare
 edit-off-unchanged = Nessuna modifica da salvare.
 edit-off-preparing = Il file si sta preparando.

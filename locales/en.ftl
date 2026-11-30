@@ -1196,6 +1196,8 @@ edit-overwrite-again = **{ $name }**, already overwritten, is written again with
     The original is already in the trash: what was written before is replaced.
 edit-copy-gone = The copy saved before is gone or was changed by another program: a new copy was made.
 edit-off-sending = The last save is still being sent.
+edit-overwrite-busy = A save of **{ $name }** is still in progress.
+    You can overwrite it as soon as that save ends.
 edit-save-more = More ways to save
 edit-off-unchanged = No changes to save.
 edit-off-preparing = The file is being made.

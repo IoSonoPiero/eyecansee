@@ -138,7 +138,8 @@ impl App {
         let (main_ask, label, hint) = self.main_save_of(w);
         let off = match main_ask {
             Ask::SaveAs => w.preparing.then(|| i18n.t("edit-off-preparing")),
-            Ask::Overwrite => off.or_else(|| self.why_not_overwrite(w)),
+            // The tip is plain text: the message's bold and escapes go (Piero, 28/11).
+            Ask::Overwrite => off.or_else(|| self.why_not_overwrite(w).map(|why| crate::save_dialogs::plain(&why))),
             _ => off,
         };
         // The tip has the whole name: on the bar Overwrite the original… is only Overwrite….
