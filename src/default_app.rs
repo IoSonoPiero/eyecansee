@@ -173,6 +173,20 @@ mod tests {
         }
     }
 
+    /// The Store package has the same right-click entry, named in each language as the
+    /// installer's (#325).
+    #[test]
+    fn the_store_package_has_the_entry() {
+        let manifest = include_str!("../tools/msix/AppxManifest.xml");
+        assert!(manifest.contains(r#"<uap3:Verb Id="openwitheyecansee" Parameters="&quot;%1&quot;">ms-resource:OpenWithEyeCanSee</uap3:Verb>"#));
+        let iss = include_str!("../tools/eyecansee.iss");
+        let names = [("en", include_str!("../tools/msix/Strings/en-us/Resources.resw")), ("it", include_str!("../tools/msix/Strings/it-it/Resources.resw"))];
+        for (lang, resw) in names {
+            let name = iss.lines().find_map(|l| l.strip_prefix(&format!("{lang}.OpenWithEyeCanSee="))).unwrap_or_else(|| panic!("{lang}: not in the installer"));
+            assert!(resw.contains(&format!("<data name=\"OpenWithEyeCanSee\" xml:space=\"preserve\">\n    <value>{name}</value>")), "{lang}: {resw}");
+        }
+    }
+
     /// The test copy registers itself under the name the button looks for, in the user's hive.
     #[test]
     fn the_test_copy_registers_its_name() {
