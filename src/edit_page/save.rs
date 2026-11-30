@@ -181,7 +181,9 @@ impl App {
     /// over (gvfs, temporary copies, no renaming), a format EyeCanSee does not write back (the copy
     /// of a HEIC or a RAW is a JPEG or a PNG).
     pub(super) fn why_not_overwrite(&self, w: &Window) -> Option<String> {
-        let busy = || self.saving.contains(&w.path).then(|| self.i18n.t_args("save-format", &[("name", &crate::save_dialogs::md(source::name(&w.path)))]));
+        // The original still being saved (a turn saved from the viewer, sent to a phone or a
+        // server): that is the reason, not its format (#376).
+        let busy = || self.saving.contains(&w.path).then(|| self.i18n.t_args("edit-overwrite-busy", &[("name", &crate::save_dialogs::md(source::name(&w.path)))]));
         self.why_never_overwrite(w).or_else(busy)
     }
 
