@@ -252,6 +252,7 @@ pub(crate) fn keys_stay_over_viewer(h: &mut Harness, open: impl Fn(&App) -> bool
     assert!(h.app.viewing.is_some(), "the viewer is not open");
     let mut keys: Vec<(Key, Modifiers)> = [Key::ArrowRight, Key::ArrowLeft, Key::ArrowUp, Key::ArrowDown, Key::PageDown, Key::PageUp, Key::Home, Key::End, Key::Backspace, Key::Plus, Key::Minus, Key::Num0, Key::Num1, Key::Period, Key::Comma, Key::M, Key::S, Key::J, Key::L, Key::T, Key::F11, Key::F5, Key::Delete, Key::F2].map(|k| (k, none)).to_vec();
     keys.extend([Key::R, Key::Z, Key::Y, Key::E, Key::S, Key::B, Key::D].map(|k| (k, ctrl)));
+    keys.extend([(Key::PageUp, ctrl), (Key::PageDown, ctrl)]);
     keys.extend([(Key::R, ctrl | Modifiers::SHIFT), (Key::S, ctrl | Modifiers::SHIFT), (Key::Delete, Modifiers::SHIFT), (Key::Tab, none), (Key::Tab, Modifiers::SHIFT)]);
     for (key, modifiers) in keys {
         h.blur();

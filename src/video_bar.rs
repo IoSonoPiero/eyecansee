@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Rect, vec2};
 use crate::i18n::I18n;
 use crate::mpv;
 use crate::icons::Line;
-use crate::video_times::{JUMP_BACK, JUMP_ON, Part, Widths, parts};
+use crate::video_times::{JUMP_BACK, JUMP_ON, Part, Widths, chapter_after, chapter_at, parts, shown_chapters};
 
 /// Height of the bar under the video.
 pub(crate) const BAR: f32 = 40.0;
@@ -38,6 +38,8 @@ pub(crate) enum Ask {
     TimeLeft,
     /// Seconds back (less than 0) or forward (#374).
     Jump(f64),
+    /// The next chapter (true) or the previous one (#374).
+    Chapter(bool),
 }
 
 /// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
@@ -53,14 +55,18 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
         let time = crate::video_times::time_text(pos, length, bar.time_left);
         let end = crate::video_times::ends_at(bar.now, pos, length).map(|t| i18n.t_args("video-ends-at", &[("time", &t.strftime("%H:%M").to_string())]));
         let widths = widths(ui, &time, end.as_deref());
-        for part in parts(ui.available_width(), &widths) {
+        let all = player.chapters();
+        let chapters = shown_chapters(&all);
+        for part in parts(ui.available_width(), &widths, !chapters.is_empty()) {
             match part {
+                Part::ChapterBack if icon_button(ui, Line::ChapterBack, &i18n.t("video-chapter-back"), true) => asks.push(Ask::Chapter(false)),
                 Part::Back if jump_button(ui, Line::JumpBack, JUMP_BACK, &i18n.t("video-back")) => asks.push(Ask::Jump(-JUMP_BACK)),
                 Part::Play if play_button(ui, player, i18n, bar) => asks.push(Ask::Toggle),
                 Part::On if jump_button(ui, Line::JumpOn, JUMP_ON, &i18n.t("video-on")) => asks.push(Ask::Jump(JUMP_ON)),
+                Part::ChapterOn if icon_button(ui, Line::ChapterOn, &i18n.t("video-chapter-on"), chapter_after(chapters, pos).is_some()) => asks.push(Ask::Chapter(true)),
                 Part::Time if time_label(ui, time.clone(), i18n, bar) => asks.push(Ask::TimeLeft),
                 Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), bar.now),
-                Part::Timeline(width) if timeline(ui, player, pos, length, width) => asks.push(Ask::Sought),
+                Part::Timeline(width) if timeline(ui, player, (pos, length), width, chapters, i18n) => asks.push(Ask::Sought),
                 Part::Mute => mute_button(ui, player, &mut *mute, i18n),
                 Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
                 _ => {}
@@ -79,6 +85,12 @@ fn play_button(ui: &mut egui::Ui, player: &mpv::Player, i18n: &I18n, bar: &Bar) 
     let paused = bar.held.is_some() || player.paused();
     let (icon, tip) = if paused { (crate::icons::Line::Play, "video-play") } else { (crate::icons::Line::Pause, "video-pause") };
     ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT))).on_hover_text(i18n.t(tip)).clicked()
+}
+
+/// A button of the bar with a line icon and its tip, `on` or greyed out: true when clicked.
+fn icon_button(ui: &mut egui::Ui, icon: Line, tip: &str, on: bool) -> bool {
+    let r = ui.add_enabled(on, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT)));
+    r.on_hover_text(tip).on_disabled_hover_text(tip).clicked()
 }
 
 /// A jump button: the turning arrow with the seconds written inside, as Jellyfin's (drawn in the
@@ -120,8 +132,9 @@ fn end_label(ui: &mut egui::Ui, text: String, now: jiff::civil::Time) {
     ui.ctx().request_repaint_after(std::time::Duration::from_secs((60 - i64::from(now.second().clamp(0, 59))) as u64));
 }
 
-/// The timeline, `width` points wide: a click or a drag moves the video there. True when it did.
-fn timeline(ui: &mut egui::Ui, player: &mpv::Player, pos: f64, length: f64, width: f32) -> bool {
+/// The timeline, `width` points wide, a mark at the start of each chapter: a click or a drag moves
+/// the video there. True when it did.
+fn timeline(ui: &mut egui::Ui, player: &mpv::Player, (pos, length): (f64, f64), width: f32, chapters: &[mpv::Chapter], i18n: &I18n) -> bool {
     let mut sought = false;
     ui.spacing_mut().slider_width = width;
     let mut at = pos;
@@ -154,11 +167,33 @@ fn timeline(ui: &mut egui::Ui, player: &mpv::Player, pos: f64, length: f64, widt
         sought = true;
     }
     ui.data_mut(|d| d.insert_temp(id, target));
-    // The time under the pointer, before clicking (#165).
+    chapter_marks(ui, r.rect.center().y, track, length, chapters);
+    // The time under the pointer, before clicking (#165), with its chapter's name (#374).
     if let Some(p) = r.hover_pos() {
-        r.on_hover_text_at_pointer(mpv::clock(time_at(p.x, track, length)));
+        let at = time_at(p.x, track, length);
+        r.on_hover_text_at_pointer(pointed(at, chapters, i18n));
     }
     sought
+}
+
+/// A short line across the timeline at the start of each chapter but the first (#374).
+fn chapter_marks(ui: &egui::Ui, y: f32, track: egui::Rangef, length: f64, chapters: &[mpv::Chapter]) {
+    if length <= 0.0 {
+        return;
+    }
+    let stroke = egui::Stroke::new(2.0, Color32::from_gray(245));
+    for c in chapters.iter().filter(|c| c.start > 0.0 && c.start < length) {
+        let x = track.min + (c.start / length) as f32 * track.span();
+        ui.painter().line_segment([egui::pos2(x, y - 5.0), egui::pos2(x, y + 5.0)], stroke);
+    }
+}
+
+/// The tip of the timeline at `at`: its time, and the name of its chapter ("Chapter 3" for one
+/// without a title).
+fn pointed(at: f64, chapters: &[mpv::Chapter], i18n: &I18n) -> String {
+    let Some(i) = chapter_at(chapters, at) else { return mpv::clock(at) };
+    let name = chapters[i].title.clone().unwrap_or_else(|| i18n.t_args("video-chapter-number", &[("n", &(i + 1).to_string())]));
+    i18n.t_args("video-timeline-chapter", &[("time", &mpv::clock(at)), ("chapter", &name)])
 }
 
 /// How many times slower than the pointer a drag with Shift moves the time (#165).

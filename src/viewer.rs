@@ -134,29 +134,10 @@ impl App {
         let video = self.viewing_video() || self.playing_motion();
         // On a 3D model the arrows turn it.
         let model = self.viewed_mesh().is_some();
-        // On a video Ctrl and the arrows jump back and forward (issue #10), not to another file: taken
-        // first, so the arrows left below are those without Ctrl.
+        // The player's keys, taken first: Ctrl and the arrows jump back and forward (issue #10), not
+        // to another file, so the arrows left below are those without Ctrl.
         if video {
-            let jumps = ctx.input_mut(take_jumps);
-            if jumps != 0 {
-                self.video_jump(jumps as f64 * crate::video::JUMP);
-            }
-            // . and , one frame forward and back, paused (#165, as in mpv).
-            let frames = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, Key::Period) as i32 - i.count_and_consume_key(egui::Modifiers::NONE, Key::Comma) as i32);
-            for _ in 0..frames.unsigned_abs() {
-                self.video_frame_step(frames > 0);
-            }
-            // J and L, and the buttons beside Play: 10 seconds back, 30 forward (#374, as Jellyfin).
-            let (back, on) = ctx.input_mut(|i| (i.count_and_consume_key(egui::Modifiers::NONE, Key::J), i.count_and_consume_key(egui::Modifiers::NONE, Key::L)));
-            // Added up: a second jump in the same frame would start from the same time.
-            let by = on as f64 * crate::video_times::JUMP_ON - back as f64 * crate::video_times::JUMP_BACK;
-            if by != 0.0 {
-                self.video_jump(by);
-            }
-            // T: the time left in place of the length, and back (#374).
-            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
-                self.toggle_time_left();
-            }
+            self.player_keys(ctx);
         }
         let (next, prev, first, last, close, space) = ctx.input(|i| {
             let any = |keys: &[Key]| keys.iter().any(|k| i.key_pressed(*k));
@@ -218,6 +199,38 @@ impl App {
         }
         // Ctrl+R and Ctrl+Shift+R: in `global_keys`, for the grid too.
         self.save_keys(ctx);
+    }
+
+    /// The keys of a video or an audio file in the viewer, taken before those of the viewer:
+    /// jumps, frames, chapters, the time left (#10, #165, #374).
+    fn player_keys(&mut self, ctx: &egui::Context) {
+        let jumps = ctx.input_mut(take_jumps);
+        if jumps != 0 {
+            self.video_jump(jumps as f64 * crate::video::JUMP);
+        }
+        // . and , one frame forward and back, paused (#165, as in mpv).
+        let frames = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, Key::Period) as i32 - i.count_and_consume_key(egui::Modifiers::NONE, Key::Comma) as i32);
+        for _ in 0..frames.unsigned_abs() {
+            self.video_frame_step(frames > 0);
+        }
+        // Ctrl + Page Down and Up: next and previous chapter (#374), taken before Page Down and
+        // Up alone (next and previous file), which read them with Ctrl too; without chapters
+        // they do nothing.
+        let chapters = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageDown) as i32 - i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageUp) as i32);
+        if chapters != 0 {
+            self.video_chapter(chapters > 0);
+        }
+        // J and L, and the buttons beside Play: 10 seconds back, 30 forward (#374, as Jellyfin).
+        let (back, on) = ctx.input_mut(|i| (i.count_and_consume_key(egui::Modifiers::NONE, Key::J), i.count_and_consume_key(egui::Modifiers::NONE, Key::L)));
+        // Added up: a second jump in the same frame would start from the same time.
+        let by = on as f64 * crate::video_times::JUMP_ON - back as f64 * crate::video_times::JUMP_BACK;
+        if by != 0.0 {
+            self.video_jump(by);
+        }
+        // T: the time left in place of the length, and back (#374).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
+            self.toggle_time_left();
+        }
     }
 
     /// Ctrl+S and Ctrl+Shift+S: Ctrl+Shift+S only where Save as… is on (not on a video or an audio

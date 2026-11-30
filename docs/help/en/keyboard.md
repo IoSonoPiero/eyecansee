@@ -106,6 +106,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Space | Play and pause |
 | **Ctrl + ←**, **Ctrl + →** | 5 seconds back, forward |
 | J, L | 10 seconds back, 30 seconds forward |
+| **Ctrl + Page Up**, **Ctrl + Page Down** | Previous, next chapter (a video or audio file with chapters) |
 | **.**, **,** | One frame forward, back (paused; not on an audio file) |
 | T | Time left or length |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the video right, left (see [Rotating and flipping](rotate.md)) |

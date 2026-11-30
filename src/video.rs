@@ -95,6 +95,25 @@ impl App {
         }
     }
 
+    /// Ctrl + Page Down and Up and the chapter buttons (#374): the start of the next chapter, or of
+    /// the one the video is in (the one before, near its start). Nothing without chapters.
+    pub(crate) fn video_chapter(&mut self, on: bool) {
+        use crate::video_times::{chapter_after, chapter_before, shown_chapters};
+        if let Some(Playing { player: Ok(p), back, .. }) = &mut self.video {
+            let all = p.chapters();
+            let chapters = shown_chapters(&all);
+            if chapters.is_empty() {
+                return;
+            }
+            let from = back.leave(p).unwrap_or_else(|| p.position());
+            let to = if on { chapter_after(chapters, from) } else { Some(chapter_before(chapters, from)) };
+            if let Some(to) = to {
+                log!("video: {} chapter, from {from:.3} s to {to:.3} s", if on { "next" } else { "previous" });
+                p.seek(to, true);
+            }
+        }
+    }
+
     /// . and , in the viewer of a video: one frame forward or back, paused (#165, as in mpv). The
     /// frames back come from frames kept in memory (`video_back`), . too while there are some.
     pub(crate) fn video_frame_step(&mut self, forward: bool) {
@@ -241,6 +260,7 @@ impl App {
                 }
                 Ask::TimeLeft => self.toggle_time_left(),
                 Ask::Jump(seconds) => self.video_jump(seconds),
+                Ask::Chapter(on) => self.video_chapter(on),
             }
         }
     }
