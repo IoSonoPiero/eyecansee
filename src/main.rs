@@ -88,6 +88,7 @@ mod ftp;
 mod gps_track;
 mod gpu_start;
 mod grid;
+mod grid_keys;
 mod help;
 mod help_search;
 mod host_question;
