@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, GetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_PROTECTED, SetFileSecurityW, UNPROTECTED_DACL_SECURITY_INFORMATION};
+use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, GetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SetFileSecurityW, SetSecurityDescriptorControl, UNPROTECTED_DACL_SECURITY_INFORMATION};
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW, WIN32_FIND_STREAM_DATA};
 
 /// The attributes a file can be given back (the others belong to the disk: compressed, sparse…).
@@ -68,10 +68,17 @@ pub(super) fn give(like: &Like, file: &Path) {
         }
     }
     if let Some(sd) = &like.security {
-        let sd = sd.as_ptr() as *mut core::ffi::c_void;
+        let mut sd = sd.clone();
+        let sd = sd.as_mut_ptr() as *mut core::ffi::c_void;
         let (mut control, mut revision) = (0u16, 0u32);
         // SAFETY: a self-relative descriptor read by `GetFileSecurityW`, alive for the calls.
-        let protected = unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) } != 0 && control & SE_DACL_PROTECTED != 0;
+        let read = unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) } != 0;
+        let protected = read && control & SE_DACL_PROTECTED != 0;
+        // `SetFileSecurityW` drops "auto-inherited" unless asked for it again (seen in winvm, 30/11).
+        if read && control & SE_DACL_AUTO_INHERITED != 0 {
+            // SAFETY: as above; the copy is ours to change.
+            unsafe { SetSecurityDescriptorControl(sd, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ) };
+        }
         let info = DACL_SECURITY_INFORMATION | if protected { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
         // SAFETY: as above, with a NUL-terminated wide string.
         if unsafe { SetFileSecurityW(path.as_ptr(), info, sd) } == 0 {
