@@ -228,7 +228,7 @@ impl App {
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
     fn plan(&mut self, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
-        if self.transfer.is_some() || self.paste_ask.is_some() || self.asking() {
+        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.asking() {
             return Plan::Busy;
         }
         let Some(to) = self.dest(d, &t.to) else { return Plan::Refused };

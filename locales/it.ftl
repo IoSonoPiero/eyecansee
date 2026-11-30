@@ -30,6 +30,20 @@ video-pause = Pausa (Spazio)
 video-mute = Silenzia (M)
 video-unmute = Riattiva l'audio (M)
 video-volume = Volume { $volume } (frecce su e giù, rotellina del mouse sul video)
+video-time-left = Mostra il tempo che manca (T)
+video-time-total = Mostra la durata (T)
+video-ends-at = Finisce alle { $time }
+video-back = 10 secondi indietro (J)
+video-on = 30 secondi avanti (L)
+video-chapter-back = Capitolo precedente (Ctrl + Pag↑)
+video-chapter-on = Capitolo successivo (Ctrl + Pag↓)
+video-chapter-number = Capitolo { $n }
+video-timeline-chapter = { $time } · { $chapter }
+video-speed = Velocità
+video-speed-normal = Normale
+video-speed-tip = Velocità: { $speed } (Maiusc + , e Maiusc + .)
+video-full = Schermo intero (F11)
+video-leave-full = Esci dallo schermo intero (F11)
 video-no-audio = Questo video non ha l'audio
 video-not-video = Il file non è un video, o è rovinato.
 video-no-frame = Nessun fotogramma si può mostrare: il video è rovinato.
@@ -166,6 +180,9 @@ help-nothing-found = Nessun risultato.
 help-previous-match = Risultato precedente
 help-next-match = Risultato successivo
 menu-copy = Copia
+menu-undo = Annulla
+menu-undo-move = Annulla lo spostamento
+menu-undo-copy = Annulla la copia
 menu-cut = Taglia
 menu-paste = Incolla
 menu-paste-into = Incolla in questa cartella
@@ -266,6 +283,45 @@ transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir 
 transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima di Annulla.
 transfer-done-before-error = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'interruzione.
 transfer-moved-before-error = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'interruzione.
+# Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
+undo-moving-title = Annullo lo spostamento
+undo-copying-title = Annullo la copia
+undo-counts = { $n } di { $total } elementi
+undo-moved = { $n ->
+    [one] **1 elemento** rimesso in **{ $dir }**.
+   *[other] **{ $n } elementi** rimessi in **{ $dir }**.
+}
+undo-trashed = { $n ->
+    [one] **1 copia** spostata nel cestino.
+   *[other] **{ $n } copie** spostate nel cestino.
+}
+undo-partly-title = Annullato in parte
+undo-stopped-title = Annullamento fermato
+undo-stopped-rest = Il resto si può ancora annullare con **Ctrl + Z**.
+undo-changed-heading = { $n ->
+    [one] 1 elemento lasciato com'è:
+   *[other] { $n } elementi lasciati come sono:
+}
+undo-changed-why-move = { $n ->
+    [one] È stato cambiato, rinominato o tolto dopo lo spostamento.
+   *[other] Sono stati cambiati, rinominati o tolti dopo lo spostamento.
+}
+undo-changed-why-copy = { $n ->
+    [one] È stato cambiato, rinominato o tolto dopo la copia.
+   *[other] Sono stati cambiati, rinominati o tolti dopo la copia.
+}
+undo-taken-heading = { $n ->
+    [one] 1 elemento non rimesso al suo posto:
+   *[other] { $n } elementi non rimessi al loro posto:
+}
+undo-taken-why = { $n ->
+    [one] Nella sua cartella c'è già un elemento con quel nome.
+   *[other] Nelle loro cartelle ci sono già elementi con quei nomi.
+}
+undo-failed-heading = { $n ->
+    [one] 1 elemento non annullato per un errore:
+   *[other] { $n } elementi non annullati per un errore:
+}
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto
 transfer-links-heading = { $n ->
@@ -1023,10 +1079,10 @@ hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: s
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti delle barre | F1: guida
 hint-image = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pano = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-grid = Frecce: sposta | Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera | Esc: chiudi la casella, poi il filtro | Ctrl + I: filtro, solo i nomi che corrispondono | Ctrl + A: seleziona tutto | Tab, Maiusc + Tab: elemento successivo, precedente, poi i dispositivi e le cartelle | ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un dispositivo: lo apre | Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Trascina su una cartella: sposta lì (su un altro dispositivo: copia) | Ctrl, Maiusc quando lasci: copia, sposta | Esc durante il trascinamento: annulla | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine | Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
+hint-grid = Frecce: sposta | Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera | Esc: chiudi la casella, poi il filtro | Ctrl + I: filtro, solo i nomi che corrispondono | Ctrl + A: seleziona tutto | Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnalibri, i dispositivi e le cartelle | ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un segnalibro o un dispositivo: lo apre | Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Z: annulla l'ultimo spostamento o copia di file | Trascina su una cartella: sposta lì (su un altro dispositivo: copia) | Ctrl, Maiusc quando lasci: copia, sposta | Esc durante il trascinamento: annulla | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine | Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
 hint-dup = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte) | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
-hint-video = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | . ,: un fotogramma avanti, indietro | ↑ ↓, rotellina: volume | M: audio sì e no | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-audio = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | ↑ ↓, rotellina: volume | M: audio sì e no | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-video = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo | . ,: un fotogramma avanti, indietro | Maiusc + , .: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: audio sì e no | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-audio = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo | Maiusc + , .: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: audio sì e no | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-jobs = F6, poi Invio: annulla un lavoro (F6 di nuovo: il successivo)
 hint-help-open = F1, o Esc due volte: chiude la guida
 hint-options-open = Esc: chiude le Opzioni
@@ -2165,6 +2221,10 @@ off-save-drawing = Un disegno CAD non si salva sopra il suo file: Salva come… 
 off-save-played = Niente da salvare: prima ruota il video; i file audio non si modificano nel visore.
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
+off-undo-nothing = Nessuno spostamento o copia di file da annullare.
+off-undo-remote = L'ultimo spostamento o copia era con un telefono o un server.
+    Si annullano solo quelli tra cartelle di questo computer.
+off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
 off-trash-clip = Gli elementi del cestino non si tagliano né si copiano: prima ripristinali.
 off-trash-rename = Gli elementi del cestino non si rinominano: prima ripristinali.
 off-trash-change = Un file del cestino non si modifica né si salva: prima ripristinalo.
@@ -2312,7 +2372,7 @@ tip-resize-text =
 tip-convert-video-title = Convertire i video
 tip-convert-video-text = I video passano dalla stessa finestra **Converti…** delle foto: un altro formato, una misura più piccola, ruotati, o un pezzo breve come GIF. Nel clic destro ci sono anche **Copia senza audio** e **Salva l'audio in un file**. Il lavoro lo fa FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
 tip-bookmarks-title = Segnalibri
-tip-bookmarks-text = La **stella** accanto alla barra degli indirizzi fa della cartella aperta un segnalibro: una cartella del computer, di un telefono o di un server. Il menu a tendina **Segnalibri** lì accanto, o **Ctrl + Maiusc + D**, ti riporta lì con un clic.
+tip-bookmarks-text = La **stella** accanto alla barra degli indirizzi fa della cartella aperta un segnalibro: una cartella del computer, di un telefono o di un server. Il menu a tendina **Segnalibri** lì accanto, il blocco **Segnalibri** in cima al pannello a sinistra, o **Ctrl + Maiusc + D**, ti riporta lì con un clic.
 tip-metadata-title = Dove e quando è stata scattata una foto
 tip-metadata-text =
     Sotto la griglia, il pannello dei metadati mostra la fotocamera, la data dello scatto, l'esposizione e il luogo. **Apri sulla mappa** mostra il luogo su OpenStreetMap.
@@ -2352,3 +2412,9 @@ tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia cos
     { "**" }P**, o **Foto piatta** in basso a sinistra, lo mostra piatto; di nuovo **P** e torna la vista a 360°.
 tip-drag-title = Trascina i file su una cartella
 tip-drag-text = Trascina le foto selezionate su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostate, su un altro vengono copiate. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.
+tip-player-title = Velocità e capitoli
+tip-player-text =
+    La barra sotto un video non serve solo ad avviarlo e fermarlo.
+    - L'ingranaggio cambia la velocità, da 0,5× a 2×; anche **Maiusc + ,** e **Maiusc + .**
+    - Su un video con i capitoli, **Ctrl + Pag↑** e **Ctrl + Pag↓** vanno al precedente e al successivo.
+    - **J** e **L** vanno indietro di 10 secondi e avanti di 30; un clic sul tempo mostra il tempo che manca.

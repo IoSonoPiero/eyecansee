@@ -223,6 +223,16 @@ pub enum Line {
     /// A pasted piece over all the others, or under them (ours, as Lucide's arrows).
     ToFront,
     ToBack,
+    /// The video's jumps (#374): a turning arrow back and forward (Lucide's rotate-ccw and
+    /// rotate-cw); the bar writes the seconds inside (`video_bar::jump_button`), as Jellyfin.
+    JumpBack,
+    JumpOn,
+    /// Previous and next chapter of a video (#374), Lucide's skip-back and skip-forward.
+    ChapterBack,
+    ChapterOn,
+    /// Full screen in and out from the video's bar (#374), Lucide's maximize and minimize.
+    FullScreen,
+    LeaveFull,
 }
 
 macro_rules! lucide {
@@ -285,10 +295,6 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::SortAsc => lucide!("arrow-up-narrow-wide").into(),
         Line::SortDesc => lucide!("arrow-down-wide-narrow").into(),
         Line::Image => lucide!("image").into(),
-        Line::Play => lucide!("play").into(),
-        Line::Pause => lucide!("pause").into(),
-        Line::Volume => lucide!("volume-2").into(),
-        Line::Mute => lucide!("volume-x").into(),
         Line::Settings => lucide!("settings").into(),
         Line::Manual => lucide!("book-open").into(),
         Line::Quit => lucide!("log-out").into(),
@@ -307,6 +313,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Bookmark => lucide!("bookmark").into(),
         Line::Palette | Line::Puzzle => tab_svg(icon).into(),
         Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
+        Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
         Line::HeadOpen => own("M3 12h17M15 7l5 5-5 5"),
         Line::HeadDouble => format!(r#"{LINE}<path d="M9 12h6"/><path d="M10 7l-7 5 7 5zM14 7l7 5-7 5z" fill="currentColor"/></svg>"#).into(),
@@ -332,6 +339,27 @@ fn arrow(icon: Line) -> &'static str {
         Line::ToFront => "M5 3h14M12 21V8M7 13l5-5 5 5",
         _ => "M5 21h14M12 3v13M7 11l5 5 5-5",
     }
+}
+
+/// The icons of the bar under a video (#374).
+fn video_svg(icon: Line) -> std::borrow::Cow<'static, str> {
+    match icon {
+        Line::JumpBack | Line::JumpOn => jump_svg(icon == Line::JumpOn).into(),
+        Line::Pause => lucide!("pause").into(),
+        Line::Volume => lucide!("volume-2").into(),
+        Line::Mute => lucide!("volume-x").into(),
+        Line::ChapterBack => lucide!("skip-back").into(),
+        Line::ChapterOn => lucide!("skip-forward").into(),
+        Line::FullScreen => lucide!("maximize").into(),
+        Line::LeaveFull => lucide!("minimize").into(),
+        _ => lucide!("play").into(),
+    }
+}
+
+/// The jumps of a video (#374): Lucide's rotate-ccw and rotate-cw, as paths.
+fn jump_svg(on: bool) -> String {
+    let arrow = if on { "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5" } else { "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" };
+    format!(r#"{LINE}<path d="{arrow}" stroke-linejoin="round"/></svg>"#)
 }
 
 /// The filters of the editor, Lucide's icons.

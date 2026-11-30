@@ -1,6 +1,6 @@
 //! Bookmarks, as the "Directory hotlist" of Total Commander (issue #25): places to go back to with
-//! one click. The star next to the address bar adds; the drop-down beside it, the Bookmarks menu
-//! or Ctrl+Shift+D choose (Ctrl+D is Find duplicates). A bookmark is any address the address bar opens (a folder, a
+//! one click. The star next to the address bar adds; the drop-down beside it, the Bookmarks menu,
+//! the block at the top of the left panel (`bookmark_panel`, #351) or Ctrl+Shift+D choose (Ctrl+D is Find duplicates). A bookmark is any address the address bar opens (a folder, a
 //! disk, a phone's folder, a server's folder, an image), kept as the bar shows it (never with a
 //! password) in `settings.json`, and opened as if typed there. One that cannot be opened (a
 //! folder gone, a disk or phone not connected) is said so in a message, never removed.
@@ -43,6 +43,8 @@ pub(crate) struct State {
     menu: Option<(egui::Id, egui::Id)>,
     /// The menu was opened from the keyboard: the button has the focus until it closes.
     keyed: bool,
+    /// The bookmark highlighted in the left panel came from the keyboard: scroll to it once (#351).
+    pub(crate) scroll_to_row: bool,
 }
 
 /// The same place, with or without the separator at the end.
@@ -104,7 +106,7 @@ pub(crate) fn missing(address: &str, devices: &[Device]) -> Option<&'static str>
 
 impl App {
     /// The address of what is open: the image in the viewer, otherwise the folder.
-    fn here(&self) -> String {
+    pub(crate) fn here(&self) -> String {
         match self.viewing.and_then(|i| self.files().get(i)) {
             Some(f) => self.display(&f.path),
             None => self.display(&self.dir),
@@ -224,6 +226,7 @@ impl App {
             Act::Bookmark(i) => self.open_bookmark(ctx, i),
             Act::AddBookmark(path) => self.add_bookmark(ctx, path.as_deref()),
             Act::RemoveBookmark(path) => self.remove_bookmark(ctx, path.as_deref()),
+            Act::RemoveBookmarkAt(i) => self.remove_bookmark_at(ctx, i),
             Act::Bookmarks => self.bookmarks.configuring = true,
             _ => {}
         }
@@ -264,7 +267,17 @@ impl App {
     /// The lit star clicked (or "Remove from the bookmarks" on the folder `path` of a right-click
     /// menu): the place is no longer a bookmark; the status bar says so.
     fn remove_bookmark(&mut self, ctx: &egui::Context, path: Option<&str>) {
-        let Some(i) = position(&self.settings.bookmarks, &self.place(path)) else { return };
+        if let Some(i) = position(&self.settings.bookmarks, &self.place(path)) {
+            self.remove_bookmark_at(ctx, i);
+        }
+    }
+
+    /// The bookmark at `i` is no longer one (also from the left panel, #351); the status bar
+    /// says so.
+    fn remove_bookmark_at(&mut self, ctx: &egui::Context, i: usize) {
+        if i >= self.settings.bookmarks.len() {
+            return;
+        }
         let gone = self.settings.bookmarks.remove(i);
         log!("bookmark removed: {:?}", gone.address);
         self.settings.save();

@@ -1,7 +1,9 @@
-# Playing a video: Bees on flowers in the viewer, with the player's bar.
-open /home/demo/Pictures/Holiday
+# Playing a video: a video with chapters (Documents/Lesson) in the viewer, with the player's bar:
+# the chapters' buttons and marks, the jumps, the time and the end time, the gear and Full screen.
+open /home/demo/Documents/Lesson
 width 1000
-2 open Bees on flowers.webm
+2 open Bees, in chapters.mkv
+5 key L
 6 move 600 500 0.3
 7 shot
 7.5 end

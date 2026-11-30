@@ -54,6 +54,20 @@ Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (g
 
 **Annulla** nel riquadro ferma la copia. I file già copiati restano; il file in corso non resta scritto a metà. Quando si copia verso un telefono, Annulla aspetta la fine del file in corso, perché un telefono che riceve mezzo file smette di rispondere.
 
+## Annullare uno spostamento o una copia
+
+**Ctrl + Z** nella griglia, oppure **Modifica > Annulla lo spostamento** (**Annulla la copia** dopo una copia), annulla l'ultimo spostamento o l'ultima copia di file, fatti trascinando o con **Ctrl + C**, **Ctrl + X** e **Ctrl + V**.
+
+- Annullare uno spostamento rimette i file e le cartelle nella cartella da cui venivano, con i loro nomi.
+- Annullare una copia manda le copie nel cestino (vedi [Eliminare e cestino](delete.md)); gli originali restano dove sono.
+- Si annulla solo l'ultimo spostamento o l'ultima copia, e una volta sola. Resta pronto anche se intanto apri altre cartelle.
+- Solo tra cartelle dei dischi di questo computer, dischi esterni compresi. Dopo uno spostamento o una copia con un telefono o un server, o con una cartella aperta tramite il file manager (gvfs), **Annulla** è spento, e il suo suggerimento dice perché.
+- Un elemento cambiato, rinominato o tolto dopo lo spostamento o la copia resta com'è; lo stesso per un elemento la cui cartella di partenza contiene ora un altro elemento con lo stesso nome. Una cartella conta come cambiata quando dentro è stato aggiunto, tolto o cambiato qualcosa. Un messaggio alla fine li elenca (i primi dieci, poi quanti altri; ![Copia il messaggio](icon://copy) copia tutti i nomi). Se non resta fuori niente, la barra di stato dice quanti elementi sono stati rimessi a posto o mandati nel cestino.
+- In una cartella unita a una già presente (**Unisci**) si annulla solo ciò che lo spostamento o la copia ha portato: ciò che c'era prima resta.
+- Anche un file che ne ha sostituito un altro (**Sostituisci**) viene annullato, ma il file sostituito non torna.
+- Rimettere a posto da un altro disco copia di nuovo i file: dopo un attimo un riquadro in basso a destra mostra a che punto è, e **Annulla** lo ferma. Ciò che non è ancora stato rimesso a posto si può annullare ancora con **Ctrl + Z**.
+- Nel visore **Ctrl + Z** annulla le rotazioni e le riflessioni non salvate (vedi [Ruotare e riflettere](rotate.md)).
+
 ## Da sapere
 
 - Il file `.xmp` di una foto (il suo "sidecar", vedi [Informazioni sul file](metadata.md)) va insieme alla foto, anche da un dispositivo all'altro: con **Tieni entrambi** prende il nome nuovo della foto ("IMG_0001 (2).CR2" con "IMG_0001 (2).CR2.xmp"), con **Sostituisci** sostituisce quello che c'è. Un nome occupato nella destinazione solo da un file `.xmp` conta come un nome che c'è già. Annullando a metà, una foto non resta mai senza il suo file `.xmp` nella cartella da cui partiva.

@@ -18,6 +18,7 @@ Un segnalibro nuovo prende il nome della cartella o della foto; per la cima di u
 
 - Fai clic su ![Segnalibri](icon://bookmark) **Segnalibri**, la tendina subito dopo la stella, e scegli un segnalibro. Se passi col mouse su un segnalibro, compare il suo indirizzo.
 - Oppure usa il menu **Segnalibri** nella barra dei menu.
+- Oppure fai clic sul segnalibro nel blocco **Segnalibri**, in cima al pannello a sinistra (vedi [Cartelle e pannello laterale](folders.md)). Il blocco c'è appena hai un segnalibro. Ogni segnalibro ha un'icona che dice dove si trova: una cartella ![Cartella](icon://color-folder), una foto ![Foto](icon://color-picture), un disco o una chiavetta ![Disco](icon://color-disk), un telefono ![Telefono](icon://color-phone) o un server ![Server](icon://color-server). Il segnalibro del posto aperto è evidenziato. **Tab** arriva al blocco dall'ultimo elemento della griglia; **↓** e **↑** passano da un segnalibro all'altro e **Invio** apre quello evidenziato.
 - Oppure premi **Ctrl + Maiusc + D**: si apre la tendina; la freccia **Giù** entra nell'elenco e **Invio** apre il segnalibro scelto.
 
 Un segnalibro si apre proprio come se avessi scritto il suo indirizzo nella barra degli indirizzi: un server chiede la sua password o la password principale come al solito, e per una foto ruotata e non salvata EyeCanSee chiede prima cosa fare.
@@ -26,14 +27,16 @@ Un segnalibro si apre proprio come se avessi scritto il suo indirizzo nella barr
 
 Quando il posto aperto è un segnalibro, la stella è accesa e piena, ![Togli dai segnalibri](icon://star-filled): un clic sulla stella lo toglie. La barra di stato lo conferma.
 
+Nel blocco **Segnalibri** del pannello a sinistra, un clic destro su un segnalibro offre **Apri**, **Configura…** (vedi sotto) e ![Togli dai segnalibri](icon://star-filled) **Togli dai segnalibri**.
+
 Su una cartella che è già un segnalibro, il menu del clic destro offre ![Togli dai segnalibri](icon://star-filled) **Togli dai segnalibri**, con la stella piena, al posto di Aggiungi, che ha quella vuota.
 
 ## Configura
 
-**Configura…**, in fondo alla tendina e al menu Segnalibri, apre l'elenco dei tuoi segnalibri, un riquadro per ciascuno, con il nome e sotto l'indirizzo:
+**Configura…**, in fondo alla tendina e al menu Segnalibri, e nel menu del clic destro di un segnalibro nel pannello a sinistra, apre l'elenco dei tuoi segnalibri, un riquadro per ciascuno, con il nome e sotto l'indirizzo:
 
 - ![Cambia nome e indirizzo](icon://pencil) cambia il nome e l'indirizzo. **Fatto** o **Invio** chiudono la modifica. Una password scritta nell'indirizzo non viene conservata.
-- ![Sposta su](icon://chevron-up) e ![Sposta giù](icon://chevron-down) spostano il segnalibro più in alto o più in basso nell'elenco.
+- ![Sposta su](icon://chevron-up) e ![Sposta giù](icon://chevron-down) spostano il segnalibro più in alto o più in basso nell'elenco (e nel pannello a sinistra).
 - ![Togli dai segnalibri](icon://trash) lo toglie.
 
 Le modifiche si salvano quando chiudi la finestra con **Chiudi** o **Esc**.

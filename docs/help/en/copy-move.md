@@ -54,6 +54,20 @@ On Linux, in a folder opened through the file manager's connection (gvfs, for ex
 
 **Cancel** in the box stops the copy. The files already copied stay; the file being copied is not left half-written. When copying to a phone, Cancel waits for the end of the file being copied, because a phone that receives half a file stops answering.
 
+## Undoing a move or a copy
+
+**Ctrl + Z** in the grid, or **Edit > Undo move** (**Undo copy** after a copy), undoes the last move or copy of files, made by dragging or with **Ctrl + C**, **Ctrl + X** and **Ctrl + V**.
+
+- Undoing a move puts the files and folders back in the folder they came from, under their own names.
+- Undoing a copy moves the copies to the trash (see [Deleting and the trash](delete.md)); the originals stay where they are.
+- Only the last move or copy can be undone, and only once. It stays ready while you open other folders.
+- Only between folders of this computer's disks, external disks included. After a move or a copy with a phone or a server, or with a folder opened through the file manager's connection (gvfs), **Undo** is greyed out, and its tip says why.
+- An item changed, renamed or removed since the move or the copy is left as it is; so is an item whose folder of origin now holds another one with the same name. A folder counts as changed when something inside it was added, removed or changed. A message at the end names them (the first ten, then how many more; ![Copy the message](icon://copy) copies every name). With nothing left out, the status bar says how many items were put back or sent to the trash.
+- In a folder merged into one already there (**Merge**), only what the move or the copy brought is undone: what was there before stays.
+- A file that replaced another (**Replace**) is undone too, but the file it replaced does not come back.
+- Moving back from another disk copies the files again: after a moment a box at the bottom right shows how far it is, and **Cancel** stops it. What was not put back yet can still be undone with **Ctrl + Z**.
+- In the viewer, **Ctrl + Z** undoes the turns and flips not saved (see [Rotating and flipping](rotate.md)).
+
 ## Things to know
 
 - A photo's `.xmp` file (its "sidecar", see [Image information](metadata.md)) goes with it, even from one device to another: with **Keep both** it takes the photo's new name ("IMG_0001 (2).CR2" with "IMG_0001 (2).CR2.xmp"), with **Replace** it replaces the one there. A name taken only by an `.xmp` file in the destination counts as a name already there. Cancelled halfway, a photo is never left without its own `.xmp` file in the folder it came from.

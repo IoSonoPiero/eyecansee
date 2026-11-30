@@ -69,6 +69,22 @@ pub struct Progress {
     pub staging: Mutex<Option<Staging>>,
     /// A copy the phone makes by itself inside one storage: its window is a modal (`by_phone`).
     pub by_phone: ByPhone,
+    /// What the paste did, item by item, as it went (also when it stopped halfway), for Undo (#377).
+    pub did: Mutex<Vec<crate::file_undo::Did>>,
+    /// The undo of this paste, made at its end (`file_undo::seal`); unset when it did nothing.
+    pub undo: OnceLock<crate::file_undo::Last>,
+}
+
+impl Progress {
+    /// `from` arrived whole as `to` (`file_undo::Did::Item`).
+    pub(super) fn arrived(&self, from: &str, to: &str) {
+        self.did.lock().unwrap().push(crate::file_undo::Did::Item { from: from.to_string(), to: to.to_string() });
+    }
+
+    /// The folder `to` made by a merge for `from` (`file_undo::Did::Dir`).
+    pub(super) fn made_dir(&self, from: &str, to: &str) {
+        self.did.lock().unwrap().push(crate::file_undo::Did::Dir { from: from.to_string(), to: to.to_string() });
+    }
 }
 
 /// What the copy box shows (`Progress::phase`).

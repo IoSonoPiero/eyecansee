@@ -12,7 +12,9 @@ public domain or CC0 from Wikimedia Commons. In Pictures/Phone backup IMG_0001-0
 of Moth, Iceberg, Sunset; on the USB stick IMG_0101-0108.jpg of Lake Sherburne, North Cascades,
 Grand Canyon, Wilder Kaiser, Apple blossoms, Quebec City, Iceberg, Moth; on the external disk, in
 Pictures, Denali, Grand Canyon, Iceberg, Lake Sherburne, Orchid, Quebec City, Sunset, Wilderness, and
-Moth in the folder's trash (.EyeCanSee-trash, for the strip of the trash). The phone scenes copy the
+Moth in the folder's trash (.EyeCanSee-trash, for the strip of the trash). Documents/Lesson/Bees, in
+chapters.mkv (the player's bar): Bees on flowers.webm with six chapters, made by stage.sh with ffmpeg.
+The phone scenes copy the
 same photos and Bees on flowers.webm into DCIM/EyeCanSee-guida on the phone. Lake Garda.dng (Pictures/Holiday, the metadata panel, with
 the GPS position the phone wrote): the Google Pixel 6 Pro file of raw.pixls.us, CC0, in the test
 files as formati/RAW/Google - Pixel 6 Pro - 16bit (4-3).dng.
