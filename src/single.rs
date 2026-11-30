@@ -10,6 +10,12 @@
 //! window is not made yet (then the start waits longer), then `ok` once the window took it, `no`
 //! if it did not in time, `again` if the copy is closing or busy (the start tries again). A copy
 //! of 0.77.0 or before closes without a word once it read the address: taken, as then.
+//!
+//! Linux: after the address the start sends a second line, `activation <token>`, with the token the
+//! program that started it gave (`XDG_ACTIVATION_TOKEN`, empty if none): on Wayland the copy's
+//! window comes to the front only with it (#368). A copy of 0.78.0 or before
+//! reads the first line only; a start of 0.78.0 or before sends no second line, and the copy waits
+//! `NEXT` for it. Windows: the address alone, as before (named pipes have no time limits).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -30,6 +36,16 @@ const LONGEST: u64 = 64 * 1024;
 /// A connection that sends nothing is dropped after this. Named pipes have no time limits: there
 /// it only keeps its own thread until the other side closes it.
 const READ: Duration = Duration::from_secs(2);
+/// Linux: how long the copy waits for the line of the token once it has the address. A start
+/// writes both at once, so they arrive together; one of 0.78.0 or before sends no token, and
+/// waits for its answer meanwhile (`TIMES`).
+#[cfg(unix)]
+const NEXT: Duration = Duration::from_millis(300);
+/// The line of the token begins with this word and a space.
+#[cfg(unix)]
+const ACTIVATION: &str = "activation";
+/// The longest token taken: compositors give a few dozen characters.
+const TOKEN_LONGEST: usize = 4096;
 /// Connections served at once; more are told `again`.
 const AT_ONCE: usize = 64;
 /// Hand-over and listening tried in turn: the name can be taken between the two, or a copy
@@ -101,24 +117,27 @@ pub enum Start {
 }
 
 /// At the start of `main`: hands `address` ("" = none: just come forward) to a copy running, or
-/// becomes the copy, before the window is made.
+/// becomes the copy, before the window is made. The activation token is handed over with it, and
+/// left in the environment: a start that opens its own window uses it there (egui-winit).
 pub fn start(address: &str) -> Start {
     if multi() {
         log!("single instance: off (EYECANSEE_MULTI)");
         return Start::Alone;
     }
-    start_on(&socket(), address)
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| token_ok(t));
+    log!("single instance: activation token {}", if token.is_some() { "given" } else { "not given" });
+    start_on(&socket(), address, token.as_deref())
 }
 
 /// `start` on `socket`. Two starts at once both find nobody: one makes the name, the other finds
 /// it taken and hands its address over to it (audit 1.10).
-fn start_on(socket: &str, address: &str) -> Start {
-    start_within(socket, address, TIMES)
+fn start_on(socket: &str, address: &str, token: Option<&str>) -> Start {
+    start_within(socket, address, token, TIMES)
 }
 
-fn start_within(socket: &str, address: &str, times: Times) -> Start {
+fn start_within(socket: &str, address: &str, token: Option<&str>, times: Times) -> Start {
     for attempt in 1..=ATTEMPTS {
-        match hand_over_within(socket, address, times) {
+        match hand_over_within(socket, address, token, times) {
             Handover::Done => return Start::HandedOver,
             Handover::Silent | Handover::Foreign => return Start::NextTo,
             Handover::Again => std::thread::sleep(PAUSE),
@@ -156,17 +175,17 @@ enum Step {
 /// `address` given to the copy listening on `socket`, within `TIMES` (#192).
 #[cfg(test)]
 fn hand_over_to(socket: &str, address: &str) -> Handover {
-    hand_over_within(socket, address, TIMES)
+    hand_over_within(socket, address, None, TIMES)
 }
 
 /// The whole exchange in a thread of its own, so connecting (on Windows with no time limit),
 /// writing and reading never hold the start longer than `times`. Late, the thread sends nothing
 /// more: this start has opened its own window.
-fn hand_over_within(socket: &str, address: &str, times: Times) -> Handover {
+fn hand_over_within(socket: &str, address: &str, token: Option<&str>, times: Times) -> Handover {
     let (tx, rx) = mpsc::channel();
     let late = Arc::new(AtomicBool::new(false));
-    let (socket, address, gave_up) = (socket.to_owned(), address.to_owned(), Arc::clone(&late));
-    crate::logging::spawn_named("single-hand-over", move || deliver(&socket, &address, &gave_up, &tx));
+    let (socket, message, gave_up) = (socket.to_owned(), message(address, token), Arc::clone(&late));
+    crate::logging::spawn_named("single-hand-over", move || deliver(&socket, &message, &gave_up, &tx));
     let (mut until, mut waited) = (Instant::now() + times.answer, false);
     loop {
         match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -184,7 +203,25 @@ fn hand_over_within(socket: &str, address: &str, times: Times) -> Handover {
     }
 }
 
-fn deliver(socket: &str, address: &str, late: &AtomicBool, tx: &Sender<Step>) {
+/// What a start writes, at once: the address and, on Linux, the line of the token.
+fn message(address: &str, token: Option<&str>) -> String {
+    #[cfg(unix)]
+    let message = format!("{address}\n{ACTIVATION} {}\n", token.unwrap_or_default());
+    #[cfg(windows)]
+    let message = {
+        let _ = token;
+        format!("{address}\n")
+    };
+    message
+}
+
+/// A token as compositors give it: not empty, not too long, no line ends or other control
+/// characters (it travels as a line).
+fn token_ok(token: &str) -> bool {
+    !token.is_empty() && token.len() <= TOKEN_LONGEST && !token.chars().any(char::is_control)
+}
+
+fn deliver(socket: &str, message: &str, late: &AtomicBool, tx: &Sender<Step>) {
     let end = |handover| drop(tx.send(Step::End(handover)));
     let Some(Ok(conn)) = ns_name(socket).map(Stream::connect) else { return end(Handover::Nobody) };
     if !same_user_as_me(&conn) {
@@ -194,7 +231,7 @@ fn deliver(socket: &str, address: &str, late: &AtomicBool, tx: &Sender<Step>) {
     if late.load(Ordering::SeqCst) {
         return;
     }
-    if (&conn).write_all(format!("{address}\n").as_bytes()).is_err() {
+    if (&conn).write_all(message.as_bytes()).is_err() {
         return end(Handover::Again);
     }
     for line in BufReader::new((&conn).take(LONGEST)).lines() {
@@ -210,9 +247,11 @@ fn deliver(socket: &str, address: &str, late: &AtomicBool, tx: &Sender<Step>) {
     end(Handover::Done);
 }
 
-/// An address handed over, and where the window says it took it.
+/// An address handed over, with the activation token of its start, and where the window says it
+/// took it.
 struct Handed {
     address: String,
+    token: Option<String>,
     taken: SyncSender<()>,
 }
 
@@ -240,11 +279,11 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// The addresses waiting, each said taken to its start; those whose start no longer waits are
-    /// left (it opened its own window).
-    fn take(&self) -> Vec<String> {
+    /// The addresses waiting, with their tokens, each said taken to its start; those whose start
+    /// no longer waits are left (it opened its own window).
+    fn take(&self) -> Vec<(String, Option<String>)> {
         self.shared.running.store(true, Ordering::SeqCst);
-        self.rx.try_iter().filter(|h| h.taken.send(()).is_ok()).map(|h| h.address).collect()
+        self.rx.try_iter().filter(|h| h.taken.send(()).is_ok()).map(|h| (h.address, h.token)).collect()
     }
 }
 
@@ -339,14 +378,15 @@ fn pause_after(errors: u32) -> Option<Duration> {
 
 /// One start: its address to the window, and the window's answer back, in time (#192).
 fn serve(conn: &Stream, tx: &Sender<Handed>, shared: &Shared) {
-    let Some(address) = take_in(conn) else { return say(conn, NO) };
+    let Some((address, token)) = take_in(conn) else { return say(conn, NO) };
+    log!("single instance: an address handed over, activation token {}", if token.is_some() { "given" } else { "not given" });
     // `wait` only before the window has taken anything (D9): a window stuck later gets no more time.
     let starting = !shared.running.load(Ordering::SeqCst);
     if starting {
         say(conn, WAIT);
     }
     let (taken, answer) = mpsc::sync_channel(1);
-    if shared.closing.load(Ordering::SeqCst) || tx.send(Handed { address, taken }).is_err() {
+    if shared.closing.load(Ordering::SeqCst) || tx.send(Handed { address, token, taken }).is_err() {
         return say(conn, AGAIN);
     }
     if let Some(ctx) = shared.ctx.get() {
@@ -372,21 +412,42 @@ fn say(conn: &Stream, line: &str) {
 }
 
 /// The address a connection sends, if it is this user's (Linux) and sends one line, not too long,
-/// in time.
-fn take_in(conn: &Stream) -> Option<String> {
+/// in time; on Linux with the token of the line after it, if that comes within `NEXT` and is one.
+fn take_in(conn: &Stream) -> Option<(String, Option<String>)> {
     if !same_user_as_me(conn) {
         log!("single instance: a connection of another user refused");
         return None;
     }
     // Named pipes have no time limits (`READ`).
     let _ = conn.set_recv_timeout(Some(READ));
-    read_address(conn)
+    let mut reader = BufReader::new(conn);
+    let address = read_line(&mut reader, LONGEST)?;
+    #[cfg(unix)]
+    let token = {
+        let _ = conn.set_recv_timeout(Some(NEXT));
+        read_line(&mut reader, (ACTIVATION.len() + 1 + TOKEN_LONGEST) as u64).as_deref().and_then(token_in)
+    };
+    #[cfg(windows)]
+    let token = None;
+    Some((address, token))
 }
 
-/// One line of at most `LONGEST` bytes, without its end.
+/// The token of a line `activation <token>`; none if it is empty or not one (`token_ok`).
+#[cfg(unix)]
+fn token_in(line: &str) -> Option<String> {
+    line.strip_prefix(ACTIVATION)?.strip_prefix(' ').filter(|t| token_ok(t)).map(str::to_owned)
+}
+
+/// One line of at most `LONGEST` bytes, without its end, as a copy of 0.78.0 or before reads it.
+#[cfg(test)]
 fn read_address(conn: impl Read) -> Option<String> {
+    read_line(&mut BufReader::new(conn), LONGEST)
+}
+
+/// One line of at most `longest` bytes, without its end; what comes after it stays in `reader`.
+fn read_line(reader: &mut impl BufRead, longest: u64) -> Option<String> {
     let mut line = Vec::new();
-    BufReader::new(conn.take(LONGEST + 1)).read_until(b'\n', &mut line).ok()?;
+    (&mut *reader).take(longest + 1).read_until(b'\n', &mut line).ok()?;
     if line.pop() != Some(b'\n') {
         return None;
     }
@@ -452,12 +513,18 @@ impl App {
 
     /// Every pass, also with the window hidden (`App::logic`): the addresses handed over go to the
     /// window as `Msg::Open`, and their starts are told so (#192).
-    pub(crate) fn answer_handed(&mut self, ctx: &Context) {
+    pub(crate) fn answer_handed(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(inbox) = &self.single else { return };
-        for address in inbox.take() {
-            let _ = self.tx.send(Msg::Open(address));
-            ctx.request_repaint();
+        let handed = inbox.take();
+        if handed.is_empty() {
+            return;
         }
+        let token = handed.iter().rev().find_map(|(_, token)| token.clone());
+        for (address, _) in handed {
+            let _ = self.tx.send(Msg::Open(address));
+        }
+        ctx.request_repaint();
+        let _ = (frame, token);
     }
 }
 
@@ -478,6 +545,11 @@ mod tests {
 
     /// The addresses handed over, once `n` have arrived; 10 s at most.
     fn arrived(inbox: &Inbox, n: usize) -> Vec<String> {
+        arrived_with_tokens(inbox, n).into_iter().map(|(address, _)| address).collect()
+    }
+
+    /// `arrived`, with the token of each.
+    fn arrived_with_tokens(inbox: &Inbox, n: usize) -> Vec<(String, Option<String>)> {
         let start = Instant::now();
         let mut all = Vec::new();
         while all.len() < n && start.elapsed() < Duration::from_secs(10) {
@@ -543,7 +615,7 @@ mod tests {
                     let (socket, gate) = (socket.clone(), gate.clone());
                     std::thread::spawn(move || {
                         gate.wait();
-                        match super::start_on(&socket, &format!("/{i}")) {
+                        match super::start_on(&socket, &format!("/{i}"), None) {
                             Start::Listening(inbox) => {
                                 std::thread::sleep(Duration::from_millis(300));
                                 Some(arrived(&inbox, 5))
@@ -571,7 +643,7 @@ mod tests {
         assert!(inbox.take().is_empty());
         let start = Instant::now();
         assert_ne!(super::hand_over_to(&socket, "/x"), Handover::Done);
-        assert!(matches!(super::start_on(&socket, "/x"), Start::NextTo));
+        assert!(matches!(super::start_on(&socket, "/x", None), Start::NextTo));
         assert!(start.elapsed() < Duration::from_secs(9), "{:?}", start.elapsed());
     }
 
@@ -593,7 +665,7 @@ mod tests {
     fn closing_lets_the_name_go() {
         let socket = test_socket("closing");
         drop(super::listen_on(&socket).unwrap());
-        assert!(matches!(super::start_on(&socket, "/y"), Start::Listening(_)));
+        assert!(matches!(super::start_on(&socket, "/y", None), Start::Listening(_)));
     }
 
     /// A copy whose window takes the address: handed over.
@@ -621,7 +693,7 @@ mod tests {
         });
         let times = super::Times { answer: Duration::from_millis(500), starting: Duration::from_secs(1) };
         let start = Instant::now();
-        assert!(matches!(super::start_within(&socket, "/w", times), Start::NextTo));
+        assert!(matches!(super::start_within(&socket, "/w", None, times), Start::NextTo));
         let took = start.elapsed();
         assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(10), "{took:?}");
     }
@@ -646,13 +718,13 @@ mod tests {
         });
         let times = super::Times { answer: Duration::from_millis(500), starting: Duration::from_secs(1) };
         let start = Instant::now();
-        assert!(matches!(super::start_within(&socket, "/w", times), Start::NextTo));
+        assert!(matches!(super::start_within(&socket, "/w", None, times), Start::NextTo));
         let took = start.elapsed();
         assert!(took >= Duration::from_secs(1) && took < Duration::from_millis(2500), "{took:?}");
     }
 
     /// A copy of 0.77.0 or before reads the address and closes without a word: handed over, as
-    /// then.
+    /// then. The line of the token after it (#368) does not end up in the address.
     #[test]
     fn a_copy_of_before_takes_it() {
         let socket = test_socket("old");
@@ -663,8 +735,88 @@ mod tests {
                 let _ = tx.send(super::read_address(&conn));
             }
         });
-        assert_eq!(super::hand_over_to(&socket, "/old"), Handover::Done);
+        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), super::TIMES), Handover::Done);
         assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(Some("/old".to_string())));
+    }
+
+    /// A copy of 0.78.0 answers `ok` once its window took the address, and closes reading only
+    /// that line: the start that also sent the token is handed over.
+    #[test]
+    fn a_copy_of_0_78_takes_it() {
+        let socket = test_socket("old-ok");
+        let old = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for conn in old.incoming().take(1).flatten() {
+                let _ = tx.send(super::read_address(&conn));
+                super::say(&conn, super::OK);
+            }
+        });
+        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), super::TIMES), Handover::Done);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(Some("/old".to_string())));
+    }
+
+    /// #368: the activation token of the start arrives with its address (Linux), so the copy
+    /// can bring its window to the front on Wayland; a start without one hands over none.
+    #[cfg(unix)]
+    #[test]
+    fn the_token_goes_with_the_address() {
+        let socket = test_socket("token");
+        let inbox = super::listen_on(&socket).unwrap();
+        let handed = std::thread::spawn({
+            let socket = socket.clone();
+            move || super::hand_over_within(&socket, "/t", Some("gnome-shell/Files/1234-5-host_TIME42"), super::TIMES)
+        });
+        assert_eq!(arrived_with_tokens(&inbox, 1), [("/t".to_string(), Some("gnome-shell/Files/1234-5-host_TIME42".to_string()))]);
+        assert_eq!(handed.join().unwrap(), Handover::Done);
+        let handed = handing(&socket, "/u");
+        assert_eq!(arrived_with_tokens(&inbox, 1), [("/u".to_string(), None)]);
+        assert_eq!(handed.recv_timeout(Duration::from_secs(10)), Ok(Handover::Done));
+    }
+
+    /// #368: a start of 0.78.0 or before sends the address only, and waits for the answer: the copy
+    /// does not wait for a token longer than `NEXT`, and the start is told `ok` in time.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_of_before_is_answered_in_time() {
+        use std::io::BufRead;
+        let socket = test_socket("old-start");
+        let inbox = super::listen_on(&socket).unwrap();
+        // Its window is running: no `wait` (D9).
+        assert!(inbox.take().is_empty());
+        let start = Instant::now();
+        let mut old = Stream::connect(super::ns_name(&socket).unwrap()).unwrap();
+        old.write_all(b"/old\n").unwrap();
+        assert_eq!(arrived_with_tokens(&inbox, 1), [("/old".to_string(), None)]);
+        let mut answer = String::new();
+        std::io::BufReader::new(&old).read_line(&mut answer).unwrap();
+        assert_eq!(answer, "ok\n");
+        assert!(start.elapsed() < super::NEXT + Duration::from_secs(1), "{:?}", start.elapsed());
+    }
+
+    /// #368: a line of the token that is not one leaves the address alone, without a token.
+    #[cfg(unix)]
+    #[test]
+    fn a_bad_token_is_left_out() {
+        let socket = test_socket("bad-token");
+        let inbox = super::listen_on(&socket).unwrap();
+        for line in ["activation a\u{7}b", "token x", "activation ", &format!("activation {}", "a".repeat(super::TOKEN_LONGEST + 1))] {
+            let mut start = Stream::connect(super::ns_name(&socket).unwrap()).unwrap();
+            start.write_all(format!("/bad\n{line}\n").as_bytes()).unwrap();
+            assert_eq!(arrived_with_tokens(&inbox, 1), [("/bad".to_string(), None)], "{line:?}");
+        }
+    }
+
+    /// The token a start hands over: as compositors give it, nothing that breaks the line.
+    #[test]
+    fn token_kept_or_not() {
+        assert!(super::token_ok("1b4e28ba-2fa1-11d2-883f-0016d3cca427"));
+        assert!(super::token_ok("gnome-shell/Files/1234-5-host_TIME42"));
+        assert!(!super::token_ok(""));
+        assert!(!super::token_ok("a\nb"));
+        assert!(!super::token_ok("a\rb"));
+        assert!(!super::token_ok(&"a".repeat(super::TOKEN_LONGEST + 1)));
+        assert!(super::token_ok(&"a".repeat(super::TOKEN_LONGEST)));
     }
 
     /// A copy closing while a start waits for its window: the start tries again, and becomes the
@@ -674,7 +826,7 @@ mod tests {
         let socket = test_socket("closes");
         let inbox = super::listen_on(&socket).unwrap();
         let s = socket.clone();
-        let start = std::thread::spawn(move || super::start_on(&s, "/c"));
+        let start = std::thread::spawn(move || super::start_on(&s, "/c", None));
         let at = Instant::now();
         while inbox.shared.busy.load(std::sync::atomic::Ordering::SeqCst) == 0 && at.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(5));
@@ -684,7 +836,8 @@ mod tests {
     }
 
     /// The whole way in the app: the listening kept by the window (as `with_single` does), the address
-    /// taken in `App::logic` (`answer_handed`), opened as `Msg::Open`, and the start told `ok`.
+    /// taken in `App::logic` (`answer_handed`), opened as `Msg::Open`, and the start told `ok`. With
+    /// a token (#368), which a window that is not a Wayland one leaves to `ViewportCommand::Focus`.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_window_takes_the_address() {
@@ -699,7 +852,9 @@ mod tests {
         let _ = inbox.shared.ctx.set(h.ctx.clone());
         h.app.single = Some(inbox);
         let target = format!("{}/", other.display());
-        let handed = handing(&socket, &target);
+        let (tx, handed) = std::sync::mpsc::channel();
+        let (s, t) = (socket.clone(), target.clone());
+        std::thread::spawn(move || tx.send(super::hand_over_within(&s, &t, Some("token-1"), super::TIMES)));
         let start = Instant::now();
         let mut answer = None;
         while answer.is_none() && start.elapsed() < Duration::from_secs(10) {
