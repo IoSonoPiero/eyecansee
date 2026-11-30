@@ -74,6 +74,7 @@ impl App {
             zoom_of: None,
             turn: Default::default(),
             turn_steps: Default::default(),
+            files_undo: Default::default(),
             save_ready: None,
             save_big: None,
             ffmpeg_ask: None,

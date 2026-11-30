@@ -181,6 +181,9 @@ help-nothing-found = Nothing found.
 help-previous-match = Previous match
 help-next-match = Next match
 menu-copy = Copy
+menu-undo = Undo
+menu-undo-move = Undo move
+menu-undo-copy = Undo copy
 menu-cut = Cut
 menu-paste = Paste
 menu-paste-into = Paste into this folder
@@ -281,6 +284,45 @@ transfer-done-before-cancel = **{ $n } of { $total } files** copied to **{ $dir 
 transfer-moved-before-cancel = **{ $n } of { $total } files** moved to **{ $dir }** before Cancel.
 transfer-done-before-error = **{ $n } of { $total } files** copied to **{ $dir }** before it stopped.
 transfer-moved-before-error = **{ $n } of { $total } files** moved to **{ $dir }** before it stopped.
+# Undo of the last move or copy of files (#377): its box, its end.
+undo-moving-title = Undoing the move
+undo-copying-title = Undoing the copy
+undo-counts = { $n } of { $total } items
+undo-moved = { $n ->
+    [one] **1 item** put back in **{ $dir }**.
+   *[other] **{ $n } items** put back in **{ $dir }**.
+}
+undo-trashed = { $n ->
+    [one] **1 copy** moved to the trash.
+   *[other] **{ $n } copies** moved to the trash.
+}
+undo-partly-title = Partly undone
+undo-stopped-title = Undo stopped
+undo-stopped-rest = The rest can still be undone with **Ctrl + Z**.
+undo-changed-heading = { $n ->
+    [one] 1 item left as it is:
+   *[other] { $n } items left as they are:
+}
+undo-changed-why-move = { $n ->
+    [one] It was changed, renamed or removed after the move.
+   *[other] They were changed, renamed or removed after the move.
+}
+undo-changed-why-copy = { $n ->
+    [one] It was changed, renamed or removed after the copy.
+   *[other] They were changed, renamed or removed after the copy.
+}
+undo-taken-heading = { $n ->
+    [one] 1 item not put back:
+   *[other] { $n } items not put back:
+}
+undo-taken-why = { $n ->
+    [one] Its folder already has an item with that name.
+   *[other] Their folders already have items with those names.
+}
+undo-failed-heading = { $n ->
+    [one] 1 item not undone because of an error:
+   *[other] { $n } items not undone because of an error:
+}
 transfer-copy-stopped = Copy stopped
 transfer-move-stopped = Move stopped
 transfer-links-heading = { $n ->
@@ -1024,7 +1066,7 @@ hint-edit-crop = Drag a side or corner: crop | Drag inside: move the crop | Drag
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop) | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the result, paste an image (with Selection: as above) | Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the bars | F1: guide
 hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat picture | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-grid = Arrows: move | Shift + arrows, Shift + Home, Shift + End: extend the selection | Home, End: first, last | Enter: open | Backspace: parent folder | Letters: go to the name that starts so (* for any letters) | ↓ ↑ with the box of the letters open: next, previous name that matches | Backspace with the box open: take back a letter | Esc: close the box, then the filter | Ctrl + I: filter, only the names that match | Ctrl + A: select all | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices and the folders | ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark or a device: open it | Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Drag onto a folder: move there (onto another device: copy) | Ctrl, Shift when letting go: copy, move | Esc while dragging: cancel | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image | Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
+hint-grid = Arrows: move | Shift + arrows, Shift + Home, Shift + End: extend the selection | Home, End: first, last | Enter: open | Backspace: parent folder | Letters: go to the name that starts so (* for any letters) | ↓ ↑ with the box of the letters open: next, previous name that matches | Backspace with the box open: take back a letter | Esc: close the box, then the filter | Ctrl + I: filter, only the names that match | Ctrl + A: select all | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices and the folders | ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark or a device: open it | Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Z: undo the last move or copy of files | Drag onto a folder: move there (onto another device: copy) | Ctrl, Shift when letting go: copy, move | Esc while dragging: cancel | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image | Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on a picture: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
 hint-video = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | . ,: one frame forward, back | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-audio = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
@@ -2159,6 +2201,10 @@ off-save-drawing = A CAD drawing is not saved over its file: Save as… makes a 
 off-save-played = Nothing to save: rotate the video first; audio files are not changed in the viewer.
 off-save-as-played = Save as… is for pictures and for the frames of videos: audio files are converted with Convert… in the grid.
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
+off-undo-nothing = No move or copy of files to undo.
+off-undo-remote = The last move or copy was with a phone or a server.
+    Only those between folders of this computer can be undone.
+off-undo-busy = Wait for the copy, move or undo under way to end.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
 off-trash-rename = Items in the trash cannot be renamed: restore them first.
 off-trash-change = A file in the trash cannot be changed or saved: restore it first.
