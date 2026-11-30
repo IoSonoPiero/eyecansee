@@ -27,6 +27,7 @@ impl App {
         let s = &mut self.settings;
         let (addons, downloads) = (&mut self.addons_tab, &self.downloads);
         let mut download = None;
+        let mut make_default = false;
         // Fixed id: changing language changes the title, and the window must not move.
         // One tab per subject, in a column on the left (eight or more tabs do not fit in a row in
         // every language; `options_tabs.rs`). Fixed size and in the middle, so changing tab does
@@ -47,7 +48,7 @@ impl App {
                     ui.vertical(|ui| match tab {
                         OptTab::Slideshow => crate::slideshow::options_ui(ui, s, i18n),
                         OptTab::Video => crate::engine::options_ui(ui, s, i18n),
-                        OptTab::General => general_tab(ui, s, i18n, languages),
+                        OptTab::General => make_default = general_tab(ui, s, i18n, languages),
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
@@ -78,6 +79,9 @@ impl App {
                 let _ = tx.send(crate::loader::Msg::Purged);
                 ctx.request_repaint();
             });
+        }
+        if make_default {
+            self.make_default();
         }
         self.options = open;
         self.options_changed(ctx, &before);
@@ -282,7 +286,8 @@ impl App {
     }
 }
 
-fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&'static str, String)]) {
+/// True when **Make EyeCanSee the default…** was pressed (Windows, #325).
+fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&'static str, String)]) -> bool {
     let t = |id| i18n.t(id);
     ui.checkbox(&mut s.remember_location, t("opt-remember-location")).on_hover_text(t("opt-remember-location-hint"));
     ui.checkbox(&mut s.remember_scroll, t("opt-remember-scroll")).on_hover_text(t("opt-remember-scroll-hint"));
@@ -299,6 +304,11 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     if !crate::update::by_system() {
         ui.add_space(6.0);
         ui.checkbox(&mut s.check_updates, t("opt-check-updates")).on_hover_text(t("opt-check-updates-hint"));
+    }
+    // Windows only, in the copies that can have a desktop icon (`default_app::offered`).
+    crate::default_app::offered() && {
+        ui.add_space(10.0);
+        ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
     }
 }
 

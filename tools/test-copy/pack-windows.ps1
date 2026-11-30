@@ -47,6 +47,12 @@ Copy-Item "$env:IMAGE_MAGICK_DIR\modules" $pkg -Recurse
 Copy-Item target\prova\eyecansee.exe $pkg
 Copy-Item LICENSE "$pkg\LICENSE.txt"
 Copy-Item tools\test-copy\install-windows.ps1 $pkg
+# The types of the installer's "Open with", "<extension> Image|Video", for install-windows.ps1 to
+# register the test copy with (#325).
+$types = Select-String -Path tools\eyecansee.iss -Pattern '\\\.([a-z0-9]+)\\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee\.(Image|Video)"' |
+    ForEach-Object { "$($_.Matches[0].Groups[1].Value) $($_.Matches[0].Groups[2].Value)" }
+if ($types.Count -lt 10) { throw "file types not found in eyecansee.iss" }
+$types | Set-Content "$pkg\file-types.txt" -Encoding ASCII
 $built = Get-Date -Format "yyyy-MM-dd HH:mm K"
 $branch = (git branch --show-current).Trim()
 $version = (Get-Content VERSION -Raw).Trim()

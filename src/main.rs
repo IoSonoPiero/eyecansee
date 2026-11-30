@@ -57,10 +57,12 @@ mod convert;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
+mod default_app;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
 mod devices;
+mod drag;
 mod dup_page;
 mod duplicates;
 mod edit;
@@ -70,6 +72,7 @@ mod encoders;
 mod engine;
 mod fault;
 mod first_start;
+mod first_start_default;
 mod first_start_desktop;
 mod first_start_ui;
 mod ffmpeg;
@@ -88,6 +91,8 @@ mod ftp;
 mod gps_track;
 mod gpu_start;
 mod grid;
+mod grid_bar;
+mod grid_keys;
 mod help;
 mod help_search;
 mod host_question;
@@ -156,6 +161,8 @@ mod mpv_load;
 mod mpv_player;
 mod mpv_stream;
 mod mtp;
+mod name_find;
+mod name_match;
 mod navigation;
 mod occt;
 mod open_copy;
@@ -263,7 +270,7 @@ use settings::{Settings, WindowStart};
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
 pub(crate) use file_dialogs::PasteAsk;
-pub(crate) use grid::BarDrag;
+pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
 
 /// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
@@ -314,6 +321,8 @@ struct App {
     /// range starts.
     marked: selection::Marked,
     anchor: usize,
+    /// The jump to a name typed in the grid and the filter of Ctrl+I (#350).
+    names: name_find::Names,
     /// Rectangle being dragged on the grid: corner where it started (grid coordinates, so it
     /// follows scrolling) and the marks there were already (kept with Ctrl).
     band: Option<(egui::Pos2, HashSet<String>)>,
@@ -336,6 +345,8 @@ struct App {
     scroll_to_device: bool,
     /// Drag of the grid's scroll bar in progress.
     bar_drag: Option<BarDrag>,
+    /// Files dragged onto a folder (#362).
+    drag: drag::Drags,
     /// Area of the grid's cells in the previous frame (the bar is on its right).
     grid_rect: Option<egui::Rect>,
     /// Tab pressed (`Some(true)` with Shift: reverse direction), removed from the input before

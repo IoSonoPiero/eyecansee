@@ -167,6 +167,8 @@ impl App {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::central_panel(ui.style()).fill(canvas))
                         .show(ui, |ui| self.grid(ui));
+                    // After the tree and the grid, where it can drop (#362).
+                    self.drag_end(ctx);
                     if let Some(back) = self.tab.take() {
                         self.tab(ctx, back);
                     }

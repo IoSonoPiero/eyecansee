@@ -41,6 +41,18 @@ Folders always come first, by name. Names are sorted ignoring upper and lower ca
 
 The choice stays for every folder until you change it. The status bar counts images, videos and audio files separately.
 
+## Finding a file by its name
+
+**Type** in the grid: a small box at the bottom says **Go to:** with what you typed, and the selection goes to the first folder or file whose name starts with it, after the one selected. Upper and lower case do not count, nor accents (`perche` finds `Perché`), and **\*** stands for any letters (`*sea` finds `Holiday by the sea.jpg`).
+
+- **↓** and **↑** go to the next and the previous name that matches, round the end of the folder.
+- **Backspace** takes back the last letter; **Enter** opens what is selected; **Esc** closes the box and leaves the selection where it is.
+- When no name matches, the letters turn red and the selection does not move. The box closes by itself after 5 seconds without keys, and the next letter starts a new search.
+
+**Ctrl + I**, or **View > Filter…**, shows only the folders and files whose name **contains** what you type in the field above the grid (`sea`), or that **match** it when it has a **\*** (`*.jpg`: the names ending in `.jpg`; `IMG_*`: those starting with `IMG_`). The grid follows as you type. **Enter** or **↓** goes back to the grid with the filter on, and **Ctrl + I** back to the field. The status bar says the filter is on and how many items it shows (**Filter "sea": 3 of 40**).
+
+With the filter on, the viewer, the slideshow and **Ctrl + A** see only the files shown, and a file the filter hides is no longer selected. **Esc**, or the ![Close](icon://x) button at the end of the field, closes it and shows everything again; so does opening another folder. The folder is not read again for the filter, so it is quick on phones and servers too; **F5** keeps it.
+
 ## Size of the thumbnails
 
 The slider at the right end of the toolbar, next to ![Thumbnail size](icon://image), makes the thumbnails larger or smaller, in seven sizes from 64 to 256 pixels: it stops at each one, marked by a notch under it, and the size is written next to it. The cells spread over the whole width of the grid.

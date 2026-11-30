@@ -69,9 +69,9 @@ pub enum Msg {
     Renamed(String, Result<String, source::Error>),
     /// New folder made (its path).
     MadeFolder(String, Result<(), source::Error>),
-    /// Names already in the paste destination (to ask about), or an error, for the check
-    /// numbered so (`file_dialogs::PASTE_CHECK`).
-    PasteCheck(u64, Result<Vec<String>, source::Error>),
+    /// The folder of the paste destination (`Dest::home` asked) and the names already there (to
+    /// ask about), or an error, for the check numbered so (`file_dialogs::PASTE_CHECK`).
+    PasteCheck(u64, Result<(String, Vec<String>), source::Error>),
     /// End of a copy or move: source items that went away, outcome.
     Pasted(Vec<String>, Result<(), source::Error>),
     /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
@@ -276,25 +276,27 @@ impl Loader {
         self.op.clone()
     }
 
-    pub fn paste_check(&self, clip: transfer::Clip, dir: String, check: u64) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
+    /// Names already in the folder of `to` (its server's home asked first, when it is that), for
+    /// the paste of `clip`: the answer gives the folder too.
+    pub fn paste_check(&self, clip: transfer::Clip, to: transfer::Dest, check: u64) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let _ = tx.send(Msg::PasteCheck(check, transfer::conflicts(&clip, &op, &base, &dir).await));
+            let r = match transfer::dest_dir(&to).await {
+                Ok(dir) => transfer::conflicts(&clip, &to.op, &to.base, &dir).await.map(|found| (dir, found)),
+                Err(e) => Err(e),
+            };
+            let _ = tx.send(Msg::PasteCheck(check, r));
             ctx.request_repaint();
         });
     }
 
-    /// Can a paste into `dir` replace an item already there? Not under gvfs (`transfer::can_replace`).
-    pub fn can_paste_over(&self, dir: &str) -> bool {
-        transfer::can_replace(&self.op, dir)
-    }
-
-    pub fn paste(&self, clip: transfer::Clip, dir: String, choices: HashMap<String, transfer::Choice>, progress: Arc<transfer::Progress>) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
+    /// Copies or moves `clip` into the folder of `to` (Ctrl+V: the place open; a drop, #362: maybe another).
+    pub fn paste(&self, clip: transfer::Clip, to: transfer::Dest, choices: HashMap<String, transfer::Choice>, progress: Arc<transfer::Progress>) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         // Now, not when the task starts: the window of the paste is right from its first frame.
-        transfer::announce(&clip, &op, &dir, &progress);
+        transfer::announce(&clip, &to.op, &to.dir, &progress);
         self.rt.spawn(async move {
-            let (gone, r) = transfer::run(&clip, &op, &base, &dir, &choices, &progress).await;
+            let (gone, r) = transfer::run(&clip, &to.op, &to.base, &to.dir, &choices, &progress).await;
             for path in &gone {
                 thumbcache::delete(&clip.base, path);
             }

@@ -48,11 +48,11 @@ macro_rules! pictures {
 pictures![
     [
         "welcome", "help", "right-click", "phone", "servers", "viewer", "video", "editor", "cover", "resize", "convert-video",
-        "bookmarks", "metadata", "models", "duplicates", "trash", "details", "slideshow", "addons", "pano", "player",
+        "bookmarks", "metadata", "models", "duplicates", "trash", "details", "slideshow", "addons", "pano", "filter", "drag", "player",
     ],
     "it": [
         "welcome", "help", "right-click", "phone", "servers", "resize", "convert-video", "bookmarks", "metadata", "duplicates",
-        "trash", "details", "addons", "pano", "video", "player",
+        "trash", "details", "addons", "pano", "filter", "drag", "video", "player",
     ],
 ];
 
@@ -84,6 +84,8 @@ pub(crate) const TIPS: &[Tip] = &[
     tip("slideshow", "slideshow"),
     tip("addons", "components"),
     tip("pano", "viewer"),
+    tip("filter", "grid"),
+    tip("drag", "copy-move"),
     tip("player", "video"),
 ];
 

@@ -1,7 +1,7 @@
 //! Thumbnail grid: cells, the ".." cell and the trash strip, selection by mouse, keys and
-//! rectangle, the scroll bar dragged outside the window, and the order thumbnails are made in.
+//! rectangle, and the order thumbnails are made in (the scroll bar: `grid_bar.rs`).
 
-use eframe::egui::{self, Align2, Color32, FontId, Key, Label, Rect, ScrollArea, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Label, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 
 use std::collections::HashSet;
 
@@ -21,29 +21,6 @@ const LINE: f32 = 18.0;
 /// about 250 MB in the worst case; a smaller folder stays entirely in memory.
 const MAX_THUMBS: usize = 1000;
 
-/// Length of the scroll bar handle, as egui computes it: proportional to the visible part,
-/// never below the style's minimum.
-fn handle_len(ui: &Ui, rect: Rect, content: f32) -> f32 {
-    let h = rect.height();
-    (h * h / content.max(h)).max(ui.spacing().scroll.handle_min_length).min(h)
-}
-
-/// Top edge of the handle for a given scroll offset.
-fn handle_top(ui: &Ui, rect: Rect, content: f32, offset: f32) -> f32 {
-    let max = (content - rect.height()).max(1.0);
-    rect.top() + offset / max * (rect.height() - handle_len(ui, rect, content))
-}
-
-/// The grid's scroll bar in `ui`: handle grey like the weak text, darker under the mouse.
-fn bar_style(ui: &mut Ui, scroll: egui::style::ScrollStyle) {
-    ui.spacing_mut().scroll = scroll;
-    let (weak, strong, selection) = (ui.visuals().weak_text_color(), ui.visuals().text_color(), ui.visuals().selection.bg_fill);
-    let widgets = &mut ui.visuals_mut().widgets;
-    widgets.inactive.bg_fill = weak;
-    widgets.hovered.bg_fill = strong;
-    widgets.active.bg_fill = selection;
-}
-
 impl App {
     pub(crate) fn grid(&mut self, ui: &mut Ui) {
         if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
@@ -54,6 +31,8 @@ impl App {
             focus_frame(ui);
         }
         self.trash_bar(ui);
+        self.filter_keys(ui.ctx());
+        self.filter_bar(ui);
         let Some((ndirs, nfiles)) = self.grid_counts(ui) else { return };
         let n = ndirs + nfiles;
         // First cell "..", to go up with the mouse too; not at the root, where there is no up.
@@ -80,7 +59,7 @@ impl App {
         // (crash of 2026-10-20 when re-entering a folder already visited).
         let mut open = None;
         let mut go_up = false;
-        bar_style(ui, scroll);
+        crate::grid_bar::bar_style(ui, scroll);
         let content = rows as f32 * cell.y;
         // One position per folder, so with `remember_scroll` each one is found where it was;
         // without it, every folder opened starts from the top.
@@ -113,7 +92,14 @@ impl App {
                     open = Some(p - up);
                 }
             }
+            // A drag from a cell outside its picture and name draws the rectangle too (#362).
+            let down = ui.input(|i| i.pointer.primary_down());
+            if !down {
+                self.band = None;
+            }
+            let band = (band.0 || std::mem::take(&mut self.drag.band), band.1 || (down && self.band.is_some()), band.2);
             self.drag_band(ui, band, origin, &cell_rect, up, total);
+            self.drag_scroll(ui);
             if std::mem::take(&mut self.scroll_to_selected) {
                 let p = if self.cursor { self.selected + up } else { 0 };
                 ui.scroll_to_rect(cell_rect(p), None);
@@ -121,9 +107,10 @@ impl App {
         });
         if n == 0 {
             let font = egui::TextStyle::Body.resolve(ui.style());
-            ui.painter().text(out.inner_rect.center(), Align2::CENTER_CENTER, self.i18n.t("folder-empty"), font, ui.visuals().text_color());
+            ui.painter().text(out.inner_rect.center(), Align2::CENTER_CENTER, self.empty_text(), font, ui.visuals().text_color());
         }
         self.grid_rect = Some(out.inner_rect);
+        self.jump_box(ui.ctx(), out.inner_rect);
         self.track_bar(ui, out.inner_rect, content, out.state.clamped_offset().y);
         self.prefetch_thumbs(visible_rows, cols, up, ndirs, nfiles);
         if go_up {
@@ -209,7 +196,7 @@ impl App {
             // A phone without storage: as an error above.
             let text = match self.folder_error() {
                 Some(e) => error_bar::short_text(ui, &e).size(16.0),
-                None => egui::RichText::new(self.i18n.t("folder-empty")),
+                None => egui::RichText::new(self.empty_text()),
             };
             ui.centered_and_justified(|ui| ui.add(egui::Label::new(text).truncate().selectable(false)));
             return None;
@@ -234,47 +221,8 @@ impl App {
             let accent = crate::theme::accent(ui.visuals());
             ui.painter().rect(r, 2.0, accent.gamma_multiply(0.15), egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             // Near the top or bottom edge the grid scrolls, to reach the cells out of sight.
-            let edge = 24.0;
-            let clip = ui.clip_rect();
-            let dy = if at.y < clip.min.y + edge { 12.0 } else if at.y > clip.max.y - edge { -12.0 } else { 0.0 };
-            if dy != 0.0 {
-                ui.scroll_with_delta(vec2(0.0, dy));
-            }
-            ui.ctx().request_repaint();
+            crate::drag::edge_scroll(ui, at);
         }
-    }
-
-    /// Follows the drag of the grid's scroll bar: it starts with a press on the bar's strip (to
-    /// the right of `rect`, the cell area) and ends on release. While egui follows it, remembers
-    /// where on the handle the mouse is (`grab`).
-    pub(crate) fn track_bar(&mut self, ui: &Ui, rect: Rect, content: f32, offset: f32) {
-        let (pressed, down, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.latest_pos()));
-        let strip = Rect::from_x_y_ranges(rect.right()..=rect.right() + ui.spacing().scroll.allocated_width(), rect.y_range());
-        let top = handle_top(ui, rect, content, offset);
-        if pressed && let Some(p) = pos && strip.contains(p) {
-            self.bar_drag = Some(crate::BarDrag { grab: p.y - top, lost: false });
-        }
-        match (&mut self.bar_drag, pos) {
-            (Some(_), _) if !down => self.bar_drag = None,
-            (Some(d), None) => d.lost = true,
-            (Some(d), Some(p)) if !d.lost => d.grab = p.y - top,
-            _ => {}
-        }
-    }
-
-    /// Mouse back in with the button still pressed: egui has let go of the bar (egui 0.37's
-    /// `interaction.rs` ends the drag when the pointer leaves the window, and on Wayland passing
-    /// over GNOME's top bar is enough). From here EyeCanSee decides the scrolling: the handle
-    /// returns under the mouse, at the point where it was grabbed.
-    pub(crate) fn bar_offset(&self, ui: &Ui, rect: Rect, content: f32) -> Option<f32> {
-        let d = self.bar_drag.as_ref().filter(|d| d.lost)?;
-        let p = ui.input(|i| i.pointer.latest_pos())?;
-        let max = (content - rect.height()).max(0.0);
-        let travel = rect.height() - handle_len(ui, rect, content);
-        if max <= 0.0 || travel <= 0.0 {
-            return None;
-        }
-        Some(((p.y - d.grab - rect.top()) / travel * max).clamp(0.0, max))
     }
 
     /// Strip at the top of the grid, only where there is a trash: in a folder that has one, the
@@ -339,6 +287,9 @@ impl App {
     /// Draws the ".." cell, which goes up one level; returns `true` if it was double-clicked.
     pub(crate) fn up_cell(&mut self, ui: &mut Ui, rect: Rect) -> bool {
         let name = self.i18n.t("menu-parent");
+        let parent = source::parent(&self.dir);
+        let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
+        self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
         let mut response = ui.interact(rect, ui.scope_id().with("cell-up"), Sense::click());
         if self.cell_tip(&response) {
             response = response.on_hover_text(&name);
@@ -375,7 +326,11 @@ impl App {
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return false };
         let path = if i < ndirs { listing.dirs[i].clone() } else { listing.files[i - ndirs].path.clone() };
         let name = self.item_name(&path);
-        let mut response = ui.interact(rect, ui.scope_id().with(("cell", i)), Sense::click());
+        // Dragged, from the picture or the name, it carries the selection (#362).
+        let mut response = ui.interact(rect, ui.scope_id().with(("cell", i)), Sense::click_and_drag());
+        if i < ndirs {
+            self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
+        }
         // Not under a confirmation: the name popping up next to it looked like a highlighted item.
         // A file shows its details (the name under it is often cut, issue #89), a folder its name.
         let rows = self.detail_rows();
@@ -441,6 +396,8 @@ impl App {
         }
 
         self.cell_clicks(ui, &response, i, &path);
+        let grip = Rect::from_x_y_ranges(thumb_rect.expand(4.0).x_range(), thumb_rect.top() - 4.0..=rect.bottom());
+        self.cell_drag(ui, &response, grip, i, &path);
         response.double_clicked()
     }
 
@@ -590,76 +547,6 @@ impl App {
         });
     }
 
-    /// Marks the items from `anchor` to `i` (Shift+click, Shift+arrows), and only those.
-    pub(crate) fn mark_range(&mut self, i: usize) {
-        let (a, b) = (self.anchor.min(i), self.anchor.max(i));
-        self.marked = (a..=b).filter_map(|k| self.item_path(k)).collect();
-    }
-
-    /// Arrows, Home, End, Enter, Backspace, Ctrl+A. They work on positions in the grid, the ".."
-    /// cell (`up` = 1) included; Home goes to the first item, the ".." cell is reached with the
-    /// arrows. With Shift they mark from the anchor, without it they clear the marks.
-    pub(crate) fn grid_keys(&mut self, ctx: &egui::Context, cols: usize, n: usize, up: usize) {
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        let total = n + up;
-        let pos = match (self.cursor, self.up_selected) {
-            (true, _) if n > 0 => Some(self.selected.min(n - 1) + up),
-            (false, true) if up == 1 => Some(0),
-            _ => None,
-        };
-        // With no selection shown, every movement starts from the first item.
-        let first = up.min(total - 1);
-        let mut to = pos;
-        let (mut enter, mut back, mut shift, mut all) = (false, false, false, false);
-        ctx.input(|i| {
-            shift = i.modifiers.shift;
-            all = i.modifiers.command && i.key_pressed(Key::A);
-            for (key, step) in [(Key::ArrowRight, 1), (Key::ArrowLeft, -1), (Key::ArrowDown, cols as isize), (Key::ArrowUp, -(cols as isize))] {
-                if i.key_pressed(key) {
-                    to = Some(to.map_or(first, |p| p.saturating_add_signed(step).min(total - 1)));
-                }
-            }
-            if i.key_pressed(Key::Home) {
-                to = Some(first);
-            }
-            if i.key_pressed(Key::End) {
-                to = Some(total - 1);
-            }
-            enter = i.key_pressed(Key::Enter) && pos.is_some();
-            back = i.key_pressed(Key::Backspace);
-        });
-        if to != pos
-            && let Some(p) = to
-        {
-            self.up_selected = p < up;
-            self.cursor = p >= up;
-            self.selected = p.saturating_sub(up);
-            self.scroll_to_selected = true;
-            // The scroll happens in the next frame: asked now, or it waited for the mouse to move
-            // (seen on Windows: arrows took the selection out of sight).
-            ctx.request_repaint();
-            match shift && self.cursor {
-                true => self.mark_range(self.selected),
-                false => {
-                    self.marked.clear();
-                    self.anchor = self.selected;
-                }
-            }
-        }
-        if all {
-            self.select_all();
-        }
-        if enter && pos == Some(0) && up == 1 {
-            self.go_up();
-        } else if enter {
-            self.open_selected();
-        } else if back {
-            self.go_up();
-        }
-    }
-
     /// Double click or Enter: enters the folder or opens the image in the viewer.
     pub(crate) fn activate(&mut self, i: usize) {
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return };
@@ -741,14 +628,6 @@ fn thumb_order(
     near.chain((0..nfiles).filter(|&i| !generated(i)))
         .filter(|&i| !in_memory(i) && queued.insert(i))
         .collect()
-}
-
-/// Drag of the grid's scroll bar; `lost` when the pointer has left the window and egui has
-/// stopped following it.
-pub(crate) struct BarDrag {
-    /// Distance of the mouse from the top edge of the handle.
-    grab: f32,
-    lost: bool,
 }
 
 #[cfg(test)]

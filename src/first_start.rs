@@ -15,6 +15,9 @@ pub(crate) enum Page {
     /// The desktop icon question of Windows (#210): only after the welcome page, and only where
     /// it is asked (`desktop_icon::ask_at_start`).
     Desktop,
+    /// EyeCanSee as the default app (Windows, #325): after the desktop icon, only in a copy Windows
+    /// knows (`default_app::ask_at_start`).
+    Default,
     Addons,
 }
 
@@ -41,11 +44,12 @@ pub(crate) type Updates<'a> = &'a [(&'static str, String)];
 /// today counts as the tip's day, the tip comes tomorrow (as #210 decided for its question).
 /// With nothing to show, a new add-on that offers nothing here (already downloaded or on the
 /// system) is remembered as offered at once: it never brings the window back (Piero, 21/11).
-/// `desktop` tells whether the desktop icon is asked: it reads the desktop, so it is called only
-/// on the first start, where its page follows the welcome (Piero, 22/11: a page of its own).
+/// `windows`: the pages of Windows between the welcome and the add-ons, the desktop icon and the
+/// default app (#325) where they are asked: it reads the desktop and the registry, so it is
+/// called only on the first start (Piero, 22/11: a page of its own for the desktop icon).
 /// An add-on offered already comes back once for each newer version it has (`updates`), when the
 /// downloaded one is older and in use (`Offers` true: not stood in for by the system's).
-pub(crate) fn at_start(s: &mut Settings, (addons, updates): (Offers, Updates), desktop: impl FnOnce() -> bool, opened_with_address: bool, today: u64) -> Option<Plan> {
+pub(crate) fn at_start(s: &mut Settings, (addons, updates): (Offers, Updates), windows: impl FnOnce() -> Vec<Page>, opened_with_address: bool, today: u64) -> Option<Plan> {
     if opened_with_address {
         return None;
     }
@@ -55,7 +59,7 @@ pub(crate) fn at_start(s: &mut Settings, (addons, updates): (Offers, Updates), d
         let updates = new.iter().filter_map(|kind| update(kind)).collect();
         (!new.is_empty()).then(|| Plan { pages: vec![Page::Addons], addons: new, updates })
     } else {
-        let pages = if desktop() { vec![Page::Welcome, Page::Desktop, Page::Addons] } else { vec![Page::Welcome, Page::Addons] };
+        let pages = std::iter::once(Page::Welcome).chain(windows()).chain([Page::Addons]).collect();
         Some(Plan { pages, addons: addons.iter().map(|a| a.0).collect(), updates: Vec::new() })
     };
     match &plan {
@@ -257,29 +261,30 @@ mod tests {
     /// `super::at_start` where the desktop icon is not asked (Linux, the installer's copy, an
     /// icon already there).
     fn at_start(s: &mut Settings, addons: Offers, opened_with_address: bool, today: u64) -> Option<Plan> {
-        super::at_start(s, (addons, &[]), || false, opened_with_address, today)
+        super::at_start(s, (addons, &[]), Vec::new, opened_with_address, today)
     }
 
-    /// Windows, the first start: three pages, the desktop icon between the welcome and the
-    /// add-ons. Closing remembers as with two: no setting of its own, the page does not come back.
+    /// Windows, the first start: four pages, the desktop icon and the default app (#325) between
+    /// the welcome and the add-ons. Closing remembers as with two: no setting of their own, the
+    /// pages do not come back.
     #[test]
-    fn first_start_on_windows_three_pages() {
+    fn first_start_on_windows_four_pages() {
         let mut s = Settings::default();
-        let plan = super::at_start(&mut s, (ALL, &[]), || true, false, DAY).unwrap();
-        assert_eq!(plan.pages, [Page::Welcome, Page::Desktop, Page::Addons]);
+        let plan = super::at_start(&mut s, (ALL, &[]), || vec![Page::Desktop, Page::Default], false, DAY).unwrap();
+        assert_eq!(plan.pages, [Page::Welcome, Page::Desktop, Page::Default, Page::Addons]);
         assert_eq!(plan.addons, ["libmpv", "ffmpeg", "occt"]);
         assert_eq!(s.tips_day, Some(DAY), "the tip waits for tomorrow");
         let before = s.clone();
         closed(&mut s, &plan);
         assert_eq!(s, Settings { welcome_seen: true, addons_offered: vec!["libmpv".into(), "ffmpeg".into(), "occt".into()], ..before });
-        assert_eq!(super::at_start(&mut s, (ALL, &[]), || true, false, DAY + 1), None);
+        assert_eq!(super::at_start(&mut s, (ALL, &[]), || vec![Page::Desktop], false, DAY + 1), None);
     }
 
     /// The desktop icon page never comes alone or with a new add-on, and never with an address:
     /// on those starts the desktop is not even read.
     #[test]
     fn desktop_page_only_after_the_welcome() {
-        let never = || -> bool { panic!("the desktop is read only on the first start") };
+        let never = || -> Vec<Page> { panic!("the desktop and the registry are read only on the first start") };
         let mut s = Settings { welcome_seen: true, addons_offered: vec!["libmpv".into(), "ffmpeg".into(), "occt".into()], ..Settings::default() };
         let with_pdf: Offers = &[("libmpv", true), ("ffmpeg", false), ("occt", true), ("pdf", true)];
         assert_eq!(super::at_start(&mut s, (with_pdf, &[]), never, false, DAY), Some(Plan { pages: vec![Page::Addons], addons: vec!["pdf"], updates: Vec::new() }));
@@ -292,6 +297,7 @@ mod tests {
     #[test]
     fn next_waits_for_the_desktop_answer() {
         assert_eq!(waits(Page::Desktop, &Desktop::Ask), Some("desktop-icon-choose"));
+        assert_eq!(waits(Page::Default, &Desktop::Ask), None, "the default app page never waits (#325)");
         for answered in [Desktop::No, Desktop::Made("EyeCanSee".into()), Desktop::There, Desktop::Failed("x".into())] {
             assert_eq!(waits(Page::Desktop, &answered), None, "{answered:?}");
         }
@@ -563,15 +569,15 @@ mod tests {
         let seen = Settings { welcome_seen: true, addons_offered: vec!["libmpv".into(), "ffmpeg".into(), "occt".into()], ..Settings::default() };
         let mut s = seen.clone();
         let v3: Updates = &[("libmpv", "libmpv-3".into())];
-        let plan = super::at_start(&mut s, (ALL, v3), || false, false, DAY).unwrap();
+        let plan = super::at_start(&mut s, (ALL, v3), Vec::new, false, DAY).unwrap();
         assert_eq!(plan, Plan { pages: vec![Page::Addons], addons: vec!["libmpv"], updates: vec!["libmpv-3".into()] });
         closed(&mut s, &plan);
-        assert_eq!(super::at_start(&mut s, (ALL, v3), || false, false, DAY + 1), None, "skipped: not again");
+        assert_eq!(super::at_start(&mut s, (ALL, v3), Vec::new, false, DAY + 1), None, "skipped: not again");
         let v4: Updates = &[("libmpv", "libmpv-4".into())];
-        assert!(super::at_start(&mut s, (ALL, v4), || false, false, DAY + 2).is_some(), "the next version asks");
+        assert!(super::at_start(&mut s, (ALL, v4), Vec::new, false, DAY + 2).is_some(), "the next version asks");
         // Not in use (the system's stands in for it: nothing to offer): not asked, not remembered.
         let mut t = seen.clone();
-        assert_eq!(super::at_start(&mut t, (&[("libmpv", false)], v3), || false, false, DAY), None);
+        assert_eq!(super::at_start(&mut t, (&[("libmpv", false)], v3), Vec::new, false, DAY), None);
         assert!(!t.addons_offered.contains(&"libmpv-3".into()));
         // Read only when it may be shown.
         assert_eq!(to_read(&seen, &["libmpv", "ffmpeg", "occt"], v3, false), ["libmpv"]);

@@ -204,6 +204,13 @@ transfer-to = To **{ $dir }**
 transfer-reading-phone = Reading { $name } from the phone
 transfer-writing-phone = Writing { $name } to { $storage }
 transfer-stop-at-end = Stopping after { $name }: the phone must receive it whole
+drag-items = { $n ->
+    [one] **1** item
+   *[other] **{ $n }** items
+}
+drag-move = Move to **{ $dir }**
+drag-copy = Copy to **{ $dir }**
+drag-busy = **A copy is under way**: wait for it to end, then drag again.
 transfer-why-pc = Why through the computer?
 # The title of the section of the guide's page phone.md that `transfer-why-pc` opens: the same words.
 transfer-why-pc-section = Big files: through the computer
@@ -582,6 +589,15 @@ show-all = Images, videos and audio
 show-images = Images only
 show-videos = Videos only
 show-audio = Audio only
+# #350: the jump to a name typed in the grid, and the filter of Ctrl+I.
+menu-filter = Filter…
+key-filter = Ctrl + I
+filter-label = Filter:
+filter-hint = Part of the name, or *.jpg
+filter-close = Close the filter (Esc)
+filter-nothing = Nothing in this folder matches "{ $text }"
+status-filter = Filter "{ $text }": { $n } of { $total }
+jump-box = Go to:
 sort-asc = Ascending order
 
 menu-delete = Delete…
@@ -997,7 +1013,7 @@ hint-edit-crop = Drag a side or corner: crop | Drag inside: move the crop | Drag
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop) | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the result, paste an image (with Selection: as above) | Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the bars | F1: guide
 hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat picture | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-grid = Arrows: move | Shift + arrows, Shift + Home, Shift + End: extend the selection | Home, End: first, last | Enter: open | Backspace: parent folder | Ctrl + A: select all | Tab, Shift + Tab: next, previous item, then the devices and the folders | ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a device: open it | Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image | Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
+hint-grid = Arrows: move | Shift + arrows, Shift + Home, Shift + End: extend the selection | Home, End: first, last | Enter: open | Backspace: parent folder | Letters: go to the name that starts so (* for any letters) | ↓ ↑ with the box of the letters open: next, previous name that matches | Backspace with the box open: take back a letter | Esc: close the box, then the filter | Ctrl + I: filter, only the names that match | Ctrl + A: select all | Tab, Shift + Tab: next, previous item, then the devices and the folders | ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a device: open it | Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Drag onto a folder: move there (onto another device: copy) | Ctrl, Shift when letting go: copy, move | Esc while dragging: cancel | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image | Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on a picture: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
 hint-video = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | . ,: one frame forward, back | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-audio = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
@@ -1062,6 +1078,21 @@ desktop-icon-failed = The icon could not be created.
 desktop-icon-not-removed = The icon could not be removed.
 desktop-icon-made = The icon **{ $name }** is on the desktop.
 desktop-icon-there = An icon that starts EyeCanSee is already on the desktop.
+# EyeCanSee as the default app on Windows (#325): Options > General, first-start window, message.
+default-app-title = Default app
+default-app-text =
+    Windows lets only you choose the app that opens each type of file.
+    The button opens EyeCanSee in Default apps in Windows Settings: there you choose the types it opens.
+default-app-button = Make EyeCanSee the default…
+default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where you choose the file types it opens. Windows leaves this choice to you.
+default-app-later = You can do it at any time from Tools > Options… > General.
+default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
+default-app-failed = Windows Settings could not be opened.
+default-app-explain =
+    This copy of EyeCanSee is **not registered in Windows**: the zip copy writes nothing to the system.
+    To open a file type with it, right-click a file of that type and choose **Open with > Choose another app**.
+    Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
+    More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
 convert-format = Format
@@ -2298,8 +2329,12 @@ pano-sphere-hint = Shows the panorama from the inside: drag to look around (P).
 tip-pano-title = 360° panoramas
 tip-pano-text =
     A 360° panorama, from a drone or a 360° camera, opens in the viewer seen from the inside: drag to look around, zoom with the wheel or **+** and **−**.
+tip-filter-title = Find a file by its name
+tip-filter-text = Type in the grid to go to the first name that starts like that, **↓** and **↑** for the next ones. **Ctrl + I** shows only the files whose name contains what you type, or matches a pattern such as `*.jpg`; **Esc** shows everything again.
 
     { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
+tip-drag-title = Drag files onto a folder
+tip-drag-text = Drag the selected photos onto a folder of the grid or of the side panel, also on a disk, a phone or a server: on the same device they are moved, onto another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
 tip-player-title = Speed and chapters
 tip-player-text =
     The bar under a video does more than play and pause.
