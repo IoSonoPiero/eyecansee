@@ -538,7 +538,7 @@ opt-purge-confirm = Delete { $n } thumbnails ({ $mb } MB)?
     Your images are not touched: thumbnails are created again when needed.
 opt-purge-yes = Empty
 opt-purge-no = Cancel
-opt-copies-hint = A picture, a 3D model or a drawing opened from a phone or a server is kept on this computer. Opened again while it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the least recently opened go first.
+opt-copies-hint = A copy of each picture, 3D model or drawing opened from a phone or a server is kept on this computer. When you open it again and it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the copies opened least recently are removed first.
 opt-copies-space = Space for the copies of the files opened from phones and servers
 opt-unit-mb = MB
 opt-unit-gb = GB
@@ -2210,8 +2210,8 @@ off-save-as-played = Save as… is for pictures and for the frames of videos: au
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
 off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = The last move or copy was with a phone or a server.
-    Only those between folders of this computer can be undone.
-off-undo-busy = Wait for the copy, move or undo under way to end.
+    Only those between folders on this computer can be undone.
+off-undo-busy = Wait until the copy, move or undo under way ends.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
 off-trash-rename = Items in the trash cannot be renamed: restore them first.
 off-trash-change = A file in the trash cannot be changed or saved: restore it first.
@@ -2398,7 +2398,7 @@ tip-filter-text = Type in the grid to go to the first name that starts like that
 
     { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
 tip-drag-title = Drag files onto a folder
-tip-drag-text = Drag the selected photos onto a folder of the grid or of the side panel, also on a disk, a phone or a server: on the same device they are moved, onto another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
+tip-drag-text = Drag the selected files onto a folder in the grid or in the side panel, also on a disk, a phone or a server: on the same device they are moved, on another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
 tip-player-title = Speed and chapters
 tip-player-text =
     The bar under a video does more than play and pause.

@@ -536,7 +536,7 @@ opt-purge-confirm = Eliminare { $n } miniature ({ $mb } MB)?
     Le tue immagini non vengono toccate: le miniature si rifanno quando servono.
 opt-purge-yes = Svuota
 opt-purge-no = Annulla
-opt-copies-hint = Un'immagine, un modello 3D o un disegno aperto da un telefono o da un server viene tenuto su questo computer. Riaperto quando non è cambiato, si legge da qui invece di scaricarlo di nuovo. Le copie le puoi leggere solo tu; quando il loro spazio è pieno, se ne vanno prima quelle aperte meno di recente.
+opt-copies-hint = Di ogni immagine, modello 3D o disegno aperto da un telefono o da un server si tiene una copia su questo computer. Se lo riapri e non è cambiato, si legge da qui invece di scaricarlo di nuovo. Le copie le puoi leggere solo tu; quando il loro spazio è pieno, si tolgono prima quelle aperte meno di recente.
 opt-copies-space = Spazio per le copie dei file aperti da telefoni e server
 opt-unit-mb = MB
 opt-unit-gb = GB
@@ -2411,7 +2411,7 @@ tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia cos
 
     { "**" }P**, o **Foto piatta** in basso a sinistra, lo mostra piatto; di nuovo **P** e torna la vista a 360°.
 tip-drag-title = Trascina i file su una cartella
-tip-drag-text = Trascina le foto selezionate su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostate, su un altro vengono copiate. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.
+tip-drag-text = Trascina i file selezionati su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostati, su un altro vengono copiati. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.
 tip-player-title = Velocità e capitoli
 tip-player-text =
     La barra sotto un video non serve solo ad avviarlo e fermarlo.
