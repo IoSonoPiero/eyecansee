@@ -227,7 +227,9 @@ impl App {
         ui.separator();
         // Windows only, in the copies that can have one (#210).
         if crate::desktop_icon::me().is_some() {
-            entry(ui, act, None, item(t("menu-desktop-icon"), String::new()), Act::DesktopIcon);
+            // Grey when the icon is there already, with the reason on hover.
+            let off = crate::desktop_icon::present().then(|| t("desktop-icon-there"));
+            entry(ui, act, off, item(t("menu-desktop-icon"), String::new()), Act::DesktopIcon);
         }
         entry(ui, act, None, item(t("menu-options"), String::new()), Act::Options);
     }
