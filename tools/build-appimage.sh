@@ -6,8 +6,8 @@
 # built from source too, with its coders inside the library; the format libraries it uses come from Ubuntu.
 # LICENSE and THIRD-PARTY-LICENSES.txt go in usr/share/doc/eyecansee/ inside the AppImage.
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
-#        tools/build-appimage.sh --check   (clippy and the tests with the same libraries, no AppImage;
-#                                           used by .github/workflows/check.yml)
+#        tools/build-appimage.sh --check   (clippy, also with the shots and rpm features, and the tests
+#                                           with the same libraries, no AppImage; used by check.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
 #                                           uses every core; releases always use `dist`)
 # The cache (rustup, cargo, decoders, ImageMagick) is the podman volume eyecansee-appimage-cache, or the
@@ -90,6 +90,9 @@ if [[ "${2:-}" == "--check" ]]; then
     export CARGO_TARGET_DIR=/src/target/appimage-check
     rustup component add clippy
     cargo clippy --locked --all-targets "${FEATURES[@]}" -- -D warnings
+    # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
+    # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
     cargo test --locked "${FEATURES[@]}"
     exit
 fi

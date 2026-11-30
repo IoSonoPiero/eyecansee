@@ -2,16 +2,34 @@
 # kept as a workflow artifact), the Linux AppImage, the Flatpak commit and the source RPM for COPR. The zip, the
 # installer, the AppImage and the Flatpak commit go into a draft GitHub release, published by hand once checked.
 # Tags with a suffix (v0.21.0-test) are trial runs: prerelease draft, and the RPM is not sent to COPR.
-# On main (when this file, the Windows libraries action or the AppImage script change, or by hand) it builds and tests
-# the Windows packages, the AppImage and the Flatpak, with no draft and no COPR: GitHub ties caches to the ref that
-# made them, and tags can read only their own and main's.
+# On main (when this file, the Windows libraries action or a file of the packages changes, or by hand) it builds and
+# tests the Windows packages, the AppImage and the Flatpak and makes the source RPM, with no draft and nothing sent to
+# COPR: a change to a packaging script is tried before the tag of a release (audit 7.5), and GitHub ties caches to the
+# ref that made them, so tags can read only their own and main's.
 name: Release
 
 on:
   push:
     tags: ["v*"]
     branches: [main]
-    paths: [.github/workflows/release.yml, .github/actions/**, tools/build-appimage.sh]
+    # What the packages are made of, besides the code: the installer, the MSIX, the licences, the
+    # Flatpak manifest (not its crates, which change with every Cargo.lock), the RPM spec.
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/**
+      - tools/build-appimage.sh
+      - tools/fetch.sh
+      - tools/eyecansee.iss
+      - tools/installer-info.*.txt
+      - tools/msix.ps1
+      - tools/msix/**
+      - tools/third-party-licenses.*
+      - tools/licenses/**
+      - assets/eyecansee.desktop
+      - flatpak/**
+      - "!flatpak/cargo-sources.json"
+      - eyecansee.spec
+      - tools/copr-build.sh
   workflow_dispatch:
 
 # Each job gets only what it needs: just the release job can write to the repository (the draft), and
@@ -249,9 +267,9 @@ jobs:
   copr:
     permissions:
       contents: read
-    # After every other build: if one fails, nothing reaches the users of COPR either.
+    # After every other build: if one fails, nothing reaches the users of COPR either. Off a tag (and
+    # on trial tags) only the source RPM is made, which checks the spec; nothing is sent.
     needs: [version, windows, appimage, flatpak]
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
     steps:
@@ -259,7 +277,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Source RPM, sent to COPR for real releases
         env:
-          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          # The token only on tags: on main it is not needed, and stays out.
+          COPR_CONFIG: ${{ github.ref_type == 'tag' && secrets.COPR_CONFIG || '' }}
         run: |
           git config --global --add safe.directory "$PWD"
           if [[ "${{ needs.version.outputs.trial }}" == true ]]; then
