@@ -37,9 +37,9 @@ struct Running {
 pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static str> {
     match last {
         _ if viewing => Some("tb-off-viewer"),
+        _ if busy => Some("off-undo-busy"),
         Last::Nothing => Some("off-undo-nothing"),
         Last::Remote => Some("off-undo-remote"),
-        Last::Local(_) if busy => Some("off-undo-busy"),
         Last::Local(_) => None,
     }
 }
@@ -71,7 +71,8 @@ impl App {
     /// Ctrl+Z in the grid (in the viewer it undoes the turns, `turn_undo`). When there is nothing
     /// it can undo, the status bar says why, as the tip of the menu's entry.
     pub(crate) fn undo_files_key(&mut self, ctx: &egui::Context) {
-        if !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+        // A window that asks or tells is on top, or the guide: the keys are not the grid's.
+        if self.asking() || self.help.open || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
         match self.undo_files_off() {
@@ -254,6 +255,7 @@ mod tests {
         assert_eq!(undo_id(false, false, &Last::Nothing), Some("off-undo-nothing"));
         assert_eq!(undo_id(false, false, &Last::Remote), Some("off-undo-remote"));
         assert_eq!(undo_id(false, true, &record(true)), Some("off-undo-busy"));
+        assert_eq!(undo_id(false, true, &Last::Nothing), Some("off-undo-busy"), "the undo under way, not nothing to undo");
         assert_eq!(undo_id(false, false, &record(false)), None);
         assert_eq!((undo_label(&record(true)), undo_label(&record(false)), undo_label(&Last::Remote)), ("menu-undo-move", "menu-undo-copy", "menu-undo"));
     }
@@ -286,6 +288,37 @@ mod tests {
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert_eq!(h.app.status_note, Some(h.app.i18n.t("off-undo-nothing")));
         h.until(|app| app.files().len() == 2, "the file back in the grid");
+    }
+
+    /// The whole app: a copy into a folder, then Ctrl+Z sends the copy to the trash (the one of
+    /// this run's data folder: never the user's), the original stays; with a message open over the
+    /// grid Ctrl+Z does nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_z_trashes_a_copy() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::ctrl_z_trashes_a_copy") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("undo-copy", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("dest")).unwrap();
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        let here = h.app.dir.clone();
+        let op = h.app.loader.as_ref().unwrap().store();
+        h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: false, text: String::new() });
+        h.app.paste(Some(format!("{here}dest/")));
+        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the copy done");
+        assert!(dir.join("dest/a.png").exists() && dir.join("a.png").exists());
+        // A message over the grid: its keys are its own.
+        h.app.notice = Some(Notice::new("t".into(), "x".into()));
+        h.key_with(Key::Z, Modifiers::COMMAND);
+        assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone behind a message");
+        h.app.notice = None;
+        h.key_with(Key::Z, Modifiers::COMMAND);
+        h.until(|app| !app.undoing_files() && app.status_note.is_some(), "the undo done");
+        assert!(!dir.join("dest/a.png").exists() && dir.join("a.png").exists());
+        let data = std::path::PathBuf::from(std::env::var("XDG_DATA_HOME").unwrap());
+        assert!(data.join("Trash/files/a.png").exists(), "the copy in the trash of the run");
     }
 
     /// What was left as it was, under a heading for each reason, the folder in bold; in both

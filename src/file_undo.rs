@@ -247,6 +247,11 @@ async fn put_back(e: &Entry, u: &Arc<Undoing>) -> Result<(), Option<Why>> {
 }
 
 fn back(from: &Path, to: &Path, u: &Undoing) -> Result<(), Option<Why>> {
+    back_with(from, to, u, |a, b| std::fs::rename(a, b))
+}
+
+/// `back`, with `rename` (the tests give one that finds another disk).
+fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), Option<Why>> {
     let failed = |e: std::io::Error| Some(Why::Failed(e.to_string()));
     if from.symlink_metadata().is_ok() {
         return Err(Some(Why::Taken));
@@ -254,7 +259,7 @@ fn back(from: &Path, to: &Path, u: &Undoing) -> Result<(), Option<Why>> {
     if let Some(dir) = from.parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
     }
-    match std::fs::rename(to, from) {
+    match rename(to, from) {
         Ok(()) => return Ok(()),
         Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => return Err(failed(e)),
         Err(_) => {}
@@ -468,6 +473,44 @@ mod tests {
         assert_eq!(u.bytes.load(Ordering::Relaxed), 3 << 20);
         u.cancel.store(true, Ordering::Relaxed);
         assert!(!copy_all(&dir.join("b/sub2"), &dir.join("a/sub3"), &u).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `back` where a rename cannot go (another disk): copied, then the item moved goes; an error
+    /// in the copy or Cancel leaves the item where it was put, whole, and nothing at its place.
+    #[test]
+    fn put_back_from_another_disk() {
+        let dir = folder("back");
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        std::fs::write(dir.join("b/sub/z.bin"), vec![5u8; 2 << 20]).unwrap();
+        // Cancel: nothing at its place, the item whole where it was put.
+        let u = Undoing::default();
+        u.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &u, other), Err(None));
+        assert!(!dir.join("c/sub").exists() && std::fs::read(dir.join("b/sub/z.bin")).unwrap().len() == 2 << 20);
+        // An error in the copy: the same, said.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o000)).unwrap();
+            let unreadable = std::fs::File::open(dir.join("b/sub/z.bin")).is_err();
+            let r = back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other);
+            std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
+            if unreadable {
+                assert!(matches!(r, Err(Some(Why::Failed(_)))), "{r:?}");
+                assert!(!dir.join("c/sub").exists() && dir.join("b/sub/z.bin").exists());
+            }
+        }
+        // Done: at its place whole, gone from where it was put.
+        let u = Undoing::default();
+        assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &u, other), Ok(()));
+        assert_eq!(std::fs::read(dir.join("c/sub/z.bin")).unwrap(), vec![5u8; 2 << 20]);
+        assert!(!dir.join("b/sub").exists());
+        assert_eq!((u.bytes.load(Ordering::Relaxed), u.size.load(Ordering::Relaxed)), (2 << 20, 2 << 20));
+        // Its place taken meanwhile: left, said.
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other), Err(Some(Why::Taken)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
