@@ -149,9 +149,11 @@ fn tiff_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
 /// Whether the format loses quality, and the metadata kept when both the original and the format have some.
 /// What the new file keeps of the original's metadata (#55), as a list: in Save as, Convert and
 /// the editor's confirmation.
+/// In a narrow column the name goes under the list, and the list's text is cut rather than the
+/// list going past the window's edge (G2, 30/11).
 pub(crate) fn meta_choice(ui: &mut egui::Ui, keep: &mut Keep, i18n: &I18n) -> egui::Response {
-    ui.horizontal(|ui| {
-        let list = egui::ComboBox::from_id_salt("meta-keep").selected_text(i18n.t(keep.label())).show_list(ui, |ui| {
+    ui.horizontal_wrapped(|ui| {
+        let list = egui::ComboBox::from_id_salt("meta-keep").selected_text(i18n.t(keep.label())).truncate().show_list(ui, |ui| {
             for k in Keep::ALL {
                 crate::confirm::choice(ui, keep, k, i18n.t(k.label()));
             }
