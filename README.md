@@ -112,7 +112,7 @@ Every feature, key and known limit is described in the guide, which the program 
 |---|---|---|
 | POCO X7 Pro (Android 16, HyperOS 3) | Fedora 44, Windows | All features; the phone used for most of the testing |
 | POCO X6 Pro (Android 16, HyperOS 3) | Fedora 44, Windows | All features |
-| Samsung Galaxy A57 5G (Android 16, One UI 8.5) | Windows 10, Fedora 44 | Browsing, copying and video conversion on Windows; on Windows, after a driver error (`0x8007001f`) the phone has to be unplugged and plugged in again |
+| Samsung Galaxy A57 5G (Android 16, One UI 8.5) | Windows 11, Fedora 44 | Browsing, copying and video conversion on Windows; on Windows, after a driver error (`0x8007001f`) the phone has to be unplugged and plugged in again |
 | Samsung Galaxy A56 5G (Android 16, One UI 8.5) | Fedora 44, Windows | Connection, listing and transfer tests of the MTP library |
 | Samsung Galaxy Tab S11 5G (Android 16, One UI 8.5) | Fedora 44, Windows | Connection, listing and transfer tests of the MTP library |
 
