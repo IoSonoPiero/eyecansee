@@ -337,6 +337,29 @@ mod tests {
         assert!(h.app.notice.is_none(), "Enter does not close the message");
     }
 
+    /// Piero, 28/11: the bold of "To **folder**" is the message's at the end; the box of the copy
+    /// under way says the same words plainly, the folder as it is (a `*` and a `_` in its name).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn copy_box_says_the_folder_plainly() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("transfer_end::tests::copy_box_says_the_folder_plainly") {
+            return;
+        }
+        let mut h = Harness::new(&folder("cb/al*b_1", &["a.jpg"]));
+        h.app.i18n = crate::i18n::I18n::new("en");
+        h.keep_painted = true;
+        let p = std::sync::Arc::new(crate::transfer::Progress::default());
+        h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(texts.contains(&h.app.i18n.t("transfer-copying").as_str()), "the copy box is not up: {texts:?}");
+        let to = texts.iter().find(|t| t.starts_with("To ")).unwrap_or_else(|| panic!("no \"To\" line: {texts:?}"));
+        assert!(to.contains("cb/al*b_1") && !to.contains("**") && !to.contains('\\'), "{to}");
+        assert!(!texts.iter().any(|t| t.contains("**")), "stars painted: {texts:?}");
+    }
+
     /// #356: a long copy into a folder that is not the one open ends with Open the folder after
     /// Close, and the arrow and Enter open it; into the folder open, no such button (the last item
     /// pasted is selected there already).

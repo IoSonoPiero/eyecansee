@@ -430,3 +430,69 @@ fn letters_typed_with_the_confirmation_open_stay_out_of_the_text() {
     typed(&mut h, "w");
     assert_eq!(texts(&h), ["xyz"], "letters typed with the confirmation open went into the text");
 }
+
+/// Piero, 28/11: the bold of a message only where it shows as bold. With Overwrite chosen as the
+/// main save (#96) and the original still being saved (a turn saved from the viewer, sent to a
+/// phone or a server), the main button is off; its tip, plain text, said why with the message's
+/// own Markdown: "The changes cannot be saved over **a\.png**.".
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_tip_of_overwrite_off_has_no_stars() {
+    if own_folder("edit_page::defects::the_tip_of_overwrite_off_has_no_stars") {
+        return;
+    }
+    let mut h = Harness::new(&white("tip-no-stars"));
+    h.app.i18n = crate::i18n::I18n::new("en");
+    h.app.settings.edit_main_overwrite = true;
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    let path = h.app.editor.as_ref().unwrap().path.clone();
+    h.app.saving.insert(path);
+    h.frame(Vec::new());
+    // Every tip shown, as if the pointer rested on each widget.
+    h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
+    h.keep_painted = true;
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    let label = h.app.i18n.t(super::tools::bar_label("edit-overwrite"));
+    assert!(h.painted.iter().any(|(t, _)| *t == label), "the main button is not Overwrite: {:?}", h.painted);
+    let tip = painted_tip(&h);
+    assert!(!tip.is_empty(), "no tip on the main button: {:?}", h.painted);
+    assert!(tip.iter().all(|t| t.contains("a.png") && !t.contains("**") && !t.contains("a\\.png")), "{tip:?}");
+}
+
+/// The texts painted with the main button's hint in them: its tip.
+fn painted_tip(h: &Harness) -> Vec<&str> {
+    let hint = h.app.i18n.t("edit-overwrite-hint");
+    h.painted.iter().map(|(t, _)| t.as_str()).filter(|t| t.contains(&hint) && t.contains('\n')).collect()
+}
+
+/// #376: with Overwrite as the main save and the original still being saved (a turn saved from
+/// the viewer, sent to a phone or a server), the main button's tip said that EyeCanSee cannot
+/// write this format. The reason is the save under way, and the tip says so, plainly.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn overwrite_off_while_the_original_is_saved_says_why() {
+    if own_folder("edit_page::defects::overwrite_off_while_the_original_is_saved_says_why") {
+        return;
+    }
+    let mut h = Harness::new(&white("tip-busy"));
+    h.app.settings.edit_main_overwrite = true;
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    let path = h.app.editor.as_ref().unwrap().path.clone();
+    h.app.saving.insert(path);
+    h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
+    h.keep_painted = true;
+    for lang in ["en", "it"] {
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let why = crate::save_dialogs::plain(&h.app.i18n.t_args("edit-overwrite-busy", &[("name", &crate::save_dialogs::md("a.png"))]));
+        let format = h.app.i18n.t_args("save-format", &[("name", "a.png")]);
+        let format = format.lines().nth(1).unwrap().trim();
+        let tip = painted_tip(&h);
+        assert!(!tip.is_empty(), "{lang}: no tip on the main button: {:?}", h.painted);
+        assert!(tip.iter().all(|t| t.contains(why.as_str()) && !t.contains(format)), "{lang}: {tip:?}");
+    }
+}
