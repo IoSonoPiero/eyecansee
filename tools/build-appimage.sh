@@ -95,6 +95,9 @@ if [[ "${2:-}" == "--check" ]]; then
     # Own target folder: the dev build must not touch the one of the AppImage. The #[ignore] tests
     # (real trash, phone, USB stick, tools) do not run.
     export CARGO_TARGET_DIR=/src/target/appimage-check
+    # Today's stable Rust, as the Windows check has: the one in the cache would stay that of the
+    # day the cache was made (audit 7.8). Cargo.toml's rust-version says the oldest that builds.
+    rustup update stable
     rustup component add clippy
     cargo clippy --locked --all-targets "${FEATURES[@]}" -- -D warnings
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),

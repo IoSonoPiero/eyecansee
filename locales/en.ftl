@@ -563,7 +563,7 @@ opt-purge-confirm = Delete { $n } thumbnails ({ $mb } MB)?
     Your images are not touched: thumbnails are created again when needed.
 opt-purge-yes = Empty
 opt-purge-no = Cancel
-opt-copies-hint = A picture, a 3D model or a drawing opened from a phone or a server is kept on this computer. Opened again while it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the least recently opened go first.
+opt-copies-hint = A copy of each picture, 3D model or drawing opened from a phone or a server is kept on this computer. When you open it again and it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the copies opened least recently are removed first.
 opt-copies-space = Space for the copies of the files opened from phones and servers
 opt-unit-mb = MB
 opt-unit-gb = GB
@@ -1093,8 +1093,8 @@ hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | H
 hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat picture | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-grid = Arrows: move | Shift + arrows, Shift + Home, Shift + End: extend the selection | Home, End: first, last | Enter: open | Backspace: parent folder | Letters: go to the name that starts so (* for any letters) | ↓ ↑ with the box of the letters open: next, previous name that matches | Backspace with the box open: take back a letter | Esc: close the box, then the filter | Ctrl + I: filter, only the names that match | Ctrl + A: select all | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices and the folders | ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark or a device: open it | Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Z: undo the last move or copy of files | Drag onto a folder: move there (onto another device: copy) | Ctrl, Shift when letting go: copy, move | Esc while dragging: cancel | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image | Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on a picture: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
-hint-video = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | . ,: one frame forward, back | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-audio = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-video = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | . ,: one frame forward, back | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-audio = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-jobs = F6, then Enter: cancel a job (F6 again: the next one)
 hint-help-open = F1, or Esc twice: close the guide
 hint-options-open = Esc: close the Options
@@ -2235,8 +2235,8 @@ off-save-as-played = Save as… is for pictures and for the frames of videos: au
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
 off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = The last move or copy was with a phone or a server.
-    Only those between folders of this computer can be undone.
-off-undo-busy = Wait for the copy, move or undo under way to end.
+    Only those between folders on this computer can be undone.
+off-undo-busy = Wait until the copy, move or undo under way ends.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
 off-trash-rename = Items in the trash cannot be renamed: restore them first.
 off-trash-change = A file in the trash cannot be changed or saved: restore it first.
@@ -2423,7 +2423,7 @@ tip-filter-text = Type in the grid to go to the first name that starts like that
 
     { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
 tip-drag-title = Drag files onto a folder
-tip-drag-text = Drag the selected photos onto a folder of the grid or of the side panel, also on a disk, a phone or a server: on the same device they are moved, onto another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
+tip-drag-text = Drag the selected files onto a folder in the grid or in the side panel, also on a disk, a phone or a server: on the same device they are moved, on another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
 tip-player-title = Speed and chapters
 tip-player-text =
     The bar under a video does more than play and pause.

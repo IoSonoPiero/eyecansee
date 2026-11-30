@@ -2,6 +2,7 @@
 name = "eyecansee"
 version = "0.78.0"
 edition = "2024"
+rust-version = "1.95"
 description = "A viewer, manager and editor for photos, videos, 3D models and CAD drawings, for Linux and Windows"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/IoSonoPiero/eyecansee"

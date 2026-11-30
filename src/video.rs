@@ -95,6 +95,12 @@ impl App {
         }
     }
 
+    /// The video or audio file playing has chapters (`shown_chapters`): Ctrl + Page Down and Up
+    /// are theirs, else the next and previous file's (#374).
+    pub(crate) fn video_has_chapters(&self) -> bool {
+        matches!(&self.video, Some(Playing { player: Ok(p), .. }) if !crate::video_times::shown_chapters(&p.chapters()).is_empty())
+    }
+
     /// Ctrl + Page Down and Up and the chapter buttons (#374): the start of the next chapter, or of
     /// the one the video is in (the one before, near its start). Nothing without chapters.
     pub(crate) fn video_chapter(&mut self, on: bool) {
