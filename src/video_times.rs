@@ -1,12 +1,15 @@
 //! What the bar under a video works out without egui (#374): the time written (the length or the
-//! time left), the clock time the video ends at, the chapter before and after a moment, and which
-//! parts of the bar fit a window, in their order.
+//! time left), the clock time the video ends at, the chapter before and after a moment, the steps
+//! of the speed, and which parts of the bar fit a window, in their order.
 
 use crate::mpv;
 
 /// Seconds the jump buttons and J, L move a video: 10 back, 30 forward, as Jellyfin (#374).
 pub(crate) const JUMP_BACK: f64 = 10.0;
 pub(crate) const JUMP_ON: f64 = 30.0;
+
+/// The speeds of the gear's menu, Jellyfin's up to 2× (#374).
+pub(crate) const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 /// Further into a chapter than this, Previous chapter goes back to its start; nearer to it, to the
 /// start of the one before: mpv's `chapter-seek-threshold`, 5 s, as the Previous button of the
@@ -17,10 +20,10 @@ pub(crate) const CHAPTER_BACK: f64 = 5.0;
 /// chapter, mpv can read the time a frame before the chapter's start.
 const CHAPTER_NEAR: f64 = 0.25;
 
-/// The time written on the bar: "0:42 / 2:41:18", or with `left` the time left, "−2:40:36"
-/// (rounded up: it says −0:00 only at the end). The time left of a video whose length is not known
-/// is its position alone.
-pub(crate) fn time_text(pos: f64, length: f64, left: bool) -> String {
+/// The time written on the bar: "0:42 / 2:41:18", or with `left` the time left at `speed`,
+/// "−2:40:36" (rounded up: it says −0:00 only at the end). The time left of a video whose length is
+/// not known is its position alone.
+pub(crate) fn time_text(pos: f64, length: f64, left: bool, speed: f64) -> String {
     if !left {
         return format!("{} / {}", mpv::clock(pos), mpv::clock(length));
     }
@@ -28,20 +31,38 @@ pub(crate) fn time_text(pos: f64, length: f64, left: bool) -> String {
         return mpv::clock(pos);
     }
     // A thousandth taken off before rounding up: 10 − 8.999999999 is not two seconds.
-    format!("−{}", mpv::clock((left_at(pos, length) - 0.001).max(0.0).ceil()))
+    format!("−{}", mpv::clock((left_at(pos, length, speed) - 0.001).max(0.0).ceil()))
 }
 
-/// Seconds until the end, from `pos`.
-fn left_at(pos: f64, length: f64) -> f64 {
-    (length - pos).max(0.0)
+/// Seconds of the clock until the end, from `pos` at `speed`.
+fn left_at(pos: f64, length: f64, speed: f64) -> f64 {
+    (length - pos).max(0.0) / speed.max(0.01)
 }
 
-/// The clock time the video ends at, from `now`; `None` while its length is not known.
-pub(crate) fn ends_at(now: jiff::civil::Time, pos: f64, length: f64) -> Option<jiff::civil::Time> {
+/// The clock time the video ends at, from `now`, at `speed`; `None` while its length is not known.
+pub(crate) fn ends_at(now: jiff::civil::Time, pos: f64, length: f64, speed: f64) -> Option<jiff::civil::Time> {
     if length <= 0.0 {
         return None;
     }
-    Some(now.wrapping_add(jiff::SignedDuration::from_secs_f64(left_at(pos, length))))
+    Some(now.wrapping_add(jiff::SignedDuration::from_secs_f64(left_at(pos, length, speed))))
+}
+
+/// One step slower (`up` false) or faster in `SPEEDS` from `now` (the nearest of the list, for a
+/// speed set otherwise); the ends stay where they are.
+pub(crate) fn speed_step(now: f64, up: bool) -> f64 {
+    let at = (0..SPEEDS.len()).min_by(|&a, &b| (SPEEDS[a] - now).abs().total_cmp(&(SPEEDS[b] - now).abs())).unwrap_or(2);
+    let to = if up { (at + 1).min(SPEEDS.len() - 1) } else { at.saturating_sub(1) };
+    SPEEDS[to]
+}
+
+/// The normal speed, 1×.
+pub(crate) fn normal(speed: f64) -> bool {
+    (speed - 1.0).abs() < 1e-6
+}
+
+/// A speed written with the language's decimal separator: "1.5×", "1,5×".
+pub(crate) fn speed_text(speed: f64, decimal: &str) -> String {
+    format!("{speed}×").replace('.', decimal)
 }
 
 /// The chapters shown: two or more (a single one is the whole file, as Jellyfin).
@@ -79,15 +100,19 @@ pub(crate) enum Part {
     Timeline(f32),
     Mute,
     Volume,
+    /// The gear, with the speed's menu.
+    Speed,
 }
 
 /// The widths of the parts, measured by the bar: a button, the time, the end time (none while the
-/// length is not known), the volume's slider with its value, the space between two parts.
+/// length is not known), the volume's slider with its value, the gear (wider with the speed
+/// written beside it), the space between two parts.
 pub(crate) struct Widths {
     pub button: f32,
     pub time: f32,
     pub end: Option<f32>,
     pub volume: f32,
+    pub speed: f32,
     pub gap: f32,
 }
 
@@ -115,6 +140,7 @@ pub(crate) fn parts(room: f32, w: &Widths, chapters: bool) -> Vec<Part> {
         if volume {
             list.push(Part::Volume);
         }
+        list.push(Part::Speed);
         list
     };
     let width = |p: &Part| match p {
@@ -122,6 +148,7 @@ pub(crate) fn parts(room: f32, w: &Widths, chapters: bool) -> Vec<Part> {
         Part::EndTime => w.end.unwrap_or(0.0),
         Part::Timeline(_) => 0.0,
         Part::Volume => w.volume,
+        Part::Speed => w.speed,
         _ => w.button,
     };
     let timeline = |list: &[Part]| room - list.iter().map(width).sum::<f32>() - w.gap * (list.len() - 1) as f32;
@@ -152,26 +179,50 @@ mod tests {
     /// #374: the time left, at the end of a video and with a length not known; the total as before.
     #[test]
     fn time_left_written() {
-        assert_eq!(time_text(42.0, 9678.0, false), "0:42 / 2:41:18");
-        assert_eq!(time_text(42.0, 9678.0, true), "−2:40:36");
-        assert_eq!(time_text(0.0, 10.0, true), "−0:10");
+        assert_eq!(time_text(42.0, 9678.0, false, 1.0), "0:42 / 2:41:18");
+        assert_eq!(time_text(42.0, 9678.0, true, 1.0), "−2:40:36");
+        assert_eq!(time_text(0.0, 10.0, true, 1.0), "−0:10");
         // At the end, and a hair before it: −0:01 until it is over.
-        assert_eq!(time_text(10.0, 10.0, true), "−0:00");
-        assert_eq!(time_text(9.958, 10.0, true), "−0:01");
-        assert_eq!(time_text(12.0, 10.0, true), "−0:00");
+        assert_eq!(time_text(10.0, 10.0, true, 1.0), "−0:00");
+        assert_eq!(time_text(9.958, 10.0, true, 1.0), "−0:01");
+        assert_eq!(time_text(12.0, 10.0, true, 1.0), "−0:00");
         // The length not known yet: the position alone; the total as today.
-        assert_eq!(time_text(42.0, 0.0, true), "0:42");
-        assert_eq!(time_text(42.0, 0.0, false), "0:42 / 0:00");
+        assert_eq!(time_text(42.0, 0.0, true, 1.0), "0:42");
+        assert_eq!(time_text(42.0, 0.0, false, 1.0), "0:42 / 0:00");
+        // At twice the speed, half the time left; at half, twice.
+        assert_eq!(time_text(0.0, 100.0, true, 2.0), "−0:50");
+        assert_eq!(time_text(0.0, 100.0, true, 0.5), "−3:20");
     }
 
     /// #374: the clock time of the end, from the time left, and across midnight.
     #[test]
-    fn end_time_from_position_and_length() {
-        assert_eq!(ends_at(time(19, 0, 0, 0), 0.0, 43.0 * 60.0), Some(time(19, 43, 0, 0)));
-        assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 3600.0), Some(time(19, 50, 0, 0)));
-        assert_eq!(ends_at(time(23, 50, 0, 0), 0.0, 1800.0), Some(time(0, 20, 0, 0)));
-        assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 600.0), Some(time(19, 0, 0, 0)));
-        assert_eq!(ends_at(time(19, 0, 0, 0), 5.0, 0.0), None);
+    fn end_time_from_position_length_and_speed() {
+        assert_eq!(ends_at(time(19, 0, 0, 0), 0.0, 43.0 * 60.0, 1.0), Some(time(19, 43, 0, 0)));
+        assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 3600.0, 1.0), Some(time(19, 50, 0, 0)));
+        assert_eq!(ends_at(time(23, 50, 0, 0), 0.0, 1800.0, 1.0), Some(time(0, 20, 0, 0)));
+        assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 600.0, 1.0), Some(time(19, 0, 0, 0)));
+        assert_eq!(ends_at(time(19, 0, 0, 0), 5.0, 0.0, 1.0), None);
+        // At 2×, an hour from 10 minutes in ends in 25 minutes; at 0.5×, 10 minutes in 20.
+        assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 3600.0, 2.0), Some(time(19, 25, 0, 0)));
+        assert_eq!(ends_at(time(19, 0, 0, 0), 0.0, 600.0, 0.5), Some(time(19, 20, 0, 0)));
+        assert_eq!(ends_at(time(23, 50, 0, 0), 0.0, 3600.0, 1.5), Some(time(0, 30, 0, 0)));
+    }
+
+    /// #374: the speed one step at a time, stopping at both ends of the list; written in the
+    /// language's way.
+    #[test]
+    fn speed_steps_stop_at_the_ends() {
+        assert_eq!(speed_step(1.0, true), 1.25);
+        assert_eq!(speed_step(1.0, false), 0.75);
+        assert_eq!(speed_step(1.75, true), 2.0);
+        assert_eq!(speed_step(2.0, true), 2.0);
+        assert_eq!(speed_step(0.75, false), 0.5);
+        assert_eq!(speed_step(0.5, false), 0.5);
+        // A speed not in the list (set elsewhere): from the nearest.
+        assert_eq!(speed_step(1.1, true), 1.25);
+        assert_eq!(speed_step(3.0, false), 1.75);
+        assert_eq!((speed_text(1.5, "."), speed_text(0.75, ","), speed_text(2.0, ",")), ("1.5×".into(), "0,75×".into(), "2×".into()));
+        assert!(normal(1.0) && !normal(1.25));
     }
 
     /// #374: the chapter before and after a moment, at a chapter's start, before the first, after
@@ -208,28 +259,28 @@ mod tests {
     #[test]
     fn order_kept_when_the_window_narrows() {
         use Part::*;
-        let w = Widths { button: 30.0, time: 120.0, end: Some(90.0), volume: 140.0, gap: 4.0 };
+        let w = Widths { button: 30.0, time: 120.0, end: Some(90.0), volume: 140.0, speed: 30.0, gap: 4.0 };
         let names = |parts: &[Part]| parts.iter().map(|p| if let Timeline(_) = p { Timeline(0.0) } else { *p }).collect::<Vec<_>>();
         let timeline = |parts: &[Part]| parts.iter().find_map(|p| if let Timeline(t) = p { Some(*t) } else { None }).unwrap();
-        let all = vec![Back, Play, On, Time, EndTime, Timeline(0.0), Mute, Volume];
-        // Wide: all, the timeline gets the rest: 4 buttons, time, end, volume, 7 gaps = 498.
+        let all = vec![Back, Play, On, Time, EndTime, Timeline(0.0), Mute, Volume, Speed];
+        // Wide: all, the timeline gets the rest: 4 buttons, time, end, volume, gear, 8 gaps = 532.
         let wide = parts(1000.0, &w, false);
         assert_eq!(names(&wide), all);
-        assert_eq!(timeline(&wide), 1000.0 - 498.0);
+        assert_eq!(timeline(&wide), 1000.0 - 532.0);
         // Narrower: the timeline down to its least, all still there.
-        assert_eq!(names(&parts(538.0, &w, false)), all);
-        assert_eq!(timeline(&parts(538.0, &w, false)), TIMELINE_MIN);
+        assert_eq!(names(&parts(572.0, &w, false)), all);
+        assert_eq!(timeline(&parts(572.0, &w, false)), TIMELINE_MIN);
         // Then the end time goes, then the volume slider; the order of the rest stays.
-        assert_eq!(names(&parts(537.0, &w, false)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume]);
+        assert_eq!(names(&parts(571.0, &w, false)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume, Speed]);
         let no_volume = parts(350.0, &w, false);
-        assert_eq!(names(&no_volume), vec![Back, Play, On, Time, Timeline(0.0), Mute]);
+        assert_eq!(names(&no_volume), vec![Back, Play, On, Time, Timeline(0.0), Mute, Speed]);
         // Narrower still: nothing more goes, the timeline keeps its least.
         assert_eq!(names(&parts(100.0, &w, false)), names(&no_volume));
         assert_eq!(timeline(&parts(100.0, &w, false)), TIMELINE_MIN);
         // The length not known: no end time.
-        assert_eq!(names(&parts(1000.0, &Widths { end: None, ..w }, false)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume]);
+        assert_eq!(names(&parts(1000.0, &Widths { end: None, ..w }, false)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume, Speed]);
         // With chapters, their buttons at the ends of the jumps, kept as the rest narrows.
-        assert_eq!(names(&parts(1000.0, &w, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, EndTime, Timeline(0.0), Mute, Volume]);
-        assert_eq!(names(&parts(100.0, &w, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, Timeline(0.0), Mute]);
+        assert_eq!(names(&parts(1000.0, &w, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, EndTime, Timeline(0.0), Mute, Volume, Speed]);
+        assert_eq!(names(&parts(100.0, &w, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, Timeline(0.0), Mute, Speed]);
     }
 }

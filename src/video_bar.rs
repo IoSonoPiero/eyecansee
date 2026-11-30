@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Rect, vec2};
 use crate::i18n::I18n;
 use crate::mpv;
 use crate::icons::Line;
-use crate::video_times::{JUMP_BACK, JUMP_ON, Part, Widths, chapter_after, chapter_at, parts, shown_chapters};
+use crate::video_times::{JUMP_BACK, JUMP_ON, Part, SPEEDS, Widths, chapter_after, chapter_at, normal, parts, shown_chapters, speed_text};
 
 /// Height of the bar under the video.
 pub(crate) const BAR: f32 = 40.0;
@@ -40,6 +40,8 @@ pub(crate) enum Ask {
     Jump(f64),
     /// The next chapter (true) or the previous one (#374).
     Chapter(bool),
+    /// This speed (#374).
+    Speed(f64),
 }
 
 /// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
@@ -52,9 +54,11 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
         let (volume, mute) = sound;
         let length = player.duration();
         let pos = bar.held.unwrap_or_else(|| shown_position(player.position(), length, player.ended()));
-        let time = crate::video_times::time_text(pos, length, bar.time_left);
-        let end = crate::video_times::ends_at(bar.now, pos, length).map(|t| i18n.t_args("video-ends-at", &[("time", &t.strftime("%H:%M").to_string())]));
-        let widths = widths(ui, &time, end.as_deref());
+        let speed = player.speed();
+        let time = crate::video_times::time_text(pos, length, bar.time_left, speed);
+        let end = crate::video_times::ends_at(bar.now, pos, length, speed).map(|t| i18n.t_args("video-ends-at", &[("time", &t.strftime("%H:%M").to_string())]));
+        let shown_speed = (!normal(speed)).then(|| speed_text(speed, &i18n.t("decimal-separator")));
+        let widths = widths(ui, &time, end.as_deref(), shown_speed.as_deref());
         let all = player.chapters();
         let chapters = shown_chapters(&all);
         for part in parts(ui.available_width(), &widths, !chapters.is_empty()) {
@@ -69,6 +73,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
                 Part::Timeline(width) if timeline(ui, player, (pos, length), width, chapters, i18n) => asks.push(Ask::Sought),
                 Part::Mute => mute_button(ui, player, &mut *mute, i18n),
                 Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
+                Part::Speed => asks.extend(speed_menu(ui, speed, shown_speed.clone(), i18n).map(Ask::Speed)),
                 _ => {}
             }
         }
@@ -102,18 +107,43 @@ fn jump_button(ui: &mut egui::Ui, icon: Line, seconds: f64, tip: &str) -> bool {
     r.on_hover_text(tip).clicked()
 }
 
-/// The widths of the parts of the bar (`video_times::parts`), with the texts of the time and of
-/// the end time.
-fn widths(ui: &egui::Ui, time: &str, end: Option<&str>) -> Widths {
+/// The widths of the parts of the bar (`video_times::parts`), with the texts of the time, of the
+/// end time and of the speed beside the gear.
+fn widths(ui: &egui::Ui, time: &str, end: Option<&str>, speed: Option<&str>) -> Widths {
     let wide = |text: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(text.to_owned(), style.resolve(ui.style()), LIGHT).size().x;
     let gap = ui.spacing().item_spacing.x;
+    let button = ICON + 2.0 * ui.spacing().button_padding.x;
     Widths {
-        button: ICON + 2.0 * ui.spacing().button_padding.x,
+        button,
         time: wide(time, egui::TextStyle::Monospace),
         end: end.map(|e| wide(e, egui::TextStyle::Body)),
         volume: VOLUME_WIDTH + gap + VOLUME_VALUE,
+        speed: button + speed.map_or(0.0, |s| ui.spacing().icon_spacing + wide(s, egui::TextStyle::Button)),
         gap,
     }
+}
+
+/// The gear, with the speed written beside it when it is not the normal one, and its menu of the
+/// speeds (#374): the speed chosen, if any.
+fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, i18n: &I18n) -> Option<f64> {
+    let icon = crate::icons::line_in(ui.ctx(), Line::Settings, ICON, LIGHT);
+    let button = match shown {
+        Some(text) => egui::Button::image_and_text(icon, egui::RichText::new(text).color(LIGHT)),
+        None => egui::Button::image(icon),
+    };
+    let decimal = i18n.t("decimal-separator");
+    let name = |s: f64| if normal(s) { i18n.t("video-speed-normal") } else { speed_text(s, &decimal) };
+    let mut chosen = None;
+    let (r, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+        ui.label(egui::RichText::new(i18n.t("video-speed")).strong());
+        for s in SPEEDS {
+            if ui.radio((s - speed).abs() < 1e-6, name(s)).clicked() {
+                chosen = Some(s);
+            }
+        }
+    });
+    r.on_hover_text(i18n.t_args("video-speed-tip", &[("speed", &name(speed))]));
+    chosen
 }
 
 /// Side of the icons of the bar.

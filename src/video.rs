@@ -114,6 +114,24 @@ impl App {
         }
     }
 
+    /// The gear's menu and Shift + . and , (`video_speed_step`), #374. A new file starts at the
+    /// normal speed: each has a player of its own.
+    pub(crate) fn video_speed(&mut self, speed: f64) {
+        if let Some(Playing { player: Ok(p), .. }) = &self.video {
+            p.set_speed(speed);
+        }
+    }
+
+    /// Shift + . (`steps` more than 0) and Shift + , (less): that many steps of the speeds' list.
+    pub(crate) fn video_speed_step(&mut self, steps: i32) {
+        let Some(Playing { player: Ok(p), .. }) = &self.video else { return };
+        let mut speed = p.speed();
+        for _ in 0..steps.unsigned_abs() {
+            speed = crate::video_times::speed_step(speed, steps > 0);
+        }
+        self.video_speed(speed);
+    }
+
     /// . and , in the viewer of a video: one frame forward or back, paused (#165, as in mpv). The
     /// frames back come from frames kept in memory (`video_back`), . too while there are some.
     pub(crate) fn video_frame_step(&mut self, forward: bool) {
@@ -261,6 +279,7 @@ impl App {
                 Ask::TimeLeft => self.toggle_time_left(),
                 Ask::Jump(seconds) => self.video_jump(seconds),
                 Ask::Chapter(on) => self.video_chapter(on),
+                Ask::Speed(speed) => self.video_speed(speed),
             }
         }
     }

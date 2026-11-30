@@ -208,6 +208,12 @@ impl App {
         if jumps != 0 {
             self.video_jump(jumps as f64 * crate::video::JUMP);
         }
+        // Shift + . and , one step faster and slower (#374, as Jellyfin): taken before . and ,
+        // alone, which read them with Shift too.
+        let speed = ctx.input_mut(take_speed_keys);
+        if speed != 0 {
+            self.video_speed_step(speed);
+        }
         // . and , one frame forward and back, paused (#165, as in mpv).
         let frames = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, Key::Period) as i32 - i.count_and_consume_key(egui::Modifiers::NONE, Key::Comma) as i32);
         for _ in 0..frames.unsigned_abs() {
@@ -569,6 +575,33 @@ fn take_jumps(i: &mut egui::InputState) -> i32 {
     on as i32 - back as i32
 }
 
+/// Shift + . and Shift + , (#374), whatever character the keyboard gives with them: steps faster
+/// (more than 0) and slower. Where egui has no key for that character (> and < of the US keyboard)
+/// it says Period and Comma with Shift; where it is : and ; (Italian, German keyboards) Colon and
+/// Semicolon, from the keys of . and , (`physical_key`: Shift + ; of the US keyboard, also Colon,
+/// is not one of them).
+fn take_speed_keys(i: &mut egui::InputState) -> i32 {
+    let mut steps = 0;
+    i.events.retain(|e| {
+        let step = match e {
+            egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } if modifiers.shift && !modifiers.command && !modifiers.alt => speed_key(*key, *physical_key),
+            _ => 0,
+        };
+        steps += step;
+        step == 0
+    });
+    steps
+}
+
+/// One step faster (1), slower (-1), or not a key of the speed (0): see `take_speed_keys`.
+fn speed_key(key: Key, physical: Option<Key>) -> i32 {
+    match (key, physical) {
+        (Key::Period, _) | (Key::Colon, Some(Key::Period) | None) => 1,
+        (Key::Comma, _) | (Key::Semicolon, Some(Key::Comma) | None) => -1,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,6 +712,29 @@ mod tests {
         i.events = vec![key(Key::ArrowRight, true, Modifiers::NONE), Event::ModifiersChanged(Modifiers::COMMAND)];
         assert_eq!(take_jumps(&mut i), 0);
         assert!(i.key_pressed(Key::ArrowRight));
+    }
+
+    /// #374: Shift + . and , change the speed on a US keyboard (Period and Comma with Shift) and on
+    /// an Italian one (: and ; from the keys of . and ,); . and , alone stay for the frames, and
+    /// Shift + ; of a US keyboard (a colon too) is not a speed key.
+    #[test]
+    fn speed_keys_on_us_and_italian_keyboards() {
+        let shift = Modifiers::SHIFT;
+        let typed = |key, physical, modifiers| Event::Key { key, physical_key: physical, pressed: true, repeat: false, modifiers };
+        let mut i = egui::InputState::default();
+        i.events = vec![
+            typed(Key::Period, Some(Key::Period), shift),
+            typed(Key::Colon, Some(Key::Period), shift),
+            typed(Key::Semicolon, Some(Key::Comma), shift),
+            typed(Key::Comma, Some(Key::Comma), shift),
+            typed(Key::Comma, Some(Key::Comma), shift),
+            typed(Key::Period, Some(Key::Period), Modifiers::NONE),
+            typed(Key::Colon, Some(Key::Semicolon), shift),
+        ];
+        assert_eq!(take_speed_keys(&mut i), -1);
+        // Left for the frames: . alone; and the US colon.
+        assert_eq!(i.events.len(), 2);
+        assert!(i.key_pressed(Key::Period) && i.key_pressed(Key::Colon));
     }
 
     #[test]

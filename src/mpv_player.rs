@@ -407,6 +407,16 @@ impl Player {
         let _ = self.mpv.command(&["set", "mute", if mute { "yes" } else { "no" }]);
     }
 
+    /// How fast it plays, 1 for normal (#374); mpv keeps the pitch of the voices.
+    pub fn speed(&self) -> f64 {
+        self.mpv.property("speed", FORMAT_DOUBLE).unwrap_or(1.0)
+    }
+
+    pub fn set_speed(&self, speed: f64) {
+        log!("video: speed {speed}");
+        let _ = self.mpv.command(&["set", "speed", &speed.to_string()]);
+    }
+
 }
 
 /// Players being destroyed (`Drop for Player`), waited for at exit (`wait_closed`).
