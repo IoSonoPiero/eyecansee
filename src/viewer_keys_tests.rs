@@ -141,12 +141,12 @@ fn a_drawing_after_a_model_can_be_measured() {
     }
 }
 
-/// #374: on a video Ctrl + Page Down and Up are the chapters' (nothing without chapters), not the
-/// next and previous file; Page Down and Up alone still are.
+/// #374: on a video without chapters Ctrl + Page Down and Up go to the next and previous file, as
+/// Page Down and Up alone (with chapters they are the chapters').
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn ctrl_page_down_on_a_video_stays_on_it() {
-    if own_folder("viewer_keys_tests::ctrl_page_down_on_a_video_stays_on_it") {
+fn ctrl_page_down_on_a_video_without_chapters_changes_file() {
+    if own_folder("viewer_keys_tests::ctrl_page_down_on_a_video_without_chapters_changes_file") {
         return;
     }
     let dir = folder("keys-374", &[]);
@@ -158,11 +158,7 @@ fn ctrl_page_down_on_a_video_stays_on_it() {
     h.app.viewing = Some(0);
     h.frame(Vec::new());
     h.key_with(Key::PageDown, Modifiers::COMMAND);
-    h.frame(Vec::new());
-    assert_eq!(h.app.viewing, Some(0), "Ctrl + Page Down went to another file");
-    h.key(Key::PageDown);
-    h.until(|a| a.viewing == Some(1), "Page Down to the next file");
+    h.until(|a| a.viewing == Some(1), "Ctrl + Page Down to the next file");
     h.key_with(Key::PageUp, Modifiers::COMMAND);
-    h.frame(Vec::new());
-    assert_eq!(h.app.viewing, Some(1), "Ctrl + Page Up went to another file");
+    h.until(|a| a.viewing == Some(0), "Ctrl + Page Up to the previous file");
 }

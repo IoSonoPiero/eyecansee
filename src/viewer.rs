@@ -220,9 +220,9 @@ impl App {
             self.video_frame_step(frames > 0);
         }
         // Ctrl + Page Down and Up: next and previous chapter (#374), taken before Page Down and
-        // Up alone (next and previous file), which read them with Ctrl too; without chapters
-        // they do nothing.
-        let chapters = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageDown) as i32 - i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageUp) as i32);
+        // Up alone (next and previous file), which read them with Ctrl too; without chapters they
+        // are left to those, and change file.
+        let chapters = if self.video_has_chapters() { ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageDown) as i32 - i.count_and_consume_key(egui::Modifiers::COMMAND, Key::PageUp) as i32) } else { 0 };
         if chapters != 0 {
             self.video_chapter(chapters > 0);
         }
