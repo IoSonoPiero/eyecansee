@@ -182,9 +182,9 @@ impl Copies {
         self.save();
     }
 
-    /// The copy of `key` when `listed` is the file it was read from: its file, with the place it
-    /// has in the list; else that copy is dropped (it is not that file any more).
-    fn same(&mut self, key: &str, listed: &File) -> Option<(usize, PathBuf, [u8; 32])> {
+    /// The copy of `key` when `listed` is the file it was read from: its file and SHA-256; else
+    /// that copy is dropped (it is not that file any more).
+    fn same(&mut self, key: &str, listed: &File) -> Option<(PathBuf, [u8; 32])> {
         let at = self.list.iter().position(|c| c.entry.key == key)?;
         let e = &self.list[at].entry;
         if e.modified.is_empty() || e.modified != listed.modified || e.size != listed.size {
@@ -192,11 +192,13 @@ impl Copies {
             self.save();
             return None;
         }
-        Some((at, self.dir.join(&e.name), e.sha))
+        Some((self.dir.join(&e.name), e.sha))
     }
 
-    /// The copy at `at` opened now: checked with `owner`, the most recent.
-    fn opened(&mut self, at: usize, owner: Option<Weak<dyn Any + Send + Sync>>) {
+    /// The copy of `key` opened now: checked with `owner`, the most recent. By its key: between
+    /// `same` and this the list may have moved (the viewer reads two files at once).
+    fn opened(&mut self, key: &str, owner: Option<Weak<dyn Any + Send + Sync>>) {
+        let Some(at) = self.list.iter().position(|c| c.entry.key == key) else { return };
         let mut c = self.list.remove(at);
         (c.checked, c.owner) = (true, owner);
         self.list.push(c);
@@ -285,15 +287,11 @@ pub(crate) fn keep(op: &Store, path: &str, bytes: &[u8], listed: Option<&File>) 
 /// of the phone or the server.
 pub(crate) fn reuse(op: &Store, listed: &File) -> Option<Vec<u8>> {
     let key = key(op, &listed.path)?;
-    let (at, file, sha) = with(|c| c.same(&key, listed)).flatten()?;
+    let (file, sha) = with(|c| c.same(&key, listed)).flatten()?;
     match std::fs::read(&file) {
         Ok(bytes) if sha256(&bytes) == sha => {
             log!("{:?} opened from its copy on this computer", listed.path);
-            with(|c| {
-                if c.list.get(at).is_some_and(|c| c.entry.key == key) {
-                    c.opened(at, owner(op));
-                }
-            });
+            with(|c| c.opened(&key, owner(op)));
             Some(bytes)
         }
         _ => {
@@ -474,8 +472,8 @@ mod tests {
         }
         assert_eq!(keys(&c), (2..=n).map(|n| file(n).0).collect::<Vec<_>>(), "not the least recently opened removed");
         let (key2, f2) = file(2);
-        let (at, ..) = c.same(&key2, &f2).unwrap();
-        c.opened(at, None);
+        c.same(&key2, &f2).unwrap();
+        c.opened(&key2, None);
         let (key, f) = file(n + 1);
         c.keep(key, &[0; 30], Some(&listed(&f.path, 30, "2026-11-30T10:00:00Z")), None);
         let now = keys(&c);
@@ -507,13 +505,34 @@ mod tests {
         assert_eq!(keys(&c), std::slice::from_ref(&key1), "not found again, or the copy without a date kept");
         assert!(!c.list[0].checked, "a copy of before read by the saves without a check");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "the file left over not removed");
-        let (at, file, sha) = c.same(&key1, &f1).expect("not opened from the copy");
+        let (file, sha) = c.same(&key1, &f1).expect("not opened from the copy");
         assert_eq!(sha256(&std::fs::read(file).unwrap()), sha);
-        c.opened(at, None);
+        c.opened(&key1, None);
         assert!(c.list[0].checked);
         // Listed with another date: the copy goes.
         assert!(c.same(&key1, &listed(&f1.path, 10, "2026-11-30T11:00:00Z")).is_none());
         assert!(c.list.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two copies opened at once (the picture shown and a neighbour), each checked against its
+    /// listing before either is marked opened: both are checked, for the saves, and the most
+    /// recent, whatever the list did in between.
+    #[test]
+    fn two_copies_opened_at_once_are_both_checked() {
+        let mut c = copies("two", 1 << 20);
+        for n in 1..=3 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        let dir = c.dir.clone();
+        let mut c = Copies::open(dir.clone(), 1 << 20);
+        let ((key1, f1), (key2, f2)) = (file(1), file(2));
+        assert!(c.same(&key1, &f1).is_some() && c.same(&key2, &f2).is_some());
+        c.opened(&key1, None);
+        c.opened(&key2, None);
+        assert_eq!(keys(&c), [file(3).0, key1, key2], "not the most recent");
+        assert!(c.list[1].checked && c.list[2].checked, "a copy opened not checked: its save downloads it again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
