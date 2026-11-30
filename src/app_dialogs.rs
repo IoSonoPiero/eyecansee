@@ -305,8 +305,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
         ui.add_space(6.0);
         ui.checkbox(&mut s.check_updates, t("opt-check-updates")).on_hover_text(t("opt-check-updates-hint"));
     }
-    // Windows only, in the copies that can have a desktop icon (`default_app::here`).
-    crate::desktop_icon::me().is_some() && {
+    // Windows only, in the copies that can have a desktop icon (`default_app::offered`).
+    crate::default_app::offered() && {
         ui.add_space(10.0);
         ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
     }

@@ -913,6 +913,43 @@ mod tests {
         h.frame(Vec::new());
     }
 
+    /// The window of four pages (Windows: the desktop icon and the default app in the middle),
+    /// on the default app page.
+    fn four_pages(h: &mut crate::audit_family_1::Harness) {
+        let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
+        let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Default, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
+        h.frame(Vec::new());
+        h.app.first_start = Some(Open { plan, page: 2, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::No, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+    }
+
+    /// #325: on the default app page Next is highlighted and Enter goes on, the page waits for
+    /// nothing; Tab from Next reaches the button and Enter presses it (off Windows Settings cannot
+    /// open: the page stays and says so).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_default_app_page_by_the_keys() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::first_start_default::State;
+        if own_folder("first_start_ui::tests::the_default_app_page_by_the_keys") {
+            return;
+        }
+        let mut h = Harness::new(&folder("first-start-default", &["a.png"]));
+        let page = |h: &Harness| h.app.first_start.as_ref().map(|o| o.page);
+        let state = |h: &Harness| h.app.first_start.as_ref().map(|o| o.default.clone());
+        four_pages(&mut h);
+        h.key(egui::Key::Tab);
+        h.frame(Vec::new());
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!(page(&h), Some(2), "the button keeps the page");
+        assert!(matches!(state(&h), Some(State::Failed(_))), "Tab from Next reaches the button, Enter presses it: {:?}", state(&h));
+        four_pages(&mut h);
+        h.key(egui::Key::Enter);
+        assert_eq!((page(&h), state(&h)), (Some(3), Some(State::Ask)), "Enter on Next goes on without the button");
+    }
+
     /// #311: a page shown anew gives the keyboard to its own main button, not to the button in
     /// the same place on the page before: Back from the middle page, then Enter, is Next on the
     /// first page (Skip is there, and closed the window). On the middle page waiting for its

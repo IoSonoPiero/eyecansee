@@ -55,16 +55,35 @@ fn escape(value: &str) -> String {
     value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// The message of `Way::Explain`: how to choose the copy in `folder` from a file.
+pub(crate) fn explain(i18n: &crate::i18n::I18n, folder: &std::path::Path) -> String {
+    i18n.t_args("default-app-explain", &[("folder", &crate::save_dialogs::md(&folder.display().to_string()))])
+}
+
+/// Debug only, for the screenshots on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
+/// first-start window and the button of the Options, which then shows the message.
+fn debug_shown() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some()
+}
+
+/// Whether Options > General shows the button: Windows, in the copies that can have a desktop
+/// icon (`desktop_icon::me`).
+pub(crate) fn offered() -> bool {
+    crate::desktop_icon::me().is_some() || debug_shown()
+}
+
 /// What the button does here; `None` where there is no button: off Windows, a development build.
 pub(crate) fn here() -> Option<Way> {
-    let me = crate::desktop_icon::me()?;
+    let Some(me) = crate::desktop_icon::me() else {
+        return debug_shown().then_some(Way::Explain);
+    };
     Some(way(me.copy, me.aumid.as_deref(), |hive| registry::has(hive, name(me.copy))))
 }
 
 /// Whether the first-start window shows its page: in a copy Windows knows (Debug only, for the
 /// screenshots on Linux: `EYECANSEE_DEFAULT_PAGE=1`).
 pub(crate) fn ask_at_start() -> bool {
-    if cfg!(debug_assertions) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some() {
+    if debug_shown() {
         return true;
     }
     matches!(here(), Some(Way::Open(_)))
@@ -89,8 +108,8 @@ impl crate::App {
                 Err(e) => (format!("{}\n\n{e}", self.i18n.t("default-app-failed")), true),
             },
             Way::Explain => {
-                let folder = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.display().to_string())).unwrap_or_default();
-                (self.i18n.t_args("default-app-explain", &[("folder", &crate::save_dialogs::md(&folder))]), false)
+                let exe = std::env::current_exe().unwrap_or_default();
+                (explain(&self.i18n, exe.parent().unwrap_or(&exe)), false)
             }
         };
         let notice = crate::save_dialogs::Notice::new(self.i18n.t("default-app-title"), text);
@@ -141,6 +160,17 @@ mod tests {
         assert_eq!(way(Copy::Test, None, |h| h == Hive::User), page("registeredAppUser=EyeCanSee%20prova"));
         assert_eq!(way(Copy::Installer, None, |_| false), Way::Explain);
         assert_eq!(way(Copy::Zip, None, |_| true), Way::Explain);
+    }
+
+    /// The message of the zip copy names its folder in bold, in both languages, with the steps.
+    #[test]
+    fn the_message_of_the_zip_copy() {
+        let folder = std::path::Path::new(r"C:\Tools\Eye_Can");
+        for (lang, steps) in [("en", "**Open with > Choose another app**"), ("it", "**Apri con > Scegli un'altra app**")] {
+            let text = explain(&crate::i18n::I18n::new(lang), folder);
+            assert!(text.contains(&format!("**{}**", crate::save_dialogs::md(r"C:\Tools\Eye_Can"))), "{lang}: {text}");
+            assert!(text.contains(steps) && text.contains("**eyecansee.exe**") && text.lines().count() == 4, "{lang}: {text}");
+        }
     }
 
     /// The test copy registers itself under the name the button looks for, in the user's hive.
