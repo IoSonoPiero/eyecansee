@@ -91,6 +91,8 @@ Vedi [Eliminare e cestino](delete.md).
 
 La scheda dice anche in quale file scrive questa sessione. Se è impostata la variabile d'ambiente `EYECANSEE_LOG`, decide lei dove va il registro (`1` sull'uscita degli errori, altrimenti il file che nomina) e l'interruttore è grigio.
 
+Altre due variabili d'ambiente aiutano quando la scheda video disegna male, dal prossimo avvio di EyeCanSee: con `EYECANSEE_NO_GPU_3D=1` i modelli 3D li disegna il processore invece della scheda video, come su un computer senza una scheda video che EyeCanSee può usare (vedi [Modelli 3D](model-3d.md)); con `WGPU_POWER_PREF=low` EyeCanSee disegna sulla scheda video integrata di un computer che ne ha due, invece che su quella più veloce.
+
 ## Componenti aggiuntivi
 
 Le parti di EyeCanSee che si scaricano solo se le vuoi (il motore video, FFmpeg, il motore CAD), una scheda ciascuna, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione più recente, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).

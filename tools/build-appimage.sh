@@ -6,8 +6,8 @@
 # built from source too, with its coders inside the library; the format libraries it uses come from Ubuntu.
 # LICENSE and THIRD-PARTY-LICENSES.txt go in usr/share/doc/eyecansee/ inside the AppImage.
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
-#        tools/build-appimage.sh --check   (clippy and the tests with the same libraries, no AppImage;
-#                                           used by .github/workflows/check.yml)
+#        tools/build-appimage.sh --check   (clippy, also with the shots and rpm features, and the tests
+#                                           with the same libraries, no AppImage; used by check.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
 #                                           uses every core; releases always use `dist`)
 # The cache (rustup, cargo, decoders, ImageMagick) is the podman volume eyecansee-appimage-cache, or the
@@ -38,6 +38,12 @@ DE265_SHA256=189baa08fd6d2dd34db099de411bd6b2e6bd5eb88e81236a3d0fa3826b9715c4
 DAV1D_URL=https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D/dav1d-$DAV1D.tar.xz
 DAV1D_SHA256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 DEPS=/cache/deps-de265-$DE265-dav1d-$DAV1D
+# The build folders go when the script ends, also when it stops halfway (audit 7.6).
+B=
+trap 'rm -rf "$B"' EXIT
+# A folder is complete when the last file each block writes is there (COPYING.dav1d, then
+# COPYING.ImageMagick): one left halfway by a stopped build is made again, not taken as good.
+[[ -f $DEPS/COPYING.dav1d ]] || rm -rf "$DEPS"
 if [[ ! -d $DEPS ]]; then
     B=$(mktemp -d -p /cache)  # not /tmp: meson copies its per-container SELinux label
     fetch $DE265_URL $DE265_SHA256 "$B/libde265.tar.gz"
@@ -52,7 +58,7 @@ if [[ ! -d $DEPS ]]; then
     ninja -C "$B/dav1d" install
     cp "$B/libde265-$DE265/COPYING" $DEPS/COPYING.libde265
     cp "$B/dav1d-$DAV1D/COPYING" $DEPS/COPYING.dav1d
-    rm -rf "$B"
+    rm -rf "$B"; B=
 fi
 IM=7.1.2-34
 # The tag's archive, as in the Flatpak manifest (no published hash; same files as the release's
@@ -60,6 +66,7 @@ IM=7.1.2-34
 IM_URL=https://github.com/ImageMagick/ImageMagick/archive/refs/tags/$IM.tar.gz
 IM_SHA256=f5163a573a1c1bff16358d0a592b2fb168ad0fd3b9dc5ff57dc7820eebc5cf79
 IMDIR=/cache/imagemagick-$IM
+[[ -f $IMDIR/COPYING.ImageMagick ]] || rm -rf "$IMDIR"
 if [[ ! -d $IMDIR ]]; then
     B=$(mktemp -d -p /cache)
     fetch $IM_URL $IM_SHA256 "$B/imagemagick.tar.gz"
@@ -68,7 +75,7 @@ if [[ ! -d $IMDIR ]]; then
         --without-modules --enable-hdri --without-magick-plus-plus --without-perl --without-x --without-xml --disable-docs \
         && make -s -j"$(nproc)" install)
     cp "$B/ImageMagick-$IM/LICENSE" $IMDIR/COPYING.ImageMagick
-    rm -rf "$B"
+    rm -rf "$B"; B=
 fi
 export PKG_CONFIG_PATH=$DEPS/lib/pkgconfig:$IMDIR/lib/pkgconfig LD_LIBRARY_PATH=$DEPS/lib:$IMDIR/lib
 export CMAKE_PREFIX_PATH=$DEPS
@@ -90,6 +97,9 @@ if [[ "${2:-}" == "--check" ]]; then
     export CARGO_TARGET_DIR=/src/target/appimage-check
     rustup component add clippy
     cargo clippy --locked --all-targets "${FEATURES[@]}" -- -D warnings
+    # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
+    # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
     cargo test --locked "${FEATURES[@]}"
     exit
 fi
@@ -115,11 +125,12 @@ for pkg in liblzma5 libbz2-1.0; do
 done
 LICENSES=$APPDIR/usr/share/doc/eyecansee/THIRD-PARTY-LICENSES.txt
 tools/third-party-licenses.sh "$LICENSES" "${FEATURES[@]}"
-for lib in "libde265 $DE265 $DE265_URL" "dav1d $DAV1D $DAV1D_URL" "ImageMagick $IM $IM_URL"; do
+# A missing licence text stops the build (set -e): the AppImage never ships without it.
+for lib in "libde265 $DE265 $DE265_URL $DEPS" "dav1d $DAV1D $DAV1D_URL $DEPS" "ImageMagick $IM $IM_URL $IMDIR"; do
     set -- $lib
     printf '\n%s\n%s %s (shared library in usr/lib)\nSource: %s\n%s\n\n' "$(printf '=%.0s' {1..78})" "$1" "$2" "$3" \
         "$(printf '=%.0s' {1..78})" >> "$LICENSES"
-    cat "$DEPS/COPYING.$1" "$IMDIR/COPYING.$1" 2>/dev/null >> "$LICENSES" || true
+    cat "$4/COPYING.$1" >> "$LICENSES"
 done
 # linuxdeploy fixed to a named release (with its appimagetool), never "continuous": that one is rebuilt
 # almost daily and changed appimagetool under us once. To update: new release name, URL and SHA-256 here.
