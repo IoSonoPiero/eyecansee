@@ -25,6 +25,8 @@ struct State {
     loaded: bool,
     /// The file had a video track when loaded, not a cover image (`video_track`).
     video_track: bool,
+    /// The file's chapters, read once it is loaded (#374).
+    chapters: Arc<Vec<Chapter>>,
     /// Who asked for the frame shown at the video's own size (`Player::grab`).
     grab: Option<Grab>,
     /// The frames drawn are kept with their time, for the frames back (`video_back`).
@@ -106,6 +108,26 @@ fn judge(failed: bool, read: Option<String>, showed: Option<Picture>) -> Option<
         (false, None, Some(p)) if p.video && !p.cover && !p.shown => Some(Failure::NoPicture),
         _ => None,
     }
+}
+
+/// A chapter of the file: where it starts and its title, when it has one (#374).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chapter {
+    pub start: f64,
+    pub title: Option<String>,
+}
+
+/// The chapters of the file loaded (mpv's `chapter-list`): an MKV's, an MP4's, an audio book's.
+/// `access-references=no` leaves out only the chapters that are other files (ordered chapters).
+fn read_chapters(mpv: &Mpv) -> Vec<Chapter> {
+    let count = mpv.property::<i64>("chapter-list/count", FORMAT_INT64).unwrap_or(0);
+    (0..count)
+        .filter_map(|i| {
+            let start = mpv.property::<f64>(&format!("chapter-list/{i}/time"), FORMAT_DOUBLE)?;
+            let title = mpv.string(&format!("chapter-list/{i}/title")).filter(|t| !t.trim().is_empty());
+            Some(Chapter { start, title })
+        })
+        .collect()
 }
 
 /// Where a video was (`Player::place`), for it to start there again (#211).
@@ -268,6 +290,11 @@ impl Player {
         self.mpv.property("duration", FORMAT_DOUBLE).unwrap_or(0.0)
     }
 
+    /// The file's chapters (#374): none until it is loaded.
+    pub fn chapters(&self) -> Arc<Vec<Chapter>> {
+        self.shared.state.lock().unwrap().chapters.clone()
+    }
+
     pub fn paused(&self) -> bool {
         self.mpv.property::<c_int>("pause", FORMAT_FLAG).unwrap_or(0) != 0
     }
@@ -378,6 +405,16 @@ impl Player {
 
     pub fn set_mute(&self, mute: bool) {
         let _ = self.mpv.command(&["set", "mute", if mute { "yes" } else { "no" }]);
+    }
+
+    /// How fast it plays, 1 for normal (#374); mpv keeps the pitch of the voices.
+    pub fn speed(&self) -> f64 {
+        self.mpv.property("speed", FORMAT_DOUBLE).unwrap_or(1.0)
+    }
+
+    pub fn set_speed(&self, speed: f64) {
+        log!("video: speed {speed}");
+        let _ = self.mpv.command(&["set", "speed", &speed.to_string()]);
     }
 
 }
@@ -535,7 +572,11 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, repaint: imp
         return;
     }
     let video = video_track(mpv);
-    shared.change(|st| (st.loaded, st.video_track) = (true, video));
+    let chapters = Arc::new(read_chapters(mpv));
+    if !chapters.is_empty() {
+        log!("video: {} chapters", chapters.len());
+    }
+    shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
     start_tracks(mpv, seek);
     loop {
         let (size, grab) = {
@@ -748,6 +789,75 @@ mod tests {
         let portrait = std::env::var("EYECANSEE_VIDEO_UPRIGHT").is_ok_and(|v| v == "portrait");
         let wrong = lying_openings(&file, 8, portrait);
         assert!(wrong.is_empty(), "shown another way: {wrong:?}");
+    }
+
+    /// #374, live: an MKV with 27 chapters: they are read, and Next chapter lands on each chapter's
+    /// start, Previous on the one before. The file of `EYECANSEE_CHAPTERS`, or one made with ffmpeg
+    /// from the site's video (27 chapters of 0.37 s). Needs libmpv (and ffmpeg without the variable):
+    /// `cargo test chapters_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn chapters_live() {
+        use crate::video_times::{chapter_after, chapter_before};
+        let file = std::env::var("EYECANSEE_CHAPTERS").map(std::path::PathBuf::from).unwrap_or_else(|_| chaptered(27));
+        let p = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
+        let t = Instant::now();
+        while p.chapters().is_empty() && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let chapters = p.chapters();
+        println!("{} chapters in {file:?}: {:?}", chapters.len(), chapters.iter().take(3).collect::<Vec<_>>());
+        assert_eq!(chapters.len(), 27, "the chapters of {file:?}");
+        p.pause();
+        // Seeks one after the other, each waited for: where the player is once it is there.
+        let land = |to: f64| {
+            p.seek(to, true);
+            let t = Instant::now();
+            while (p.seeking() || (p.position() - to).abs() > 0.05) && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            p.position()
+        };
+        let mut at = p.position();
+        for (n, c) in chapters.iter().enumerate().skip(1).take(5) {
+            let to = chapter_after(&chapters, at).expect("a next chapter");
+            at = land(to);
+            println!("next chapter {}: {at:.3} s, its start {:.3} s", n + 1, c.start);
+            assert!((at - c.start).abs() < 0.05, "next chapter {}: at {at:.3} s, its start {:.3} s", n + 1, c.start);
+        }
+        // Previous, at the start of the sixth: the fifth's start (within 5 s of the sixth's start).
+        let before = land(chapter_before(&chapters, at));
+        println!("previous chapter: {before:.3} s, the fifth's start {:.3} s", chapters[4].start);
+        assert!((before - chapters[4].start).abs() < 0.05, "previous chapter: at {before:.3} s, the fifth's start {:.3} s", chapters[4].start);
+        // mpv's threads end before the test does: cut off by the end of the process, they crashed it.
+        drop(p);
+        assert!(wait_closed(Duration::from_secs(10)), "the player still closing");
+        if std::env::var("EYECANSEE_CHAPTERS").is_err() {
+            let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        }
+    }
+
+    /// An MKV of the site's video with `n` chapters, made with ffmpeg in the temporary folder.
+    fn chaptered(n: usize) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("eyecansee-chapters-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut meta = String::from(";FFMETADATA1\n");
+        for i in 0..n {
+            let (start, end) = (i * 10_000 / n, (i + 1) * 10_000 / n);
+            meta += &format!("[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle=Part {}\n", i + 1);
+        }
+        std::fs::write(dir.join("chapters.txt"), meta).unwrap();
+        let out = dir.join("chapters.mkv");
+        let video = concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4");
+        let done = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-i", video, "-i"])
+            .arg(dir.join("chapters.txt"))
+            .args(["-map", "0", "-map_metadata", "1", "-map_chapters", "1", "-c", "copy"])
+            .arg(&out)
+            .status()
+            .expect("ffmpeg");
+        assert!(done.success(), "ffmpeg made no MKV");
+        out
     }
 
     /// The openings of `file` (out of `times`) whose first size or some frame of the first second

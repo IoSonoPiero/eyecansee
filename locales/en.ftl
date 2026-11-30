@@ -31,6 +31,20 @@ video-pause = Pause (Space)
 video-mute = Audio off (M)
 video-unmute = Audio on (M)
 video-volume = Volume { $volume } (up and down arrows, mouse wheel on the video)
+video-time-left = Show the time left (T)
+video-time-total = Show the length (T)
+video-ends-at = Ends at { $time }
+video-back = 10 seconds back (J)
+video-on = 30 seconds forward (L)
+video-chapter-back = Previous chapter (Ctrl + Page Up)
+video-chapter-on = Next chapter (Ctrl + Page Down)
+video-chapter-number = Chapter { $n }
+video-timeline-chapter = { $time } · { $chapter }
+video-speed = Speed
+video-speed-normal = Normal
+video-speed-tip = Speed: { $speed } (Shift + , and Shift + .)
+video-full = Full screen (F11)
+video-leave-full = Leave full screen (F11)
 video-no-audio = This video has no audio
 video-not-video = The file is not a video, or it is damaged.
 video-no-frame = No frame can be shown: the video is damaged.
@@ -1012,8 +1026,8 @@ hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | H
 hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat picture | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-grid = Arrows: move | Shift + arrows, Shift + Home, Shift + End: extend the selection | Home, End: first, last | Enter: open | Backspace: parent folder | Letters: go to the name that starts so (* for any letters) | ↓ ↑ with the box of the letters open: next, previous name that matches | Backspace with the box open: take back a letter | Esc: close the box, then the filter | Ctrl + I: filter, only the names that match | Ctrl + A: select all | Tab, Shift + Tab: next, previous item, then the devices and the folders | ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a device: open it | Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Drag onto a folder: move there (onto another device: copy) | Ctrl, Shift when letting go: copy, move | Esc while dragging: cancel | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image | Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on a picture: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
-hint-video = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | . ,: one frame forward, back | ↑ ↓, wheel: volume | M: audio off and on | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-audio = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-video = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | . ,: one frame forward, back | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z, Ctrl + Y: undo, redo an unsaved rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-audio = Space: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
 hint-jobs = F6, then Enter: cancel a job (F6 again: the next one)
 hint-help-open = F1, or Esc twice: close the guide
 hint-options-open = Esc: close the Options
@@ -2332,3 +2346,9 @@ tip-filter-text = Type in the grid to go to the first name that starts like that
     { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
 tip-drag-title = Drag files onto a folder
 tip-drag-text = Drag the selected photos onto a folder of the grid or of the side panel, also on a disk, a phone or a server: on the same device they are moved, onto another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
+tip-player-title = Speed and chapters
+tip-player-text =
+    The bar under a video does more than play and pause.
+    - The gear sets the speed, from 0.5× to 2×; **Shift + ,** and **Shift + .** too.
+    - On a video with chapters, **Ctrl + Page Up** and **Ctrl + Page Down** go to the previous and the next one.
+    - **J** and **L** go 10 seconds back and 30 forward; a click on the time shows the time left.
