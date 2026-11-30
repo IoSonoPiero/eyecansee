@@ -15,12 +15,13 @@ impl App {
         // Closing during a copy: it is cancelled, and the window closes once the file being copied
         // is finished; asked first while a phone copies by itself (`quit_phone`).
         self.close_during_copy(ctx);
+        self.close_during_undo(ctx);
         // The editor closed after the ✕ with the option off: EyeCanSee now.
         self.quit_after_editor(ctx);
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
         // back to the grid, as Esc, when chosen in the Options (on at first), or EyeCanSee; a
         // turned image not saved is asked about first, as when leaving it.
-        if self.transfer.is_none() && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+        if self.transfer.is_none() && !self.undoing_files() && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
             let close = self.on_close(self.turn_unsaved() && !self.quit_dropped_turn);
             match close.step {
                 Step::Viewer => {
@@ -249,6 +250,7 @@ impl App {
         self.unlock_window(ctx);
         self.paste_window(ctx);
         self.transfer_window(ctx);
+        self.undo_files_window(ctx);
         self.quit_phone_window(ctx);
         self.export_window(ctx);
         self.rename_window(ctx);

@@ -124,6 +124,8 @@ impl App {
 
     fn edit_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
+        entry(ui, act, self.undo_files_off(), self.undo_files_item(), Act::UndoFiles);
+        ui.separator();
         entry(ui, act, self.clip_off(), item(t("menu-cut"), t("key-cut")), Act::Cut(None));
         entry(ui, act, self.clip_off(), item(t("menu-copy"), t("key-copy")), Act::Copy(None));
         entry(ui, act, self.paste_off(), item(t("menu-paste"), t("key-paste")), Act::Paste(None));
