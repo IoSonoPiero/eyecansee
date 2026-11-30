@@ -510,8 +510,8 @@ struct App {
     options_tab: OptTab,
     /// Options > Add-ons, while shown.
     addons_tab: addons_ui::Tab,
-    /// Confirmation of emptying the cache in progress: (thumbnails, bytes).
-    purge_confirm: Option<(u64, u64)>,
+    /// The question of an Empty button of Options > Thumbnails: what, (files, bytes).
+    purge_confirm: Option<(app_dialogs::Emptying, (u64, u64))>,
     /// Sources already gone through cache maintenance in this session.
     maintained: HashSet<String>,
     /// Item waiting for the user to confirm its deletion: path, size (images only), what deleting
@@ -678,7 +678,7 @@ impl eframe::App for App {
         self.video = None;
         mpv::wait_closed(std::time::Duration::from_secs(2));
         video_read::forget_copies();
-        open_copy::forget_all();
+        open_copy::at_exit();
         transfer::remove_left(true);
     }
 

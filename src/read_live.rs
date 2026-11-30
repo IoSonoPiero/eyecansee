@@ -82,7 +82,7 @@ fn reading_times_live() {
             let v = timed(move || {
                 let (op, path) = (o.clone(), p.clone());
                 async move {
-                    let _ = crate::view_memory::read(&op, &path, Some(size), crate::view_memory::Use::View, false).await;
+                    let _ = crate::view_memory::read(&op, &path, Some(&crate::source::File { path: path.clone(), size, modified: String::new() }), crate::view_memory::Use::View, false).await;
                 }
             })
             .await;

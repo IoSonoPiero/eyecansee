@@ -378,12 +378,12 @@ impl Loader {
     /// `edit`: for the editor, which does not take animations and files of several pages
     /// (`edit_page::ANIMATED`). A picture too large for the memory is not decoded (over 32 MB not
     /// read past the header that tells so), unless `anyway` now or before: the page asks first.
-    pub fn load_original(&self, asked: u64, path: String, edit: bool, anyway: bool) {
+    pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, anyway: bool) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
             let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
-            let r = match crate::view_memory::read(&op, &path, None, crate::view_memory::Use::Whole, anyway).await {
+            let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
                     if edit && crate::edit::save::animated(&bytes, &path) {
                         return Err(crate::edit_page::ANIMATED.to_string());
@@ -653,8 +653,8 @@ impl Loader {
 
     /// Full-resolution image for the viewer. A picture too large for the memory is not decoded
     /// (over 32 MB not read past the header that tells so), unless `wanted` opens it
-    /// (`view_memory::opens`): the viewer shows a card with Open anyway. `size`: from the listing.
-    pub fn load_full(&self, generation: u64, index: usize, path: String, size: Option<u64>, wanted: crate::view_memory::Wanted) {
+    /// (`view_memory::opens`): the viewer shows a card with Open anyway. `listed`: from the listing.
+    pub fn load_full(&self, generation: u64, index: usize, path: String, listed: Option<File>, wanted: crate::view_memory::Wanted) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::opens(&self.base, &path, wanted));
         let current = self.generation.clone();
         let permits = self.full.clone();
@@ -673,7 +673,7 @@ impl Loader {
             } else {
                 let (tx, ctx) = (tx.clone(), ctx.clone());
                 let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
-                match crate::view_memory::read(&op, &path, size, crate::view_memory::Use::View, anyway).await {
+                match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
                     Ok(bytes) => tokio::task::spawn_blocking(move || {
                         if crate::cad::is_cad(&path) {
                             let drawing = Arc::new(crate::cad::read_with(&bytes, &path, &sibling)?);

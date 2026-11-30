@@ -482,6 +482,17 @@ opt-purge-confirm = Delete { $n } thumbnails ({ $mb } MB)?
     Your images are not touched: thumbnails are created again when needed.
 opt-purge-yes = Empty
 opt-purge-no = Cancel
+opt-copies-hint = A picture, a 3D model or a drawing opened from a phone or a server is kept on this computer. Opened again while it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the least recently opened go first.
+opt-copies-space = Space for the copies of the files opened from phones and servers
+opt-unit-mb = MB
+opt-unit-gb = GB
+opt-copies-empty = Empty the copies…
+opt-copies-empty-confirm = { $n ->
+    [one] Delete 1 copy ({ $mb } MB)?
+   *[other] Delete { $n } copies ({ $mb } MB)?
+}
+
+    The files on the phones and servers are not touched: they are downloaded again when opened.
 
 meta-title = Metadata
 meta-collapse = Collapse the panel

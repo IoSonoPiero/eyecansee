@@ -317,7 +317,8 @@ impl App {
             }
             if let Some(f) = self.filter_on() {
                 let (n, total) = ((l.dirs.len() + l.files.len()).to_string(), f.total().unwrap_or_default().to_string());
-                ui.label(egui::RichText::new(self.i18n.t_args("status-filter", &[("text", &f.text), ("n", &n), ("total", &total)])).strong());
+                // White as the rest of the bar: `strong` alone takes the theme's dark text (Piero, P2 of 30/11).
+                ui.label(egui::RichText::new(self.i18n.t_args("status-filter", &[("text", &f.text), ("n", &n), ("total", &total)])).strong().color(Color32::WHITE));
                 ui.separator();
             }
             ui.label(self.i18n.t_args("status-folders", &[("n", &l.dirs.len().to_string())]));
