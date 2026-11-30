@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, Key, Rect, ScrollArea, Ui, collapsing_header::
 use crate::actions::Act;
 use crate::browser::{context_menu, focus_frame, selection_fill};
 use crate::devices::Device;
+use crate::drag::To;
 use crate::icons::{self, Icon};
 use crate::navigation::Go;
 use crate::{App, Focus};
@@ -24,15 +25,14 @@ fn leaf(ui: &mut Ui, icon: Icon, text: impl Into<egui::WidgetText>) -> egui::Res
 }
 
 /// The folder last visited on a device or a saved server, under its name (#314): one step in,
-/// as the folders under the home in "This computer". Returns whether it was clicked.
-fn folder_line(ui: &mut Ui, shown: &str, address: &str) -> bool {
+/// as the folders under the home in "This computer".
+fn folder_line(ui: &mut Ui, shown: &str, address: &str) -> egui::Response {
     ui.horizontal(|ui| {
         ui.add_space(ui.spacing().icon_width + ui.spacing().indent);
         ui.selectable_label(false, (icons::image(ui.ctx(), Icon::Folder, TREE_ICON), shown))
     })
     .inner
     .on_hover_text(crate::address::without_password(address))
-    .clicked()
 }
 
 /// Title of a block of the left panel: small grey capitals, so it does not look like an item.
@@ -282,6 +282,7 @@ impl App {
                 || (s.scheme == "ftp" || s.scheme == "ftps") && crate::ftp::connected(&s.host, ftp_port, &s.user);
             let icon = icons::image(ui.ctx(), Icon::Server, TREE_ICON);
             let r = ui.selectable_label(here, (icon, s.name.as_str())).on_hover_text(crate::address::without_password(&address));
+            self.drop_zone(ui, r.rect, To::Address(address.clone()), &s.name);
             // Its own address, not the last folder of the connection: that one is shared by the
             // servers with the same login, and its root ("") opened as the home. Back there, the
             // last folder visited reopens only inside its own folder (`open_back`).
@@ -345,7 +346,21 @@ impl App {
             return false;
         }
         let row = crate::address::without_password(address);
-        crate::navigation::folder_under(&self.last_dirs, &row).is_some_and(|(at, shown)| folder_line(ui, &shown, &at))
+        crate::navigation::folder_under(&self.last_dirs, &row).is_some_and(|(at, shown)| self.drop_line(ui, &shown, &at))
+    }
+
+    /// `folder_line`, where a drag can drop too (#362). Returns whether it was clicked.
+    fn drop_line(&mut self, ui: &mut Ui, shown: &str, address: &str) -> bool {
+        let r = folder_line(ui, shown, address);
+        self.drop_zone(ui, r.rect, To::Address(address.to_string()), shown);
+        r.clicked()
+    }
+
+    /// `leaf` for a folder of this computer at `path`, where a drag can drop too (#362).
+    fn drop_leaf(&mut self, ui: &mut Ui, icon: Icon, label: &str, path: &str) -> bool {
+        let r = leaf(ui, icon, label);
+        self.drop_zone(ui, r.rect, To::Address(path.to_string()), label);
+        r.clicked()
     }
 
     /// "This computer" closed, with a phone, a server or an external disk in use: home, the last
@@ -353,7 +368,9 @@ impl App {
     fn way_home(&mut self, ui: &mut Ui, internal: &[Device], remote: bool) {
         block_title(ui, &self.i18n.t("this-computer"));
         let home = std::env::home_dir().map_or("/".into(), |h| h.to_string_lossy().into_owned());
-        let mut go = ui.selectable_label(false, (icons::image(ui.ctx(), Icon::Home, TREE_ICON), home.as_str())).clicked().then_some(home.clone());
+        let r = ui.selectable_label(false, (icons::image(ui.ctx(), Icon::Home, TREE_ICON), home.as_str()));
+        self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
+        let mut go = r.clicked().then_some(home.clone());
         // The folders of this computer last open, to go back there.
         // With this system's separators ("C:\\Users/me/" was shown as stored), not the home again.
         let shown = |d: &str| d.replace('/', std::path::MAIN_SEPARATOR_STR).trim_end_matches(std::path::MAIN_SEPARATOR).to_string();
@@ -361,13 +378,14 @@ impl App {
         let on_device = |d: &str| self.devices.iter().any(|e| !e.internal && e.path.starts_with('/') && d.starts_with(&e.path));
         let mut last: Vec<&String> = self.last_dirs.iter().filter(|(base, d)| !base.contains("://") && !on_device(d)).map(|(_, d)| d).collect();
         last.sort_by(|a, b| source::natural(a, b));
-        for d in last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(&home))) {
-            if leaf(ui, Icon::Folder, shown(d)).clicked() {
-                go = Some(d.clone());
+        let last: Vec<String> = last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(&home))).cloned().collect();
+        for d in last {
+            if self.drop_leaf(ui, Icon::Folder, &shown(&d), &d) {
+                go = Some(d);
             }
         }
         for d in internal.iter().filter(|_| remote) {
-            if leaf(ui, Icon::InternalDisk, d.name.as_str()).clicked() {
+            if self.drop_leaf(ui, Icon::InternalDisk, &d.name, &d.path) {
                 go = Some(d.path.clone());
             }
         }
@@ -396,6 +414,7 @@ impl App {
                 for (i, d) in external.iter().enumerate() {
                     self.device_row(ui, i, d, local);
                 }
+                self.drag_scroll(ui);
             });
             ui.spacing_mut().scroll = floating;
             ui.separator();
@@ -427,6 +446,7 @@ impl App {
             block_title(ui, &self.i18n.t("this-computer"));
         }
         ScrollArea::both().id_salt("tree").auto_shrink(false).show(ui, |ui| {
+            self.drag_scroll(ui);
             // Tree of the open source; the other internal drives open with a click.
             if !internal.iter().any(|d| d.path == base) {
                 let icon = if base.starts_with("mtp://") { Icon::Phone } else { Icon::Folder };
@@ -459,7 +479,11 @@ impl App {
             let dir = d.path.trim_start_matches('/').to_string();
             self.tree_node(ui, "device", dir, icon, &label, true)
         } else {
-            let r = leaf(ui, icon, label);
+            let r = leaf(ui, icon, label.as_str());
+            // A disk, not a phone: the list of its storages takes nothing (#362).
+            if !d.phone {
+                self.drop_zone(ui, r.rect, To::Address(d.path.clone()), &label);
+            }
             (r.rect, r.clicked())
         };
         // Only the place in use is a tree, open down to its folder; the others are closed, with
@@ -467,7 +491,7 @@ impl App {
         let tree = d.path == self.base || local && d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/'));
         let under = (d.block.is_none() && !tree).then(|| crate::navigation::folder_under(&self.last_dirs, &d.path)).flatten();
         if let Some((address, shown)) = under
-            && folder_line(ui, &shown, &address)
+            && self.drop_line(ui, &shown, &address)
         {
             let ctx = ui.ctx().clone();
             self.focus = Focus::Devices(i);
@@ -565,8 +589,10 @@ impl App {
                 ui.spinner();
             }
         });
-        // A click on the name also opens the node (the arrows do not, see above).
-        if clicked && let Some(mut state) = CollapsingState::load(ui.ctx(), id) {
+        self.drop_zone(ui, rect, To::Here(dir.clone()), label);
+        // A click on the name also opens the node (the arrows do not, see above); so does a drag
+        // held on it for a moment (#362).
+        if (clicked || self.spring(ui, rect, id)) && let Some(mut state) = CollapsingState::load(ui.ctx(), id) {
             state.set_open(true);
             state.store(ui.ctx());
         }

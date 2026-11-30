@@ -58,7 +58,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
 | **Shift + F5** | Make all the thumbnails in the folder again |
 
-With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, and dragging on the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection). See [Selecting files](selection.md).
+With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, dragging from the empty space of the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection), and dragging thumbnails onto a folder moves them on the same device and copies them onto another (held when letting go, **Ctrl** copies and **Shift** moves; **Esc** cancels). See [Selecting files](selection.md) and [Copying and moving](copy-move.md).
 
 ## In the folder tree and the devices
 

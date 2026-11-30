@@ -11,6 +11,21 @@ Copia o sposta file e cartelle, con tutto quello che contengono, in un'altra car
 
 Per incollare direttamente in una cartella senza aprirla, fai clic destro su di essa (nella griglia o nell'albero) e scegli **Incolla in questa cartella**. Nel visore **Ctrl + C** e **Ctrl + X** prendono l'immagine mostrata. **Ctrl + V** e **Modifica > Incolla** lì non fanno niente: per incollare si torna alla griglia.
 
+## Trascinare su una cartella
+
+Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su una cartella: una cartella della griglia, la cartella superiore (**..**), una cartella dell'albero a sinistra, o un posto del pannello laterale (la home, un disco, un server salvato, l'ultima cartella visitata su un telefono o su un server).
+
+![Foto trascinate su una cartella](../img/drag.webp)
+
+- Comincia a trascinare da una miniatura o dal suo nome. Un elemento non selezionato viene trascinato da solo. Un trascinamento che parte dallo spazio vuoto intorno alle miniature disegna invece il rettangolo di selezione (vedi [Selezionare i file](selection.md)).
+- Accanto al puntatore un'etichetta dice quanti elementi stai trascinando e, sopra una cartella, cosa succede se lasci: **Sposta in** o **Copia in** quella cartella, che appare incorniciata.
+- Senza tasti gli elementi vengono spostati se la cartella è sullo stesso disco, telefono o server, e copiati se è su un altro dispositivo, come nei gestori di file. Tieni premuto **Ctrl** per copiare o **Maiusc** per spostare: conta il tasto premuto quando lasci.
+- Se tieni il trascinamento per un momento su una cartella chiusa dell'albero, si apre, così puoi raggiungere una cartella al suo interno. Vicino al bordo in alto o in basso la griglia e l'albero scorrono da soli.
+- **Esc**, oppure lasciare in un altro punto, annulla il trascinamento.
+- Poi va come con **Ctrl + V**: le stesse domande quando un nome c'è già, lo stesso riquadro in basso a destra, lo stesso messaggio alla fine. Quello che hai copiato o tagliato con **Ctrl + C** o **Ctrl + X** resta pronto da incollare.
+- Una cartella non accetta elementi mentre c'è un'altra copia in corso: aspetta che finisca. Non si può lasciare niente su un cestino, sul nome di un telefono (l'elenco delle sue memorie) o su una cartella che si sta trascinando.
+- Il trascinamento funziona solo dentro EyeCanSee, non verso altri programmi né da altri programmi.
+
 ## Che cosa vedi
 
 - Gli elementi copiati hanno un segno blu ![Copiato](icon://color-copied) nell'angolo della loro casella; quelli tagliati uno arancione con le forbici ![Tagliato](icon://color-cut), e diventano più chiari. La barra di stato dice quanti aspettano **Ctrl + V**.

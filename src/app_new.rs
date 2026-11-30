@@ -50,6 +50,7 @@ impl App {
             retry_at: None,
             scroll_to_device: false,
             bar_drag: None,
+            drag: Default::default(),
             grid_rect: None,
             tab: None,
             scroll_to_selected: false,

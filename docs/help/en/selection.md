@@ -12,7 +12,7 @@ Click a thumbnail or a folder, move with the arrows, or type the start of its na
 - **Shift + click** selects everything from the last item you clicked to this one.
 - **Shift + arrows** extend the selection in the same way.
 - **Ctrl + A** (or **Edit > Select all**, also in the right-click menu of an empty space) selects everything in the folder.
-- **Drag** with the mouse across the grid: a rectangle appears and selects the cells it touches. With **Ctrl** held, they are added to those already selected. Near the top or bottom edge the grid scrolls by itself.
+- **Drag** with the mouse from the empty space of the grid (around the thumbnails, not on one or on a name): a rectangle appears and selects the cells it touches. With **Ctrl** held, they are added to those already selected. Near the top or bottom edge the grid scrolls by itself. A drag that starts on a thumbnail or a name moves the selected items onto a folder instead (see [Copying and moving](copy-move.md)).
 
 A click without keys, or an arrow without Shift, selects a single item again.
 
