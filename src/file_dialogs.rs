@@ -220,7 +220,7 @@ impl App {
         // Two lines that stay in their place (they took turns on one, "it changes all the time",
         // Piero 25/11): the speed and the time left, then what the phone is doing (`phone_line`).
         // Plain text: the bold of the message at the end is not this window's (Piero, 28/11).
-        let to = self.i18n.t_plain("transfer-to", &[("dir", &shown(base, dest))]);
+        let (to, whole) = to_line(&self.i18n, base, dest);
         let cancelling = p.cancel.load(Ordering::Relaxed);
         let phone = self.phone_line(p, cancelling);
         let staged = p.staging.lock().unwrap().is_some();
@@ -233,7 +233,7 @@ impl App {
                 ui.set_width(360.0);
                 // The app's bold font: `strong()` is only a darker colour (Piero, 25/11: "bold?").
                 ui.add(egui::Label::new(egui::RichText::new(current).family(egui::FontFamily::Name(crate::BOLD.into()))).truncate());
-                ui.add(egui::Label::new(to).truncate());
+                ui.add(egui::Label::new(to).truncate()).on_hover_text(whole);
                 ui.label(counts);
                 // Even empty, so the window keeps its height.
                 ui.label(left);
@@ -630,8 +630,32 @@ pub(crate) struct PasteAsk {
     pub(crate) dropped: Option<(transfer::Clip, transfer::Dest)>,
 }
 
+/// The line of the copy box that says where the copy goes, and the whole place for its tip: the
+/// name of the destination folder, as file managers say it (G3, 30/11: the whole path, cut at the
+/// box's width, did not show it), or the whole place at the top of a disk, phone or server.
+fn to_line(i18n: &crate::i18n::I18n, base: &str, dest: &str) -> (String, String) {
+    let whole = shown(base, dest);
+    let name = match source::name(dest) {
+        "" => whole.as_str(),
+        name => name,
+    };
+    (i18n.t_plain("transfer-to", &[("dir", name)]), whole)
+}
+
 #[cfg(test)]
 mod tests {
+    /// G3: the copy box names the destination folder, with its whole place in the tip; at the top
+    /// of a place, the place.
+    #[test]
+    fn the_copy_box_names_the_folder() {
+        let i18n = crate::i18n::I18n::new("it");
+        assert_eq!(super::to_line(&i18n, "/", "home/piero/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/piero/Arrivo_it/".to_string()));
+        assert_eq!(super::to_line(&i18n, "/", ""), ("In /".to_string(), "/".to_string()));
+        assert_eq!(super::to_line(&i18n, "sftp://host/", ""), ("In sftp://host/".to_string(), "sftp://host/".to_string()));
+        assert_eq!(super::to_line(&i18n, "sftp://host/", "foto/2026/").0, "In 2026");
+        assert_eq!(super::to_line(&i18n, r"C:\", "Users/Demo/").1, r"C:\Users\Demo\");
+    }
+
     /// #311: Rename and New folder keep their keys, also with nothing focused (a click on the
     /// body of the window): the grid and the shortcuts under them get none. Enter with nothing
     /// focused presses OK, Esc cancels; Enter in the field on a name that does not go leaves the

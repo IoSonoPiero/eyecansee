@@ -338,7 +338,8 @@ mod tests {
     }
 
     /// Piero, 28/11: the bold of "To **folder**" is the message's at the end; the box of the copy
-    /// under way says the same words plainly, the folder as it is (a `*` and a `_` in its name).
+    /// under way says the same words plainly, the folder as it is (a `*` and a `_` in its name;
+    /// its name only since G3).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn copy_box_says_the_folder_plainly() {
@@ -356,8 +357,33 @@ mod tests {
         let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
         assert!(texts.contains(&h.app.i18n.t("transfer-copying").as_str()), "the copy box is not up: {texts:?}");
         let to = texts.iter().find(|t| t.starts_with("To ")).unwrap_or_else(|| panic!("no \"To\" line: {texts:?}"));
-        assert!(to.contains("cb/al*b_1") && !to.contains("**") && !to.contains('\\'), "{to}");
+        assert!(*to == "To al*b_1", "{to}");
         assert!(!texts.iter().any(|t| t.contains("**")), "stars painted: {texts:?}");
+    }
+
+    /// G3 (30/11): the copy box said "To" with the whole path, cut at the box's width, so the
+    /// destination folder of a long path was not seen ("In /home/…/tmp-verifica-grasset…"). It
+    /// says the name of the folder now, as file managers do, and the whole path in its tip.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn copy_box_names_the_destination_folder() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("transfer_end::tests::copy_box_names_the_destination_folder") {
+            return;
+        }
+        let deep = "cb-long/a_rather_long_folder_name_to_fill_the_box/another_long_folder_on_the_way/Arrivo_it";
+        let mut h = Harness::new(&folder(deep, &["a.jpg"]));
+        h.keep_painted = true;
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let p = std::sync::Arc::new(crate::transfer::Progress::default());
+            h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let head = h.app.i18n.t_plain("transfer-to", &[("dir", "")]);
+            let to = h.painted.iter().map(|(t, _)| t.as_str()).find(|t| t.starts_with(head.as_str())).unwrap_or_else(|| panic!("{lang}: no destination line: {:?}", h.painted));
+            assert_eq!(to, format!("{head}Arrivo_it"), "{lang}: the destination folder not seen whole");
+        }
     }
 
     /// #356: a long copy into a folder that is not the one open ends with Open the folder after
