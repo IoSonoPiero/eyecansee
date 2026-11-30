@@ -62,10 +62,14 @@ for f in "Lake Sherburne.jpg" "Grand Canyon.jpg" Iceberg.jpg Sunset.jpg "Bees on
     cp "$P/$f" "$T/" && touch -d "2025-07-14 19:$m" "$T/$f"; m=$((m + 1))
 done
 cat > "$WORK/settings.json" <<'JSON'
-{"check_updates": false, "tips": false, "theme": "dark", "remember_location": false, "window_start": "normal", "meta_collapsed": true,
- "bookmarks": [{"name": "Holiday", "address": "/home/demo/Pictures/Holiday"},
-               {"name": "3D models", "address": "/home/demo/Documents/3D models"},
-               {"name": "Photo archive", "address": "sftp://demo@photos.example.com/Pictures/"}]}
+{"check_updates": false, "tips": false, "theme": "dark", "remember_location": false, "window_start": "normal", "meta_collapsed": true}
+JSON
+# The bookmarks, only in the scenes with the line `bookmarks` (tools/shots.sh): with one, the left
+# panel has a Bookmarks block at the top (#351), and every other picture of it would change.
+cat > "$WORK/bookmarks.json" <<'JSON'
+[{"name": "Holiday", "address": "/home/demo/Pictures/Holiday"},
+ {"name": "3D models", "address": "/home/demo/Documents/3D models"},
+ {"name": "Photo archive", "address": "sftp://demo@photos.example.com/Pictures/"}]
 JSON
 cat > "$WORK/servers.json" <<'JSON'
 [{"name": "Photo archive", "scheme": "sftp", "host": "photos.example.com", "port": 22, "user": "demo", "folder": "Pictures"},
@@ -77,6 +81,6 @@ if [[ -f $NAMES ]]; then
     while IFS=$'\t' read -r en own; do
         [[ -n $en && -n $own ]] || continue
         find "$D" "$WORK/disks" -depth -type d -name "$en" -execdir mv -T {} "$own" \;
-        sed -E -i -e "s,/$en(/|\"),/$own\\1,g" -e "s,\"$en\",\"$own\",g" "$WORK/settings.json" "$WORK/servers.json"
+        sed -E -i -e "s,/$en(/|\"),/$own\\1,g" -e "s,\"$en\",\"$own\",g" "$WORK/settings.json" "$WORK/bookmarks.json" "$WORK/servers.json"
     done < "$NAMES"
 fi

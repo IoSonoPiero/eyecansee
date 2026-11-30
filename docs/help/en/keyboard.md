@@ -45,7 +45,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Letters | Go to the first name that starts so (**\*** for any letters); with the box of the letters open, **↓** and **↑** go to the next and the previous one, **Backspace** takes back a letter and **Esc** closes it (see [The thumbnail grid](grid.md), "Finding a file by its name") |
 | **Ctrl + I** | Filter: only the names that match (**Esc** closes it) |
 | **Ctrl + A** | Select everything in the folder |
-| Tab | Next item; from the last one to the devices |
+| Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
 | F2 | Rename (see [Renaming and new folders](rename.md)) |
@@ -60,7 +60,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 
 With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, and dragging on the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection). See [Selecting files](selection.md).
 
-## In the folder tree and the devices
+## In the folder tree, the bookmarks and the devices
 
 | Key | Action |
 |---|---|
@@ -69,9 +69,11 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
 | Tab | Next folder; from the last one to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the folders), otherwise to the grid |
-| **Shift + Tab** | Previous folder; from the first one to the last device |
+| **Shift + Tab** | Previous folder; from the first one to the last device, or without devices to the last bookmark |
 
-In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last item of the grid.
+In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
+
+In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last bookmark, or without bookmarks to the last item of the grid.
 
 ## In the viewer: images
 

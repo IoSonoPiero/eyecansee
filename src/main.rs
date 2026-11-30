@@ -27,6 +27,7 @@ mod batch_page;
 mod batch_summary;
 mod batch_video;
 mod bar_rows;
+mod bookmark_panel;
 mod bookmarks;
 mod box_keys;
 mod browser;

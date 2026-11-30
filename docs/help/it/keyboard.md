@@ -45,7 +45,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Lettere | Va al primo nome che comincia così (**\*** per lettere qualsiasi); con la casella delle lettere aperta, **↓** e **↑** vanno al successivo e al precedente, **Backspace** toglie una lettera ed **Esc** la chiude (vedi [La griglia delle miniature](grid.md), "Trovare un file dal nome") |
 | **Ctrl + I** | Filtro: solo i nomi che corrispondono (**Esc** lo chiude) |
 | **Ctrl + A** | Seleziona tutto nella cartella |
-| Tab | Elemento successivo; dall'ultimo passa ai dispositivi |
+| Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
@@ -60,7 +60,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 
 Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, e trascinando sulla griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione). Vedi [Selezionare i file](selection.md).
 
-## Nell'albero delle cartelle e nei dispositivi
+## Nell'albero delle cartelle, nei segnalibri e nei dispositivi
 
 | Tasto | Azione |
 |---|---|
@@ -69,9 +69,11 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
 | Tab | Cartella successiva; dall'ultima passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna alle cartelle), altrimenti alla griglia |
-| **Maiusc + Tab** | Cartella precedente; dalla prima passa all'ultimo dispositivo |
+| **Maiusc + Tab** | Cartella precedente; dalla prima passa all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro |
 
-Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle del computer, **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
+Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
+
+Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle del computer, **Maiusc + Tab** al precedente e dal primo all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia.
 
 ## Nel visore: immagini
 

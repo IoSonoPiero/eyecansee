@@ -24,6 +24,8 @@ pub(crate) enum Act {
     AddBookmark(Option<String>),
     /// The lit star, or a folder of a right-click menu that is a bookmark already.
     RemoveBookmark(Option<String>),
+    /// A bookmark removed by its place in the list: the right-click menu of the left panel (#351).
+    RemoveBookmarkAt(usize),
     /// Bookmarks > Configure….
     Bookmarks,
     Options,
@@ -157,7 +159,7 @@ impl Act {
             Act::Batch(_) => Line::Batch,
             Act::Duplicates(_) => Line::Duplicates,
             Act::AddBookmark(_) => Line::Star,
-            Act::RemoveBookmark(_) => Line::StarFilled,
+            Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) => Line::StarFilled,
             Act::Slideshow(_) => Line::Slideshow,
             Act::RedoThumbs(_) | Act::RedoAllThumbs | Act::Refresh => Line::Refresh,
             Act::Transform(Op::Cw, _) => Line::RotateCw,
@@ -308,7 +310,7 @@ impl App {
             Act::Servers => self.server_manager = Some(AddressForm::manager()),
             Act::Options => self.options = true,
             Act::DesktopIcon => self.desktop_icon(),
-            Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
+            Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
             Act::SelectAll => self.select_all(),
             Act::RotateSaveAs => {
                 if let Some(w) = &mut self.editor {
