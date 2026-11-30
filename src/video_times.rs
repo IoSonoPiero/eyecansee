@@ -34,6 +34,15 @@ pub(crate) fn time_text(pos: f64, length: f64, left: bool, speed: f64) -> String
     format!("−{}", mpv::clock((left_at(pos, length, speed) - 0.001).max(0.0).ceil()))
 }
 
+/// The widest times the bar can write for a video of `length` (#374): the total at the end
+/// ("1:40 / 1:40"), and the time left at the start at the slowest speed ("−3:20"). The bar keeps
+/// room for the wider of the two, so that neither the timeline nor the buttons after it move when
+/// the time grows, T switches the form or the speed changes. Without a length nothing bounds the
+/// position: the caller adds the time written now.
+pub(crate) fn widest_times(length: f64) -> [String; 2] {
+    [time_text(length, length, false, 1.0), time_text(0.0, length, true, SPEEDS[0])]
+}
+
 /// Seconds of the clock until the end, from `pos` at `speed`.
 fn left_at(pos: f64, length: f64, speed: f64) -> f64 {
     (length - pos).max(0.0) / speed.max(0.01)
@@ -201,6 +210,17 @@ mod tests {
         // At twice the speed, half the time left; at half, twice.
         assert_eq!(time_text(0.0, 100.0, true, 2.0), "−0:50");
         assert_eq!(time_text(0.0, 100.0, true, 0.5), "−3:20");
+    }
+
+    /// #374: the widest times of a video, in both forms: the time left at half the speed is twice
+    /// the length, so it can be the wider one.
+    #[test]
+    fn widest_times_of_a_length() {
+        assert_eq!(widest_times(100.0), ["1:40 / 1:40".to_string(), "−3:20".to_string()]);
+        assert_eq!(widest_times(9678.0), ["2:41:18 / 2:41:18".to_string(), "−5:22:36".to_string()]);
+        // 40 minutes left at half the speed take an hour more.
+        assert_eq!(widest_times(2400.0)[1], "−1:20:00");
+        assert_eq!(widest_times(0.0), ["0:00 / 0:00".to_string(), "0:00".to_string()]);
     }
 
     /// #374: the clock time of the end, from the time left, and across midnight.

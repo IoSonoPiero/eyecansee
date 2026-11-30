@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Rect, vec2};
 use crate::i18n::I18n;
 use crate::mpv;
 use crate::icons::Line;
-use crate::video_times::{JUMP_BACK, JUMP_ON, Part, SPEEDS, Widths, chapter_after, chapter_at, normal, parts, shown_chapters, speed_text};
+use crate::video_times::{JUMP_BACK, JUMP_ON, Part, SPEEDS, Widths, chapter_after, chapter_at, normal, parts, shown_chapters, speed_text, widest_times};
 
 /// Height of the bar under the video.
 pub(crate) const BAR: f32 = 40.0;
@@ -63,7 +63,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
         let time = crate::video_times::time_text(pos, length, bar.time_left, speed);
         let end = crate::video_times::ends_at(bar.now, pos, length, speed).map(|t| i18n.t_args("video-ends-at", &[("time", &t.strftime("%H:%M").to_string())]));
         let shown_speed = (!normal(speed)).then(|| speed_text(speed, &i18n.t("decimal-separator")));
-        let widths = widths(ui, &time, end.as_deref(), shown_speed.as_deref());
+        let widths = widths(ui, length, &time, i18n);
         let all = player.chapters();
         let chapters = shown_chapters(&all);
         for part in parts(ui.available_width(), &widths, !chapters.is_empty(), bar.full.is_some()) {
@@ -73,12 +73,12 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
                 Part::Play if play_button(ui, player, i18n, bar) => asks.push(Ask::Toggle),
                 Part::On if jump_button(ui, Line::JumpOn, JUMP_ON, &i18n.t("video-on")) => asks.push(Ask::Jump(JUMP_ON)),
                 Part::ChapterOn if icon_button(ui, Line::ChapterOn, &i18n.t("video-chapter-on"), chapter_after(chapters, pos).is_some()) => asks.push(Ask::Chapter(true)),
-                Part::Time if time_label(ui, time.clone(), i18n, bar) => asks.push(Ask::TimeLeft),
-                Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), bar.now),
+                Part::Time if time_label(ui, time.clone(), widths.time, i18n, bar) => asks.push(Ask::TimeLeft),
+                Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), widths.end.unwrap_or(0.0), bar.now),
                 Part::Timeline(width) if timeline(ui, player, (pos, length), width, chapters, i18n) => asks.push(Ask::Sought),
                 Part::Mute => mute_button(ui, player, &mut *mute, i18n),
                 Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
-                Part::Speed => asks.extend(speed_menu(ui, speed, shown_speed.clone(), i18n).map(Ask::Speed)),
+                Part::Speed => asks.extend(speed_menu(ui, speed, shown_speed.clone(), widths.speed, i18n).map(Ask::Speed)),
                 Part::Full if full_button(ui, bar.full == Some(true), i18n) => asks.push(Ask::Full),
                 _ => {}
             }
@@ -113,19 +113,42 @@ fn jump_button(ui: &mut egui::Ui, icon: Line, seconds: f64, tip: &str) -> bool {
     r.on_hover_text(tip).clicked()
 }
 
-/// The widths of the parts of the bar (`video_times::parts`), with the texts of the time, of the
-/// end time and of the speed beside the gear.
-fn widths(ui: &egui::Ui, time: &str, end: Option<&str>, speed: Option<&str>) -> Widths {
-    let wide = |text: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(text.to_owned(), style.resolve(ui.style()), LIGHT).size().x;
+/// The widths of the parts of the bar (`video_times::parts`), the same in every frame of a video
+/// of `length` (#374): the time as wide as its widest form (`widest_times`; with the time written
+/// now, `time`, while the length is not known), the end time as wide as with its widest clock
+/// time, the gear as wide as with its widest speed beside it. So the timeline does not grow or
+/// shrink, nor the buttons after it move, when T switches the time, a speed is chosen or the time
+/// reaches 10:00.
+fn widths(ui: &egui::Ui, length: f64, time: &str, i18n: &I18n) -> Widths {
     let gap = ui.spacing().item_spacing.x;
     let button = ICON + 2.0 * ui.spacing().button_padding.x;
+    let times = widest_times(length).into_iter().chain([time.to_owned()]);
+    // The end time with each digit in all four places of "19:43": the widest of them.
+    let ends = ('0'..='9').map(|d| i18n.t_args("video-ends-at", &[("time", &format!("{d}{d}:{d}{d}"))]));
+    let decimal = i18n.t("decimal-separator");
+    let speeds = SPEEDS.into_iter().filter(|s| !normal(*s)).map(|s| speed_text(s, &decimal));
     Widths {
         button,
-        time: wide(time, egui::TextStyle::Monospace),
-        end: end.map(|e| wide(e, egui::TextStyle::Body)),
+        time: widest(ui, times, egui::TextStyle::Monospace),
+        end: (length > 0.0).then(|| widest(ui, ends, egui::TextStyle::Body)),
         volume: VOLUME_WIDTH + gap + VOLUME_VALUE,
-        speed: button + speed.map_or(0.0, |s| ui.spacing().icon_spacing + wide(s, egui::TextStyle::Button)),
+        speed: button + ui.spacing().icon_spacing + widest(ui, speeds, egui::TextStyle::Button),
         gap,
+    }
+}
+
+/// The width of the widest of `texts` in `style`, up to a whole point.
+fn widest(ui: &egui::Ui, texts: impl IntoIterator<Item = String>, style: egui::TextStyle) -> f32 {
+    let font = style.resolve(ui.style());
+    texts.into_iter().map(|t| ui.painter().layout_no_wrap(t, font.clone(), LIGHT).size().x).fold(0.0, f32::max).ceil()
+}
+
+/// The rest of a part's room after its widget `r`, `width` points from the widget's left edge: the
+/// parts after it stay where they are, whatever it shows (#374).
+fn fill(ui: &mut egui::Ui, r: &egui::Response, width: f32) {
+    let rest = width - r.rect.width();
+    if rest > 0.0 {
+        ui.add_space(rest);
     }
 }
 
@@ -136,8 +159,8 @@ fn full_button(ui: &mut egui::Ui, full: bool, i18n: &I18n) -> bool {
 }
 
 /// The gear, with the speed written beside it when it is not the normal one, and its menu of the
-/// speeds (#374): the speed chosen, if any.
-fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, i18n: &I18n) -> Option<f64> {
+/// speeds (#374), in a room `width` points wide, the gear at its left: the speed chosen, if any.
+fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, width: f32, i18n: &I18n) -> Option<f64> {
     let icon = crate::icons::line_in(ui.ctx(), Line::Settings, ICON, LIGHT);
     let button = match shown {
         Some(text) => egui::Button::image_and_text(icon, egui::RichText::new(text).color(LIGHT)),
@@ -154,6 +177,7 @@ fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, i18n: &I18n)
             }
         }
     });
+    fill(ui, &r, width);
     r.on_hover_text(i18n.t_args("video-speed-tip", &[("speed", &name(speed))]));
     chosen
 }
@@ -161,16 +185,21 @@ fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, i18n: &I18n)
 /// Side of the icons of the bar.
 const ICON: f32 = 18.0;
 
-/// The time, "0:42 / 2:41:18" or the time left "−2:40:36": a click switches (#374), true then.
-fn time_label(ui: &mut egui::Ui, text: String, i18n: &I18n, bar: &Bar) -> bool {
+/// The time, "0:42 / 2:41:18" or the time left "−2:40:36", in a room `width` points wide: a click
+/// switches (#374), true then.
+fn time_label(ui: &mut egui::Ui, text: String, width: f32, i18n: &I18n, bar: &Bar) -> bool {
     let tip = if bar.time_left { "video-time-total" } else { "video-time-left" };
     let label = egui::Label::new(egui::RichText::new(text).color(LIGHT).monospace()).sense(egui::Sense::click()).selectable(false);
-    ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(i18n.t(tip)).clicked()
+    let r = ui.add(label);
+    fill(ui, &r, width);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(i18n.t(tip)).clicked()
 }
 
-/// "Ends at 19:43" (#374), looked at again when the minute changes: a paused video sends no frames.
-fn end_label(ui: &mut egui::Ui, text: String, now: jiff::civil::Time) {
-    ui.label(egui::RichText::new(text).color(Color32::from_gray(190)));
+/// "Ends at 19:43" (#374), in a room `width` points wide, looked at again when the minute changes:
+/// a paused video sends no frames.
+fn end_label(ui: &mut egui::Ui, text: String, width: f32, now: jiff::civil::Time) {
+    let r = ui.label(egui::RichText::new(text).color(Color32::from_gray(190)));
+    fill(ui, &r, width);
     ui.ctx().request_repaint_after(std::time::Duration::from_secs((60 - i64::from(now.second().clamp(0, 59))) as u64));
 }
 
@@ -364,8 +393,8 @@ mod tests {
         assert_eq!(shown_position(0.0, 0.0, true), 0.0);
     }
 
-    /// #374, #231: the widest bar (chapters, full screen, a speed written beside the gear, the
-    /// time of a video of more than 10 hours) in a window at its least width (`frame::LEAST_WINDOW`),
+    /// #374, #231: the widest bar (chapters, full screen, the room of a speed beside the gear, the
+    /// time of a video of 11 hours) in a window at its least width (`frame::LEAST_WINDOW`),
     /// with the app's fonts, in English and Italian: with the viewer's margin and the bar's own (8
     /// points each side), its last button ends inside the window. `parts` keeps the timeline at
     /// `TIMELINE_MIN` at least, so in a narrower window the buttons after it would go past the edge.
@@ -373,19 +402,17 @@ mod tests {
     fn the_widest_bar_fits_the_least_window() {
         use super::widths;
         use crate::i18n::I18n;
-        use crate::video_times::{Part, parts, speed_text};
+        use crate::video_times::{Part, parts};
         let least = crate::frame::LEAST_WINDOW[0];
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::fonts());
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
-            let speed = speed_text(1.75, &i18n.t("decimal-separator"));
-            let end = i18n.t_args("video-ends-at", &[("time", "23:58")]);
             let mut right = 0.0;
             for _ in 0..2 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(least, 300.0))), ..Default::default() };
                 ctx.run_ui(input, |ui| {
-                    let w = widths(ui, "10:30:00 / 11:00:00", Some(&end), Some(&speed));
+                    let w = widths(ui, 11.0 * 3600.0, "10:30:00 / 11:00:00", &i18n);
                     let list = parts(least - 32.0, &w, true, true);
                     let width = |p: &Part| match p {
                         Part::Time => w.time,
@@ -401,6 +428,73 @@ mod tests {
                 .clear();
             }
             assert!(right <= least, "{lang}: the bar ends {right} points from the left, past a window {least} wide");
+        }
+    }
+
+    /// The bar without a player, drawn as `controls` draws it in a window 1280 points wide, the
+    /// parts that need a player by a space as wide: where the timeline is and how wide, and where
+    /// the last part ends.
+    fn drawn(ctx: &egui::Context, i18n: &crate::i18n::I18n, (pos, length): (f64, f64), left: bool, speed: f64, now: jiff::civil::Time) -> (egui::Rect, f32) {
+        use super::{Bar, end_label, speed_menu, time_label, widths};
+        use crate::video_times::{Part, ends_at, normal, parts, speed_text, time_text};
+        let (mut timeline, mut right) = (egui::Rect::NOTHING, 0.0);
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 40.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 40.0));
+                let builder = egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center));
+                ui.scope_builder(builder, |ui| {
+                    let time = time_text(pos, length, left, speed);
+                    let end = ends_at(now, pos, length, speed).map(|t| i18n.t_args("video-ends-at", &[("time", &t.strftime("%H:%M").to_string())]));
+                    let shown = (!normal(speed)).then(|| speed_text(speed, &i18n.t("decimal-separator")));
+                    let w = widths(ui, length, &time, i18n);
+                    let bar = Bar { held: None, time_left: left, now, full: Some(false) };
+                    for part in parts(ui.available_width(), &w, true, true) {
+                        match part {
+                            Part::Time => _ = time_label(ui, time.clone(), w.time, i18n, &bar),
+                            Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), w.end.unwrap_or(0.0), now),
+                            Part::Speed => _ = speed_menu(ui, speed, shown.clone(), w.speed, i18n),
+                            Part::Timeline(t) => timeline = ui.allocate_exact_size(egui::vec2(t, 18.0), egui::Sense::hover()).0,
+                            Part::Volume => _ = ui.allocate_exact_size(egui::vec2(w.volume, 18.0), egui::Sense::hover()),
+                            _ => _ = ui.allocate_exact_size(egui::vec2(w.button, 18.0), egui::Sense::hover()),
+                        }
+                    }
+                    right = ui.min_rect().right();
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        (timeline, right)
+    }
+
+    /// #374: the timeline stays where it is and as long, and the buttons after it in their place,
+    /// whatever the bar writes: the total or the time left (T), every speed (the speed written
+    /// beside the gear or not), the time past 10:00, the end time at any minute; in English and
+    /// Italian. Before, the time "0:33 / 1:40" and "−1:07" were measured as written, and the
+    /// timeline took the rest.
+    #[test]
+    fn the_bar_stays_still() {
+        use crate::i18n::I18n;
+        use crate::video_times::SPEEDS;
+        use jiff::civil::time;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            for length in [100.0, 700.0, 4000.0] {
+                let first = drawn(&ctx, &i18n, (0.0, length), false, 1.0, time(19, 0, 0, 0));
+                for pos in [0.0, 33.0, 599.0, 600.0, length] {
+                    for left in [false, true] {
+                        for speed in SPEEDS {
+                            for now in [time(0, 0, 0, 0), time(8, 8, 0, 0), time(11, 11, 0, 0), time(20, 8, 0, 0), time(23, 58, 0, 0)] {
+                                let at = drawn(&ctx, &i18n, (pos.min(length), length), left, speed, now);
+                                assert_eq!(at, first, "{lang}, a video of {length} s at {pos} s, time left {left}, speed {speed}, {now}: the timeline and the last button moved");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
