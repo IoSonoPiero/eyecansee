@@ -43,13 +43,16 @@ function Set-Value([string]$Key, [string]$Name, [string]$Value) {
     if ($Name -eq "") { Set-Item -LiteralPath $Key -Value $Value } else { New-ItemProperty -LiteralPath $Key -Name $Name -Value $Value -PropertyType String -Force | Out-Null }
 }
 
-function Register([string]$Exe, [string]$Run) {
+function Register([string]$Exe) {
     $types = Get-Content (Join-Path $dest "file-types.txt") | Where-Object { $_ -match '^[a-z0-9]+ (Image|Video)$' }
     if ($types.Count -lt 10) { throw "file-types.txt: types not found" }
     $italian = (Get-UICulture).TwoLetterISOLanguageName -eq "it"
     $open = if ($italian) { "Apri con $name" } else { "Open with $name" }
-    # Started through avvia.ps1, as the desktop icon: the log of every start.
-    $command = "`"$Run`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $dest 'avvia.ps1')`" `"%1`""
+    # The exe itself, not avvia.ps1 as the desktop icon: Windows names and draws the app of a type
+    # from the program of its command (through PowerShell it was "Windows PowerShell" with its
+    # icon, seen in winvm on 30/11). A file opened this way writes the log of Options > Diagnostics
+    # only, not the standard error of avvia.ps1.
+    $command = "`"$Exe`" `"%1`""
     foreach ($p in $progs.Values) {
         Set-Value "$classes\$p" "" $name
         Set-Value "$classes\$p" "FriendlyAppName" $name
@@ -107,7 +110,7 @@ $link.Save()
 # A zip from before #325 has no list of types: nothing registered.
 if (Test-Path (Join-Path $dest "file-types.txt")) {
     Unregister
-    Register $exe (Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe")
+    Register $exe
 }
 Get-Content (Join-Path $dest "BUILD.txt")
 Write-Output "Installed in $dest"
