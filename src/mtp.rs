@@ -267,6 +267,11 @@ impl Phone {
         }
     }
 
+    /// Which phone this is, also once connected again (`open_copy`).
+    pub(crate) fn serial(&self) -> &str {
+        &self.serial
+    }
+
     /// The phone already in use with this serial, or a new one.
     pub fn shared(serial: &str) -> Arc<Phone> {
         let mut phones = PHONES.lock().unwrap();

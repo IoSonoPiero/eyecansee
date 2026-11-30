@@ -36,6 +36,7 @@ The last one is an alias from `~/.ssh/config`. Without a user, FTP logs in as `a
 - Browse, view, copy, move, rename, delete and convert as on the computer. Renames and moves, folders included, are done by the server itself, so they are quick.
 - Deleting moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
 - A changed image is first kept on this computer and then sent: if sending fails, the original on the server stays as it was, and a window offers **Try again**, **Save as…** and **Open the folder**.
+- A picture, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the server: it is not downloaded again (see [Disks and USB sticks](devices.md)).
 - Videos play while they are read, a piece at a time, without being copied whole.
 - Changes made on the server by other programs do not show up by themselves: press **F5**.
 

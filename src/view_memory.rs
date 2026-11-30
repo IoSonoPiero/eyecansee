@@ -155,14 +155,20 @@ pub fn own_limits(path: &str) -> bool {
 
 /// `read` on a computer with `ram`, a file up to `once` bytes read whole at once.
 async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway): (Use, bool), (ram, once): (u64, u64)) -> Result<Vec<u8>, NotRead> {
-    let r = if anyway || own_limits(path) {
-        op.read(path).await.map_err(NotRead::Failed)
-    } else {
-        read_within(op, path, listed.map(|f| f.size), once, |bytes, size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram)).await
-    };
-    // Kept on this computer while open, for the saves (`open_copy`).
+    let whole = anyway || own_limits(path);
+    let too_large = |bytes: &[u8], size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram);
+    // Opened before and not changed since: from its copy on this computer, without asking the
+    // phone or the server anything (#357); the memory minded as for a file read from there.
+    if let Some(bytes) = listed.and_then(|f| crate::open_copy::reuse(op, f)) {
+        return match if whole { None } else { too_large(&bytes, bytes.len() as u64) } {
+            Some(need) => Err(NotRead::TooLarge(need)),
+            None => Ok(bytes),
+        };
+    }
+    let r = if whole { op.read(path).await.map_err(NotRead::Failed) } else { read_within(op, path, listed.map(|f| f.size), once, too_large).await };
+    // Kept on this computer, for the saves and to be opened again (`open_copy`).
     if let Ok(bytes) = &r {
-        crate::open_copy::keep(op, path, bytes);
+        crate::open_copy::keep(op, path, bytes, listed);
     }
     r
 }

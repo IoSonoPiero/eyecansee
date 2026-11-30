@@ -473,6 +473,17 @@ opt-purge-confirm = Eliminare { $n } miniature ({ $mb } MB)?
     Le tue immagini non vengono toccate: le miniature si rifanno quando servono.
 opt-purge-yes = Svuota
 opt-purge-no = Annulla
+opt-copies-hint = Un'immagine, un modello 3D o un disegno aperto da un telefono o da un server viene tenuto su questo computer. Riaperto quando non è cambiato, si legge da qui invece di scaricarlo di nuovo. Le copie le puoi leggere solo tu; quando il loro spazio è pieno, se ne vanno prima quelle aperte meno di recente.
+opt-copies-space = Spazio per le copie dei file aperti da telefoni e server
+opt-unit-mb = MB
+opt-unit-gb = GB
+opt-copies-empty = Svuota le copie…
+opt-copies-empty-confirm = { $n ->
+    [one] Eliminare 1 copia ({ $mb } MB)?
+   *[other] Eliminare { $n } copie ({ $mb } MB)?
+}
+
+    I file sui telefoni e sui server non vengono toccati: si scaricano di nuovo quando si aprono.
 
 meta-title = Metadati
 meta-collapse = Comprimi il pannello

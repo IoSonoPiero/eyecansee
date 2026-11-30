@@ -20,7 +20,7 @@ impl App {
     pub(crate) fn options_window(&mut self, ctx: &egui::Context) {
         let mut open = self.options;
         let before = self.settings.clone();
-        let mut purged = false;
+        let mut purged = None;
         let (i18n, languages) = (&self.i18n, &self.languages);
         let tab = &mut self.options_tab;
         let confirm = &mut self.purge_confirm;
@@ -70,7 +70,7 @@ impl App {
         {
             log!("options: downloading {}", c.kind);
         }
-        if purged {
+        if purged == Some(Emptying::Thumbnails) {
             // The thumbnails in memory are still the old ones: the open folder redoes them once the
             // cache is empty (`Msg::Purged`); read before, the old ones came back from it (#326).
             let (tx, ctx) = (self.tx.clone(), ctx.clone());
@@ -78,6 +78,9 @@ impl App {
                 let _ = tx.send(crate::loader::Msg::Purged);
                 ctx.request_repaint();
             });
+        } else if purged == Some(Emptying::Copies) {
+            log!("options: copies of files from phones and servers emptied");
+            crate::open_copy::empty();
         }
         self.options = open;
         self.options_changed(ctx, &before);
@@ -114,6 +117,10 @@ impl App {
         }
         if self.settings.theme != before.theme {
             theme::choose(ctx, self.settings.theme);
+        }
+        let copies = |s: &Settings| s.copies_unit.bytes(s.copies_space);
+        if copies(&self.settings) != copies(before) {
+            crate::open_copy::set_limit(copies(&self.settings));
         }
         if self.settings != *before {
             self.settings.save();
@@ -401,8 +408,17 @@ fn deleting_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.radio_value(&mut s.remote_delete, RemoteDelete::Permanent, t("opt-remote-delete-permanent"));
 }
 
-/// `confirm`: the files and bytes of the cache, while Empty asks to be sure. `true` once emptied.
-fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mut Option<(u64, u64)>) -> bool {
+/// What an Empty button of the Thumbnails tab empties: the thumbnail cache, or the copies of the
+/// files opened from phones and servers (#357).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Emptying {
+    Thumbnails,
+    Copies,
+}
+
+/// `confirm`: what Empty asks to be sure about, with its files and bytes. What to empty, once
+/// answered.
+fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mut Option<(Emptying, (u64, u64))>) -> Option<Emptying> {
     let t = |id| i18n.t(id);
     // What goes under each thumbnail (#139).
     ui.label(t("opt-under-thumbs")).on_hover_text(t("opt-under-thumbs-hint"));
@@ -423,21 +439,61 @@ fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mu
         });
     });
     ui.add_space(6.0);
-    let Some((n, bytes)) = *confirm else {
-        if ui.button(t("opt-purge")).clicked() {
-            *confirm = Some(thumbcache::stats());
+    let thumbnails = empty_button(ui, i18n, confirm, Emptying::Thumbnails);
+    ui.add_space(6.0);
+    ui.separator();
+    // No space under it: with the thumbnails' question open the tab is as high as the window.
+    copies_space(ui, s, i18n);
+    thumbnails.or(empty_button(ui, i18n, confirm, Emptying::Copies))
+}
+
+/// The space of the copies of the files opened from phones and servers (#357), in MB or GB: a
+/// change of unit keeps the space, as near as the new unit says it.
+fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
+    use crate::confirm::FollowList;
+    use crate::settings::SpaceUnit::{Gb, Mb};
+    let hint = i18n.t("opt-copies-hint");
+    let unit = |u| i18n.t(if u == Gb { "opt-unit-gb" } else { "opt-unit-mb" });
+    ui.horizontal(|ui| {
+        ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
+        let most = if s.copies_unit == Gb { 1_000 } else { 1_000_000 };
+        ui.add(egui::DragValue::new(&mut s.copies_space).range(0..=most)).on_hover_text(&hint);
+        let was = s.copies_unit;
+        egui::ComboBox::from_id_salt("copies-unit").width(60.0).selected_text(unit(was)).show_list(ui, |ui| {
+            for u in [Mb, Gb] {
+                ui.selectable_value(&mut s.copies_unit, u, unit(u));
+            }
+        });
+        s.copies_space = match (was, s.copies_unit) {
+            (Gb, Mb) => s.copies_space.saturating_mul(1024),
+            (Mb, Gb) => s.copies_space.div_ceil(1024),
+            _ => s.copies_space,
+        };
+    });
+}
+
+/// The button that empties `what`, or in its place the question with its files and bytes
+/// (`confirm`) while it asks. `what` once answered Empty.
+fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<(Emptying, (u64, u64))>, what: Emptying) -> Option<Emptying> {
+    let (button, question) = match what {
+        Emptying::Thumbnails => ("opt-purge", "opt-purge-confirm"),
+        Emptying::Copies => ("opt-copies-empty", "opt-copies-empty-confirm"),
+    };
+    let Some((_, (n, bytes))) = confirm.filter(|(w, _)| *w == what) else {
+        if ui.button(i18n.t(button)).clicked() {
+            *confirm = Some((what, if what == Emptying::Thumbnails { thumbcache::stats() } else { crate::open_copy::stats() }));
         }
-        return false;
+        return None;
     };
     let mb = format!("{:.1}", bytes as f64 / 1_048_576.0);
-    ui.label(i18n.t_args("opt-purge-confirm", &[("n", &n.to_string()), ("mb", &mb)]));
+    ui.label(i18n.t_args(question, &[("n", &n.to_string()), ("mb", &mb)]));
     // On Empty: the thumbnails are made again (#311).
-    let labels = [(t("opt-purge-yes"), true), (t("opt-purge-no"), true)];
+    let labels = [(i18n.t("opt-purge-yes"), true), (i18n.t("opt-purge-no"), true)];
     let answer = ui.horizontal(|ui| crate::confirm::buttons(ui, "options", &labels, 0)).inner;
     if answer.is_some() {
         *confirm = None;
     }
-    answer == Some(0)
+    (answer == Some(0)).then_some(what)
 }
 
 /// Where the keyboard was at the end of a window's pass before, which of its controls take it
@@ -507,6 +563,7 @@ mod tests {
 
     use crate::OptTab;
     use crate::audit_family_1::{Harness, folder, keys_stay_in_window, own_folder};
+    use eframe::egui;
 
     /// Options open on the folder `name`, with nothing focused (a click on its body).
     fn options(name: &str) -> Harness {
@@ -514,6 +571,41 @@ mod tests {
         h.app.options = true;
         h.frame(Vec::new());
         h
+    }
+
+    /// #357: the Thumbnails tab, with the copies of the files from phones and servers under the
+    /// thumbnail cache, fits the window (357 points high, for every tab) in both languages, with
+    /// either Empty asking: its last control is inside, and the window as high as with General.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_thumbnails_tab_fits_with_its_questions() {
+        if own_folder("app_dialogs::tests::the_thumbnails_tab_fits_with_its_questions") {
+            return;
+        }
+        let mut h = options("opt-fits");
+        let window = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::unique("options"))).expect("no Options window");
+        let lowest = |h: &Harness| {
+            let widgets = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).flat_map(|(_, w)| w.iter().map(|w| w.rect.bottom())).collect::<Vec<_>>());
+            widgets.into_iter().fold(f32::MIN, f32::max)
+        };
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            h.app.options_tab = OptTab::General;
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            let general = window(&h).height();
+            h.app.options_tab = OptTab::Thumbnails;
+            for asking in [None, Some(super::Emptying::Thumbnails), Some(super::Emptying::Copies)] {
+                h.app.purge_confirm = asking.map(|what| (what, (1234, 567 << 20)));
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                }
+                let (rect, low) = (window(&h), lowest(&h));
+                assert!(rect.height() <= general + 0.5, "{lang} {asking:?}: the window grew to {} points (General {general})", rect.height());
+                assert!(low <= rect.bottom(), "{lang} {asking:?}: a control at {low}, under the window's bottom {}", rect.bottom());
+            }
+        }
     }
 
     /// Help > About, in both languages (#359): the lines on the warranty under the licence and the
@@ -689,7 +781,7 @@ mod tests {
         };
         let ask = |h: &mut Harness| {
             h.focus_somewhere();
-            h.app.purge_confirm = Some(crate::thumbcache::stats());
+            h.app.purge_confirm = Some((super::Emptying::Thumbnails, crate::thumbcache::stats()));
             h.frame(Vec::new());
         };
         ask(&mut h);
@@ -738,7 +830,7 @@ mod tests {
         }
         h.app.options_tab = OptTab::Thumbnails;
         h.focus_somewhere();
-        h.app.purge_confirm = Some(crate::thumbcache::stats());
+        h.app.purge_confirm = Some((super::Emptying::Thumbnails, crate::thumbcache::stats()));
         // The writer busy with ordinary work: thumbnails of another folder still being saved.
         for i in 0..busy {
             let f = crate::source::File { path: format!("other/{i}.jpg"), size: 1, modified: "0".into() };
