@@ -17,7 +17,7 @@ mod listing;
 mod local;
 mod paths;
 pub use listing::{File, Listing, natural};
-pub(crate) use local::local_path;
+pub(crate) use local::{local_path, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
 pub use paths::{in_gvfs, name, open, parent, safe_name, shown_path, windows_name, windows_temp_copy};
 

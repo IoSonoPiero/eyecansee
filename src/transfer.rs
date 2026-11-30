@@ -730,12 +730,28 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away)).await;
     let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
+    if read.is_ok() && write.is_ok() {
+        keep_date(from, src, to, dest).await;
+    }
     drop(writing);
     if to_phone && read.is_ok() && write.is_ok() && p.cancel.load(Ordering::Relaxed) {
         p.files.fetch_add(1, Ordering::Relaxed);
         return Err(Fail::Stop(("error-cancelled", String::new())));
     }
     outcome(read, write, &p.cancel)
+}
+
+/// The copy `dest` of `to` gets the modification date of `src` of `from`, both on this computer's
+/// disks, as File Explorer and GNOME Files do; set while the copy is still hidden from the listing
+/// (`writing_guard`), which so reads its own date (notes/bozze/issue-data-di-modifica.md). A copy
+/// whose date cannot be set stays whole: the log says it.
+async fn keep_date(from: &Store, src: &str, to: &Store, dest: &str) {
+    let local = |op: &Store, path: &str| op.local_file(path).filter(|_| !op.gvfs(path));
+    let (Some(a), Some(b)) = (local(from, src), local(to, dest)) else { return };
+    let set = tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified()).and_then(|t| crate::source::set_modified(&b, t))).await;
+    if let Ok(Err(e)) = set {
+        log!("paste: {dest:?} keeps the date of its copy: {e}");
+    }
 }
 
 /// What a copy of chunks came to, from its reading end and its writing end.
@@ -923,6 +939,45 @@ mod tests {
             assert!(!dir.join("a/x.jpg").exists());
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A copy, a copy over a file there and a move to another disk (copied, then removed) keep the
+    /// original's modification date, as File Explorer and GNOME Files: the copy gave it the date of
+    /// now (seen in winvm, 30/11; the same on Linux). Two sources on two folders are two disks to
+    /// the paste: it copies, it does not rename.
+    #[test]
+    fn copies_keep_the_date() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-transfer-date-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["one/a", "one/b", "two"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(981_173_106);
+        for f in ["one/a/x.jpg", "one/a/y.jpg"] {
+            std::fs::write(dir.join(f), f).unwrap();
+            std::fs::File::options().write(true).open(dir.join(f)).unwrap().set_modified(then).unwrap();
+        }
+        std::fs::write(dir.join("one/b/y.jpg"), b"old").unwrap();
+        let date = |f: &str| std::fs::metadata(dir.join(f)).unwrap().modified().unwrap();
+        let store = |d: &str| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.join(d).to_str().unwrap())).unwrap());
+        let (one, two) = (store("one"), store("two"));
+        let (base_one, base_two) = (format!("test-date-one-{}://", std::process::id()), format!("test-date-two-{}://", std::process::id()));
+        let clip = |paths: &[&str], cut| Clip { op: one.clone(), base: base_one.clone(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
+        rt.block_on(async {
+            // A copy into another folder, y.jpg over the one there.
+            let (_, r) = run(&clip(&["a/x.jpg", "a/y.jpg"], false), &one, &base_one, "b/", &HashMap::new(), &Progress::default()).await;
+            r.unwrap();
+            assert_eq!(std::fs::read(dir.join("one/b/y.jpg")).unwrap(), b"one/a/y.jpg");
+            assert_eq!((date("one/b/x.jpg"), date("one/b/y.jpg")), (then, then), "a copy, and a copy over a file");
+            // A move to another disk.
+            let (gone, r) = run(&clip(&["a/x.jpg"], true), &two, &base_two, "", &HashMap::new(), &Progress::default()).await;
+            r.unwrap();
+            assert_eq!(gone, ["a/x.jpg"]);
+            assert!(!dir.join("one/a/x.jpg").exists());
+            assert_eq!(date("two/x.jpg"), then, "a move to another disk");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A photo's sidecars (#24) follow it: a conflict of a sidecar's name is one of the photo, Keep

@@ -648,10 +648,13 @@ mod tests {
             }
             std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
         }
-        // Done: at its place whole, gone from where it was put.
+        // Done: at its place whole, with its modification date, gone from where it was put.
+        let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(981_173_106);
+        std::fs::File::options().write(true).open(dir.join("b/sub/z.bin")).unwrap().set_modified(then).unwrap();
         let u = Undoing::default();
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &u, other), Ok(()));
         assert_eq!(std::fs::read(dir.join("c/sub/z.bin")).unwrap(), vec![5u8; 2 << 20]);
+        assert_eq!(std::fs::metadata(dir.join("c/sub/z.bin")).unwrap().modified().unwrap(), then);
         assert!(!dir.join("b/sub").exists());
         assert_eq!((u.bytes.load(Ordering::Relaxed), u.size.load(Ordering::Relaxed)), (2 << 20, 2 << 20));
         // Its place taken meanwhile: left, said.
