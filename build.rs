@@ -16,8 +16,9 @@ fn main() {
     {
         let mut res = winresource::WindowsResource::new();
         res.set_icon(if test_copy { "assets/eyecansee-prova.ico" } else { "assets/eyecansee.ico" });
-        // Shown by "Open with" and in the file's properties: the package name is lowercase.
-        res.set("FileDescription", "EyeCanSee");
+        // Shown by "Open with", Default apps and in the file's properties: the package name is
+        // lowercase. The test copy by its own name, as it registers itself (#325).
+        res.set("FileDescription", if test_copy { "EyeCanSee prova" } else { "EyeCanSee" });
         res.set("ProductName", "EyeCanSee");
         res.compile().expect("Windows resources (icon)");
     }

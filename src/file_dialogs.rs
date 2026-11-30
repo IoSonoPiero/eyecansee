@@ -67,15 +67,44 @@ impl App {
         }
         let (Some(loader), Some(clip)) = (&self.loader, &self.clip) else { return };
         log!("paste into {dir:?}");
+        let to = transfer::Dest { op: loader.store(), base: self.base.clone(), dir, home: false };
+        self.check_paste(clip.clone(), to, false);
+    }
+
+    /// The items dragged onto a folder (#362), `clip` (not the clipboard's: that one stays), into
+    /// `to`, which may be another place than the one open: the same questions and copy box as Ctrl+V.
+    pub(crate) fn paste_dropped(&mut self, clip: transfer::Clip, to: transfer::Dest) {
+        if self.transfer.is_some() || self.paste_ask.is_some() {
+            return;
+        }
+        log!("drop: {} items {} into {:?} of {:?}", clip.paths.len(), if clip.cut { "moved" } else { "copied" }, to.dir, crate::address::without_password(&to.base));
+        self.check_paste(clip, to, true);
+    }
+
+    /// First the loader looks for names already in the folder of `to`; `dropped`: `clip` is a drag's.
+    fn check_paste(&mut self, clip: transfer::Clip, to: transfer::Dest, dropped: bool) {
+        let Some(loader) = &self.loader else { return };
         // Its own number: the answer of a check asked before (a slow phone or server, left
         // meanwhile) is dropped instead of answering this paste (audit 27/11 F.2).
         let check = PASTE_CHECK.fetch_add(1, Ordering::Relaxed) + 1;
-        loader.paste_check(clip.clone(), dir.clone(), check);
-        self.paste_ask = Some(PasteAsk { dir, conflicts: None, choices: HashMap::new(), all: false });
+        loader.paste_check(clip.clone(), to.clone(), check);
+        let dir = to.dir.clone();
+        self.paste_ask = Some(PasteAsk { dir, conflicts: None, choices: HashMap::new(), all: false, dropped: dropped.then_some((clip, to)) });
     }
 
-    fn start_paste(&mut self, dir: String, mut choices: HashMap<String, transfer::Choice>) {
-        let (Some(loader), Some(clip)) = (&self.loader, &self.clip) else { return };
+    fn start_paste(&mut self, ask: PasteAsk) {
+        let Some(loader) = &self.loader else { return };
+        let dropped = ask.dropped.is_some();
+        let (clip, mut to) = match ask.dropped {
+            Some(d) => d,
+            None => match &self.clip {
+                Some(clip) => (clip.clone(), transfer::Dest { op: loader.store(), base: self.base.clone(), dir: String::new(), home: false }),
+                None => return,
+            },
+        };
+        // The folder the check found (a server's home asked).
+        (to.dir, to.home) = (ask.dir, false);
+        let mut choices = ask.choices;
         // An item without an answer, whose name is taken after all (since the check, or a check
         // that missed it), keeps both instead of replacing; a free name stays its own (audit
         // 27/11 F.2).
@@ -83,23 +112,33 @@ impl App {
             choices.entry(p.clone()).or_insert(transfer::Choice::KeepBoth);
         }
         let progress = Arc::new(transfer::Progress::default());
-        loader.paste(clip.clone(), dir.clone(), choices, progress.clone());
-        self.transfer = Some((progress, clip.cut, self.base.clone(), dir));
-        // One paste per copy (chosen by the user): the clip, and its badges, go.
-        self.clip = None;
+        loader.paste(clip.clone(), to.clone(), choices, progress.clone());
+        self.transfer = Some((progress, clip.cut, to.base, to.dir));
+        // A move dropped elsewhere takes its items out of the grid at its end (`moved_away`).
+        self.drag.moved_from = dropped.then_some(clip.base);
+        // One paste per copy (chosen by the user): the clip, and its badges, go. A drop leaves it.
+        if !dropped {
+            self.clip = None;
+        }
+    }
+
+    /// Whether the paste asked can replace an item already in its folder (`transfer::can_replace`).
+    fn paste_can_replace(&self, ask: &PasteAsk) -> bool {
+        match (&ask.dropped, &self.loader) {
+            (Some((_, to)), _) => transfer::can_replace(&to.op, &ask.dir),
+            (None, Some(loader)) => transfer::can_replace(&loader.store(), &ask.dir),
+            (None, None) => true,
+        }
     }
 
     /// Asks about each item whose name is already in the destination; then the copy starts.
     pub(crate) fn paste_window(&mut self, ctx: &egui::Context) {
-        let over = match (&self.loader, &self.paste_ask) {
-            (Some(loader), Some(ask)) => loader.can_paste_over(&ask.dir),
-            _ => true,
-        };
+        let over = self.paste_ask.as_ref().is_none_or(|ask| self.paste_can_replace(ask));
         let Some(ask) = &mut self.paste_ask else { return };
         let Some(conflicts) = &ask.conflicts else { return };
         let Some(path) = conflicts.first().cloned() else {
             let ask = self.paste_ask.take().unwrap();
-            self.start_paste(ask.dir, ask.choices);
+            self.start_paste(ask);
             return;
         };
         let many = conflicts.len() > 1;
@@ -586,6 +625,9 @@ pub(crate) struct PasteAsk {
     pub(crate) choices: HashMap<String, transfer::Choice>,
     /// "Apply to all".
     pub(crate) all: bool,
+    /// Dropped (#362): the items dragged, with their place, and where they go; `None`: Ctrl+V,
+    /// the clipboard's into the place open.
+    pub(crate) dropped: Option<(transfer::Clip, transfer::Dest)>,
 }
 
 #[cfg(test)]
@@ -697,7 +739,7 @@ mod tests {
         let ctx = h.ctx.clone();
         h.app.clip(&ctx, Some(a), false);
         let into = format!("{}b/", h.app.dir);
-        h.app.tx.send(crate::loader::Msg::PasteCheck(0, Ok(Vec::new()))).unwrap();
+        h.app.tx.send(crate::loader::Msg::PasteCheck(0, Ok((String::new(), Vec::new())))).unwrap();
         h.app.paste(Some(into.clone()));
         for _ in 0..30 {
             h.frame(Vec::new());
@@ -726,7 +768,7 @@ mod tests {
         let a = h.app.files().iter().find(|f| f.path.ends_with("a.png")).unwrap().path.clone();
         let ctx = h.ctx.clone();
         h.app.clip(&ctx, Some(a), false);
-        h.app.paste_ask = Some(crate::PasteAsk { dir: format!("{}b/", h.app.dir), conflicts: Some(Vec::new()), choices: Default::default(), all: false });
+        h.app.paste_ask = Some(crate::PasteAsk { dir: format!("{}b/", h.app.dir), conflicts: Some(Vec::new()), choices: Default::default(), all: false, dropped: None });
         h.frame(Vec::new());
         h.until(|app| app.transfer.is_none(), "the paste ended");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without an answer");

@@ -189,6 +189,13 @@ transfer-to = In **{ $dir }**
 transfer-reading-phone = Leggo { $name } dal telefono
 transfer-writing-phone = Scrivo { $name } su { $storage }
 transfer-stop-at-end = Mi fermo dopo { $name }: il telefono deve riceverlo intero
+drag-items = { $n ->
+    [one] **1** elemento
+   *[other] **{ $n }** elementi
+}
+drag-move = Sposta in **{ $dir }**
+drag-copy = Copia in **{ $dir }**
+drag-busy = **C'è una copia in corso**: aspetta che finisca, poi trascina di nuovo.
 transfer-why-pc = Perché passa dal computer?
 # Il titolo della sezione della pagina phone.md della guida che apre `transfer-why-pc`: le stesse parole.
 transfer-why-pc-section = File grandi: passano dal computer
@@ -577,6 +584,15 @@ show-all = Immagini, video e audio
 show-images = Solo immagini
 show-videos = Solo video
 show-audio = Solo audio
+# #350: the jump to a name typed in the grid, and the filter of Ctrl+I.
+menu-filter = Filtra…
+key-filter = Ctrl + I
+filter-label = Filtro:
+filter-hint = Parte del nome, o *.jpg
+filter-close = Chiudi il filtro (Esc)
+filter-nothing = Niente in questa cartella corrisponde a "{ $text }"
+status-filter = Filtro "{ $text }": { $n } su { $total }
+jump-box = Vai a:
 sort-asc = Ordine crescente
 
 menu-delete = Elimina…
@@ -1007,7 +1023,7 @@ hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: s
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti delle barre | F1: guida
 hint-image = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pano = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-grid = Frecce: sposta | Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Ctrl + A: seleziona tutto | Tab, Maiusc + Tab: elemento successivo, precedente, poi i dispositivi e le cartelle | ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un dispositivo: lo apre | Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine | Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
+hint-grid = Frecce: sposta | Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera | Esc: chiudi la casella, poi il filtro | Ctrl + I: filtro, solo i nomi che corrispondono | Ctrl + A: seleziona tutto | Tab, Maiusc + Tab: elemento successivo, precedente, poi i dispositivi e le cartelle | ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un dispositivo: lo apre | Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Trascina su una cartella: sposta lì (su un altro dispositivo: copia) | Ctrl, Maiusc quando lasci: copia, sposta | Esc durante il trascinamento: annulla | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine | Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
 hint-dup = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte) | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
 hint-video = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | . ,: un fotogramma avanti, indietro | ↑ ↓, rotellina: volume | M: audio sì e no | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z, Ctrl + Y: annulla, ripeti una rotazione non salvata | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-audio = Spazio: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | ↑ ↓, rotellina: volume | M: audio sì e no | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
@@ -1072,6 +1088,21 @@ desktop-icon-failed = Non è stato possibile creare l'icona.
 desktop-icon-not-removed = Non è stato possibile togliere l'icona.
 desktop-icon-made = L'icona **{ $name }** è sul desktop.
 desktop-icon-there = Sul desktop c'è già un'icona che avvia EyeCanSee.
+# EyeCanSee come app predefinita su Windows (#325): Opzioni > Generale, finestra del primo avvio, messaggio.
+default-app-title = App predefinita
+default-app-text =
+    Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
+    Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi che apre.
+default-app-button = Rendi EyeCanSee predefinito…
+default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
+default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
+default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
+default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
+default-app-explain =
+    Questa copia di EyeCanSee **non è registrata in Windows**: la copia zip non scrive nulla nel sistema.
+    Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
+    Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
+    Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
 convert-format = Formato
@@ -2308,5 +2339,9 @@ pano-sphere-hint = Mostra il panorama da dentro: trascina per guardarti intorno 
 tip-pano-title = Panorami a 360°
 tip-pano-text =
     Un panorama a 360°, da un drone o da una fotocamera a 360°, si apre nel visore visto da dentro: trascina per guardarti intorno, ingrandisci con la rotellina o con **+** e **−**.
+tip-filter-title = Trovare un file dal nome
+tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia così, **↓** e **↑** per i successivi. **Ctrl + I** mostra solo i file il cui nome contiene ciò che scrivi, o corrisponde a uno schema come `*.jpg`; **Esc** mostra di nuovo tutto.
 
     { "**" }P**, o **Foto piatta** in basso a sinistra, lo mostra piatto; di nuovo **P** e torna la vista a 360°.
+tip-drag-title = Trascina i file su una cartella
+tip-drag-text = Trascina le foto selezionate su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostate, su un altro vengono copiate. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.

@@ -42,6 +42,8 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Home, End | First, last item |
 | Enter | Open the folder or the image; on **..** go up |
 | Backspace | Parent folder |
+| Letters | Go to the first name that starts so (**\*** for any letters); with the box of the letters open, **↓** and **↑** go to the next and the previous one, **Backspace** takes back a letter and **Esc** closes it (see [The thumbnail grid](grid.md), "Finding a file by its name") |
+| **Ctrl + I** | Filter: only the names that match (**Esc** closes it) |
 | **Ctrl + A** | Select everything in the folder |
 | Tab | Next item; from the last one to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
@@ -56,7 +58,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
 | **Shift + F5** | Make all the thumbnails in the folder again |
 
-With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, and dragging on the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection). See [Selecting files](selection.md).
+With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, dragging from the empty space of the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection), and dragging thumbnails onto a folder moves them on the same device and copies them onto another (held when letting go, **Ctrl** copies and **Shift** moves; **Esc** cancels). See [Selecting files](selection.md) and [Copying and moving](copy-move.md).
 
 ## In the folder tree and the devices
 

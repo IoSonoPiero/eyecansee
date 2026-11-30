@@ -1,0 +1,13 @@
+# Copying and moving, dragging onto a folder (#362): Grand Canyon and Iceberg selected in the
+# Holiday folder, dragged onto Mountains in the tree and held there: the folder framed, the label
+# beside the pointer ("2 items", "Move to Mountains"). Nothing is let go.
+open /home/demo/Pictures/Holiday
+3 mark Grand Canyon.jpg
+3.2 mark Iceberg.jpg
+4 move 524 408 0.2
+4.5 down
+4.7 move 560 430 0.3
+en: 5.2 move 174 490 0.8
+it: 5.2 move 150 466 0.8   # Montagne: the tree in Italian has another order
+7 shot 0 90 810 480
+7.5 end

@@ -42,6 +42,8 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Inizio, Fine | Primo, ultimo elemento |
 | Invio | Apre la cartella o l'immagine; su **..** sale di un livello |
 | Backspace | Cartella superiore |
+| Lettere | Va al primo nome che comincia così (**\*** per lettere qualsiasi); con la casella delle lettere aperta, **↓** e **↑** vanno al successivo e al precedente, **Backspace** toglie una lettera ed **Esc** la chiude (vedi [La griglia delle miniature](grid.md), "Trovare un file dal nome") |
+| **Ctrl + I** | Filtro: solo i nomi che corrispondono (**Esc** lo chiude) |
 | **Ctrl + A** | Seleziona tutto nella cartella |
 | Tab | Elemento successivo; dall'ultimo passa ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
@@ -56,7 +58,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Maiusc + F5** | Rifà tutte le miniature della cartella |
 
-Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, e trascinando sulla griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione). Vedi [Selezionare i file](selection.md).
+Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, trascinando dallo spazio vuoto della griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione), e trascinando miniature su una cartella le si sposta sullo stesso dispositivo e le si copia su un altro (premuti quando si lascia, **Ctrl** copia e **Maiusc** sposta; **Esc** annulla). Vedi [Selezionare i file](selection.md) e [Copiare e spostare](copy-move.md).
 
 ## Nell'albero delle cartelle e nei dispositivi
 

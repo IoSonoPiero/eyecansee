@@ -11,6 +11,21 @@ Copies or moves files and folders, with everything inside them, to another folde
 
 To paste straight into a folder without opening it, right-click it (in the grid or in the tree) and choose **Paste into this folder**. In the viewer, **Ctrl + C** and **Ctrl + X** take the image shown. **Ctrl + V** and **Edit > Paste** do nothing there: go back to the grid to paste.
 
+## Dragging onto a folder
+
+You can also drag the selected files and folders with the mouse and let go of them on a folder: a folder of the grid, the parent folder (**..**), a folder of the tree on the left, or a place of the side panel (home, a disk, a saved server, the last folder visited on a phone or a server).
+
+![Dragging photos onto a folder](../img/drag.webp)
+
+- Start the drag on a thumbnail or on its name. An item that is not selected is dragged alone. A drag that starts on the empty space around the thumbnails draws the selection rectangle instead (see [Selecting files](selection.md)).
+- Beside the pointer a label says how many items you are dragging and, over a folder, what letting go does: **Move to** or **Copy to** that folder, which is framed.
+- Without keys the items are moved when the folder is on the same disk, phone or server, and copied when it is on another device, as in the file managers. Hold **Ctrl** to copy or **Shift** to move: what counts is the key held when you let go.
+- Hold the drag on a closed folder of the tree for a moment and it opens, so you can reach a folder inside it. Near the top or bottom edge the grid and the tree scroll by themselves.
+- **Esc**, or letting go anywhere else, cancels the drag.
+- Then it goes as with **Ctrl + V**: the same questions when a name is already there, the same box at the bottom right, the same message at the end. What you copied or cut with **Ctrl + C** or **Ctrl + X** stays ready to paste.
+- A folder cannot take items while another copy is under way: wait for it to end. Nothing can be dropped on a trash, on a phone's own name (the list of its storage areas), or on a folder being dragged.
+- Dragging works inside EyeCanSee only, not to or from other programs.
+
 ## What you see
 
 - Copied items get a blue badge ![Copied](icon://color-copied) in the corner of their cell; cut items an orange one with scissors ![Cut](icon://color-cut), and they fade. The status bar says how many are waiting for **Ctrl + V**.

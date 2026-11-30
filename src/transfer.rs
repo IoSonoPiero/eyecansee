@@ -37,6 +37,26 @@ pub struct Clip {
     pub text: String,
 }
 
+/// Where a paste goes: a place (its store and `base`) and a folder of it. Ctrl+V pastes into the
+/// place open; a drop (#362) also into another one of the left panel. `home`: the folder is the
+/// server's home, asked first (a saved server without a folder of its own).
+#[derive(Clone)]
+pub struct Dest {
+    pub op: Store,
+    pub base: String,
+    pub dir: String,
+    pub home: bool,
+}
+
+/// The folder of `to`, its server's home asked when it is that.
+pub async fn dest_dir(to: &Dest) -> Result<String, Error> {
+    match &to.op {
+        Store::Sftp(server) if to.home => server.home().await,
+        Store::Ftp(server) if to.home => server.home().await,
+        _ => Ok(to.dir.clone()),
+    }
+}
+
 /// Ctrl+V pastes the items only while the system clipboard still holds `copied`, the text of
 /// their copy: after a copy in another program it holds something else (#61). Line ends compared
 /// as one (Windows gives `\r\n` back).
