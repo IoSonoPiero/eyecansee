@@ -78,7 +78,11 @@ pub(crate) fn chapter_after(chapters: &[mpv::Chapter], pos: f64) -> Option<f64> 
 /// Where Previous chapter goes from `pos`: the start of the chapter it is in, or of the one before
 /// it within `CHAPTER_BACK` of its start; the start of the video before the first chapter.
 pub(crate) fn chapter_before(chapters: &[mpv::Chapter], pos: f64) -> f64 {
-    chapters.iter().map(|c| c.start).rev().find(|&s| s <= pos - CHAPTER_BACK).unwrap_or(0.0)
+    match chapter_at(chapters, pos) {
+        Some(i) if pos - chapters[i].start > CHAPTER_BACK => chapters[i].start,
+        Some(i) if i > 0 => chapters[i - 1].start,
+        _ => 0.0,
+    }
 }
 
 /// The chapter a moment is in (the name in the timeline's tip), by its index.
@@ -254,6 +258,13 @@ mod tests {
         assert_eq!(chapter_at(&c, 10.0), Some(0));
         assert_eq!(chapter_at(&c, 383.6), Some(1));
         assert_eq!(chapter_at(&c, 1000.0), Some(2));
+        // Chapters shorter than 5 s (the MKV of the live test): from just inside one, the one
+        // before it, never two back; further in, its own start.
+        let short = chapters(&[0.0, 3.725, 7.451, 11.177]);
+        assert_eq!(chapter_before(&short, 11.2), 7.451);
+        assert_eq!(chapter_before(&short, 13.0), 7.451);
+        assert_eq!(chapter_before(&short, 17.0), 11.177);
+        assert_eq!(chapter_before(&short, 1.0), 0.0);
         // One chapter is no chapters.
         assert!(shown_chapters(&chapters(&[0.0])).is_empty());
         assert_eq!(shown_chapters(&c).len(), 3);

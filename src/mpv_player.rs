@@ -825,11 +825,10 @@ mod tests {
             println!("next chapter {}: {at:.3} s, its start {:.3} s", n + 1, c.start);
             assert!((at - c.start).abs() < 0.05, "next chapter {}: at {at:.3} s, its start {:.3} s", n + 1, c.start);
         }
-        // Previous: the chapter before (the start of the video, within 5 s of it).
-        let to = chapter_before(&chapters, at);
-        let before = land(to);
-        println!("previous chapter: {before:.3} s, expected {to:.3} s");
-        assert!((before - to).abs() < 0.05, "previous chapter: at {before:.3} s, expected {to:.3} s");
+        // Previous, at the start of the sixth: the fifth's start (within 5 s of the sixth's start).
+        let before = land(chapter_before(&chapters, at));
+        println!("previous chapter: {before:.3} s, the fifth's start {:.3} s", chapters[4].start);
+        assert!((before - chapters[4].start).abs() < 0.05, "previous chapter: at {before:.3} s, the fifth's start {:.3} s", chapters[4].start);
         // mpv's threads end before the test does: cut off by the end of the process, they crashed it.
         drop(p);
         assert!(wait_closed(Duration::from_secs(10)), "the player still closing");
