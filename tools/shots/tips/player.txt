@@ -1,0 +1,11 @@
+# Tip "Speed and chapters": the video with chapters of Documents/Lesson in the viewer of a small
+# window, its bar with the chapters' buttons and marks, the gear's menu of the speed open; words in it.
+open /home/demo/Documents/Lesson
+set window_start "remember"
+set window_size [800, 540]
+width 640
+2 open Bees, in chapters.mkv
+5 key L
+6 click 745 480
+7 shot player 0 65 800 450
+7.5 end

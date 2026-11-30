@@ -2300,3 +2300,9 @@ tip-pano-text =
     A 360° panorama, from a drone or a 360° camera, opens in the viewer seen from the inside: drag to look around, zoom with the wheel or **+** and **−**.
 
     { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
+tip-player-title = Speed and chapters
+tip-player-text =
+    The bar under a video does more than play and pause.
+    - The gear sets the speed, from 0.5× to 2×; **Shift + ,** and **Shift + .** too.
+    - On a video with chapters, **Ctrl + Page Up** and **Ctrl + Page Down** go to the previous and the next one.
+    - **J** and **L** go 10 seconds back and 30 forward; a click on the time shows the time left.

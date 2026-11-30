@@ -2313,3 +2313,9 @@ tip-pano-text =
     Un panorama a 360°, da un drone o da una fotocamera a 360°, si apre nel visore visto da dentro: trascina per guardarti intorno, ingrandisci con la rotellina o con **+** e **−**.
 
     { "**" }P**, o **Foto piatta** in basso a sinistra, lo mostra piatto; di nuovo **P** e torna la vista a 360°.
+tip-player-title = Velocità e capitoli
+tip-player-text =
+    La barra sotto un video non serve solo ad avviarlo e fermarlo.
+    - L'ingranaggio cambia la velocità, da 0,5× a 2×; anche **Maiusc + ,** e **Maiusc + .**
+    - Su un video con i capitoli, **Ctrl + Pag↑** e **Ctrl + Pag↓** vanno al precedente e al successivo.
+    - **J** e **L** vanno indietro di 10 secondi e avanti di 30; un clic sul tempo mostra il tempo che manca.

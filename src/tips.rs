@@ -48,11 +48,11 @@ macro_rules! pictures {
 pictures![
     [
         "welcome", "help", "right-click", "phone", "servers", "viewer", "video", "editor", "cover", "resize", "convert-video",
-        "bookmarks", "metadata", "models", "duplicates", "trash", "details", "slideshow", "addons", "pano",
+        "bookmarks", "metadata", "models", "duplicates", "trash", "details", "slideshow", "addons", "pano", "player",
     ],
     "it": [
         "welcome", "help", "right-click", "phone", "servers", "resize", "convert-video", "bookmarks", "metadata", "duplicates",
-        "trash", "details", "addons", "pano",
+        "trash", "details", "addons", "pano", "video", "player",
     ],
 ];
 
@@ -84,6 +84,7 @@ pub(crate) const TIPS: &[Tip] = &[
     tip("slideshow", "slideshow"),
     tip("addons", "components"),
     tip("pano", "viewer"),
+    tip("player", "video"),
 ];
 
 /// Today, as days since 1970 in UTC.
