@@ -85,7 +85,8 @@ impl App {
         }
     }
 
-    /// Ctrl and an arrow in the viewer of a video: `seconds` forward (or back), within the video.
+    /// Ctrl and an arrow, J and L and the jump buttons in the viewer of a video: `seconds` forward
+    /// (or back), within the video.
     pub(crate) fn video_jump(&mut self, seconds: f64) {
         if let Some(Playing { player: Ok(p), back, .. }) = &mut self.video {
             // From the frame kept shown: right after its seek mpv still says where it was.
@@ -239,6 +240,7 @@ impl App {
                     }
                 }
                 Ask::TimeLeft => self.toggle_time_left(),
+                Ask::Jump(seconds) => self.video_jump(seconds),
             }
         }
     }

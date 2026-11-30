@@ -5,7 +5,8 @@ use eframe::egui::{self, Color32, Rect, vec2};
 
 use crate::i18n::I18n;
 use crate::mpv;
-use crate::video_times::{Part, Widths, parts};
+use crate::icons::Line;
+use crate::video_times::{JUMP_BACK, JUMP_ON, Part, Widths, parts};
 
 /// Height of the bar under the video.
 pub(crate) const BAR: f32 = 40.0;
@@ -35,6 +36,8 @@ pub(crate) enum Ask {
     Sought,
     /// The time left in place of the length, and back (#374).
     TimeLeft,
+    /// Seconds back (less than 0) or forward (#374).
+    Jump(f64),
 }
 
 /// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
@@ -52,7 +55,9 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
         let widths = widths(ui, &time, end.as_deref());
         for part in parts(ui.available_width(), &widths) {
             match part {
+                Part::Back if jump_button(ui, Line::JumpBack, JUMP_BACK, &i18n.t("video-back")) => asks.push(Ask::Jump(-JUMP_BACK)),
                 Part::Play if play_button(ui, player, i18n, bar) => asks.push(Ask::Toggle),
+                Part::On if jump_button(ui, Line::JumpOn, JUMP_ON, &i18n.t("video-on")) => asks.push(Ask::Jump(JUMP_ON)),
                 Part::Time if time_label(ui, time.clone(), i18n, bar) => asks.push(Ask::TimeLeft),
                 Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), bar.now),
                 Part::Timeline(width) if timeline(ui, player, pos, length, width) => asks.push(Ask::Sought),
@@ -74,6 +79,15 @@ fn play_button(ui: &mut egui::Ui, player: &mpv::Player, i18n: &I18n, bar: &Bar) 
     let paused = bar.held.is_some() || player.paused();
     let (icon, tip) = if paused { (crate::icons::Line::Play, "video-play") } else { (crate::icons::Line::Pause, "video-pause") };
     ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT))).on_hover_text(i18n.t(tip)).clicked()
+}
+
+/// A jump button: the turning arrow with the seconds written inside, as Jellyfin's (drawn in the
+/// icon they could not be read at its size): true when clicked.
+fn jump_button(ui: &mut egui::Ui, icon: Line, seconds: f64, tip: &str) -> bool {
+    let r = ui.add(egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT)));
+    let font = egui::FontId::new(8.5, egui::FontFamily::Name(crate::BOLD.into()));
+    ui.painter().text(r.rect.center() + vec2(0.0, 0.5), egui::Align2::CENTER_CENTER, format!("{seconds}"), font, LIGHT);
+    r.on_hover_text(tip).clicked()
 }
 
 /// The widths of the parts of the bar (`video_times::parts`), with the texts of the time and of

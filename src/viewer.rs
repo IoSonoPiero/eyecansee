@@ -146,6 +146,13 @@ impl App {
             for _ in 0..frames.unsigned_abs() {
                 self.video_frame_step(frames > 0);
             }
+            // J and L, and the buttons beside Play: 10 seconds back, 30 forward (#374, as Jellyfin).
+            let (back, on) = ctx.input_mut(|i| (i.count_and_consume_key(egui::Modifiers::NONE, Key::J), i.count_and_consume_key(egui::Modifiers::NONE, Key::L)));
+            // Added up: a second jump in the same frame would start from the same time.
+            let by = on as f64 * crate::video_times::JUMP_ON - back as f64 * crate::video_times::JUMP_BACK;
+            if by != 0.0 {
+                self.video_jump(by);
+            }
             // T: the time left in place of the length, and back (#374).
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
                 self.toggle_time_left();

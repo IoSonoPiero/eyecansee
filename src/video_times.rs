@@ -4,6 +4,10 @@
 
 use crate::mpv;
 
+/// Seconds the jump buttons and J, L move a video: 10 back, 30 forward, as Jellyfin (#374).
+pub(crate) const JUMP_BACK: f64 = 10.0;
+pub(crate) const JUMP_ON: f64 = 30.0;
+
 /// The time written on the bar: "0:42 / 2:41:18", or with `left` the time left, "−2:40:36"
 /// (rounded up: it says −0:00 only at the end). The time left of a video whose length is not known
 /// is its position alone.
@@ -34,7 +38,9 @@ pub(crate) fn ends_at(now: jiff::civil::Time, pos: f64, length: f64) -> Option<j
 /// The parts of the bar, in their order from left to right (#374).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Part {
+    Back,
     Play,
+    On,
     Time,
     EndTime,
     /// The timeline, with its width.
@@ -60,7 +66,7 @@ pub(crate) const TIMELINE_MIN: f32 = 40.0;
 /// `TIMELINE_MIN`, then the end time goes, then the volume slider (the button stays).
 pub(crate) fn parts(room: f32, w: &Widths) -> Vec<Part> {
     let list = |end: bool, volume: bool| {
-        let mut list = vec![Part::Play, Part::Time];
+        let mut list = vec![Part::Back, Part::Play, Part::On, Part::Time];
         if end {
             list.push(Part::EndTime);
         }
@@ -131,22 +137,22 @@ mod tests {
         let w = Widths { button: 30.0, time: 120.0, end: Some(90.0), volume: 140.0, gap: 4.0 };
         let names = |parts: &[Part]| parts.iter().map(|p| if let Timeline(_) = p { Timeline(0.0) } else { *p }).collect::<Vec<_>>();
         let timeline = |parts: &[Part]| parts.iter().find_map(|p| if let Timeline(t) = p { Some(*t) } else { None }).unwrap();
-        let all = vec![Play, Time, EndTime, Timeline(0.0), Mute, Volume];
-        // Wide: all, the timeline gets the rest: 2 buttons, time, end, volume, 5 gaps = 430.
+        let all = vec![Back, Play, On, Time, EndTime, Timeline(0.0), Mute, Volume];
+        // Wide: all, the timeline gets the rest: 4 buttons, time, end, volume, 7 gaps = 498.
         let wide = parts(1000.0, &w);
         assert_eq!(names(&wide), all);
-        assert_eq!(timeline(&wide), 1000.0 - 430.0);
+        assert_eq!(timeline(&wide), 1000.0 - 498.0);
         // Narrower: the timeline down to its least, all still there.
-        assert_eq!(names(&parts(470.0, &w)), all);
-        assert_eq!(timeline(&parts(470.0, &w)), TIMELINE_MIN);
+        assert_eq!(names(&parts(538.0, &w)), all);
+        assert_eq!(timeline(&parts(538.0, &w)), TIMELINE_MIN);
         // Then the end time goes, then the volume slider; the order of the rest stays.
-        assert_eq!(names(&parts(469.0, &w)), vec![Play, Time, Timeline(0.0), Mute, Volume]);
-        let no_volume = parts(300.0, &w);
-        assert_eq!(names(&no_volume), vec![Play, Time, Timeline(0.0), Mute]);
+        assert_eq!(names(&parts(537.0, &w)), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume]);
+        let no_volume = parts(350.0, &w);
+        assert_eq!(names(&no_volume), vec![Back, Play, On, Time, Timeline(0.0), Mute]);
         // Narrower still: nothing more goes, the timeline keeps its least.
         assert_eq!(names(&parts(100.0, &w)), names(&no_volume));
         assert_eq!(timeline(&parts(100.0, &w)), TIMELINE_MIN);
         // The length not known: no end time.
-        assert_eq!(names(&parts(1000.0, &Widths { end: None, ..w })), vec![Play, Time, Timeline(0.0), Mute, Volume]);
+        assert_eq!(names(&parts(1000.0, &Widths { end: None, ..w })), vec![Back, Play, On, Time, Timeline(0.0), Mute, Volume]);
     }
 }

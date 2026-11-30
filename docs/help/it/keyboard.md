@@ -105,6 +105,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 |---|---|
 | Spazio | Riproduce e mette in pausa |
 | **Ctrl + ←**, **Ctrl + →** | 5 secondi indietro, avanti |
+| J, L | 10 secondi indietro, 30 avanti |
 | **.**, **,** | Un fotogramma avanti, indietro (in pausa; non su un file audio) |
 | T | Tempo che manca o durata |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota il video a destra, a sinistra (vedi [Ruotare e riflettere](rotate.md)) |

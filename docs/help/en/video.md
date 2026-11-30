@@ -10,7 +10,7 @@ Double-click a video, or select it and press **Enter**: it opens in the viewer, 
 
 - **Space**, a click on the video, or ![Play](icon://play) / ![Pause](icon://pause) under it play and pause. With **Double click in the viewer** set to **Goes to full screen** in the [Options](options.md), a click plays or pauses after a moment, so that a double click goes to full screen without stopping the video.
 - The bar under the video shows the time and the position: drag it, or click a point, to move there. With the pointer over the bar, the time of that point shows before you click. Hold **Shift** while dragging to move ten times more slowly, to reach a precise moment.
-- **Ctrl + ←** and **Ctrl + →** go 5 seconds back and forward.
+- ![10 seconds back](icon://jump-back) and ![30 seconds forward](icon://jump-on), beside ![Play](icon://play), or **J** and **L**, go 10 seconds back and 30 seconds forward, as in Jellyfin. **Ctrl + ←** and **Ctrl + →** go 5 seconds back and forward.
 - A click on the time, or **T**, switches between the time and the length ("0:42 / 2:41:18") and the time left ("−2:40:36"). The choice is kept for the next videos and the next time EyeCanSee starts; at first the length is shown.
 - Next to the time, **Ends at 19:43** says at what time of the clock the video ends, once its length is known.
 - In a narrow window the timeline gets shorter first; then the end time and the volume slider make room for it (the ![Audio off](icon://volume-2) button stays).

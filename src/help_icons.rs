@@ -54,7 +54,7 @@ const LUCIDE: &[(&str, &str)] = lucide_table![
 
 /// Our line icons (`icons::line_svg`): the heads and kinds of line, the bubbles not from Lucide,
 /// the lit star of a bookmark.
-const OWN: [(&str, Line); 13] = [
+const OWN: [(&str, Line); 15] = [
     ("head-filled", Line::HeadFilled),
     ("head-open", Line::HeadOpen),
     ("head-double", Line::HeadDouble),
@@ -68,6 +68,8 @@ const OWN: [(&str, Line); 13] = [
     ("star-filled", Line::StarFilled),
     ("to-front", Line::ToFront),
     ("to-back", Line::ToBack),
+    ("jump-back", Line::JumpBack),
+    ("jump-on", Line::JumpOn),
 ];
 
 /// The coloured icons, with the `color-` prefix.
