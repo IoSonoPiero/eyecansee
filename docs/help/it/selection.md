@@ -12,7 +12,7 @@ Fai clic su una miniatura o su una cartella, oppure muoviti con le frecce. L'ele
 - **Maiusc + clic** seleziona tutto dall'ultimo elemento su cui hai fatto clic fino a questo.
 - **Maiusc + frecce** allargano la selezione allo stesso modo.
 - **Ctrl + A** (o **Modifica > Seleziona tutto**, anche nel menu del clic destro su uno spazio vuoto) seleziona tutto nella cartella.
-- **Trascina** col mouse sulla griglia: compare un rettangolo che seleziona le celle che tocca. Tenendo premuto **Ctrl** si aggiungono a quelle già selezionate. Vicino al bordo in alto o in basso la griglia scorre da sola.
+- **Trascina** col mouse dallo spazio vuoto della griglia (intorno alle miniature, non sopra una miniatura o un nome): compare un rettangolo che seleziona le celle che tocca. Tenendo premuto **Ctrl** si aggiungono a quelle già selezionate. Vicino al bordo in alto o in basso la griglia scorre da sola. Un trascinamento che parte da una miniatura o da un nome sposta invece gli elementi selezionati su una cartella (vedi [Copiare e spostare](copy-move.md)).
 
 Un clic senza tasti, o una freccia senza Maiusc, seleziona di nuovo un solo elemento.
 

@@ -90,7 +90,14 @@ impl App {
                     open = Some(p - up);
                 }
             }
+            // A drag from a cell outside its picture and name draws the rectangle too (#362).
+            let down = ui.input(|i| i.pointer.primary_down());
+            if !down {
+                self.band = None;
+            }
+            let band = (band.0 || std::mem::take(&mut self.drag.band), band.1 || (down && self.band.is_some()), band.2);
             self.drag_band(ui, band, origin, &cell_rect, up, total);
+            self.drag_scroll(ui);
             if std::mem::take(&mut self.scroll_to_selected) {
                 let p = if self.cursor { self.selected + up } else { 0 };
                 ui.scroll_to_rect(cell_rect(p), None);
@@ -211,13 +218,7 @@ impl App {
             let accent = crate::theme::accent(ui.visuals());
             ui.painter().rect(r, 2.0, accent.gamma_multiply(0.15), egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             // Near the top or bottom edge the grid scrolls, to reach the cells out of sight.
-            let edge = 24.0;
-            let clip = ui.clip_rect();
-            let dy = if at.y < clip.min.y + edge { 12.0 } else if at.y > clip.max.y - edge { -12.0 } else { 0.0 };
-            if dy != 0.0 {
-                ui.scroll_with_delta(vec2(0.0, dy));
-            }
-            ui.ctx().request_repaint();
+            crate::drag::edge_scroll(ui, at);
         }
     }
 
@@ -283,6 +284,9 @@ impl App {
     /// Draws the ".." cell, which goes up one level; returns `true` if it was double-clicked.
     pub(crate) fn up_cell(&mut self, ui: &mut Ui, rect: Rect) -> bool {
         let name = self.i18n.t("menu-parent");
+        let parent = source::parent(&self.dir);
+        let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
+        self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
         let mut response = ui.interact(rect, ui.scope_id().with("cell-up"), Sense::click());
         if self.cell_tip(&response) {
             response = response.on_hover_text(&name);
@@ -319,7 +323,11 @@ impl App {
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return false };
         let path = if i < ndirs { listing.dirs[i].clone() } else { listing.files[i - ndirs].path.clone() };
         let name = self.item_name(&path);
-        let mut response = ui.interact(rect, ui.scope_id().with(("cell", i)), Sense::click());
+        // Dragged, from the picture or the name, it carries the selection (#362).
+        let mut response = ui.interact(rect, ui.scope_id().with(("cell", i)), Sense::click_and_drag());
+        if i < ndirs {
+            self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
+        }
         // Not under a confirmation: the name popping up next to it looked like a highlighted item.
         // A file shows its details (the name under it is often cut, issue #89), a folder its name.
         let rows = self.detail_rows();
@@ -385,6 +393,8 @@ impl App {
         }
 
         self.cell_clicks(ui, &response, i, &path);
+        let grip = Rect::from_x_y_ranges(thumb_rect.expand(4.0).x_range(), thumb_rect.top() - 4.0..=rect.bottom());
+        self.cell_drag(ui, &response, grip, i, &path);
         response.double_clicked()
     }
 

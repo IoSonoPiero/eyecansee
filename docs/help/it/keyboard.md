@@ -56,7 +56,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Maiusc + F5** | Rifà tutte le miniature della cartella |
 
-Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, e trascinando sulla griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione). Vedi [Selezionare i file](selection.md).
+Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, trascinando dallo spazio vuoto della griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione), e trascinando miniature su una cartella le si sposta sullo stesso dispositivo e le si copia su un altro (premuti quando si lascia, **Ctrl** copia e **Maiusc** sposta; **Esc** annulla). Vedi [Selezionare i file](selection.md) e [Copiare e spostare](copy-move.md).
 
 ## Nell'albero delle cartelle e nei dispositivi
 

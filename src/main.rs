@@ -61,6 +61,7 @@ mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
 mod devices;
+mod drag;
 mod dup_page;
 mod duplicates;
 mod edit;
@@ -333,6 +334,8 @@ struct App {
     scroll_to_device: bool,
     /// Drag of the grid's scroll bar in progress.
     bar_drag: Option<BarDrag>,
+    /// Files dragged onto a folder (#362).
+    drag: drag::Drags,
     /// Area of the grid's cells in the previous frame (the bar is on its right).
     grid_rect: Option<egui::Rect>,
     /// Tab pressed (`Some(true)` with Shift: reverse direction), removed from the input before
