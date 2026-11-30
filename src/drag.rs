@@ -372,7 +372,10 @@ mod tests {
             return;
         }
         use crate::audit_family_1::fake_ftp;
-        let local = folder("drag-server", &["x.png"]);
+        // A long name, whatever the folder of the run: the computer's last folder is shown whole in
+        // the left panel, which grew as wide as it (to 1000 points of 1280 with a TMPDIR in the
+        // home), and the cells were not where the test took them.
+        let local = folder(&format!("drag-server-{}", "long-name-".repeat(12)), &["x.png"]);
         let png = std::fs::read(local.join("x.png")).unwrap();
         let mut tree = fake_ftp::Tree::default();
         tree.folder("/album", &[("a.png", &png), ("b.png", &png)]);
@@ -382,6 +385,8 @@ mod tests {
         h.app.open_source(&ctx, &format!("ftp://tester:x@127.0.0.1:{}/album/", target.port));
         h.until(|a| a.base.starts_with("ftp://") && a.files().len() == 2, "the server's album listed");
         h.frame(Vec::new());
+        let left = cells(&h).iter().map(|c| c.left()).fold(f32::MAX, f32::min);
+        assert!(left < 500.0, "the left panel as wide as the last folder's path: the grid starts at {left}");
         let home = local.display().to_string();
         let target_of = |h: &Harness| {
             let d = h.app.drag.now.as_ref().expect("a drag under way");
