@@ -227,6 +227,8 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &str, report: &Repo
     let parts = vec![
         Part::of(i18n, "undo-changed-heading", if cut { "undo-changed-why-move" } else { "undo-changed-why-copy" }, entries(|w| *w == Why::Changed)),
         Part::of(i18n, "undo-taken-heading", "undo-taken-why", entries(|w| *w == Why::Taken)),
+        Part::of(i18n, "undo-in-trash-heading", "undo-in-trash-why", entries(|w| *w == Why::InTrash)),
+        Part::of(i18n, "undo-gone-heading", "undo-gone-why", entries(|w| *w == Why::Gone)),
         Part::of(i18n, "undo-failed-heading", "", entries(|w| matches!(w, Why::Failed(_)))),
     ];
     let stopped = !report.rest.is_empty();
@@ -321,6 +323,47 @@ mod tests {
         assert!(data.join("Trash/files/a.png").exists(), "the copy in the trash of the run");
     }
 
+    /// #377: the whole app, a file pasted with Replace over one already there, as a copy and then
+    /// as a move. The file replaced goes to the trash (the one of this run's data folder: never the
+    /// user's); Ctrl+Z takes away what came (the copy to the trash, the move back where it was)
+    /// and puts the file replaced back at its place.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_z_brings_back_a_replaced_file() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::ctrl_z_brings_back_a_replaced_file") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("undo-replace", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("dest")).unwrap();
+        let png = std::fs::read(dir.join("a.png")).unwrap();
+        let trash = std::path::PathBuf::from(std::env::var("XDG_DATA_HOME").unwrap()).join("Trash/files");
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        let here = h.app.dir.clone();
+        for cut in [false, true] {
+            std::fs::write(dir.join("dest/a.png"), b"there before").unwrap();
+            let op = h.app.loader.as_ref().unwrap().store();
+            h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut, text: String::new() });
+            h.app.paste(Some(format!("{here}dest/")));
+            h.until(|app| app.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty())), "asked about a.png");
+            let ask = h.app.paste_ask.as_mut().unwrap();
+            for p in ask.conflicts.as_mut().unwrap().drain(..) {
+                ask.choices.insert(p, crate::transfer::Choice::Replace);
+            }
+            h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the paste done");
+            assert_eq!(std::fs::read(dir.join("dest/a.png")).unwrap(), png, "cut {cut}");
+            assert_eq!(dir.join("a.png").exists(), !cut);
+            let kept = |name: &str| std::fs::read(trash.join(name)).ok();
+            assert_eq!(kept("a.png").as_deref(), Some(&b"there before"[..]), "the file replaced in the trash of the run");
+            h.app.status_note = None;
+            h.key_with(Key::Z, Modifiers::COMMAND);
+            h.until(|app| !app.undoing_files() && app.status_note.is_some(), "the undo done");
+            assert_eq!(std::fs::read(dir.join("dest/a.png")).unwrap(), b"there before", "cut {cut}: back at its place");
+            assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), png);
+            assert!(std::fs::read_dir(&trash).unwrap().flatten().all(|e| std::fs::read(e.path()).unwrap() != b"there before"), "still in the trash");
+        }
+    }
+
     /// What was left as it was, under a heading for each reason, the folder in bold; in both
     /// languages.
     #[test]
@@ -329,7 +372,7 @@ mod tests {
             let i18n = I18n::new(lang);
             let report = Report {
                 done: 2,
-                left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed)],
+                left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed), (PathBuf::from("/d/b/w.jpg"), Why::InTrash), (PathBuf::from("/d/b/u.jpg"), Why::Gone)],
                 rest: Vec::new(),
             };
             let intro = undone_text(&i18n, true, 2, "/d/a");
@@ -337,6 +380,11 @@ mod tests {
             let n = undone_notice(&i18n, true, &intro, &report);
             let text = plain(&n.text);
             assert!(n.warning && text.contains("- /d/b/sub\n- /d/b/x.jpg") && text.contains("- /d/a/v.jpg"), "{text}");
+            // #377: the files replaced, under headings of their own.
+            for (path, heading, why) in [("/d/b/w.jpg", "undo-in-trash-heading", "undo-in-trash-why"), ("/d/b/u.jpg", "undo-gone-heading", "undo-gone-why")] {
+                let one = |id: &str| plain(&i18n.t_args(id, &[("n", "1")]));
+                assert!(text.contains(&format!("{}\n{}\n- {path}", one(heading), one(why))), "{lang}: {text}");
+            }
             assert_eq!(n.title, i18n.t("undo-partly-title"));
             let stopped = undone_notice(&i18n, false, &undone_text(&i18n, false, 1, ""), &Report { done: 1, left: Vec::new(), rest: vec![] });
             assert!(!stopped.warning, "nothing left: no list");

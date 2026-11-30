@@ -2,9 +2,10 @@
 //! (Ctrl+V, or a drop) tells what it did item by item (`Did`, in `transfer::Progress::did`); at
 //! its end `seal` makes of it the undo (`Last`): only between folders of this computer's disks,
 //! with what each item is like then (`Stamp`). Undoing a move puts the items back where they came
-//! from, under their own names; undoing a copy sends the copies to the trash. An item changed,
-//! renamed or removed since then, or whose place is taken, stays as it is and is listed at the
-//! end (`Report`). As GNOME Files: only the last operation, no confirmation, no redo.
+//! from, under their own names; undoing a copy sends the copies to the trash. A file an item
+//! replaced went to the trash (`crate::replaced`) and comes back once that item is undone. An
+//! item changed, renamed or removed since then, or whose place is taken, stays as it is and is
+//! listed at the end (`Report`). As GNOME Files: only the last operation, no confirmation, no redo.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ pub enum Did {
     /// A folder made inside a folder merged into one already there: what came into it is told
     /// file by file, and what was there before is never undone (#377).
     Dir { from: String, to: String },
+    /// The file at `to` that an item replaced, sent `away` (to the trash): Undo brings it back
+    /// once that item is undone (`crate::replaced`).
+    Replaced { to: String, away: crate::replaced::Away },
 }
 
 /// A file or folder below an item, by its path from the item: a file with its size and time of
@@ -69,6 +73,8 @@ pub struct Entry {
     pub from_path: String,
     /// `None`: a folder made by a merge (`Did::Dir`): removed only if left empty.
     pub stamp: Option<Stamp>,
+    /// The file it replaced, in the trash: back at its place once the item is undone.
+    pub replaced: Option<crate::replaced::Away>,
 }
 
 /// The undo of a paste between folders of this computer.
@@ -138,19 +144,29 @@ pub async fn seal(clip: &Clip, to: &Store, to_base: &str, p: &Progress) {
     let _ = p.undo.set(last);
 }
 
-/// The entries of `did`, stamped; `None` when one side is not on this computer's disks.
+/// The entries of `did`, stamped, each with the file it replaced; `None` when one side is not on
+/// this computer's disks.
 fn record(from: &Store, to: &Store, did: &[Did]) -> Option<Vec<Entry>> {
-    did.iter()
-        .map(|d| {
-            let (f, t, whole) = match d {
-                Did::Item { from, to } => (from, to, true),
-                Did::Dir { from, to } => (from, to, false),
-            };
+    let mut away: std::collections::HashMap<&str, &crate::replaced::Away> = did.iter().filter_map(|d| if let Did::Replaced { to, away } = d { Some((to.as_str(), away)) } else { None }).collect();
+    let entries = did
+        .iter()
+        .filter_map(|d| match d {
+            Did::Item { from, to } => Some((from, to, true)),
+            Did::Dir { from, to } => Some((from, to, false)),
+            Did::Replaced { .. } => None,
+        })
+        .map(|(f, t, whole)| {
             let (from_abs, to_abs) = (on_disk(from, f)?, on_disk(to, t)?);
             let stamp = if whole { Some(stamp(&to_abs).unwrap_or(Stamp(Vec::new()))) } else { None };
-            Some(Entry { from: from_abs, to: to_abs, to_path: t.clone(), from_path: f.clone(), stamp })
+            let replaced = away.remove(t.as_str()).filter(|_| whole).cloned();
+            Some(Entry { from: from_abs, to: to_abs, to_path: t.clone(), from_path: f.clone(), stamp, replaced })
         })
-        .collect()
+        .collect();
+    // A file replaced by an item the paste did not get to tell (stopped right after): it stays in the trash.
+    for (to, a) in away {
+        log!("undo: {to:?} replaced, its file left in the trash: {a:?}");
+    }
+    entries
 }
 
 /// Why an item was not undone.
@@ -162,6 +178,10 @@ pub enum Why {
     Taken,
     /// An error of the disk, as said by the system.
     Failed(String),
+    /// A file replaced by an item left as it was (#377): it stays in the trash.
+    InTrash,
+    /// A file replaced, no longer in the trash as it went there (removed, or put back).
+    Gone,
 }
 
 /// How an undo went: items done, those left as they were (the path shown and why), and, when
@@ -192,6 +212,9 @@ pub struct Undoing {
 pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report {
     let mut report = Report::default();
     let (whole, mut dirs): (Vec<Entry>, Vec<Entry>) = rec.entries.into_iter().partition(|e| e.stamp.is_some());
+    // The trash as it is before anything of the undo goes there (`replaced::Trash`).
+    let away: Vec<crate::replaced::Away> = whole.iter().filter_map(|e| e.replaced.clone()).collect();
+    let trash = Arc::new(tokio::task::spawn_blocking(move || crate::replaced::Trash::read(away.iter())).await.unwrap_or_default());
     let mut items = whole.into_iter();
     while let Some(e) = items.next() {
         if u.cancel.load(Ordering::Relaxed) {
@@ -201,8 +224,18 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
         *u.current.lock().unwrap() = e.to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let r = if rec.cut { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
         match r {
-            Ok(()) => report.done += 1,
-            Err(Some(why)) => report.left.push((if why == Why::Taken { e.from.clone() } else { e.to.clone() }, why)),
+            Ok(()) => {
+                report.done += 1;
+                if let Some(a) = &e.replaced
+                    && let Err(why) = crate::replaced::back_from_trash(a, &trash).await
+                {
+                    report.left.push((a.place().to_path_buf(), why));
+                }
+            }
+            Err(Some(why)) => {
+                report.left.push((if why == Why::Taken { e.from.clone() } else { e.to.clone() }, why));
+                report.left.extend(e.replaced.as_ref().map(|a| (a.place().to_path_buf(), Why::InTrash)));
+            }
             // Cancel in the middle of a file copied back: the item stays where it was put.
             Err(None) => {
                 report.rest = std::iter::once(e).chain(items).chain(dirs).collect();
@@ -335,6 +368,8 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replaced::Replaced;
+    use crate::source::TRASH_DIR;
     use std::collections::HashMap;
 
     fn store(dir: &Path) -> Store {
@@ -354,14 +389,117 @@ mod tests {
 
     /// A paste of `paths` from "a/" into "b/" of `op`, as the app makes it: its undo.
     fn paste(rt: &tokio::runtime::Runtime, op: &Store, paths: &[&str], cut: bool, choices: HashMap<String, crate::transfer::Choice>) -> Last {
+        paste_as(rt, op, (paths, cut, choices), Replaced::Deleted).unwrap()
+    }
+
+    /// `paste`, the files it replaces going as `replaced` says; its undo, or why it stopped.
+    fn paste_as(rt: &tokio::runtime::Runtime, op: &Store, (paths, cut, choices): (&[&str], bool, HashMap<String, crate::transfer::Choice>), replaced: Replaced) -> Result<Last, crate::source::Error> {
         let clip = Clip { op: op.clone(), base: "/".into(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
-        let p = Progress::default();
+        let p = Progress { replaced, ..Default::default() };
         rt.block_on(async {
             let (_, r) = crate::transfer::run(&clip, op, "/", "b/", &choices, &p).await;
-            r.unwrap();
+            r?;
             seal(&clip, op, "/", &p).await;
-        });
-        p.undo.get().cloned().unwrap_or_default()
+            Ok(p.undo.get().cloned().unwrap_or_default())
+        })
+    }
+
+    /// Into the `.EyeCanSee-trash` of their folders: never the system trash in a test.
+    const TO_TRASH: Replaced = Replaced::Into(Deletion::TrashFolder);
+
+    fn replace(paths: &[&str]) -> HashMap<String, crate::transfer::Choice> {
+        paths.iter().map(|p| (p.to_string(), crate::transfer::Choice::Replace)).collect()
+    }
+
+    fn read(dir: &Path, path: &str) -> String {
+        std::fs::read_to_string(dir.join(path)).unwrap_or_else(|e| format!("{path}: {e}"))
+    }
+
+    /// #377 (Piero, 30/11): the files a paste replaced (Replace) go to the trash, here the
+    /// `.EyeCanSee-trash` of their folders, instead of being deleted for good: a photo with its
+    /// sidecar (on one disk a move renames over them), and a file of a folder merged. Undo puts
+    /// back what came and then the files replaced, at their places; the trash folders go.
+    #[test]
+    fn replaced_files_come_back() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for cut in [false, true] {
+            let dir = folder(if cut { "replaced-move" } else { "replaced-copy" });
+            std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+            for (path, text) in [("b/x.jpg", "old photo"), ("b/x.jpg.xmp", "old sidecar"), ("b/sub/y.mp4", "old video")] {
+                std::fs::write(dir.join(path), text).unwrap();
+            }
+            let op = store(&dir);
+            let last = paste_as(&rt, &op, (&["a/x.jpg", "a/sub/"], cut, replace(&["a/x.jpg", "a/sub/"])), TO_TRASH).unwrap();
+            assert_eq!((read(&dir, "b/x.jpg"), read(&dir, "b/x.jpg.xmp"), read(&dir, "b/sub/y.mp4")), ("photo".into(), "sidecar".into(), "video".into()));
+            let held = |path: &str| read(&dir, &format!("{}{TRASH_DIR}/{}", crate::source::parent(path), crate::source::name(path)));
+            assert_eq!((held("b/x.jpg"), held("b/x.jpg.xmp"), held("b/sub/y.mp4")), ("old photo".into(), "old sidecar".into(), "old video".into()), "cut {cut}");
+            let report = run(&rt, last);
+            assert_eq!((report.done, report.left.len()), (3, 0), "{report:?}");
+            assert_eq!((read(&dir, "b/x.jpg"), read(&dir, "b/x.jpg.xmp"), read(&dir, "b/sub/y.mp4")), ("old photo".into(), "old sidecar".into(), "old video".into()), "cut {cut}");
+            assert!(!dir.join("b").join(TRASH_DIR).exists() && !dir.join("b/sub").join(TRASH_DIR).exists(), "the trash folders left");
+            assert_eq!((read(&dir, "a/x.jpg"), read(&dir, "a/x.jpg.xmp"), read(&dir, "a/sub/y.mp4")), ("photo".into(), "sidecar".into(), "video".into()));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A file replaced stays in the trash, listed, when the item that replaced it is left as it
+    /// was (changed since); one no longer in the trash is listed too. The rest is undone.
+    #[test]
+    fn replaced_files_left_are_listed() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = folder("replaced-left");
+        std::fs::write(dir.join("a/w.jpg"), b"w").unwrap();
+        std::fs::write(dir.join("b/x.jpg"), b"old x").unwrap();
+        std::fs::write(dir.join("b/w.jpg"), b"old w").unwrap();
+        let op = store(&dir);
+        let last = paste_as(&rt, &op, (&["a/x.jpg", "a/w.jpg"], false, replace(&["a/x.jpg", "a/w.jpg"])), TO_TRASH).unwrap();
+        std::fs::write(dir.join("b/x.jpg"), b"photo, edited").unwrap();
+        std::fs::remove_file(dir.join("b").join(TRASH_DIR).join("w.jpg")).unwrap();
+        let report = run(&rt, last);
+        assert_eq!(report.done, 2, "w.jpg and the sidecar: {report:?}");
+        let mut left: Vec<(String, Why)> = report.left.iter().map(|(p, w)| (p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), w.clone())).collect();
+        left.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(left, [("b/w.jpg".into(), Why::Gone), ("b/x.jpg".into(), Why::Changed), ("b/x.jpg".into(), Why::InTrash)]);
+        assert_eq!((read(&dir, "b/x.jpg"), read(&dir, &format!("b/{TRASH_DIR}/x.jpg"))), ("photo, edited".into(), "old x".into()));
+        assert!(!dir.join("b/w.jpg").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A trash that refuses the file to replace (its trash folder cannot be made): the paste of it
+    /// stops, said, and nothing changed: the file there as it was, the one pasted where it was, no
+    /// hidden file left. A copy (written, then put in place) and a move on one disk (a rename).
+    #[test]
+    fn a_trash_that_refuses_replaces_nothing() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for cut in [false, true] {
+            let dir = folder(if cut { "refused-move" } else { "refused-copy" });
+            std::fs::remove_file(dir.join("a/x.jpg.xmp")).unwrap();
+            std::fs::write(dir.join("b/x.jpg"), b"old").unwrap();
+            std::fs::write(dir.join("b").join(TRASH_DIR), b"a file where the trash folder goes").unwrap();
+            let op = store(&dir);
+            let e = paste_as(&rt, &op, (&["a/x.jpg"], cut, replace(&["a/x.jpg"])), TO_TRASH).err();
+            assert_eq!(e.map(|e| e.0), Some("error-replaced-trash"), "cut {cut}");
+            assert_eq!((read(&dir, "b/x.jpg"), read(&dir, "a/x.jpg")), ("old".into(), "photo".into()));
+            let mut names: Vec<String> = std::fs::read_dir(dir.join("b")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            assert_eq!(names, [TRASH_DIR, "x.jpg"]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Only files of this computer's disks go to the trash, and only when the paste says so (the
+    /// app's): the tests' pastes, phones and servers delete them as before.
+    #[test]
+    fn replaced_only_on_this_computer() {
+        let dir = folder("replaced-where");
+        let op = store(&dir);
+        let memory = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        assert_eq!(Replaced::Trash.how(&memory, "b/x.jpg"), None);
+        assert_eq!(Replaced::Deleted.how(&op, "b/x.jpg"), None);
+        assert_eq!(Replaced::Into(Deletion::Permanent).how(&op, "b/x.jpg"), None);
+        assert_eq!(TO_TRASH.how(&op, "b/x.jpg"), Some(Deletion::TrashFolder));
+        assert!(matches!(Replaced::Trash.how(&op, "b/x.jpg"), Some(Deletion::SystemTrash | Deletion::TrashFolder)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn run(rt: &tokio::runtime::Runtime, last: Last) -> Report {

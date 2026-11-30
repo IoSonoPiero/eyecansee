@@ -112,7 +112,8 @@ impl App {
         for p in &clip.paths {
             choices.entry(p.clone()).or_insert(transfer::Choice::KeepBoth);
         }
-        let progress = Arc::new(transfer::Progress::default());
+        // A file replaced on this computer goes to the trash, and Undo brings it back (#377).
+        let progress = Arc::new(transfer::Progress { replaced: crate::replaced::Replaced::Trash, ..Default::default() });
         loader.paste(clip.clone(), to.clone(), choices, progress.clone());
         self.transfer = Some((progress, clip.cut, to.base, to.dir));
         // A move dropped elsewhere takes its items out of the grid at its end (`moved_away`).

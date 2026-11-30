@@ -24,6 +24,15 @@ pub(crate) fn not_opened(name: &str, e: impl std::fmt::Display) -> (&'static str
 /// error: early eof" said nothing to the user, L17 of 2026-11-21).
 pub(crate) const SERVER_CUT: &str = "error-server-cut";
 
+/// A file a paste would replace that the trash refused (#377): the paste of it stopped, the file
+/// unchanged; sent as "name\u{1}why", said with the name, as `SERVER_CUT`.
+pub(crate) const REPLACED_TRASH: &str = "error-replaced-trash";
+
+/// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
+fn with_name(id: &str) -> bool {
+    id == SERVER_CUT || id == REPLACED_TRASH
+}
+
 /// What went wrong, as the user can act on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -214,7 +223,7 @@ impl I18n {
         if id == crate::batch::SKIP_WOULD_LOSE {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
         }
-        if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == SERVER_CUT) {
+        if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_plain(id, &[("name", name)]);
             return if raw.is_empty() { text } else { format!("{text}\n({raw})") };
         }
@@ -321,7 +330,7 @@ impl I18n {
     /// words (`plain` of it is `error`), with the name, the folder or the server in bold where the
     /// message has it so (Piero, 28/11), and the detail protected.
     pub(crate) fn error_md(&self, id: &str, detail: &str) -> String {
-        if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == SERVER_CUT) {
+        if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_args(id, &[("name", &md(name))]);
             return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
         }
@@ -476,6 +485,22 @@ mod tests {
         assert!(it.starts_with("Il server ha smesso di inviare \"self\" prima della fine.\n("), "{it}");
         assert_eq!(I18n::new("en").error(SERVER_CUT, "a.jpg\u{1}"), "The server stopped sending \"a.jpg\" before its end.");
         assert!(!I18n::new("it").error_md(SERVER_CUT, detail).contains('\u{1}'));
+    }
+
+    /// #377: a file a paste would replace that the trash refused, said with its name (in bold in
+    /// a message) and the system's words under it, in both languages.
+    #[test]
+    fn replaced_trash_said_with_the_name() {
+        let detail = "x.jpg\u{1}Permission denied";
+        let en = I18n::new("en").error(REPLACED_TRASH, detail);
+        assert_eq!(en, "\"x.jpg\", already there, could not be moved to the trash: it was not replaced and is unchanged.\n(Permission denied)");
+        let it = I18n::new("it").error(REPLACED_TRASH, detail);
+        assert!(it.starts_with("\"x.jpg\", già presente, non si è potuto spostare nel cestino") && it.ends_with("\n(Permission denied)"), "{it}");
+        let md_text = crate::save_dialogs::md;
+        for lang in ["en", "it"] {
+            let md = I18n::new(lang).error_md(REPLACED_TRASH, detail);
+            assert!(md.starts_with(&format!("**\"{}\"**", md_text("x.jpg"))) && !md.contains('\u{1}'), "{md}");
+        }
     }
 
     #[test]

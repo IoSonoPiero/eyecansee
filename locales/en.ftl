@@ -115,6 +115,7 @@ sftp-rsa-key = **{ $host }** opened with an RSA key.
     This warning appears once per server each time EyeCanSee starts.
 error-trash-failed = The original could not be moved to the trash: the original is unchanged.
     ({ $detail })
+error-replaced-trash = **"{ $name }"**, already there, could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** cannot be read (it is not valid UTF-8).
     Rename it in the file manager to open it.
@@ -322,6 +323,22 @@ undo-taken-why = { $n ->
 undo-failed-heading = { $n ->
     [one] 1 item not undone because of an error:
    *[other] { $n } items not undone because of an error:
+}
+undo-in-trash-heading = { $n ->
+    [one] 1 replaced file left in the trash:
+   *[other] { $n } replaced files left in the trash:
+}
+undo-in-trash-why = { $n ->
+    [one] The item that replaced it was left as it is.
+   *[other] The items that replaced them were left as they are.
+}
+undo-gone-heading = { $n ->
+    [one] 1 replaced file not found in the trash:
+   *[other] { $n } replaced files not found in the trash:
+}
+undo-gone-why = { $n ->
+    [one] It was removed from the trash, or put back, after the paste.
+   *[other] They were removed from the trash, or put back, after the paste.
 }
 transfer-copy-stopped = Copy stopped
 transfer-move-stopped = Move stopped

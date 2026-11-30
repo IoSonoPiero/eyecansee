@@ -184,6 +184,7 @@ mod render3d;
 mod render_gpu;
 mod render_shine;
 mod replace;
+mod replaced;
 mod rotate;
 mod edit_page;
 mod save_back;

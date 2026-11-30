@@ -114,6 +114,7 @@ sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: l'originale è intatto.
     ({ $detail })
+error-replaced-trash = **"{ $name }"**, già presente, non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** non si può leggere (non è UTF-8 valido).
     Rinominalo nel gestore dei file per aprirlo.
@@ -321,6 +322,22 @@ undo-taken-why = { $n ->
 undo-failed-heading = { $n ->
     [one] 1 elemento non annullato per un errore:
    *[other] { $n } elementi non annullati per un errore:
+}
+undo-in-trash-heading = { $n ->
+    [one] 1 file sostituito lasciato nel cestino:
+   *[other] { $n } file sostituiti lasciati nel cestino:
+}
+undo-in-trash-why = { $n ->
+    [one] L'elemento che l'ha sostituito è rimasto com'è.
+   *[other] Gli elementi che li hanno sostituiti sono rimasti come sono.
+}
+undo-gone-heading = { $n ->
+    [one] 1 file sostituito non trovato nel cestino:
+   *[other] { $n } file sostituiti non trovati nel cestino:
+}
+undo-gone-why = { $n ->
+    [one] È stato tolto dal cestino, o ripristinato, dopo l'incolla.
+   *[other] Sono stati tolti dal cestino, o ripristinati, dopo l'incolla.
 }
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto

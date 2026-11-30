@@ -522,7 +522,7 @@ async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut 
         exists = false;
     }
     let thumb = (!src.ends_with('/')).then(|| thumbcache::stored(&clip.base, &src)).flatten();
-    if clip.op.move_into(&src, to_dir, name(&dest)).await.is_err() {
+    if !crate::replaced::renamed(&clip.op, &src, (to, to_dir, &dest), exists, p).await? {
         return Ok(Some((src, dest, exists, sides)));
     }
     keep_thumbnail(thumb, &dest, None);
@@ -534,9 +534,9 @@ async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut 
             to.delete(&d, Deletion::Permanent).await?;
             there = false;
         }
-        match clip.op.move_into(&s, to_dir, name(&d)).await {
-            Ok(_) => p.arrived(&s, &d),
-            Err(_) => left.push((s, d, there)),
+        match crate::replaced::renamed(&clip.op, &s, (to, to_dir, &d), there, p).await? {
+            true => p.arrived(&s, &d),
+            false => left.push((s, d, there)),
         }
     }
     // The photo moved already: its sidecars are copied alone, as files of no photo, after it.
@@ -712,7 +712,10 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     if existed == Some(false) {
         claim(to, dest).map_err(Fail::Stop)?;
     }
-    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_file(to, dest, size, rx, existed)).await;
+    // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
+    let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
+    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away)).await;
+    let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
     drop(writing);
     if to_phone && read.is_ok() && write.is_ok() && p.cancel.load(Ordering::Relaxed) {
         p.files.fetch_add(1, Ordering::Relaxed);
