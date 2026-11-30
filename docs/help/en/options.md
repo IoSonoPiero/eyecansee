@@ -91,6 +91,8 @@ See [Deleting and the trash](delete.md).
 
 The tab also shows the file this session is writing to. If the `EYECANSEE_LOG` environment variable is set, it decides where the log goes (`1` sends it to standard error, otherwise the file it names) and the switch is grey.
 
+Two more environment variables help when the graphics card draws badly, from the next start of EyeCanSee: with `EYECANSEE_NO_GPU_3D=1` the processor draws the 3D models instead of the graphics card, as on a computer without one EyeCanSee can use (see [3D models](model-3d.md)); with `WGPU_POWER_PREF=low` EyeCanSee draws on the integrated graphics card of a computer that has two, instead of the faster one.
+
 ## Add-ons
 
 The parts of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), a newer version available, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the component as soon as it arrives. See [Add-on components](components.md).
