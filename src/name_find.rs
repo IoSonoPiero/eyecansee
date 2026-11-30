@@ -331,7 +331,10 @@ impl App {
     /// The box of the jump, at the bottom left of the grid (`rect`): "Go to:" and the text typed,
     /// red when no name starts so.
     pub(crate) fn jump_box(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        if self.focus != Focus::Grid {
+        // The pause is checked here too: the box is drawn before the keys of the grid
+        // (`name_keys`), and a frame that only found it over would leave it on screen.
+        let now = ctx.input(|i| i.time);
+        if self.focus != Focus::Grid || self.names.jump.as_ref().is_some_and(|j| j.expired(now)) {
             self.names.jump = None;
         }
         let Some(j) = &self.names.jump else { return };
@@ -425,8 +428,14 @@ mod tests {
         assert_eq!(selected(&h), "plum.png");
         // After the pause the box closes, and a letter starts again.
         h.app.names.jump.as_mut().unwrap().last -= crate::name_match::JUMP_SECS + 1.0;
+        // Piero, P1 of 30/11: the box stayed on screen until a key (Alt) made another frame,
+        // since the box was drawn before the keys found the pause over.
+        h.keep_painted = true;
         h.frame(Vec::new());
         assert!(h.app.names.jump.is_none(), "the box closes after the pause");
+        let go_to = h.app.i18n.t("jump-box");
+        assert!(!h.painted.iter().any(|(t, _)| t.contains(go_to.trim_end_matches(':').trim())), "the box still drawn after the pause: {:?}", h.painted);
+        h.keep_painted = false;
         // A space alone does not open it; the same letter twice goes on.
         typed(&mut h, " ");
         assert!(h.app.names.jump.is_none(), "a space opened the box");

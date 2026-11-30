@@ -63,6 +63,7 @@ mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
 mod devices;
+mod drag;
 mod dup_page;
 mod duplicates;
 mod edit;
@@ -91,6 +92,7 @@ mod ftp;
 mod gps_track;
 mod gpu_start;
 mod grid;
+mod grid_bar;
 mod grid_keys;
 mod help;
 mod help_search;
@@ -266,7 +268,7 @@ use settings::{Settings, WindowStart};
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
 pub(crate) use file_dialogs::PasteAsk;
-pub(crate) use grid::BarDrag;
+pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
 pub(crate) use tree::Focus;
 
@@ -333,6 +335,8 @@ struct App {
     scroll_to_device: bool,
     /// Drag of the grid's scroll bar in progress.
     bar_drag: Option<BarDrag>,
+    /// Files dragged onto a folder (#362).
+    drag: drag::Drags,
     /// Area of the grid's cells in the previous frame (the bar is on its right).
     grid_rect: Option<egui::Rect>,
     /// Tab pressed (`Some(true)` with Shift: reverse direction), removed from the input before
