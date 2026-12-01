@@ -119,7 +119,7 @@ fn run(display: usize, surface: usize) -> Result<(), String> {
     let manager = globals.bind::<WlDataDeviceManager, State, ()>(&qh, 3..=3, ()).map_err(|e| format!("wl_data_device_manager 3: {e}"))?;
     let device = manager.get_data_device(&seat, &qh, ());
     let serial = Arc::new(Mutex::new(None));
-    let mut state = State { serial: serial.clone(), pointer: None, offer: None, ours: false, own: own_type(), here: false };
+    let mut state = State { serial: serial.clone(), pointer: None, offer: None, ours: false, own: own_type(), here: false, window: surface.id() };
     // Our pointer comes with the seat's capabilities; without it no serial, and `start` refuses.
     queue.roundtrip(&mut state).map_err(|e| format!("roundtrip: {e}"))?;
     let _ = BOUND.set(Bound { conn, qh, manager, device, surface, serial });
@@ -151,6 +151,15 @@ struct State {
     ours: bool,
     own: String,
     here: bool,
+    /// The window's own surface: its frame (title bar, borders) is drawn by sctk-adwaita in
+    /// surfaces of their own, where positions are not the window's.
+    window: ObjectId,
+}
+
+/// Whether a drag over a surface of ours is taken: ours back (`own_type` among its types), over
+/// the window's content, not its frame (where a drop would land at a position of the frame).
+fn taken(own_type: bool, content: bool) -> bool {
+    own_type && content
 }
 
 impl State {
@@ -204,10 +213,15 @@ impl Dispatch<WlDataDevice, ()> for State {
     /// left to egui's own device.
     fn event(state: &mut Self, _: &WlDataDevice, event: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_data_device::Event::Enter { serial, x, y, id, .. } => {
+            wl_data_device::Event::Enter { serial, surface, x, y, id } => {
                 state.forget_offer();
+                let own = id.as_ref().is_some_and(|o| o.data::<Types>().is_some_and(|t| t.0.load(Ordering::SeqCst)));
+                let content = surface.id() == state.window;
+                if own && !content {
+                    log!("drag out: over the window's frame, not taken");
+                }
                 if let Some(offer) = &id
-                    && offer.data::<Types>().is_some_and(|t| t.0.load(Ordering::SeqCst))
+                    && taken(own, content)
                 {
                     offer.accept(serial, Some(state.own.clone()));
                     offer.set_actions(DndAction::Copy, DndAction::Copy);
@@ -281,3 +295,17 @@ impl Dispatch<WlDataSource, Source> for State {
 }
 
 wayland_client::delegate_noop!(State: WlDataDeviceManager);
+
+#[cfg(test)]
+mod tests {
+    /// #382: our drag back is taken only over the window's content: over its frame (title bar,
+    /// borders, other surfaces) the positions are the frame's, and a drop there would land on
+    /// whatever folder of the window is at that position. Another program's drag never.
+    #[test]
+    fn taken_only_over_the_content() {
+        assert!(super::taken(true, true));
+        assert!(!super::taken(true, false));
+        assert!(!super::taken(false, true));
+        assert!(!super::taken(false, false));
+    }
+}
