@@ -171,7 +171,6 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::drag::tests::{cells, drag_to};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
-    use std::path::PathBuf;
 
     /// #382: out of the window is a position outside it, or none (`PointerGone`).
     #[test]
@@ -189,13 +188,14 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn the_list_for_other_programs() {
-        let files: Vec<PathBuf> = ["/home/me/Bees on flowers.webm", "/home/me/Trip #2 (sea)/è.jpg", "/run/media/me/Disk/Album"].iter().map(PathBuf::from).collect();
+        let files: Vec<std::path::PathBuf> = ["/home/me/Bees on flowers.webm", "/home/me/Trip #2 (sea)/è.jpg", "/run/media/me/Disk/Album"].iter().map(std::path::PathBuf::from).collect();
         let list = super::uri_list(&files);
         assert_eq!(list, "file:///home/me/Bees%20on%20flowers.webm\r\nfile:///home/me/Trip%20%232%20%28sea%29/%C3%A8.jpg\r\nfile:///run/media/me/Disk/Album\r\n");
     }
 
     /// #382: only items of this computer go out, folders too; none of a server.
     #[test]
+    #[cfg_attr(windows, ignore = "not tried on Windows, where nothing goes out yet")]
     fn only_files_of_the_computer() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();

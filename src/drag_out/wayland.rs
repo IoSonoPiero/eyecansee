@@ -90,10 +90,8 @@ fn run(display: usize, surface: usize) -> Result<(), String> {
     let device = manager.get_data_device(&seat, &qh, ());
     let serial = Arc::new(Mutex::new(None));
     let mut state = State { serial: serial.clone(), pointer: None, offer: None };
+    // Our pointer comes with the seat's capabilities; without it no serial, and `start` refuses.
     queue.roundtrip(&mut state).map_err(|e| format!("roundtrip: {e}"))?;
-    if state.pointer.is_none() {
-        return Err("the seat has no pointer".into());
-    }
     let _ = BOUND.set(Bound { conn, qh, manager, device, surface, serial });
     ALIVE.store(true, Ordering::SeqCst);
     log!("drag out: ready (Wayland)");
