@@ -12,7 +12,7 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 
 - Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - Drag and drop to copy and move ([#362](https://github.com/IoSonoPiero/eyecansee/issues/362)).
-- Drag files from EyeCanSee to other applications, such as a file manager or a slicer: on Windows and on Linux with Wayland; X11 in a later version ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
+- Drag files from the grid to other applications, such as a file manager or a slicer: the files are copied, and only files on this computer can be dragged out ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
 - Video: subtitles, with a choice of the track ([#193](https://github.com/IoSonoPiero/eyecansee/issues/193)).
 - Video: a fuller player bar with the time left, the end time, jumps of 10 and 30 seconds, chapters, playback speed and a full screen button ([#374](https://github.com/IoSonoPiero/eyecansee/issues/374)).
 - A file of a server or a phone opened again comes from a copy on this computer when it has not changed; the space for the copies chosen in the Options ([#357](https://github.com/IoSonoPiero/eyecansee/issues/357)).
