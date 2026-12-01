@@ -214,6 +214,7 @@ drag-items = { $n ->
 drag-move = Sposta in **{ $dir }**
 drag-copy = Copia in **{ $dir }**
 drag-busy = **C'è una copia in corso**: aspetta che finisca, poi trascina di nuovo.
+drag-out-local = Negli altri programmi vanno **solo i file del computer**: **copia prima questi sul computer**, poi trascinali da lì.
 transfer-why-pc = Perché passa dal computer?
 # Il titolo della sezione della pagina phone.md della guida che apre `transfer-why-pc`: le stesse parole.
 transfer-why-pc-section = File grandi: passano dal computer

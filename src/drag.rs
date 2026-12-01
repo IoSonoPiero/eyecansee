@@ -2,7 +2,8 @@
 //! another place of the left panel (a disk, a phone, a server). Without keys a drag moves on the
 //! same device and copies onto another one; Ctrl copies, Shift moves (as GNOME Files and Windows
 //! File Explorer). The drop is a paste of its own (`App::paste_dropped`): the same questions and
-//! copy box as Ctrl+V, and the clipboard stays as it was. Only inside EyeCanSee.
+//! copy box as Ctrl+V, and the clipboard stays as it was. Out of the window, to other programs:
+//! `drag_out.rs` (#382).
 
 use eframe::egui::{self, CursorIcon, Key, Pos2, Rect, Ui, vec2};
 
@@ -40,6 +41,12 @@ pub(crate) struct Drag {
     hover: Option<(egui::Id, f64)>,
     /// The last address looked at, opened once (`source::open`), and where it goes.
     resolved: Option<(String, Option<transfer::Dest>)>,
+    /// Where the pointer was last seen (#382: where the release given to egui goes).
+    pub(crate) last: Option<Pos2>,
+    /// Out of the window, #382: the status bar said these items stay inside; the system's drag
+    /// failed (not tried again).
+    pub(crate) told: bool,
+    pub(crate) out_failed: bool,
 }
 
 #[derive(Default)]
@@ -49,6 +56,12 @@ pub(crate) struct Drags {
     pub(crate) band: bool,
     /// The place a dropped paste under way takes its items from (`App::moved_away`).
     pub(crate) moved_from: Option<String>,
+    /// A drag handed to the system (#382): the release egui did not see, given at this position
+    /// in the next input (`App::drag_released`).
+    pub(crate) release_at: Option<Pos2>,
+    /// Tests: the system's drag stands ready, and takes the files handed over here.
+    #[cfg(test)]
+    pub(crate) out_test: Option<Vec<std::path::PathBuf>>,
 }
 
 /// What a drop does, on the same device or not: Ctrl copies, Shift moves; without them a move on
@@ -120,7 +133,7 @@ impl App {
             return;
         }
         log!("drag: {} items from {:?}", paths.len(), self.dir);
-        self.drag.now = Some(Drag { paths, base: self.base.clone(), zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None });
+        self.drag.now = Some(Drag { paths, base: self.base.clone(), zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, last: None, told: false, out_failed: false });
     }
 
     /// A folder where a drag under way can drop (`rect` as it is on screen).
@@ -171,6 +184,10 @@ impl App {
             log!("drag: given up");
             return;
         }
+        let away = match self.drag_out(ctx, &mut d, pos, down) {
+            crate::drag_out::Out::Handed => return,
+            out => out == crate::drag_out::Out::Refused,
+        };
         d.seen = std::mem::take(&mut d.zones);
         let over = pos.and_then(|p| d.seen.iter().rev().find(|(r, _)| r.contains(p))).cloned();
         let plan = over.as_ref().map(|(_, t)| self.plan(&mut d, t, mods.command, mods.shift));
@@ -185,6 +202,10 @@ impl App {
             return;
         }
         let said = match (&plan, over) {
+            _ if away => {
+                ctx.set_cursor_icon(CursorIcon::NoDrop);
+                Some(self.i18n.t("drag-out-local"))
+            }
             (Some(Plan::Drop(drop)), Some((rect, t))) => {
                 let rect = &rect;
                 let copy = &drop.2;
@@ -286,19 +307,19 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{To, copies, refused};
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
 
     /// The cells of the grid as the last frame laid them out, in their order (folders, then
     /// files): the widgets that take both clicks and drags, smaller than the grid.
-    fn cells(h: &Harness) -> Vec<Rect> {
+    pub(crate) fn cells(h: &Harness) -> Vec<Rect> {
         h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense == Sense::click_and_drag() && (60.0..400.0).contains(&w.rect.width()) && w.rect.height() > 60.0).map(|w| w.rect).collect())
     }
 
     /// The button pressed at `from`, the pointer taken past egui's threshold and on to `to`.
-    fn drag_to(h: &mut Harness, from: Pos2, to: Pos2) {
+    pub(crate) fn drag_to(h: &mut Harness, from: Pos2, to: Pos2) {
         let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         h.frame(vec![Event::PointerMoved(from)]);
         h.frame(vec![button(from, true)]);

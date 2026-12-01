@@ -24,7 +24,16 @@ You can also drag the selected files and folders with the mouse and let go of th
 - **Esc**, or letting go anywhere else, cancels the drag.
 - Then it goes as with **Ctrl + V**: the same questions when a name is already there, the same box at the bottom right, the same message at the end. What you copied or cut with **Ctrl + C** or **Ctrl + X** stays ready to paste.
 - A folder cannot take items while another copy is under way: wait for it to end. Nothing can be dropped on a trash, on a phone's own name (the list of its storage areas), or on a folder being dragged.
-- Dragging works inside EyeCanSee only, not to or from other programs.
+
+## Dragging to other programs
+
+On Linux with Wayland you can also drag files and folders out of the EyeCanSee window into another program, for example the file manager, an image viewer or a browser.
+
+- Start the drag on a thumbnail or on its name, as above, and leave the window with the button held: from there the other program takes over. Let go over it.
+- The other program always gets a **copy**: the originals stay where they are, even when you let go on a folder of the file manager on the same disk.
+- Only files and folders of the computer can go out: those on its disks, and those of a phone or a network folder opened through the file manager. From a phone connected directly or from a server, the label beside the pointer and the status bar say so: copy them to the computer first, then drag them from there.
+- Back over the EyeCanSee window, the drag no longer drops on its folders: to copy or move inside EyeCanSee, let go without leaving the window.
+- On X11 and on Windows dragging works inside EyeCanSee only. Nothing can be dragged into EyeCanSee from other programs.
 
 ## What you see
 

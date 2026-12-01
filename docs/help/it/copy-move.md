@@ -24,7 +24,16 @@ Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su 
 - **Esc**, oppure lasciare in un altro punto, annulla il trascinamento.
 - Poi va come con **Ctrl + V**: le stesse domande quando un nome c'è già, lo stesso riquadro in basso a destra, lo stesso messaggio alla fine. Quello che hai copiato o tagliato con **Ctrl + C** o **Ctrl + X** resta pronto da incollare.
 - Una cartella non accetta elementi mentre c'è un'altra copia in corso: aspetta che finisca. Non si può lasciare niente su un cestino, sul nome di un telefono (l'elenco delle sue memorie) o su una cartella che si sta trascinando.
-- Il trascinamento funziona solo dentro EyeCanSee, non verso altri programmi né da altri programmi.
+
+## Trascinare verso altri programmi
+
+Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il gestore di file, un visualizzatore di immagini o un browser.
+
+- Comincia a trascinare da una miniatura o dal suo nome, come sopra, ed esci dalla finestra tenendo premuto il tasto: da lì continua l'altro programma. Lascia sopra di esso.
+- L'altro programma riceve sempre una **copia**: gli originali restano dove sono, anche se lasci su una cartella del gestore di file sullo stesso disco.
+- Escono solo file e cartelle del computer: quelli dei suoi dischi, e quelli di un telefono o di una cartella di rete aperti dal gestore di file. Da un telefono collegato direttamente o da un server, l'etichetta accanto al puntatore e la barra di stato lo dicono: copiali prima sul computer, poi trascinali da lì.
+- Tornando sopra la finestra di EyeCanSee, il trascinamento non lascia più sulle sue cartelle: per copiare o spostare dentro EyeCanSee, lascia senza uscire dalla finestra.
+- Su X11 e su Windows il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
 
 ## Che cosa vedi
 
