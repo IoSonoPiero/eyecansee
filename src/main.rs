@@ -592,7 +592,7 @@ struct App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        self.drag_released(raw_input);
+        self.drag_input(ctx, raw_input);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
@@ -673,7 +673,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Also with the window hidden: a later start waits for its address to be taken.
         self.answer_handed(ctx, frame);
-        drag_out::bind(frame);
+        drag_out::bind(ctx, frame);
         gpu_start::frame_drawn(ctx);
         self.save_when_moved(ctx);
     }

@@ -49,6 +49,12 @@ pub(crate) struct Drag {
     pub(crate) out_failed: bool,
 }
 
+impl Drag {
+    pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
+        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, last: None, told: false, out_failed: false }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Drags {
     pub(crate) now: Option<Drag>,
@@ -59,9 +65,14 @@ pub(crate) struct Drags {
     /// A drag handed to the system (#382): the release egui did not see, given at this position
     /// in the next input (`App::drag_released`).
     pub(crate) release_at: Option<Pos2>,
-    /// Tests: the system's drag stands ready, and takes the files handed over here.
+    /// The drag handed to the system, until it ends: brought back over the window, it is ours again.
+    pub(crate) handed: Option<crate::drag_out::Handed>,
+    /// Tests: the system's drag stands ready, and takes the files handed over here; what the
+    /// compositor would say of it.
     #[cfg(test)]
     pub(crate) out_test: Option<Vec<std::path::PathBuf>>,
+    #[cfg(test)]
+    pub(crate) out_events: Vec<crate::drag_out::Back>,
 }
 
 /// What a drop does, on the same device or not: Ctrl copies, Shift moves; without them a move on
@@ -133,7 +144,9 @@ impl App {
             return;
         }
         log!("drag: {} items from {:?}", paths.len(), self.dir);
-        self.drag.now = Some(Drag { paths, base: self.base.clone(), zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, last: None, told: false, out_failed: false });
+        // A press of its own: a drag handed to the system before is over, whatever it said (#382).
+        self.drag.handed = None;
+        self.drag.now = Some(Drag::new(paths, self.base.clone()));
     }
 
     /// A folder where a drag under way can drop (`rect` as it is on screen).
@@ -179,12 +192,23 @@ impl App {
     /// or the button let go elsewhere), or still going on, with what a drop would do beside it.
     pub(crate) fn drag_end(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.drag.now.take() else { return };
-        let (pos, released, down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        let (mut pos, mut released, mut down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        // Handed to the system and back over the window (#382): the compositor says where and when.
+        let guided = self.drag_guided(ctx);
+        match guided {
+            Some(crate::drag_out::Guide::Wait) => {
+                self.drag.now = Some(d);
+                return;
+            }
+            Some(crate::drag_out::Guide::Over(at)) => (pos, down, released) = (at, true, false),
+            Some(crate::drag_out::Guide::Dropped(at)) => (pos, down, released) = (at, false, true),
+            None => {}
+        }
         if esc || !(down || released) {
             log!("drag: given up");
             return;
         }
-        let away = match self.drag_out(ctx, &mut d, pos, down) {
+        let away = match guided.map_or_else(|| self.drag_out(ctx, &mut d, pos, down), |_| crate::drag_out::Out::Inside) {
             crate::drag_out::Out::Handed => return,
             out => out == crate::drag_out::Out::Refused,
         };

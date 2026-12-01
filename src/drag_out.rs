@@ -6,6 +6,13 @@
 //! gvfs), folders too; from a phone connected directly or a server nothing goes out, and the
 //! status bar says to copy them to the computer first. For now only on Linux with Wayland
 //! (`wayland.rs`); on X11 and Windows nothing happens outside the window, as before.
+//!
+//! Brought back over the window, the system's drag is ours again, as in GNOME Files and Dolphin:
+//! the window takes the offer of its own source, and the compositor's positions and drop lead the
+//! drag of #362 (frames, label, springs, scrolling, the drop a `paste_dropped`); out again, it is
+//! still the system's. During it the keyboard is the compositor's (Esc cancels the drag there): Ctrl
+//! and Shift are read when the window has the keyboard back after the drop (winit says the keys held
+//! on `wl_keyboard.enter`), waiting at most `KEYS_WAIT`.
 
 use std::path::PathBuf;
 
@@ -24,6 +31,48 @@ const URI_LIST: &str = "text/uri-list";
 
 /// Seconds the status bar keeps the message about phones and servers.
 const NOTE_SECS: f64 = 8.0;
+
+/// Seconds a drop over the window waits for the keyboard to come back, to read Ctrl and Shift.
+const KEYS_WAIT: f64 = 0.5;
+
+/// What the compositor says of the drag handed to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Back {
+    /// Over the window, at this position (its logical pixels).
+    Over(f32, f32),
+    /// Out of the window again.
+    Left,
+    /// Let go over the window.
+    Dropped,
+    /// Let go in another program, or cancelled (Esc).
+    Ended,
+}
+
+/// The drag handed to the system: its items, and where it is over the window.
+pub(crate) struct Handed {
+    paths: Vec<String>,
+    base: String,
+    over: Option<Pos2>,
+    /// When it was let go over the window (`egui` time).
+    dropped: Option<f64>,
+}
+
+/// What leads the drag inside while the system has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Guide {
+    /// Over the window, the button held.
+    Over(Option<Pos2>),
+    /// Let go, waiting for the keyboard.
+    Wait,
+    /// Let go, at this position.
+    Dropped(Option<Pos2>),
+}
+
+/// Whether a drop over the window can go on: the keyboard is back (its keys are known), or it
+/// waited `KEYS_WAIT` seconds.
+pub(crate) fn keys_known(focused: bool, waited: f64) -> bool {
+    focused || waited >= KEYS_WAIT
+}
 
 /// What became of a drag outside the window.
 #[derive(Debug, PartialEq)]
@@ -76,19 +125,69 @@ pub(crate) fn release_events(pos: Pos2) -> [Event; 2] {
 }
 
 /// Once, at the first frames: what the drag of the system needs, where there is one.
-pub(crate) fn bind(frame: &eframe::Frame) {
+pub(crate) fn bind(ctx: &egui::Context, frame: &eframe::Frame) {
     #[cfg(target_os = "linux")]
-    wayland::bind(frame);
+    wayland::bind(ctx, frame);
     #[cfg(not(target_os = "linux"))]
-    let _ = frame;
+    let _ = (ctx, frame);
 }
 
 impl App {
-    /// `raw_input_hook`, first: the release egui did not see, after a drag handed to the system.
-    pub(crate) fn drag_released(&mut self, raw: &mut egui::RawInput) {
+    /// `raw_input_hook`, first: the release egui did not see, after a drag handed to the system;
+    /// what the compositor said of it since.
+    pub(crate) fn drag_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if let Some(pos) = self.drag.release_at.take() {
             raw.events.splice(0..0, release_events(pos));
         }
+        #[allow(unused_mut)]
+        let mut back = system_back();
+        #[cfg(test)]
+        back.append(&mut self.drag.out_events);
+        for b in back {
+            self.on_back(ctx, raw, b);
+        }
+    }
+
+    fn on_back(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, b: Back) {
+        let Some(h) = &mut self.drag.handed else { return };
+        match b {
+            Back::Over(x, y) => {
+                let at = Pos2::new(x, y) / ctx.zoom_factor();
+                raw.events.push(Event::PointerMoved(at));
+                h.over = Some(at);
+                if self.drag.now.is_none() {
+                    log!("drag out: back over the window");
+                    self.drag.now = Some(Drag::new(h.paths.clone(), h.base.clone()));
+                }
+            }
+            Back::Left => {
+                raw.events.push(Event::PointerGone);
+                h.over = None;
+                self.drag.now = None;
+            }
+            Back::Dropped => h.dropped = Some(ctx.input(|i| i.time)),
+            // After a drop over the window, `drag_end` ends it.
+            Back::Ended if h.dropped.is_some() => {}
+            Back::Ended => {
+                self.drag.handed = None;
+                self.drag.now = None;
+            }
+        }
+    }
+
+    /// In `drag_end`: while the system has the drag, where it is over the window and whether it
+    /// was let go; `None` when it does not have it.
+    pub(crate) fn drag_guided(&mut self, ctx: &egui::Context) -> Option<Guide> {
+        let h = self.drag.handed.as_ref()?;
+        let Some(since) = h.dropped else { return Some(Guide::Over(h.over)) };
+        let (focused, now) = ctx.input(|i| (i.focused, i.time));
+        if !keys_known(focused, now - since) {
+            ctx.request_repaint();
+            return Some(Guide::Wait);
+        }
+        let at = h.over;
+        self.drag.handed = None;
+        Some(Guide::Dropped(at))
     }
 
     /// In `drag_end`, the button still held (`down`) and the pointer at `pos`: out of the window,
@@ -116,6 +215,7 @@ impl App {
             Ok(()) => {
                 log!("drag out: {} items handed to the system, as a copy", files.len());
                 self.drag.release_at = Some(d.last.unwrap_or(viewport.center()));
+                self.drag.handed = Some(Handed { paths: d.paths.clone(), base: d.base.clone(), over: None, dropped: None });
                 ctx.request_repaint();
                 Out::Handed
             }
@@ -155,6 +255,16 @@ fn system_start(files: &[PathBuf]) -> Result<(), String> {
     wayland::start(files)
 }
 
+#[cfg(target_os = "linux")]
+fn system_back() -> Vec<Back> {
+    wayland::take()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_back() -> Vec<Back> {
+    Vec::new()
+}
+
 #[cfg(not(target_os = "linux"))]
 fn system_ready() -> bool {
     false
@@ -167,7 +277,7 @@ fn system_start(_: &[PathBuf]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{local_files, outside, release_events};
+    use super::{Back, keys_known, local_files, outside, release_events};
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::drag::tests::{cells, drag_to};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
@@ -306,5 +416,75 @@ mod tests {
         // Back inside, it goes on.
         h.frame(vec![Event::PointerMoved(c[0].center() + vec2(60.0, 60.0))]);
         assert!(h.app.drag.now.is_some() && !h.app.drag.now.as_ref().unwrap().told);
+    }
+
+    /// #382: a drop over the window goes on when the keyboard is back, or after a short wait.
+    #[test]
+    fn a_drop_waits_for_the_keys() {
+        assert!(keys_known(true, 0.0));
+        assert!(!keys_known(false, 0.1));
+        assert!(keys_known(false, 0.6));
+    }
+
+    /// #382: handed to the system and brought back over the window, the drag is EyeCanSee's
+    /// again (as in GNOME Files and Dolphin): let go on sub/ without keys, a.png moves there (the
+    /// same disk); b.png, let go there with Ctrl, is copied. Out again after coming back, the
+    /// system still has it, and its end (in another program, or Esc) ends it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn brought_back_over_the_window() {
+        if own_folder("drag_out::tests::brought_back_over_the_window") {
+            return;
+        }
+        let dir = folder("drag-back", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 2 && a.listings.get(&a.dir).is_some_and(|l| l.as_ref().is_ok_and(|l| l.dirs.len() == 1)), "the folder and sub/ listed");
+        h.frame(Vec::new());
+        h.app.drag.out_test = Some(Vec::new());
+        let out = |h: &mut Harness, from: Pos2| {
+            h.frame(vec![Event::PointerMoved(from)]);
+            drag_to(h, from, from + vec2(40.0, 0.0));
+            h.frame(vec![Event::PointerMoved(pos2(1300.0, 300.0))]);
+            assert!(h.app.drag.now.is_none() && h.app.drag.handed.is_some(), "not handed to the system");
+            h.frame(Vec::new());
+        };
+        let back = |h: &mut Harness, at: Pos2| {
+            for _ in 0..2 {
+                h.app.drag.out_events.push(Back::Over(at.x, at.y));
+                h.frame(Vec::new());
+            }
+            let d = h.app.drag.now.as_ref().expect("not the app's drag again");
+            assert!(d.seen.iter().any(|(r, _)| r.contains(at)), "sub/ not a place to drop: {:?}", d.seen);
+        };
+        let c = cells(&h);
+        out(&mut h, c[1].center());
+        back(&mut h, c[0].center());
+        h.app.drag.out_events.push(Back::Dropped);
+        h.frame(Vec::new());
+        h.app.drag.out_events.push(Back::Ended);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("sub/a.png").exists(), "a.png moved into sub/");
+        assert!(!dir.join("a.png").exists(), "a.png was copied, not moved");
+        assert!(h.app.drag.handed.is_none() && h.app.drag.now.is_none());
+        h.until(|a| a.files().len() == 1, "a.png gone from the grid");
+        h.frame(Vec::new());
+        // b.png, let go with Ctrl.
+        let c = cells(&h);
+        out(&mut h, c[1].center());
+        back(&mut h, c[0].center());
+        h.app.drag.out_events.push(Back::Dropped);
+        h.frame(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("sub/b.png").exists(), "b.png copied into sub/");
+        assert!(dir.join("b.png").exists(), "b.png was moved, not copied");
+        // Out, back, out again, and let go in another program: nothing here.
+        out(&mut h, c[1].center());
+        back(&mut h, c[0].center());
+        h.app.drag.out_events.push(Back::Left);
+        h.frame(Vec::new());
+        assert!(h.app.drag.now.is_none() && h.app.drag.handed.is_some(), "out again, not the system's");
+        h.app.drag.out_events.push(Back::Ended);
+        h.frame(Vec::new());
+        assert!(h.app.drag.handed.is_none() && h.app.drag.now.is_none() && h.app.transfer.is_none());
     }
 }
