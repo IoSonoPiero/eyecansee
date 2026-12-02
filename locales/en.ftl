@@ -215,7 +215,7 @@ drag-items = { $n ->
 drag-move = Move to **{ $dir }**
 drag-copy = Copy to **{ $dir }**
 drag-busy = **A copy is under way**: wait for it to end, then drag again.
-drag-out-local = **Only files of the computer** go to other programs: **copy these to the computer first**, then drag them from there.
+drag-out-local = **Only files on the computer** can go to other programs: **copy these to the computer first**, then drag them from there.
 transfer-why-pc = Why through the computer?
 # The title of the section of the guide's page phone.md that `transfer-why-pc` opens: the same words.
 transfer-why-pc-section = Big files: through the computer

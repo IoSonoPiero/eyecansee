@@ -29,10 +29,10 @@ You can also drag the selected files and folders with the mouse and let go of th
 
 On Linux with Wayland you can also drag files and folders out of the EyeCanSee window into another program, for example the file manager, an image viewer or a browser.
 
-- Start the drag on a thumbnail or on its name, as above, and leave the window with the button held: from there the other program takes over. Let go over it.
+- Start the drag on a thumbnail or on its name, as above, and move out of the window while holding the button: from there the other program takes over. Let go over it.
 - The other program always gets a **copy**: the originals stay where they are, even when you let go on a folder of the file manager on the same disk.
-- Only files and folders of the computer can go out: those on its disks, and those of a phone or a network folder opened through the file manager. From a phone connected directly or from a server, the label beside the pointer and the status bar say so: copy them to the computer first, then drag them from there.
-- Brought back over the EyeCanSee window, it is a drag of EyeCanSee again: let go on a folder to move or copy there, as above, or leave the window again for another program. **Ctrl** and **Shift** count when you let go; until then the label says what happens without keys.
+- Only files and folders on the computer can go out: those on its disks, and those of a phone or a network folder opened through the file manager. From a phone connected directly or from a server, the label beside the pointer and the status bar tell you: copy them to the computer first, then drag them from there.
+- If you bring the drag back over the EyeCanSee window, it becomes an EyeCanSee drag again: let go on a folder to move or copy there, as above, or leave the window again for another program. **Ctrl** and **Shift** count when you let go; until then the label shows what happens without keys.
 - On X11 and on Windows dragging works inside EyeCanSee only. Nothing can be dragged into EyeCanSee from other programs.
 
 ## What you see
