@@ -57,7 +57,7 @@ On Windows, on FAT and exFAT disks, on phones and on an SFTP server that ignores
 
 With several such items, tick **Do the same for all the other items with a name already there** to answer once.
 
-On Linux, in a folder opened through the file manager's connection (gvfs, for example a phone or a network folder opened from the Files app), **Replace** and **Merge** are not offered, and the window says why: there replacing a file can lose the original. Choose **Keep both** or **Skip**; a move there also keeps both.
+On Linux, in a folder opened through the file manager's connection (gvfs, for example a network folder opened from the Files app, or a phone when the direct connection fails, see [Android phones](phone.md)), **Replace** and **Merge** are not offered, and the window says why: there replacing a file can lose the original. Choose **Keep both** or **Skip**; a move there also keeps both.
 
 ## Cancelling
 

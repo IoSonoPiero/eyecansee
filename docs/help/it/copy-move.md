@@ -57,7 +57,7 @@ Su Windows, sui dischi FAT ed exFAT, sui telefoni e su un server SFTP che non di
 
 Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri elementi con un nome già presente** per rispondere una volta sola.
 
-Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (gvfs, per esempio un telefono o una cartella di rete aperti dall'app File), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
+Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (gvfs, per esempio una cartella di rete aperta dall'app File, o un telefono quando il collegamento diretto non riesce, vedi [Telefoni Android](phone.md)), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
 
 ## Annullare
 
