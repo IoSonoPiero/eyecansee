@@ -113,21 +113,38 @@ pub(super) fn magick_read(bytes: &[u8], format: Option<&str>) -> Result<magick_r
     if let Some(f) = format {
         wand.set_format(f)?;
     }
-    magick_size(bytes, format)?;
+    if !magick_size(bytes, format)? {
+        wand.set_filename(FIRST)?;
+    }
     wand.read_image_blob(bytes)?;
     Ok(wand)
 }
 
-/// The size of every picture in the file (and of its canvas), from the headers only, checked
-/// before ImageMagick reads the pixels. A file it cannot ping is left to `read_image_blob`.
+/// The name given to ImageMagick for a file read by `magick_read`: its `[0]` makes it read only
+/// the first picture, the one shown. A file of a few KB can hold thousands of frames, each as
+/// large as `pixel_limit` allows, and ImageMagick read them all (audit 27/11, R11).
 #[cfg(feature = "magick")]
-pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<()> {
-    let mut ping = magick_rust::MagickWand::new();
-    if let Some(f) = format {
-        ping.set_format(f)?;
-    }
-    if ping.ping_image_blob(bytes).is_err() {
-        return Ok(());
+const FIRST: &str = "picture[0]";
+
+/// The size of the pictures `magick_read` reads (and of their canvas), from the headers only,
+/// checked before ImageMagick reads the pixels: the first, or every layer of an XCF, which are
+/// flattened (`magick`); then it says that every picture is to be read. A file it cannot ping is
+/// left to `read_image_blob`.
+#[cfg(feature = "magick")]
+pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<bool> {
+    let pinged = |name: &str| -> Result<Option<magick_rust::MagickWand>> {
+        let mut ping = magick_rust::MagickWand::new();
+        if let Some(f) = format {
+            ping.set_format(f)?;
+        }
+        ping.set_filename(name)?;
+        Ok(ping.ping_image_blob(bytes).is_ok().then_some(ping))
+    };
+    let Some(mut ping) = pinged(FIRST)? else { return Ok(false) };
+    let layers = ping.get_image_format().is_ok_and(|f| f == "XCF");
+    if layers {
+        let Some(all) = pinged("")? else { return Ok(false) };
+        ping = all;
     }
     ping.set_first_iterator();
     loop {
@@ -135,7 +152,7 @@ pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<()> {
         crate::pixel_limit::check(ping.get_image_width() as u64, ping.get_image_height() as u64)?;
         crate::pixel_limit::check(pw as u64, ph as u64)?;
         if !ping.next_image() {
-            return Ok(());
+            return Ok(layers);
         }
     }
 }
