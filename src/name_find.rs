@@ -85,7 +85,8 @@ impl App {
         }
         let Some(full) = &f.full else { return };
         let new = name_match::filtered(full, &f.text);
-        log!("filter {:?}: {} folders, {} files of {}", f.text, new.dirs.len(), new.files.len(), full.dirs.len() + full.files.len());
+        // Never the text typed, only how many characters (the guide, Options > Diagnostics).
+        log!("filter {} characters: {} folders, {} files of {}", f.text.chars().count(), new.dirs.len(), new.files.len(), full.dirs.len() + full.files.len());
         let shown: HashSet<&str> = new.dirs.iter().map(String::as_str).chain(new.files.iter().map(|f| f.path.as_str())).collect();
         self.marked.retain(|p| shown.contains(p.as_str()));
         let dir = self.dir.clone();
