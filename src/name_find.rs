@@ -358,7 +358,7 @@ mod tests {
     use eframe::egui::{self, Key, Modifiers};
 
     use crate::Focus;
-    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
 
     /// The app on a folder of `names` (pictures) and `dirs` (folders), the grid with the
     /// keyboard and the first item selected.
@@ -526,6 +526,34 @@ mod tests {
         h.key(Key::Escape);
         assert!(h.app.names.filter.is_none(), "Esc in the grid");
         assert_eq!(shown(&h).len(), 6);
+    }
+
+    /// The guide (Options > Diagnostics): what you type in a field is never written to the log,
+    /// only how many characters. The filter's field too: its lines count the letters typed. The
+    /// log is read from the environment once per process, so the test runs in a child of its own
+    /// with `EYECANSEE_LOG` naming a file outside the child's folder, read here afterwards.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_filter_logs_how_many_characters_not_the_text() {
+        const NAME: &str = "name_find::tests::the_filter_logs_how_many_characters_not_the_text";
+        let log = std::env::temp_dir().join(format!("eyecansee-filter-log-{}.log", std::process::id()));
+        let parent = std::env::var_os("AUDIT_ENV").is_none();
+        if parent {
+            let _ = std::fs::remove_file(&log);
+        }
+        if own_folder_with(NAME, &[("EYECANSEE_LOG", log.as_os_str())]) {
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            let _ = std::fs::remove_file(&log);
+            assert!(text.contains("filter opened"), "the child wrote no log:\n{text}");
+            assert!(!text.contains("zq7kx"), "the text typed in the filter is in the log:\n{text}");
+            assert!(text.contains("filter 6 characters"), "the log does not count the characters:\n{text}");
+            return;
+        }
+        let mut h = grid_on("filter-log", &["sea.png", "hill.png"], &[]);
+        h.key_with(Key::I, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        typed(&mut h, "zq7kxé");
+        assert!(shown(&h).is_empty(), "the filter worked on the folder");
     }
 
     #[test]

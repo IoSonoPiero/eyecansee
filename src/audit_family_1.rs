@@ -43,12 +43,18 @@ pub(crate) fn guard() -> PathBuf {
 /// temporary files in a new folder deleted at the end, and `EYECANSEE_MULTI=1`. `true` in the
 /// parent once the child passed: the test returns. A child that fails fails the test.
 pub(crate) fn own_folder(name: &str) -> bool {
+    own_folder_with(name, &[])
+}
+
+/// `own_folder`, with `vars` set in the child too (such as `EYECANSEE_LOG`, read once per process).
+pub(crate) fn own_folder_with(name: &str, vars: &[(&str, &std::ffi::OsStr)]) -> bool {
     if std::env::var_os("AUDIT_ENV").is_some() {
         return false;
     }
     let run = std::env::temp_dir().join(format!("eyecansee-famiglia1-tools-{}-{}", std::process::id(), name.replace("::", "-")));
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child.args(["--exact", name, "--include-ignored", "--nocapture", "--test-threads=1"]).env("AUDIT_ENV", &run).env("EYECANSEE_MULTI", "1");
+    child.envs(vars.iter().copied());
     for (var, sub) in RUN_VARS {
         std::fs::create_dir_all(run.join(sub)).unwrap();
         child.env(var, run.join(sub));
