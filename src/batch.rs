@@ -452,6 +452,8 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     // Copied streams: an FFmpeg without the phones' decoders does it too (`ffmpeg::copier`).
     let probe = job.video.as_ref().and_then(|v| if v.encoder == "copy" { crate::ffmpeg::copy_probed() } else { crate::ffmpeg::probed() });
     let (Some(mut v), Some(probe)) = (job.video.clone(), probe) else { return Err((SKIP_VIDEO, name)) };
+    // Asked before the download: after it only the extension may change (a copy into MKV).
+    p.fits(&ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext))?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
     // Copied as it is: into a container that holds its streams (`video_copy`), MKV otherwise.
     if v.encoder == "copy" {
@@ -605,6 +607,12 @@ impl Progress {
         }
     }
 
+    /// The new file `name` refused, with its name, when the destination cannot hold it
+    /// (`source::new_name_fits`).
+    pub(crate) fn fits(&self, name: &str) -> Result<(), source::Error> {
+        source::new_name_fits(self.to_windows.load(Ordering::Relaxed), name).then_some(()).ok_or((crate::fault::NAME_NOT_HERE, name.to_string()))
+    }
+
     /// The originals' bytes and the new files', for the summary; `None` when one was not read.
     pub fn sizes(&self) -> Option<(u64, u64)> {
         (!self.bytes_unknown.load(Ordering::Relaxed)).then(|| (self.bytes_before.load(Ordering::Relaxed), self.bytes_after.load(Ordering::Relaxed)))
@@ -668,6 +676,7 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
             return;
         }
     };
+    p.to_windows.fetch_or(cfg!(windows) && matches!(out, Store::Dal(_)), Ordering::Relaxed);
     let job = std::sync::Arc::new(job);
     for path in paths {
         if p.cancel.load(Ordering::Relaxed) {
@@ -721,6 +730,9 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
 /// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`.
 async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) {
     let new_name = source::free_name(taken, &new_name);
+    if let Err(e) = p.fits(&new_name) {
+        return p.failed.lock().unwrap().push(e);
+    }
     let to = format!("{dest}{new_name}");
     let after = data.len() as u64;
     match crate::replace::write_whole(out, &to, data).await {

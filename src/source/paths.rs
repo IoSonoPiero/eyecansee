@@ -92,6 +92,16 @@ pub fn windows_name(name: &str) -> bool {
     !(device || name.ends_with(['.', ' ']) || name.contains(['<', '>', ':', '"', '|', '?', '*']))
 }
 
+/// Whether a new file named `name`, made from the name of a file of a phone or a server (Convert,
+/// Resize, the audio jobs), can be written as it is in its destination: in a folder of Windows
+/// (`windows`) only one item of a path (`safe_name`: "..\x.png" is a path there) that Windows
+/// can write (`windows_name`: "Beach 12:30.png" would write into a hidden stream of an empty file
+/// "Beach 12"), as a paste decides for the file itself (`transfer::allowed`, audit 2.4). Elsewhere
+/// the name is one item ("/" cannot be in it) and is written as it is.
+pub fn new_name_fits(windows: bool, name: &str) -> bool {
+    !windows || (safe_name(name) && windows_name(name))
+}
+
 /// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`.
 pub fn open(arg: &str) -> Result<Source, Error> {
     // "C:\photos" would be read as a URL with scheme "c": one-letter schemes are paths.
@@ -165,6 +175,18 @@ pub fn shown_path(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The new names of Convert from a phone or a server (audit 2.4): in a folder of Windows only
+    /// what a paste of the file would write; elsewhere every name it makes.
+    #[test]
+    fn new_names_in_a_folder_of_windows() {
+        for good in ["Beach 12.30.png", "Sunset (600 px).jpg", "a (2).webp", "Città.avif"] {
+            assert!(new_name_fits(true, good) && new_name_fits(false, good), "{good:?}");
+        }
+        for bad in ["Beach 12:30.png", "NUL.png", "a.png.", "a.png ", "..\\x.png", "a\\b.png", "what?.jpg", "tab\t.png"] {
+            assert!(!new_name_fits(true, bad) && new_name_fits(false, bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn paths_and_open() {

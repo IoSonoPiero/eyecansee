@@ -99,6 +99,7 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     let name = source::name(path).to_string();
     // Nothing of the phones' video decoders is needed: an FFmpeg without them does it too.
     let Some(probe) = crate::ffmpeg::copy_probed() else { return Err((SKIP_AUDIO, name)) };
+    p.fits(&new_name(&name, s))?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
     let new_name = source::free_name(taken, &new_name(&name, s));
     let output = Output::new(out, format!("{dest}{new_name}"), &name).map_err(|e| failed(&name, e.to_string()))?;

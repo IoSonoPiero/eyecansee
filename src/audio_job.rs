@@ -122,6 +122,8 @@ pub async fn run(op: &Store, (base, path): (&str, &str), out: &Store, dest: &str
     let name = source::name(path).to_string();
     // Copied streams: an FFmpeg without the phones' decoders does it too (`ffmpeg::copier`).
     let Some(program) = crate::ffmpeg::copier() else { return Err((SKIP_VIDEO, name)) };
+    // Asked before the download: the names of the tracks differ only in their extensions.
+    p.fits(&new_names(job, &name, &[String::new()], taken)[0])?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
     // The same pictures without the audio: the original's thumbnail, not a frame made again.
     let thumb = (job == AudioJob::Strip).then(|| crate::thumbcache::stored(base, path)).flatten();

@@ -224,6 +224,9 @@ impl I18n {
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == NOT_OPENED) {
             return self.not_opened(name, raw).0;
         }
+        if id == NAME_NOT_HERE {
+            return self.fault(Kind::BadName, Some(detail));
+        }
         // What a drawing would lose in the other format, in the user's language (#340).
         if id == crate::batch::SKIP_WOULD_LOSE {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
@@ -316,6 +319,9 @@ impl I18n {
         if BRIEF.contains(&id) {
             return Some(self.t_args(&format!("{id}-brief"), &[("detail", detail)]));
         }
+        if id == NAME_NOT_HERE {
+            return Some(self.t("fault-bad-name-brief"));
+        }
         if let Some(text) = crate::model_limit::said(self, id, detail, true) {
             return Some(text);
         }
@@ -335,6 +341,9 @@ impl I18n {
     /// words (`plain` of it is `error`), with the name, the folder or the server in bold where the
     /// message has it so (Piero, 28/11), and the detail protected.
     pub(crate) fn error_md(&self, id: &str, detail: &str) -> String {
+        if id == NAME_NOT_HERE {
+            return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
+        }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_args(id, &[("name", &md(name))]);
             return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
@@ -456,6 +465,22 @@ mod tests {
         assert_eq!(recognise("Unexpected (temporary) at read => connection reset"), None);
         assert_eq!(recognise("photos/a.jpg"), None);
         assert_eq!(recognise("NotFound here"), None);
+    }
+
+    /// A new file whose name the folder cannot hold (audit 2.4) is said as the system's own
+    /// refusal of a name: in the error bar, in a summary's list and in a few words.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_not_written_said_as_the_systems_refusal() {
+        // As the disk refuses a name too long (ENAMETOOLONG; ERROR_INVALID_NAME on Windows).
+        let refused = "Unexpected (permanent) at write, context: { service: fs, path: out/Beach 12:30.png } => File name too long (os error 36)";
+        assert_eq!(recognise(refused), Some((Kind::BadName, Some("Beach 12:30.png".into()))));
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.error(NAME_NOT_HERE, "Beach 12:30.png"), i18n.error("error-detail", refused), "{lang}");
+            assert_eq!(i18n.error_md(NAME_NOT_HERE, "Beach 12:30.png"), i18n.error_md("error-detail", refused), "{lang}");
+            assert_eq!(i18n.brief(NAME_NOT_HERE, "Beach 12:30.png"), i18n.brief("error-detail", refused), "{lang}");
+        }
     }
 
     #[test]
