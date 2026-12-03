@@ -155,4 +155,44 @@ mod tests {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// Runs `read` in its own thread and gives up after `secs` (a test of an endless query must
+    /// not hold up `cargo test`; the thread is then left running).
+    fn read_within(db: &Path, secs: u64) -> Option<rusqlite::Result<Vec<Point>>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let db = db.to_path_buf();
+        std::thread::spawn(move || tx.send(read(&db, 0, 1000)));
+        rx.recv_timeout(std::time::Duration::from_secs(secs)).ok()
+    }
+
+    /// `gps_track` is read only when it is an ordinary table: a view can loop forever (a
+    /// `WITH RECURSIVE` without end) and keep the thread busy for good, and a virtual table runs
+    /// a module's code on the card's data (audit 27/11, DS3).
+    #[test]
+    fn only_a_plain_table() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-gps-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The endless view gives timestamps outside the range read, so it only spins (nothing
+        // piles up in the sort); the virtual table has a point that a plain read would return.
+        let schemas = [
+            "CREATE VIEW gps_track(timestamp_s, latitude_e6, longitude_e6, altitude_dm) AS \
+             WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT -n, 0, 0, 0 FROM c;",
+            "CREATE VIRTUAL TABLE GPS_Track USING rtree_i32(timestamp_s, latitude_e6, longitude_e6, altitude_dm, x);\
+             INSERT INTO gps_track VALUES (100, 1, 2, 3, 4);",
+        ];
+        let mut read_anyway = Vec::new();
+        for (i, schema) in schemas.iter().enumerate() {
+            let db = dir.join(format!("{i}.sqlite"));
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(schema).unwrap();
+            drop(conn);
+            // None: still reading after 10 s.
+            let got = read_within(&db, 10);
+            if !matches!(got, Some(Err(_))) {
+                read_anyway.push(format!("{schema}: {got:?}"));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(read_anyway.is_empty(), "{read_anyway:#?}");
+    }
 }
