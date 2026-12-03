@@ -1224,6 +1224,22 @@ pub(crate) mod tests {
         assert!(magick(mvg, None).is_err(), "a drawing read");
     }
 
+    /// Audit 27/11, R11: of a file with many pictures ImageMagick reads only the first, the one
+    /// shown. A small file can hold thousands of frames, each as large as `pixel_limit` allows;
+    /// here 40 frames of 500 x 500 (80 MB in ImageMagick at 16 bits) in a GIF of a few KB.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn audit_r11_magick_reads_the_first_picture_only() {
+        magick_init();
+        let frame = |v| image::Frame::new(image::RgbaImage::from_pixel(500, 500, image::Rgba([v, 0, 0, 255])));
+        let mut gif = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif).encode_frames((0..40u8).map(frame)).unwrap();
+        assert!(gif.len() < 200_000, "{} bytes", gif.len());
+        let wand = magick_read(&gif, None).unwrap();
+        assert_eq!(wand.get_number_images(), 1, "pictures read of a GIF of {} bytes", gif.len());
+        assert_eq!(wand.get_image_width(), 500);
+    }
+
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
     /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
