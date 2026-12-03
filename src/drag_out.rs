@@ -36,6 +36,8 @@ const NOTE_SECS: f64 = 8.0;
 const KEYS_WAIT: f64 = 0.5;
 
 /// What the compositor says of the drag handed to it.
+// Only the Wayland code builds these; elsewhere they stay unused.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Back {
     /// Over the window, at this position (its logical pixels).
