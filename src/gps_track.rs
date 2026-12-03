@@ -36,6 +36,14 @@ fn read(db: &Path, start: i64, end: i64) -> rusqlite::Result<Vec<Point>> {
     // what SQLite marks as harmless (the bundled SQLite trusts the schema by default).
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    // Only an ordinary table, as the dashcam writes it: a view can loop forever (a `WITH
+    // RECURSIVE` without end) and a virtual table runs a module's code; anything else is an error,
+    // as when the table is missing. The type comes from the parsed schema, not from its text.
+    conn.query_row(
+        "SELECT 1 FROM pragma_table_list WHERE schema = 'main' AND name = 'gps_track' COLLATE NOCASE AND type = 'table'",
+        [],
+        |_| Ok(()),
+    )?;
     let mut q = conn.prepare(
         "SELECT timestamp_s, latitude_e6, longitude_e6, altitude_dm FROM gps_track \
          WHERE timestamp_s BETWEEN ?1 AND ?2 ORDER BY timestamp_s",
@@ -151,7 +159,8 @@ mod tests {
                 .unwrap();
             drop(conn);
             let got = read(&db, 0, 1000);
-            assert!(matches!(&got, Err(e) if e.to_string().contains("unsafe use")), "{view}: {got:?}");
+            // Since views are refused (`only_a_plain_table`) the error comes before "unsafe use".
+            assert!(got.is_err(), "{view}: {got:?}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
