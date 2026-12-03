@@ -176,8 +176,11 @@ mod tests {
         assert!(super::read(b"not an fbx file at all", &|_| None).is_err());
     }
 
+    /// What writes a node inside another.
+    type Inside<'a> = &'a dyn Fn(&mut Vec<u8>);
+
     /// A node of a binary FBX 7.4: its properties already written, and the nodes inside it.
-    fn node(out: &mut Vec<u8>, name: &str, props: &[Vec<u8>], inside: &[&dyn Fn(&mut Vec<u8>)]) {
+    fn node(out: &mut Vec<u8>, name: &str, props: &[Vec<u8>], inside: &[Inside]) {
         let start = out.len();
         out.extend([0; 4]);
         out.extend((props.len() as u32).to_le_bytes());
@@ -262,7 +265,7 @@ mod tests {
         for path in std::env::var("EYECANSEE_FBX_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();
             let opts = || ufbx::LoadOpts { target_axes: ufbx::CoordinateAxes::right_handed_y_up(), ignore_animation: true, ..Default::default() };
-            let (scene, peak) = crate::test_alloc::peak(|| ufbx::load_memory(&bytes, opts()));
+            let (scene, peak) = crate::test_alloc::peak(|| ufbx::load_memory(&bytes, opts()).ok());
             let (tris, result, temp) = scene.as_ref().map_or((0, 0, 0), |s| (s.meshes.iter().map(|m| m.num_triangles).sum::<usize>(), s.metadata.result_memory_used, s.metadata.temp_memory_used));
             drop(scene);
             let read = super::read(&bytes, &|_| None).map(|m| m.tris.len());
