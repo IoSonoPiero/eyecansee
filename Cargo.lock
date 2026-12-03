@@ -2259,6 +2259,7 @@ dependencies = [
  "wayland-protocols",
  "webp",
  "webpki-roots",
+ "widestring",
  "windows",
  "windows-sys 0.61.2",
  "winresource",

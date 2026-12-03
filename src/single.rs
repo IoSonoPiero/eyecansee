@@ -16,6 +16,14 @@
 //! window comes to the front only with it (#368, `window_front.rs`). A copy of 0.78.0 or before
 //! reads the first line only; a start of 0.78.0 or before sends no second line, and the copy waits
 //! `NEXT` for it. Windows: the address alone, as before (named pipes have no time limits).
+//!
+//! Who is on the other side: the name can be made first by someone else, and a start then talks to
+//! it. Both sides check that the other runs as this user, and nothing is sent or taken otherwise
+//! (`same_user_as_me`): Linux by the user ID of the socket's peer; Windows, where the named pipes
+//! of every user of the computer share one space, by the user SID of the other process, and the
+//! pipe is made open to its user only (S.6). A start that finds another user's name opens its own
+//! window (`Handover::Foreign`). Not told apart on Linux: a program of the same user, also one in a
+//! sandbox that shares the network (the abstract name is in the network namespace).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -112,7 +120,7 @@ pub enum Start {
     /// Neither (`EYECANSEE_MULTI`, a screenshot, a name that could not be made): a window of its own.
     Alone,
     /// A window of its own next to a copy that holds the name but did not take the address in
-    /// time, or is another user's (Linux): that copy may be using its files.
+    /// time, or is another user's: that copy may be using its files.
     NextTo,
 }
 
@@ -161,7 +169,7 @@ enum Handover {
     Again,
     /// No answer in time (#192): the window of that copy does not work.
     Silent,
-    /// The name is another user's (Linux): nothing is sent to it.
+    /// The name is another user's, or its user could not be read: nothing is sent to it.
     Foreign,
 }
 
@@ -307,7 +315,7 @@ fn listen_on(socket: &str) -> std::io::Result<Inbox> {
 
 fn listen_within(socket: &str, times: Times) -> std::io::Result<Inbox> {
     let name = ns_name(socket).ok_or_else(|| std::io::Error::other("no name"))?;
-    let listener = ListenerOptions::new().name(name).create_sync()?;
+    let listener = listen_options(name).create_sync()?;
     let (tx, rx) = mpsc::channel();
     let (stop, stopped) = mpsc::channel();
     let shared = Arc::new(Shared { ctx: OnceLock::new(), running: AtomicBool::new(false), closing: AtomicBool::new(false), busy: AtomicUsize::new(0), times });
@@ -318,6 +326,38 @@ fn listen_within(socket: &str, times: Times) -> std::io::Result<Inbox> {
         let _ = stop.send(());
     });
     Ok(Inbox { rx, shared, socket: socket.to_owned(), stopped })
+}
+
+/// The listening of `listen_within`.
+#[cfg(not(windows))]
+fn listen_options(name: Name<'_>) -> ListenerOptions<'_> {
+    ListenerOptions::new().name(name)
+}
+
+/// Windows: a pipe only this user can open, not even to read (S.6); if its rights cannot be made,
+/// the default ones (other users may read only, and the copy refuses them: `take_in`). The name
+/// made by another user first is not taken over: `interprocess` makes the first instance with
+/// `FILE_FLAG_FIRST_PIPE_INSTANCE`, so the listening fails, and a start does not hand over to it.
+#[cfg(windows)]
+fn listen_options(name: Name<'_>) -> ListenerOptions<'_> {
+    use interprocess::os::windows::local_socket::ListenerOptionsExt;
+    let options = ListenerOptions::new().name(name);
+    match owner_only_descriptor() {
+        Ok(rights) => options.security_descriptor(rights),
+        Err(e) => {
+            log!("single instance: the pipe with the default rights ({e})");
+            options
+        }
+    }
+}
+
+/// The rights of `owner_only` for the user of this process.
+#[cfg(windows)]
+fn owner_only_descriptor() -> std::io::Result<interprocess::os::windows::security_descriptor::SecurityDescriptor> {
+    let me = sid::me()?;
+    let sddl = owner_only(&me).ok_or_else(|| std::io::Error::other(format!("not a SID: {me}")))?;
+    let sddl = widestring::U16CString::from_str(sddl).map_err(std::io::Error::other)?;
+    interprocess::os::windows::security_descriptor::SecurityDescriptor::deserialize(&sddl)
 }
 
 /// Each connection served by a thread of its own, so one that sends nothing stops no other.
@@ -411,7 +451,7 @@ fn say(conn: &Stream, line: &str) {
     let _ = writeln!(&*conn, "{line}");
 }
 
-/// The address a connection sends, if it is this user's (Linux) and sends one line, not too long,
+/// The address a connection sends, if it is this user's and sends one line, not too long,
 /// in time; on Linux with the token of the line after it, if that comes within `NEXT` and is one.
 fn take_in(conn: &Stream) -> Option<(String, Option<String>)> {
     if !same_user_as_me(conn) {
@@ -465,11 +505,96 @@ fn same_user_as_me(conn: &Stream) -> bool {
     same_user(peer_cred(conn).as_ref(), unsafe { libc::geteuid() })
 }
 
-/// Windows: the named pipe is made with the default rights, which give other users read access
-/// only (Microsoft's documentation of `CreateNamedPipe`).
+/// Windows (S.6): the process on the other side of `conn` runs as this user: the server of the pipe
+/// for a start (`GetNamedPipeServerProcessId`), the start for the copy. Named pipes are seen by
+/// every user of the computer, and another user may make this user's name first: a start then
+/// finds it another user's and opens its own window (`Handover::Foreign`). A process that cannot
+/// be read counts as another user's.
 #[cfg(windows)]
-fn same_user_as_me(_: &Stream) -> bool {
-    true
+fn same_user_as_me(conn: &Stream) -> bool {
+    let peer = conn.peer_creds().and_then(|c| c.pid().ok_or_else(|| std::io::Error::other("no pid"))).and_then(sid::of_process);
+    let me = sid::me();
+    if let Err(e) = peer.as_ref().and(me.as_ref()) {
+        log!("single instance: user of the other side not read ({e})");
+    }
+    same_sid(peer.ok().as_deref(), me.ok().as_deref())
+}
+
+/// Windows: the user SIDs of processes, as text ("S-1-5-21-…"), for `same_user_as_me` and the
+/// rights of the pipe (S.6).
+#[cfg(windows)]
+mod sid {
+    use std::io;
+
+    use widestring::U16CStr;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    /// A handle opened here, closed when dropped.
+    struct Handle(HANDLE);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: the handle was opened here, is valid and is closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// The user this process runs as.
+    pub(super) fn me() -> io::Result<String> {
+        // SAFETY: no arguments; the pseudo-handle of this process needs no closing.
+        user_of(unsafe { GetCurrentProcess() })
+    }
+
+    /// The user process `pid` runs as; an error when it cannot be opened (gone, or another user's,
+    /// whose processes and tokens this user may not query).
+    pub(super) fn of_process(pid: u32) -> io::Result<String> {
+        // SAFETY: no pointers; a null handle is the failure.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process = Handle(process);
+        user_of(process.0)
+    }
+
+    /// The user of the token of `process` (`TokenUser`), as text.
+    fn user_of(process: HANDLE) -> io::Result<String> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: `process` is open for `PROCESS_QUERY_LIMITED_INFORMATION`; `token` is valid for writes.
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &raw mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = Handle(token);
+        let mut len = 0u32;
+        // SAFETY: with no buffer it only writes the size needed into `len` (and fails, as expected).
+        unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &raw mut len) };
+        if len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // `u64`: aligned for `TOKEN_USER`, which begins with a pointer.
+        let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds at least `len` bytes; `len` is valid for writes.
+        if unsafe { GetTokenInformation(token.0, TokenUser, buffer.as_mut_ptr().cast(), len, &raw mut len) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `buffer` now begins with a `TOKEN_USER`, aligned; its SID points inside `buffer`,
+        // which lives until the end of this function.
+        let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        let mut text = std::ptr::null_mut();
+        // SAFETY: `sid` is a valid SID; `text` is valid for writes.
+        if unsafe { ConvertSidToStringSidW(sid, &raw mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `text` is a string ending with a 0, made by the system, read once, then freed
+        // once with `LocalFree` as its documentation says.
+        let user = unsafe { U16CStr::from_ptr_str(text) }.to_string_lossy();
+        // SAFETY: as above.
+        unsafe { LocalFree(text.cast()) };
+        Ok(user)
+    }
 }
 
 /// What the kernel says of the other side of `conn` (`SO_PEERCRED`), as it says it; `None` if it
@@ -976,6 +1101,25 @@ mod tests {
         assert_eq!(super::owner_only("S-1-5-18").as_deref(), Some("D:P(A;;GA;;;S-1-5-18)"));
         for bad in ["", "S-1-", "S-1-5-", "S-1-5--18", "WD", "S-1-5-18)(A;;GA;;;WD", "s-1-5-18", "S-1-5-18 "] {
             assert_eq!(super::owner_only(bad), None, "{bad:?}");
+        }
+    }
+
+    /// S.6, Windows: the user read for this process and for the other side of a real pipe, on both
+    /// sides; a process that cannot be opened (pid 0, the idle process) is nobody's.
+    #[cfg(windows)]
+    #[test]
+    fn pipe_user_read() {
+        let me = super::sid::me().unwrap();
+        assert!(super::owner_only(&me).is_some(), "{me}");
+        assert_eq!(super::sid::of_process(std::process::id()).unwrap(), me);
+        assert!(super::sid::of_process(0).is_err());
+        assert!(super::owner_only_descriptor().is_ok());
+        let socket = test_socket("sid");
+        let listener = super::listen_options(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+        let start = Stream::connect(super::ns_name(&socket).unwrap()).unwrap();
+        let copy = listener.accept().unwrap();
+        for side in [&start, &copy] {
+            assert!(super::same_user_as_me(side));
         }
     }
 
