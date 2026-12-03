@@ -483,7 +483,7 @@ pub fn header(bytes: &[u8], name: &str) -> Option<Header> {
 /// An SVG's own size (its `width` and `height`, else its `viewBox`), parsed without the system
 /// fonts: the size does not depend on them. Shown rasterised at `SVG_SIDE`, but that is not the file's.
 fn svg_header(bytes: &[u8]) -> Option<Header> {
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    let tree = svg_tree(bytes, usvg::Options::default()).ok()?;
     let size = tree.size();
     Some(Header { format: "SVG".into(), size: [size.width().round() as u32, size.height().round() as u32], color: None })
 }
@@ -536,13 +536,64 @@ fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
 }
 
 fn svg_sized(bytes: &[u8], side: f32) -> Result<DynamicImage> {
-    let tree = usvg::Tree::from_data(bytes, &usvg_options())?;
+    let tree = svg_tree(bytes, usvg_options())?;
     let size = tree.size();
     let scale = side / size.width().max(size.height());
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     Ok(DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)))
+}
+
+/// The deepest nesting of elements an SVG may have, its root counted (audit 27/11, DS2). usvg
+/// reads the elements by recursion on the program's threads, which have 2 MiB of stack: groups
+/// up to 1024 levels, the spans of a text with no limit. In a build with the checks of the tests,
+/// 700 nested groups or 400 spans overflowed it. An overflowed stack aborts
+/// the whole program. 10,095 SVGs of a Fedora system nest at most 16 levels deep.
+pub(crate) const SVG_MAX_DEPTH: usize = 128;
+
+/// The SVG or SVGZ `bytes` read by usvg as `Tree::from_data` reads them, but refused when nested
+/// beyond `SVG_MAX_DEPTH`, with the error usvg gives for groups too deep. An SVG embedded in it (an
+/// image, by a data address or a file) as deep is left out, as usvg leaves out one it cannot read.
+fn svg_tree(bytes: &[u8], options: usvg::Options<'static>) -> std::result::Result<usvg::Tree, usvg::Error> {
+    let text = svg_text(bytes)?;
+    let doc = svg_document(&text)?;
+    let images = usvg::ImageHrefResolver::default();
+    let (data, string) = (images.resolve_data, images.resolve_string);
+    let deep = |bytes: &[u8]| svg_text(bytes).is_ok_and(|t| matches!(svg_document(&t), Err(usvg::Error::ParsingFailed(usvg::roxmltree::Error::NodesLimitReached))));
+    let resolver = usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |mime, bytes, o| if deep(&bytes) { None } else { data(mime, bytes, o) }),
+        resolve_string: Box::new(move |href, o| if std::fs::read(o.get_abs_path(std::path::Path::new(href))).is_ok_and(|b| deep(&b)) { None } else { string(href, o) }),
+    };
+    usvg::Tree::from_xmltree(&doc, &usvg::Options { image_href_resolver: resolver, ..options })
+}
+
+/// The text of an SVG, unzipped if it is an SVGZ.
+fn svg_text(bytes: &[u8]) -> std::result::Result<std::borrow::Cow<'_, str>, usvg::Error> {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let unzipped = usvg::decompress_svgz(bytes)?;
+        return String::from_utf8(unzipped).map(Into::into).map_err(|_| usvg::Error::NotAnUtf8Str);
+    }
+    std::str::from_utf8(bytes).map(Into::into).map_err(|_| usvg::Error::NotAnUtf8Str)
+}
+
+/// `text` parsed as usvg parses it, refused when nested beyond `SVG_MAX_DEPTH` (counted without a
+/// recursion: the parser has none either).
+fn svg_document(text: &str) -> std::result::Result<usvg::roxmltree::Document<'_>, usvg::Error> {
+    let doc = usvg::roxmltree::Document::parse_with_options(text, usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })?;
+    // In document order a parent comes before its children: the depth of each element from its
+    // parent's, by node number.
+    let mut depths = vec![0usize; doc.descendants().map(|n| n.id().get_usize() + 1).max().unwrap_or(0)];
+    let mut deepest = 0;
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        let depth = n.parent().map_or(0, |p| depths[p.id().get_usize()]) + 1;
+        depths[n.id().get_usize()] = depth;
+        deepest = deepest.max(depth);
+    }
+    if deepest > SVG_MAX_DEPTH {
+        return Err(usvg::roxmltree::Error::NodesLimitReached.into());
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]
@@ -1260,70 +1311,82 @@ pub(crate) mod tests {
         }
     }
 
-    /// A test SVG for DS2, `case` = `<kind>-<levels>`: `levels` elements of the kind one inside the
-    /// other. `g`: groups around a square; `tspan`: spans of a text; `svgz`: those spans gzipped;
-    /// `image`: those spans in an SVG embedded (a data address) in an SVG one level deep.
-    fn ds2_svg(case: &str) -> Vec<u8> {
+    /// A test SVG for DS2, `case` = `<kind>-<levels>`, and how deep its elements nest: `levels`
+    /// elements of the kind one inside the other, in the root. `g`: groups around a square; `o`:
+    /// groups with an opacity (drawn each on a layer of its own); `svg`: SVGs in SVGs; `a`: links;
+    /// `tspan`: spans of a text; `svgz`: those spans gzipped; `image`: those spans in an SVG
+    /// embedded (a data address) in an SVG one level deep.
+    fn ds2_svg(case: &str) -> (Vec<u8>, usize) {
         let (kind, levels) = case.split_once('-').unwrap();
         let levels: usize = levels.parse().unwrap();
-        let (tag, inside) = if kind == "g" { ("g", r#"<rect width="4" height="4"/>"#) } else { ("tspan", "a") };
-        let body = format!("<{tag}>").repeat(levels) + inside + &format!("</{tag}>").repeat(levels);
+        // Small: each group with an opacity is drawn on a layer as large as what it holds.
+        let square = r#"<rect width="0.1" height="0.1"/>"#;
+        let (open, tag, inside) = match kind {
+            "g" => ("<g>", "g", square),
+            "o" => (r#"<g opacity="0.9">"#, "g", square),
+            "svg" => (r#"<svg width="10" height="10">"#, "svg", square),
+            "a" => ("<a>", "a", square),
+            _ => ("<tspan>", "tspan", "a"),
+        };
+        let body = open.repeat(levels) + inside + &format!("</{tag}>").repeat(levels);
         let body = if tag == "tspan" { format!(r#"<text x="1" y="8">{body}</text>"#) } else { body };
+        // The root, then the text around the spans or the square inside the groups.
+        let depth = levels + 2;
         let svg = |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#).into_bytes();
         match kind {
             "svgz" => {
                 use std::io::Write;
                 let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
                 gz.write_all(&svg(&body)).unwrap();
-                gz.finish().unwrap()
+                (gz.finish().unwrap(), depth)
             }
             "image" => {
                 use base64::Engine;
                 let inner = base64::engine::general_purpose::STANDARD.encode(svg(&body));
-                svg(&format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{inner}"/>"#))
+                (svg(&format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{inner}"/>"#)), 2)
             }
-            _ => svg(&body),
+            _ => (svg(&body), depth),
         }
     }
 
-    /// Audit 27/11, DS2: an SVG with its elements nested a thousand levels deep or more, read by
-    /// the functions of the viewer (`decode`), of the grid (`thumbnail`) and of the metadata
-    /// (`header`) on a thread with the stack of the program's threads, 2 MiB: Rust's default and
-    /// tokio's, and no thread of the program sets another. Each case runs in a child process of
-    /// this test binary, because an overflowed stack aborts the whole process. A file too deep is
-    /// refused with an error, never an abort; an SVG embedded in one is left out.
+    /// Audit 27/11, DS2: SVGs with their elements nested deep, read by the functions of the viewer
+    /// (`decode`), of the grid (`thumbnail`) and of the metadata (`header`) on a thread with the
+    /// stack of the program's threads, 2 MiB: Rust's default and tokio's, and no thread of the
+    /// program sets another. The cases run in a child process of this test binary, because an
+    /// overflowed stack aborts the whole process (it did, before `SVG_MAX_DEPTH`, from 700 groups
+    /// or 400 spans). A file nested `SVG_MAX_DEPTH` levels deep is read, a deeper one refused with
+    /// an error, never an abort; an SVG embedded too deep is left out of the file around it.
     #[test]
     fn ds2_deeply_nested_svg_is_an_error_not_a_crash() {
-        const CHILD: &str = "EYECANSEE_TEST_DS2_CASE";
-        if let Some(case) = std::env::var_os(CHILD) {
-            let case = case.into_string().unwrap();
-            let bytes = ds2_svg(&case);
-            let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
-            let read = std::thread::Builder::new()
-                .stack_size(2 * 1024 * 1024)
-                .spawn(move || (header(&bytes, name).is_some(), decode(&bytes, name).is_ok(), thumbnail(&bytes, name, 64).is_ok()))
-                .unwrap()
-                .join()
-                .unwrap();
-            println!("ds2\t{case}\t{read:?}");
-            if !case.starts_with("image") {
-                assert_eq!(read, (false, false, false), "{case}: a file this deep is refused");
+        const CHILD: &str = "EYECANSEE_TEST_DS2_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            // Each kind as deep as allowed (read), one level deeper (refused), and far deeper.
+            let at = |kind: &str, more: usize| format!("{kind}-{}", SVG_MAX_DEPTH + more - ds2_svg(&format!("{kind}-0")).1);
+            let edges = ["g", "o", "svg", "a", "tspan", "svgz"].into_iter().flat_map(|k| [at(k, 0), at(k, 1)]);
+            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000"].map(String::from);
+            for case in edges.chain(far) {
+                let (bytes, depth) = ds2_svg(&case);
+                let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
+                println!("ds2\t{case}");
+                let read = std::thread::Builder::new()
+                    .stack_size(2 * 1024 * 1024)
+                    .spawn(move || (header(&bytes, name).is_some(), decode(&bytes, name).is_ok(), thumbnail(&bytes, name, 64).is_ok()))
+                    .unwrap()
+                    .join()
+                    .unwrap();
+                // An SVG embedded too deep is left out: the file around it is read.
+                let read_all = depth <= SVG_MAX_DEPTH;
+                assert_eq!(read, (read_all, read_all, read_all), "{case}: nested {depth} levels deep");
             }
             return;
         }
-        let mut failed = Vec::new();
-        for case in ["g-1000", "g-10000", "g-100000", "tspan-1000", "tspan-10000", "tspan-100000", "svgz-10000", "image-10000"] {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "decode::tests::ds2_deeply_nested_svg_is_an_error_not_a_crash", "--nocapture", "--test-threads=1"])
-                .env(CHILD, case)
-                .output()
-                .unwrap();
-            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            println!("{case}: {:?} {}", out.status, text.lines().filter(|l| l.starts_with("ds2") || l.contains("overflow")).collect::<Vec<_>>().join(" "));
-            if !(out.status.success() && text.contains("1 passed")) {
-                failed.push(format!("{case}: {:?}", out.status));
-            }
-        }
-        assert!(failed.is_empty(), "readings that did not end with an error: {failed:?}");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "decode::tests::ds2_deeply_nested_svg_is_an_error_not_a_crash", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        // The last case named is the one that aborted, if one did.
+        assert!(out.status.success() && text.contains("1 passed"), "{:?}\n{text}", out.status);
     }
 }
