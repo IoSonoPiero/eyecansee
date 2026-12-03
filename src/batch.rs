@@ -933,6 +933,8 @@ mod tests {
     /// A picture of a server named \"Beach 12:30.jpg\" converted into a folder of Windows: the new
     /// name keeps the \":\", which Windows takes as a hidden stream of an empty file \"Beach 12\"
     /// (audit 2.4, DS6). It is left out, said with its name, nothing written; elsewhere it is saved.
+    /// Not on Windows, where the original itself cannot be made with that name.
+    #[cfg(unix)]
     #[test]
     fn a_name_windows_cannot_hold_is_left_out() {
         let dir = std::env::temp_dir().join(format!("eyecansee-batch-windows-name-{}", std::process::id()));
