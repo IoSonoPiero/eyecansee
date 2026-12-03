@@ -554,18 +554,53 @@ pub(crate) const SVG_MAX_DEPTH: usize = 128;
 
 /// The SVG or SVGZ `bytes` read by usvg as `Tree::from_data` reads them, but refused when nested
 /// beyond `SVG_MAX_DEPTH`, with the error usvg gives for groups too deep. An SVG embedded in it (an
-/// image, by a data address or a file) as deep is left out, as usvg leaves out one it cannot read.
+/// image, by a data address or a file) is read while the file around it is: their levels count
+/// together, and one that would go beyond is left out, as usvg leaves out one it cannot read.
 fn svg_tree(bytes: &[u8], options: usvg::Options<'static>) -> std::result::Result<usvg::Tree, usvg::Error> {
     let text = svg_text(bytes)?;
-    let doc = svg_document(&text)?;
+    let (doc, depth) = svg_document(&text)?;
+    let _levels = SvgLevels::take(depth).ok_or(usvg::roxmltree::Error::NodesLimitReached)?;
     let images = usvg::ImageHrefResolver::default();
     let (data, string) = (images.resolve_data, images.resolve_string);
-    let deep = |bytes: &[u8]| svg_text(bytes).is_ok_and(|t| matches!(svg_document(&t), Err(usvg::Error::ParsingFailed(usvg::roxmltree::Error::NodesLimitReached))));
+    // `None`: not an SVG, left to usvg. An empty `Some`: an SVG too deep here.
+    let levels = |bytes: &[u8]| svg_text(bytes).ok().and_then(|t| svg_document(&t).ok().map(|(_, depth)| SvgLevels::take(depth)));
     let resolver = usvg::ImageHrefResolver {
-        resolve_data: Box::new(move |mime, bytes, o| if deep(&bytes) { None } else { data(mime, bytes, o) }),
-        resolve_string: Box::new(move |href, o| if std::fs::read(o.get_abs_path(std::path::Path::new(href))).is_ok_and(|b| deep(&b)) { None } else { string(href, o) }),
+        resolve_data: Box::new(move |mime, bytes, o| match levels(&bytes) {
+            Some(None) => None,
+            _levels => data(mime, bytes, o),
+        }),
+        resolve_string: Box::new(move |href, o| match std::fs::read(o.get_abs_path(std::path::Path::new(href))).ok().and_then(|b| levels(&b)) {
+            Some(None) => None,
+            _levels => string(href, o),
+        }),
     };
     usvg::Tree::from_xmltree(&doc, &usvg::Options { image_href_resolver: resolver, ..options })
+}
+
+thread_local! {
+    /// The levels of the SVGs being read on this thread: a file, the SVG embedded in it, the one
+    /// embedded in that… usvg reads each inside the reading of the one around it.
+    static SVG_LEVELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `depth` levels taken on this thread's `SVG_LEVELS` while it lives, if all of them stay within
+/// `SVG_MAX_DEPTH`.
+struct SvgLevels(usize);
+
+impl SvgLevels {
+    fn take(depth: usize) -> Option<Self> {
+        let all = SVG_LEVELS.get() + depth;
+        (all <= SVG_MAX_DEPTH).then(|| {
+            SVG_LEVELS.set(all);
+            Self(depth)
+        })
+    }
+}
+
+impl Drop for SvgLevels {
+    fn drop(&mut self) {
+        SVG_LEVELS.set(SVG_LEVELS.get() - self.0);
+    }
 }
 
 /// The text of an SVG, unzipped if it is an SVGZ.
@@ -577,23 +612,40 @@ fn svg_text(bytes: &[u8]) -> std::result::Result<std::borrow::Cow<'_, str>, usvg
     std::str::from_utf8(bytes).map(Into::into).map_err(|_| usvg::Error::NotAnUtf8Str)
 }
 
-/// `text` parsed as usvg parses it, refused when nested beyond `SVG_MAX_DEPTH` (counted without a
-/// recursion: the parser has none either).
-fn svg_document(text: &str) -> std::result::Result<usvg::roxmltree::Document<'_>, usvg::Error> {
+/// `text` parsed as usvg parses it, with how deep its elements nest. A `<use>` holds a copy of
+/// what it names, as usvg reads it: a chain of 200 of them, flat in the file, overflowed the stack.
+fn svg_document(text: &str) -> std::result::Result<(usvg::roxmltree::Document<'_>, usize), usvg::Error> {
     let doc = usvg::roxmltree::Document::parse_with_options(text, usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })?;
-    // In document order a parent comes before its children: the depth of each element from its
-    // parent's, by node number.
-    let mut depths = vec![0usize; doc.descendants().map(|n| n.id().get_usize() + 1).max().unwrap_or(0)];
-    let mut deepest = 0;
-    for n in doc.descendants().filter(|n| n.is_element()) {
-        let depth = n.parent().map_or(0, |p| depths[p.id().get_usize()]) + 1;
-        depths[n.id().get_usize()] = depth;
-        deepest = deepest.max(depth);
+    let depth = svg_depth(&doc);
+    Ok((doc, depth))
+}
+
+/// The levels of `doc`'s elements, `<use>` through what it names, counted without a recursion
+/// (the parser has none either). A `<use>` that names its own ancestor counts nothing more: usvg
+/// leaves those out.
+fn svg_depth(doc: &usvg::roxmltree::Document) -> usize {
+    use usvg::roxmltree::Node;
+    let named: std::collections::HashMap<&str, Node> = doc.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
+    let target = |n: Node| {
+        let href = n.attribute(("http://www.w3.org/1999/xlink", "href")).or_else(|| n.attribute("href"))?;
+        (n.has_tag_name("use")).then(|| named.get(href.strip_prefix('#')?).copied()).flatten()
+    };
+    let size = doc.descendants().map(|n| n.id().get_usize() + 1).max().unwrap_or(0);
+    // Each element's levels, itself and below it; `opened` while those below are counted.
+    let (mut levels, mut opened) = (vec![None; size], vec![false; size]);
+    let mut stack = vec![(doc.root_element(), false)];
+    while let Some((n, counted_below)) = stack.pop() {
+        let i = n.id().get_usize();
+        let below = n.children().filter(Node::is_element).chain(target(n));
+        if counted_below {
+            levels[i] = Some(1 + below.filter_map(|c| levels[c.id().get_usize()]).max().unwrap_or(0));
+        } else if levels[i].is_none() && !opened[i] {
+            opened[i] = true;
+            stack.push((n, true));
+            stack.extend(below.map(|c| (c, false)));
+        }
     }
-    if deepest > SVG_MAX_DEPTH {
-        return Err(usvg::roxmltree::Error::NodesLimitReached.into());
-    }
-    Ok(doc)
+    levels[doc.root_element().id().get_usize()].unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1315,7 +1367,8 @@ pub(crate) mod tests {
     /// elements of the kind one inside the other, in the root. `g`: groups around a square; `o`:
     /// groups with an opacity (drawn each on a layer of its own); `svg`: SVGs in SVGs; `a`: links;
     /// `tspan`: spans of a text; `svgz`: those spans gzipped; `image`: those spans in an SVG
-    /// embedded (a data address) in an SVG one level deep.
+    /// embedded (a data address) in an SVG one level deep; `chain`: SVGs embedded `levels` times,
+    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before.
     fn ds2_svg(case: &str) -> (Vec<u8>, usize) {
         let (kind, levels) = case.split_once('-').unwrap();
         let levels: usize = levels.parse().unwrap();
@@ -1340,13 +1393,29 @@ pub(crate) mod tests {
                 gz.write_all(&svg(&body)).unwrap();
                 (gz.finish().unwrap(), depth)
             }
-            "image" => {
-                use base64::Engine;
-                let inner = base64::engine::general_purpose::STANDARD.encode(svg(&body));
-                (svg(&format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{inner}"/>"#)), 2)
+            "image" => (svg(&ds2_image(&svg(&body))), 2),
+            // Groups each holding a `<use>` of the one before, flat in the file.
+            "use" => {
+                let chain: String = (1..=levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, k - 1)).collect();
+                (svg(&format!(r##"<defs><g id="u0">{square}</g>{chain}</defs><use href="#u{levels}"/>"##)), 2 * levels + 4)
+            }
+            // Each SVG within the limit, in groups up to it around the next one.
+            "chain" => {
+                let mut file = svg(square);
+                for _ in 0..levels {
+                    let around = SVG_MAX_DEPTH - 2;
+                    file = svg(&("<g>".repeat(around) + &ds2_image(&file) + &"</g>".repeat(around)));
+                }
+                (file, SVG_MAX_DEPTH)
             }
             _ => (svg(&body), depth),
         }
+    }
+
+    /// An image of `svg`, by a data address.
+    fn ds2_image(svg: &[u8]) -> String {
+        use base64::Engine;
+        format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{}"/>"#, base64::engine::general_purpose::STANDARD.encode(svg))
     }
 
     /// Audit 27/11, DS2: SVGs with their elements nested deep, read by the functions of the viewer
@@ -1355,7 +1424,8 @@ pub(crate) mod tests {
     /// program sets another. The cases run in a child process of this test binary, because an
     /// overflowed stack aborts the whole process (it did, before `SVG_MAX_DEPTH`, from 700 groups
     /// or 400 spans). A file nested `SVG_MAX_DEPTH` levels deep is read, a deeper one refused with
-    /// an error, never an abort; an SVG embedded too deep is left out of the file around it.
+    /// an error, never an abort; an SVG embedded too deep, or deeper than the file around it
+    /// leaves room for, is left out of it (12 embedded in each other, 126 levels each, aborted).
     #[test]
     fn ds2_deeply_nested_svg_is_an_error_not_a_crash() {
         const CHILD: &str = "EYECANSEE_TEST_DS2_CHILD";
@@ -1363,7 +1433,7 @@ pub(crate) mod tests {
             // Each kind as deep as allowed (read), one level deeper (refused), and far deeper.
             let at = |kind: &str, more: usize| format!("{kind}-{}", SVG_MAX_DEPTH + more - ds2_svg(&format!("{kind}-0")).1);
             let edges = ["g", "o", "svg", "a", "tspan", "svgz"].into_iter().flat_map(|k| [at(k, 0), at(k, 1)]);
-            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000"].map(String::from);
+            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-62", "use-63", "use-200"].map(String::from);
             for case in edges.chain(far) {
                 let (bytes, depth) = ds2_svg(&case);
                 let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
