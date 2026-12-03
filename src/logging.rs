@@ -481,6 +481,38 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Audit 27/11, DS5: the log has paths, file names, servers, users and the phone's serial in
+    /// it, so only the user may read it: the files of the switch and the file of `EYECANSEE_LOG`
+    /// are made `0600`, the folder of the logs `0700`, also when it was already there (as up to
+    /// 0.79.0, `0755`).
+    #[test]
+    #[cfg(unix)]
+    fn audit_ds5_only_the_user_reads_the_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = test_dir("private");
+        let logs = dir.join("data").join(FOLDER);
+        let mut r = Rolling::new(logs.clone(), fixed);
+        r.keep();
+        r.write(b"a line\n").unwrap();
+        let file = r.file.as_ref().unwrap().1.clone();
+        drop(r);
+        let (new_folder, new_file) = (mode(&logs), mode(&file));
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut r = Rolling::new(logs.clone(), fixed);
+        r.keep();
+        drop(r);
+        let old_folder = mode(&logs);
+        let by_variable = dir.join("by-variable.log");
+        drop(Sink::new(Target::File(by_variable.clone())));
+        let variable_file = mode(&by_variable);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(new_file, 0o600, "a file of the switch");
+        assert_eq!(new_folder, 0o700, "the folder of the logs, made");
+        assert_eq!(old_folder, 0o700, "the folder of the logs, already there");
+        assert_eq!(variable_file, 0o600, "the file of EYECANSEE_LOG");
+    }
+
     /// The folder of the logs is next to the components, in the app's data folder.
     #[test]
     fn the_folder_is_in_the_data_folder() {
