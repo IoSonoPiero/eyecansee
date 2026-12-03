@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
 /// (Unix seconds, latitude, longitude, altitude in metres).
 pub type Point = (i64, f64, f64, f64);
@@ -32,6 +32,10 @@ pub fn db_of(video: &Path) -> Option<std::path::PathBuf> {
 
 fn read(db: &Path, start: i64, end: i64) -> rusqlite::Result<Vec<Point>> {
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // The file comes from a card, not from us: its views and generated columns may only use
+    // what SQLite marks as harmless (the bundled SQLite trusts the schema by default).
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     let mut q = conn.prepare(
         "SELECT timestamp_s, latitude_e6, longitude_e6, altitude_dm FROM gps_track \
          WHERE timestamp_s BETWEEN ?1 AND ?2 ORDER BY timestamp_s",
