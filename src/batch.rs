@@ -588,6 +588,9 @@ pub struct Progress {
     pub bytes_after: AtomicU64,
     /// A size could not be read: the summary leaves the sizes out.
     pub bytes_unknown: AtomicBool,
+    /// The destination is a folder of Windows, which cannot hold some names of a phone or a
+    /// server (`source::windows_name`); set by `run`, by the tests on any system.
+    pub(crate) to_windows: AtomicBool,
 }
 
 impl Progress {
@@ -913,6 +916,52 @@ mod tests {
         assert!(p.saved.lock().unwrap().is_empty());
         assert_eq!(std::fs::read(dir.join("out/a.png")).unwrap(), b"the one that is there");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A picture of a server named \"Beach 12:30.jpg\" converted into a folder of Windows: the new
+    /// name keeps the \":\", which Windows takes as a hidden stream of an empty file \"Beach 12\"
+    /// (audit 2.4, DS6). It is left out, said with its name, nothing written; elsewhere it is saved.
+    #[test]
+    fn a_name_windows_cannot_hold_is_left_out() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-windows-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8, y as u8, 9])));
+        std::fs::write(dir.join("Beach 12:30.jpg"), file(&img, image::ImageFormat::Jpeg)).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for windows in [true, false] {
+            let p = Arc::new(Progress::default());
+            p.to_windows.store(windows, Ordering::Relaxed);
+            let to = Dest { op: op.clone(), dir: "out/".into(), create: false, home: false };
+            let job = Job { format: Some(Format::Png), ..Default::default() };
+            rt.block_on(run(&op, vec!["Beach 12:30.jpg".into()], to, job, p.clone()));
+            let written: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().flatten().map(|e| e.file_name()).collect();
+            if windows {
+                assert!(p.saved.lock().unwrap().is_empty() && written.is_empty(), "{written:?}");
+                assert_eq!(*p.failed.lock().unwrap(), [(crate::fault::NAME_NOT_HERE, "Beach 12:30.png".to_string())]);
+            } else {
+                assert_eq!(*p.saved.lock().unwrap(), ["out/Beach 12:30.png"]);
+                assert!(p.failed.lock().unwrap().is_empty());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The names of the files of a video or an audio file keep the \":\" of the original's (audit
+    /// 2.4): Windows cannot hold them, so they are asked before the work (`Progress::fits`).
+    #[test]
+    fn video_and_audio_names_keep_the_colon() {
+        let sound = crate::audio_convert::Sound { format: 0, quality: crate::ffmpeg::Quality::Medium };
+        let names = [
+            ext("Beach 12:30.mov", "mp4"),
+            crate::audio_convert::new_name("Beach 12:30.wav", sound),
+            crate::audio_job::new_names(crate::audio_job::AudioJob::Strip, "Beach 12:30.mp4", &["aac".into()], &Default::default()).remove(0),
+            crate::audio_job::new_names(crate::audio_job::AudioJob::Extract, "Beach 12:30.mp4", &["aac".into()], &Default::default()).remove(0),
+        ];
+        for name in names {
+            assert!(name.starts_with("Beach 12:30.") && !source::windows_name(&name), "{name}");
+        }
     }
 
     /// Convert and Resize leave out a picture too large for the memory of this computer, told from

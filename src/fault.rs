@@ -28,6 +28,11 @@ pub(crate) const SERVER_CUT: &str = "error-server-cut";
 /// unchanged; sent as "name\u{1}why", said with the name, as `SERVER_CUT`.
 pub(crate) const REPLACED_TRASH: &str = "error-replaced-trash";
 
+/// A new file not written because the folder cannot hold its name, with the name: one of a
+/// phone or a server that Windows does not take (`source::new_name_fits`, audit 2.4). Said as
+/// the system's own refusal of a name (`Kind::BadName`).
+pub(crate) const NAME_NOT_HERE: &str = "fault-bad-name";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
     id == SERVER_CUT || id == REPLACED_TRASH
