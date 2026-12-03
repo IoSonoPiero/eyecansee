@@ -431,6 +431,19 @@ impl Server {
     /// otherwise LIST. A small file of MLSD may be a link: then one LIST of the folder tells the
     /// links (`listing::mark_links`), never a request for each item.
     async fn entries(&self, dir: &str) -> Result<Vec<Item>, Error> {
+        self.entries_for(dir, false).await
+    }
+
+    /// `entries` for going down the folders (`walk`, `delete_but`): a folder of MLSD may be a
+    /// link too (pyftpdlib, ProFTPD with `ShowSymlinks off`, Pure-FTPd with `-b` follow it), so
+    /// one LIST tells the links among the folders as well (audit 27/11 DS7: the deletion went
+    /// down such a link and deleted what is in the folder it leads to).
+    async fn entries_below(&self, dir: &str) -> Result<Vec<Item>, Error> {
+        self.entries_for(dir, true).await
+    }
+
+    /// `entries`; `folders`: a folder of MLSD may be a link (`entries_below`).
+    async fn entries_for(&self, dir: &str, folders: bool) -> Result<Vec<Item>, Error> {
         let (text, mlsd) = with!(self, dir, |c| async {
             match self.listing(&mut c.s, "MLSD", dir).await {
                 Ok(text) => Ok((text, true)),
@@ -442,7 +455,7 @@ impl Server {
         }
         .await)?;
         let mut items = listing::items(&text, mlsd);
-        if mlsd && listing::may_hide_links(&items) {
+        if mlsd && listing::may_hide_links(&items, folders) {
             match with!(self, dir, |c| self.listing(&mut c.s, "LIST", dir).await) {
                 Ok(list) => listing::mark_links(&mut items, &list),
                 Err(e) => log!("ftp: LIST of {dir:?} for the links failed: {e:?}"),
@@ -658,11 +671,11 @@ impl Server {
     /// the folder went.
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let mut emptied = true;
-        for f in self.entries(path).await? {
+        for f in self.entries_below(path).await? {
             let child = format!("{path}{}", f.name);
             if kept.contains(&child) {
                 emptied = false;
-            } else if f.dir {
+            } else if f.dir && !f.link {
                 // A symlink is removed, never followed.
                 emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
             } else {
@@ -695,7 +708,7 @@ impl Server {
             }
             crate::source::too_deep(dir, &d)?;
             *p.current.lock().unwrap() = d.clone();
-            for f in self.entries(&d).await? {
+            for f in self.entries_below(&d).await? {
                 let path = format!("{d}{}", f.name);
                 if self.entry_is_dir(&path, &f).await {
                     if f.link {

@@ -63,17 +63,19 @@ pub(super) fn items(text: &str, mlsd: bool) -> Vec<Item> {
     lines.filter_map(|l| parse(l, mlsd)).filter(|f| f.name != "." && f.name != "..").collect()
 }
 
-/// Whether a listing of MLSD may hold a link seen as a file: a file small enough to be one.
-pub(super) fn may_hide_links(items: &[Item]) -> bool {
-    items.iter().any(|f| !f.dir && !f.link && f.size <= LINK_SIZE)
+/// Whether a listing of MLSD may hold a link seen as a file: a file small enough to be one; with
+/// `folders`, also one seen as a folder: any folder (a server that follows the link in MLSD gives
+/// the folder it leads to, `type=dir`, audit 27/11 DS7).
+pub(super) fn may_hide_links(items: &[Item], folders: bool) -> bool {
+    items.iter().any(|f| !f.link && if f.dir { folders } else { f.size <= LINK_SIZE })
 }
 
-/// The items of MLSD that the LIST of the same folder (`list`) says are links, marked so. An item
-/// LIST does not show (or a LIST not understood) stays as MLSD gave it.
+/// The items of MLSD that the LIST of the same folder (`list`) says are links, marked so, files
+/// and folders. An item LIST does not show (or a LIST not understood) stays as MLSD gave it.
 pub(super) fn mark_links(items: &mut [Item], list: &str) {
     let links: Vec<String> = self::items(list, false).into_iter().filter(|f| f.link).map(|f| f.name).collect();
-    for f in items.iter_mut().filter(|f| !f.dir && links.contains(&f.name)) {
-        log!("ftp: {:?} is a link (LIST), MLSD said a file", f.name);
+    for f in items.iter_mut().filter(|f| !f.link && links.contains(&f.name)) {
+        log!("ftp: {:?} is a link (LIST), MLSD said a {}", f.name, if f.dir { "folder" } else { "file" });
         f.link = true;
     }
 }
@@ -109,7 +111,7 @@ mod tests {
     fn link_hidden_in_mlsd() {
         let mut found = items(MLSD, true);
         assert!(found.iter().all(|f| !f.link && !f.dir), "MLSD alone does not tell it: {found:?}");
-        assert!(may_hide_links(&found));
+        assert!(may_hide_links(&found, false));
         mark_links(&mut found, LIST);
         let links: Vec<&str> = found.iter().filter(|f| f.link).map(|f| f.name.as_str()).collect();
         assert_eq!(links, ["self"]);
@@ -120,7 +122,18 @@ mod tests {
     #[test]
     fn no_list_for_photos_and_folders() {
         let found = items("Type=file;Size=482493;Modify=20261121082501; uno.jpg\r\nType=dir;Size=0;Modify=20261121082501; sub\r\n", true);
-        assert!(!may_hide_links(&found));
-        assert!(may_hide_links(&items("Type=file;Size=4096;Modify=20261121082501; a.xmp\r\n", true)));
+        assert!(!may_hide_links(&found, false));
+        assert!(may_hide_links(&items("Type=file;Size=4096;Modify=20261121082501; a.xmp\r\n", true), false));
+    }
+
+    /// Audit 27/11 DS7: going down the folders, a folder of MLSD may be a link (pyftpdlib follows
+    /// it: `type=dir`); LIST says it is one, and it is marked so, still a folder.
+    #[test]
+    fn link_to_a_folder_hidden_in_mlsd() {
+        let mut found = items("modify=20261203100000;perm=elcmdf;type=dir;unique=803g6; link\r\nmodify=20261203100000;perm=elcmdf;type=dir;unique=803g3; sub\r\n", true);
+        assert!(!may_hide_links(&found, false) && may_hide_links(&found, true));
+        mark_links(&mut found, "lrwxrwxrwx   1 me       users           7 Dec 03 10:00 link -> /target\r\ndrwxr-xr-x   2 me       users        4096 Dec 03 10:00 sub\r\n");
+        let marked: Vec<(&str, bool, bool)> = found.iter().map(|f| (f.name.as_str(), f.dir, f.link)).collect();
+        assert_eq!(marked, [("link", true, true), ("sub", true, false)]);
     }
 }
