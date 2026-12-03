@@ -51,6 +51,10 @@ pub struct Settings {
     pub show: Show,
     pub thumb_maintenance: bool,
     pub thumb_cache_mb: u32,
+    /// Space for the copies of the files opened from phones and servers (`open_copy`, #357), in
+    /// `copies_unit`.
+    pub copies_space: u32,
+    pub copies_unit: SpaceUnit,
     pub window_start: WindowStart,
     /// Size in logical points and state at closing, used with `WindowStart::Remember`.
     pub window_size: Option<[f32; 2]>,
@@ -69,6 +73,8 @@ pub struct Settings {
     /// Volume of the videos, 0-100, and sound off: as left in the viewer.
     pub video_volume: u32,
     pub video_mute: bool,
+    /// The bar under a video writes the time left in place of the length (#374): the length at first.
+    pub video_time_left: bool,
     /// Slideshow: seconds each image stays, the passage between images, start again after the last.
     pub slideshow_secs: f32,
     pub slideshow_fade: crate::slideshow::Fade,
@@ -237,6 +243,21 @@ impl Show {
     }
 }
 
+/// The unit of a space chosen in Options.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceUnit {
+    Mb,
+    #[default]
+    Gb,
+}
+
+impl SpaceUnit {
+    pub fn bytes(self, n: u32) -> u64 {
+        u64::from(n) << if self == SpaceUnit::Gb { 30 } else { 20 }
+    }
+}
+
 /// How the window opens: one choice at a time.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
@@ -273,6 +294,8 @@ impl Default for Settings {
             show: Show::All,
             thumb_maintenance: false,
             thumb_cache_mb: 1024,
+            copies_space: 2,
+            copies_unit: SpaceUnit::Gb,
             window_start: WindowStart::Remember,
             window_size: None,
             window_maximized: false,
@@ -284,6 +307,7 @@ impl Default for Settings {
             video_engine: EngineChoice::SystemIfRecent,
             video_volume: 100,
             video_mute: false,
+            video_time_left: false,
             slideshow_secs: 5.0,
             slideshow_fade: crate::slideshow::Fade::Cross,
             slideshow_loop: true,
@@ -549,6 +573,16 @@ mod tests {
         assert_eq!(again.upgraded().edit_styles[0].1.opacity, 0.4);
     }
 
+    /// #357: the space of the copies of files from phones and servers, 2 GB unless chosen, in MB
+    /// or GB as written.
+    #[test]
+    fn space_of_the_copies() {
+        let s = Settings::default();
+        assert_eq!(s.copies_unit.bytes(s.copies_space), 2 << 30);
+        let s: Settings = serde_json::from_str(r#"{"copies_space": 500, "copies_unit": "mb"}"#).unwrap();
+        assert_eq!(s.copies_unit.bytes(s.copies_space), 500 << 20);
+    }
+
     /// A settings.json written by 0.76.0 (no editor keys): the editor behaves as in 0.76.0, the
     /// page open after saving and Save copy as the main save (issues #95, #96).
     #[test]
@@ -556,7 +590,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

@@ -148,6 +148,20 @@ fn same_item(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
+/// Sets a file's modification date, opening it only to write its attributes (read-only files
+/// too: on Linux the owner may set the dates of a file opened for reading).
+pub(crate) fn set_modified(path: &Path, t: std::time::SystemTime) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let f = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
+        std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).open(path)?
+    };
+    #[cfg(not(windows))]
+    let f = std::fs::File::open(path)?;
+    f.set_modified(t)
+}
+
 /// Sets a file's creation date, opening it only to write its attributes (read-only files too).
 #[cfg(windows)]
 fn set_created(path: &Path, t: std::time::SystemTime) -> std::io::Result<()> {
@@ -246,6 +260,28 @@ mod tests {
         assert!(top.join("folder").join(TRASH_DIR).join("inner").symlink_metadata().unwrap().is_symlink());
         assert!(top.join("real/a.jpg").exists() && top.join("real/sub/b.jpg").exists());
         std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// The modification date set on a read-only file too (a copy of one: the paste gives it the
+    /// original's date, notes/bozze/issue-data-di-modifica.md); on Windows through a handle that
+    /// only writes the attributes.
+    #[test]
+    fn modified_date_of_a_read_only_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-modified-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"a").unwrap();
+        let mut read_only = std::fs::metadata(&file).unwrap().permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&file, read_only.clone()).unwrap();
+        let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(981_173_106);
+        super::set_modified(&file, then).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), then);
+        #[allow(clippy::permissions_set_readonly_false)]
+        read_only.set_readonly(false);
+        std::fs::set_permissions(&file, read_only).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A file renamed over another takes its place with the new content; on Windows it keeps the

@@ -8,6 +8,8 @@
 # Output: target/mpv-linux/libmpv-linux-x64-<mpv>-<rev>.tar.gz (libmpv.so.2 and the few libraries it
 # needs that a desktop may lack, with RUNPATH $ORIGIN).
 set -euo pipefail
+# From the repository's folder wherever it is started: podman mounts it (audit 7.6).
+cd "$(dirname "$0")/.."
 MPV=0.42.0 FFMPEG=9.1 DAV1D=1.5.5 PLACEBO=7.387.0 MESON=1.12.1
 # The build of this mpv version: one more when a library inside changes (2: dav1d 1.5.5, #172;
 # 3: FFmpeg 9.1, #172).
@@ -35,7 +37,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq build-essential nasm curl git pkg-config ninja-build python3 python3-pip patchelf \
     libass-dev libpulse-dev libasound2-dev zlib1g-dev >/dev/null
-source "$(dirname "$0")/fetch.sh"
+source tools/fetch.sh
 
 B=$(mktemp -d -p /cache)  # not /tmp: meson copies its per-container SELinux label
 trap 'rm -rf "$B"' EXIT

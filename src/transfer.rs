@@ -22,6 +22,7 @@ pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
 pub(crate) use through_pc::remove_left;
 
+use crate::replaced::Renamed;
 use names::Names;
 
 /// What Ctrl+C or Ctrl+X took: the source it came from, which can be different from the one
@@ -35,6 +36,26 @@ pub struct Clip {
     pub cut: bool,
     /// The text put on the system clipboard with the copy (the paths, one per line).
     pub text: String,
+}
+
+/// Where a paste goes: a place (its store and `base`) and a folder of it. Ctrl+V pastes into the
+/// place open; a drop (#362) also into another one of the left panel. `home`: the folder is the
+/// server's home, asked first (a saved server without a folder of its own).
+#[derive(Clone)]
+pub struct Dest {
+    pub op: Store,
+    pub base: String,
+    pub dir: String,
+    pub home: bool,
+}
+
+/// The folder of `to`, its server's home asked when it is that.
+pub async fn dest_dir(to: &Dest) -> Result<String, Error> {
+    match &to.op {
+        Store::Sftp(server) if to.home => server.home().await,
+        Store::Ftp(server) if to.home => server.home().await,
+        _ => Ok(to.dir.clone()),
+    }
 }
 
 /// Ctrl+V pastes the items only while the system clipboard still holds `copied`, the text of
@@ -268,7 +289,7 @@ async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool), plan: Ve
             *p.current.lock().unwrap() = name(&src).to_string();
             let made = (!src.is_empty()).then(|| dest.clone());
             let folder = src.ends_with('/');
-            match renamed_on_device(clip, (to, to_dir, &mut told), (src, dest, exists, sides), gone).await? {
+            match renamed_on_device(clip, (to, to_dir, &mut told), (src, dest, exists, sides), (gone, p)).await? {
                 Some(entry) => {
                     p.total.fetch_sub(size, Ordering::Relaxed);
                     p.files_total.fetch_sub(1, Ordering::Relaxed);
@@ -353,6 +374,10 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         let (src, dest, _, sides) = item;
         if !src.is_empty() && copied.contains(src) {
             p.made.lock().unwrap().push(dest.clone());
+            // A folder merged into one there: its files and folders made were told one by one.
+            if !(item.2 && src.ends_with('/')) {
+                p.arrived(src, dest);
+            }
         }
         // Moved between devices: the original goes only once all of it has been copied, its
         // sidecars before it (stopped between the two, the photo stays with no sidecar of its
@@ -385,6 +410,9 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
     for (i, (from, dest, size)) in list.into_iter().enumerate() {
         if from.ends_with('/') {
             if merging {
+                if i > 0 && there.has(to, &dest).await == Some(false) {
+                    p.made_dir(&from, &dest);
+                }
                 there.made(to, &dest).await;
             }
             to.create_dir(&dest).await?;
@@ -402,6 +430,14 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
             };
             match copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
                 Ok(()) => {}
+                // The trash refused the file it would replace (#377): left out, said at the end.
+                Err(Fail::Stop(e)) if e.0 == crate::fault::REPLACED_TRASH => {
+                    p.not_replaced.lock().unwrap().push((from.clone(), dest.clone(), e));
+                    if i < photos && !sides.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
                 Err(Fail::Stop(e)) => return Err(e),
                 Err(Fail::Source(e)) => {
                     left_out(&clip.op, &from, e, p).await?;
@@ -413,6 +449,10 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 }
             }
             keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
+            // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
+            if merging || i >= photos {
+                p.arrived(&from, &dest);
+            }
             if i < photos {
                 p.files.fetch_add(1, Ordering::Relaxed);
             }
@@ -473,7 +513,7 @@ fn skips(clip: &Clip, here: &HashSet<String>, choices: &HashMap<String, Choice>)
 /// alone once the photo moved. `told`: the folders of the files already told apart from `to_dir`
 /// (`originals::not_the_same`), once per folder: whether `to_dir` is the folder of a file reached
 /// through a link does not change from one file to the next.
-async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut HashSet<String>), (src, dest, mut exists, sides): Planned, gone: &mut Vec<String>) -> Result<Option<Planned>, Error> {
+async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut HashSet<String>), (src, dest, mut exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
     // Phones, servers and gvfs rename only onto a free name: what is there goes first.
     let overwrites = |d: &str| to.local_file(d).is_none() || to.gvfs(d);
     // On this computer a rename replaces a file: one not seen as there, as one with other capitals
@@ -491,19 +531,25 @@ async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut 
         exists = false;
     }
     let thumb = (!src.ends_with('/')).then(|| thumbcache::stored(&clip.base, &src)).flatten();
-    if clip.op.move_into(&src, to_dir, name(&dest)).await.is_err() {
-        return Ok(Some((src, dest, exists, sides)));
+    match crate::replaced::renamed(&clip.op, &src, (to, to_dir, &dest), exists, p).await? {
+        Renamed::Moved => {}
+        Renamed::Copy => return Ok(Some((src, dest, exists, sides))),
+        // Left where it is, with its sidecars, and said at the end: nothing to copy.
+        Renamed::Kept => return Ok(Some((String::new(), String::new(), false, Vec::new()))),
     }
     keep_thumbnail(thumb, &dest, None);
     gone.push(src.clone());
+    p.arrived(&src, &dest);
     let mut left = Vec::new();
     for (s, d, mut there) in sides {
         if there && overwrites(&d) {
             to.delete(&d, Deletion::Permanent).await?;
             there = false;
         }
-        if clip.op.move_into(&s, to_dir, name(&d)).await.is_err() {
-            left.push((s, d, there));
+        match crate::replaced::renamed(&clip.op, &s, (to, to_dir, &d), there, p).await? {
+            Renamed::Moved => p.arrived(&s, &d),
+            Renamed::Copy => left.push((s, d, there)),
+            Renamed::Kept => {}
         }
     }
     // The photo moved already: its sidecars are copied alone, as files of no photo, after it.
@@ -627,9 +673,10 @@ enum Fail {
     Stop(Error),
 }
 
-/// Whether the file `path` of the source was left out of the copy, not read (`Progress::failed`).
+/// Whether the file `path` of the source was left out of the copy: not read (`Progress::failed`),
+/// or the file it would replace kept by a trash that refused it (`Progress::not_replaced`).
 fn failed(path: &str, p: &Progress) -> bool {
-    p.failed.lock().unwrap().iter().any(|(f, _)| f == path)
+    p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
 }
 
 /// The file `src` that could not be read, `e`: left out, and the copy goes on, unless its folder
@@ -679,13 +726,32 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     if existed == Some(false) {
         claim(to, dest).map_err(Fail::Stop)?;
     }
-    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_file(to, dest, size, rx, existed)).await;
+    // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
+    let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
+    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away)).await;
+    let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
+    if read.is_ok() && write.is_ok() {
+        keep_date(from, src, to, dest).await;
+    }
     drop(writing);
     if to_phone && read.is_ok() && write.is_ok() && p.cancel.load(Ordering::Relaxed) {
         p.files.fetch_add(1, Ordering::Relaxed);
         return Err(Fail::Stop(("error-cancelled", String::new())));
     }
     outcome(read, write, &p.cancel)
+}
+
+/// The copy `dest` of `to` gets the modification date of `src` of `from`, both on this computer's
+/// disks, as File Explorer and GNOME Files do; set while the copy is still hidden from the listing
+/// (`writing_guard`), which so reads its own date (notes/bozze/issue-data-di-modifica.md). A copy
+/// whose date cannot be set stays whole: the log says it.
+async fn keep_date(from: &Store, src: &str, to: &Store, dest: &str) {
+    let local = |op: &Store, path: &str| op.local_file(path).filter(|_| !op.gvfs(path));
+    let (Some(a), Some(b)) = (local(from, src), local(to, dest)) else { return };
+    let set = tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified()).and_then(|t| crate::source::set_modified(&b, t))).await;
+    if let Ok(Err(e)) = set {
+        log!("paste: {dest:?} keeps the date of its copy: {e}");
+    }
 }
 
 /// What a copy of chunks came to, from its reading end and its writing end.
@@ -873,6 +939,45 @@ mod tests {
             assert!(!dir.join("a/x.jpg").exists());
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A copy, a copy over a file there and a move to another disk (copied, then removed) keep the
+    /// original's modification date, as File Explorer and GNOME Files: the copy gave it the date of
+    /// now (seen in winvm, 30/11; the same on Linux). Two sources on two folders are two disks to
+    /// the paste: it copies, it does not rename.
+    #[test]
+    fn copies_keep_the_date() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-transfer-date-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["one/a", "one/b", "two"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(981_173_106);
+        for f in ["one/a/x.jpg", "one/a/y.jpg"] {
+            std::fs::write(dir.join(f), f).unwrap();
+            std::fs::File::options().write(true).open(dir.join(f)).unwrap().set_modified(then).unwrap();
+        }
+        std::fs::write(dir.join("one/b/y.jpg"), b"old").unwrap();
+        let date = |f: &str| std::fs::metadata(dir.join(f)).unwrap().modified().unwrap();
+        let store = |d: &str| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.join(d).to_str().unwrap())).unwrap());
+        let (one, two) = (store("one"), store("two"));
+        let (base_one, base_two) = (format!("test-date-one-{}://", std::process::id()), format!("test-date-two-{}://", std::process::id()));
+        let clip = |paths: &[&str], cut| Clip { op: one.clone(), base: base_one.clone(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
+        rt.block_on(async {
+            // A copy into another folder, y.jpg over the one there.
+            let (_, r) = run(&clip(&["a/x.jpg", "a/y.jpg"], false), &one, &base_one, "b/", &HashMap::new(), &Progress::default()).await;
+            r.unwrap();
+            assert_eq!(std::fs::read(dir.join("one/b/y.jpg")).unwrap(), b"one/a/y.jpg");
+            assert_eq!((date("one/b/x.jpg"), date("one/b/y.jpg")), (then, then), "a copy, and a copy over a file");
+            // A move to another disk.
+            let (gone, r) = run(&clip(&["a/x.jpg"], true), &two, &base_two, "", &HashMap::new(), &Progress::default()).await;
+            r.unwrap();
+            assert_eq!(gone, ["a/x.jpg"]);
+            assert!(!dir.join("one/a/x.jpg").exists());
+            assert_eq!(date("two/x.jpg"), then, "a move to another disk");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A photo's sidecars (#24) follow it: a conflict of a sidecar's name is one of the photo, Keep
@@ -1346,7 +1451,7 @@ mod tests {
             assert_eq!(e.0, "error-exists");
             let clip = Clip { op: op.clone(), base: "test-claim://".into(), paths: vec!["a/x.jpg".into()], cut: true, text: String::new() };
             let planned = ("a/x.jpg".to_string(), "b/x.jpg".to_string(), false, Vec::new());
-            let e = renamed_on_device(&clip, (&op, "b/", &mut HashSet::new()), planned, &mut Vec::new()).await.unwrap_err();
+            let e = renamed_on_device(&clip, (&op, "b/", &mut HashSet::new()), planned, (&mut Vec::new(), &Progress::default())).await.unwrap_err();
             assert_eq!(e.0, "error-exists");
         });
         assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"there");

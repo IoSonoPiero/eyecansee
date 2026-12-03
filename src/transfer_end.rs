@@ -108,15 +108,19 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: &str, r: 
     }
     let links = transfer::links_to_say(r, p).unwrap_or_default();
     let (names, left, failed) = (p.refused.lock().unwrap(), p.left.lock().unwrap(), p.failed.lock().unwrap());
-    if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() {
+    let kept = p.not_replaced.lock().unwrap();
+    if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() {
         return None;
     }
+    // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
+    let kept = kept.iter().map(|(_, dest, (id, detail))| Entry { name: dest.clone(), why: detail.split_once('\u{1}').map_or(detail.as_str(), |(_, raw)| raw).to_string(), whole: Some(format!("{dest}: {}", i18n.error(id, detail).replace('\n', " "))) });
     let failed = failed.iter().map(|(path, (id, detail))| Entry { name: path.clone(), why: i18n.brief(id, detail).unwrap_or_default(), whole: Some(format!("{path}: {}", i18n.error(id, detail).replace('\n', " "))) });
     let parts = vec![
         Part::named(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, &links),
         Part::named(i18n, "name-refused-heading", "name-refused-why", &names),
         Part::named(i18n, "move-left-heading", "move-left-why", &left),
         Part::of(i18n, "copy-failed-heading", "copy-failed-why", failed.collect()),
+        Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     let title = match (r.is_ok(), cut) {
         (true, false) => "transfer-copied",
@@ -234,6 +238,21 @@ mod tests {
         assert!(two.copy.unwrap().ends_with("\n- a/c.jpg: timeout"));
     }
 
+    /// #377 (Piero, 30/11): the files a paste did not replace because the trash refused the file
+    /// there, under a heading of their own with the system's words; the copy itself worked.
+    #[test]
+    fn files_not_replaced_told() {
+        for (lang, title, heading) in [("en", "Copy finished", "1 file not replaced:"), ("it", "Copia finita", "1 file non sostituito:")] {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, "x.jpg\u{1}Permission denied".into())));
+            let n = super::transfer_notice(&crate::i18n::I18n::new(lang), false, "/b/", &Ok(()), &p).unwrap();
+            assert_eq!(n.title, title);
+            let text = plain(&n.text);
+            assert!(n.warning && text.contains(heading) && text.contains("- b/x.jpg: Permission denied"), "{text}");
+            assert!(n.copy.unwrap().contains("b/x.jpg: \"x.jpg\""), "the whole sentence in Copy");
+        }
+    }
+
     /// The end of a copy that left links to folders out (#183; L17 of 2026-11-21: it was the copy
     /// box staying, without Copy): a message as the others, the links counted in the heading and
     /// named in their order, why in a sentence, and at the end that the guide says more, with
@@ -338,7 +357,8 @@ mod tests {
     }
 
     /// Piero, 28/11: the bold of "To **folder**" is the message's at the end; the box of the copy
-    /// under way says the same words plainly, the folder as it is (a `*` and a `_` in its name).
+    /// under way says the same words plainly, the folder as it is (a `*` and a `_` in its name;
+    /// its name only since G3).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn copy_box_says_the_folder_plainly() {
@@ -356,8 +376,33 @@ mod tests {
         let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
         assert!(texts.contains(&h.app.i18n.t("transfer-copying").as_str()), "the copy box is not up: {texts:?}");
         let to = texts.iter().find(|t| t.starts_with("To ")).unwrap_or_else(|| panic!("no \"To\" line: {texts:?}"));
-        assert!(to.contains("cb/al*b_1") && !to.contains("**") && !to.contains('\\'), "{to}");
+        assert!(*to == "To al*b_1", "{to}");
         assert!(!texts.iter().any(|t| t.contains("**")), "stars painted: {texts:?}");
+    }
+
+    /// G3 (30/11): the copy box said "To" with the whole path, cut at the box's width, so the
+    /// destination folder of a long path was not seen ("In /home/…/tmp-verifica-grasset…"). It
+    /// says the name of the folder now, as file managers do, and the whole path in its tip.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn copy_box_names_the_destination_folder() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("transfer_end::tests::copy_box_names_the_destination_folder") {
+            return;
+        }
+        let deep = "cb-long/a_rather_long_folder_name_to_fill_the_box/another_long_folder_on_the_way/Arrivo_it";
+        let mut h = Harness::new(&folder(deep, &["a.jpg"]));
+        h.keep_painted = true;
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let p = std::sync::Arc::new(crate::transfer::Progress::default());
+            h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let head = h.app.i18n.t_plain("transfer-to", &[("dir", "")]);
+            let to = h.painted.iter().map(|(t, _)| t.as_str()).find(|t| t.starts_with(head.as_str())).unwrap_or_else(|| panic!("{lang}: no destination line: {:?}", h.painted));
+            assert_eq!(to, format!("{head}Arrivo_it"), "{lang}: the destination folder not seen whole");
+        }
     }
 
     /// #356: a long copy into a folder that is not the one open ends with Open the folder after

@@ -1,5 +1,6 @@
-# cargo deny (check.yml): known vulnerabilities and licences of the crates, on the two systems
-# EyeCanSee is built for. `cargo deny check advisories licenses` locally.
+# cargo deny (check.yml, at every push and once a week): known vulnerabilities, licences, banned
+# crates and sources of the crates, on the two systems EyeCanSee is built for.
+# `cargo deny check advisories licenses bans sources` locally.
 
 [graph]
 targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
@@ -54,3 +55,9 @@ exceptions = [
     # The Ubuntu font bundled by egui.
     { crate = "epaint_default_fonts", allow = ["Ubuntu-font-1.0"] },
 ]
+
+# Crates only from crates.io: a git dependency or another registry fails instead of a warning
+# (audit 7.9; the default only warns).
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -69,6 +69,33 @@ pub struct Progress {
     pub staging: Mutex<Option<Staging>>,
     /// A copy the phone makes by itself inside one storage: its window is a modal (`by_phone`).
     pub by_phone: ByPhone,
+    /// What the paste did, item by item, as it went (also when it stopped halfway), for Undo (#377).
+    pub did: Mutex<Vec<crate::file_undo::Did>>,
+    /// The undo of this paste, made at its end (`file_undo::seal`); unset when it did nothing.
+    pub undo: OnceLock<crate::file_undo::Last>,
+    /// What becomes of a file of this computer the paste replaces (#377): the app's go to the trash.
+    pub replaced: crate::replaced::Replaced,
+    /// Files not replaced because the trash refused the file there (#377, Piero, 30/11): source,
+    /// destination and why. The rest is pasted; a message at the end names them, and a move keeps
+    /// them where they were.
+    pub not_replaced: Mutex<Vec<(String, String, Error)>>,
+}
+
+impl Progress {
+    /// `from` arrived whole as `to` (`file_undo::Did::Item`).
+    pub(super) fn arrived(&self, from: &str, to: &str) {
+        self.did.lock().unwrap().push(crate::file_undo::Did::Item { from: from.to_string(), to: to.to_string() });
+    }
+
+    /// The file at `to`, replaced, went `away` (`file_undo::Did::Replaced`).
+    pub(crate) fn went(&self, to: &str, away: crate::replaced::Away) {
+        self.did.lock().unwrap().push(crate::file_undo::Did::Replaced { to: to.to_string(), away });
+    }
+
+    /// The folder `to` made by a merge for `from` (`file_undo::Did::Dir`).
+    pub(super) fn made_dir(&self, from: &str, to: &str) {
+        self.did.lock().unwrap().push(crate::file_undo::Did::Dir { from: from.to_string(), to: to.to_string() });
+    }
 }
 
 /// What the copy box shows (`Progress::phase`).

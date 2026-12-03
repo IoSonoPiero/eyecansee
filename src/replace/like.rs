@@ -1,0 +1,136 @@
+//! Windows (#377, Piero, 30/11): a file a paste replaces goes to the Recycle Bin, so `ReplaceFileW`
+//! (`local::put_over`) cannot give the new file what is not content of the old one. Given here as
+//! it did: the other streams (`Zone.Identifier`) not already in the new file, the creation time,
+//! the attributes and the permissions (the ACL). What the disk refuses is skipped, as
+//! `ReplaceFileW` did with `REPLACEFILE_IGNORE_ACL_ERRORS` and `REPLACEFILE_IGNORE_MERGE_ERRORS`.
+
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, GetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SetFileSecurityW, SetSecurityDescriptorControl, UNPROTECTED_DACL_SECURITY_INFORMATION};
+use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW, WIN32_FIND_STREAM_DATA};
+
+/// The attributes a file can be given back (the others belong to the disk: compressed, sparse…).
+const KEPT: u32 = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+
+/// What the old file has that is not content, read before it goes to the Recycle Bin.
+pub(super) struct Like {
+    attributes: Option<u32>,
+    created: Option<SystemTime>,
+    /// Its security descriptor, the DACL only, self-relative (`u64`s: aligned as it wants).
+    security: Option<Vec<u64>>,
+}
+
+fn wide(p: &Path) -> Vec<u16> {
+    p.as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// What `real` has, read now; its other streams copied into `temp` (the new file, whole, still
+/// under its hidden name), but not one `temp` has already.
+pub(super) fn take(real: &Path, temp: &Path) -> Like {
+    for stream in streams(real) {
+        let (from, to) = (with_stream(real, &stream), with_stream(temp, &stream));
+        if to.symlink_metadata().is_ok() {
+            continue;
+        }
+        if let Err(e) = std::fs::read(&from).and_then(|data| std::fs::write(&to, data)) {
+            log!("replace {real:?}: stream {stream:?} not kept: {e}");
+        }
+    }
+    // SAFETY: a NUL-terminated wide string alive for the call.
+    let attributes = unsafe { GetFileAttributesW(wide(real).as_ptr()) };
+    Like {
+        attributes: (attributes != INVALID_FILE_ATTRIBUTES).then_some(attributes & KEPT),
+        created: real.metadata().and_then(|m| m.created()).ok(),
+        security: security(real),
+    }
+}
+
+/// `like` given to `file`, the new file under its name now: creation time, then the attributes
+/// (read-only last of all), then the ACL, which may take away the right to change the rest.
+pub(super) fn give(like: &Like, file: &Path) {
+    use std::os::windows::fs::FileTimesExt;
+    if let Some(created) = like.created {
+        let r = std::fs::OpenOptions::new().write(true).open(file).and_then(|f| f.set_times(std::fs::FileTimes::new().set_created(created)));
+        if let Err(e) = r {
+            log!("replace {file:?}: creation time not kept: {e}");
+        }
+    }
+    let path = wide(file);
+    if let Some(attributes) = like.attributes {
+        let attributes = if attributes == 0 { FILE_ATTRIBUTE_NORMAL } else { attributes };
+        // SAFETY: a NUL-terminated wide string alive for the call.
+        if unsafe { SetFileAttributesW(path.as_ptr(), attributes) } == 0 {
+            log!("replace {file:?}: attributes not kept: {}", std::io::Error::last_os_error());
+        }
+    }
+    if let Some(sd) = &like.security {
+        let mut sd = sd.clone();
+        let sd = sd.as_mut_ptr() as *mut core::ffi::c_void;
+        let (mut control, mut revision) = (0u16, 0u32);
+        // SAFETY: a self-relative descriptor read by `GetFileSecurityW`, alive for the calls.
+        let read = unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) } != 0;
+        let protected = read && control & SE_DACL_PROTECTED != 0;
+        // `SetFileSecurityW` drops "auto-inherited" unless asked for it again (seen in winvm, 30/11).
+        if read && control & SE_DACL_AUTO_INHERITED != 0 {
+            // SAFETY: as above; the copy is ours to change.
+            unsafe { SetSecurityDescriptorControl(sd, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ) };
+        }
+        let info = DACL_SECURITY_INFORMATION | if protected { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
+        // SAFETY: as above, with a NUL-terminated wide string.
+        if unsafe { SetFileSecurityW(path.as_ptr(), info, sd) } == 0 {
+            log!("replace {file:?}: permissions not kept: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
+/// The DACL of `file`, as a self-relative security descriptor.
+pub(super) fn security(file: &Path) -> Option<Vec<u64>> {
+    let path = wide(file);
+    let mut need = 0u32;
+    // SAFETY: asking the size only: no buffer, length 0.
+    unsafe { GetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION, std::ptr::null_mut(), 0, &mut need) };
+    if need == 0 {
+        return None;
+    }
+    let mut buf = vec![0u64; (need as usize).div_ceil(8)];
+    // SAFETY: a buffer of at least `need` bytes, its length said.
+    let ok = unsafe { GetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut need) } != 0;
+    ok.then_some(buf)
+}
+
+/// The names of the other streams of `file` (":Zone.Identifier"), the main one left out.
+fn streams(file: &Path) -> Vec<OsString> {
+    let mut found = Vec::new();
+    let mut data = WIN32_FIND_STREAM_DATA::default();
+    // SAFETY: a NUL-terminated wide string and a struct of the kind asked, alive for the calls.
+    let find = unsafe { FindFirstStreamW(wide(file).as_ptr(), FindStreamInfoStandard, (&mut data as *mut WIN32_FIND_STREAM_DATA).cast(), 0) };
+    if find == INVALID_HANDLE_VALUE {
+        return found;
+    }
+    loop {
+        let len = data.cStreamName.iter().position(|&c| c == 0).unwrap_or(data.cStreamName.len());
+        let name = String::from_utf16_lossy(&data.cStreamName[..len]);
+        // "::$DATA" is the content; the others are ":name:$DATA".
+        if let Some(own) = name.strip_suffix(":$DATA").filter(|n| !n.is_empty() && *n != ":") {
+            found.push(OsString::from(own));
+        }
+        // SAFETY: the handle given by `FindFirstStreamW`, the same struct.
+        if unsafe { FindNextStreamW(find, (&mut data as *mut WIN32_FIND_STREAM_DATA).cast()) } == 0 {
+            break;
+        }
+    }
+    // SAFETY: the handle given by `FindFirstStreamW`, closed once.
+    unsafe { FindClose(find) };
+    found
+}
+
+/// `file` with the stream `stream` (":Zone.Identifier") after its name.
+fn with_stream(file: &Path, stream: &OsString) -> PathBuf {
+    let mut p = file.as_os_str().to_os_string();
+    p.push(stream);
+    PathBuf::from(p)
+}

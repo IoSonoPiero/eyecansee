@@ -48,6 +48,8 @@ pub(crate) struct Open {
     closing: Option<Vec<&'static str>>,
     /// Where the desktop icon page is (Windows, #210): Back and Next keep its answer.
     desktop: Desktop,
+    /// Where the default app page is (Windows, #325).
+    default: crate::first_start_default::State,
     /// The page whose main button was given the keyboard (#311): a page shown anew gives it again.
     shown: Option<usize>,
     /// Next was pressed on a page waiting for its answer: the page says to give one (D9).
@@ -79,7 +81,7 @@ impl Open {
             Some("failed") => Desktop::Failed("debug".into()),
             _ => Desktop::Ask,
         };
-        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, shown: None, reminded: false }
+        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false }
     }
 
     /// The question on closing is open: Enter and Esc are its own (`App::asking`).
@@ -114,7 +116,7 @@ impl App {
         let read = crate::first_start::to_read(&self.settings, &kinds, &updates, opened_with_address);
         let offers: Vec<_> = addons.iter().filter(|a| read.contains(&a.component.kind)).map(|a| (a.component.kind, crate::addons_ui::offers(&crate::component::have(a)))).collect();
         let before = self.settings.clone();
-        let plan = crate::first_start::at_start(&mut self.settings, (&offers, &updates), crate::desktop_icon::ask_at_start, opened_with_address, crate::tips::today());
+        let plan = crate::first_start::at_start(&mut self.settings, (&offers, &updates), windows_pages, opened_with_address, crate::tips::today());
         if self.settings != before {
             self.settings.save();
         }
@@ -330,6 +332,7 @@ impl App {
                             open.shown = None;
                         }
                     }
+                    Page::Default => crate::first_start_default::page(ui, logo, &mut open.default, i18n),
                     Page::Addons => addons(ui, &mut open.rows, downloads, i18n, paged),
                 }
             });
@@ -337,6 +340,13 @@ impl App {
         });
         press
     }
+}
+
+/// The pages of Windows between the welcome and the add-ons, where they are asked: the desktop
+/// icon (#210), the default app (#325).
+fn windows_pages() -> Vec<Page> {
+    let asked = [(Page::Desktop, crate::desktop_icon::ask_at_start as fn() -> bool), (Page::Default, crate::default_app::ask_at_start)];
+    asked.into_iter().filter(|(_, ask)| ask()).map(|(page, _)| page).collect()
 }
 
 /// The title of a page: bold and larger than the windows' headings, centred by the caller.
@@ -720,7 +730,7 @@ mod tests {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let Some(kind) = rows.first().map(|r| r.0.component.kind) else { return };
         let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-        let mut open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false };
+        let mut open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false };
         let mut downloads = Downloads::default();
         assert!(open.leave(&downloads), "nothing ticked");
         open.rows[0].2 = true;
@@ -781,7 +791,7 @@ mod tests {
             let mut rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
             rows[0].2 = true;
             let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-            let open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false };
+            let open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false };
             h.app.first_start = Some(open);
             h.frame(Vec::new());
             h.key(egui::Key::Escape);
@@ -829,7 +839,7 @@ mod tests {
         let mut h = Harness::new(&folder("first-start-pages/inner", &["a.png", "b.png", "c.png"]));
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
         let grid = |a: &crate::App| (a.selected, a.cursor, a.up_selected, a.marked.len(), a.dir.clone(), a.viewing, a.delete_confirm.is_some(), a.rename.is_some());
@@ -882,7 +892,7 @@ mod tests {
         h.app.settings.theme = ThemeChoice::System;
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
         h.key_with(egui::Key::Tab, egui::Modifiers::SHIFT);
@@ -898,9 +908,46 @@ mod tests {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         h.frame(Vec::new());
-        h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
+    }
+
+    /// The window of four pages (Windows: the desktop icon and the default app in the middle),
+    /// on the default app page.
+    fn four_pages(h: &mut crate::audit_family_1::Harness) {
+        let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
+        let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Default, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
+        h.frame(Vec::new());
+        h.app.first_start = Some(Open { plan, page: 2, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::No, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+    }
+
+    /// #325: on the default app page Next is highlighted and Enter goes on, the page waits for
+    /// nothing; Tab from Next reaches the button and Enter presses it (off Windows Settings cannot
+    /// open: the page stays and says so).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_default_app_page_by_the_keys() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::first_start_default::State;
+        if own_folder("first_start_ui::tests::the_default_app_page_by_the_keys") {
+            return;
+        }
+        let mut h = Harness::new(&folder("first-start-default", &["a.png"]));
+        let page = |h: &Harness| h.app.first_start.as_ref().map(|o| o.page);
+        let state = |h: &Harness| h.app.first_start.as_ref().map(|o| o.default.clone());
+        four_pages(&mut h);
+        h.key(egui::Key::Tab);
+        h.frame(Vec::new());
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!(page(&h), Some(2), "the button keeps the page");
+        assert!(matches!(state(&h), Some(State::Failed(_))), "Tab from Next reaches the button, Enter presses it: {:?}", state(&h));
+        four_pages(&mut h);
+        h.key(egui::Key::Enter);
+        assert_eq!((page(&h), state(&h)), (Some(3), Some(State::Ask)), "Enter on Next goes on without the button");
     }
 
     /// #311: a page shown anew gives the keyboard to its own main button, not to the button in

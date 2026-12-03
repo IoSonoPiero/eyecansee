@@ -5,7 +5,20 @@
 use crate::loader::SKIPPED;
 use crate::source::{self, Store};
 
+#[cfg(windows)]
+mod like;
 mod local;
+
+/// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
+/// one it replaces, before that one goes to the trash.
+#[cfg(not(windows))]
+mod like {
+    pub(super) struct Like;
+    pub(super) fn take(_: &std::path::Path, _: &std::path::Path) -> Like {
+        Like
+    }
+    pub(super) fn give(_: &Like, _: &std::path::Path) {}
+}
 
 pub(crate) use local::{closed_folder, copy_in_place};
 
@@ -35,16 +48,22 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
 pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
+    write_replacing(op, path, size, chunks, existed, None).await.map(drop)
+}
+
+/// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
+/// and where it went is returned; `None` deletes it for good, as `write_file`.
+pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>) -> Result<Option<crate::replaced::Away>, source::Error> {
     let existed = match existed {
         Some(e) => e,
         None => op.exists(path).await,
     };
     if !existed || !op.can_rename() || op.gvfs(path) {
-        return op.write_chunks(path, size, chunks).await;
+        return op.write_chunks(path, size, chunks).await.map(|()| None);
     }
     if let Some(file) = op.local_file(path) {
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
-        return tokio::join!(local::write_over(op, path, file, chunks), relay).0;
+        return tokio::join!(local::write_over(op, path, file, chunks, away), relay).0;
     }
     source::SAVING.lock().unwrap().insert(path.to_string());
     let (new, old) = (source::save_names(path).0, source::aside_name(path));
@@ -53,7 +72,7 @@ pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks
         Err(e) => Err(e),
     };
     source::SAVING.lock().unwrap().remove(path);
-    r
+    r.map(|()| None)
 }
 
 /// On a phone or a server, the new file `new`, whole, takes the place of `path`, which is deleted.

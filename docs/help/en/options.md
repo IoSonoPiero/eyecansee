@@ -8,7 +8,7 @@ Choose **Tools > Options…** (![Options…](icon://settings)). The window is di
 
 Every change is saved at once in `settings.json`: in `~/.config/eyecansee` on Linux and in `%APPDATA%\eyecansee` on Windows. It is a text file you can also edit by hand. If EyeCanSee cannot read it (for example because it was saved as UTF-16 or is not valid JSON), the file is set aside as `settings.json.bad` and EyeCanSee starts with the default settings. If the file is there but cannot be opened (for example while another program holds it), EyeCanSee starts with the default settings, leaves the file as it is and saves nothing over it until the next start. If it can read the file but does not know one of the values, that setting takes its default and the others are kept; a copy of the file as it was goes to `settings.json.bad`.
 
-On Windows, **Tools > Create desktop icon**, just above **Options…**, puts an EyeCanSee icon on the desktop. If an icon that starts this copy is already there, it says so and does not make another one. The Microsoft Store copy gets an icon like the one dragged from Start; uninstalling the installer copy also removes the icon this entry made.
+On Windows, **Tools > Create desktop icon**, just above **Options…**, puts an EyeCanSee icon on the desktop. If an icon that starts this copy is already there, the entry is grey and says why when the mouse is over it. The Microsoft Store copy gets an icon like the one dragged from Start; uninstalling the installer copy also removes the icon this entry made.
 
 ![Options](../img/options.webp)
 
@@ -20,6 +20,9 @@ On Windows, **Tools > Create desktop icon**, just above **Options…**, puts an 
 - **Window at startup**: **Normal size**, **Maximized** (fills the screen, leaving the system bars visible) or **Size it had when closed** (the default; if it was maximized, it reopens maximized; at the very first start there is no size yet, and the window opens at its normal size). On Windows a window that is not maximized opens centred in the free area of its screen, above the taskbar, and smaller if it would not fit.
 - **Language**: **Same as the system** (English if the system's language is not available) or one of the languages listed, each shown by its own name. The change applies at once, this guide included.
 - **Check for updates at startup** (on): see [Updates](updates.md). Not shown in the Flatpak or in the Fedora package, which the system updates; in the copy from the Microsoft Store it asks the Store.
+- **Make EyeCanSee the default…** (on Windows only): opens EyeCanSee in Default apps in Windows Settings (**Settings > Apps > Default apps**), where you choose the file types EyeCanSee opens. Windows leaves this choice to you: EyeCanSee never changes it by itself. The copy from the installer and the one from the Microsoft Store are there with every type EyeCanSee opens. The zip copy writes nothing to the system, so Windows does not list it: the button says how to choose it from a file, with **Open with > Choose another app**, then **Choose an app on your PC**, the file **eyecansee.exe** in its folder, and **Always**. The first time EyeCanSee starts, the copy from the installer and the one from the Store show the same button on a page of their own.
+
+The copy from the installer also adds **Open with EyeCanSee** to the menu of a right click on the files EyeCanSee opens, whatever program opens them by default: on Windows 11 it is under **Show more options**. Uninstalling EyeCanSee takes away the entry and removes EyeCanSee from Default apps.
 
 ## Look
 
@@ -78,6 +81,8 @@ See [Deleting and the trash](delete.md).
 - **Under the thumbnails**: what is written under each thumbnail. **Name**, **Dimensions in pixels**, **Size**, **Date**, **Duration** and **Drawing number and revision**, all ticked by default. Dimensions and size go on one row ("1920 × 1080 · 350 KB"; for a DWG or DXF drawing its number and revision first, "A-101 rev. C · 350 KB", from the title block or else from the drawing's title and revision number), the date and the duration of videos and audio files on the row below; with small thumbnails only the name stays. The date is when the photo was taken, if the file says so, otherwise when the file was modified: with the mouse over it, a tip says which one ("Taken on…" or "Modified on…"). Dimensions and date taken are read from each photo with its thumbnail and kept with it, so they come at once the next time, even from phones and servers. The dimensions, date recorded and duration of a video or an audio file are read once, as the File box reads them, and kept the same way; the tip over its date says "Recorded on…".
 - **Clean up the thumbnail cache** (off): once per session, for each location you open, removes the thumbnails of deleted images and makes again those of changed images; then removes the least recently used thumbnails until the cache is within **Cache limit** (1024 MB by default). Folders that cannot be found or reached are skipped, so a disconnected disk or a switched-off NAS keeps its thumbnails.
 - **Empty the thumbnail cache…**: deletes all the saved thumbnails, after a confirmation saying how many and how much space is freed. Your images are not touched: the thumbnails of the open folder are made again at once, the others when you open their folder.
+- **Space for the copies of the files opened from phones and servers** (2 GB by default), in **MB** or **GB**: a picture, a 3D model or a drawing opened from a phone or a server is kept on this computer, and opened again from there while it has not changed (see [Disks and USB sticks](devices.md)). When the copies fill the space, the least recently opened are deleted; those of the pictures open now stay until EyeCanSee is closed, even beyond it. With 0 no copy stays after EyeCanSee is closed. Changing the unit keeps the space (2 GB become 2048 MB).
+- **Empty the copies…**: deletes all the copies, after a confirmation saying how many and how much space is freed. The files on the phones and servers are not touched: they are downloaded again the next time you open them.
 
 ## Diagnostics
 
@@ -85,6 +90,8 @@ See [Deleting and the trash](delete.md).
 - **Open the logs folder**: the folder in the file manager. It is `logs` in the data folder of EyeCanSee: `~/.local/share/eyecansee/logs` on Linux, `%LOCALAPPDATA%\eyecansee\logs` on Windows.
 
 The tab also shows the file this session is writing to. If the `EYECANSEE_LOG` environment variable is set, it decides where the log goes (`1` sends it to standard error, otherwise the file it names) and the switch is grey.
+
+Two more environment variables help when the graphics card draws badly, from the next start of EyeCanSee: with `EYECANSEE_NO_GPU_3D=1` the processor draws the 3D models instead of the graphics card, as on a computer without one EyeCanSee can use (see [3D models](model-3d.md)); with `WGPU_POWER_PREF=low` EyeCanSee draws on the integrated graphics card of a computer that has two, instead of the faster one.
 
 ## Add-ons
 

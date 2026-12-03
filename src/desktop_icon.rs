@@ -236,8 +236,32 @@ pub(crate) fn ask_at_start() -> bool {
         return true;
     }
     let Some(me) = me() else { return false };
-    let present = shell::com(shell::links).is_ok_and(|links| decide(me, &links) == Outcome::There);
-    asks(Some(me.copy), present)
+    asks(Some(me.copy), there(me))
+}
+
+/// Whether a shortcut on a desktop already starts this copy. A desktop that cannot be read counts
+/// as without one.
+fn there(me: &Me) -> bool {
+    shell::com(shell::links).is_ok_and(|links| decide(me, &links) == Outcome::There)
+}
+
+/// The last look at the desktops for `present`: when, and what it found.
+static LOOKED: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+
+/// Whether Tools > Create desktop icon is grey: this copy already has its icon. The menu asks at
+/// every frame it is open, so the desktops are read at most every 2 seconds (an icon deleted
+/// meanwhile turns the entry on again within that time); `create` forgets the last look.
+pub(crate) fn present() -> bool {
+    let Some(me) = me() else { return false };
+    let mut looked = LOOKED.lock().unwrap_or_else(|e| e.into_inner());
+    match *looked {
+        Some((at, found)) if at.elapsed() < std::time::Duration::from_secs(2) => found,
+        _ => {
+            let found = there(me);
+            *looked = Some((std::time::Instant::now(), found));
+            found
+        }
+    }
 }
 
 /// What Yes of the question and Tools > Create desktop icon did.
@@ -253,6 +277,7 @@ pub(crate) enum Made {
 /// the system's, for the message.
 pub(crate) fn create() -> Result<Made, String> {
     let me = me().ok_or("not a copy with a desktop icon")?;
+    *LOOKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shell::com(|| {
         let place = match decide(me, &shell::links()?) {
             Outcome::There => return Ok(Made::There),

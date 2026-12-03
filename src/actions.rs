@@ -24,6 +24,8 @@ pub(crate) enum Act {
     AddBookmark(Option<String>),
     /// The lit star, or a folder of a right-click menu that is a bookmark already.
     RemoveBookmark(Option<String>),
+    /// A bookmark removed by its place in the list: the right-click menu of the left panel (#351).
+    RemoveBookmarkAt(usize),
     /// Bookmarks > Configure….
     Bookmarks,
     Options,
@@ -31,6 +33,8 @@ pub(crate) enum Act {
     DesktopIcon,
     /// Ctrl+A in the grid.
     SelectAll,
+    /// Edit > Undo, Ctrl+Z in the grid: the last move or copy of files (#377).
+    UndoFiles,
     /// Save as… of Rotate and crop, from the message saying it cannot save over the original.
     RotateSaveAs,
     /// Item (`None` = the selected one or the one in the viewer); `true`: for good (Shift+Del).
@@ -115,6 +119,8 @@ pub(crate) enum Act {
     Sort(settings::SortBy),
     SortDesc,
     Show(settings::Show),
+    /// View > Filter… (Ctrl+I, #350).
+    Filter,
     /// View > Layers (Ctrl+L): the layers panel of a CAD drawing, open and closed.
     Layers,
     /// View > Measure (M): the Measure tool on a drawing or a model, on and off.
@@ -155,7 +161,7 @@ impl Act {
             Act::Batch(_) => Line::Batch,
             Act::Duplicates(_) => Line::Duplicates,
             Act::AddBookmark(_) => Line::Star,
-            Act::RemoveBookmark(_) => Line::StarFilled,
+            Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) => Line::StarFilled,
             Act::Slideshow(_) => Line::Slideshow,
             Act::RedoThumbs(_) | Act::RedoAllThumbs | Act::Refresh => Line::Refresh,
             Act::Transform(Op::Cw, _) => Line::RotateCw,
@@ -168,7 +174,7 @@ impl Act {
             Act::EditCut => Line::Cut,
             Act::EditPaste(_) => Line::Paste,
             Act::Save => Line::Save,
-            Act::Restore(_) => Line::Undo,
+            Act::Restore(_) | Act::UndoFiles => Line::Undo,
             Act::Cut(_) => Line::Cut,
             Act::Paste(_) => Line::Paste,
             Act::Quit => Line::Quit,
@@ -306,7 +312,7 @@ impl App {
             Act::Servers => self.server_manager = Some(AddressForm::manager()),
             Act::Options => self.options = true,
             Act::DesktopIcon => self.desktop_icon(),
-            Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
+            Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
             Act::SelectAll => self.select_all(),
             Act::RotateSaveAs => {
                 if let Some(w) = &mut self.editor {
@@ -339,6 +345,7 @@ impl App {
             Act::Save => self.ask_save(),
             Act::Submenu(_) | Act::Off(_) => {}
             Act::Restore(path) => self.ask_restore(path),
+            Act::UndoFiles => self.undo_files(ctx),
             Act::Copy(path) => self.clip(ctx, path, false),
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),
@@ -362,6 +369,7 @@ impl App {
             Act::Sort(by) => self.set_sort(by, self.settings.sort_desc),
             Act::SortDesc => self.set_sort(self.settings.sort_by, !self.settings.sort_desc),
             Act::Show(show) => self.set_show(show),
+            Act::Filter => self.open_filter(),
             Act::Layers => self.model.cad.panel = !self.model.cad.panel,
             Act::Measure => self.toggle_measure(),
             Act::Compare => self.start_compare(ctx),

@@ -39,6 +39,7 @@ impl App {
             marked: Default::default(),
             band: None,
             anchor: 0,
+            names: Default::default(),
             focus: Focus::Grid,
             tree_rows: Vec::new(),
             tree_split: 0,
@@ -49,6 +50,7 @@ impl App {
             retry_at: None,
             scroll_to_device: false,
             bar_drag: None,
+            drag: Default::default(),
             grid_rect: None,
             tab: None,
             scroll_to_selected: false,
@@ -72,6 +74,7 @@ impl App {
             zoom_of: None,
             turn: Default::default(),
             turn_steps: Default::default(),
+            files_undo: Default::default(),
             save_ready: None,
             save_big: None,
             ffmpeg_ask: None,
@@ -176,6 +179,7 @@ impl App {
         let wake = ctx.clone();
         mtp::on_change(move || wake.request_repaint());
         theme::apply(ctx, app.settings.theme);
+        crate::open_copy::set_limit(app.settings.copies_unit.bytes(app.settings.copies_space));
         devices::watch(app.tx.clone(), ctx.clone());
         if app.settings.check_updates {
             app.check_updates(ctx);

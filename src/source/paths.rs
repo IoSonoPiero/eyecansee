@@ -152,8 +152,14 @@ fn local(path: &Path) -> Result<Source, Error> {
     let op = Operator::new(services::Fs::default().root(&root.to_string_lossy()))
         .map_err(|e| ("error-source", e.to_string()))?;
     // ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
-    let base = root.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let base = shown_path(&root.to_string_lossy()).to_string();
     Ok(Source { op: Store::Dal(op), base, dir, start, home: false })
+}
+
+/// A path as it is shown: without the "\\?\" Windows puts before a path made canonical (the
+/// operations keep it: it lets them reach paths over 260 characters).
+pub fn shown_path(path: &str) -> &str {
+    path.trim_start_matches(r"\\?\")
 }
 
 #[cfg(test)]

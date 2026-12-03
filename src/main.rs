@@ -27,6 +27,7 @@ mod batch_page;
 mod batch_summary;
 mod batch_video;
 mod bar_rows;
+mod bookmark_panel;
 mod bookmarks;
 mod box_keys;
 mod browser;
@@ -57,10 +58,13 @@ mod convert;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
+mod default_app;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
 mod devices;
+mod drag;
+mod drag_out;
 mod dup_page;
 mod duplicates;
 mod edit;
@@ -70,12 +74,15 @@ mod encoders;
 mod engine;
 mod fault;
 mod first_start;
+mod first_start_default;
 mod first_start_desktop;
 mod first_start_ui;
 mod ffmpeg;
 mod ffmpeg_ask;
 mod ffmpeg_files;
 mod file_dialogs;
+mod file_undo;
+mod file_undo_app;
 mod folder_pick;
 mod fonts;
 mod error_bar;
@@ -88,6 +95,8 @@ mod ftp;
 mod gps_track;
 mod gpu_start;
 mod grid;
+mod grid_bar;
+mod grid_keys;
 mod help;
 mod help_search;
 mod host_question;
@@ -156,6 +165,8 @@ mod mpv_load;
 mod mpv_player;
 mod mpv_stream;
 mod mtp;
+mod name_find;
+mod name_match;
 mod navigation;
 mod occt;
 mod open_copy;
@@ -174,6 +185,7 @@ mod render3d;
 mod render_gpu;
 mod render_shine;
 mod replace;
+mod replaced;
 mod rotate;
 mod edit_page;
 mod save_back;
@@ -218,8 +230,11 @@ mod update;
 mod vault_page;
 mod video;
 mod video_back;
+mod video_bar;
+mod video_engine;
 mod video_click;
 mod video_copy;
+mod video_times;
 mod video_turn;
 mod video_full;
 mod video_frame;
@@ -227,6 +242,8 @@ mod video_read;
 mod viewer;
 mod watch;
 mod window_close;
+#[cfg(target_os = "linux")]
+mod window_front;
 #[cfg(any(windows, test))]
 mod window_place;
 mod xmp;
@@ -260,21 +277,13 @@ use settings::{Settings, WindowStart};
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
 pub(crate) use file_dialogs::PasteAsk;
-pub(crate) use grid::BarDrag;
+pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
+pub(crate) use tree::Focus;
 
 /// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
 fn version() -> &'static str {
     include_str!("../VERSION").trim()
-}
-
-/// Part of the window that receives arrows and Tab.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Focus {
-    Grid,
-    /// Device highlighted in the Devices block (Enter opens it).
-    Devices(usize),
-    Tree,
 }
 
 /// Images kept in memory around the one open in the viewer, on each side.
@@ -311,6 +320,8 @@ struct App {
     /// range starts.
     marked: selection::Marked,
     anchor: usize,
+    /// The jump to a name typed in the grid and the filter of Ctrl+I (#350).
+    names: name_find::Names,
     /// Rectangle being dragged on the grid: corner where it started (grid coordinates, so it
     /// follows scrolling) and the marks there were already (kept with Ctrl).
     band: Option<(egui::Pos2, HashSet<String>)>,
@@ -333,6 +344,8 @@ struct App {
     scroll_to_device: bool,
     /// Drag of the grid's scroll bar in progress.
     bar_drag: Option<BarDrag>,
+    /// Files dragged onto a folder (#362).
+    drag: drag::Drags,
     /// Area of the grid's cells in the previous frame (the bar is on its right).
     grid_rect: Option<egui::Rect>,
     /// Tab pressed (`Some(true)` with Shift: reverse direction), removed from the input before
@@ -376,6 +389,8 @@ struct App {
     turn: transform::Turn,
     /// Ctrl+Z and Ctrl+Y on `turn` (#157).
     turn_steps: turn_undo::Steps,
+    /// Undo of the last move or copy of files (#377).
+    files_undo: file_undo_app::Files,
     /// "Save" asked and prepared: the image, its turn, the file to write and whether it lost
     /// quality, for the confirmation of the overwrite.
     save_ready: Option<(String, transform::Turn, Arc<Vec<u8>>, bool)>,
@@ -506,8 +521,8 @@ struct App {
     options_tab: OptTab,
     /// Options > Add-ons, while shown.
     addons_tab: addons_ui::Tab,
-    /// Confirmation of emptying the cache in progress: (thumbnails, bytes).
-    purge_confirm: Option<(u64, u64)>,
+    /// The question of an Empty button of Options > Thumbnails: what, (files, bytes).
+    purge_confirm: Option<(app_dialogs::Emptying, (u64, u64))>,
     /// Sources already gone through cache maintenance in this session.
     maintained: HashSet<String>,
     /// Item waiting for the user to confirm its deletion: path, size (images only), what deleting
@@ -577,6 +592,7 @@ struct App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.drag_input(ctx, raw_input);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
@@ -654,9 +670,10 @@ impl eframe::App for App {
         });
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Also with the window hidden: a later start waits for its address to be taken.
-        self.answer_handed(ctx);
+        self.answer_handed(ctx, frame);
+        drag_out::bind(ctx, frame);
         gpu_start::frame_drawn(ctx);
         self.save_when_moved(ctx);
     }
@@ -674,7 +691,7 @@ impl eframe::App for App {
         self.video = None;
         mpv::wait_closed(std::time::Duration::from_secs(2));
         video_read::forget_copies();
-        open_copy::forget_all();
+        open_copy::at_exit();
         transfer::remove_left(true);
     }
 
@@ -697,7 +714,7 @@ impl eframe::App for App {
         self.windows(&ctx);
 
         #[cfg(debug_assertions)]
-        debug_shot::debug_screenshot(&ctx);
+        self.debug_screenshot(&ctx);
     }
 }
 
@@ -738,7 +755,7 @@ fn main() -> eframe::Result {
     engine::set_choice(settings.video_engine);
     // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
     let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1200.0, 800.0]).with_app_id(app_id);
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1200.0, 800.0]).with_min_inner_size(frame::LEAST_WINDOW).with_app_id(app_id);
     // Title bar and task bar (without it, eframe puts its own). On Windows the icon of the
     // .exe file is something else: `build.rs` embeds it.
     if let Some(icon) = decode::app_icon(256) {

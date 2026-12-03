@@ -6,6 +6,14 @@ use eframe::egui::{self, Color32};
 use crate::window_close::Step;
 use crate::{App, save_dialogs, theme};
 
+/// The least size of the window, in points (#374, #231): as narrow as no command of the address
+/// bar and of the video bar goes past its right edge, in English and in Italian, as for the
+/// address bar alone (`toolbar`, down to 400). The video bar is the widest: with chapters, full
+/// screen, a speed written beside the gear and a video of more than 10 hours its last button ends
+/// 585.25 points from the left (`video_bar`, `the_widest_bar_fits_the_least_window`); 590 leaves a
+/// few points to spare. 300 high: the bars and a strip of the picture.
+pub(crate) const LEAST_WINDOW: [f32; 2] = [590.0, 300.0];
+
 impl App {
     /// Every frame, before drawing: messages, retries, keys, title and window size.
     pub(crate) fn before_frame(&mut self, ctx: &egui::Context) {
@@ -15,12 +23,13 @@ impl App {
         // Closing during a copy: it is cancelled, and the window closes once the file being copied
         // is finished; asked first while a phone copies by itself (`quit_phone`).
         self.close_during_copy(ctx);
+        self.close_during_undo(ctx);
         // The editor closed after the ✕ with the option off: EyeCanSee now.
         self.quit_after_editor(ctx);
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
         // back to the grid, as Esc, when chosen in the Options (on at first), or EyeCanSee; a
         // turned image not saved is asked about first, as when leaving it.
-        if self.transfer.is_none() && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+        if self.transfer.is_none() && !self.undoing_files() && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
             let close = self.on_close(self.turn_unsaved() && !self.quit_dropped_turn);
             match close.step {
                 Step::Viewer => {
@@ -167,6 +176,8 @@ impl App {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::central_panel(ui.style()).fill(canvas))
                         .show(ui, |ui| self.grid(ui));
+                    // After the tree and the grid, where it can drop (#362).
+                    self.drag_end(ctx);
                     if let Some(back) = self.tab.take() {
                         self.tab(ctx, back);
                     }
@@ -247,6 +258,7 @@ impl App {
         self.unlock_window(ctx);
         self.paste_window(ctx);
         self.transfer_window(ctx);
+        self.undo_files_window(ctx);
         self.quit_phone_window(ctx);
         self.export_window(ctx);
         self.rename_window(ctx);
@@ -288,7 +300,10 @@ fn left_page(seen: &(String, String), error: &str, page: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::left_page;
+    use eframe::egui;
+
+    use super::{LEAST_WINDOW, left_page};
+    use crate::audit_family_1::{Harness, folder, own_folder};
 
     #[test]
     fn error_goes_with_its_page() {
@@ -297,5 +312,90 @@ mod tests {
         assert!(left_page(&seen, "Cannot save", "viewer"));
         // Another error is a new one, shown on the page in front.
         assert!(!left_page(&seen, "Disk full", "viewer"));
+    }
+
+    /// The commands drawn in the last frame (anything that takes a click) whose right edge is past
+    /// the window's, with where they are.
+    /// Commands past the window's right edge. One clipped by a panel inside the window (a long
+    /// folder name in the left panel's tree, as in `/tmp` with `systemd-private-…`) does not count:
+    /// nobody sees it or clicks it past the edge; one clipped only by the window does.
+    fn past_the_edge(h: &Harness) -> Vec<egui::Rect> {
+        let edge = h.size.x + 0.5;
+        h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().filter(|w| w.visible && w.sense.interactive() && w.rect.right() > edge && w.interact_rect.right() >= edge - 1.5).map(|w| w.rect).collect::<Vec<_>>()).collect())
+    }
+
+    /// Frames at the least size, then nothing past the window's right edge in `what`.
+    fn nothing_past(h: &mut Harness, what: &str) {
+        h.size = egui::Vec2::from(LEAST_WINDOW);
+        for _ in 0..4 {
+            h.frame(Vec::new());
+        }
+        let past = past_the_edge(h);
+        assert!(past.is_empty(), "{what}: past the right edge of a window {LEAST_WINDOW:?} wide: {past:?}");
+    }
+
+    /// An MKV of more than 10 hours with chapters, made with ffmpeg in `dir`: none without ffmpeg.
+    fn long_video(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        let mut meta = String::from(";FFMETADATA1\n");
+        for i in 0..11 {
+            meta += &format!("[CHAPTER]\nTIMEBASE=1/1\nSTART={}\nEND={}\ntitle=Part {}\n", i * 3600, (i + 1) * 3600, i + 1);
+        }
+        let chapters = dir.join("chapters.txt");
+        std::fs::write(&chapters, meta).unwrap();
+        let out = dir.join("long.mkv");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=64x36:r=1:d=39600", "-i"])
+            .arg(&chapters)
+            .args(["-map", "0", "-map_metadata", "1", "-map_chapters", "1", "-r", "1", "-g", "3600", "-c:v", "libx264", "-preset", "ultrafast"])
+            .arg(&out)
+            .status();
+        std::fs::remove_file(&chapters).unwrap();
+        made.is_ok_and(|s| s.success()).then_some(out)
+    }
+
+    /// #374, #231: at the least size of the window, in English and in Italian, no command past its
+    /// right edge: in the grid (an empty folder, the metadata panel folded: thumbnails and boxes
+    /// scroll), in the viewer on
+    /// a picture and, with libmpv and ffmpeg, on a video with the widest bar (chapters, a speed
+    /// written beside the gear, "10:30:00 / 11:00:00"). Without them the bar is tried by
+    /// `video_bar`'s `the_widest_bar_fits_the_least_window`, which needs no player.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn nothing_past_the_least_window() {
+        if own_folder("frame::tests::nothing_past_the_least_window") {
+            return;
+        }
+        let dir = folder("least-window", &["a.png"]);
+        let empty = folder("least-window-empty", &[]);
+        let video = if crate::mpv_load::available() { long_video(&dir) } else { None };
+        let mut grid = Harness::start(&format!("{}/", empty.display()));
+        grid.until(|a| a.listings.get(&a.dir).is_some_and(|l| l.is_ok()), "the empty folder listed");
+        // The metadata boxes side by side scroll sideways past the edge, as meant: only their title bar.
+        grid.app.settings.meta_collapsed = true;
+        let mut h = Harness::new(&dir);
+        h.app.settings.video_mute = true;
+        for lang in ["en", "it"] {
+            grid.app.i18n = crate::i18n::I18n::new(lang);
+            nothing_past(&mut grid, &format!("{lang}, the grid"));
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let picture = h.app.files().iter().position(|f| f.path.ends_with("a.png")).unwrap();
+            h.app.activate(picture);
+            h.until(|a| a.zoom_of == Some(picture), "the picture shown");
+            nothing_past(&mut h, &format!("{lang}, the viewer on a picture"));
+            if video.is_some() {
+                h.app.activate(h.app.files().iter().position(|f| f.path.ends_with("long.mkv")).unwrap());
+                h.size = egui::vec2(1280.0, 800.0);
+                h.until(|a| a.video_has_chapters(), "the chapters of the video read");
+                h.app.video_speed(1.75);
+                h.app.video_jump(37_800.0);
+                for _ in 0..10 {
+                    h.frame(Vec::new());
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                nothing_past(&mut h, &format!("{lang}, the viewer on a video"));
+            } else {
+                println!("{lang}: the video bar not drawn (no libmpv or no ffmpeg)");
+            }
+        }
     }
 }

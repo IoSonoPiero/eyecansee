@@ -1,11 +1,12 @@
 # Cartelle e pannello laterale
 
-Il pannello a sinistra della finestra porta in ogni posto che EyeCanSee sa aprire: le cartelle di questo computer, i tuoi dischi e telefoni, e i server salvati. Puoi allargarlo o stringerlo trascinandone il bordo destro.
+Il pannello a sinistra della finestra porta in ogni posto che EyeCanSee sa aprire: i tuoi segnalibri, le cartelle di questo computer, i tuoi dischi e telefoni, e i server salvati. Puoi allargarlo o stringerlo trascinandone il bordo destro.
 
 ![Cartelle e pannello laterale](../img/side-panel.webp)
 
 ## Le parti del pannello
 
+- **Segnalibri**: i tuoi segnalibri, nell'ordine di **Segnalibri > Configura…**. Un clic ne apre uno, il clic destro offre **Apri**, **Configura…** e **Togli dai segnalibri**. Questa parte compare solo quando hai un segnalibro. Vedi [Segnalibri](bookmarks.md).
 - **Dispositivi**: i dischi, le chiavette, le schede SD ![Disco](icon://color-disk) e i telefoni Android ![Telefono](icon://color-phone) collegati al computer. Questa parte compare solo quando c'è qualcosa di collegato. Vedi [Dischi e chiavette](devices.md) e [Telefoni Android](phone.md).
 - **Server**: i server salvati in **File > Gestione server…** ![Server](icon://color-server). Vedi [Server (FTP e SFTP)](servers.md).
 - **Questo computer**: l'albero delle cartelle di questo computer. Su Windows qui ci sono anche le unità del computer ![Disco interno](icon://color-internal-disk).

@@ -1,0 +1,548 @@
+//! Files and folders of the grid dragged onto a folder (#362): of the grid, of the tree, or of
+//! another place of the left panel (a disk, a phone, a server). Without keys a drag moves on the
+//! same device and copies onto another one; Ctrl copies, Shift moves (as GNOME Files and Windows
+//! File Explorer). The drop is a paste of its own (`App::paste_dropped`): the same questions and
+//! copy box as Ctrl+V, and the clipboard stays as it was. Out of the window, to other programs:
+//! `drag_out.rs` (#382).
+
+use eframe::egui::{self, CursorIcon, Key, Pos2, Rect, Ui, vec2};
+
+use crate::{App, Focus, source, transfer};
+
+/// Seconds a closed folder of the tree waits under a drag before it opens (as the file managers
+/// do), so a folder inside it can be reached.
+const SPRING: f64 = 0.8;
+
+/// Where a drop goes: a folder of the place open, or the address of a row of the left panel
+/// (another place, or this one reached from its row).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum To {
+    Here(String),
+    Address(String),
+}
+
+/// A folder under the drag, and its name as the panel or the grid shows it.
+#[derive(Clone, Debug)]
+pub(crate) struct Target {
+    pub(crate) to: To,
+    pub(crate) label: String,
+}
+
+/// A drag under way.
+pub(crate) struct Drag {
+    pub(crate) paths: Vec<String>,
+    /// The place (`App::base`) they come from.
+    pub(crate) base: String,
+    /// Where it can drop, gathered while the frame is drawn.
+    pub(crate) zones: Vec<(Rect, Target)>,
+    /// Those of the frame before, once it was drawn.
+    pub(crate) seen: Vec<(Rect, Target)>,
+    /// A closed folder of the tree under the pointer, and since when (`SPRING`).
+    hover: Option<(egui::Id, f64)>,
+    /// The last address looked at, opened once (`source::open`), and where it goes.
+    resolved: Option<(String, Option<transfer::Dest>)>,
+    /// Where the pointer was last seen (#382: where the release given to egui goes).
+    pub(crate) last: Option<Pos2>,
+    /// Out of the window, #382: the status bar said these items stay inside; the system's drag
+    /// failed (not tried again).
+    pub(crate) told: bool,
+    pub(crate) out_failed: bool,
+}
+
+impl Drag {
+    pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
+        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, last: None, told: false, out_failed: false }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Drags {
+    pub(crate) now: Option<Drag>,
+    /// A drag from a cell outside its picture and name: the selection rectangle starts instead.
+    pub(crate) band: bool,
+    /// The place a dropped paste under way takes its items from (`App::moved_away`).
+    pub(crate) moved_from: Option<String>,
+    /// A drag handed to the system (#382): the release egui did not see, given at this position
+    /// in the next input (`App::drag_released`).
+    pub(crate) release_at: Option<Pos2>,
+    /// The drag handed to the system, until it ends: brought back over the window, it is ours again.
+    pub(crate) handed: Option<crate::drag_out::Handed>,
+    /// Tests: the system's drag stands ready, and takes the files handed over here; what the
+    /// compositor would say of it.
+    #[cfg(test)]
+    pub(crate) out_test: Option<Vec<std::path::PathBuf>>,
+    #[cfg(test)]
+    pub(crate) out_events: Vec<crate::drag_out::Back>,
+}
+
+/// What a drop does, on the same device or not: Ctrl copies, Shift moves; without them a move on
+/// the same device, a copy onto another one (GNOME Files, "Copy or move files and folders";
+/// Windows File Explorer the same between drives).
+pub(crate) fn copies(ctrl: bool, shift: bool, same_device: bool) -> bool {
+    if ctrl {
+        true
+    } else if shift {
+        false
+    } else {
+        !same_device
+    }
+}
+
+/// Whether `paths` of `from` may not go into the folder `dir` of `to` (`copy`: copied): not
+/// into a trash nor onto the list of a phone's storages, not into a folder dragged or inside one,
+/// and not moved into the folder they are in (nothing would happen).
+pub(crate) fn refused(paths: &[String], from: &str, to: &str, dir: &str, copy: bool) -> bool {
+    let same = from == to;
+    source::is_trash(dir)
+        || source::in_trash(dir)
+        || (to.starts_with("mtp://") && dir.is_empty())
+        || (same && paths.iter().any(|p| p.ends_with('/') && dir.starts_with(p.as_str())))
+        || (same && !copy && paths.iter().all(|p| source::parent(p) == dir))
+}
+
+/// Near the top or bottom edge of `ui` the area scrolls, to reach what is out of sight.
+pub(crate) fn edge_scroll(ui: &Ui, at: Pos2) {
+    let edge = 24.0;
+    let clip = ui.clip_rect();
+    let dy = if at.y < clip.min.y + edge { 12.0 } else if at.y > clip.max.y - edge { -12.0 } else { 0.0 };
+    if dy != 0.0 {
+        ui.scroll_with_delta(vec2(0.0, dy));
+    }
+    ui.ctx().request_repaint();
+}
+
+/// What the drop over a target would do, or why it would not.
+enum Plan {
+    /// The items, where they go, copied (`true`) or moved.
+    Drop(Box<(transfer::Clip, transfer::Dest, bool)>),
+    /// A copy, or a paste asked, under way: one at a time.
+    Busy,
+    Refused,
+}
+
+impl App {
+    /// A drag from the cell of item `i` (`path`): from its picture or name (`grip`) the items
+    /// selected, or this one alone if it is not selected; from the rest of the cell the selection
+    /// rectangle, as from the empty space.
+    pub(crate) fn cell_drag(&mut self, ui: &Ui, response: &egui::Response, grip: Rect, i: usize, path: &str) {
+        if !response.drag_started() {
+            return;
+        }
+        let origin = ui.input(|p| p.pointer.press_origin());
+        if !origin.is_some_and(|o| grip.contains(o)) {
+            self.drag.band = true;
+            return;
+        }
+        let selected = if self.marked.is_empty() { self.cursor && self.selected == i } else { self.marked.contains(path) };
+        if !selected {
+            self.marked.clear();
+            (self.anchor, self.selected, self.cursor, self.up_selected) = (i, i, true, false);
+        }
+        self.focus = Focus::Grid;
+        let paths = self.chosen(Some(path.to_string()));
+        if paths.is_empty() || paths.iter().any(|p| source::is_trash(p) || source::in_trash(p)) {
+            return;
+        }
+        log!("drag: {} items from {:?}", paths.len(), self.dir);
+        // A press of its own: a drag handed to the system before is over, whatever it said (#382).
+        self.drag.handed = None;
+        self.drag.now = Some(Drag::new(paths, self.base.clone()));
+    }
+
+    /// A folder where a drag under way can drop (`rect` as it is on screen).
+    pub(crate) fn drop_zone(&mut self, ui: &Ui, rect: Rect, to: To, label: &str) {
+        let Some(d) = &mut self.drag.now else { return };
+        let rect = rect.intersect(ui.clip_rect());
+        if rect.is_positive() {
+            d.zones.push((rect, Target { to, label: label.to_string() }));
+        }
+    }
+
+    /// A closed folder of the tree (`id`, at `rect`) under a drag for a while: it opens.
+    pub(crate) fn spring(&mut self, ui: &Ui, rect: Rect, id: egui::Id) -> bool {
+        let Some(d) = &mut self.drag.now else { return false };
+        if !ui.rect_contains_pointer(rect) {
+            if d.hover.is_some_and(|(h, _)| h == id) {
+                d.hover = None;
+            }
+            return false;
+        }
+        let now = ui.input(|i| i.time);
+        ui.ctx().request_repaint();
+        match d.hover {
+            Some((h, since)) if h == id => now - since >= SPRING,
+            _ => {
+                d.hover = Some((id, now));
+                false
+            }
+        }
+    }
+
+    /// During a drag, the area of `ui` scrolls near its top and bottom edges.
+    pub(crate) fn drag_scroll(&self, ui: &Ui) {
+        if self.drag.now.is_some()
+            && let Some(at) = ui.ctx().pointer_interact_pos()
+            && ui.clip_rect().contains(at)
+        {
+            edge_scroll(ui, at);
+        }
+    }
+
+    /// Once the frame is drawn: the drag dropped on the folder under the pointer, given up (Esc,
+    /// or the button let go elsewhere), or still going on, with what a drop would do beside it.
+    pub(crate) fn drag_end(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.drag.now.take() else { return };
+        let (mut pos, mut released, mut down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        // Handed to the system and back over the window (#382): the compositor says where and when.
+        let guided = self.drag_guided(ctx);
+        match guided {
+            Some(crate::drag_out::Guide::Wait) => {
+                self.drag.now = Some(d);
+                return;
+            }
+            Some(crate::drag_out::Guide::Over(at)) => (pos, down, released) = (at, true, false),
+            Some(crate::drag_out::Guide::Dropped(at)) => (pos, down, released) = (at, false, true),
+            None => {}
+        }
+        if esc || !(down || released) {
+            log!("drag: given up");
+            return;
+        }
+        let away = match guided.map_or_else(|| self.drag_out(ctx, &mut d, pos, down), |_| crate::drag_out::Out::Inside) {
+            crate::drag_out::Out::Handed => return,
+            out => out == crate::drag_out::Out::Refused,
+        };
+        d.seen = std::mem::take(&mut d.zones);
+        let over = pos.and_then(|p| d.seen.iter().rev().find(|(r, _)| r.contains(p))).cloned();
+        let plan = over.as_ref().map(|(_, t)| self.plan(&mut d, t, mods.command, mods.shift));
+        if released {
+            match plan {
+                Some(Plan::Drop(drop)) => {
+                    let (clip, to, _) = *drop;
+                    self.paste_dropped(clip, to);
+                }
+                _ => log!("drag: let go on no folder"),
+            }
+            return;
+        }
+        let said = match (&plan, over) {
+            _ if away => {
+                ctx.set_cursor_icon(CursorIcon::NoDrop);
+                Some(self.i18n.t("drag-out-local"))
+            }
+            (Some(Plan::Drop(drop)), Some((rect, t))) => {
+                let rect = &rect;
+                let copy = &drop.2;
+                let color = crate::theme::accent(&ctx.global_style().visuals);
+                ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-target"))).rect_stroke(*rect, 4.0, egui::Stroke::new(2.0, color), egui::StrokeKind::Inside);
+                ctx.set_cursor_icon(if *copy { CursorIcon::Copy } else { CursorIcon::Grabbing });
+                Some(self.i18n.t_args(if *copy { "drag-copy" } else { "drag-move" }, &[("dir", &crate::save_dialogs::md(&t.label))]))
+            }
+            (Some(Plan::Busy), _) => {
+                ctx.set_cursor_icon(CursorIcon::NoDrop);
+                Some(self.i18n.t("drag-busy"))
+            }
+            (Some(Plan::Refused), _) => {
+                ctx.set_cursor_icon(CursorIcon::NoDrop);
+                None
+            }
+            _ => {
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+                None
+            }
+        };
+        self.drag_label(ctx, pos, d.paths.len(), said);
+        self.drag.now = Some(d);
+        ctx.request_repaint();
+    }
+
+    /// Beside the pointer: how many items, and what letting go here would do.
+    fn drag_label(&self, ctx: &egui::Context, pos: Option<Pos2>, n: usize, said: Option<String>) {
+        let Some(pos) = pos else { return };
+        let mut text = self.i18n.t_args("drag-items", &[("n", &n.to_string())]);
+        if let Some(said) = said {
+            text = format!("{text}\n\n{said}");
+        }
+        egui::Area::new(egui::Id::unique("drag-label")).order(egui::Order::Tooltip).fixed_pos(pos + vec2(18.0, 18.0)).interactable(false).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(360.0);
+                crate::save_dialogs::notice_text(ui, &text);
+            });
+        });
+    }
+
+    /// What dropping `d` on `t` would do: where, copied or moved; or why not.
+    fn plan(&mut self, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
+        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.asking() {
+            return Plan::Busy;
+        }
+        let Some(to) = self.dest(d, &t.to) else { return Plan::Refused };
+        // A phone opened through the file manager (gvfs): its root lists its storages.
+        if self.devices.iter().any(|p| p.phone && p.path.trim_matches('/') == to.dir.trim_end_matches('/')) {
+            return Plan::Refused;
+        }
+        let copy = copies(ctrl, shift, self.same_device(&d.base, &d.paths, &to));
+        if refused(&d.paths, &d.base, &to.base, &to.dir, copy) {
+            return Plan::Refused;
+        }
+        let Some(loader) = &self.loader else { return Plan::Refused };
+        let clip = transfer::Clip { op: loader.store(), base: d.base.clone(), paths: d.paths.clone(), cut: !copy, text: String::new() };
+        Plan::Drop(Box::new((clip, to, copy)))
+    }
+
+    /// The place and folder of `to`: an address opened once (no connection yet), the store of the
+    /// place open when it is that one.
+    fn dest(&self, d: &mut Drag, to: &To) -> Option<transfer::Dest> {
+        let loader = self.loader.as_ref()?;
+        let address = match to {
+            To::Here(dir) => return Some(transfer::Dest { op: loader.store(), base: self.base.clone(), dir: dir.clone(), home: false }),
+            To::Address(a) => a,
+        };
+        if d.resolved.as_ref().is_none_or(|(a, _)| a != address) {
+            let opened = {
+                let _guard = self.rt.enter();
+                source::open(address)
+            };
+            // An address of a file is no folder to drop into.
+            let dest = opened.ok().filter(|s| s.start.is_none()).map(|s| {
+                let op = if s.base == self.base { loader.store() } else { s.op };
+                transfer::Dest { op, base: s.base, dir: s.dir, home: s.home }
+            });
+            d.resolved = Some((address.clone(), dest));
+        }
+        d.resolved.as_ref().and_then(|(_, dest)| dest.clone())
+    }
+
+    /// Whether the items `paths` of `base` and the folder of `to` are on one device: the same
+    /// place, and on this computer the same external disk (or none).
+    fn same_device(&self, base: &str, paths: &[String], to: &transfer::Dest) -> bool {
+        let from = paths.first().map(|p| source::parent(p)).unwrap_or_default();
+        base == to.base && (base != "/" || self.disk_of(&from) == self.disk_of(&to.dir))
+    }
+
+    /// The end of a move dropped from the place open into another (#362): what went away leaves
+    /// the grid, as `on_pasted` does when the destination is the place open.
+    pub(crate) fn moved_away(&mut self, to_base: &str, gone: &[String]) {
+        let from = self.drag.moved_from.take();
+        if from.as_deref() == Some(self.base.as_str()) && to_base != self.base && !gone.is_empty() {
+            self.remove_items(&gone.iter().map(|p| (p.clone(), false)).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::{To, copies, refused};
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
+
+    /// The cells of the grid as the last frame laid them out, in their order (folders, then
+    /// files): the widgets that take both clicks and drags, smaller than the grid.
+    pub(crate) fn cells(h: &Harness) -> Vec<Rect> {
+        h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense == Sense::click_and_drag() && (60.0..400.0).contains(&w.rect.width()) && w.rect.height() > 60.0).map(|w| w.rect).collect())
+    }
+
+    /// The button pressed at `from`, the pointer taken past egui's threshold and on to `to`.
+    pub(crate) fn drag_to(h: &mut Harness, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(vec![Event::PointerMoved(from)]);
+        h.frame(vec![button(from, true)]);
+        h.frame(vec![Event::PointerMoved(from + vec2(12.0, 12.0))]);
+        h.frame(vec![Event::PointerMoved(to)]);
+        h.frame(vec![Event::PointerMoved(to)]);
+    }
+
+    /// Let go at `at`, with `mods` held.
+    fn drop_at(h: &mut Harness, at: Pos2, mods: Modifiers) {
+        h.frame(vec![Event::ModifiersChanged(mods), Event::PointerMoved(at)]);
+        h.frame(vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: mods }]);
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    }
+
+    /// #362: a photo dragged onto a folder of the grid moves there (the same disk); with Ctrl
+    /// held when it is let go, another is copied there and stays. A drag from the edge of a cell,
+    /// outside its picture and name, still draws the selection rectangle, and a click still selects.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dragged_onto_a_folder_of_the_grid() {
+        if own_folder("drag::tests::dragged_onto_a_folder_of_the_grid") {
+            return;
+        }
+        let dir = folder("drag-grid", &["a.png", "b.png", "c.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 3 && a.listings.get(&a.dir).is_some_and(|l| l.as_ref().is_ok_and(|l| l.dirs.len() == 1)), "the folder and sub/ listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        assert_eq!(c.len(), 4, "sub/, a.png, b.png, c.png: {c:?}");
+        // A click on b.png selects it.
+        let click = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(vec![Event::PointerMoved(c[2].center())]);
+        h.frame(vec![click(c[2].center(), true)]);
+        h.frame(vec![click(c[2].center(), false)]);
+        assert!(h.app.cursor && h.app.selected == 2 && h.app.drag.now.is_none(), "the click did not select b.png");
+        // From the edge of the cell of sub/ across to c.png: the rectangle marks them all.
+        drag_to(&mut h, c[0].left_center() + vec2(2.0, 0.0), c[3].center());
+        assert!(h.app.drag.now.is_none() && h.app.marked.len() == 4, "the rectangle did not mark the four cells: {}", h.app.marked.len());
+        drop_at(&mut h, c[3].center(), Modifiers::NONE);
+        h.frame(vec![Event::PointerMoved(c[1].center())]);
+        h.frame(vec![click(c[1].center(), true)]);
+        h.frame(vec![click(c[1].center(), false)]);
+        // a.png onto sub/: moved.
+        drag_to(&mut h, c[1].center(), c[0].center());
+        let d = h.app.drag.now.as_ref().expect("the drag of a.png started");
+        assert_eq!(d.paths.len(), 1, "only a.png dragged: {:?}", d.paths);
+        assert!(d.seen.iter().any(|(_, t)| matches!(&t.to, To::Here(p) if p.ends_with("sub/"))), "sub/ not a place to drop");
+        drop_at(&mut h, c[0].center(), Modifiers::NONE);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("sub/a.png").exists(), "a.png moved into sub/");
+        assert!(!dir.join("a.png").exists(), "a.png was copied, not moved");
+        h.until(|a| a.files().len() == 2, "a.png gone from the grid");
+        h.frame(Vec::new());
+        // b.png (now the first file) onto sub/ with Ctrl: copied.
+        let c = cells(&h);
+        drag_to(&mut h, c[1].center(), c[0].center());
+        drop_at(&mut h, c[0].center(), Modifiers::COMMAND);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("sub/b.png").exists(), "b.png copied into sub/");
+        assert!(dir.join("b.png").exists(), "b.png was moved, not copied");
+        assert!(h.app.clip.is_none(), "the drag went through the clipboard");
+    }
+
+    /// #362, between places: photos of a server dragged onto a folder of this computer in the left
+    /// panel. Without keys they are copied (another device) and stay on the server; with Shift
+    /// moved: the server deletes its own, which leaves the grid.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dragged_from_a_server_onto_this_computer() {
+        if own_folder("drag::tests::dragged_from_a_server_onto_this_computer") {
+            return;
+        }
+        use crate::audit_family_1::fake_ftp;
+        // A long name, whatever the folder of the run: the computer's last folder is shown whole in
+        // the left panel, which grew as wide as it (to 1000 points of 1280 with a TMPDIR in the
+        // home), and the cells were not where the test took them.
+        let local = folder(&format!("drag-server-{}", "long-name-".repeat(12)), &["x.png"]);
+        let png = std::fs::read(local.join("x.png")).unwrap();
+        let mut tree = fake_ftp::Tree::default();
+        tree.folder("/album", &[("a.png", &png), ("b.png", &png)]);
+        let (target, tree) = fake_ftp::start(tree);
+        let mut h = Harness::new(&local);
+        let ctx = h.ctx.clone();
+        h.app.open_source(&ctx, &format!("ftp://tester:x@127.0.0.1:{}/album/", target.port));
+        h.until(|a| a.base.starts_with("ftp://") && a.files().len() == 2, "the server's album listed");
+        h.frame(Vec::new());
+        let left = cells(&h).iter().map(|c| c.left()).fold(f32::MAX, f32::min);
+        assert!(left < 500.0, "the left panel as wide as the last folder's path: the grid starts at {left}");
+        let home = local.display().to_string();
+        let target_of = |h: &Harness| {
+            let d = h.app.drag.now.as_ref().expect("a drag under way");
+            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if a.trim_end_matches('/') == home)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("the computer's folder not a place to drop: {:?}", d.seen))
+        };
+        let c = cells(&h);
+        drag_to(&mut h, c[0].center(), c[0].center() + vec2(40.0, 40.0));
+        let at = target_of(&h);
+        h.frame(vec![Event::PointerMoved(at)]);
+        drop_at(&mut h, at, Modifiers::NONE);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && local.join("a.png").exists(), "a.png copied to the computer");
+        assert!(tree.lock().unwrap().files.contains_key("/album/a.png"), "a.png left the server");
+        assert_eq!(h.app.files().len(), 2, "the grid lost a.png");
+        let c = cells(&h);
+        drag_to(&mut h, c[1].center(), c[1].center() + vec2(40.0, 40.0));
+        let at = target_of(&h);
+        h.frame(vec![Event::PointerMoved(at)]);
+        drop_at(&mut h, at, Modifiers::SHIFT);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && local.join("b.png").exists(), "b.png moved to the computer");
+        // At once, in the frame the move ended: not when a thumbnail read again finds it gone.
+        assert_eq!(h.app.files().len(), 1, "b.png still in the grid");
+        assert!(!tree.lock().unwrap().files.contains_key("/album/b.png"), "b.png still on the server");
+    }
+
+    /// #362: without keys a move on the same device, a copy onto another; Ctrl copies, Shift
+    /// moves, wherever.
+    #[test]
+    fn copy_or_move() {
+        assert!(!copies(false, false, true));
+        assert!(copies(false, false, false));
+        assert!(copies(true, false, true) && copies(true, false, false));
+        assert!(!copies(false, true, true) && !copies(false, true, false));
+    }
+
+    /// #362: no drop into a trash, onto a phone's storages, into a folder dragged or inside it,
+    /// nor a move into the folder the items are in (a copy there makes "name (2)").
+    #[test]
+    fn folders_refused() {
+        let paths = vec!["home/me/a.jpg".to_string(), "home/me/Trip/".to_string()];
+        assert!(refused(&paths, "/", "/", "home/me/.EyeCanSee-trash/", true));
+        assert!(refused(&paths, "/", "mtp://X/", "", true));
+        assert!(!refused(&paths, "/", "mtp://X/", "Internal storage/", true));
+        assert!(refused(&paths, "/", "/", "home/me/Trip/", true));
+        assert!(refused(&paths, "/", "/", "home/me/Trip/Day 1/", false));
+        // The same path on another place is another folder.
+        assert!(!refused(&paths, "/", "sftp://me@nas/", "home/me/Trip/", false));
+        assert!(refused(&paths, "/", "/", "home/me/", false));
+        assert!(!refused(&paths, "/", "/", "home/me/", true));
+        assert!(!refused(&paths, "/", "/", "home/", false));
+    }
+
+    /// #362 on a real SFTP server (`EYECANSEE_SFTP=sftp://user:password@host:port/folder/`, the
+    /// test server only): in a new folder of its own there, two photos dragged onto this
+    /// computer's folder in the left panel, one copied (no keys), one moved (Shift). The folder on
+    /// the server is deleted at the end.
+    /// `EYECANSEE_SFTP=… cargo test drag_server_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
+    fn drag_server_live() {
+        if own_folder("drag::tests::drag_server_live") {
+            return;
+        }
+        use crate::source::{self, Deletion, Store};
+        let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
+        let local = folder("drag-live", &["x.png"]);
+        let png = std::fs::read(local.join("x.png")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let s = source::open(&url).unwrap();
+        let Store::Sftp(server) = &s.op else { panic!("not SFTP") };
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let dir = rt.block_on(async {
+            let home = server.home().await.unwrap();
+            let dir = format!("{}eyecansee-drag-{secs}/", if s.home { &home } else { &s.dir });
+            s.op.create_dir(&dir).await.unwrap();
+            for name in ["a.png", "b.png"] {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                tx.send(Ok(bytes::Bytes::from(png.clone()))).await.unwrap();
+                drop(tx);
+                s.op.write_chunks(&format!("{dir}{name}"), png.len() as u64, rx).await.unwrap();
+            }
+            dir
+        });
+        // The server's root, with its login, then the new folder.
+        let after = url.find("://").unwrap() + 3;
+        let end = url[after..].find('/').map_or(url.len(), |i| after + i);
+        let address = format!("{}/{dir}", &url[..end]);
+        let mut h = Harness::new(&local);
+        let ctx = h.ctx.clone();
+        h.app.open_source(&ctx, &address);
+        h.until(|a| a.base.starts_with("sftp://") && a.files().len() == 2, "the folder on the server listed");
+        h.frame(Vec::new());
+        let home = local.display().to_string();
+        let at_home = |h: &Harness| {
+            let d = h.app.drag.now.as_ref().expect("a drag under way");
+            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if a.trim_end_matches('/') == home)).map(|(r, _)| r.center()).expect("the computer's folder not a place to drop")
+        };
+        for (i, (name, mods)) in [("a.png", Modifiers::NONE), ("b.png", Modifiers::SHIFT)].into_iter().enumerate() {
+            let c = cells(&h);
+            drag_to(&mut h, c[i].center(), c[i].center() + vec2(40.0, 40.0));
+            let at = at_home(&h);
+            h.frame(vec![Event::PointerMoved(at)]);
+            drop_at(&mut h, at, mods);
+            h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && local.join(name).exists(), "the photo on this computer");
+            eprintln!("{name}: on this computer; the grid has {} files", h.app.files().len());
+            assert_eq!(h.app.files().len(), 2 - i, "{name}: the grid after the drop");
+        }
+        let left = rt.block_on(async {
+            let left = (s.op.exists(&format!("{dir}a.png")).await, s.op.exists(&format!("{dir}b.png")).await);
+            s.op.delete(&dir, Deletion::Permanent).await.unwrap();
+            left
+        });
+        assert_eq!(left, (true, false), "on the server after a copy and a move: a.png stays, b.png goes");
+    }
+}

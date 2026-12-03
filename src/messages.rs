@@ -214,6 +214,7 @@ impl App {
         if let Ok(l) = &mut r {
             l.files.retain(|f| self.settings.show.allows(&f.path));
             l.sort_files(self.settings.sort_by, self.settings.sort_desc);
+            self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {
                 crate::shots::phone_folders(&mut l.dirs);
@@ -418,17 +419,17 @@ impl App {
         }
     }
 
-    fn on_paste_check(&mut self, check: u64, r: Result<Vec<String>, source::Error>) {
+    fn on_paste_check(&mut self, check: u64, r: Result<(String, Vec<String>), source::Error>) {
         // A check of a paste no longer open, or asked before the one open: not about this one.
         if self.paste_ask.is_none() || !crate::file_dialogs::paste_check_wanted(check) {
             log!("paste: the answer of an older check dropped");
             return;
         }
         match r {
-            Ok(conflicts) => {
+            Ok((dir, conflicts)) => {
                 log!("paste: {} names taken", conflicts.len());
                 if let Some(ask) = &mut self.paste_ask {
-                    ask.conflicts = Some(conflicts);
+                    (ask.dir, ask.conflicts) = (dir, Some(conflicts));
                 }
             }
             Err((id, detail)) => {
@@ -453,6 +454,8 @@ impl App {
             p.links_skipped.lock().unwrap().len()
         );
         let to = crate::navigation::shown(&base, &dir);
+        self.undo_after_paste(&p);
+        self.moved_away(&base, &gone);
         if base == self.base {
             self.remove_items(&gone.iter().map(|path| (path.clone(), false)).collect::<Vec<_>>());
             // The open folder, if inside the destination, is read again instead of dropped: dropped,

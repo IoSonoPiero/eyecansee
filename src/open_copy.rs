@@ -1,47 +1,86 @@
-//! The file of a picture open from a phone or a server, kept on this computer while it is open
-//! (Piero, 23/11/2026: a picture of 213 MB on a server was downloaded again at the first save,
-//! after it had been downloaded to open it). The saves of the editor and of the viewer read it
-//! from here; nothing else does, so a picture opened again is still read from its source.
-//! Choices (Fable, 23/11/2026, `notes/bozze/issue-editor-riscarica-originale.md`): only phones,
-//! servers and gvfs mounts, never this computer's disks; in the cache folder, readable only by
-//! the user, under names that say nothing; checked with SHA-256 when read back; dropped when
-//! EyeCanSee writes to that file, when newer pictures push it out, at exit and at the next start.
-//! Not used once the file's size is another (it changed on the phone or the server, by another
-//! program) or the phone or server it came from is gone (audit E.6).
+//! The files of pictures, 3D models and drawings opened from a phone or a server, kept on this
+//! computer (#313, #357). A file opened again is read from its copy when its folder's listing
+//! gives it the size and the date it had when it was read: nothing is downloaded again (Piero,
+//! 26/11/2026: a panorama of 45 MB). The saves of the editor and of the viewer read the copy too
+//! (Piero, 23/11/2026: a picture of 213 MB downloaded again at the first save), but only one read
+//! or checked in this session, of the size the file has now (audit E.6).
+//! Choices (Fable, 23/11/2026, `notes/bozze/issue-editor-riscarica-originale.md`; Piero, 26/11/2026):
+//! only phones, servers and gvfs mounts, never this computer's disks; in the cache folder, readable
+//! only by the user, under names that say nothing; checked with SHA-256 when read back; dropped
+//! when EyeCanSee writes to that file. They stay after EyeCanSee is closed, within the space chosen
+//! in Options (`Settings::copies_bytes`), the least recently opened going first; the ones open now
+//! and around them stay over it while they are open. Options > Thumbnails empties them.
 
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
-use crate::source::{Error, Store};
+use serde::{Deserialize, Serialize};
 
-/// The copies, newest last: the picture shown and its neighbours (`AROUND` on each side), and
-/// one more.
-const KEPT: usize = 2 * crate::AROUND + 2;
+use crate::source::{Error, File, Store};
+
+/// The copies most recently opened that stay over the space chosen while EyeCanSee is open: the
+/// picture shown and its neighbours (`AROUND` on each side), and one more, which the saves read.
+const OPEN: usize = 2 * crate::AROUND + 2;
+
+/// The list of the copies in their folder, from the least recently opened.
+const INDEX: &str = "copies.json";
+
+/// A copy, as written in `INDEX`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Entry {
+    /// The phone or server and the path (`key`).
+    key: String,
+    /// Its file in the folder.
+    name: String,
+    sha: [u8; 32],
+    len: u64,
+    /// The size and the date its folder's listing gave when it was read: listed so again, it is the
+    /// same file. No date: never opened from the copy again (only the saves of this session read it).
+    size: u64,
+    modified: String,
+}
 
 struct Copy {
-    key: String,
-    file: PathBuf,
-    sha: [u8; 32],
-    /// The size of the file it was read from.
-    len: u64,
-    /// The phone or server of the file: while it is held, no other one takes its address (the
-    /// key), and once it is gone the copy is not used.
+    entry: Entry,
+    /// Read from its phone or server, or found the same as listed, in this session: only such a
+    /// copy is read by the saves.
+    checked: bool,
+    /// The phone or server it was checked with, held weakly: once gone, not read by the saves.
     owner: Option<Weak<dyn Any + Send + Sync>>,
 }
 
-static COPIES: Mutex<Vec<Copy>> = Mutex::new(Vec::new());
+/// The copies in `dir`, from the least recently opened, and the space they can take.
+struct Copies {
+    dir: PathBuf,
+    list: Vec<Copy>,
+    limit: u64,
+}
+
+static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
+
+/// Space for the copies until Options says (`set_limit`): 2 GB.
+const LIMIT: u64 = 2 << 30;
+
+/// `f` on the copies, read from their folder at the first call; `None` without a cache folder.
+fn with<R>(f: impl FnOnce(&mut Copies) -> R) -> Option<R> {
+    let mut copies = COPIES.lock().unwrap();
+    if copies.is_none() {
+        *copies = Some(Copies::open(folder()?, LIMIT));
+    }
+    copies.as_mut().map(f)
+}
 
 /// Which copy is `path` of `op`: `None` on this computer's disks, where reading again costs
-/// nothing. A phone or a server is the one object EyeCanSee keeps for it (`Server::shared`,
-/// `Phone::shared`) while it is in use: one that comes back new has no copy, and is read again.
+/// nothing. A phone by its serial, a server by its address, user and port: the same after
+/// EyeCanSee is opened again.
 fn key(op: &Store, path: &str) -> Option<String> {
     let who = match op {
         Store::Dal(dal) if dal.info().scheme() == "fs" && !op.gvfs(path) => return None,
         Store::Dal(dal) => format!("{}:{}{}", dal.info().scheme(), dal.info().name(), dal.info().root()),
-        Store::Mtp(phone) => format!("mtp:{:p}", std::sync::Arc::as_ptr(phone)),
-        Store::Sftp(server) => format!("sftp:{:p}", std::sync::Arc::as_ptr(server)),
-        Store::Ftp(server) => format!("ftp:{:p}", std::sync::Arc::as_ptr(server)),
+        Store::Mtp(phone) => format!("mtp:{}", phone.serial()),
+        Store::Sftp(server) => server.place(),
+        Store::Ftp(server) => server.place(),
     };
     Some(format!("{who}\0{path}"))
 }
@@ -73,31 +112,193 @@ fn folder() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// The viewer read `bytes` of `path` whole: kept, in place of an older copy of it. Nothing is
-/// said when it cannot be written (a full disk): the save reads from the source as before.
-pub(crate) fn keep(op: &Store, path: &str, bytes: &[u8]) {
-    let Some(key) = key(op, path) else { return };
-    forget_key(&key);
-    let Some(dir) = folder() else { return };
-    // ponytail: written before the picture is decoded (about 0.2 s for 200 MB on a disk of today).
-    let made = (|| {
-        let n = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), &key);
-        let file = dir.join(format!("{}-{n:016x}", std::process::id()));
-        let mut f = crate::temp_file::new_private(&file)?;
-        std::io::Write::write_all(&mut f, bytes).inspect_err(|_| {
-            let _ = std::fs::remove_file(&file);
-        })?;
-        Ok::<_, std::io::Error>(file)
-    })();
-    match made {
-        Ok(file) => {
-            let mut copies = COPIES.lock().unwrap();
-            copies.push(Copy { key, file, sha: sha256(bytes), len: bytes.len() as u64, owner: owner(op) });
-            while copies.len() > KEPT {
-                let _ = std::fs::remove_file(copies.remove(0).file);
+impl Copies {
+    /// The copies listed in `dir`'s index whose file is there, whole.
+    fn open(dir: PathBuf, limit: u64) -> Self {
+        let entries: Vec<Entry> = std::fs::read(dir.join(INDEX)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let whole = |e: &Entry| std::fs::metadata(dir.join(&e.name)).is_ok_and(|m| m.len() == e.len);
+        let list = entries.into_iter().filter(whole).map(|entry| Copy { entry, checked: false, owner: None }).collect();
+        Copies { dir, list, limit }
+    }
+
+    fn save(&self) {
+        let entries: Vec<&Entry> = self.list.iter().map(|c| &c.entry).collect();
+        let (index, new) = (self.dir.join(INDEX), self.dir.join(format!("{INDEX}.new")));
+        let _ = std::fs::remove_file(&new);
+        let written = crate::temp_file::new_private(&new)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &serde_json::to_vec(&entries).unwrap_or_default()))
+            .and_then(|()| std::fs::rename(&new, &index));
+        if let Err(e) = written {
+            log!("open copies: index not written: {e}");
+        }
+    }
+
+    fn remove(&mut self, at: usize) {
+        let c = self.list.remove(at);
+        let _ = std::fs::remove_file(self.dir.join(&c.entry.name));
+    }
+
+    /// The least recently opened go until the copies fit the space, except the `open` most
+    /// recent ones; first any larger than the space.
+    fn trim(&mut self, open: usize) {
+        // One larger than the whole space would take every other along: it goes alone.
+        for at in (0..self.list.len().saturating_sub(open)).rev() {
+            if self.list[at].entry.len > self.limit {
+                self.remove(at);
             }
         }
-        Err(e) => log!("open copy of {path:?} not kept: {e}"),
+        let mut total: u64 = self.list.iter().map(|c| c.entry.len).sum();
+        while total > self.limit && self.list.len() > open {
+            total -= self.list[0].entry.len;
+            self.remove(0);
+        }
+    }
+
+    fn forget(&mut self, key: &str) {
+        // A folder takes what is in it along.
+        let gone = |c: &Copy| c.entry.key == key || (key.ends_with('/') && c.entry.key.starts_with(key));
+        while let Some(at) = self.list.iter().position(gone) {
+            self.remove(at);
+        }
+    }
+
+    /// `bytes`, read now from the phone or server, kept as the copy of `key` (`write`, then `add`).
+    #[cfg(test)]
+    fn keep(&mut self, key: String, bytes: &[u8], listed: Option<&File>, owner: Option<Weak<dyn Any + Send + Sync>>) {
+        if let Some(name) = write(&self.dir, bytes) {
+            self.add(key, (name, sha256(bytes), bytes.len() as u64), listed, owner);
+        }
+    }
+
+    /// The file `name` (with its SHA-256 and length), just written, as the copy of `key`, in place
+    /// of an older one, with the size and date `listed` gave if they are the file's.
+    fn add(&mut self, key: String, (name, sha, len): (String, [u8; 32], u64), listed: Option<&File>, owner: Option<Weak<dyn Any + Send + Sync>>) {
+        self.forget(&key);
+        // Listed with another size, the file changed between the listing and the read.
+        let modified = listed.filter(|f| f.size == len).map(|f| f.modified.clone()).unwrap_or_default();
+        let entry = Entry { key, name, sha, len, size: len, modified };
+        self.list.push(Copy { entry, checked: true, owner });
+        self.trim(OPEN);
+        self.save();
+    }
+
+    /// The copy of `key` when `listed` is the file it was read from: its file and SHA-256; else
+    /// that copy is dropped (it is not that file any more).
+    fn same(&mut self, key: &str, listed: &File) -> Option<(PathBuf, [u8; 32])> {
+        let at = self.list.iter().position(|c| c.entry.key == key)?;
+        let e = &self.list[at].entry;
+        if e.modified.is_empty() || e.modified != listed.modified || e.size != listed.size {
+            self.remove(at);
+            self.save();
+            return None;
+        }
+        Some((self.dir.join(&e.name), e.sha))
+    }
+
+    /// The copy of `key` opened now: checked with `owner`, the most recent. By its key: between
+    /// `same` and this the list may have moved (the viewer reads two files at once).
+    fn opened(&mut self, key: &str, owner: Option<Weak<dyn Any + Send + Sync>>) {
+        let Some(at) = self.list.iter().position(|c| c.entry.key == key) else { return };
+        let mut c = self.list.remove(at);
+        (c.checked, c.owner) = (true, owner);
+        self.list.push(c);
+        self.save();
+    }
+
+    /// At start: the copies without a date, and the files of the folder not in the list (left by a
+    /// copy of EyeCanSee closed by force, or by a version before 0.79), removed. Not fitted to the
+    /// space yet: Options are read after (`set_limit`); the next copy and the exit fit them.
+    fn tidy(&mut self) {
+        self.drop_undated();
+        let names: std::collections::HashSet<&str> = self.list.iter().map(|c| c.entry.name.as_str()).collect();
+        if let Ok(read) = std::fs::read_dir(&self.dir) {
+            for e in read.flatten() {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if name != INDEX && !names.contains(name.as_ref()) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        self.save();
+    }
+
+    /// At exit: the copies that can never be opened again removed, and the ones open now fit the
+    /// space too.
+    fn close(&mut self) {
+        self.drop_undated();
+        self.trim(0);
+        self.save();
+    }
+
+    /// The copies without a date: never opened again.
+    fn drop_undated(&mut self) {
+        let mut at = 0;
+        while at < self.list.len() {
+            if self.list[at].entry.modified.is_empty() {
+                self.remove(at);
+            } else {
+                at += 1;
+            }
+        }
+    }
+
+    fn empty(&mut self) {
+        while !self.list.is_empty() {
+            self.remove(0);
+        }
+        self.save();
+    }
+
+    fn stats(&self) -> (u64, u64) {
+        (self.list.len() as u64, self.list.iter().map(|c| c.entry.len).sum())
+    }
+}
+
+/// `bytes` in a new file of `dir`, under a name that says nothing; `None` when it cannot be
+/// written (a full disk): nothing is said, the file is read from its source again.
+fn write(dir: &std::path::Path, bytes: &[u8]) -> Option<String> {
+    let n = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), bytes.len());
+    let name = format!("{n:016x}");
+    let file = dir.join(&name);
+    // ponytail: written before the picture is decoded (about 0.2 s for 200 MB on a disk of today).
+    match crate::temp_file::new_private(&file).and_then(|mut f| std::io::Write::write_all(&mut f, bytes)) {
+        Ok(()) => Some(name),
+        Err(e) => {
+            let _ = std::fs::remove_file(&file);
+            log!("open copy not kept: {e}");
+            None
+        }
+    }
+}
+
+/// The viewer read `bytes` of `path` whole (`listed`: as its folder's listing gives it): kept, in
+/// place of an older copy of it. Written and summed outside the lock: the Options window asks
+/// for `stats` meanwhile.
+pub(crate) fn keep(op: &Store, path: &str, bytes: &[u8], listed: Option<&File>) {
+    let (Some(key), Some(dir)) = (key(op, path), folder()) else { return };
+    let Some(name) = write(&dir, bytes) else { return };
+    let file = (name, sha256(bytes), bytes.len() as u64);
+    with(|c| c.add(key, file, listed.filter(|f| f.path == path), owner(op)));
+}
+
+/// The bytes of the file `listed` from the copy on this computer, when it is the file it was
+/// read from (the same size and date in the listing) and the copy is whole; nothing is asked
+/// of the phone or the server.
+pub(crate) fn reuse(op: &Store, listed: &File) -> Option<Vec<u8>> {
+    let key = key(op, &listed.path)?;
+    let (file, sha) = with(|c| c.same(&key, listed)).flatten()?;
+    match std::fs::read(&file) {
+        Ok(bytes) if sha256(&bytes) == sha => {
+            log!("{:?} opened from its copy on this computer", listed.path);
+            with(|c| c.opened(&key, owner(op)));
+            Some(bytes)
+        }
+        _ => {
+            log!("open copy of {:?} not used: not whole", listed.path);
+            forget(op, &listed.path);
+            None
+        }
     }
 }
 
@@ -110,15 +311,15 @@ pub(crate) async fn read(op: &Store, path: &str) -> Result<Vec<u8>, Error> {
     op.read(path).await
 }
 
-/// The copy of `path`, if kept, still what was written, and of the size the file has now on its
-/// phone or server, which is asked (else dropped).
+/// For the saves: the copy of `path`, if read or checked in this session, still what was written,
+/// and of the size the file has now on its phone or server, which is asked (else dropped).
 pub(crate) async fn kept(op: &Store, path: &str) -> Option<Vec<u8>> {
     let key = key(op, path)?;
-    let (file, sha, len, gone) = {
-        let copies = COPIES.lock().unwrap();
-        let c = copies.iter().find(|c| c.key == key)?;
-        (c.file.clone(), c.sha, c.len, c.owner.as_ref().is_some_and(|o| o.strong_count() == 0))
-    };
+    let (file, sha, len, gone) = with(|copies| {
+        let c = copies.list.iter().find(|c| c.entry.key == key && c.checked)?;
+        Some((copies.dir.join(&c.entry.name), c.entry.sha, c.entry.len, c.owner.as_ref().is_some_and(|o| o.strong_count() == 0)))
+    })
+    .flatten()?;
     let now = if gone {
         None
     } else {
@@ -138,38 +339,219 @@ pub(crate) async fn kept(op: &Store, path: &str) -> Option<Vec<u8>> {
         }
         _ => {
             log!("open copy of {path:?} not used: the file is not the one read (size {now:?}, was {len})");
-            forget_key(&key);
+            with(|c| c.forget(&key));
             None
         }
     }
 }
 
-/// EyeCanSee writes to `path` (a save, a turn, a rename, a move): its copy is no longer the file.
+/// EyeCanSee writes to `path` (a save, a turn, a rename, a move, a delete; a folder ends in "/"):
+/// its copy is no longer the file.
 pub(crate) fn forget(op: &Store, path: &str) {
     if let Some(key) = key(op, path) {
-        forget_key(&key);
+        with(|c| {
+            c.forget(&key);
+            c.save();
+        });
     }
 }
 
-fn forget_key(key: &str) {
-    let mut copies = COPIES.lock().unwrap();
-    copies.retain(|c| {
-        let gone = c.key == key;
-        if gone {
-            let _ = std::fs::remove_file(&c.file);
-        }
-        !gone
-    });
+/// The space chosen in Options, in bytes: the copies are fitted to it at the next one kept and
+/// when EyeCanSee closes, not while the number is being changed.
+pub(crate) fn set_limit(bytes: u64) {
+    with(|c| c.limit = bytes);
 }
 
-/// At exit, and at start (after `single::start`, not with `EYECANSEE_MULTI`): no copy stays.
-pub(crate) fn forget_all() {
-    COPIES.lock().unwrap().clear();
-    if let Some(dir) = folder()
-        && let Ok(entries) = std::fs::read_dir(dir)
-    {
-        for e in entries.flatten() {
-            let _ = std::fs::remove_file(e.path());
+/// At start (after `single::start`, not with `EYECANSEE_MULTI`): what a copy of EyeCanSee closed by
+/// force left in the folder removed.
+pub(crate) fn tidy() {
+    with(Copies::tidy);
+}
+
+/// At exit: the copies open now fit the space too (`Copies::close`).
+pub(crate) fn at_exit() {
+    with(Copies::close);
+}
+
+/// Options > Thumbnails, Empty the copies: all removed.
+pub(crate) fn empty() {
+    with(Copies::empty);
+}
+
+/// How many copies there are, and their bytes.
+pub(crate) fn stats() -> (u64, u64) {
+    with(|c| c.stats()).unwrap_or((0, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::File;
+    use crate::view_memory::{Use, read as view};
+
+    fn jpeg(w: u32, h: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        image::DynamicImage::new_rgb8(w, h).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Jpeg).unwrap();
+        b
+    }
+
+    /// A store that is not this computer's disk (as a phone or a server), with `bytes` at `path`.
+    fn remote(path: &str, bytes: &[u8]) -> (opendal::Operator, Store, tokio::runtime::Runtime) {
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(dal.write(path, bytes.to_vec())).unwrap();
+        (dal.clone(), Store::Dal(dal), rt)
+    }
+
+    fn listed(path: &str, size: usize, modified: &str) -> File {
+        File { path: path.into(), size: size as u64, modified: modified.into() }
+    }
+
+    /// A file opened again, listed with the size and date it had, is read from its copy on this
+    /// computer: nothing is read from the phone or the server, not even when the file is gone
+    /// from there meanwhile (#357, Piero: a panorama of 45 MB downloaded again).
+    #[test]
+    fn an_unchanged_file_opens_from_the_copy() {
+        let (path, bytes) = ("dcim/again-357.jpg", jpeg(64, 48));
+        let (dal, op, rt) = remote(path, &bytes);
+        let f = listed(path, bytes.len(), "2026-11-30T10:00:00Z");
+        rt.block_on(view(&op, path, Some(&f), Use::View, false)).unwrap();
+        rt.block_on(dal.delete(path)).unwrap();
+        crate::source::BYTES_READ.with(|n| n.set(0));
+        let again = rt.block_on(view(&op, path, Some(&f), Use::View, false)).expect("not read from the copy");
+        assert_eq!(again, bytes);
+        assert_eq!(crate::source::BYTES_READ.with(std::cell::Cell::get), 0, "read again from the phone or the server");
+    }
+
+    /// Listed with another size or another date, the file is read again from its source, and the
+    /// copy follows it.
+    #[test]
+    fn a_changed_file_is_read_again() {
+        let path = "dcim/changed-357.jpg";
+        let (old, new) = (jpeg(64, 48), jpeg(32, 16));
+        let (dal, op, rt) = remote(path, &old);
+        rt.block_on(view(&op, path, Some(&listed(path, old.len(), "2026-11-30T10:00:00Z")), Use::View, false)).unwrap();
+        rt.block_on(dal.write(path, new.clone())).unwrap();
+        let f = listed(path, new.len(), "2026-11-30T10:05:00Z");
+        assert_eq!(rt.block_on(view(&op, path, Some(&f), Use::View, false)).unwrap(), new, "the copy of before");
+        // Same size, another date: read again too.
+        let same_size = jpeg(64, 48);
+        rt.block_on(dal.write(path, same_size.clone())).unwrap();
+        crate::source::BYTES_READ.with(|n| n.set(0));
+        rt.block_on(view(&op, path, Some(&listed(path, new.len(), "2026-11-30T10:09:00Z")), Use::View, false)).unwrap();
+        assert!(crate::source::BYTES_READ.with(std::cell::Cell::get) > 0, "a file with another date not read again");
+    }
+
+    /// Copies in a folder of their own (the common one is the other tests'), up to `limit` bytes.
+    fn copies(name: &str, limit: u64) -> Copies {
+        let dir = std::env::temp_dir().join(format!("eyecansee-copies-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Copies::open(dir, limit)
+    }
+
+    fn file(n: u8) -> (String, File) {
+        let path = format!("dcim/{n}.jpg");
+        (format!("phone\0{path}"), listed(&path, 10, "2026-11-30T10:00:00Z"))
+    }
+
+    fn keys(c: &Copies) -> Vec<String> {
+        c.list.iter().map(|c| c.entry.key.clone()).collect()
+    }
+
+    /// Past the space chosen, the copies least recently opened go first; one opened again is
+    /// among the most recent. The `OPEN` most recent (the picture shown and its neighbours) stay
+    /// over it while EyeCanSee is open, as one larger than the space: the saves read them.
+    #[test]
+    fn the_limit_removes_the_least_recently_opened() {
+        let mut c = copies("limit", 25);
+        let n = OPEN as u8 + 1;
+        for n in 1..=n {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
         }
+        assert_eq!(keys(&c), (2..=n).map(|n| file(n).0).collect::<Vec<_>>(), "not the least recently opened removed");
+        let (key2, f2) = file(2);
+        c.same(&key2, &f2).unwrap();
+        c.opened(&key2, None);
+        let (key, f) = file(n + 1);
+        c.keep(key, &[0; 30], Some(&listed(&f.path, 30, "2026-11-30T10:00:00Z")), None);
+        let now = keys(&c);
+        assert!(now.contains(&key2) && !now.contains(&file(3).0), "the copy opened again removed before an older one");
+        assert_eq!(std::fs::read_dir(&c.dir).unwrap().count(), OPEN + 1, "the files of the copies removed left there");
+        // When EyeCanSee closes the space holds for all: the newest, larger than it, goes, and
+        // the most recent that fit stay.
+        c.close();
+        assert_eq!(keys(&c), [file(n).0, key2], "not within the space after closing");
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// EyeCanSee opened again finds the copies, and opens one listed the same from it. The saves
+    /// do not read it until it is opened again (they need it checked in this session); a copy
+    /// without a date never stays; files no copy lists are removed.
+    #[test]
+    fn copies_found_again_after_a_restart() {
+        let mut c = copies("restart", 1 << 20);
+        let (key1, f1) = file(1);
+        c.keep(key1.clone(), &[1; 10], Some(&f1), None);
+        let (key2, _) = file(2);
+        c.keep(key2, &[2; 10], None, None);
+        std::fs::write(c.dir.join("1234-00000000000000ff"), b"left by a copy closed by force").unwrap();
+        c.close();
+        let dir = c.dir.clone();
+        drop(c);
+        let mut c = Copies::open(dir.clone(), 1 << 20);
+        c.tidy();
+        assert_eq!(keys(&c), std::slice::from_ref(&key1), "not found again, or the copy without a date kept");
+        assert!(!c.list[0].checked, "a copy of before read by the saves without a check");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "the file left over not removed");
+        let (file, sha) = c.same(&key1, &f1).expect("not opened from the copy");
+        assert_eq!(sha256(&std::fs::read(file).unwrap()), sha);
+        c.opened(&key1, None);
+        assert!(c.list[0].checked);
+        // Listed with another date: the copy goes.
+        assert!(c.same(&key1, &listed(&f1.path, 10, "2026-11-30T11:00:00Z")).is_none());
+        assert!(c.list.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two copies opened at once (the picture shown and a neighbour), each checked against its
+    /// listing before either is marked opened: both are checked, for the saves, and the most
+    /// recent, whatever the list did in between.
+    #[test]
+    fn two_copies_opened_at_once_are_both_checked() {
+        let mut c = copies("two", 1 << 20);
+        for n in 1..=3 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        let dir = c.dir.clone();
+        let mut c = Copies::open(dir.clone(), 1 << 20);
+        let ((key1, f1), (key2, f2)) = (file(1), file(2));
+        assert!(c.same(&key1, &f1).is_some() && c.same(&key2, &f2).is_some());
+        c.opened(&key1, None);
+        c.opened(&key2, None);
+        assert_eq!(keys(&c), [file(3).0, key1, key2], "not the most recent");
+        assert!(c.list[1].checked && c.list[2].checked, "a copy opened not checked: its save downloads it again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Empty removes every copy and its file; a folder written to takes its copies along.
+    #[test]
+    fn emptying_removes_them_all() {
+        let mut c = copies("empty", 1 << 20);
+        for n in 1..=3 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        assert_eq!(c.stats(), (3, 30));
+        c.forget("phone\0dcim/");
+        assert_eq!(c.stats(), (0, 0), "a folder renamed kept the copies of its files");
+        let (key, f) = file(1);
+        c.keep(key, &[1; 10], Some(&f), None);
+        c.empty();
+        assert_eq!(c.stats(), (0, 0));
+        assert_eq!(std::fs::read_dir(&c.dir).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>(), [INDEX], "files left");
+        let _ = std::fs::remove_dir_all(&c.dir);
     }
 }

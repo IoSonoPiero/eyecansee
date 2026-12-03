@@ -69,9 +69,9 @@ pub enum Msg {
     Renamed(String, Result<String, source::Error>),
     /// New folder made (its path).
     MadeFolder(String, Result<(), source::Error>),
-    /// Names already in the paste destination (to ask about), or an error, for the check
-    /// numbered so (`file_dialogs::PASTE_CHECK`).
-    PasteCheck(u64, Result<Vec<String>, source::Error>),
+    /// The folder of the paste destination (`Dest::home` asked) and the names already there (to
+    /// ask about), or an error, for the check numbered so (`file_dialogs::PASTE_CHECK`).
+    PasteCheck(u64, Result<(String, Vec<String>), source::Error>),
     /// End of a copy or move: source items that went away, outcome.
     Pasted(Vec<String>, Result<(), source::Error>),
     /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
@@ -276,25 +276,28 @@ impl Loader {
         self.op.clone()
     }
 
-    pub fn paste_check(&self, clip: transfer::Clip, dir: String, check: u64) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
+    /// Names already in the folder of `to` (its server's home asked first, when it is that), for
+    /// the paste of `clip`: the answer gives the folder too.
+    pub fn paste_check(&self, clip: transfer::Clip, to: transfer::Dest, check: u64) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let _ = tx.send(Msg::PasteCheck(check, transfer::conflicts(&clip, &op, &base, &dir).await));
+            let r = match transfer::dest_dir(&to).await {
+                Ok(dir) => transfer::conflicts(&clip, &to.op, &to.base, &dir).await.map(|found| (dir, found)),
+                Err(e) => Err(e),
+            };
+            let _ = tx.send(Msg::PasteCheck(check, r));
             ctx.request_repaint();
         });
     }
 
-    /// Can a paste into `dir` replace an item already there? Not under gvfs (`transfer::can_replace`).
-    pub fn can_paste_over(&self, dir: &str) -> bool {
-        transfer::can_replace(&self.op, dir)
-    }
-
-    pub fn paste(&self, clip: transfer::Clip, dir: String, choices: HashMap<String, transfer::Choice>, progress: Arc<transfer::Progress>) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
+    /// Copies or moves `clip` into the folder of `to` (Ctrl+V: the place open; a drop, #362: maybe another).
+    pub fn paste(&self, clip: transfer::Clip, to: transfer::Dest, choices: HashMap<String, transfer::Choice>, progress: Arc<transfer::Progress>) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         // Now, not when the task starts: the window of the paste is right from its first frame.
-        transfer::announce(&clip, &op, &dir, &progress);
+        transfer::announce(&clip, &to.op, &to.dir, &progress);
         self.rt.spawn(async move {
-            let (gone, r) = transfer::run(&clip, &op, &base, &dir, &choices, &progress).await;
+            let (gone, r) = transfer::run(&clip, &to.op, &to.base, &to.dir, &choices, &progress).await;
+            crate::file_undo::seal(&clip, &to.op, &to.base, &progress).await;
             for path in &gone {
                 thumbcache::delete(&clip.base, path);
             }
@@ -376,12 +379,12 @@ impl Loader {
     /// `edit`: for the editor, which does not take animations and files of several pages
     /// (`edit_page::ANIMATED`). A picture too large for the memory is not decoded (over 32 MB not
     /// read past the header that tells so), unless `anyway` now or before: the page asks first.
-    pub fn load_original(&self, asked: u64, path: String, edit: bool, anyway: bool) {
+    pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, anyway: bool) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
             let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
-            let r = match crate::view_memory::read(&op, &path, None, crate::view_memory::Use::Whole, anyway).await {
+            let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
                     if edit && crate::edit::save::animated(&bytes, &path) {
                         return Err(crate::edit_page::ANIMATED.to_string());
@@ -651,8 +654,8 @@ impl Loader {
 
     /// Full-resolution image for the viewer. A picture too large for the memory is not decoded
     /// (over 32 MB not read past the header that tells so), unless `wanted` opens it
-    /// (`view_memory::opens`): the viewer shows a card with Open anyway. `size`: from the listing.
-    pub fn load_full(&self, generation: u64, index: usize, path: String, size: Option<u64>, wanted: crate::view_memory::Wanted) {
+    /// (`view_memory::opens`): the viewer shows a card with Open anyway. `listed`: from the listing.
+    pub fn load_full(&self, generation: u64, index: usize, path: String, listed: Option<File>, wanted: crate::view_memory::Wanted) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::opens(&self.base, &path, wanted));
         let current = self.generation.clone();
         let permits = self.full.clone();
@@ -671,7 +674,7 @@ impl Loader {
             } else {
                 let (tx, ctx) = (tx.clone(), ctx.clone());
                 let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
-                match crate::view_memory::read(&op, &path, size, crate::view_memory::Use::View, anyway).await {
+                match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
                     Ok(bytes) => tokio::task::spawn_blocking(move || {
                         if crate::cad::is_cad(&path) {
                             let drawing = Arc::new(crate::cad::read_with(&bytes, &path, &sibling)?);

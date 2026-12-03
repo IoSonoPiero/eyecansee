@@ -2,13 +2,15 @@
 name = "eyecansee"
 version = "0.78.0"
 edition = "2024"
+rust-version = "1.95"
 description = "A viewer, manager and editor for photos, videos, 3D models and CAD drawings, for Linux and Windows"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/IoSonoPiero/eyecansee"
 
 # HEIC/AVIF (libheif) and the ImageMagick fallback are C libraries: `cargo build --no-default-features`
 # builds without them, and those formats do not appear in the list. On Windows libheif comes from vcpkg
-# (see README) and is built with `--no-default-features --features heif`; ImageMagick is not set up yet.
+# and ImageMagick from its official build (see README), built with `--no-default-features --features
+# heif,magick`.
 [features]
 default = ["heif", "magick"]
 heif = ["dep:libheif-rs"]
@@ -155,6 +157,11 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 # Whether the clipboard goes through X11, as arboard decides it (edit/clip_limit.rs); already built
 # for arboard, with the same (no) features.
 wl-clipboard-rs = "0.9.4"
+# The open window brought to the front with the activation token of a later start (window_front.rs,
+# #368), on winit's own connection to the compositor; already built for winit, with its features.
+raw-window-handle = "0.6.2"
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 # Functions longer than the limit in clippy.toml fail the check (check.yml runs clippy with -D warnings).
 [lints.clippy]

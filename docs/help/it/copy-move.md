@@ -11,10 +11,34 @@ Copia o sposta file e cartelle, con tutto quello che contengono, in un'altra car
 
 Per incollare direttamente in una cartella senza aprirla, fai clic destro su di essa (nella griglia o nell'albero) e scegli **Incolla in questa cartella**. Nel visore **Ctrl + C** e **Ctrl + X** prendono l'immagine mostrata. **Ctrl + V** e **Modifica > Incolla** lì non fanno niente: per incollare si torna alla griglia.
 
+## Trascinare su una cartella
+
+Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su una cartella: una cartella della griglia, la cartella superiore (**..**), una cartella dell'albero a sinistra, o un posto del pannello laterale (la home, un disco, un server salvato, l'ultima cartella visitata su un telefono o su un server).
+
+![Foto trascinate su una cartella](../img/drag.webp)
+
+- Comincia a trascinare da una miniatura o dal suo nome. Un elemento non selezionato viene trascinato da solo. Un trascinamento che parte dallo spazio vuoto intorno alle miniature disegna invece il rettangolo di selezione (vedi [Selezionare i file](selection.md)).
+- Accanto al puntatore un'etichetta dice quanti elementi stai trascinando e, sopra una cartella, cosa succede se lasci: **Sposta in** o **Copia in** quella cartella, che appare incorniciata.
+- Senza tasti gli elementi vengono spostati se la cartella è sullo stesso disco, telefono o server, e copiati se è su un altro dispositivo, come nei gestori di file. Tieni premuto **Ctrl** per copiare o **Maiusc** per spostare: conta il tasto premuto quando lasci.
+- Se tieni il trascinamento per un momento su una cartella chiusa dell'albero, si apre, così puoi raggiungere una cartella al suo interno. Vicino al bordo in alto o in basso la griglia e l'albero scorrono da soli.
+- **Esc**, oppure lasciare in un altro punto, annulla il trascinamento.
+- Poi va come con **Ctrl + V**: le stesse domande quando un nome c'è già, lo stesso riquadro in basso a destra, lo stesso messaggio alla fine. Quello che hai copiato o tagliato con **Ctrl + C** o **Ctrl + X** resta pronto da incollare.
+- Una cartella non accetta elementi mentre c'è un'altra copia in corso: aspetta che finisca. Non si può lasciare niente su un cestino, sul nome di un telefono (l'elenco delle sue memorie) o su una cartella che si sta trascinando.
+
+## Trascinare verso altri programmi
+
+Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il gestore di file, un visualizzatore di immagini o un browser.
+
+- Comincia a trascinare da una miniatura o dal suo nome, come sopra, ed esci dalla finestra tenendo premuto il tasto: da lì continua l'altro programma. Lascia sopra di esso.
+- L'altro programma riceve sempre una **copia**: gli originali restano dove sono, anche se lasci su una cartella del gestore di file sullo stesso disco.
+- Escono solo file e cartelle del computer: quelli dei suoi dischi, e quelli di una cartella di rete aperta dal gestore di file. Da un telefono o da un server, l'etichetta accanto al puntatore e la barra di stato lo dicono: copiali prima sul computer, poi trascinali da lì.
+- Riportato sopra la finestra di EyeCanSee, torna un trascinamento di EyeCanSee: lascia su una cartella per spostare o copiare lì, come sopra, oppure esci di nuovo dalla finestra verso un altro programma. **Ctrl** e **Maiusc** contano quando lasci; fino ad allora l'etichetta dice cosa succede senza tasti.
+- Su X11 e su Windows il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
+
 ## Che cosa vedi
 
 - Gli elementi copiati hanno un segno blu ![Copiato](icon://color-copied) nell'angolo della loro casella; quelli tagliati uno arancione con le forbici ![Tagliato](icon://color-cut), e diventano più chiari. La barra di stato dice quanti aspettano **Ctrl + V**.
-- Durante la copia un riquadro in basso a destra mostra il file che sta copiando, la cartella di arrivo, quanti file e quanti dati sono fatti, la percentuale, la velocità degli ultimi secondi e il tempo che manca. Con tante cartelle, prima dice quanti elementi ha trovato guardandoci dentro.
+- Durante la copia un riquadro in basso a destra mostra il file che sta copiando, il nome della cartella di arrivo (passandoci sopra col puntatore si vede il percorso intero), quanti file e quanti dati sono fatti, la percentuale, la velocità degli ultimi secondi e il tempo che manca. Con tante cartelle, prima dice quanti elementi ha trovato guardandoci dentro.
 - La cartella di arrivo si riempie mentre la copia va avanti.
 - A copia finita il riquadro sparisce. Una copia o uno spostamento durati 10 secondi o più finiscono con un messaggio (**Copia finita** o **Spostamento finito**): quanti file sono andati e dove (una cartella spostata intera, sullo stesso disco o dentro un telefono, conta come cartella), quanti dati in quanto tempo e a che velocità media, e quanti elementi sono stati saltati perché il nome c'era già. Se la cartella di arrivo non è quella aperta, **Apri la cartella** la apre. Se qualcosa è rimasto fuori, il messaggio si apre anche dopo una copia più breve e, sotto quelle righe, dice che cosa: ogni tipo di elemento sotto il suo titolo, con quanti sono e i loro nomi in ordine. Una copia più breve senza niente rimasto fuori non apre nessuna finestra. Se una conversione finisce più o meno nello stesso momento (vedi [Convertire](convert.md)), finiscono tutte e due in un solo resoconto, **Lavori finiti**; allora anche una copia senza niente da dire ha lì la sua riga (**Copia finita** con quanti file, o **Copia annullata** con quanti erano fatti prima di **Annulla**). Un messaggio che arriva mentre un altro è aperto aspetta che si chiuda.
 - Se su un server sono rimasti fuori dei collegamenti a cartelle (vedi [Limiti noti](limits.md)), alla fine un messaggio dice quanti e li nomina (i primi dieci, poi quanti altri; ![Copia il messaggio](icon://copy) copia tutti i nomi). Un collegamento rimasto fuori non viene copiato; in uno spostamento non viene nemmeno cancellato: se ne va solo ciò che è stato copiato, quindi il collegamento resta dov'era, insieme alle cartelle che lo contengono.
@@ -24,7 +48,7 @@ Per incollare direttamente in una cartella senza aprirla, fai clic destro su di 
 
 Se nella destinazione c'è già un elemento con lo stesso nome, EyeCanSee chiede che cosa fare:
 
-- **Sostituisci**: il file che c'è viene sostituito. Per una cartella il pulsante è **Unisci**: il suo contenuto va nella cartella che c'è già, e i file con lo stesso nome vengono sostituiti.
+- **Sostituisci**: il file che c'è viene sostituito. Sui dischi di questo computer va nel cestino, come quando lo elimini (vedi [Eliminare e cestino](delete.md)), e annullando l'incolla torna; telefoni e server non hanno un cestino, quindi lì viene eliminato. Per una cartella il pulsante è **Unisci**: il suo contenuto va nella cartella che c'è già, e i file con lo stesso nome vengono sostituiti allo stesso modo.
 - **Salta**: questo elemento non viene copiato.
 - **Tieni entrambi**: quello nuovo diventa "nome (2)".
 - **Annulla**: non viene incollato niente.
@@ -33,11 +57,25 @@ Su Windows, sui dischi FAT ed exFAT, sui telefoni e su un server SFTP che non di
 
 Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri elementi con un nome già presente** per rispondere una volta sola.
 
-Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (gvfs, per esempio un telefono o una cartella di rete aperti dall'app File), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
+Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (gvfs, per esempio una cartella di rete aperta dall'app File, o un telefono quando il collegamento diretto non riesce, vedi [Telefoni Android](phone.md)), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
 
 ## Annullare
 
 **Annulla** nel riquadro ferma la copia. I file già copiati restano; il file in corso non resta scritto a metà. Quando si copia verso un telefono, Annulla aspetta la fine del file in corso, perché un telefono che riceve mezzo file smette di rispondere.
+
+## Annullare uno spostamento o una copia
+
+**Ctrl + Z** nella griglia, oppure **Modifica > Annulla lo spostamento** (**Annulla la copia** dopo una copia), annulla l'ultimo spostamento o l'ultima copia di file, fatti trascinando o con **Ctrl + C**, **Ctrl + X** e **Ctrl + V**.
+
+- Annullare uno spostamento rimette i file e le cartelle nella cartella da cui venivano, con i loro nomi.
+- Annullare una copia manda le copie nel cestino (vedi [Eliminare e cestino](delete.md)); gli originali restano dove sono.
+- Si annulla solo l'ultimo spostamento o l'ultima copia, e una volta sola. Resta pronto anche se intanto apri altre cartelle.
+- Solo tra cartelle dei dischi di questo computer, dischi esterni compresi. Dopo uno spostamento o una copia con un telefono o un server, o con una cartella aperta tramite il file manager (gvfs), **Annulla** è spento, e il suo suggerimento dice perché.
+- Un elemento cambiato, rinominato o tolto dopo lo spostamento o la copia resta com'è; lo stesso per un elemento la cui cartella di partenza contiene ora un altro elemento con lo stesso nome. Una cartella conta come cambiata quando dentro è stato aggiunto, tolto o cambiato qualcosa. Un messaggio alla fine li elenca (i primi dieci, poi quanti altri; ![Copia il messaggio](icon://copy) copia tutti i nomi). Se non resta fuori niente, la barra di stato dice quanti elementi sono stati rimessi a posto o mandati nel cestino.
+- In una cartella unita a una già presente (**Unisci**) si annulla solo ciò che lo spostamento o la copia ha portato: ciò che c'era prima resta.
+- Anche un file che ne ha sostituito un altro (**Sostituisci**) viene annullato, e il file sostituito torna dal cestino al suo posto. Se il file che l'ha sostituito resta com'è, o il file sostituito non è più nel cestino, resta dov'è, e il messaggio lo elenca.
+- Rimettere a posto da un altro disco copia di nuovo i file: dopo un attimo un riquadro in basso a destra mostra a che punto è, e **Annulla** lo ferma. Ciò che non è ancora stato rimesso a posto si può annullare ancora con **Ctrl + Z**.
+- Nel visore **Ctrl + Z** annulla le rotazioni e le riflessioni non salvate (vedi [Ruotare e riflettere](rotate.md)).
 
 ## Da sapere
 
@@ -46,7 +84,7 @@ Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (g
 - Se nel frattempo copi qualcos'altro in un altro programma, **Ctrl + V** e Incolla non incollano più gli elementi copiati in EyeCanSee.
 - Incollate nella cartella da cui vengono, le copie diventano "nome (2)"; uno spostamento non fa niente. Vale anche quando a quella cartella si arriva da un collegamento, o la si apre come un'altra sorgente: su questo computer, o sullo stesso server SFTP. Dove EyeCanSee non può saperlo (lo stesso server aperto via SFTP e via FTP), uno spostamento con **Sostituisci** o **Unisci** che sostituirebbe un elemento con sé stesso si ferma prima di scrivere o cancellare qualcosa, e lo dice.
 - Una copia che non riesce, per esempio perché il disco è pieno, non lascia niente scritto a metà: il file in corso viene tolto, e un file che stava sostituendo resta com'era. Per questo motivo, mentre un file viene sostituito, sul disco serve spazio per tutte e due le versioni.
-- Su questo computer un file sostituito mantiene permessi, attributi e collegamenti; un file in sola lettura non viene sostituito, e il messaggio lo dice.
+- Su questo computer il file vecchio va nel cestino solo quando quello nuovo è completo, e quello nuovo prende il suo posto con i permessi e gli attributi di quello vecchio. Se il cestino rifiuta il file vecchio, quel file non viene sostituito e resta com'era, quello incollato resta dov'era, e il resto viene incollato: il messaggio alla fine elenca i file non sostituiti, e perché. Un file raggiunto da un collegamento, con più di un nome (hard link), o in una cartella dove non si può creare niente di nuovo non va nel cestino: il contenuto nuovo viene scritto dentro di esso, come prima, così il collegamento e gli altri nomi lo mostrano. Un file in sola lettura non viene sostituito, e il messaggio lo dice.
 - Uno spostamento sullo stesso disco cambia solo il posto, all'istante. Tra dispositivi diversi EyeCanSee prima copia tutto e cancella gli originali solo quando la copia è riuscita; gli originali non vanno nel cestino. Si cancella solo ciò che è stato copiato, file per file, poi ogni cartella rimasta vuota, e il riquadro dice quanti file sono stati tolti; **Annulla** si ferma lì, e ciò che non è stato tolto resta dove era. Quello che arriva in una cartella mentre la cartella viene spostata (una foto scattata intanto col telefono) resta dove era, con la sua cartella, e un messaggio alla fine lo nomina (i primi dieci, poi quanti altri; ![Copia il messaggio](icon://copy) copia tutti i nomi). Un collegamento a una cartella dentro una cartella spostata da questo computer o da un server SFTP viene tolto, dopo che è stato copiato ciò a cui porta; la cartella a cui porta resta.
 - Le copie dentro lo stesso telefono le fa il telefono stesso, tranne i file di 32 MB o più tra la memoria interna e la scheda di memoria e, su Windows, i file molto grandi copiati dentro una memoria: quelli passano da questo computer, con una vera barra di avanzamento, e ci vuole spazio libero sul computer. Una copia dentro una memoria del telefono tiene EyeCanSee in attesa, con una finestra al centro, finché il telefono non ha finito, e lì **Annulla** si ferma dopo il file in copia (vedi [Telefoni Android](phone.md)).
 - Una cartella non si può incollare dentro sé stessa, nemmeno passando da un collegamento o da un'altra sorgente su questo computer o sullo stesso server SFTP. Non si può incollare niente in un cestino o nell'elenco delle memorie di un telefono, e gli elementi dentro un cestino non si possono copiare.

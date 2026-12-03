@@ -1,4 +1,5 @@
 # Tip "Bookmarks": the star (lit: Holiday is a bookmark) and the bookmarks drop-down open.
+bookmarks
 open /home/demo/Pictures/Holiday
 width 640
 3 click 532 41

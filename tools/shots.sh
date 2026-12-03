@@ -5,8 +5,9 @@
 #
 # Where: a desktop session with the screen on and not locked (Wayland sends no frames to a window
 # not shown: the picture would come out empty); the window opens on the screen for each scene.
-# What it needs: unshare, jq, and the test files of the private notes (notes/test-files; another
-# folder with EYECANSEE_SHOTS_FILES), of which it copies only the freely licensed ones listed in
+# What it needs: unshare, jq, ffmpeg (stage.sh makes a video with chapters), and the test files of
+# the private notes (notes/test-files; another folder with EYECANSEE_SHOTS_FILES), of which it
+# copies only the freely licensed ones listed in
 # tools/shots/SOURCES.txt.
 #
 # Isolation, as for the announcement video: a user, mount and network namespace with an empty home
@@ -85,8 +86,12 @@ if [[ ${1:-} == --inside ]]; then
         fi
         conf=/home/demo/.config/eyecansee
         rm -rf "$conf" && mkdir -p "$conf"
-        # Settings: the common ones, then the scene's `set <key> <json>` lines.
+        # Settings: the common ones, the demo bookmarks with the line `bookmarks` (stage.sh), then
+        # the scene's `set <key> <json>` lines.
         settings=$(cat "$WORK/settings.json")
+        if grep -q '^bookmarks' "$scene"; then
+            settings=$(jq -c --slurpfile b "$WORK/bookmarks.json" '.bookmarks = $b[0]' <<<"$settings")
+        fi
         while read -r _ key value; do
             settings=$(jq -c --arg k "$key" --argjson v "$value" '.[$k] = $v' <<<"$settings")
         done < <(grep -E '^set ' "$scene" || true)

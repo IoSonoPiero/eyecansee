@@ -253,6 +253,7 @@ impl App {
 
     pub(crate) fn set_dir(&mut self, dir: String) {
         log!("folder {dir:?}");
+        self.leave_names(&dir);
         self.reveal = true;
         // On this computer, the last folder of each part (the computer, each external disk) for
         // the left panel, where the parts not in use show it under their name (#314).
@@ -300,6 +301,7 @@ impl App {
             self.relist(dir);
         }
         self.watch();
+        self.filter_entered();
     }
 
     pub(crate) fn go_up(&mut self) {
@@ -355,6 +357,11 @@ impl App {
             Some(Ok(l)) => &l.files,
             _ => &[],
         }
+    }
+
+    /// The file `path` as the open folder's listing gives it (size and date), if there.
+    pub(crate) fn listed(&self, path: &str) -> Option<File> {
+        self.files().iter().find(|f| f.path == path).cloned()
     }
 
     /// Next, previous, first, last: same action from the keyboard and from the Go menu.
@@ -425,6 +432,7 @@ impl App {
         for l in self.listings.values_mut().flatten() {
             l.sort_files(by, desc);
         }
+        self.filter_sorted();
         self.set_dir(self.dir.clone());
         if let Some(path) = path
             && let Some(i) = self.files().iter().position(|f| f.path == path)

@@ -27,7 +27,7 @@ External disks, USB sticks and memory cards appear in the panel on the left as s
 
 - If you unplug a disk, a stick or a phone while one of its folders is open, the home folder opens and the status bar says for a few seconds which device was unplugged ("Device unplugged: …"). A picture or a video opened from it is closed.
 - Thumbnails of a device stay in the cache after you disconnect it, so it opens quickly the next time.
-- While a picture from a phone or a server is open, EyeCanSee keeps the file it downloaded in its cache folder on this computer, so that saving does not download it again. The copy is deleted when you close the picture.
+- A picture, a 3D model or a drawing opened from a phone or a server is kept in EyeCanSee's cache folder on this computer, where only you can read it. Opened again while its folder lists it with the same size and date, it is read from there instead of being downloaded again, and saving it does not download it again either. The copies stay after EyeCanSee is closed, within the space chosen in **Tools > Options… > Thumbnails** (2 GB by default): when it is full, the least recently opened go first (see [Options](options.md)).
 - Folders on this computer and on disks update by themselves: files added, deleted or renamed by another program appear and disappear without F5.
 - On Linux, in a folder opened through the file manager's connection (gvfs, for example a network folder opened from the Files app), EyeCanSee never saves over a file: there, replacing a file can lose the original. Use **Save as…** instead.
 - On Linux, on an **NTFS** disk the Files app cannot restore from the trash: see [Known limits](limits.md).
