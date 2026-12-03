@@ -198,6 +198,7 @@ pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
             ("DNG".to_string(), dng_shape(&ifd)?)
         }
         hint => {
+            tiff_size(decoder.as_ref(), bytes).ok()?;
             let raw = decoder.raw_image(&src, &RawDecodeParams::default(), true).ok()?;
             let name = if hint == FormatHint::Unknown { "RAW".to_string() } else { format!("{hint:?}") };
             (name, developed_shape(&raw))
@@ -206,6 +207,32 @@ pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
     // Always at 16 bits per channel (`Intermediate::to_dynamic_image`), also from 12-bit sensors.
     let color = crate::decode::Color { rgb, alpha: false, bits: 16 };
     Some(crate::decode::Header { format, size: size.map(|s| s as u32), color: Some(color) })
+}
+
+/// The sizes a RAW file built on TIFF declares in its directories (the sensor's and the
+/// previews'), checked against the ceiling (`pixel_limit`) before rawler sets aside the memory
+/// of its sensor: its decoders take the size from these tags (Panasonic's and Kodak's own, else
+/// ImageWidth and ImageLength) and ask for width × height first, with no ceiling of their own
+/// (commented out in rawler 0.8.0), even for the size alone (`dummy`). Audit DS4. Not covered:
+/// the formats whose size is in their own headers (CR2's LJPEG stream, CR3, RAF, CRW, MRW, X3F,
+/// IIQ, ARI, QTK). DNG's sensor is checked from its own tags (`decode::dng_size`).
+pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, bytes: &[u8]) -> Result<(), String> {
+    use rawler::decoders::FormatHint::*;
+    use rawler::formats::tiff::{GenericTiffReader, reader::TiffReader};
+    use rawler::tags::TiffCommonTag::{ImageLength, ImageWidth, KdcLength, KdcWidth, PanaLength, PanaWidth};
+    if !matches!(decoder.format_hint(), CR2 | NEF | NRW | ARW | RW2 | DCR | DCS | ERF | KDC | MEF | MOS | ORF | PEF | SRW | TFR) {
+        return Ok(());
+    }
+    // Read as rawler's `get_decoder` read it, which has just succeeded.
+    let Ok(tiff) = GenericTiffReader::new_with_buffer(bytes, 0, 0, None) else { return Ok(()) };
+    // Kodak's decoder adds 80 columns and 70 rows to the size it declares.
+    for (w, h, more) in [(ImageWidth, ImageLength, [0, 0]), (PanaWidth, PanaLength, [0, 0]), (KdcWidth, KdcLength, [80, 70])] {
+        for ifd in tiff.find_ifds_with_tag(w) {
+            let get = |tag, more: u64| ifd.get_entry(tag).and_then(|e| e.value.get_usize(0).ok().flatten()).map_or(0, |v| v as u64 + more);
+            crate::pixel_limit::check(get(w, more[0]), get(h, more[1]))?;
+        }
+    }
+    Ok(())
 }
 
 /// The pixels of a DNG's sensor from its tags, nothing decompressed (`thumb_memory`). `None` for
@@ -634,6 +661,41 @@ mod tests {
         // The largest of two packets.
         let two = b"<x:xmpmeta/></x:xmpmeta> <x:xmpmeta><rdf>real</rdf></x:xmpmeta>";
         assert!(super::xmp(two).unwrap().windows(4).any(|w| w == b"real"));
+    }
+
+    /// Audit DS4: the sensor size a MEF declares, refused one row over the ceiling, accepted at it.
+    #[test]
+    fn tiff_size_of_a_mef() {
+        let size = |w, h| {
+            let mef = crate::decode::tests::audit_mef(w, h);
+            let src = RawSource::new_from_slice(&mef);
+            tiff_size(rawler::get_decoder(&src).unwrap().as_ref(), &mef)
+        };
+        assert!(size(32768, 16384).is_ok());
+        assert!(crate::pixel_limit::is_too_large(&size(32768, 16385).unwrap_err()));
+    }
+
+    /// No RAW file of the private collection is refused by `tiff_size`, every RAW under it:
+    /// `EYECANSEE_SAMPLES=…/notes/test-files cargo test tiff_size_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn tiff_size_live() {
+        let (mut dirs, mut seen) = (vec![std::path::PathBuf::from(std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set"))], 0);
+        while let Some(d) = dirs.pop() {
+            for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if crate::decode::is_raw(&p.to_string_lossy()) {
+                    let bytes = std::fs::read(&p).unwrap();
+                    let src = RawSource::new_from_slice(&bytes);
+                    let Ok(decoder) = rawler::get_decoder(&src) else { continue };
+                    println!("{:?} {}", decoder.format_hint(), p.display());
+                    assert_eq!(tiff_size(decoder.as_ref(), &bytes), Ok(()), "{}", p.display());
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
     }
 
     /// The start of a CRW (`view_memory::HEAD` bytes of a larger file), whose directory rawler
