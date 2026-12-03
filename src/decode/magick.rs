@@ -84,19 +84,11 @@ pub(super) fn magick_reads() -> Vec<String> {
 
 #[cfg(feature = "magick")]
 pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
-    use magick_rust::MagickWand;
     magick_init();
     if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("ImageMagick: not used by the content without its policy".into());
     }
-    let mut wand = MagickWand::new();
-    // The extension as a hint: some formats cannot be told from the content (PICT starts with
-    // 512 empty bytes). A wrong one fails here and the caller tries again without it.
-    if let Some(f) = format {
-        wand.set_format(f)?;
-    }
-    magick_size(bytes, format)?;
-    wand.read_image_blob(bytes)?;
+    let mut wand = magick_read(bytes, format)?;
     // Files with several images (GIF, MNG, layered PSD): the first is shown. An XCF gives one
     // image per layer and no merged one: its layers are flattened, keeping the transparency.
     wand.set_first_iterator();
@@ -110,6 +102,20 @@ pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage>
     let (w, h) = (wand.get_image_width(), wand.get_image_height());
     let data = wand.export_image_pixels(0, 0, w, h, "RGBA").ok_or("ImageMagick: pixel export failed")?;
     Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w as u32, h as u32, data).ok_or("ImageMagick: buffer")?))
+}
+
+/// The pictures of the file as ImageMagick reads them, after their size is checked (`magick_size`).
+#[cfg(feature = "magick")]
+pub(super) fn magick_read(bytes: &[u8], format: Option<&str>) -> Result<magick_rust::MagickWand> {
+    let mut wand = magick_rust::MagickWand::new();
+    // The extension as a hint: some formats cannot be told from the content (PICT starts with
+    // 512 empty bytes). A wrong one fails here and the caller tries again without it.
+    if let Some(f) = format {
+        wand.set_format(f)?;
+    }
+    magick_size(bytes, format)?;
+    wand.read_image_blob(bytes)?;
+    Ok(wand)
 }
 
 /// The size of every picture in the file (and of its canvas), from the headers only, checked
