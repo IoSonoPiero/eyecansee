@@ -500,6 +500,23 @@ fn same_user(peer: Option<&libc::ucred>, me: libc::uid_t) -> bool {
     peer.is_some_and(|c| c.uid == me)
 }
 
+/// Windows (S.6): the other side of a pipe runs as this user when the user SIDs of both
+/// processes are known and the same; one that cannot be read (`None`) is another user's.
+#[cfg(any(windows, test))]
+fn same_sid(peer: Option<&str>, me: Option<&str>) -> bool {
+    peer.is_some_and(|peer| me == Some(peer))
+}
+
+/// Windows (S.6): the rights of the named pipe, as an SDDL string: everything for the user `sid`,
+/// nothing for anyone else, not even reading (`P`: nothing inherited). `None` for a text that is
+/// not a SID as Windows writes it (`S-1-` and numbers), so nothing else gets into the string.
+#[cfg(any(windows, test))]
+fn owner_only(sid: &str) -> Option<String> {
+    let parts = sid.strip_prefix("S-1-")?;
+    let numbers = parts.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    numbers.then(|| format!("D:P(A;;GA;;;{sid})"))
+}
+
 impl App {
     /// The listening started in `main`, taken by the window.
     pub(crate) fn with_single(mut self, ctx: &Context, inbox: Option<Inbox>) -> Self {
@@ -935,6 +952,30 @@ mod tests {
             let cred = super::peer_cred(side).unwrap();
             assert_eq!((cred.pid, cred.uid), (std::process::id() as libc::pid_t, me));
             assert!(super::same_user_as_me(side));
+        }
+    }
+
+    /// S.6, Windows: only the same user SID, never one that could not be read (the other process
+    /// gone, or another user's, which this one may not open).
+    #[test]
+    fn same_sid_only() {
+        let me = "S-1-5-21-1004336348-1177238915-682003330-1001";
+        assert!(super::same_sid(Some(me), Some(me)));
+        assert!(!super::same_sid(Some("S-1-5-21-1004336348-1177238915-682003330-1002"), Some(me)));
+        assert!(!super::same_sid(Some("S-1-5-18"), Some(me)));
+        assert!(!super::same_sid(None, Some(me)));
+        assert!(!super::same_sid(Some(me), None));
+        assert!(!super::same_sid(None, None));
+    }
+
+    /// S.6, Windows: the pipe open to its user only; a text that is not a SID gives no rights at all.
+    #[test]
+    fn owner_only_rights() {
+        let me = "S-1-5-21-1004336348-1177238915-682003330-1001";
+        assert_eq!(super::owner_only(me).as_deref(), Some("D:P(A;;GA;;;S-1-5-21-1004336348-1177238915-682003330-1001)"));
+        assert_eq!(super::owner_only("S-1-5-18").as_deref(), Some("D:P(A;;GA;;;S-1-5-18)"));
+        for bad in ["", "S-1-", "S-1-5-", "S-1-5--18", "WD", "S-1-5-18)(A;;GA;;;WD", "s-1-5-18", "S-1-5-18 "] {
+            assert_eq!(super::owner_only(bad), None, "{bad:?}");
         }
     }
 
