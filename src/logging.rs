@@ -69,7 +69,7 @@ impl Sink {
             Target::Off => Out::Off,
             Target::Stderr => Out::Stderr,
             // As up to 0.77.0: a file that cannot be opened leaves the log on stderr.
-            Target::File(to) => std::fs::OpenOptions::new().create(true).append(true).open(to).map_or(Out::Stderr, Out::File),
+            Target::File(to) => private(std::fs::OpenOptions::new().create(true).append(true)).open(to).map_or(Out::Stderr, Out::File),
             Target::Folder(folder) => Out::Folder(Rolling::new(folder.clone(), stamp)),
         };
         Self { target, out: Mutex::new(out) }
@@ -234,11 +234,24 @@ impl Rolling {
     }
 }
 
+/// The log has paths, file names, servers, users and the phone's serial in it: only the user may
+/// read it (audit 27/11, DS5). A file made from here on Unix is `0600`; one already there keeps
+/// its mode. On Windows the files are in the user's own data folder.
+fn private(open: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(open, 0o600);
+    open
+}
+
+/// The folder of the logs, `0700` on Unix also when it was already there (its older files, made
+/// `0644` up to 0.79.0, then out of others' reach too). A folder that refuses it is still written in.
 fn new_file(folder: &Path, stamp: &str) -> Option<(File, PathBuf)> {
     std::fs::create_dir_all(folder).ok()?;
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700));
     (1..100).find_map(|n| {
         let path = folder.join(file_name(stamp, n));
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok().map(|f| (f, path))
+        crate::temp_file::new_private(&path).ok().map(|f| (f, path))
     })
 }
 
