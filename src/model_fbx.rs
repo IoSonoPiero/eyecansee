@@ -155,4 +155,98 @@ mod tests {
     fn not_fbx_refused() {
         assert!(super::read(b"not an fbx file at all", &|_| None).is_err());
     }
+
+    /// A node of a binary FBX 7.4: its properties already written, and the nodes inside it.
+    fn node(out: &mut Vec<u8>, name: &str, props: &[Vec<u8>], inside: &[&dyn Fn(&mut Vec<u8>)]) {
+        let start = out.len();
+        out.extend([0; 4]);
+        out.extend((props.len() as u32).to_le_bytes());
+        out.extend((props.iter().map(Vec::len).sum::<usize>() as u32).to_le_bytes());
+        out.push(name.len() as u8);
+        out.extend(name.as_bytes());
+        props.iter().for_each(|p| out.extend(p));
+        if !inside.is_empty() {
+            inside.iter().for_each(|f| f(out));
+            out.extend([0; 13]);
+        }
+        let end = (out.len() as u32).to_le_bytes();
+        out[start..start + 4].copy_from_slice(&end);
+    }
+
+    fn string(s: &[u8]) -> Vec<u8> {
+        [&b"S"[..], &(s.len() as u32).to_le_bytes(), s].concat()
+    }
+
+    fn long(v: i64) -> Vec<u8> {
+        [&b"L"[..], &v.to_le_bytes()].concat()
+    }
+
+    /// An array property of `kind` (`d`, `i`), its `count` elements packed with DEFLATE (zlib).
+    fn packed(kind: u8, count: u32, raw: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(raw).unwrap();
+        let z = z.finish().unwrap();
+        [&[kind][..], &count.to_le_bytes(), &1u32.to_le_bytes(), &(z.len() as u32).to_le_bytes(), &z].concat()
+    }
+
+    /// A binary FBX of one triangle whose vertices are `count` points, all at 0, packed: small on
+    /// the disk, `count` × 24 bytes once unpacked.
+    fn fbx_of_points(count: u32) -> Vec<u8> {
+        let mut out = b"Kaydara FBX Binary  \0\x1a\0".to_vec();
+        out.extend(7400u32.to_le_bytes());
+        let zeros = vec![0u8; count as usize * 24];
+        let corners: Vec<u8> = [0i32, 1, -3].iter().flat_map(|i| i.to_le_bytes()).collect();
+        node(&mut out, "Objects", &[], &[
+            &|o| node(o, "Geometry", &[long(1), string(b"Tri\0\x01Geometry"), string(b"Mesh")], &[
+                &|o| node(o, "Vertices", &[packed(b'd', count * 3, &zeros)], &[]),
+                &|o| node(o, "PolygonVertexIndex", &[packed(b'i', 3, &corners)], &[]),
+            ]),
+            &|o| node(o, "Model", &[long(2), string(b"Tri\0\x01Model"), string(b"Mesh")], &[]),
+        ]);
+        node(&mut out, "Connections", &[], &[
+            &|o| node(o, "C", &[string(b"OO"), long(1), long(2)], &[]),
+            &|o| node(o, "C", &[string(b"OO"), long(2), long(0)], &[]),
+        ]);
+        out.extend([0; 13]);
+        out.extend([0; 160]);
+        out
+    }
+
+    /// The synthetic file is a true FBX: a triangle of three points.
+    #[test]
+    fn small_synthetic_fbx_opens() {
+        let m = super::read(&fbx_of_points(3), &|_| None).unwrap();
+        assert_eq!(m.tris.len(), 1);
+    }
+
+    /// DS1 (audit of 27/11): the arrays of a binary FBX packed with DEFLATE are unpacked by ufbx
+    /// (C, through Rust's allocator, so counted here) before `Builder` sees a triangle. A file of
+    /// some 100 KB whose points unpack to 96 MB, a thousand times its size, is refused with the
+    /// memory's message before ufbx asks for them.
+    #[test]
+    fn packed_fbx_refused_before_unpacking() {
+        let points = 4_000_000;
+        let bytes = fbx_of_points(points);
+        assert!(points as u64 * 24 >= 4 * crate::model_3mf::may_unpack(bytes.len() as u64), "{} bytes", bytes.len());
+        let (r, peak) = crate::test_alloc::peak(|| super::read(&bytes, &|_| None).map(|m| m.tris.len()));
+        assert!(r.as_ref().is_err_and(|e| e.starts_with(crate::model_limit::MEMORY)) && peak < 8 << 20, "{r:?}, {peak} bytes held for a file of {} bytes", bytes.len());
+    }
+
+    /// What ufbx holds at most reading each FBX named in `EYECANSEE_FBX_FILES` (paths apart by
+    /// `:`), against the file's size and its triangles: `cargo test fbx_memory_live -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn fbx_memory_live() {
+        for path in std::env::var("EYECANSEE_FBX_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+            let bytes = std::fs::read(path).unwrap();
+            let opts = || ufbx::LoadOpts { target_axes: ufbx::CoordinateAxes::right_handed_y_up(), ignore_animation: true, ..Default::default() };
+            let (scene, peak) = crate::test_alloc::peak(|| ufbx::load_memory(&bytes, opts()));
+            let (tris, result, temp) = scene.as_ref().map_or((0, 0, 0), |s| (s.meshes.iter().map(|m| m.num_triangles).sum::<usize>(), s.metadata.result_memory_used, s.metadata.temp_memory_used));
+            drop(scene);
+            let read = super::read(&bytes, &|_| None).map(|m| m.tris.len());
+            println!("FBX {path}: {} bytes, ufbx peak {peak} ({:.1} times), result {result}, temp {temp}, {tris} triangles, read {read:?}", bytes.len(), peak as f64 / bytes.len() as f64);
+        }
+    }
 }
