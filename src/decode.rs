@@ -1259,4 +1259,71 @@ pub(crate) mod tests {
             println!("outcome\t{name}\t{own}\t{renamed}\t{thumb}\t{meta}");
         }
     }
+
+    /// A test SVG for DS2, `case` = `<kind>-<levels>`: `levels` elements of the kind one inside the
+    /// other. `g`: groups around a square; `tspan`: spans of a text; `svgz`: those spans gzipped;
+    /// `image`: those spans in an SVG embedded (a data address) in an SVG one level deep.
+    fn ds2_svg(case: &str) -> Vec<u8> {
+        let (kind, levels) = case.split_once('-').unwrap();
+        let levels: usize = levels.parse().unwrap();
+        let (tag, inside) = if kind == "g" { ("g", r#"<rect width="4" height="4"/>"#) } else { ("tspan", "a") };
+        let body = format!("<{tag}>").repeat(levels) + inside + &format!("</{tag}>").repeat(levels);
+        let body = if tag == "tspan" { format!(r#"<text x="1" y="8">{body}</text>"#) } else { body };
+        let svg = |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#).into_bytes();
+        match kind {
+            "svgz" => {
+                use std::io::Write;
+                let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                gz.write_all(&svg(&body)).unwrap();
+                gz.finish().unwrap()
+            }
+            "image" => {
+                use base64::Engine;
+                let inner = base64::engine::general_purpose::STANDARD.encode(svg(&body));
+                svg(&format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{inner}"/>"#))
+            }
+            _ => svg(&body),
+        }
+    }
+
+    /// Audit 27/11, DS2: an SVG with its elements nested a thousand levels deep or more, read by
+    /// the functions of the viewer (`decode`), of the grid (`thumbnail`) and of the metadata
+    /// (`header`) on a thread with the stack of the program's threads, 2 MiB: Rust's default and
+    /// tokio's, and no thread of the program sets another. Each case runs in a child process of
+    /// this test binary, because an overflowed stack aborts the whole process. A file too deep is
+    /// refused with an error, never an abort; an SVG embedded in one is left out.
+    #[test]
+    fn ds2_deeply_nested_svg_is_an_error_not_a_crash() {
+        const CHILD: &str = "EYECANSEE_TEST_DS2_CASE";
+        if let Some(case) = std::env::var_os(CHILD) {
+            let case = case.into_string().unwrap();
+            let bytes = ds2_svg(&case);
+            let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
+            let read = std::thread::Builder::new()
+                .stack_size(2 * 1024 * 1024)
+                .spawn(move || (header(&bytes, name).is_some(), decode(&bytes, name).is_ok(), thumbnail(&bytes, name, 64).is_ok()))
+                .unwrap()
+                .join()
+                .unwrap();
+            println!("ds2\t{case}\t{read:?}");
+            if !case.starts_with("image") {
+                assert_eq!(read, (false, false, false), "{case}: a file this deep is refused");
+            }
+            return;
+        }
+        let mut failed = Vec::new();
+        for case in ["g-1000", "g-10000", "g-100000", "tspan-1000", "tspan-10000", "tspan-100000", "svgz-10000", "image-10000"] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "decode::tests::ds2_deeply_nested_svg_is_an_error_not_a_crash", "--nocapture", "--test-threads=1"])
+                .env(CHILD, case)
+                .output()
+                .unwrap();
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            println!("{case}: {:?} {}", out.status, text.lines().filter(|l| l.starts_with("ds2") || l.contains("overflow")).collect::<Vec<_>>().join(" "));
+            if !(out.status.success() && text.contains("1 passed")) {
+                failed.push(format!("{case}: {:?}", out.status));
+            }
+        }
+        assert!(failed.is_empty(), "readings that did not end with an error: {failed:?}");
+    }
 }
