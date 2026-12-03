@@ -6,8 +6,19 @@
 use crate::model::{Builder, Mesh, Sibling, Surface};
 
 pub fn read(bytes: &[u8], sibling: Sibling) -> Result<Mesh, String> {
-    let opts = ufbx::LoadOpts { target_axes: ufbx::CoordinateAxes::right_handed_y_up(), ignore_animation: true, ..Default::default() };
-    let scene = ufbx::load_memory(bytes, opts).map_err(|e| e.description.to_string())?;
+    let limit = memory_limit(bytes.len());
+    let allocator = || ufbx::AllocatorOpts { memory_limit: limit, ..Default::default() };
+    let opts = ufbx::LoadOpts {
+        target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
+        ignore_animation: true,
+        temp_allocator: allocator(),
+        result_allocator: allocator(),
+        ..Default::default()
+    };
+    let scene = ufbx::load_memory(bytes, opts).map_err(|e| match e.type_ {
+        ufbx::ErrorType::MemoryLimit => crate::model_limit::too_many(crate::model_limit::MEMORY, limit),
+        _ => e.description.to_string(),
+    })?;
     let mut b = Builder::up_to(crate::model_limit::FBX);
     let mut idx = Vec::new();
     // Picture and surface of each material, made once.
@@ -47,6 +58,15 @@ pub fn read(bytes: &[u8], sibling: Sibling) -> Result<Mesh, String> {
         b.add_shiny(pos, tris, |i| colors[i], |i| shine[i])?;
     }
     b.finish(false)
+}
+
+/// What each of ufbx's two allocators (the scene, and its work while reading) may hold for a file
+/// of `len` bytes: half of what the file may unpack to (`model_3mf::may_unpack`), as ufbx unpacks
+/// the arrays packed with DEFLATE before `Builder` sees a triangle, and allocates an array's
+/// declared size before unpacking it (DS1, audit of 27/11). The real FBX files held at most 29
+/// times their size, those over 1 MB at most 3 times (`fbx_memory_live`, 3/12/2026).
+fn memory_limit(len: usize) -> usize {
+    usize::try_from(crate::model_3mf::may_unpack(len as u64) / 2).unwrap_or(usize::MAX)
 }
 
 /// How the material takes the light. A picture of roughness or metal takes the place of its value.
