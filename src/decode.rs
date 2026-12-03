@@ -1142,6 +1142,42 @@ pub(crate) mod tests {
         assert!(too_large(decode_full(&psd, "x.psd")));
     }
 
+    /// A Mamiya ZD RAW file (MEF, a TIFF that rawler reads) of 179 bytes whose sensor declares
+    /// `w` × `h` pixels: make, model, the colour filter and 64 bytes of sensor data.
+    pub(crate) fn audit_mef(w: u32, h: u32) -> Vec<u8> {
+        let (make, model) = (&b"Mamiya-OP Co.,Ltd.\0"[..], &b"MAMIYA ZD\0"[..]);
+        // Header, then one directory of 6 entries (2 + 6 × 12 + 4 bytes), then the strings and the data.
+        let at_make = 8 + 2 + 6 * 12 + 4;
+        let (at_model, at_data) = (at_make + make.len() as u32, at_make + (make.len() + model.len()) as u32);
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat();
+        let mut mef = b"II*\0\x08\0\0\0\x06\0".to_vec();
+        mef.extend(entry(0x100, 4, 1, w));
+        mef.extend(entry(0x101, 4, 1, h));
+        mef.extend(entry(0x10F, 2, make.len() as u32, at_make));
+        mef.extend(entry(0x110, 2, model.len() as u32, at_model));
+        mef.extend(entry(0x111, 4, 1, at_data));
+        // CFAPattern, RGGB.
+        mef.extend(entry(0x828E, 1, 4, u32::from_le_bytes([0, 1, 1, 2])));
+        mef.extend([0; 4]);
+        mef.extend([make, model, &[0; 64]].concat());
+        mef
+    }
+
+    /// Audit DS4 (27/11): a RAW file that is not a DNG, of a few bytes, whose sensor declares
+    /// 40000 x 14000 pixels (560 megapixels, over the ceiling): refused before rawler asks for the
+    /// memory of its sensor (1.1 GB at 16 bits), for the picture and for the metadata panel. Few
+    /// rows of many pixels, so that rawler, asked, would set aside that memory without filling it.
+    #[test]
+    fn audit_ds4_raw_not_dng() {
+        let mef = audit_mef(40000, 14000);
+        let caught = |f: &dyn Fn() -> bool| std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(false);
+        let (refused, most) = crate::test_alloc::peak(|| caught(&|| too_large(decode_full(&mef, "x.mef"))));
+        assert!(most < 64 << 20, "{most} bytes held to open it");
+        assert!(refused, "not refused as too large");
+        let (_, most) = crate::test_alloc::peak(|| caught(&|| header(&mef, "x.mef").is_none()));
+        assert!(most < 64 << 20, "{most} bytes held for its metadata");
+    }
+
     /// ImageMagick, as `magick_init` leaves it, reads only pictures of the formats EyeCanSee
     /// opens (by the extension it knows them by), not drawings, documents, scripts or addresses
     /// (which can read other files or start other programs), and starts no other program: asked
