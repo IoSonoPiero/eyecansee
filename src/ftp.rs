@@ -937,6 +937,61 @@ pub(crate) mod tests {
         });
     }
 
+    /// Audit 27/11 DS7: a link to a folder that MLSD lists as a folder (`type=dir`: pyftpdlib,
+    /// ProFTPD with `ShowSymlinks off`, Pure-FTPd with `-b` follow the link) was gone down by the
+    /// deletion of the folder that holds it, which deleted what is in the folder it leads to, and
+    /// then failed on the link (RMD). The link goes, where it leads is not touched.
+    /// Server: `tests/fake.rs` (`DIALECTS`, each `link` → `/target/`).
+    #[test]
+    fn ds7_delete_does_not_go_down_a_link_mlsd_calls_a_folder() {
+        let (target, seen) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            for dir in ["pyftpdlib", "proftpd-off", "pure-ftpd-b"] {
+                let r = server.delete(&format!("{dir}/")).await;
+                println!("delete of {dir}/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
+                assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
+                assert_eq!(r, Ok(()), "{dir}");
+                assert!(seen.deleted(dir, "link") && seen.deleted("", dir), "{dir}: the link or the folder is still there");
+            }
+        });
+    }
+
+    /// Audit 27/11 DS7: the same link gone down by `walk`, so a copy brought the files of the
+    /// folder it leads to and a move took them from there. Now it is left out and said (#183).
+    #[test]
+    fn ds7_walk_leaves_out_a_link_mlsd_calls_a_folder() {
+        let (target, _) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            for dir in ["pyftpdlib", "proftpd-off", "pure-ftpd-b"] {
+                let p = crate::transfer::Progress::default();
+                let walked = server.walk(&format!("{dir}/"), &p).await.unwrap();
+                let paths: Vec<&str> = walked.iter().map(|(path, _)| path.as_str()).collect();
+                assert!(paths.iter().all(|path| !path.contains("link")), "{dir}: the link gone down: {paths:?}");
+                assert_eq!(*p.links_skipped.lock().unwrap(), [format!("{dir}/link")], "{dir}");
+            }
+        });
+    }
+
+    /// Audit 27/11 DS7, the other way of MLSD: ProFTPD (`OS.unix=symlink`, `OS.unix=slink:/…`) and
+    /// Pure-FTPd (`OS.unix=slink:`) say the link is one. `suppaftp` does not read that type, so the
+    /// line is left out (logged): the deletion does not see the link, never goes down it, and the
+    /// folder that holds it stays (RMD refused, the folder not empty).
+    #[test]
+    fn ds7_delete_with_a_link_mlsd_calls_os_unix() {
+        let (target, seen) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            for dir in ["proftpd", "proftpd-slink", "pure-ftpd"] {
+                let r = server.delete(&format!("{dir}/")).await;
+                println!("delete of {dir}/: {r:?}");
+                assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
+                assert!(seen.deleted(dir, "a.jpg") && !seen.deleted(dir, "link") && r.is_err(), "{dir}: {r:?}");
+            }
+        });
+    }
+
     /// L17 of 2026-11-21 (#183): a copy of a folder of a Storage Box (SFTPGo) with `self`, a link
     /// to the folder itself, brought only `due.jpg`. MLSD told the link as a file of 1 byte, LIST
     /// with Go's "L", which was not read; the copy read it, got no bytes ("Connection error: early
