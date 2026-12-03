@@ -21,12 +21,15 @@
 //! - for a move onto itself through a link (audit 27/11 F.1): `/photos/album/x.jpg`, `/desk/album`
 //!   (a link to `/photos/album/`), `/via` (a link to `/photos/album/` too), and another folder of
 //!   that name, `/other/album/y.jpg`.
+//! - for a link to a folder as each server writes it in MLSD (audit 27/11 DS7): `/target/` with
+//!   `precious.jpg`, and one folder per server (`DIALECTS`), each with `link`, a link to
+//!   `/target/`; `/pyftpdlib/` holds `sub/b.jpg` and the link, the others `a.jpg` and the link.
 //!
 //! Files are measured (SIZE), read (RETR) and deleted (DELE), folders deleted only when empty
 //! (RMD), items renamed (RNFR, RNTO: a file there is replaced, a folder is not), as a real server
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
-//! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path. It has no MLSD (as vsftpd) but in `GO`: the client falls back to
-//! LIST, whose Unix lines describe the links.
+//! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path. It has no MLSD (as vsftpd) but in `GO` and in
+//! the folders of `DIALECTS`: the client falls back to LIST, whose Unix lines describe the links.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -46,6 +49,24 @@ const UNO: &[u8] = b"the first photo, longer than the path of a link";
 /// with Go's letter "L" and no "-> where". A link to a folder read (RETR) starts a transfer with
 /// no bytes, then "550 … is a directory"; SIZE of it is refused.
 const GO: &str = "links";
+
+/// Folders listed with MLSD as other servers write it (audit 27/11 DS7), each with the fact
+/// `type` of `link`, a link to the folder `/target/`. Their LIST shows the link with an "l", as
+/// the LIST of these servers does (`lstat`).
+/// - pyftpdlib (`format_mlsx`: `os.stat`, the link followed: `type=dir`, and the `unique` of the
+///   folder it leads to), ProFTPD with `ShowSymlinks off` (`mod_facts.c`: the type of the target)
+///   and Pure-FTPd started with `-b` (`modernformat`: `stat` of the target): `dir`;
+/// - ProFTPD (`ShowSymlinks` on, its default for MLSD): `OS.unix=symlink`, with `FactsOptions
+///   UseSlink` `OS.unix=slink:/target`;
+/// - Pure-FTPd (`modernformat`, `lstat`): `OS.unix=slink:`, the target written only for a guest.
+const DIALECTS: &[(&str, &str)] = &[
+    ("pyftpdlib", "dir"),
+    ("proftpd-off", "dir"),
+    ("pure-ftpd-b", "dir"),
+    ("proftpd", "OS.unix=symlink"),
+    ("proftpd-slink", "OS.unix=slink:/target"),
+    ("pure-ftpd", "OS.unix=slink:"),
+];
 
 enum Kind {
     Dir,
@@ -97,6 +118,27 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "other", Kind::Dir),
     ("other", "album", Kind::Dir),
     ("other/album", "y.jpg", Kind::File(PHOTO)),
+    ("", "target", Kind::Dir),
+    ("target", "precious.jpg", Kind::File(PHOTO)),
+    ("", "pyftpdlib", Kind::Dir),
+    ("pyftpdlib", "sub", Kind::Dir),
+    ("pyftpdlib/sub", "b.jpg", Kind::File(PHOTO)),
+    ("pyftpdlib", "link", Kind::Link("target")),
+    ("", "proftpd-off", Kind::Dir),
+    ("proftpd-off", "a.jpg", Kind::File(PHOTO)),
+    ("proftpd-off", "link", Kind::Link("target")),
+    ("", "pure-ftpd-b", Kind::Dir),
+    ("pure-ftpd-b", "a.jpg", Kind::File(PHOTO)),
+    ("pure-ftpd-b", "link", Kind::Link("target")),
+    ("", "proftpd", Kind::Dir),
+    ("proftpd", "a.jpg", Kind::File(PHOTO)),
+    ("proftpd", "link", Kind::Link("target")),
+    ("", "proftpd-slink", Kind::Dir),
+    ("proftpd-slink", "a.jpg", Kind::File(PHOTO)),
+    ("proftpd-slink", "link", Kind::Link("target")),
+    ("", "pure-ftpd", Kind::Dir),
+    ("pure-ftpd", "a.jpg", Kind::File(PHOTO)),
+    ("pure-ftpd", "link", Kind::Link("target")),
 ];
 
 /// An item as `ITEMS` has it: its real folder and its name.
@@ -211,9 +253,13 @@ impl Seen {
         Some(lines.collect())
     }
 
-    /// The lines of MLSD for a folder of `GO`; `None` elsewhere (no MLSD there).
+    /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
     fn mlsd(&self, path: &str) -> Option<String> {
-        let dir = self.folder(path).filter(|d| d == GO)?;
+        let dir = self.folder(path)?;
+        if let Some((_, link)) = DIALECTS.iter().find(|(d, _)| *d == dir) {
+            return Some(self.mlsd_as(&dir, link));
+        }
+        let dir = Some(dir).filter(|d| d == GO)?;
         let lines = self.children(&dir).into_iter().map(|(name, kind)| match kind {
             Kind::Dir => format!("Type=dir;Size=0;Modify=20261121082501; {name}\r\n"),
             Kind::File(c) => format!("Type=file;Size={};Modify=20261121082501; {name}\r\n", c.len()),
@@ -221,6 +267,19 @@ impl Seen {
             Kind::Link(_) | Kind::FileLink(..) => format!("Type=file;Size={};Modify=20261121082504; {name}\r\n", link_size(kind)),
         });
         Some(lines.collect())
+    }
+
+    /// The lines of MLSD of a folder of `DIALECTS`, as its server writes them: `link` the fact
+    /// `type` of a link to a folder; a link followed (`dir`) has the `unique` of where it leads.
+    fn mlsd_as(&self, dir: &str, link: &str) -> String {
+        let line = |kind: &Kind, name: &str| match kind {
+            Kind::Dir => format!("modify=20261203100000;perm=elcmdf;type=dir;unique=803g{:x}; {name}\r\n", name.len()),
+            Kind::File(c) => format!("modify=20261203100000;perm=radfw;size={};type=file;unique=803g1{:x}; {name}\r\n", c.len(), name.len()),
+            Kind::Link(to) if link == "dir" => format!("modify=20261203100000;perm=elcmdf;type=dir;unique=803g{:x}; {name}\r\n", to.len()),
+            Kind::Link(to) => format!("modify=20261203100000;size={};type={link};unique=803g2{:x};UNIX.mode=0777; {name}\r\n", to.len() + 1, name.len()),
+            Kind::FileLink(..) | Kind::Broken(_) => unreachable!("not in the folders of DIALECTS"),
+        };
+        self.children(dir).into_iter().map(|(name, kind)| line(kind, &name)).collect()
     }
 
     /// The size of a file that cannot be read (`Kind::Broken`).
