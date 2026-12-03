@@ -131,4 +131,24 @@ mod tests {
         assert!(points(&std::env::temp_dir().join("x/y.mp4"), 0, 1).is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// A `gps.sqlite` comes from the card, not from us: a view in it must not reach the virtual
+    /// tables and functions SQLite keeps for direct queries (audit 27/11, DS3).
+    #[test]
+    fn untrusted_schema() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-gps-schema-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A virtual table (it lists the open databases with their paths), then a function.
+        let views = ["SELECT 100, seq, seq, seq FROM pragma_database_list", "SELECT 100, rtreedepth(x'0001'), 0, 0"];
+        for (i, view) in views.iter().enumerate() {
+            let db = dir.join(format!("{i}.sqlite"));
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(&format!("CREATE VIEW gps_track(timestamp_s, latitude_e6, longitude_e6, altitude_dm) AS {view};"))
+                .unwrap();
+            drop(conn);
+            let got = read(&db, 0, 1000);
+            assert!(matches!(&got, Err(e) if e.to_string().contains("unsafe use")), "{view}: {got:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
