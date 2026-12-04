@@ -749,6 +749,7 @@ mod tests {
         session(saves(2 * rows, rows / 10, Some(lower)));
         let before = file();
         let lowest = lower - lower / 20;
+        assert!(before > lowest, "the file over the new limit before the cut: {before} bytes, limit {lowest}");
         session(vec![Write::Trim { limit: lowest }]);
         assert!(file() <= lowest, "limit {lowest}, file {} bytes (before {before})", file());
         // The same limit, then a higher one: the file is not written again.
