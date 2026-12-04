@@ -104,4 +104,22 @@ mod tests {
             assert_eq!(*order.lock().unwrap(), ["copy given up", "copy done by the phone", "listing"]);
         });
     }
+
+    /// DF: two phones writing a big file each. One `DEAF` for all the phones named the other
+    /// phone's file, and the end of one write dropped the other's line too.
+    #[test]
+    fn two_phones_writing_keep_each_their_file() {
+        let _tests = crate::mtp::busy::TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let of = |base: &str| deaf().filter(|(serial, _)| base == format!("mtp://{serial}/")).map(|(_, name)| name);
+        let (a, b) = ("mtp://df-test-a/", "mtp://df-test-b/");
+        let first = Deaf::start("df-test-a", "DCIM/a.mp4");
+        let second = Deaf::start("df-test-b", "DCIM/b.mp4");
+        assert_eq!(of(a).as_deref(), Some("a.mp4"), "the first phone still writing its file");
+        assert_eq!(of(b).as_deref(), Some("b.mp4"), "the second phone writing its file");
+        drop(second);
+        assert_eq!(of(a).as_deref(), Some("a.mp4"), "the other phone done: this one still writing");
+        assert_eq!(of(b), None, "the second phone done");
+        drop(first);
+        assert_eq!(of(a), None, "both done");
+    }
 }
