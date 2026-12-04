@@ -170,4 +170,3 @@ mod tests {
         assert_eq!(preview_width(&h), 1200, "sharp again once let go");
     }
 }
-
