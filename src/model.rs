@@ -4,7 +4,7 @@
 use std::io::Cursor;
 
 /// Extensions read as 3D models.
-const MODEL: &[&str] = &["stl", "obj", "ply", "glb", "gltf", "3mf", "ifc", "fbx", "3ds", "off", "amf", "dae", "zae", "wrl", "wrz", "x3d", "x3dv", "x3dz", "x3dvz"];
+pub(crate) const MODEL: &[&str] = &["stl", "obj", "ply", "glb", "gltf", "3mf", "ifc", "fbx", "3ds", "off", "amf", "dae", "zae", "wrl", "wrz", "x3d", "x3dv", "x3dz", "x3dvz"];
 
 /// Beyond this the file is refused instead of filling the memory, in the formats without a cap
 /// of their own (`model_limit`): the drawings of the CAD engine (STEP, IGES, BREP), which take 525

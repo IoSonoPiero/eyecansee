@@ -23,6 +23,10 @@ use magick::*;
 #[cfg(feature = "magick")]
 mod xcf;
 
+// The types of the `.desktop` against the formats opened (audit 7.11): in `decode/desktop_types.rs`.
+#[cfg(test)]
+mod desktop_types;
+
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
 #[cfg(test)]
