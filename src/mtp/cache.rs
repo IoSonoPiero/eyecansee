@@ -116,4 +116,18 @@ mod tests {
         added(&mut complete);
         assert!(complete.is_empty());
     }
+
+    /// Audit 2.31: a name taken in a folder is one of its own items, a file or a folder, whatever
+    /// the capitals; not a name further down, nor one that only begins the same.
+    #[test]
+    fn a_name_taken_only_by_an_item_of_the_folder() {
+        let handles = camera();
+        for taken in ["a.jpg", "A.JPG", "a.jpg.XMP", "old", "OLD"] {
+            assert!(same_name(&handles, "S/DCIM/", taken), "{taken} is in the folder");
+        }
+        for free in ["a", "c.jpg", "DCIM", "old.jpg"] {
+            assert!(!same_name(&handles, "S/DCIM/", free), "{free} is not in the folder");
+        }
+        assert!(same_name(&handles, "S/", "dcim") && !same_name(&handles, "S/", "a.jpg"));
+    }
 }
