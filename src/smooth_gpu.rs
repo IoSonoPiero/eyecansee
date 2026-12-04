@@ -676,6 +676,62 @@ mod tests {
         assert_eq!(frames.filter(|s| *s).count(), 6, "made smaller only after {SETTLE} frames in a row");
     }
 
+    /// Audit 4.10, second proposal: columns first, for a smaller picture between the passes. The
+    /// viewer, the slideshow, the pane of "Save in another format" and the editor show a picture
+    /// at one scale on both sides (`paint`, `edit_page::canvas`), so the rows pass writes
+    /// `out[0]` × the rows read and a columns pass first would write the columns read × `out[1]`:
+    /// the same pixels, but for the filter's reach beyond a part and the rounding of `out`. What
+    /// is kept on the card differs only by the rounding to `GRAIN`: less for tall narrow pictures
+    /// (a long screenshot), more for most photos. Choosing the order picture by picture would
+    /// also grow the slot on both sides: a portrait, then a landscape photo, 138 MB where the rows
+    /// pass first keeps 81 MB. So the order stays.
+    #[test]
+    fn the_order_of_the_passes_4_10() {
+        // As the graphics card of the viewer allows (`render_gpu`).
+        let max = 8192;
+        // A picture of `size` at `scale`, the part of it a window of `window` pixels shows (the
+        // whole picture when fitted), as `resampled` gets it: the size shown, then the first pass
+        // rows first and columns first.
+        let passes = |size: [u32; 2], window: [f32; 2], scale: Option<f32>| {
+            let [w, h] = size.map(|v| v as f32);
+            let s = scale.unwrap_or((window[0] / w).min(window[1] / h));
+            let part = [w.min(window[0] / s), h.min(window[1] / s)];
+            let start = [(w - part[0]) / 2.0, (h - part[1]) / 2.0];
+            let out = [(part[0] * s).round() as u32, (part[1] * s).round() as u32];
+            let read = |k: usize| rows_read(start[k], part[k], LOBES * width(part[k] / out[k] as f32), size[k]).1;
+            (out, [out[0], read(1)], [read(0), out[1]])
+        };
+        let px = |s: [u32; 2]| s[0] as u64 * s[1] as u64;
+        let kept = |s: [u32; 2]| slot_size(None, s, max, false).map_or(0, |s| px(s) * 8);
+        let mb = |b: u64| b as f64 / 1e6;
+        for window in [[1920.0, 1080.0], [3840.0, 2160.0]] {
+            for (size, scale) in [([8192, 5462], None), ([5462, 8192], None), ([6000, 4000], None), ([4032, 3024], None), ([3024, 4032], None), ([1080, 8000], None), ([8192, 5462], Some(0.5)), ([8192, 5462], Some(0.8))] {
+                let (out, rows, columns) = passes(size, window, scale);
+                eprintln!("{size:?} at {scale:?} in {window:?}, shown {out:?}: rows first {rows:?} {:.0} MB, columns first {columns:?} {:.0} MB", mb(kept(rows)), mb(kept(columns)));
+                // The same work: within the rounding of `out` (half a pixel of the picture on
+                // each side, times the other side) and the filter's reach beyond a part.
+                let (a, b) = (px(rows) as f64, px(columns) as f64);
+                assert!((a - b).abs() / a < 0.01, "{size:?} {window:?}: {a} and {b} pixels");
+            }
+        }
+        // A photo fitted to 1920 × 1080: rows first keeps 81 MB, columns first 84 MB.
+        let (_, rows, columns) = passes([8192, 5462], [1920.0, 1080.0], None);
+        assert_eq!((rows, kept(rows), kept(columns)), ([1620, 5462], 80_740_352, 83_886_080));
+        // A long screenshot: columns first keeps less, 13 MB instead of 17.
+        let (_, rows, columns) = passes([1080, 8000], [1920.0, 1080.0], None);
+        assert_eq!((kept(rows), kept(columns)), (16_777_216, 13_107_200));
+        // Picture by picture the smaller: a portrait columns first, then a landscape photo rows
+        // first. The slot grows on both sides and never comes down (1620 is more than half of
+        // 3072); rows first for both, as today, it keeps 81 MB.
+        let (_, portrait_rows, portrait_columns) = passes([3024, 4032], [1920.0, 1080.0], None);
+        assert!(kept(portrait_columns) < kept(portrait_rows));
+        let (_, landscape, _) = passes([8192, 5462], [1920.0, 1080.0], None);
+        let mixed = slot_size(slot_size(None, portrait_columns, max, false), landscape, max, true).unwrap();
+        let today = slot_size(slot_size(None, portrait_rows, max, false), landscape, max, true).unwrap();
+        eprintln!("mixed {mixed:?} {:.0} MB, rows first {today:?} {:.0} MB", mb(px(mixed) * 8), mb(px(today) * 8));
+        assert_eq!((mixed, px(mixed) * 8, px(today) * 8), ([3072, 5632], 138_412_032, 80_740_352));
+    }
+
     /// A flat grey stays the same grey (the weights add up to one).
     #[test]
     fn flat_grey_stays() {
