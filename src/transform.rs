@@ -369,4 +369,15 @@ mod tests {
         // No SOI: not looked at.
         assert_eq!(upright(&[&[0, 0][..], &EXIF6].concat()).1, Some(2 + VALUE));
     }
+
+    /// A segment of length 0 or 1 before the EXIF ends the walk, as in `ultrahdr::segments`
+    /// (audit 3.3): the content of a segment starts after its length, and it panicked here. Its
+    /// only files are libjpeg-turbo's, which never writes one.
+    #[test]
+    fn upright_exif_after_a_length_below_two() {
+        for len in [0, 1] {
+            let file = [&[0xFF, 0xD8, 0xFF, 0xFE, 0, len][..], &EXIF6].concat();
+            assert_eq!(upright(&file).1, None, "{len}");
+        }
+    }
 }
