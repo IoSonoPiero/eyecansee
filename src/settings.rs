@@ -346,7 +346,8 @@ pub(crate) fn log_switch() -> bool {
 
 fn log_switch_in(path: &Path) -> bool {
     let Some(text) = std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()) else { return false };
-    serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("diagnostic_log")?.as_bool()).unwrap_or(false)
+    // A BOM, as `load_from` reads it: without this the log stayed off while the Options showed it on.
+    serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok().and_then(|v| v.get("diagnostic_log")?.as_bool()).unwrap_or(false)
 }
 
 /// A file in EyeCanSee's configuration folder.
