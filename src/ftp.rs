@@ -126,8 +126,15 @@ fn abs(path: &str) -> String {
     format!("/{}", path.trim_end_matches('/'))
 }
 
-fn error(e: FtpError, path: &str) -> Error {
+/// A server that stopped answering (`timed_out`, or the system's own time-out) is said as one, with
+/// its `label`, as when it does not answer the connection (`Server::connect`).
+fn silent(e: &FtpError) -> bool {
+    matches!(e, FtpError::ConnectionError(io) if io.kind() == std::io::ErrorKind::TimedOut)
+}
+
+fn error(e: FtpError, path: &str, label: &str) -> Error {
     match &e {
+        _ if silent(&e) => (SILENT, label.to_string()),
         FtpError::ConnectionError(io) if io.kind() == std::io::ErrorKind::FileTooLarge => ("error-ftp-listing-too-big", path.to_string()),
         FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => ("error-login", path.to_string()),
         FtpError::UnexpectedResponse(r) if r.status == Status::FileUnavailable => {
@@ -336,7 +343,7 @@ macro_rules! with {
             if conn.ok {
                 server.idle.lock().unwrap().push(conn.s);
             }
-            break r.map_err(|e| error(e, $path));
+            break r.map_err(|e| error(e, $path, &server.label()));
         }
     }};
 }
@@ -390,15 +397,17 @@ impl Server {
             let key = format!("{}:{}", t.host, t.port);
             s = waited(s.into_secure(AsyncRustlsConnector::from(tls.clone()), &t.host)).await.map_err(|e| match tls::waiting(&key) {
                 true => ("error-cert-unknown", label.clone()),
+                false if silent(&e) => (SILENT, label.clone()),
                 false => ("error-detail", format!("{label}: {e}")),
             })?;
         }
         let (user, password) = if t.user.is_empty() { ("anonymous", "anonymous@") } else { (t.user.as_str(), t.password.as_str()) };
         waited(s.login(user, password)).await.map_err(|e| match e {
             FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => ("error-login", format!("{user}@{label}")),
+            e if silent(&e) => (SILENT, label.clone()),
             e => ("error-detail", format!("{label}: {e}")),
         })?;
-        waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label))?;
+        waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label, &label))?;
         log!("ftp {label}: connected as {user} in {:.2} s", started.elapsed().as_secs_f64());
         Ok(s)
     }
@@ -758,7 +767,7 @@ impl Server {
                             c.ok &= ok;
                             return Ok(());
                         }
-                        (None, Err(e)) => Some(("error-detail", format!("{path}: {e}"))),
+                        (None, Err(e)) => Some(error(e, path, &self.label())),
                         (None, Ok(())) => {
                             at += data.len() as u64;
                             push(Bytes::from(data)).await.err()
@@ -787,6 +796,23 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+
+    /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
+    /// said in the user's language, with the server's name, as one that does not answer the
+    /// connection; it showed "a.jpg: Connection error: the server does not answer". Other
+    /// errors of the connection keep their detail.
+    #[test]
+    fn a_server_that_stops_answering_is_said_as_such() {
+        use suppaftp::FtpError;
+        assert_eq!(super::error(super::timed_out(), "Foto/a.jpg", "nas.lan"), (crate::source::SILENT, "nas.lan".to_string()));
+        let os = FtpError::ConnectionError(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        assert_eq!(super::error(os, "Foto/a.jpg", "nas.lan:2121"), (crate::source::SILENT, "nas.lan:2121".to_string()));
+        let reset = FtpError::ConnectionError(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        let (id, detail) = super::error(reset, "Foto/a.jpg", "nas.lan");
+        assert_eq!((id, detail.starts_with("Foto/a.jpg: ")), ("error-detail", true));
+        let said = crate::i18n::I18n::new("it").error(crate::source::SILENT, "nas.lan");
+        assert!(said.starts_with("Il server nas.lan non risponde"), "{said}");
+    }
 
     #[test]
     fn listed_items() {
