@@ -54,7 +54,7 @@ pub(crate) const OVER_HALF_MEMORY: &str = "error-over-half-memory";
 
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK].contains(&id)
+    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, crate::edit::save::ANIMATED].contains(&id)
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the

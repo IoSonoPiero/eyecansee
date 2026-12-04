@@ -15,6 +15,7 @@ use super::doc::{Area, Doc, Obj, Pixels, Preview, Shape};
 use super::render::{self, View};
 use crate::encode::{Format, Options, Original};
 use crate::meta_strip::Keep;
+use crate::source::Error;
 
 /// What the copy keeps of the original's depth, for a line in the Save window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,24 +97,33 @@ fn container_others(b: &[u8]) -> bool {
     })
 }
 
+/// The error of a picture animated or of several pages, sent as "name\u{1}" (`fault::with_name`):
+/// only its first picture would be saved.
+pub(crate) const ANIMATED: &str = "edit-animated";
+
+/// A library's error, said as it is (`error-detail`).
+fn detail(e: String) -> Error {
+    ("error-detail", e)
+}
+
 /// `save`'s choices without making the file: the confirmation shows at once, the file is made
 /// once confirmed (it took a second and a half on a large photo).
 #[cfg(test)]
-pub fn plan(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String]) -> Result<Plan, String> {
+pub fn plan(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String]) -> Result<Plan, Error> {
     plan_keeping(doc, original, bytes, name, word, taken, Keep::All)
 }
 
 /// `plan` with the metadata kept as `keep` says (#55): only with all of it are flips and quarter
 /// turns written without encoding again (the file's own blocks, the place in them, are copied);
 /// without any, an Ultra HDR photo is written as a plain picture.
-pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String], keep: Keep) -> Result<Plan, String> {
+pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String], keep: Keep) -> Result<Plan, Error> {
     if animated(bytes, name) {
-        return Err(format!("{name}: animated or with several pages"));
+        return Err((ANIMATED, format!("{name}\u{1}")));
     }
     let same = Format::of_file(name);
     let size = photo_size(doc, original);
     if keep == Keep::All && same.is_some() && only_turned(doc, size) && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes)) {
-        let (data, lossy) = crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref())?;
+        let (data, lossy) = crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref()).map_err(detail)?;
         return Ok(Plan { name: copy_name(name, None, word, taken), lossy, depth: Depth::Kept, data: Some(data), hdr_lost: false, beyond: Beyond::default(), meta_left_out: Default::default() });
     }
     let hdr = same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes);
@@ -152,21 +162,21 @@ fn will_be_transparent(doc: &Doc, img: &DynamicImage, (w, h): (u32, u32)) -> boo
 /// of the interface (`edit-copy-word`), `taken` the names in the folder; `options` gives the
 /// fonts (`decode::usvg_options`).
 #[cfg(test)]
-pub fn save(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String], options: &usvg::Options) -> Result<Saved, String> {
+pub fn save(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String], options: &usvg::Options) -> Result<Saved, Error> {
     save_keeping(doc, original, bytes, name, (word, taken), options, Keep::All)
 }
 
 /// `save` with the metadata kept as `keep` says (#55), as `plan_keeping` planned it.
-pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (word, taken): (&str, &[String]), options: &usvg::Options, keep: Keep) -> Result<Saved, String> {
+pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (word, taken): (&str, &[String]), options: &usvg::Options, keep: Keep) -> Result<Saved, Error> {
     if animated(bytes, name) {
-        return Err(format!("{name}: animated or with several pages"));
+        return Err((ANIMATED, format!("{name}\u{1}")));
     }
     let same = Format::of_file(name);
     let size = photo_size(doc, original);
     // Flips and quarter turns alone: as the viewer's Save, a JPEG without re-encoding when its
     // size allows it, an Ultra HDR photo still HDR, a Motion Photo with its video.
     if keep == Keep::All && same.is_some() && only_turned(doc, size) && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes)) {
-        let (data, lossy) = crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref())?;
+        let (data, lossy) = crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref()).map_err(detail)?;
         return Ok(Saved { data, name: copy_name(name, None, word, taken), lossy, depth: Depth::Kept });
     }
     let original = super::resize::at_size(original, doc.scale);
@@ -174,7 +184,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (w
     let (float, deep) = (is_float(&o.image), is_deep(&o.image));
     let holes = edited(doc, &original.image, &mut o.image, options);
     if same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes) && keep != Keep::Nothing {
-        let data = crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref())?;
+        let data = crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail)?;
         return Ok(Saved { data, name: copy_name(name, None, word, taken), lossy: true, depth: Depth::Kept });
     }
     // As `plan` chose it (the confirmation said it before the file was made).
@@ -188,7 +198,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (w
     // second time); from another format at 95.
     let opts = if same == Some(Format::Jpeg) { crate::encode::jpeg_quality::like(bytes, opts) } else { opts };
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !webp_lossless);
-    let data = o.alone().encode(&opts)?;
+    let data = o.alone().encode(&opts).map_err(detail)?;
     let ext = if same.is_some() { None } else { Some(format.ext()) };
     Ok(Saved { data, name: copy_name(name, ext, word, taken), lossy, depth: depth(float, deep, format) })
 }

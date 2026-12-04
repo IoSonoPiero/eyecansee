@@ -111,7 +111,7 @@ pub struct Prepared {
 
 impl Prepared {
     /// The same save planned again with the metadata kept as `keep` says, the target the same.
-    fn keeping(&self, keep: Keep, name: &str) -> Result<Prepared, String> {
+    fn keeping(&self, keep: Keep, name: &str) -> Result<Prepared, source::Error> {
         let mut plan = crate::edit::save::plan_keeping(&self.doc, &self.original, &self.bytes, name, &self.word, &self.taken, keep)?;
         plan.name = self.plan.name.clone();
         let (doc, original, word, taken, target, bytes) = (self.doc.clone(), self.original.clone(), self.word.clone(), self.taken.clone(), self.target.clone(), self.bytes.clone());
@@ -140,7 +140,7 @@ pub(crate) async fn prepare(store: &crate::source::Store, path: &str, (doc, orig
     };
     let taken: Vec<String> = store.names(&source::parent(path)).await?.into_iter().collect();
     let (d, o, b, name, (w2, t2)) = (doc.clone(), original.clone(), bytes.clone(), source::name(path).to_string(), (word.clone(), taken.clone()));
-    let mut plan = tokio::task::spawn_blocking(move || crate::edit::save::plan_keeping(&d, &o, &b, &name, &w2, &t2, keep).map_err(|e| ("error-detail", e)))
+    let mut plan = tokio::task::spawn_blocking(move || crate::edit::save::plan_keeping(&d, &o, &b, &name, &w2, &t2, keep))
         .await
         .map_err(|e| ("error-detail", e.to_string()))??;
     let (target, send, gone) = match (over, written) {
@@ -157,7 +157,7 @@ pub(crate) async fn prepare(store: &crate::source::Store, path: &str, (doc, orig
 }
 
 /// The file of a confirmed save: made now (the slow part), or already made by `plan`.
-pub(crate) fn make(p: &Prepared, name: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn make(p: &Prepared, name: &str) -> Result<Vec<u8>, source::Error> {
     if let Some(data) = &p.plan.data {
         return Ok(data.clone());
     }
@@ -353,7 +353,7 @@ impl App {
                     w.keep = keep;
                     w.ready = Some(Ready(Arc::new(again)));
                 }
-                Err(e) => self.save_failed(("error-detail", e), Some(Act::RotateSaveAs)),
+                Err(e) => self.save_failed(e, Some(Act::RotateSaveAs)),
             }
             return;
         }
@@ -521,14 +521,14 @@ impl Window {
         let (path, name) = (self.path.clone(), source::name(&self.path).to_string());
         Some(async move {
             let (target, send, over) = (p.target.clone(), p.send, p.over);
-            let made = tokio::task::spawn_blocking(move || make(&p, &name)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let made = tokio::task::spawn_blocking(move || make(&p, &name)).await.unwrap_or_else(|e| Err(("error-detail", e.to_string())));
             match made {
                 Ok(data) => {
                     log!("edit: made {target:?} ({} bytes)", data.len());
                     let _ = tx.send(crate::loader::Msg::EditWritten(path, Written::of(target.clone(), &data), over));
                     crate::kept::send(&store, &base, &target, data, how, send).await
                 }
-                Err(e) => Err((("error-detail", e), None)),
+                Err(e) => Err((e, None)),
             }
         })
     }
@@ -594,6 +594,25 @@ mod tests {
 
     fn cover(x: f32) -> Obj {
         Obj { shape: Shape::Cover(Area { centre: Pt::new(x, 0.0), w: 8.0, h: 8.0, rot: 0.0 }), style: Style::default() }
+    }
+
+    /// An animated picture is refused with the editor's own sentence, in the language of the
+    /// interface (audit 5.16), not in English whatever the language.
+    #[test]
+    fn animated_said_in_the_language() {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let apng = crate::encode::tests::apng(&png);
+        let original = Original::with_meta(img, &apng);
+        let Err((id, detail)) = crate::edit::save::plan_keeping(&Doc::new(8, 8, None), &original, &apng, "a.png", "edited", &[], Keep::All) else { panic!("planned") };
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(i18n.save_failed(&(id, detail.clone())), i18n.t_args("save-failed", &[("detail", &i18n.t_plain("edit-animated", &[("name", "a.png")]))]), "{lang}");
+        }
+        // The file made once confirmed says it the same way.
+        let made = crate::edit::save::save_keeping(&Doc::new(8, 8, None), &original, &apng, "a.png", ("edited", &[]), &crate::decode::usvg_options(), Keep::All);
+        assert_eq!(made.err(), Some((id, detail)));
     }
 
     /// A folder `p` with `a.jpg` (quality 80) in a temporary place, as a store.
