@@ -366,8 +366,16 @@ impl Server {
     }
 
     pub async fn exists(&self, path: &str) -> bool {
-        let r: Result<_, Error> = (async { retry!(self, path, READ_TRIES, |c| c.ask(c.raw.lstat(abs(path))).await) }).await;
-        r.is_ok()
+        self.lstat(path).await.is_ok()
+    }
+
+    /// Is nothing at `path`, as the server says? An answer that does not come is not "nothing".
+    pub async fn absent(&self, path: &str) -> bool {
+        matches!(self.lstat(path).await, Err((NOT_FOUND, _)))
+    }
+
+    async fn lstat(&self, path: &str) -> Result<FileAttributes, Error> {
+        retry!(self, path, READ_TRIES, |c| c.ask(c.raw.lstat(abs(path))).await.map(|a| a.attrs))
     }
 
     /// Deletes a file, or a folder with everything inside it.

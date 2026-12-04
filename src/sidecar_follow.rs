@@ -171,23 +171,33 @@ async fn move_back(op: &Store, path: &str, (dest, own): (&str, &str), (sides, si
 
 /// Whether the photo `own` and its sidecars are free in `dest`: not among the names `known` there
 /// from the items before, nor on the disk, where a file may have arrived meanwhile and a move
-/// replaces it (`Store::move_into`). Asked of each name, where that is not a listing: on this
-/// computer and on an SFTP server. On a phone and on FTP it is one (`Phone::exists`,
-/// `ftp::Server::exists`), so there the folder is read for each item, as before.
+/// replaces it (`Store::move_into`).
 async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], known: &HashSet<String>) -> bool {
     #[cfg(test)]
     if AS_ON_A_PHONE.with(|p| p.get()) {
         return false;
     }
-    if !matches!(op, Store::Dal(_) | Store::Sftp(_)) || free_pair(|n| known.contains(n), own, side_names) != own {
+    if free_pair(|n| known.contains(n), own, side_names) != own {
         return false;
     }
     for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {
-        if op.exists(&format!("{dest}{n}")).await {
+        if !surely_absent(op, &format!("{dest}{n}")).await {
             return false;
         }
     }
     true
+}
+
+/// Whether the disk says nothing is at `path`, asked where that is not a listing: on this
+/// computer and on an SFTP server. An error is not "nothing" (before, the folder's listing
+/// stopped the item). On a phone and on FTP asking is a listing (`Phone::exists`,
+/// `ftp::Server::exists`), so there the folder is read for each item, as before.
+async fn surely_absent(op: &Store, path: &str) -> bool {
+    match op {
+        Store::Dal(dal) => matches!(dal.exists(path).await, Ok(false)),
+        Store::Sftp(server) => server.absent(path).await,
+        Store::Mtp(_) | Store::Ftp(_) => false,
+    }
 }
 
 #[cfg(test)]
