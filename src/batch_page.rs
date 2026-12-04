@@ -244,8 +244,9 @@ impl Form {
         (0..self.quarter).fold(turn, |t, _| t.then(Op::Cw))
     }
 
-    /// Why Convert cannot start yet (Fluent id), if it cannot.
-    fn why_not(&self) -> Option<&'static str> {
+    /// Why Convert cannot start yet (Fluent id), if it cannot; `windows`: the folder open, where a
+    /// subfolder goes, is a folder of Windows (`source::windows_folder`).
+    fn why_not(&self, windows: bool) -> Option<&'static str> {
         let name = self.sub_name.trim();
         let media = match self.audio {
             Some(_) => crate::ffmpeg::copier().is_none().then_some("batch-audio-not-ready"),
@@ -484,6 +485,7 @@ impl App {
         let id = "batch-ask";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
         let (places, rt) = (self.pick_places(), self.rt.handle().clone());
+        let windows = self.loader.as_ref().is_some_and(|l| source::windows_folder(cfg!(windows), &l.store()));
         let (mut answer, mut picked) = (None, None);
         let shown = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(680.0);
@@ -494,7 +496,7 @@ impl App {
             crate::theme::title(ui, title);
             ui.add_space(6.0);
             notice_text(ui, &intro);
-            answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n);
+            answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n, windows);
         });
         log_size(ctx, shown.response.rect);
         if form.picker.is_some() {
@@ -510,7 +512,7 @@ impl App {
             let start = if form.other.trim().is_empty() { self.display(&w.dir) } else { form.other.trim().to_string() };
             form.picker = Some(Picker::open(&start, &rt, ctx));
         }
-        let ready = form.why_not().is_none();
+        let ready = form.why_not(windows).is_none();
         // With a control focused Esc reaches the window, not `keys` (#311).
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)).then_some(false);
         let answer = answer.or(keys).or(esc).filter(|&yes| !yes || ready);
@@ -673,32 +675,51 @@ pub(crate) fn running(dir: &str, paths: Vec<String>) -> (Window, Arc<Progress>) 
 mod tests {
     use super::*;
 
+    /// Q9 (audit 27/11, DS6): the subfolder typed, in a folder of Windows, is also a name Windows
+    /// can write, refused with the sentence of a name that is not valid; elsewhere as before.
+    #[test]
+    fn subfolder_names_in_a_folder_of_windows() {
+        let mut f = Form::new("converted".into());
+        for bad in ["a:b", "NUL", "name.", "x|y"] {
+            f.sub_name = bad.into();
+            assert_eq!(f.why_not(true), Some("rename-bad"), "{bad:?}");
+            assert_eq!(f.why_not(false), None, "{bad:?}");
+        }
+        f.sub_name = "a/b".into();
+        assert_eq!(f.why_not(true), Some("batch-bad-folder"));
+        f.sub_name = "Beach 12.30".into();
+        assert_eq!(f.why_not(true), None);
+        // Only the subfolder is a name typed here.
+        (f.sub_name, f.place) = ("a:b".into(), Place::Next);
+        assert_eq!(f.why_not(true), None);
+    }
+
     #[test]
     fn form_checks() {
         let mut f = Form::new("converted".into());
-        assert_eq!(f.why_not(), None);
+        assert_eq!(f.why_not(false), None);
         f.format = None;
-        assert_eq!(f.why_not(), Some("batch-nothing"));
+        assert_eq!(f.why_not(false), Some("batch-nothing"));
         f.size = 1;
-        assert_eq!(f.why_not(), None);
+        assert_eq!(f.why_not(false), None);
         assert_eq!(f.job().size, Size::Percent(50));
         f.size = 7;
         assert_eq!(f.job().size, Size::Crop(1920, 1080));
         for bad in ["", "  ", "a/b", "..", "a\\b"] {
             f.sub_name = bad.into();
-            assert_eq!(f.why_not(), Some("batch-bad-folder"), "{bad:?}");
+            assert_eq!(f.why_not(false), Some("batch-bad-folder"), "{bad:?}");
         }
         f.place = Place::Next;
-        assert_eq!(f.why_not(), None);
+        assert_eq!(f.why_not(false), None);
         f.place = Place::Other;
-        assert_eq!(f.why_not(), Some("batch-no-dest"));
+        assert_eq!(f.why_not(false), Some("batch-no-dest"));
         f.other = "/tmp".into();
-        assert_eq!(f.why_not(), None);
+        assert_eq!(f.why_not(false), None);
         // Only turned: something to do. Flips first, then the turn.
         f.size = 0;
         f.quarter = 1;
         f.flip_h = true;
-        assert_eq!(f.why_not(), None);
+        assert_eq!(f.why_not(false), None);
         assert_eq!(f.job().turn, Turn::default().then(Op::FlipH).then(Op::Cw));
     }
 
@@ -760,9 +781,9 @@ mod tests {
         f.files(&["/a/song.flac".into(), "/a/p.jpg".into()], false);
         assert!(f.audios && f.images && !f.videos);
         f.open_on(Part::Convert);
-        assert_eq!((f.job().sound, f.why_not()), (None, Some("batch-sound-not-ready")));
+        assert_eq!((f.job().sound, f.why_not(false)), (None, Some("batch-sound-not-ready")));
         f.sound.ready = true;
-        assert_eq!((f.job().sound, f.why_not()), (Some(Sound { format: 0, quality: Quality::Medium }), None));
+        assert_eq!((f.job().sound, f.why_not(false)), (Some(Sound { format: 0, quality: Quality::Medium }), None));
         f.files(&["/a/song.flac".into()], false);
         assert!(!f.images && !f.videos && f.videos_only());
         // Exported drawings are never audio files.
@@ -811,9 +832,9 @@ mod tests {
         assert!(!f.images && f.videos_only() && f.place == Place::Sub);
         f.files(&["/a/Sunset.jpg".into()], false);
         f.open_on(Part::Convert);
-        assert_eq!((f.format, f.job().size, f.why_not()), (Some(Format::Png), Size::Same, None));
+        assert_eq!((f.format, f.job().size, f.why_not(false)), (Some(Format::Png), Size::Same, None));
         f.format = None;
-        assert_eq!(f.why_not(), Some("batch-nothing"));
+        assert_eq!(f.why_not(false), Some("batch-nothing"));
         f.format = Some(Format::Webp);
         // The sound of the videos: next to them; Convert… still in its own place after.
         f.open_on(Part::Audio);

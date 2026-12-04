@@ -514,7 +514,8 @@ impl App {
         let taken = self.listings.get(dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| {
             l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).any(|p| source::name(p) == name)
         });
-        name_problem_id(name, Some(name) != old && taken).map(|id| self.i18n.t(id))
+        let windows = self.loader.as_ref().is_some_and(|l| source::windows_folder(cfg!(windows), &l.store()));
+        name_problem_id(windows, name, Some(name) != old && taken).map(|id| self.i18n.t(id))
     }
 
     pub(crate) fn ask_restore(&mut self, path: Option<String>) {
@@ -575,8 +576,9 @@ impl App {
 }
 
 /// The Fluent id of what is wrong with `name` for an item of a folder (Rename and New folder, also
-/// in the folder chooser): not a name, or `taken` by another item there.
-pub(crate) fn name_problem_id(name: &str, taken: bool) -> Option<&'static str> {
+/// in the folder chooser): not a name, also in a folder of Windows (`windows`), or `taken` by
+/// another item there.
+pub(crate) fn name_problem_id(windows: bool, name: &str, taken: bool) -> Option<&'static str> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
         Some("rename-bad")
     } else if taken {
@@ -652,6 +654,24 @@ fn to_line(i18n: &crate::i18n::I18n, base: &str, dest: &str) -> (String, String)
 
 #[cfg(test)]
 mod tests {
+    /// Q9 (audit 27/11, DS6): in a folder of Windows a typed name is also one Windows can write
+    /// ("a:b" would make a hidden stream of a file "a", "NUL" no file at all), refused with the
+    /// sentence of a name that is not valid; elsewhere (Linux, a phone, a server) it goes as before.
+    #[test]
+    fn typed_names_in_a_folder_of_windows() {
+        for bad in ["a:b", "NUL", "nul.txt", "COM1.jpg", "name.", "what?", "x|y"] {
+            assert_eq!(super::name_problem_id(true, bad, false), Some("rename-bad"), "{bad:?}");
+            assert_eq!(super::name_problem_id(false, bad, false), None, "{bad:?}");
+        }
+        for bad in ["", ".", "..", "a/b", "a\\b"] {
+            assert_eq!((super::name_problem_id(true, bad, false), super::name_problem_id(false, bad, false)), (Some("rename-bad"), Some("rename-bad")), "{bad:?}");
+        }
+        for good in ["Beach 12.30", "Città", "a (2)", ".hidden"] {
+            assert_eq!((super::name_problem_id(true, good, false), super::name_problem_id(false, good, false)), (None, None), "{good:?}");
+        }
+        assert_eq!(super::name_problem_id(true, "a", true), Some("rename-taken"));
+    }
+
     /// G3: the copy box names the destination folder, with its whole place in the tip; at the top
     /// of a place, the place.
     #[test]
