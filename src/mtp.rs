@@ -528,6 +528,15 @@ impl Phone {
         Ok(self.handles.lock().unwrap().contains_key(path))
     }
 
+    /// Nothing at `path`, a name a paste saw free; an item that took it meanwhile is never
+    /// replaced: "already exists", as on this computer (Q42, `transfer::claim`).
+    pub async fn still_free(&self, path: &str) -> Result<(), Error> {
+        match self.taken(path).await? {
+            true => Err(("error-exists", source::name(path).to_string())),
+            false => Ok(()),
+        }
+    }
+
     /// The folders read whole, once the objects added meanwhile are told from ours (`events::settle`).
     pub(super) fn settle(&self) {
         events::settle(&self.own, &self.complete, &self.added);

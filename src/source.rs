@@ -604,6 +604,14 @@ impl Store {
     /// On this computer and on servers the bytes are counted (`sized`); a phone is told the size
     /// before the upload begins.
     pub async fn write_chunks(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
+        self.write_chunks_as(path, size, chunks, false).await
+    }
+
+    /// `write_chunks`; `new`: under a name the caller saw free (a paste, `replace::write_replacing`),
+    /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
+    /// computer, where `transfer::claim` takes the name first. On phones; FTP can tell only by
+    /// listing the folder, and writes over it as before.
+    pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
         crate::open_copy::forget(self, path);
         let counted = |chunks| sized(name(path), size, chunks);
         match self {
@@ -620,6 +628,9 @@ impl Store {
                 tokio::join!(server.write_chunks(path, chunks), relay).0
             }
             Store::Mtp(phone) => {
+                if new {
+                    phone.still_free(path).await?;
+                }
                 let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
                 phone.upload(path, size, Box::pin(stream)).await
             }

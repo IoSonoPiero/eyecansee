@@ -720,6 +720,9 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
         // it made goes and the paste stops there (`by_phone::undone`, #354).
         let never = AtomicBool::new(false);
         let cancel = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
+        if existed == Some(false) {
+            a.still_free(dest).await.map_err(Fail::Stop)?;
+        }
         a.copy_inside(src, dest, cancel).await.map_err(Fail::Stop)?;
         p.by_phone.end(size);
         p.done.fetch_add(size, Ordering::Relaxed);

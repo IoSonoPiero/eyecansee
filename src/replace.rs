@@ -54,12 +54,14 @@ pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks
 /// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`.
 pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    // A name the caller saw free: an item that took it meanwhile stays (Q42).
+    let new = existed == Some(false);
     let existed = match existed {
         Some(e) => e,
         None => op.exists(path).await,
     };
     if !existed || !op.can_rename() || op.gvfs(path) {
-        return op.write_chunks(path, size, chunks).await.map(|()| None);
+        return op.write_chunks_as(path, size, chunks, new).await.map(|()| None);
     }
     if let Some(file) = op.local_file(path) {
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
