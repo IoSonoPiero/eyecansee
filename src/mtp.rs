@@ -1193,4 +1193,71 @@ mod tests {
         assert_eq!(trash, ["A.CR2", "a (2).CR2", "a (2).CR2.xmp"], "the photo and its sidecar with the same number");
         assert_eq!(content.as_deref(), Some("photo"));
     }
+
+    /// DC4 (audit 27/11): a phone deletes a folder whole (`DeleteObject` is recursive), so a
+    /// folder emptied by a move goes only once a listing just before finds it empty. On mtp-rs's
+    /// virtual phone, made of folders of this computer: `X/` moved to this computer, with a photo
+    /// that arrives in it once the move has looked through it (written on the phone's side, as the
+    /// camera would), and in another folder a file the listing cannot describe (mtp-rs leaves it
+    /// out of the listing). Both stay on the phone, and so does their folder. The last gap, between
+    /// that listing and `DeleteObject`, MTP cannot close: not tested here.
+    #[test]
+    fn dc4_a_folder_moved_off_a_phone_keeps_what_it_did_not_copy() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::source::Store;
+        use crate::transfer::{Clip, Progress, run};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-dc4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (phone_dir, pc_dir) = (root.join("phone"), root.join("pc"));
+        std::fs::create_dir_all(&pc_dir).unwrap();
+        // Large enough that the copy is still running when the late photo arrives.
+        for (file, len) in [("X/a.jpg", 8 << 20), ("X/b.jpg", 1), ("Y/c.jpg", 1), ("Y/hidden.jpg", 1)] {
+            std::fs::create_dir_all(phone_dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(phone_dir.join(file), vec![7u8; len]).unwrap();
+        }
+        let serial = format!("eyecansee-test-dc4-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: phone_dir.clone(), read_only: false };
+        let config = VirtualDeviceConfig {
+            serial: serial.clone(),
+            storages: vec![storage],
+            watch_backing_dirs: false,
+            event_poll_interval: std::time::Duration::from_millis(50),
+            undescribable_objects: vec!["Y/hidden.jpg".into()],
+            ..Default::default()
+        };
+        let device = register_virtual_device(&config);
+        let phone = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
+        let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc_dir.to_str().unwrap())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let moved = |folder: &str, p: &Progress| {
+            let clip = Clip { op: phone.clone(), base: format!("mtp://{serial}/"), paths: vec![format!("Internal storage/{folder}/")], cut: true, text: String::new() };
+            rt.block_on(run(&clip, &pc, "/", "", &std::collections::HashMap::new(), p)).1
+        };
+        let late = phone_dir.join("X/late.jpg");
+        let p = Progress::default();
+        let (written, x) = std::thread::scope(|s| {
+            // `started` is set once the folder has been looked through, before the first file.
+            let writer = s.spawn(|| {
+                while p.started.get().is_none() {
+                    std::thread::yield_now();
+                }
+                std::fs::write(&late, b"taken while moving").is_ok()
+            });
+            let x = moved("X", &p);
+            (writer.join().unwrap(), x)
+        });
+        let y = moved("Y", &Progress::default());
+        drop(phone);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        let there = |f: &str| phone_dir.join(f).exists();
+        let found = [there("X/late.jpg"), there("X/a.jpg"), there("X/b.jpg"), there("Y/hidden.jpg"), pc_dir.join("X/a.jpg").exists(), pc_dir.join("Y/c.jpg").exists()];
+        let left = p.left.lock().unwrap().clone();
+        std::fs::remove_dir_all(&root).unwrap();
+        println!("X: {x:?}, left {left:?}; Y: {y:?}");
+        assert!(written, "the late photo was written before the folder went (race lost: run again)");
+        assert_eq!(found, [true, false, false, true, true, true], "late.jpg and hidden.jpg on the phone, a.jpg and b.jpg moved, a.jpg and c.jpg copied");
+        assert_eq!(left, ["Internal storage/X/late.jpg"], "named at the end");
+    }
 }
