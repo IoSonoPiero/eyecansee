@@ -5,13 +5,14 @@
 //! With layers turned on or off in the panel (`cad_layers_panel`), the model too is drawn again.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use eframe::egui::{self, TextureHandle};
 
 use crate::App;
 use crate::cad::Drawing;
 use crate::mipmap::Picture;
+use crate::model_view::background::Background;
 
 /// Seconds without changes before drawing again.
 const SETTLE: f64 = 0.2;
@@ -45,7 +46,7 @@ pub(crate) struct State {
     waiting: Option<(Key, f64)>,
     /// The drawing under way and, when done, its result.
     job: Option<Key>,
-    done: Arc<Mutex<Option<Drawn>>>,
+    done: Background<Drawn>,
     /// A view that could not be drawn: not asked for again.
     failed: Option<Key>,
     /// The sheet shown of the open drawing (0 the model), and the pictures of the layouts and of
@@ -53,7 +54,7 @@ pub(crate) struct State {
     /// one that could not be.
     pub(crate) sheet: (String, usize),
     sheets: HashMap<SheetKey, Option<Picture>>,
-    sheet_done: Arc<Mutex<Option<SheetDrawn>>>,
+    sheet_done: Background<SheetDrawn>,
     sheet_failed: Option<SheetKey>,
     /// The layers shown, by drawing, as chosen in the panel during the session, with a count of
     /// the changes; drawings not here are shown as their file has them.
@@ -114,7 +115,7 @@ impl App {
         let layers = self.cad_change(&path);
         let key = Key { path, sheet, region: r.map(|v| v.round() as i32), out, layers };
         let s = &mut self.model.cad;
-        if let Some((k, img)) = s.done.lock().unwrap().take() {
+        if let Some((k, img)) = s.done.take() {
             s.job = None;
             match img {
                 Some(img) if k == key => s.sharp = Some((k, ui.ctx().load_texture("cad-sharp", img, egui::TextureOptions::LINEAR))),
@@ -151,15 +152,15 @@ impl App {
             return;
         }
         s.job = Some(key.clone());
-        let (done, ctx) = (s.done.clone(), ui.ctx().clone());
-        crate::logging::spawn_named("cad-render", move || {
+        let ctx = ui.ctx().clone();
+        let draw = move || {
             // Not drawn: the picture stays.
             let img = crate::decode::cad_render(&drawing, crate::decode::CAD_SIDE, Some((r, out)))
                 .ok()
                 .map(|img| egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()));
-            *done.lock().unwrap() = Some((key, img));
-            ctx.request_repaint();
-        });
+            (key, img)
+        };
+        s.done.run("cad-render", draw, move || ctx.request_repaint());
     }
 
     /// The sheet shown of a drawing: 0 the model, then the layouts. A layout the drawing read
@@ -270,7 +271,7 @@ impl App {
             return None;
         }
         let s = &mut self.model.cad;
-        if let Some((done, img)) = s.sheet_done.lock().unwrap().take() {
+        if let Some((done, img)) = s.sheet_done.take() {
             match img {
                 // Drawn for a drawing freed meanwhile (`keep_only` took its place away): not kept.
                 Some(_) if !s.sheets.contains_key(&done) => {}
@@ -299,9 +300,9 @@ impl App {
         let drawing = self.cad_drawn(&path)?;
         let s = &mut self.model.cad;
         s.sheets.insert(key.clone(), None);
-        let (done, ctx) = (s.sheet_done.clone(), ctx.clone());
+        let ctx = ctx.clone();
         let earlier = self.cad_earlier(&key);
-        crate::logging::spawn_named("cad-sheet", move || {
+        let draw = move || {
             let img = crate::decode::cad_render(&drawing, crate::decode::CAD_SIDE, None)
                 .ok()
                 .map(|img| egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
@@ -309,9 +310,9 @@ impl App {
                     let halves = crate::mipmap::picture_halves(&img);
                     (img, halves)
                 });
-            *done.lock().unwrap() = Some((key, img));
-            ctx.request_repaint();
-        });
+            (key, img)
+        };
+        self.model.cad.sheet_done.run("cad-sheet", draw, move || ctx.request_repaint());
         earlier
     }
 }

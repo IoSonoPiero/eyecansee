@@ -12,6 +12,8 @@ use crate::model::Mesh;
 use crate::render3d::{self, View};
 use crate::render_gpu::Gpu;
 
+pub(crate) mod background;
+
 /// Radians a second while an arrow is held, radians a dragged point.
 const TURN_SPEED: f32 = 1.6;
 const DRAG_TURN: f32 = 0.008;
