@@ -517,4 +517,50 @@ mod tests {
         assert_eq!(std::fs::read(trash.join("new.jpg")).unwrap(), b"new");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Audit 28/11, R9: a later item already gone (deleted by another program) after the trash was
+    /// left empty: the trash goes once, after the items.
+    #[test]
+    fn audit_r9_delete_with_an_item_already_gone() {
+        let (op, dir) = trash_with("gone", &["a.jpg"]);
+        let t = format!("p/{TRASH_DIR}/");
+        let (_, said) = delete_counted(&op, &[format!("{t}a.jpg"), format!("{t}gone.jpg")]);
+        assert_eq!(said, [(format!("{t}a.jpg"), true), (format!("{t}gone.jpg"), true), (t, true)]);
+        assert!(!dir.join("p").join(TRASH_DIR).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 28/11, R9: items of two trashes: each trash asked when its items end.
+    #[test]
+    fn audit_r9_delete_from_two_trashes() {
+        let (op, dir) = trash_with("two", &["a.jpg"]);
+        std::fs::create_dir_all(dir.join("q").join(TRASH_DIR)).unwrap();
+        std::fs::write(dir.join("q").join(TRASH_DIR).join("b.jpg"), b"b").unwrap();
+        let (p, q) = (format!("p/{TRASH_DIR}/"), format!("q/{TRASH_DIR}/"));
+        let (reads, said) = delete_counted(&op, &[format!("{p}a.jpg"), format!("{q}b.jpg")]);
+        assert_eq!(said, [(format!("{p}a.jpg"), true), (p, true), (format!("{q}b.jpg"), true), (q, true)]);
+        // For each trash: read for the sidecars, then asked once (the trash, its folder and that
+        // folder's trash).
+        assert_eq!(reads, 8);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 28/11, R9: an item that cannot be deleted stops the run; the trash, not empty,
+    /// stays.
+    #[cfg(unix)]
+    #[test]
+    fn audit_r9_delete_stopped_by_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let (op, dir) = trash_with("error", &["a.jpg"]);
+        let (trash, t) = (dir.join("p").join(TRASH_DIR), format!("p/{TRASH_DIR}/"));
+        let locked = trash.join("d").join("ro");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("x.jpg"), b"x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let (_, said) = delete_counted(&op, &[format!("{t}a.jpg"), format!("{t}d/"), format!("{t}b.jpg")]);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(said, [(format!("{t}a.jpg"), true), (format!("{t}d/"), false)], "stopped at the error");
+        assert!(trash.join("d").is_dir(), "the trash stays");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
