@@ -267,32 +267,14 @@ impl App {
     /// the model as in the file, or while the first picture of a layout is being drawn.
     pub(crate) fn cad_sheet_texture(&mut self, ctx: &egui::Context, current: usize) -> Option<Picture> {
         let path = self.files().get(current)?.path.clone();
+        if self.cad_sheets_drawn(ctx) {
+            return None;
+        }
         let key = (path.clone(), self.cad_sheet(&path), self.cad_change(&path));
         if (key.1, key.2) == (0, 0) || self.model.cad.sheet_failed.as_ref() == Some(&key) {
             return None;
         }
         let s = &mut self.model.cad;
-        if let Some((done, img)) = s.sheet_done.take() {
-            match img {
-                // Drawn for a drawing freed meanwhile (`keep_only` took its place away): not kept.
-                Some(_) if !s.sheets.contains_key(&done) => {}
-                Some((img, halves)) => {
-                    let tex = Picture::new(ctx, &format!("cad-sheet-{}", done.1), img, halves);
-                    // The pictures with the layers chosen before are no longer needed.
-                    s.sheets.retain(|k, _| k.0 != done.0 || k.1 != done.1 || k.2 >= done.2);
-                    s.sheets.insert(done, Some(tex));
-                }
-                // Not drawn: a layout goes back to the model, the model stays as the file has it.
-                None => {
-                    s.sheets.remove(&done);
-                    if done.1 > 0 {
-                        s.sheet = (done.0.clone(), 0);
-                    }
-                    s.sheet_failed = Some(done);
-                    return None;
-                }
-            }
-        }
         match s.sheets.get(&key) {
             Some(Some(tex)) => return Some(tex.clone()),
             Some(None) => return self.cad_earlier(&key),
@@ -316,6 +298,36 @@ impl App {
         // A panic while drawing: as a sheet that could not be drawn.
         self.model.cad.sheet_done.run_or("cad-sheet", (lost, None), draw, move || ctx.request_repaint());
         earlier
+    }
+
+    /// Takes every sheet drawn in the background since the frame before: more can be drawn at a
+    /// time (L pressed again before the first was drawn), each kept for its own sheet. `true` if
+    /// one could not be drawn.
+    fn cad_sheets_drawn(&mut self, ctx: &egui::Context) -> bool {
+        let s = &mut self.model.cad;
+        let mut gave_up = false;
+        for (done, img) in s.sheet_done.drain() {
+            match img {
+                // Drawn for a drawing freed meanwhile (`keep_only` took its place away): not kept.
+                Some(_) if !s.sheets.contains_key(&done) => {}
+                Some((img, halves)) => {
+                    let tex = Picture::new(ctx, &format!("cad-sheet-{}", done.1), img, halves);
+                    // The pictures with the layers chosen before are no longer needed.
+                    s.sheets.retain(|k, _| k.0 != done.0 || k.1 != done.1 || k.2 >= done.2);
+                    s.sheets.insert(done, Some(tex));
+                }
+                // Not drawn: a layout goes back to the model, the model stays as the file has it.
+                None => {
+                    s.sheets.remove(&done);
+                    if done.1 > 0 {
+                        s.sheet = (done.0.clone(), 0);
+                    }
+                    s.sheet_failed = Some(done);
+                    gave_up = true;
+                }
+            }
+        }
+        gave_up
     }
 }
 
