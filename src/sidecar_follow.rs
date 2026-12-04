@@ -373,6 +373,36 @@ mod tests {
         assert_eq!(f.files("d"), s(&[("sea.ARW", "raw"), ("sea.ARW.xmp", "dt"), ("sea.xmp", "lr"), ("sky.xmp", "other")]));
     }
 
+    /// Audit 28/11, R8 (SC): into the trash folder, a photo of its name with other capitals there
+    /// takes the name for the pair. `to_trash_folder` gives the photo "a (2).CR2" for "A.CR2" (on a
+    /// disk that does not tell capitals apart it is the same name); its sidecar went in as
+    /// "a.CR2.xmp", and Restore did not find them together.
+    #[test]
+    fn audit_sc_into_the_trash_a_name_with_other_capitals_is_taken() {
+        let f = Folder::new("sc-trash");
+        f.put("d/a.CR2", "raw");
+        f.put("d/a.CR2.xmp", "dt");
+        f.put(&format!("d/{TRASH_DIR}/A.CR2"), "old raw");
+        f.rt.block_on(delete(&f.op, "d/a.CR2", Deletion::TrashFolder, &mut Folders::new())).unwrap();
+        assert_eq!(f.files(&format!("d/{TRASH_DIR}")), s(&[("A.CR2", "old raw"), ("a (2).CR2", "raw"), ("a (2).CR2.xmp", "dt")]));
+    }
+
+    /// Audit 28/11, R8 (SC): the new name of a sidecar taken by another file with other capitals
+    /// stops the rename before anything changes (on a disk that does not tell capitals apart the
+    /// sidecar would replace it). A rename of the photo's capitals only still takes its sidecars.
+    #[test]
+    fn audit_sc_rename_a_sidecar_name_with_other_capitals_is_taken() {
+        let f = Folder::new("sc-rename");
+        f.put("d/sea.ARW", "raw");
+        f.put("d/sea.ARW.xmp", "dt");
+        assert_eq!(f.rt.block_on(rename(&f.op, "d/sea.ARW", "SEA.ARW")).unwrap(), "d/SEA.ARW");
+        assert_eq!(f.files("d"), s(&[("SEA.ARW", "raw"), ("SEA.ARW.xmp", "dt")]));
+        f.put("d/SKY.ARW.xmp", "other");
+        let r = f.rt.block_on(rename(&f.op, "d/SEA.ARW", "sky.ARW"));
+        assert_eq!(r.map_err(|e| e.0), Err("error-exists"));
+        assert_eq!(f.files("d"), s(&[("SEA.ARW", "raw"), ("SEA.ARW.xmp", "dt"), ("SKY.ARW.xmp", "other")]));
+    }
+
     /// On a server: copied there and moved back with their photos, renamed, into the trash folder
     /// and back. `EYECANSEE_SFTP=sftp://user:password@host:port/folder/ cargo test sidecars_live -- --ignored --nocapture`
     #[test]
