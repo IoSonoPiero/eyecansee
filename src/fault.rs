@@ -801,4 +801,21 @@ mod tests {
         }
     }
 
+    /// Audit 4.16 (Q30): the errors of a video's still (`mpv::still`) said in the user's language
+    /// where the viewer says a file that does not open (`cannot_load`), not in English. They
+    /// travel as they are, `CANNOT_PLAY` compared by the slideshow (`known_unreadable`).
+    #[test]
+    fn still_errors_in_every_language() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            for e in [crate::mpv::CANNOT_PLAY, crate::mpv::STILL_TIMEOUT, crate::mpv::NO_PICTURE] {
+                assert!(TOLD.iter().any(|(k, key)| *k == e && key.is_empty()), "{e} not in TOLD");
+                let shown = i18n.cannot_load("clip.mp4", e);
+                assert!(shown.contains(&i18n.told(e)) && !shown.contains(e), "{lang} {e}: {shown}");
+            }
+        }
+        let it = I18n::new("it");
+        assert_eq!(it.cannot_load("clip.mp4", crate::mpv::CANNOT_PLAY), "Impossibile aprire clip.mp4\nIl motore video non riesce a riprodurre questo file.");
+    }
+
 }

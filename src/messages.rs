@@ -657,6 +657,19 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::loader::Msg;
 
+    /// Audit 4.16: the errors of a video's still are kept as they are, untranslated, in the
+    /// thumbnails and the viewer's pictures: the slideshow compares them (`mpv::CANNOT_PLAY`,
+    /// `slideshow::known_unreadable`); they are said in the language where they are shown.
+    #[test]
+    fn still_errors_kept_as_they_are() {
+        let i18n = crate::i18n::I18n::new("it");
+        for e in [crate::mpv::CANNOT_PLAY, crate::mpv::STILL_TIMEOUT, crate::mpv::NO_PICTURE] {
+            for thumb in [true, false] {
+                assert_eq!(super::kept_error(&i18n, e.to_string(), thumb), e, "thumb {thumb}");
+            }
+        }
+    }
+
     /// #323: when a paste ends in the folder open, what it made there is selected, the last one
     /// when there are several (Piero, 24/11, W2: the new "Sunset (2).jpg" had to be looked for).
     #[test]
