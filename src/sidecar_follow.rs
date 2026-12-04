@@ -142,7 +142,7 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
     // A name with other capitals is taken: where it is the same file the move replaced it.
     let target = match free_pair(|n| is_taken(&taken, n), own, &side_names) {
         free if free == own => own.to_string(),
-        _ if conflict == Conflict::Ask => return Err(("error-exists", taken_as(&taken, own).unwrap_or(own).to_string())),
+        _ if conflict == Conflict::Ask => return Err(("error-exists", there(&taken, own, &side_names))),
         _ if conflict == Conflict::Replace => {
             for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {
                 if taken.contains(&n) {
@@ -158,6 +158,13 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
         }
     };
     move_back(op, path, (&dest, own), (&sides, &side_names), &target, run).await
+}
+
+/// The item in the way of the photo `own` or of its sidecars, by its name as it is there, for the
+/// question: the photo's first, else the first sidecar's ("R.CR2.XMP" for "r.CR2.xmp").
+fn there(taken: &HashSet<String>, own: &str, side_names: &[String]) -> String {
+    let mut names = std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own)));
+    names.find_map(|n| taken_as(taken, &n).map(str::to_string)).unwrap_or_else(|| own.to_string())
 }
 
 /// The photo and its sidecars moved back into `dest` under `target`'s name pattern.
