@@ -236,6 +236,8 @@ mod tests {
         assert_eq!(new_names(AudioJob::Strip, "v.mp4", &codecs, &taken), ["v (2).mp4"]);
         assert_eq!(new_names(AudioJob::Extract, "v.mp4", &codecs, &taken), ["v (2).m4a", "v-2.m4a", "v-3.opus"]);
         assert_eq!(new_names(AudioJob::Extract, "w.mkv", &codecs[..1], &taken), ["w.m4a"]);
+        // A name that is only the case of another is taken (Windows, FAT, phones; audit 3.18).
+        assert_eq!(new_names(AudioJob::Extract, "V.MP4", &codecs[..1], &taken), ["V (2).m4a"]);
     }
 
     #[test]

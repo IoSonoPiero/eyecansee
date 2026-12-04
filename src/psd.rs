@@ -440,6 +440,31 @@ mod tests {
         assert!(!simple(&file));
     }
 
+    /// Damaged PSDs (audit 3.18): their metadata, header, layers and the metadata panel give
+    /// what they can and never panic.
+    #[test]
+    fn damaged_psds_never_panic() {
+        let iim = crate::xmp::tests::iim(&[(80, "Ann")]);
+        let fixed = [&(300u32 << 16).to_be_bytes()[..], &[0, 1, 0, 1]].concat();
+        let resources = [
+            crate::meta_write::resource(1060, crate::xmp_fields::tests::LIGHTROOM[..200].as_bytes()),
+            crate::meta_write::resource(1028, &iim),
+            crate::meta_write::resource(1039, &[0; 20]),
+            crate::meta_write::resource(1005, &[&fixed[..], &fixed].concat()),
+        ]
+        .concat();
+        let mut file = psd(1, &[b"luni", b"lyid"], true);
+        file.splice(30..34, [&(resources.len() as u32).to_be_bytes()[..], &resources].concat());
+        assert!(metadata(&file).is_some_and(|m| m.irb.is_some() && m.xmp.is_some()));
+        crate::meta_write::tests::never_panics(&file, |b| {
+            metadata(b);
+            header(b);
+            layers(b);
+            simple(b);
+            crate::meta::read_file_with(b, "a.psd", None);
+        });
+    }
+
     /// Manual: every PSD in `EYECANSEE_PSD` turned clockwise as "Save" does, written to
     /// `EYECANSEE_PSD_OUT`; prints whether each was flattened.
     #[test]

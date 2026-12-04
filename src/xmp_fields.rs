@@ -269,4 +269,16 @@ pub(crate) mod tests {
         assert_eq!(coord("°"), None);
         assert_eq!(rational("7/0"), None);
     }
+
+    /// Damaged XMP (audit 3.18), with letters of more than one byte to be cut in two: read and
+    /// shown in the panel, never a panic. A byte set to 0xFF at the end of a coordinate made one
+    /// (audit 3.9).
+    #[test]
+    fn damaged_xmp_never_panics() {
+        let xmp = LIGHTROOM.replace("Faro", "Faro è").replace("Ann Author", "Ånn Äuthor");
+        assert_eq!(read(xmp.as_bytes()).creators, ["Ånn Äuthor"]);
+        crate::meta_write::tests::never_panics(xmp.as_bytes(), |b| {
+            add_to(&mut Meta::default(), &read(b), Some("a.xmp"));
+        });
+    }
 }

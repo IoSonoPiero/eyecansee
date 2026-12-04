@@ -350,4 +350,25 @@ pub(crate) mod tests {
         assert!(!super::copy_preview(&original, &copy).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Damaged videos (audit 3.18): the preview, the turn of a Motion Photo's video and the
+    /// search of a box give what they can and never panic.
+    #[test]
+    fn damaged_videos_never_panic() {
+        use crate::transform::{Op, Turn};
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        let covr = mp4_box(b"covr", &mp4_box(b"data", &[&[0, 0, 0, 13, 0, 0, 0, 0][..], &jpeg].concat()));
+        let meta = mp4_box(b"meta", &[&[0u8; 4][..], &mp4_box(b"hdlr", &[0; 24]), &mp4_box(b"ilst", &covr)].concat());
+        let moov = mp4_box(b"moov", &[mp4_box(b"mvhd", &[0; 20]), trak(b"vide", 160, 90), mp4_box(b"udta", &meta)].concat());
+        let covered = [mp4_box(b"ftyp", b"isom"), moov, mp4_box(b"mdat", &[9; 20])].concat();
+        assert_eq!(thumbnail(&covered), Some(&jpeg[..]));
+        for sample in [video(160, 90), covered] {
+            crate::meta_write::tests::never_panics(&sample, |b| {
+                thumbnail(b);
+                super::turned(b, Turn::default().then(Op::Cw));
+                super::turned(b, Turn::default().then(Op::FlipH));
+                let _ = super::find_in_file(&mut std::io::Cursor::new(b), b.len() as u64, b"udta");
+            });
+        }
+    }
 }

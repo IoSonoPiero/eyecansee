@@ -537,7 +537,7 @@ pub fn tiff_fields(exif: &[u8]) -> Vec<(Dir, u16, tiff::tags::Type, Vec<u8>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// In a TIFF the IPTC is padded to 4 bytes, in the Photoshop block too, and a current digest
     /// stays current; one already out of date is left as it was.
@@ -693,6 +693,53 @@ mod tests {
         assert_eq!(d.xmp_metadata().unwrap().as_deref(), Some(&b"<x:xmpmeta/>"[..]));
         assert_eq!(read(&out, Some(&mut d)).irb, Some(irb));
         assert_eq!(crate::decode::decode_full(&out, "x.png").unwrap().width(), 4);
+    }
+
+    /// Calls `read` on `sample` damaged as a file can be: cut at every length, each byte set to
+    /// 0 and to 0xFF, each two bytes set to 0 (a length of nothing). A panic, or a call that has
+    /// not ended after 10 s (a loop that never ends), says the damage that made it (audit 3.18).
+    pub(crate) fn never_panics(sample: &[u8], read: impl Fn(&[u8]) + Send + Sync + 'static) {
+        let read = std::sync::Arc::new(read);
+        let set = |at: usize, to: &[u8]| {
+            let mut b = sample.to_vec();
+            let end = (at + to.len()).min(b.len());
+            b[at..end].copy_from_slice(&to[..end - at]);
+            b
+        };
+        let tries = |b: Vec<u8>, how: String| {
+            let (done, ended) = std::sync::mpsc::channel();
+            let read = read.clone();
+            std::thread::spawn(move || {
+                read(&b);
+                let _ = done.send(());
+            });
+            match ended.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(()) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{how}: a panic"),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("{how}: not ended after 10 s"),
+            }
+        };
+        for n in 0..sample.len() {
+            tries(sample[..n].to_vec(), format!("cut at {n}"));
+        }
+        for at in 0..sample.len() {
+            tries(set(at, &[0]), format!("byte {at} set to 0"));
+            tries(set(at, &[0xFF]), format!("byte {at} set to 0xFF"));
+            tries(set(at, &[0, 0]), format!("bytes {at} and the next set to 0"));
+        }
+    }
+
+    /// Damaged TIFFs (audit 3.18): their XMP, Photoshop block and IPTC never panic.
+    #[test]
+    fn damaged_tiffs_never_panic() {
+        use crate::encode::{Format, Options, Original};
+        let photo = Original::with_meta(image::DynamicImage::new_rgb8(2, 2), &crate::ultrahdr::tests::sample(16, 8));
+        let tiff = photo.encode(&Options { format: Format::Tiff, ..Default::default() }).unwrap();
+        assert!(crate::mwg::photoshop_block(&tiff).as_deref().and_then(iim).is_some(), "a TIFF with its IPTC");
+        never_panics(&tiff, |b| {
+            read(b, None);
+            crate::mwg::photoshop_block(b);
+        });
     }
 
     /// Manual, `cargo test --release meta_live -- --ignored --nocapture`: every image in

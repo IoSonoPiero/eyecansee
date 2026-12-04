@@ -930,6 +930,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Converted next to the originals (audit 3.18): a camera's \"DSC_0001.JPG\" saved as JPEG is
+    /// named \"DSC_0001.jpg\", the same name on Windows, on FAT and on phones: it gets \" (2)\" and
+    /// the original stays as it was. Two pictures that become one name (\"b.png\" and \"b.bmp\" in
+    /// JPEG) are both saved, the second with \" (2)\".
+    #[test]
+    fn names_alike_never_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-alike-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8, y as u8, 9])));
+        let jpeg = file(&img, image::ImageFormat::Jpeg);
+        std::fs::write(dir.join("DSC_0001.JPG"), &jpeg).unwrap();
+        std::fs::write(dir.join("b.png"), file(&img, image::ImageFormat::Png)).unwrap();
+        std::fs::write(dir.join("b.bmp"), file(&img, image::ImageFormat::Bmp)).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let p = Arc::new(Progress::default());
+        let to = Dest { op: op.clone(), dir: String::new(), create: false, home: false };
+        let job = Job { format: Some(Format::Jpeg), ..Default::default() };
+        tokio::runtime::Runtime::new().unwrap().block_on(run(&op, vec!["DSC_0001.JPG".into(), "b.png".into(), "b.bmp".into()], to, job, p.clone()));
+        assert!(p.failed.lock().unwrap().is_empty(), "{:?}", p.failed.lock().unwrap());
+        assert_eq!(*p.saved.lock().unwrap(), ["DSC_0001 (2).jpg", "b.jpg", "b (2).jpg"]);
+        assert_eq!(std::fs::read(dir.join("DSC_0001.JPG")).unwrap(), jpeg, "the original untouched");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A picture of a server named \"Beach 12:30.jpg\" converted into a folder of Windows: the new
     /// name keeps the \":\", which Windows takes as a hidden stream of an empty file \"Beach 12\"
     /// (audit 2.4, DS6). It is left out, said with its name, nothing written; elsewhere it is saved.

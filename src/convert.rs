@@ -772,6 +772,9 @@ mod tests {
         assert_eq!(rt.block_on(write_free(&store, "p/a.png", b"new".to_vec())).unwrap(), "p/a (2).png");
         assert_eq!(std::fs::read(dir.join("p/a.png")).unwrap(), b"there before");
         assert_eq!(std::fs::read(dir.join("p/a (2).png")).unwrap(), b"new");
+        // A name that is only the case of the others is theirs (Windows, FAT, phones; audit 3.18).
+        assert_eq!(rt.block_on(write_free(&store, "p/A.PNG", b"upper".to_vec())).unwrap(), "p/A (3).PNG");
+        assert_eq!(std::fs::read(dir.join("p/a.png")).unwrap(), b"there before");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
