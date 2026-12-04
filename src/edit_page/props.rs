@@ -68,7 +68,7 @@ pub(super) fn text_look(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n) {
     let px = |ui: &mut egui::Ui, (salt, label): (&str, &str), frac: &mut f32, lo: f32, hi: f32| {
         let mut v = *frac * size;
         let range = lo..=hi.max(lo + 1.0);
-        if slider(ui, salt, i18n.t(label), egui::Slider::new(&mut v, range.clone()).integer().suffix(" px"), &crate::ticked::Marks::whole(&range)).changed() {
+        if slider(ui, salt, i18n.t(label), egui::Slider::new(&mut v, range.clone()).integer().suffix(crate::human::suffix(i18n, "unit-px")), &crate::ticked::Marks::whole(&range)).changed() {
             *frac = v / size;
         }
     };
@@ -87,7 +87,7 @@ pub(super) fn text_look(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n) {
     if let Some(back) = &mut style.back {
         colours(ui, &mut back.color, i18n);
         let mut pct = back.opacity * 100.0;
-        if slider(ui, "edit-text-back", i18n.t("edit-opacity"), egui::Slider::new(&mut pct, 5.0..=100.0).integer().suffix(" %"), &crate::ticked::Marks::whole(&(5.0..=100.0))).changed() {
+        if slider(ui, "edit-text-back", i18n.t("edit-opacity"), egui::Slider::new(&mut pct, 5.0..=100.0).integer().suffix(crate::human::suffix(i18n, "unit-percent")), &crate::ticked::Marks::whole(&(5.0..=100.0))).changed() {
             back.opacity = pct / 100.0;
         }
         px(ui, ("edit-margin", "edit-margin"), &mut back.margin, 0.0, size);
@@ -145,7 +145,7 @@ pub(super) fn bubble(ui: &mut egui::Ui, style: &mut Style, long: f32, i18n: &I18
     ui.label(i18n.t("edit-letters"));
     colours(ui, &mut style.ink, i18n);
     let range = 4.0..=(long / 4.0).max(100.0);
-    slider(ui, "edit-letters", String::new(), egui::Slider::new(&mut style.letters, range.clone()).integer().suffix(" px"), &crate::ticked::Marks::whole(&range));
+    slider(ui, "edit-letters", String::new(), egui::Slider::new(&mut style.letters, range.clone()).integer().suffix(crate::human::suffix(i18n, "unit-px")), &crate::ticked::Marks::whole(&range));
 }
 
 #[cfg(test)]

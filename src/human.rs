@@ -60,6 +60,11 @@ pub(crate) fn parse_modified_in(modified: &str, tz: &jiff::tz::TimeZone) -> Opti
     modified.parse().ok().or_else(civil)
 }
 
+/// " px", " %": a unit after the number of a field or a slider, with its space (`unit-*`).
+pub(crate) fn suffix(i18n: &I18n, unit: &str) -> String {
+    format!(" {}", i18n.t(unit))
+}
+
 /// "40 s", "1 min 15 s", "2 h 5 min": the time left of a copy.
 pub(crate) fn human_time(i18n: &I18n, secs: u64) -> String {
     let (h, min, s) = (i18n.t("unit-hours"), i18n.t("unit-minutes"), i18n.t("unit-seconds"));
@@ -79,6 +84,17 @@ mod tests {
             assert_eq!(super::human_time(&i18n, 40), "40 s");
             assert_eq!(super::human_time(&i18n, 75), "1 min 15 s");
             assert_eq!(super::human_time(&i18n, 7500), "2 h 5 min");
+        }
+    }
+
+    /// The units after the editor's fields and sliders, as the code wrote them before (audit 1.18).
+    #[test]
+    fn field_units() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(super::suffix(&i18n, "unit-px"), " px");
+            assert_eq!(super::suffix(&i18n, "unit-percent"), " %");
+            assert_eq!(i18n.t("unit-degrees"), "°");
         }
     }
 

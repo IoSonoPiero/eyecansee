@@ -1550,6 +1550,9 @@ unit-mb = MB
 unit-gb = GB
 unit-minutes = min
 unit-hours = h
+# The same in every language today (audit 1.18): percent and degrees of the editor's fields and sliders.
+unit-percent = %
+unit-degrees = °
 new-letter = Letter
 new-legal = Legal
 new-square = Square

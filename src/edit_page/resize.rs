@@ -146,11 +146,11 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     ui.horizontal(|ui| {
         if f.percent {
             let (mut pw, mut ph) = f.percents();
-            if ui.add(egui::DragValue::new(&mut pw).range(1..=MAX_PERCENT).suffix(" %")).changed() {
+            if ui.add(egui::DragValue::new(&mut pw).range(1..=MAX_PERCENT).suffix(crate::human::suffix(i18n, "unit-percent"))).changed() {
                 f.set_percent(true, pw);
             }
             ui.label("×");
-            if ui.add(egui::DragValue::new(&mut ph).range(1..=MAX_PERCENT).suffix(" %")).changed() {
+            if ui.add(egui::DragValue::new(&mut ph).range(1..=MAX_PERCENT).suffix(crate::human::suffix(i18n, "unit-percent"))).changed() {
                 f.set_percent(false, ph);
             }
         } else {

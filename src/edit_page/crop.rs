@@ -32,7 +32,7 @@ fn angle_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
         i18n.t("rc-rotation"),
         egui::Slider::new(&mut w.doc.angle, -180.0..=180.0)
             .step_by(0.1)
-            .suffix("°")
+            .suffix(i18n.t("unit-degrees"))
             .custom_formatter(move |v, _| format!("{v:.1}").replace('.', &sep))
             .custom_parser(|s| s.trim().replace(',', ".").parse().ok()),
         &crate::ticked::Marks::new(&(-180.0..=180.0), Some(0.1)).every(45.0),

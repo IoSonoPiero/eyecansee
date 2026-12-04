@@ -205,11 +205,11 @@ fn style_controls(ui: &mut egui::Ui, style: &mut Style, kind: Kind, long: f32, i
     };
     ui.spacing_mut().slider_width = if kind == Kind::Patch { super::patch::SLIDER } else { 110.0 };
     if let Some((id, range)) = width_slider(kind, long) {
-        slider(ui, id, &mut style.width, range, " px");
+        slider(ui, id, &mut style.width, range, crate::human::suffix(i18n, "unit-px"));
     }
     if let Some(id) = opacity_slider(kind) {
         let mut pct = style.opacity * 100.0;
-        slider(ui, id, &mut pct, 5.0..=100.0, " %");
+        slider(ui, id, &mut pct, 5.0..=100.0, crate::human::suffix(i18n, "unit-percent"));
         style.opacity = (pct / 100.0).clamp(0.05, 1.0);
     }
     if kind == Kind::Arrow {
@@ -381,7 +381,7 @@ pub(super) fn angle(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     // whole degree other than the one shown is the user's.
     let before = shown.round();
     ui.spacing_mut().slider_width = super::patch::SLIDER;
-    let slider = egui::Slider::new(&mut shown, -180.0..=180.0).integer().suffix("°");
+    let slider = egui::Slider::new(&mut shown, -180.0..=180.0).integer().suffix(i18n.t("unit-degrees"));
     if super::props::slider(ui, "rc-rotation", i18n.t("rc-rotation"), slider, &crate::ticked::Marks::whole(&(-180.0..=180.0)).every(45.0)).on_hover_text(i18n.t("edit-turn-hint")).changed() && shown != before {
         turn::set_rot(shape, turn::rot_for(shown, angle));
     }

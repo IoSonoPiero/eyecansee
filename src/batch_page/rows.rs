@@ -212,7 +212,7 @@ pub(crate) fn size_fields(ui: &mut egui::Ui, size: &mut Size, on: bool, i18n: &I
     match size {
         Size::Same => {}
         Size::Percent(p) => {
-            ui.add_enabled(on, egui::DragValue::new(p).range(1..=1000).suffix(" %"));
+            ui.add_enabled(on, egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")));
         }
         Size::Long(n) | Size::Short(n) | Size::Width(n) | Size::Height(n) => {
             side(ui, n);

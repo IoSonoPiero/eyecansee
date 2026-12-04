@@ -44,7 +44,7 @@ pub(super) fn bar(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     for width in [true, false] {
         let mut side = if width { area.w } else { area.h }.round();
         let id = if width { "edit-patch-width" } else { "edit-patch-height" };
-        if ui.add(egui::DragValue::new(&mut side).range(1.0..=max).suffix(" px")).on_hover_text(i18n.t(id)).changed() {
+        if ui.add(egui::DragValue::new(&mut side).range(1.0..=max).suffix(crate::human::suffix(i18n, "unit-px"))).on_hover_text(i18n.t(id)).changed() {
             *area = patch::sized(area, side, width, keep);
         }
         if width {

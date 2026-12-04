@@ -172,8 +172,8 @@ pub(crate) fn said(i18n: &crate::i18n::I18n, id: &str, detail: &str, brief: bool
     let max = max.parse::<usize>().ok()?;
     let max = match id {
         // In MB: whole GB said as GB ("2 GB").
-        UNPACKED if max >= 1024 && max.is_multiple_of(1024) => format!("{} GB", max / 1024),
-        UNPACKED => format!("{max} MB"),
+        UNPACKED if max >= 1024 && max.is_multiple_of(1024) => format!("{} {}", max / 1024, i18n.t("unit-gb")),
+        UNPACKED => format!("{max} {}", i18n.t("unit-mb")),
         _ if AS_IT_IS.contains(&id) => max.to_string(),
         _ => millions(i18n, max),
     };
