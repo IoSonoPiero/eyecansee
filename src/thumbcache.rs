@@ -764,4 +764,51 @@ mod tests {
         assert_eq!(VACUUMS.with(|n| n.get()), 0, "VACUUMs with the same limit and a higher one");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// WL: the app keeps the cache in WAL (`open`), where a VACUUM writes the new file into
+    /// `thumbs.db-wal`. The space came back to the disk only when the last connection closed,
+    /// which the app never does (the writer's connection lives as long as the program): a small
+    /// result left `thumbs.db` as big as before, a big one shrank it but left `thumbs.db-wal` as
+    /// big as the database. A cut that writes the file again, or emptying the cache, leaves the
+    /// two files under the limit at once, with a reader open as in the app (`READ`).
+    #[test]
+    fn wl_space_given_back_with_the_cache_in_wal() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-wl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        let wal = dir.join("thumbs.db-wal");
+        let reader = open_at(&db).unwrap();
+        // About 10 MB of thumbnails: half of them is more than the 4 MB (1000 pages) that the
+        // WAL holds before SQLite copies it into the file.
+        let (row, rows) = (16_800, 600);
+        let limit = (row * rows) as u64;
+        let session = |writes: Vec<Write>| {
+            let conn = open_at(&db).unwrap();
+            let (tx, rx) = channel();
+            writes.into_iter().for_each(|w| tx.send(w).unwrap());
+            drop(tx);
+            write_loop(conn, rx);
+        };
+        let save = |i: usize| Write::Save { source: "s".into(), file: File { path: format!("{i}.jpg"), size: 1, modified: String::new() }, data: vec![1; row] };
+        let sizes = || (std::fs::metadata(&db).map_or(0, |m| m.len()), std::fs::metadata(&wal).map_or(0, |m| m.len()));
+        session((0..rows).map(save).collect());
+        let n: i64 = reader.query_row("SELECT count(*) FROM thumbs", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, rows as i64);
+        // Lowered to a half: the thumbnails cut and the file written again.
+        let half = limit / 2;
+        let (main, log) = sizes();
+        assert!(main > half, "thumbs.db over the new limit before the cut: {main} + {log} bytes, limit {half}");
+        VACUUMS.with(|n| n.set(0));
+        session(vec![Write::Trim { limit: half }]);
+        assert_eq!(VACUUMS.with(|n| n.get()), 1, "VACUUMs with the limit halved");
+        let (main, log) = sizes();
+        assert!(main + log <= half, "limit {half}: thumbs.db {main} + thumbs.db-wal {log} bytes");
+        // Emptied (Options, Empty the thumbnail cache): a few pages left.
+        session(vec![Write::Trim { limit: 0 }]);
+        let (main, log) = sizes();
+        assert!(main + log <= 64 * 1024, "emptied: thumbs.db {main} + thumbs.db-wal {log} bytes");
+        drop(reader);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
