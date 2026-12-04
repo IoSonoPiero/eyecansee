@@ -533,10 +533,10 @@ struct App {
     /// Check of the folders about to be deleted for what the grid does not show (its button).
     delete_check: Option<file_dialogs::DeleteCheck>,
     /// Items to put back from the trash, one at a time; one is on its way (`restore_busy`), or its
-    /// name is taken and the user is asked what to do (`restore_conflict`, its path in the trash).
+    /// name is taken and the user is asked what to do (`restore_conflict`: its path in the trash, the name there).
     restore_queue: std::collections::VecDeque<String>,
     restore_busy: bool,
-    restore_conflict: Option<String>,
+    restore_conflict: Option<(String, String)>,
     /// Ctrl+C / Ctrl+X.
     clip: Option<transfer::Clip>,
     /// Paste from a menu: the folder and when it was asked, until the clipboard read for it

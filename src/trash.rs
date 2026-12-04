@@ -241,6 +241,13 @@ pub fn is_taken(taken: &HashSet<String>, name: &str) -> bool {
     }
 }
 
+/// The name among `taken` that `name` is, upper and lower case being the same (`is_taken`): the
+/// name as it is there, for a question about it ("A.JPG" for "a.jpg"). `name` itself when it is
+/// there; of two others, the first in order.
+pub fn taken_as<'a>(taken: &'a HashSet<String>, name: &str) -> Option<&'a str> {
+    taken.get(name).or_else(|| taken.iter().filter(|t| same_name(t, name)).min()).map(String::as_str)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Deletion {
     SystemTrash,
@@ -435,7 +442,8 @@ impl Store {
     }
 
     /// Puts an item of a trash folder back in the folder containing the trash. With a name
-    /// already there: `Conflict::Ask` gives `error-exists` (the app asks what to do), the others
+    /// already there: `Conflict::Ask` gives `error-exists` with the name as it is there (the app asks
+    /// what to do), the others
     /// replace (files), keep both ("name (2)") or merge (folders: their contents, keeping both
     /// files with the same name). Returns the path where it went.
     pub async fn restore(&self, path: &str, conflict: Conflict) -> Result<String, Error> {
@@ -452,7 +460,7 @@ impl Store {
             return self.put_back(path, &dest, own).await;
         }
         match conflict {
-            Conflict::Ask => Err(("error-exists", own.to_string())),
+            Conflict::Ask => Err(("error-exists", taken_as(&taken, own).unwrap_or(own).to_string())),
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));

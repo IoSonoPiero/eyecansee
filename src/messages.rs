@@ -338,10 +338,10 @@ impl App {
                 self.remove_item(&path, false);
                 self.relist(source::parent(&to));
             }
-            (path, Err(("error-exists", _))) => {
-                log!("restore {path:?}: name taken");
+            (path, Err(("error-exists", there))) => {
+                log!("restore {path:?}: name taken by {there:?}");
                 self.restore_busy = false;
-                self.restore_conflict = Some(path);
+                self.restore_conflict = Some((path, there));
             }
             (path, Err((id, detail))) => {
                 log!("restore {path:?}: ERROR {id} {detail}");

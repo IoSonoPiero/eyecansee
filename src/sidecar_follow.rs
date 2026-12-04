@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use crate::sidecar::{among, free_pair, renamed};
-use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent};
+use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent, taken_as};
 
 /// The sidecars that follow the photo `path`, as paths, among `names` (those of its folder): a
 /// `foo.xmp` only if it is its own (`sidecar::is_its`, read from the file).
@@ -142,7 +142,7 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
     // A name with other capitals is taken: where it is the same file the move replaced it.
     let target = match free_pair(|n| is_taken(&taken, n), own, &side_names) {
         free if free == own => own.to_string(),
-        _ if conflict == Conflict::Ask => return Err(("error-exists", own.to_string())),
+        _ if conflict == Conflict::Ask => return Err(("error-exists", taken_as(&taken, own).unwrap_or(own).to_string())),
         _ if conflict == Conflict::Replace => {
             for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {
                 if taken.contains(&n) {

@@ -548,11 +548,11 @@ impl App {
     /// The name of an item being put back is taken: files can replace or be kept both, folders
     /// can merge or be kept both. Cancel also stops the rest of a Restore all.
     pub(crate) fn restore_window(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.restore_conflict.clone() else { return };
+        // The name as it is in the folder: "A.JPG" for "a.jpg" coming back (Q45).
+        let Some((path, there)) = self.restore_conflict.clone() else { return };
         let folder = path.ends_with('/');
-        let (dest, own) = source::restore_place(&path);
-        let place = source::name(&dest).to_string();
-        let text = self.i18n.t_args("restore-taken", &[("name", &crate::save_dialogs::md(own)), ("folder", &crate::save_dialogs::md(&place))]);
+        let place = source::name(&source::restore_place(&path).0).to_string();
+        let text = self.i18n.t_args("restore-taken", &[("name", &crate::save_dialogs::md(&there)), ("folder", &crate::save_dialogs::md(&place))]);
         let t = |id| self.i18n.t(id);
         let first = if folder {
             (t("restore-merge"), source::Conflict::Merge)
