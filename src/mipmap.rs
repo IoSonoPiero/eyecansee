@@ -251,7 +251,9 @@ impl Picture {
     }
 }
 
-/// A picture without copies, drawn as before.
+/// A picture without copies, from a texture made by a test (the editor's tests): the app makes
+/// its pictures with `Picture::new` and `Picture::now`.
+#[cfg(test)]
 impl From<TextureHandle> for Picture {
     fn from(tex: TextureHandle) -> Self {
         Self { tex, halves: Vec::new(), version: 0, set_in: None }
