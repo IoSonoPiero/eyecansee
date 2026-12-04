@@ -104,4 +104,41 @@ mod tests {
         drop(ask);
         assert!(h.app.model.cpu.job.is_none());
     }
+
+    /// Audit 6.17 (PB): a panic while drawing left the drawing under way, and the picture of the
+    /// model was not drawn again until the app was closed. Now the last picture stays, the view
+    /// that could not be drawn is not asked for again, and the other views are drawn.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_cpu_picture_after_a_panic() {
+        if own_folder("model_cpu::tests::audit_6_17_cpu_picture_after_a_panic") {
+            return;
+        }
+        let dir = folder("cpu-panic", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let ctx = egui::Context::default();
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let mesh = Arc::new(crate::model::parse(obj.as_bytes(), "t.obj").unwrap());
+        // A corner past the points: drawing it panics (a `Mesh` never has one, `model::Mesh`).
+        let mut broken = crate::model::parse(obj.as_bytes(), "t.obj").unwrap();
+        broken.tris.push([0, 1, u32::MAX]);
+        let broken = Arc::new(broken);
+        let view = View::default();
+        let first = picture(|| h.app.model_cpu_picture(&ctx, "a", &mesh, view, [64, 40]), "the first picture");
+        let near = View { zoom: 2.0, ..view };
+        assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, near, [64, 40]), Some(first));
+        let end = Instant::now() + Duration::from_secs(30);
+        while h.app.model.cpu.job.is_some() {
+            assert!(Instant::now() < end, "still drawing 30 seconds after the panic");
+            assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, near, [64, 40]), Some(first));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The view that could not be drawn: the last picture, not asked for again.
+        assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, near, [64, 40]), Some(first));
+        assert!(h.app.model.cpu.job.is_none(), "asked for again");
+        // Another view is drawn.
+        let far = View { zoom: 0.5, ..view };
+        let other = picture(|| h.app.model_cpu_picture(&ctx, "a", &mesh, far, [64, 40]).filter(|&t| t != first), "the picture of another view");
+        assert_ne!(other, first);
+    }
 }
