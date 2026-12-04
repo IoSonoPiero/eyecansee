@@ -532,8 +532,10 @@ mod tests {
         for n in [".trashed-1700000000-x.jpg", ".trashed-1700000000-y.jpg"] {
             std::fs::write(p.join(n), b"x").unwrap();
         }
-        let (_, said) = delete_counted(&op, std::slice::from_ref(&t));
+        let (_, mut said) = delete_counted(&op, std::slice::from_ref(&t));
         let x = |n: &str| (format!("p/.trashed-1700000000-{n}.jpg"), true);
+        // Android's files in the order the folder lists them, which the disk chooses.
+        said[1..3].sort();
         assert_eq!(said, [(t.clone(), true), x("x"), x("y"), (t, true)]);
         assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0, "all gone");
         std::fs::remove_dir_all(&dir).unwrap();
