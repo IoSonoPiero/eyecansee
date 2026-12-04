@@ -972,6 +972,39 @@ mod tests {
         h.until(|app| app.files().iter().any(|f| f.path.ends_with("/b.png")), "the folder read again at the end, as the disk is then");
     }
 
+    /// AE (after AD): Empty trash with Android's trashed files in the folder counts one item, the
+    /// trash; the loader tells the trash, then each file. Once the trash was told nothing was left
+    /// under way, and the folder was read again after each file, as before AD.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn emptying_a_trash_with_android_files_reads_their_folder_once() {
+        if own_folder("messages::tests::emptying_a_trash_with_android_files_reads_their_folder_once") {
+            return;
+        }
+        let trashed: Vec<String> = (0..3).map(|i| format!(".trashed-1999999999-e{i}.jpg")).collect();
+        let dir = folder("android-trash-emptied", &[&["a.png"], &trashed.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat());
+        let mut h = Harness::new(&dir);
+        h.until(|app| !app.listing_pending.contains(&app.dir), "the folder listed");
+        let here = h.app.dir.clone();
+        (h.app.watcher, h.app.changed_at) = (None, None);
+        let asked = |app: &crate::App| app.listing_pending.contains(&here) || app.relist_again.contains(&here);
+        // As Empty trash: the trash counted, then told (its folder read again at once, as before).
+        h.app.deleting.left = 1;
+        h.app.tx.send(Msg::Deleted(format!("{here}{}/", crate::source::TRASH_DIR), crate::source::Deletion::Permanent, Ok(()))).unwrap();
+        h.frame(Vec::new());
+        h.until(|app| !asked(app), "the folder of the trash read again");
+        for (i, name) in trashed.iter().enumerate() {
+            std::fs::remove_file(dir.join(name)).unwrap();
+            h.app.tx.send(Msg::Deleted(format!("{here}{name}"), crate::source::Deletion::Permanent, Ok(()))).unwrap();
+            h.frame(Vec::new());
+            if i + 1 < trashed.len() {
+                assert!(!asked(&h.app), "the folder read again after {} of {} files deleted", i + 1, trashed.len());
+            }
+        }
+        assert_eq!(h.app.deleting.left, 0);
+        h.until(|app| !app.files().iter().any(|f| f.path.contains(".trashed-")) && !asked(app), "the folder read again at the end");
+    }
+
     /// AD: a deletion stopped by an error after Android's trashed files deleted: the others will
     /// not come, and their folder is read then.
     #[test]
