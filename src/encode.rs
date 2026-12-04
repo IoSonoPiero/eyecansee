@@ -716,17 +716,26 @@ pub(crate) mod tests {
         assert!(too_much.is_empty(), "{too_much:#?}");
     }
 
-    /// AVIF (audit 3.11): rav1e holds much of its own, so only measured, in release:
-    /// `cargo test --release avif_peak -- --ignored --nocapture`.
+    /// AVIF (audit 3.11, audit 28/11 R7): ravif is lent the picture's own pixels, without a copy,
+    /// in colour and opaque with an alpha channel. rav1e's own memory is on its threads, not
+    /// counted here.
     #[test]
-    #[ignore = "a measure: by name, in --release"]
     fn avif_peak() {
-        let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1600, 1200, image::Rgb([200, 120, 40])));
-        let original = Original::with_meta(img.clone(), &[]);
+        let rgb = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1600, 1200, image::Rgb([200, 120, 40])));
+        let rgba = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1600, 1200, image::Rgba([200, 120, 40, 255])));
         let o = Options { format: Format::Avif, avif_speed: 10, ..Options::default() };
-        let (r, most) = crate::test_alloc::peak(|| original.encode(&o).map(|f| f.len()));
-        r.unwrap();
-        println!("AVIF: {most} bytes at most, {:.2} copies of the picture", most as f64 / img.as_bytes().len() as f64);
+        let mut too_much = Vec::new();
+        for img in [rgb, rgba] {
+            let one = img.as_bytes().len();
+            let original = Original::with_meta(img, &[]);
+            let (r, most) = crate::test_alloc::peak(|| original.encode(&o).map(|f| f.len()));
+            r.unwrap();
+            println!("AVIF {:?}: {most} bytes at most, {:.2} copies of the picture", original.image.color(), most as f64 / one as f64);
+            if most >= one / 2 {
+                too_much.push(format!("{:?}: {most} bytes for a picture of {one}", original.image.color()));
+            }
+        }
+        assert!(too_much.is_empty(), "{too_much:#?}");
     }
 
     /// Every format, with its main variants, encodes; what is written decodes back to the same

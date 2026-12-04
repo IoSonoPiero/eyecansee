@@ -341,6 +341,42 @@ fn entries<'a>(d: &mut tiff::encoder::DirectoryEncoder<&mut Cursor<Vec<u8>>, tif
 mod tests {
     use super::*;
 
+    /// The AVIF of `img` as it was made before R7: ravif's encoder given a copy of the pixels in
+    /// its own type.
+    fn avif_from_a_copy(img: &DynamicImage, o: &Options, b: &Blocks) -> Vec<u8> {
+        let e = avif_encoder(o, b);
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let r = if img.color().has_alpha() {
+            let px: Vec<ravif::RGBA8> = img.to_rgba8().pixels().map(|p| ravif::RGBA8::new(p[0], p[1], p[2], p[3])).collect();
+            e.encode_rgba(ravif::Img::new(&px[..], w, h))
+        } else {
+            let px: Vec<ravif::RGB8> = img.to_rgb8().pixels().map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
+            e.encode_rgb(ravif::Img::new(&px[..], w, h))
+        };
+        r.unwrap().avif_file
+    }
+
+    /// The AVIF written is the same, byte for byte, as the one made from a copy of the pixels
+    /// (audit 28/11, R7): pictures in colour, opaque with an alpha channel, with transparent
+    /// pixels, in greys (turned into RGB first), in 8 and 10 bits, YCbCr and RGB, with EXIF,
+    /// colour profile and XMP.
+    #[test]
+    fn avif_same_bytes_as_from_a_copy() {
+        let (w, h) = (37, 23);
+        let rgb = DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 7) as u8, (y * 11) as u8, (x * y) as u8])));
+        let opaque = DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |x, y| image::Rgba([(y * 9) as u8, (x * 5) as u8, (x + y) as u8, 255])));
+        let alpha = |x: u32, y: u32| if x < 10 { 0 } else if y < 8 { 255 } else { (x * 6) as u8 };
+        let clear = DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 3) as u8, (y * 10) as u8, 77, alpha(x, y)])));
+        let grey = DynamicImage::ImageLuma8(image::GrayImage::from_fn(w, h, |x, y| image::Luma([(x * y) as u8])));
+        let b = Blocks { exif: Some(b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec()), icc: Some(b"bytes to carry".to_vec()), xmp: Some(b"<x:xmpmeta/>".to_vec()), ..Blocks::default() };
+        for img in [&rgb, &opaque, &clear, &grey] {
+            for (ten, model) in [(false, false), (true, false), (false, true), (true, true)] {
+                let o = Options { avif_speed: 10, avif_ten_bit: ten, avif_rgb: model, ..Options::default() };
+                assert!(avif(img, &o, &b).unwrap() == avif_from_a_copy(img, &o, &b), "{:?}, ten bits {ten}, RGB {model}", img.color());
+            }
+        }
+    }
+
     /// Where `jpeg_meta` puts the metadata in `file` (here a comment, the last thing it writes):
     /// the place of its segment, `None` if it is not there.
     fn placed(file: &[u8]) -> Option<usize> {
