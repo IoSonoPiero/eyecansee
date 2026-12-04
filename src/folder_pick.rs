@@ -311,23 +311,48 @@ fn folders_ui(ui: &mut egui::Ui, p: &mut Picker, i18n: &I18n, rt: &Handle) {
         Some(Ok(dirs)) if dirs.is_empty() => {
             ui.weak(i18n.t("pick-empty"));
         }
-        Some(Ok(dirs)) => {
-            for dir in dirs {
-                let r = ui.selectable_label(false, (icons::image(&ctx, Icon::Folder, 16.0), source::name(dir)));
-                #[cfg(test)]
-                DRAWN.with(|d| d.borrow_mut().push((source::name(dir).to_string(), r.has_focus())));
-                if r.clicked() {
-                    #[cfg(test)]
-                    COPIED.with(|n| n.set(n.get() + 1));
-                    clicked = Some(dir.clone());
-                }
-            }
-        }
+        Some(Ok(dirs)) => clicked = subfolders_ui(ui, dirs),
     });
     drop(dirs);
     if let Some(dir) = clicked {
         p.go(dir, rt, &ctx);
     }
+}
+
+/// The subfolders of the folder looked at; the one clicked. Only those in view are drawn (R2,
+/// audit 1.14), with the one that has the keyboard and those next to it, so that Tab, Shift+Tab
+/// and the arrows find the next one, and the first and the last, where Tab and Shift+Tab come in
+/// from the buttons; the others only take their room, and one id each as drawn, so those drawn
+/// after them keep theirs.
+fn subfolders_ui(ui: &mut egui::Ui, dirs: &[String]) -> Option<String> {
+    let keys = ui.make_persistent_id("keys-at");
+    let at = ui.data(|d| d.get_temp::<Option<usize>>(keys)).flatten();
+    let (mut pitch, mut focused, mut clicked) = (None, None, None);
+    for (i, dir) in dirs.iter().enumerate() {
+        let near = at.is_some_and(|k| i + 1 >= k && i <= k + 1) || i + 1 == dirs.len();
+        if let Some(pitch) = pitch
+            && !near
+            && !crate::tree::near_view(ui, pitch)
+        {
+            ui.allocate_space(egui::vec2(0.0, pitch - ui.spacing().item_spacing.y));
+            continue;
+        }
+        let top = ui.cursor().top();
+        let r = ui.selectable_label(false, (icons::image(ui.ctx(), Icon::Folder, 16.0), source::name(dir)));
+        pitch.get_or_insert(ui.cursor().top() - top);
+        #[cfg(test)]
+        DRAWN.with(|d| d.borrow_mut().push((source::name(dir).to_string(), r.has_focus())));
+        if r.has_focus() {
+            focused = Some(i);
+        }
+        if r.clicked() {
+            #[cfg(test)]
+            COPIED.with(|n| n.set(n.get() + 1));
+            clicked = Some(dir.clone());
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(keys, focused));
+    clicked
 }
 
 /// The name of a new folder, in a window over the chooser as New folder in the grid (#311: typed
@@ -453,6 +478,7 @@ mod tests {
             let ev = |pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers };
             vec![ev(true), ev(false)]
         };
+        frame(Vec::new());
         let start = std::time::Instant::now();
         let (first, _) = frame(Vec::new());
         eprintln!("R2, chooser: {first} of {N} subfolders drawn in {:?}", start.elapsed());
@@ -486,6 +512,15 @@ mod tests {
             assert_eq!(f.as_deref(), Some("d0050"), "the keyboard lost after the wheel");
         }
         assert_eq!(frame(tab(false)).1.as_deref(), Some("d0051"));
+        // From after the list (the buttons of the window), Shift+Tab comes in on the last one.
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        frame(Vec::new());
+        frame(tab(true));
+        assert_eq!(frame(Vec::new()).1, Some(format!("d{:04}", N - 1)), "Shift+Tab into the list from below");
         std::fs::remove_dir_all(root).unwrap();
         assert!(most < 100, "{most} subfolders drawn in one frame, of {N}");
     }

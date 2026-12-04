@@ -541,6 +541,21 @@ impl App {
         }
     }
 
+    /// A closed row of the tree out of view (R2, audit 1.14): no drawing, only its place among the
+    /// rows for the keys (`tree_rows`) and its room, `pitch` down the panel and `width` across.
+    /// Its room takes one id, as the drawn row does, so the rows drawn after it keep theirs.
+    fn row_out_of_view(&mut self, ui: &mut Ui, id: egui::Id, dir: String, pitch: f32, width: f32) {
+        // A drag held on it while it was in view stops counting, as when the pointer leaves it.
+        self.spring(ui, Rect::NOTHING, id);
+        // Closed from now on, as when it is drawn the first time off the way to the open folder:
+        // going into it later (the arrows, the grid) does not open it as a row never seen.
+        if CollapsingState::load(ui.ctx(), id).is_none() {
+            CollapsingState::load_with_default_open(ui.ctx(), id, false).store(ui.ctx());
+        }
+        self.tree_rows.push((id, dir));
+        ui.allocate_space(egui::vec2(width, pitch - ui.spacing().item_spacing.y));
+    }
+
     /// `salt` tells apart the same path shown in two blocks (devices and tree).
     /// `may_reveal`: this block may open by itself down to the current folder.
     /// Returns the rectangle of the name and whether it was clicked.
@@ -606,6 +621,7 @@ impl App {
     fn tree_body(&mut self, ui: &mut Ui, salt: &str, dir: &str, (on_path, selected): (bool, bool), may_reveal: bool) {
         match self.listings.get(dir) {
             Some(Ok(listing)) => {
+                let mut size = None;
                 for child in listing.dirs.clone() {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
@@ -613,7 +629,20 @@ impl App {
                         continue;
                     }
                     let label = self.item_name(&child);
-                    self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal);
+                    let id = ui.make_persistent_id((salt, &child));
+                    let closed = !self.dir.starts_with(&child) && closed_row(ui.ctx(), id);
+                    if let Some(RowSize { pitch, beside }) = size
+                        && closed
+                        && !near_view(ui, pitch)
+                    {
+                        self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
+                        continue;
+                    }
+                    let at = ui.cursor().min;
+                    let (rect, _) = self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal);
+                    if size.is_none() && closed && closed_row(ui.ctx(), id) {
+                        size = Some(RowSize { pitch: ui.cursor().top() - at.y, beside: rect.right() - at.x - name_width(ui, &label) });
+                    }
                 }
             }
             // Not readable on the way to the open folder (a server's "/"): the way down still shows.
@@ -633,6 +662,31 @@ impl App {
             }
         }
     }
+}
+
+/// The room a closed row of the tree takes, measured on one drawn (R2): down the panel, with the
+/// space after it, and across it besides its name.
+#[derive(Clone, Copy)]
+struct RowSize {
+    pitch: f32,
+    beside: f32,
+}
+
+/// Whether the row `id` of the tree is closed, with nothing under it to draw, not even closing.
+fn closed_row(ctx: &egui::Context, id: egui::Id) -> bool {
+    CollapsingState::load(ctx, id).is_none_or(|s| !s.is_open() && s.openness(ctx) <= 0.0)
+}
+
+/// How wide `label` is written on a row of the tree or of a list of folders.
+fn name_width(ui: &Ui, label: &str) -> f32 {
+    egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x
+}
+
+/// Whether a row `pitch` high at the cursor of `ui` is in view or next to it, one row above or
+/// below (R2): those are drawn, so the keys find the next row there.
+pub(crate) fn near_view(ui: &Ui, pitch: f32) -> bool {
+    let (top, clip) = (ui.cursor().top(), ui.clip_rect());
+    top + 2.0 * pitch > clip.top() && top - pitch < clip.bottom()
 }
 
 /// A path of this computer as the panel shows it: with this system's separators ("C:\\Users/me/"
@@ -794,11 +848,16 @@ mod tests {
         let (_, rows) = settle(&mut h);
         let kids = h.app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here) && *d != here).count();
         assert_eq!(kids, N, "every subfolder a row for the keys");
+        // Gone into from elsewhere, a subfolder stays closed, as one drawn closed before: the
+        // arrows go on to the next one, not into it.
+        let (id, _) = h.app.tree_rows.iter().find(|(_, d)| *d == sub(1500)).unwrap();
+        let state = egui::collapsing_header::CollapsingState::load(&h.ctx, *id);
+        assert!(state.is_some_and(|s| !s.is_open()), "d1500 opened by going into it");
         // In its place: the rows above it take the room they took drawn.
         let (top, _) = row(&rows, &here);
         let (a, _) = row(&rows, &sub(1500));
-        let (b, _) = row(&rows, &sub(1501));
-        let pitch = b.top() - a.top();
+        // Not from d1500, open with nothing under it.
+        let pitch = row(&rows, &sub(1502)).0.top() - row(&rows, &sub(1501)).0.top();
         assert!((a.top() - top.top() - 1501.0 * pitch).abs() < 1.0, "d1500 at {} from its folder, {pitch} a row", a.top() - top.top());
         let (_, id) = row(&rows, &sub(1505));
         h.app.set_dir(sub(1510));
