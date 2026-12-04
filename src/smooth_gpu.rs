@@ -667,19 +667,28 @@ mod tests {
     /// a result made at that frame would; one that shows a picture behind the latest asks to be
     /// drawn again.
     fn play(frames: &[Frame]) -> Played {
+        play_sized(frames, |_| [64, 32])
+    }
+
+    /// `play` with the picture of each version `size(version)` pixels (the pages of a TIFF), and
+    /// one more check: no frame shows a picture in the place of one of another size (stretched).
+    fn play_sized(frames: &[Frame], size: impl Fn(u64) -> [usize; 2]) -> Played {
         let ctx = egui::Context::default();
-        let image = |v: u8| Arc::new(egui::ColorImage::new([64, 32], vec![egui::Color32::from_gray(v); 64 * 32]));
+        let image = |v: u64| {
+            let [w, h] = size(v);
+            Arc::new(egui::ColorImage::new([w, h], vec![egui::Color32::from_gray(v as u8); w * h]))
+        };
         let mut pic = None;
         ctx.run_ui(egui::RawInput::default(), |ui| pic = Some(Picture::now(ui.ctx(), "frame", (*image(0)).clone(), 64))).textures_delta.clear();
         let mut pic = pic.unwrap();
         let (mut memo, mut held, mut filtered, mut changes, mut shown_before) = (Memo::default(), None, 0, 0, None);
-        let (mut drawn_again, mut missed) = ([0, 0], 0);
+        let (mut drawn_again, mut missed, mut stretched) = ([0, 0], 0, 0);
         for (f, frame) in frames.iter().enumerate() {
             let card = pic.version();
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let at = ui.ctx().cumulative_frame_nr();
                 if frame.set {
-                    pic.set(ui.ctx(), image(pic.version() as u8 + 1));
+                    pic.set(ui.ctx(), image(pic.version() + 1));
                 }
                 let mut asked_again = false;
                 for pass in 0..frame.passes {
@@ -689,6 +698,8 @@ mod tests {
                         filtered += 1;
                     }
                     assert_eq!(held, Some((card, frame.zoom)), "frame {f}, pass {pass}: what the card holds, at its zoom");
+                    // Drawn where the picture of now goes, the place laid out with its size.
+                    stretched += usize::from(size(card) != pic.size());
                     asked_again |= again(&a);
                 }
                 let behind = card != pic.version();
@@ -700,6 +711,7 @@ mod tests {
             shown_before = held;
         }
         assert_eq!(missed, 0, "frames behind the latest not drawn again");
+        assert_eq!(stretched, 0, "passes showing a picture in the place of one of another size");
         Played { filtered, changes, again: drawn_again[1], needless: drawn_again[0] }
     }
 
@@ -753,6 +765,32 @@ mod tests {
         let played = play(&frames);
         eprintln!("in two passes, zoomed, fast: {played:?}");
         assert_eq!((played.filtered, played.needless), (played.changes, 0), "filtered as many times as what is shown changes, never drawn again for nothing");
+    }
+
+    /// Pages of different sizes (a TIFF: wide, tall, wide, then one of the same size), each fitted
+    /// again (another zoom). A page put in the place of one of another size is a new texture on
+    /// the card only at the end of its frame: that frame filtered the page before into the place
+    /// laid out for the new one, stretched (a tall orchid shown wide for a moment, 4/12). With the
+    /// filter off it was not seen: egui draws the new texture.
+    #[test]
+    fn a_page_of_another_size_is_never_shown_stretched() {
+        let sizes = |v: u64| [[64, 32], [24, 48], [56, 20], [56, 20]][v.min(3) as usize];
+        let frame = |set, passes, zoom| Frame { set, passes, zoom };
+        let frames = [
+            frame(false, 1, 1),
+            frame(false, 1, 1),
+            frame(true, 1, 2),
+            frame(false, 1, 2),
+            frame(false, 1, 2),
+            frame(true, 2, 3),
+            frame(false, 2, 3),
+            frame(true, 1, 3),
+            frame(false, 1, 3),
+        ];
+        let played = play_sized(&frames, sizes);
+        eprintln!("pages of different sizes: {played:?}");
+        // Once a page, from the frame after it was put in.
+        assert_eq!((played.filtered, played.needless), (4, 0), "filtered, drawn again for nothing");
     }
 
     /// The rows read are rows of the picture: one as high as a texture can be, shown whole, has
