@@ -551,8 +551,9 @@ impl App {
         let id = ui.make_persistent_id((salt, &dir));
         self.tree_rows.push((id, dir.clone()));
         let on_path = self.dir.starts_with(&dir);
-        // Open at the start: the ancestors of the current folder, only in the block containing it
-        // (the root always).
+        // Open at the start: the current folder and its ancestors, only in the block containing
+        // them (the root always). Only for a row drawn for the first time: egui keeps the state
+        // of a row already drawn, open or closed.
         let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, on_path && (may_reveal || dir.is_empty()));
         // After a folder change (also from the grid) the ancestors reopen until the folder has
         // been shown; then they can be closed by hand. Not the folder itself: going down with
