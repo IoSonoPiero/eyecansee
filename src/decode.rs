@@ -1211,6 +1211,7 @@ pub(crate) mod tests {
         let mut n = 0;
         // SAFETY: as above; the list is left to the end of the test.
         let all = unsafe { magick_rust::bindings::MagickQueryFormats(c"*".as_ptr(), &mut n) };
+        // SAFETY: the list holds `n` NUL-terminated names.
         let formats: Vec<String> = (0..n).map(|i| unsafe { CStr::from_ptr(*all.add(i)) }.to_string_lossy().into_owned()).collect();
         assert!(formats.len() > 50, "{formats:?}");
         let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);

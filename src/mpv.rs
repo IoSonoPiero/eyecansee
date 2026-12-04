@@ -93,6 +93,8 @@ pub(crate) struct Mpv {
 // SAFETY: the client API is thread-safe; the render calls are made from one thread at a time
 // (the player's thread, or the only thread of `still`).
 unsafe impl Send for Mpv {}
+// SAFETY: as for `Send`: the client API takes calls from any thread, the render calls stay on
+// one thread at a time.
 unsafe impl Sync for Mpv {}
 
 impl Mpv {

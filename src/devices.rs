@@ -341,6 +341,7 @@ fn drives() -> Vec<Device> {
     const DRIVE_FIXED: u32 = 3;
     const DRIVE_RAMDISK: u32 = 6;
 
+    // SAFETY: a plain call without arguments.
     let mask = unsafe { GetLogicalDrives() };
     let mut drives = Vec::new();
     for (i, letter) in ('A'..='Z').enumerate() {
@@ -348,11 +349,14 @@ fn drives() -> Vec<Device> {
             continue;
         }
         let root = format!(r"{letter}:\");
+        // SAFETY: a NUL-terminated wide string that outlives the call.
         let kind = unsafe { GetDriveTypeW(wide(&root).as_ptr()) };
         if ![DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_RAMDISK].contains(&kind) {
             continue;
         }
         let mut label = [0u16; 261];
+        // SAFETY: a NUL-terminated wide root alive for the call; `label` is written within the length
+        // given (in characters); the values not wanted are null, the file system name with length 0.
         let ok = unsafe {
             GetVolumeInformationW(
                 wide(&root).as_ptr(),
@@ -395,6 +399,9 @@ fn drive_bus(letter: char) -> Option<windows_sys::Win32::Storage::FileSystem::ST
         IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
         StorageDeviceProperty,
     };
+    // SAFETY: the path is a NUL-terminated wide string alive for `CreateFileW`; the handle is
+    // checked and closed once; `query` and `desc` are plain structs (all zeros is valid for `desc`)
+    // passed with their sizes.
     unsafe {
         let handle = CreateFileW(
             wide(&format!(r"\\.\{letter}:")).as_ptr(),

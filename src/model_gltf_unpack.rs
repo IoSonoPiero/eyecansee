@@ -481,6 +481,7 @@ mod tests {
         // SAFETY: a plain calculation, then `zeros` holds `count * stride` bytes and `packed` the
         // bound meshopt asked for.
         let mut packed = vec![0u8; unsafe { meshopt::ffi::meshopt_encodeVertexBufferBound(count, stride) }];
+        // SAFETY: as above, with the lengths of the two buffers.
         let n = unsafe { meshopt::ffi::meshopt_encodeVertexBuffer(packed.as_mut_ptr(), packed.len(), zeros.as_ptr().cast(), count, stride) };
         // A triangle in plain floats, then the packed zeros.
         let mut bin: Vec<u8> = [[0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();

@@ -97,6 +97,7 @@ fn refresh_uxtheme() {
     // SAFETY: ordinal 104 takes nothing and returns nothing (Windows 10 1809 and later; before,
     // winit does not follow the theme at all).
     let refresh = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn()>(proc) };
+    // SAFETY: the function found above, called with its own type.
     unsafe { refresh() };
 }
 
@@ -129,8 +130,10 @@ mod tests {
     fn registry_live() {
         let path = wide(PATH);
         let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: `path` ends with a NUL; `key` receives the handle, closed below.
         assert_eq!(unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_READ, &mut key) }, ERROR_SUCCESS);
         let value = read(key);
+        // SAFETY: the handle opened above, closed once.
         unsafe { RegCloseKey(key) };
         println!("{VALUE} = {value:?}");
         assert!(matches!(value, Some(0 | 1)));
