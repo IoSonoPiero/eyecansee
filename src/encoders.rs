@@ -365,4 +365,16 @@ mod tests {
         let not_jpeg = [0, 0, 0xFF, 0xE0, 0, 2];
         assert_eq!(jpeg_meta(not_jpeg.to_vec(), &Blocks { jpeg_comments: vec![b"c".to_vec()], ..Blocks::default() }), not_jpeg);
     }
+
+    /// An APP0 cut by the end of the file, or whose length (0 or 1) cannot hold itself, is not
+    /// passed over: the metadata go right after SOI. It panicked, or put them between the APP0
+    /// marker and its length. Its only files are libjpeg-turbo's, which never writes one.
+    #[test]
+    fn jpeg_meta_with_a_broken_app0() {
+        let soi_app0 = [0xFF, 0xD8, 0xFF, 0xE0];
+        for after in [&[][..], &[0], &[0, 16, 1], &[0, 0, 1, 2], &[0, 1, 1, 2]] {
+            let file = [&soi_app0[..], after].concat();
+            assert_eq!(std::panic::catch_unwind(|| placed(&file)).ok(), Some(Some(2)), "{file:?}");
+        }
+    }
 }
