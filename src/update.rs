@@ -639,6 +639,28 @@ pub(crate) mod tests {
         assert!(!all_users(r"C:\Program Files\EyeCanSee", None, None, None));
     }
 
+    /// DC1: the installer lets one choose the folder, so a copy for all users is not always under
+    /// `%ProgramFiles%`. The mode is the one of the installer's key that names the folder of the
+    /// exe: updated in the other mode, this copy stayed as it was and a second one was made.
+    #[test]
+    fn dc1_installed_for_all_users_in_a_chosen_folder() {
+        let pf = Some(r"C:\Program Files");
+        let local = r"C:\Users\me\AppData\Local\Programs\EyeCanSee\";
+        // For all users in a folder of one's own, as the installer writes it (a `\` at the end).
+        assert!(all_users(r"C:\EyeCanSee", pf, Some(r"C:\EyeCanSee\"), None));
+        assert!(all_users(r"c:\eyecansee", pf, Some(r"C:\EyeCanSee"), None));
+        // A PC the old rule already left with two copies: each is updated in its own mode.
+        assert!(all_users(r"C:\EyeCanSee", pf, Some(r"C:\EyeCanSee\"), Some(local)));
+        assert!(!all_users(local, pf, Some(r"C:\EyeCanSee\"), Some(local)));
+        // For this user in a folder under `%ProgramFiles%` he can write to: no administrator asked.
+        assert!(!all_users(r"C:\Program Files\Mine\EyeCanSee", pf, None, Some(r"C:\Program Files\Mine\EyeCanSee\")));
+        // Both keys name the folder (installed twice there): for all users.
+        assert!(all_users(r"D:\Apps\EyeCanSee", pf, Some(r"D:\Apps\EyeCanSee\"), Some(r"D:\Apps\EyeCanSee\")));
+        // No key names the folder (a copy moved by hand, a key that cannot be read): as before.
+        assert!(!all_users(r"D:\Moved\EyeCanSee", pf, Some(r"C:\EyeCanSee\"), Some(local)));
+        assert!(all_users(r"C:\Program Files\EyeCanSee", pf, Some(""), Some(local)));
+    }
+
     #[test]
     fn versions_and_hash() {
         assert_eq!(parse("0.24.5"), Some((0, 24, 5)));
