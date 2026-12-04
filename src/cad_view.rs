@@ -529,6 +529,30 @@ mod tests {
         assert!(h.app.model.cad.sheet_done.drain().is_empty(), "left with the drawing (close_viewer)");
     }
 
+    /// LQ: the viewer closed while a sheet is still being drawn. Its picture, left after the
+    /// close, waited in memory until a drawing was shown again (no frame of the viewer to take
+    /// it). Now nobody waits for it, and it goes when it is done.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_lq_sheet_drawn_after_the_close_not_kept() {
+        if own_folder("cad_view::tests::audit_lq_sheet_drawn_after_the_close_not_kept") {
+            return;
+        }
+        let (mut h, _) = showing("sheet-after-close", with_layout(crate::cad::read(LINE, "a.dxf").unwrap()), 1);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { max_texture_side: Some(16384), ..Default::default() }, |_| {});
+        out.textures_delta.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        ctx.set_repaint_observer(move |_| {
+            let _ = tx.send(());
+        });
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        h.app.viewing = Some(0);
+        h.app.close_viewer();
+        rx.recv_timeout(Duration::from_secs(30)).expect("the layout drawn");
+        assert!(h.app.model.cad.sheet_done.drain().is_empty(), "drawn after the close and kept");
+    }
+
     /// One frame in which the viewer asks for the sharp drawing over the whole picture of the
     /// sheet shown, on 200 × 100 points of the screen.
     fn sharpen(h: &mut Harness) {
