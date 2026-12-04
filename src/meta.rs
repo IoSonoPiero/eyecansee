@@ -639,7 +639,7 @@ pub fn from_video(info: &crate::mpv::Info, size: u64) -> Meta {
         add(Group::Image, "meta-audio", Some(format!("{}{APART}{rate}{APART}{channels}", codec_name(codec))));
     }
     add(Group::Image, "meta-bitrate", info.duration.filter(|d| *d > 0.0).map(|d| trimmed(size as f64 * 8.0 / d / 1e6)));
-    // Written by Converti e ridimensiona from a dashcam's track (`video_read::track_tags`).
+    // Written by Convert and resize from a dashcam's track (`video_read::track_tags`).
     add(Group::Gps, "meta-speed-avg", tag(&["speed_average_kmh"]));
     add(Group::Gps, "meta-speed-max", tag(&["speed_top_kmh"]));
     if let Some((lat, lon, alt)) = tag(&["location", "com.apple.quicktime.location.ISO6709"]).as_deref().and_then(iso6709) {
@@ -938,7 +938,7 @@ mod tests {
         assert!(get("meta-taken").is_some());
         assert_eq!(m.gps, Some((45.4641, 9.1919)));
         assert_eq!((get("meta-speed-avg"), get("meta-speed-max")), (Some("32"), Some("51")));
-        // An MKV written by Converti e ridimensiona: the date only as `date_recorded`.
+        // An MKV written by Convert and resize: the date only as `date_recorded`.
         let mkv = crate::mpv::Info { tags: vec![("date_recorded", "2026-10-19T15:11:29.000000Z".into())], duration: None, video: None, audio: None };
         let m = from_video(&mkv, 1);
         assert!(m.fields.iter().any(|(_, l, _)| *l == "meta-taken"));
