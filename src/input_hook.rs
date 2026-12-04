@@ -1,0 +1,90 @@
+//! What the keyboard and the mouse give, before egui sees it (`raw_input_hook`): files dragged,
+//! the diagnostic log, the desktop's theme, the keys of the questions and of the boxes in a
+//! corner, copy, cut and paste turned into the program's own actions, and Tab taken for the round
+//! between the tree and the grid. Moved out of `main.rs` on 2026-12-04 (audit S3).
+
+use eframe::egui::{self, Key};
+
+use crate::actions::Act;
+use crate::{App, box_keys, browser, input_log, transfer};
+
+impl App {
+    pub(crate) fn raw_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.drag_input(ctx, raw_input);
+        // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
+        input_log::write(ctx, raw_input);
+        // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
+        // change one step late: the portal's, or the registry's.
+        #[cfg(any(target_os = "linux", windows))]
+        crate::system_theme::fill(ctx, raw_input);
+        #[cfg(feature = "shots")]
+        self.shots_input(raw_input);
+        // Asked for in a frame before: it comes as a paste some frames later (on Windows not in the
+        // next one: "Paste into this folder" went into the folder open, 2026-11-08), or never
+        // (nothing on the clipboard): forgotten after a second, so a later Ctrl+V goes where it is.
+        if self.paste_to.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(1)) {
+            self.paste_to = None;
+        }
+        let paste_to = if raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) { self.paste_to.take().map(|(dir, _)| dir) } else { None };
+        browser::menu_clicks(ctx, raw_input);
+        box_keys::f6(ctx, raw_input);
+        if self.asking_keys(ctx, raw_input) || self.box_keys(ctx, raw_input) {
+            return;
+        }
+        self.first_start_keys(ctx, raw_input);
+        self.viewer_bar_keys(ctx, raw_input);
+        // Save as, Find duplicates and the slideshow cover the grid: Tab, copy and paste are not its (#311).
+        let page = self.convert.is_some() || self.dup_page_shown() || self.show.is_some();
+        if page || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || self.rename.is_some() || self.new_folder.is_some() {
+            return;
+        }
+        // Copy, cut and paste reach the app as events, not keys. On Windows Shift+Del is a cut
+        // for egui: here it is the deletion for good, as everywhere else in EyeCanSee.
+        let mods = ctx.input(|i| i.modifiers);
+        let shift_del = cfg!(windows) && mods.shift && !mods.command;
+        // In the editor Ctrl+C copies the result (with Selection, that part), Ctrl+X cuts the part,
+        // Ctrl+V pastes it, or an image copied in another program; no files are cut or pasted there.
+        // Not with Save in another format open over it: its name field takes them.
+        if self.editor.is_some() && self.convert.is_none() {
+            if let Some(a) = self.edit_clip_events(&mut raw_input.events) {
+                self.act = Some(a);
+            }
+            return;
+        }
+        // Text selected with the mouse (a message in the error bar), or Measure's results: Ctrl+C
+        // copies them, not the files. egui drops the selection at a click elsewhere.
+        let selected = self.measure_copies() || ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        let act = &mut self.act;
+        let copied = self.clip.as_ref().map(|c| c.text.as_str());
+        let viewing = self.viewing.is_some();
+        raw_input.events.retain(|e| {
+            *act = match e {
+                egui::Event::Copy if selected => return true,
+                egui::Event::Copy => Some(Act::Copy(None)),
+                egui::Event::Cut if shift_del => Some(Act::Delete(None, true)),
+                egui::Event::Cut => Some(Act::Cut(None)),
+                egui::Event::Paste(text) if transfer::pastes_items(viewing, copied, text) => Some(Act::PasteNow(paste_to.clone())),
+                // In the viewer (Edit > Paste is greyed out there), or something copied in another
+                // program since: not the old files.
+                egui::Event::Paste(_) => return false,
+                _ => return true,
+            };
+            false
+        });
+        // With the guide open Tab goes into it (`help_window`, #311).
+        if self.viewing.is_some() || self.help.open {
+            return;
+        }
+        raw_input.events.retain(|e| match e {
+            egui::Event::Key { key: Key::Tab, pressed, modifiers, .. }
+                if modifiers.is_none() || modifiers.matches_exact(egui::Modifiers::SHIFT) =>
+            {
+                if *pressed {
+                    self.tab = Some(modifiers.shift);
+                }
+                false
+            }
+            _ => true,
+        });
+    }
+}
