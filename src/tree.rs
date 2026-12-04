@@ -833,17 +833,6 @@ mod tests {
             }
             h.frame(Vec::new());
         }
-        // Frames until the scroll to the open folder is over; the rows of the last one.
-        let settle = |h: &mut Harness| {
-            for _ in 0..60 {
-                h.frame(Vec::new());
-            }
-            DRAWN.with(|d| d.borrow_mut().clear());
-            let start = std::time::Instant::now();
-            h.frame(Vec::new());
-            (start.elapsed(), DRAWN.with(|d| d.take()))
-        };
-        let row = |rows: &[(String, Rect, egui::Id)], dir: &str| rows.iter().find(|(d, ..)| d == dir).map(|(_, r, id)| (*r, *id)).unwrap_or_else(|| panic!("{dir} not drawn"));
         h.app.set_dir(sub(1500));
         let (_, rows) = settle(&mut h);
         let kids = h.app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here) && *d != here).count();
@@ -874,6 +863,49 @@ mod tests {
         let (r, _) = row(&last, &sub(1550));
         assert!(r.top() >= 0.0 && r.bottom() <= h.size.y, "the folder reached with the arrows out of view: {r:?}");
         assert!(rows.len() < 200, "{} rows drawn in one frame, {took:?}", rows.len());
+        menu_and_wheel(&mut h, &sub(1550), r);
+    }
+
+    /// The rows of the tree drawn in a frame, as the test drew them (`DRAWN`).
+    type Rows = Vec<(String, Rect, egui::Id)>;
+
+    /// Frames until a scroll of the tree is over; how long the last one took, and its rows.
+    fn settle(h: &mut crate::audit_family_1::Harness) -> (std::time::Duration, Rows) {
+        for _ in 0..60 {
+            h.frame(Vec::new());
+        }
+        DRAWN.with(|d| d.borrow_mut().clear());
+        let start = std::time::Instant::now();
+        h.frame(Vec::new());
+        (start.elapsed(), DRAWN.with(|d| d.take()))
+    }
+
+    /// Where the row of `dir` was drawn, and the id of its name.
+    fn row(rows: &Rows, dir: &str) -> (Rect, egui::Id) {
+        rows.iter().find(|(d, ..)| d == dir).map(|(_, r, id)| (*r, *id)).unwrap_or_else(|| panic!("{dir} not drawn"))
+    }
+
+    /// The right-click menu of the folder `dir`, drawn at `r`: the wheel does not scroll the
+    /// panel under it, so its row stays drawn and the menu open; with no menu it scrolls.
+    fn menu_and_wheel(h: &mut crate::audit_family_1::Harness, dir: &str, r: Rect) {
+        let at = r.center();
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![ev(true)]);
+        h.frame(vec![ev(false)]);
+        h.frame(Vec::new());
+        assert!(egui::Popup::is_any_open(&h.ctx), "the menu of {dir} open");
+        let wheel = || egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 3000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        let over = egui::Event::PointerMoved(egui::pos2(at.x, h.size.y / 2.0 + 150.0));
+        h.frame(vec![over.clone(), wheel()]);
+        let (_, after) = settle(h);
+        let moved = row(&after, dir).0.top() - r.top();
+        assert!(egui::Popup::is_any_open(&h.ctx) && moved == 0.0, "the menu open, the panel still: {dir} moved by {moved}");
+        // The same wheel with no menu open scrolls the panel.
+        h.key(Key::Escape);
+        h.frame(vec![over, wheel()]);
+        let (_, after) = settle(h);
+        assert!(after.iter().all(|(d, rect, _)| d != dir || rect.top() != r.top()), "the wheel did not scroll the panel");
     }
 
     #[test]
