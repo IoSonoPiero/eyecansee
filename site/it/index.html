@@ -151,11 +151,11 @@ sudo dnf install eyecansee</code></pre>
   <p class="caption">Una cartella di 400 file su un telefono Android via USB, Fedora 44, cache vuote.</p>
   <div class="numbers">
     <div class="number"><b>0,07 s</b><span>EyeCanSee elenca la cartella, dopo un'apertura di 0,5 s; prime miniature entro 0,8 s</span></div>
-    <div class="number"><b>9,3 s</b><span>il gestore dei file (gvfs) solo per elencare i nomi</span></div>
+    <div class="number"><b>9,3 s</b><span>il file manager (gvfs) solo per elencare i nomi</span></div>
     <div class="number"><b>5,5 → 0,40 s</b><span>elenco di una cartella in mtp-rs con la mia PR #45, misurato dal maintainer su un Galaxy S23 Ultra (3248 foto)</span></div>
     <div class="number"><b>2,8 → 0,24 s</b><span>lo stesso su un Pixel 9 Pro XL</span></div>
   </div>
-  <p>Su Linux EyeCanSee parla direttamente col telefono via USB con <a href="https://github.com/vdavid/mtp-rs">mtp-rs</a>, una libreria MTP scritta in Rust, invece di passare dal gestore dei file.</p>
+  <p>Su Linux EyeCanSee parla direttamente col telefono via USB con <a href="https://github.com/vdavid/mtp-rs">mtp-rs</a>, una libreria MTP scritta in Rust, invece di passare dal file manager.</p>
 </section>
 
 <section id="screenshots">
