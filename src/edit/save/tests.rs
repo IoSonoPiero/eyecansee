@@ -731,6 +731,21 @@ fn resized_with_the_objects() {
     assert_eq!(crate::decode::decode_full(&out.data, "x.jpg").unwrap().dimensions(), (24, 32));
 }
 
+/// A picture of a format not written back (its copy is a PNG when it has pixels not opaque, a
+/// JPEG otherwise), saved at another size from the photo not resampled yet: the one pixel not
+/// opaque is lost in the smaller picture, and the file is still the PNG the Save window named.
+#[test]
+fn the_format_planned_when_the_resize_loses_the_transparency() {
+    use crate::edit::resize::resized;
+    let mut img = image::RgbaImage::from_pixel(64, 48, image::Rgba([10, 20, 30, 255]));
+    img.put_pixel(5, 5, image::Rgba([10, 20, 30, 254]));
+    let original = Original::with_meta(DynamicImage::ImageRgba8(img), &[]);
+    let doc = resized(&Doc::new(64, 48, None), (64, 48), (64, 48), (32, 24), crate::batch::Filter::Bilinear);
+    let out = save(&doc, &original, &[], "a.psd", "edited", &[], &options()).unwrap();
+    assert_eq!(out.name, "a (edited).png");
+    assert_eq!(image::guess_format(&out.data).ok(), Some(image::ImageFormat::Png), "the file made is not what its name says");
+}
+
 /// Resize (#114) of an Ultra HDR photo: still HDR, the gain map resized with it (half the photo,
 /// as it was), also in Save in another format (`ultrahdr::Source`).
 #[test]
