@@ -728,6 +728,33 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Audit 1.16: settings saved come back as they were, the folder made if missing, no
+    /// temporary file left beside them.
+    #[test]
+    fn saved_and_read_again_as_they_were() {
+        let dir = test_dir("round-trip");
+        let path = dir.join("eyecansee").join("settings.json");
+        assert_eq!(Settings::load_from(&path), Settings::default(), "no file yet");
+        // As settings read from a file are (`upgraded`): a first start, with none, differs in
+        // `edit_multiply` (audit 1.16, question for Piero).
+        let s = Settings {
+            edit_multiply: true,
+            thumb_cache_mb: 77,
+            last_location: Some("/home/someone/Pictures/".into()),
+            sort_by: SortBy::Date,
+            sort_desc: true,
+            window_size: Some([1000.0, 700.0]),
+            window_start: WindowStart::Maximized,
+            diagnostic_log: true,
+            ..Settings::default()
+        };
+        s.save_to(&path);
+        assert_eq!(Settings::load_from(&path), s);
+        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["settings.json"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// #189: the switch of the log, read before the rest without a log, is what `load_from` reads:
     /// on with an unknown value in another key, off where its own value is not understood, the
     /// file is not JSON or is missing; and the peek sets nothing aside.
