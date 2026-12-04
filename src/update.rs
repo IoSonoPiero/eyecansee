@@ -856,6 +856,21 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         assert_eq!(said(none), "la versione v9.9.9 non ha la firma di questo file");
     }
 
+    /// Audit 2.30 on Windows (QW): an address cmd cannot take, and an update asked of the Store
+    /// copy, travel as words of the program (`fault::said`), not in English.
+    #[cfg(windows)]
+    #[test]
+    fn q30_windows_errors_said() {
+        let it = crate::i18n::I18n::new("it");
+        let bad = open_uri("ms-settings:a&b").unwrap_err();
+        assert_eq!(bad, "default-app-bad-address\u{1}ms-settings:a&b");
+        assert_eq!(error_detail(&it, &bad), "L'indirizzo non si può aprire: ms-settings:a&b");
+        let store = Ready { version: "9.9.9".into(), kind: Kind::Store, file: PathBuf::new(), name: String::new(), minisig: String::new() };
+        let own = apply(&store).unwrap_err();
+        assert_eq!(own, "update-store-own\u{1}");
+        assert_eq!(error_detail(&it, &own), "il Microsoft Store installa da sé i suoi aggiornamenti");
+    }
+
     #[test]
     fn public_keys() {
         for k in PUBLIC_KEYS {
