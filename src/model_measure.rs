@@ -244,6 +244,33 @@ mod tests {
         assert_eq!(measured(&mut late, "d/c.stl", &large).size, [5.0, 5.0, 0.0]);
     }
 
+    /// Audit 6.17 (BG): two models asked for before either is measured are both measured, each
+    /// in a thread of its own, and their sizes are there when the interface is woken; asked
+    /// again, they are not measured again.
+    #[test]
+    fn audit_6_17_sizes_of_two_models_in_the_background() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let mut memo = Memo::default();
+        let (small, large) = (Arc::new(cube(false)), Arc::new(crate::model::parse(b"v 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3\n", "c.obj").unwrap()));
+        let (tx, rx) = mpsc::channel();
+        for (path, mesh) in [("d/a.stl", &small), ("d/b.obj", &large)] {
+            let tx = tx.clone();
+            assert_eq!(memo.get(path, mesh, move || tx.send(()).unwrap()), None);
+        }
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(30)).expect("woken when measured");
+        }
+        let again = |memo: &mut Memo, path: &str, mesh: &Arc<Mesh>| {
+            let tx = tx.clone();
+            memo.get(path, mesh, move || tx.send(()).unwrap()).map(|s| s.size)
+        };
+        assert_eq!(again(&mut memo, "d/a.stl", &small), Some([2.0; 3]));
+        assert_eq!(again(&mut memo, "d/b.obj", &large), Some([5.0, 5.0, 0.0]));
+        assert_eq!(memo.known("d/b.obj", &large).map(|s| s.size), Some([5.0, 5.0, 0.0]));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "measured again");
+    }
+
     /// Audit 6.8 (b): a point that no triangle uses, far away, is not in the size.
     #[test]
     fn audit_6_8_b_points_not_used() {
