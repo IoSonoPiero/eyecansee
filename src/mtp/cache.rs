@@ -42,6 +42,15 @@ pub(super) fn forget(handles: &mut Handles, path: &str) {
     handles.retain(|p, _| if path.ends_with('/') { !p.starts_with(path) } else { p != path });
 }
 
+/// `path` deleted, moved or renamed: a folder and the folders below it are no longer read whole.
+/// One may come back under that name (renamed back, restored from the trash) with its files,
+/// which `forget` took away (MC). A file changes nothing here.
+pub(super) fn unread(complete: &mut HashSet<String>, path: &str) {
+    if path.ends_with('/') {
+        complete.retain(|d| !d.starts_with(path));
+    }
+}
+
 /// The children of `dir` remembered before they are read again whole (`Phone::names`).
 pub(super) fn forget_children(handles: &mut Handles, dir: &str) {
     handles.retain(|p, _| !(p.starts_with(dir) && source::parent(p) == dir));
@@ -129,6 +138,21 @@ mod tests {
             assert!(!same_name(&handles, "S/DCIM/", free), "{free} is not in the folder");
         }
         assert!(same_name(&handles, "S/", "dcim") && !same_name(&handles, "S/", "a.jpg"));
+    }
+
+    /// MC: a folder gone is no longer read whole, nor the folders below it; a folder whose name
+    /// only starts the same stays, and a file changes nothing.
+    #[test]
+    fn a_folder_gone_is_no_longer_read_whole() {
+        let read = || HashSet::from(["S/A/", "S/A/sub/", "S/AB/", "S/"].map(String::from));
+        let mut complete = read();
+        unread(&mut complete, "S/A/");
+        let mut left: Vec<_> = complete.iter().map(String::as_str).collect();
+        left.sort();
+        assert_eq!(left, ["S/", "S/AB/"]);
+        let mut complete = read();
+        unread(&mut complete, "S/A");
+        assert_eq!(complete, read(), "a file named like the folder");
     }
 
     /// MC (audit 17/11, 2.31): a folder read whole that went away (renamed, moved, deleted) stayed

@@ -356,6 +356,7 @@ impl Phone {
         self.own.mark(handle);
         self.queued("delete", path, storage.delete(handle)).await.map_err(error)?;
         cache::forget(&mut self.handles.lock().unwrap(), path);
+        cache::unread(&mut self.complete.lock().unwrap(), path);
         Ok(())
     }
 
@@ -446,6 +447,7 @@ impl Phone {
         }
         cache::forget(&mut self.handles.lock().unwrap(), path);
         let mut complete = self.complete.lock().unwrap();
+        cache::unread(&mut complete, path);
         complete.remove(to_dir);
         complete.remove(&source::parent(path));
         Ok(())
@@ -469,7 +471,9 @@ impl Phone {
         cache::forget(&mut handles, path);
         if path.ends_with('/') {
             drop(handles);
-            self.complete.lock().unwrap().remove(&source::parent(path));
+            let mut complete = self.complete.lock().unwrap();
+            cache::unread(&mut complete, path);
+            complete.remove(&source::parent(path));
         } else {
             handles.insert(to, handle);
         }
