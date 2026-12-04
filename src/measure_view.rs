@@ -29,6 +29,8 @@ pub(crate) struct State {
     pub(crate) pts3: Vec<[f32; 3]>,
     /// The sizes of the models, measured in the background.
     pub(crate) sizes: crate::model_measure::Memo,
+    /// The point of the model under the pointer.
+    pub(crate) finder: crate::model_measure::Finder,
     /// The points a drawing's points snap to (`cad_measure::Snapper`).
     snapper: crate::cad_measure::Snapper,
     /// What the status bar shows, set by the viewer at every frame while measuring.

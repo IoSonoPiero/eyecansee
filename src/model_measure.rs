@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::model::Mesh;
 
+mod index;
+pub(crate) use index::Finder;
+
 /// The sizes of the models seen, each measured once in the background (`get`). Kept for the
 /// model read, not for its path: a file saved again under the same name and read again is
 /// measured again (audit 6.8). `Weak` keeps the model's place, not its points: no other model
@@ -144,8 +147,16 @@ pub fn hit(mesh: &Mesh, origin: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
     best.map(|k| [0, 1, 2].map(|i| (o[i] + d[i] * k) as f32))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the triangles `along` has looked at on this thread.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How far along the ray from `o` along `d` it meets the triangle `t`, in front of `o`.
 fn along(mesh: &Mesh, t: &[u32; 3], o: [f64; 3], d: [f64; 3]) -> Option<f64> {
+    #[cfg(test)]
+    LOOKED.with(|n| n.set(n.get() + 1));
     let [a, b, c] = t.map(|i| mesh.pos[i as usize].map(f64::from));
     // Möller–Trumbore, both faces.
     let (e1, e2) = (sub(b, a), sub(c, a));

@@ -31,13 +31,13 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         let size = [rect.width() * ppp, rect.height() * ppp];
         let view = self.model.view;
-        let under = |p: egui::Pos2| {
+        let under = |finder: &mut crate::model_measure::Finder, p: egui::Pos2| {
             let (origin, dir) = crate::render3d::ray(mesh, &view, size, [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp]);
-            crate::model_measure::hit(mesh, origin, dir)
+            finder.hit(mesh, origin, dir)
         };
         let m = &mut self.model.measure;
         if response.clicked()
-            && let Some(hit) = response.interact_pointer_pos().and_then(under)
+            && let Some(hit) = response.interact_pointer_pos().and_then(|p| under(&mut m.finder, p))
         {
             if m.pts3.len() >= 2 {
                 m.pts3.clear();
@@ -52,7 +52,7 @@ impl App {
         // With one point: the line and the distance to the point under the pointer (not on very
         // large models, where finding it at every move would slow the view).
         if let ([a], Some(p)) = (&m.pts3[..], response.hover_pos().filter(|_| mesh.tris.len() <= LIVE_MAX))
-            && let Some(b) = under(p)
+            && let Some(b) = under(&mut m.finder, p)
             && let (Some(sa), Some(sb)) = (screen(*a), screen(b))
         {
             painter.line_segment([sa, sb], egui::Stroke::new(1.0, INK.gamma_multiply(0.6)));
