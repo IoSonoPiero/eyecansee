@@ -294,8 +294,16 @@ impl Server {
     /// Writes a file from the chunks of a copy, replacing one with the same name; removed if the
     /// chunks end with an error or a write fails. A connection that drops is replaced once per
     /// piece of progress: the pieces it had not confirmed go again on the new one (`Pending`).
-    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
-        let mut f = self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE).await?;
+    /// `new`: a name the caller saw free, created only if still free (`EXCLUDE`); an item there
+    /// stays and the answer is "already exists" (Q42). Servers say only "failure" (SFTP v3):
+    /// asked then whether the name is there.
+    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
+        let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
+        let mut f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
+            Ok(f) => f,
+            Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
+            Err(e) => return Err(e),
+        };
         let mut w = Pending::default();
         let failed = loop {
             match write_all(&f, &mut chunks, &mut w).await {
