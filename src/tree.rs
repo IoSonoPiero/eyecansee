@@ -625,10 +625,28 @@ fn shown(d: &str) -> String {
     d.replace('/', std::path::MAIN_SEPARATOR_STR).trim_end_matches(std::path::MAIN_SEPARATOR).to_string()
 }
 
+/// Whether `path` is a disk of this computer: a mount point on Linux ("/run/media/me/STICK/"), a
+/// drive on Windows ("E:\"); not a phone opened directly ("mtp://…"), nor an unmounted partition
+/// (no path).
+fn local_disk(path: &str) -> bool {
+    !path.is_empty() && !path.contains("://")
+}
+
+/// Whether the folder `dir` of this computer is inside the disk `root`; on Windows the drive
+/// letter in any case.
+fn inside(dir: &str, root: &str) -> bool {
+    if root.starts_with('/') {
+        dir.starts_with(root)
+    } else {
+        dir.get(..root.len()).is_some_and(|p| p.eq_ignore_ascii_case(root))
+    }
+}
+
 /// Whether the folder `dir` of this computer is on one of the external disks among `devices` (a
-/// USB stick): it is shown under the disk, not under "This computer" (#314).
+/// USB stick): it is shown under the disk, not under "This computer" (#314), also on Windows
+/// (WD: "E:\prova-377/" was under both).
 fn on_external_disk(devices: &[Device], dir: &str) -> bool {
-    devices.iter().any(|e| !e.internal && e.path.starts_with('/') && dir.starts_with(&e.path))
+    devices.iter().any(|e| !e.internal && local_disk(&e.path) && inside(dir, &e.path))
 }
 
 /// The folders of this computer last open (`last_dirs`), for "This computer" to go back there,
@@ -673,7 +691,7 @@ mod tests {
     #[test]
     fn a_stick_folder_only_under_the_stick() {
         let at = |k: &str, v: &str| (k.to_string(), v.to_string());
-        // As stored on Windows: the source's base ("E:\\") and the folder ("prova-377/").
+        // As stored on Windows: the source's base ("E:\") and the folder ("prova-377/").
         let last = HashMap::from([at("E:\\", "E:\\prova-377/"), at("C:\\", "C:\\prova-377/Foto/")]);
         let devices = [disk("E:\\", false), disk("C:\\", true)];
         assert_eq!(super::computer_folders(&last, &devices, "C:\\Users\\me"), ["C:\\prova-377/Foto/"]);
