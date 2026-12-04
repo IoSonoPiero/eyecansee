@@ -249,23 +249,45 @@ mod tests {
         println!("failed: {failed:?}");
     }
 
+    /// The local path the engine gets for `name` under `dir`, as the viewer forms it (`local`).
+    #[cfg(windows)]
+    fn local_of(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        local(&op, name)
+    }
+
+    /// Doubt DC2 of the audit of 27/11: the engine gets a local file by the path of the source,
+    /// whose root OpenDAL makes canonical, `\\?\C:\…` on Windows. In that form a path of more
+    /// than 260 characters opens (`occt_long_path_live`); in the plain form it did not.
+    #[cfg(windows)]
+    #[test]
+    fn a_local_path_for_the_engine_is_verbatim() {
+        let dir = std::env::temp_dir();
+        let file = local_of(&dir, "model.step").unwrap();
+        assert!(file.to_string_lossy().starts_with(r"\\?\"), "{}", file.display());
+    }
+
     /// Doubt DC2 of the audit of 27/11, on Windows: the STEP in `EYECANSEE_STEP_FILE`, copied to a
-    /// path of over 260 characters and read as the viewer reads a local file (`from_file`), with
-    /// the engine in `EYECANSEE_OCCT`.
+    /// path of over 260 characters and read as the viewer reads a local file (`local`,
+    /// `from_file`), with the engine in `EYECANSEE_OCCT`. The same path in the plain form is
+    /// tried too and only printed: on 4/12 in winvm it gave "not a STEP file, or damaged".
     #[cfg(windows)]
     #[test]
     #[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]
     fn occt_long_path_live() {
         let Ok(model) = std::env::var("EYECANSEE_STEP_FILE") else { return };
         let top = std::env::temp_dir().join(format!("eyecansee-occt-long-{}", std::process::id()));
-        let dir = (0..6).fold(top.clone(), |d, i| d.join(format!("{i}-a-folder-with-a-long-name-to-pass-the-old-limit")));
+        let folders: Vec<String> = (0..6).map(|i| format!("{i}-a-folder-with-a-long-name-to-pass-the-old-limit")).collect();
+        let dir = folders.iter().fold(top.clone(), |d, f| d.join(f));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("model.step");
-        std::fs::copy(&model, &file).unwrap();
-        let bytes = std::fs::read(&file).unwrap();
-        let read = from_file(Some(file.clone()), || read(&bytes, "model.step").map(|m| m.tris.len()));
+        std::fs::copy(&model, dir.join("model.step")).unwrap();
+        let bytes = std::fs::read(dir.join("model.step")).unwrap();
+        let file = local_of(&top, &format!("{}/model.step", folders.join("/"))).unwrap();
+        let plain = dir.join("model.step");
+        let read_as = |f: &PathBuf| from_file(Some(f.clone()), || read(&bytes, "model.step").map(|m| m.tris.len()));
+        let (read, read_plain) = (read_as(&file), read_as(&plain));
         std::fs::remove_dir_all(&top).unwrap();
-        println!("{} characters: {read:?}", file.as_os_str().len());
+        println!("{} characters: {read:?}; plain {}: {read_plain:?}", file.as_os_str().len(), plain.as_os_str().len());
         assert!(file.as_os_str().len() > 260);
         assert!(read.as_ref().is_ok_and(|n| *n > 0), "{read:?}");
     }
