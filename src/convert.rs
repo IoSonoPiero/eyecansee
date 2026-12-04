@@ -329,8 +329,16 @@ impl crate::App {
     }
 
     /// `convert_save` on Windows (`windows`) or not: a test plays Windows on Linux.
-    fn convert_save_to(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, _windows: bool) {
+    fn convert_save_to(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, windows: bool) {
         let Some(Ok((bytes, _))) = &w.result else { return };
+        // A name Windows cannot hold ("Beach 12:30" from a server) would go into a hidden stream
+        // of another file: not written, said as Convert says it (DS6), the page left open.
+        let to = w.dest_store().cloned().or_else(|| self.loader.as_ref().map(crate::loader::Loader::store));
+        if !crate::source::new_name_fits(to.is_some_and(|s| crate::source::windows_folder(windows, &s)), final_name) {
+            log!("{}", failed_line("save as: name", &format!("{dir}{final_name}"), crate::fault::NAME_NOT_HERE, final_name));
+            w.error = Some(self.i18n.error(crate::fault::NAME_NOT_HERE, final_name));
+            return;
+        }
         let (path, bytes) = (format!("{dir}{final_name}"), bytes.clone());
         let sent = match (w.dest_store(), &self.loader) {
             (Some(store), _) => self.save_in_place(ctx, store.clone(), path, bytes),
