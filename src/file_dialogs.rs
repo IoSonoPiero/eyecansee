@@ -579,7 +579,7 @@ impl App {
 /// in the folder chooser): not a name, also in a folder of Windows (`windows`), or `taken` by
 /// another item there.
 pub(crate) fn name_problem_id(windows: bool, name: &str, taken: bool) -> Option<&'static str> {
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+    if !source::typed_name_fits(windows, name) {
         Some("rename-bad")
     } else if taken {
         Some("rename-taken")

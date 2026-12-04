@@ -259,6 +259,9 @@ impl Form {
             media
         } else if self.place == Place::Sub && (name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\'])) {
             Some("batch-bad-folder")
+        } else if self.place == Place::Sub && !source::typed_name_fits(windows, name) {
+            // A name only Windows refuses: the sentence above would say it has a "/" or a "\".
+            Some("rename-bad")
         } else if self.place == Place::Other && self.other.trim().is_empty() {
             Some("batch-no-dest")
         } else {

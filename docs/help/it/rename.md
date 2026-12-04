@@ -9,7 +9,7 @@ Dà un nome nuovo a un file o a una cartella, e crea cartelle nuove: sul compute
 3. Si apre la finestra **Nuovo nome** con il nome vecchio, selezionato senza l'estensione, così puoi scrivere subito quello nuovo.
 4. Premi **Invio** o fai clic su **Rinomina**. **Esc** o **Annulla** lasciano tutto com'era.
 
-EyeCanSee controlla il nome mentre scrivi: non può essere vuoto, contenere `/` o `\`, o essere il nome di un altro elemento della stessa cartella. Una riga rossa dice che cosa non va, e Rinomina resta spento finché non lo correggi.
+EyeCanSee controlla il nome mentre scrivi: non può essere vuoto, contenere `/` o `\`, o essere il nome di un altro elemento della stessa cartella. In una cartella del computer, su Windows, non può nemmeno essere un nome che Windows non può scrivere: uno con `:` o con uno di `< > " | ? *`, uno che finisce con un punto o uno spazio, o un nome che Windows tiene per i suoi dispositivi, come `CON`, `NUL` o `COM1`. Una riga rossa dice che cosa non va, e Rinomina resta spento finché non lo correggi.
 
 ## Da sapere per rinominare
 

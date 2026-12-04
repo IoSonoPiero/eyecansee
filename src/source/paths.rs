@@ -102,6 +102,14 @@ pub fn new_name_fits(windows: bool, name: &str) -> bool {
     !windows || (safe_name(name) && windows_name(name))
 }
 
+/// Whether a name typed for an item of a folder (Rename, New folder, the subfolder of Convert) can
+/// be one: not empty, not "." nor "..", no "/" or "\"; in a folder of Windows (`windows`) also a
+/// name Windows can write, as a new name of Convert (`new_name_fits`): "a:b" there would make a
+/// hidden stream of a file "a", "NUL" no file at all (audit 2.4, Q9).
+pub fn typed_name_fits(windows: bool, name: &str) -> bool {
+    !(name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\'])) && new_name_fits(windows, name)
+}
+
 /// Whether `store` is a folder of this computer on Windows (`windows`: `cfg!(windows)`, given so
 /// that a test can play Windows on Linux), where some names of a phone or a server cannot be
 /// written (`new_name_fits`); a server or a phone there takes them.

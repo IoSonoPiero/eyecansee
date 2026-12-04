@@ -9,7 +9,7 @@ Gives a file or a folder a new name, and makes new folders: on this computer, on
 3. The **New name** window opens with the old name, selected without the extension, so you can type the new one straight away.
 4. Press **Enter** or click **Rename**. **Esc** or **Cancel** leave the name as it was.
 
-EyeCanSee checks the name while you type: it cannot be empty, contain `/` or `\`, or be the name of another item in the same folder. A red line says what is wrong, and Rename stays off until you fix it.
+EyeCanSee checks the name while you type: it cannot be empty, contain `/` or `\`, or be the name of another item in the same folder. In a folder of this computer on Windows it also cannot be a name Windows cannot write: one with `:` or one of `< > " | ? *`, one ending in a dot or a space, or a name Windows keeps for its devices, such as `CON`, `NUL` or `COM1`. A red line says what is wrong, and Rename stays off until you fix it.
 
 ## Things to know about renaming
 
