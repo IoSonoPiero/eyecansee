@@ -10,7 +10,7 @@ pub(crate) mod fake_ftp;
 
 mod harness;
 
-pub(crate) use harness::{Harness, enter, focus_stays_in_window, folder, guard, keys_stay_in_window, keys_stay_over_viewer, own_folder, own_folder_with, turned_middle};
+pub(crate) use harness::{Harness, PLAYER_SECS, enter, focus_stays_in_window, folder, guard, keys_stay_in_window, keys_stay_over_viewer, own_folder, own_folder_with, turned_middle};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -621,7 +621,7 @@ mod tests {
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn saved_video_stays_where_it_was() {
-        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
             println!("skipped: no libmpv");
             return;
@@ -635,27 +635,27 @@ mod tests {
         h.app.settings.video_mute = true;
         let path = h.app.files()[0].path.clone();
         h.app.viewing = Some(0);
-        h.until(|a| a.player_of(&path).is_some(), "the video open");
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some(), "the video open");
         let p = h.app.player_of(&path).unwrap();
         p.pause();
         p.seek(4.5, true);
-        h.until(|a| a.player_of(&path).is_some_and(|p| p.paused() && (p.position() - 4.5).abs() < 0.05), "paused at 4.5 s");
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.paused() && (p.position() - 4.5).abs() < 0.05), "paused at 4.5 s");
         // As after Save: the file replaced, opened again.
         let ctx = h.ctx.clone();
         h.app.on_replaced(&ctx, path.clone(), Ok(()));
         assert!(h.app.video.is_none(), "the old player stays");
-        h.until(|a| a.player_of(&path).is_some(), "the video open again");
-        // Waited for, 10 s at most (a fixed half second failed under load); what was seen is said.
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some(), "the video open again");
+        // Waited for, `PLAYER_SECS` at most (a fixed half second failed under load); what was seen is said.
         let seen = |h: &Harness| h.app.player_of(&path).map(|p| (p.position(), p.paused()));
         let there = |s: Option<(f64, bool)>| s.is_some_and(|(time, paused)| paused && (time - 4.5).abs() < 0.05);
         let start = std::time::Instant::now();
-        while !there(seen(&h)) && start.elapsed() < std::time::Duration::from_secs(10) {
+        while !there(seen(&h)) && start.elapsed() < std::time::Duration::from_secs(PLAYER_SECS) {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let (time, paused) = seen(&h).expect("the player after Save");
         println!("after Save: {time:.3} s, paused {paused}, after {:?}", start.elapsed());
-        assert!(paused && (time - 4.5).abs() < 0.05, "after Save: {time:.3} s, paused {paused}, in 10 s");
+        assert!(paused && (time - 4.5).abs() < 0.05, "after Save: {time:.3} s, paused {paused}, in {PLAYER_SECS} s");
     }
 
     /// #209: in the viewer a video mpv cannot play says why, as a picture that cannot be opened
@@ -664,7 +664,7 @@ mod tests {
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn broken_video_said_in_the_viewer() {
-        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
             println!("skipped: no libmpv");
             return;
@@ -680,7 +680,7 @@ mod tests {
         for (name, id) in [("noise.mp4", "video-not-video"), ("no-frame.mp4", "video-no-frame")] {
             let i = h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
             h.app.viewing = Some(i);
-            h.until(|a| a.viewer_error().is_some(), name);
+            h.until_within(PLAYER_SECS, |a| a.viewer_error().is_some(), name);
             assert_eq!(h.app.viewer_error(), Some(h.app.i18n.cannot_load(name, &format!("{id}\u{1}"))));
         }
         let en = crate::i18n::I18n::new("en");

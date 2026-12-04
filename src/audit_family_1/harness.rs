@@ -84,6 +84,10 @@ fn painted<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<(Str
     }
 }
 
+/// The longest wait for the video player (`Harness::until_within`): under load it took more than
+/// the 10 s of `until` to open a video or to find it broken (three suites at once, 4/12).
+pub(crate) const PLAYER_SECS: u64 = 30;
+
 /// The app without a screen, started on `dir` as from the command line.
 pub(crate) struct Harness {
     pub ctx: egui::Context,
@@ -175,11 +179,18 @@ impl Harness {
     }
 
     /// Frames until `done`, 10 s at most.
+    #[track_caller]
     pub fn until(&mut self, done: impl Fn(&App) -> bool, what: &str) {
+        self.until_within(10, done, what);
+    }
+
+    /// Frames until `done`, `secs` at most (`PLAYER_SECS` for what waits on the video player).
+    #[track_caller]
+    pub fn until_within(&mut self, secs: u64, done: impl Fn(&App) -> bool, what: &str) {
         let start = std::time::Instant::now();
         while !done(&self.app) {
             let a = &self.app;
-            assert!(start.elapsed().as_secs() < 10, "not reached in 10 s: {what} (base {:?}, folder {:?}, error {:?}, address form {})", a.base, a.dir, a.error, a.open_address.is_some());
+            assert!(start.elapsed().as_secs() < secs, "not reached in {secs} s: {what} (base {:?}, folder {:?}, error {:?}, address form {})", a.base, a.dir, a.error, a.open_address.is_some());
             self.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

@@ -574,7 +574,7 @@ mod tests {
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn broken_video_skipped_as_a_picture() {
-        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
             println!("skipped: no libmpv");
             return;
@@ -590,7 +590,7 @@ mod tests {
         let (b, c) = (path(&h, "b.mp4"), path(&h, "c.png"));
         let ctx = h.ctx.clone();
         h.app.start_show(&ctx, Some(b));
-        h.until(|a| a.show.as_ref().is_some_and(|s| s.skipped.as_ref().is_some_and(|k| k.0 == "b.mp4")), "b.mp4 passed over");
+        h.until_within(PLAYER_SECS, |a| a.show.as_ref().is_some_and(|s| s.skipped.as_ref().is_some_and(|k| k.0 == "b.mp4")), "b.mp4 passed over");
         let s = h.app.show.as_ref().unwrap();
         assert_eq!(s.paths[s.at], c);
         let en = crate::i18n::I18n::new("en");
@@ -605,7 +605,7 @@ mod tests {
         let ctx = h.ctx.clone();
         h.app.start_show(&ctx, None);
         assert!(h.app.show.is_some(), "a video whose still failed may still play: the slideshow starts");
-        h.until(|a| a.show.is_none(), "the slideshow stopped");
+        h.until_within(PLAYER_SECS, |a| a.show.is_none(), "the slideshow stopped");
         assert_eq!(h.app.error, Some(h.app.i18n.t("show-none-readable")));
         let it = crate::i18n::I18n::new("it");
         assert_eq!(it.t_args("show-skipped", &[("name", "b.mp4")]), "File saltato: b.mp4 (non si apre)");
