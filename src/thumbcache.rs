@@ -245,6 +245,11 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
             #[cfg(test)]
             VACUUMS.with(|n| n.set(n.get() + 1));
             let _ = conn.execute_batch("VACUUM");
+            // In WAL the new file is in `thumbs.db-wal`, which keeps its size until the last
+            // connection closes (never, in the app): copy it back and empty the WAL now. Only
+            // after a VACUUM, so ordinary writes do not wait for it. A reader in the middle of a
+            // query can make it give up after the busy timeout; the next VACUUM tries again.
+            let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
     }
 }
