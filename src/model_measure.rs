@@ -268,6 +268,29 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "measured again");
     }
 
+    /// Audit 6.17 (BG): measuring a model that panicked woke nobody, and Measure said it was
+    /// measuring the model until the app was closed. Now the interface is woken, and the model
+    /// is not measured again (no panic at every frame).
+    #[test]
+    fn audit_6_17_sizes_after_a_panic() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let mut memo = Memo::default();
+        // A corner past the points: `sizes` panics on it (a `Mesh` never has one, `model::Mesh`).
+        let mut broken = cube(false);
+        broken.tris.push([0, 1, u32::MAX]);
+        let broken = Arc::new(broken);
+        let (tx, rx) = mpsc::channel();
+        let wake = |tx: &mpsc::Sender<()>| {
+            let tx = tx.clone();
+            move || tx.send(()).unwrap()
+        };
+        assert_eq!(memo.get("d/b.stl", &broken, wake(&tx)), None);
+        rx.recv_timeout(Duration::from_secs(30)).expect("woken after the panic");
+        assert_eq!(memo.get("d/b.stl", &broken, wake(&tx)), None);
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "measured again");
+    }
+
     /// Audit 6.8 (b): a point that no triangle uses, far away, is not in the size.
     #[test]
     fn audit_6_8_b_points_not_used() {
