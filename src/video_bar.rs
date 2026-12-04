@@ -334,7 +334,7 @@ fn volume_slider(ui: &mut egui::Ui, player: &mpv::Player, volume: &mut u32, i18n
             ui.visuals_mut().override_text_color = Some(LIGHT);
             let marks = crate::ticked::Marks::new(&(0..=100), Some(f64::from(VOLUME_STEP)));
             let r = crate::ticked::add(ui, egui::Slider::new(volume, 0..=100).show_value(false), &marks);
-            let shown = egui::Label::new(egui::RichText::new(format!("{volume} %")).color(LIGHT).monospace());
+            let shown = egui::Label::new(egui::RichText::new(format!("{volume}{}", crate::human::suffix(i18n, "unit-percent"))).color(LIGHT).monospace());
             ui.add_sized([VOLUME_VALUE, ui.spacing().interact_size.y], shown);
             r
         })

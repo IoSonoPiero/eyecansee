@@ -83,7 +83,7 @@ impl App {
         let text = |at: f32| {
             let from = fixed(at * length, length, &dec);
             let from = mesh.unit.map_or(from.clone(), |u| format!("{from} {u}"));
-            format!("{}: {axis} {:.0}% · {from}{side}", t("section-title"), at * 100.0)
+            format!("{}: {axis} {:.0}{} · {from}{side}", t("section-title"), at * 100.0, t("unit-percent"))
         };
         ui.separator();
         crate::bar_rows::steady(ui, &text(cut.at), &text(1.0));

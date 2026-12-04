@@ -76,7 +76,7 @@ fn field_id(salt: &str) -> egui::Id {
 /// The percentage, or the field it turns into when clicked.
 fn field(ui: &mut egui::Ui, i18n: &I18n, salt: &str, zoom: f32) -> Option<f32> {
     let id = field_id(salt);
-    let shown = zoom::percent_text(zoom, &i18n.t("decimal-separator"));
+    let shown = zoom::percent_text(zoom, &i18n.t("decimal-separator"), &i18n.t("unit-percent"));
     let Some(mut typing) = ui.data(|d| d.get_temp::<Typing>(id)) else {
         let r = ui.add(egui::Button::new(&shown).frame(false).min_size(egui::vec2(FIELD, 0.0))).on_hover_cursor(egui::CursorIcon::Text).on_hover_text(i18n.t("zoom-field-hint"));
         if r.clicked() {

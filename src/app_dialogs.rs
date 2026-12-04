@@ -393,7 +393,7 @@ fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let max_zoom_hint = t("opt-max-zoom-hint");
     ui.horizontal(|ui| {
         ui.label(t("opt-max-zoom")).on_hover_text(&max_zoom_hint);
-        ui.add(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix("%")).on_hover_text(&max_zoom_hint);
+        ui.add(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent"))).on_hover_text(&max_zoom_hint);
     });
 }
 

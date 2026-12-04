@@ -207,15 +207,15 @@ pub fn typed(text: &str) -> Option<f32> {
 }
 
 /// A zoom as the status bar shows it: whole percentages, one decimal under 10% (1.5%, written
-/// with the language's `decimal`), never 0%.
-pub fn percent_text(zoom: f32, decimal: &str) -> String {
+/// with the language's `decimal`), never 0%; `percent` is the language's sign (`unit-percent`).
+pub fn percent_text(zoom: f32, decimal: &str, percent: &str) -> String {
     let p = zoom * 100.0;
     if p < 9.95 {
         let s = format!("{p:.1}");
         let s = s.strip_suffix(".0").unwrap_or(&s).replace('.', decimal);
-        format!("{s}%")
+        format!("{s}{percent}")
     } else {
-        format!("{p:.0}%")
+        format!("{p:.0}{percent}")
     }
 }
 
@@ -387,13 +387,13 @@ mod tests {
 
     #[test]
     fn shown_percent() {
-        assert_eq!(percent_text(0.37, ","), "37%");
-        assert_eq!(percent_text(1.0, "."), "100%");
-        assert_eq!(percent_text(20.0, "."), "2000%");
-        assert_eq!(percent_text(0.015, ","), "1,5%");
-        assert_eq!(percent_text(0.01, ","), "1%");
-        assert_eq!(percent_text(0.0996, "."), "10%");
-        assert_eq!(percent_text(0.374, "."), "37%");
+        assert_eq!(percent_text(0.37, ",", "%"), "37%");
+        assert_eq!(percent_text(1.0, ".", "%"), "100%");
+        assert_eq!(percent_text(20.0, ".", "%"), "2000%");
+        assert_eq!(percent_text(0.015, ",", "%"), "1,5%");
+        assert_eq!(percent_text(0.01, ",", "%"), "1%");
+        assert_eq!(percent_text(0.0996, ".", "%"), "10%");
+        assert_eq!(percent_text(0.374, ".", "%"), "37%");
     }
 
     #[test]

@@ -297,7 +297,7 @@ fn cad_lines(i18n: &crate::i18n::I18n, r: Option<Measured>, unit: Option<&str>) 
         None => Vec::new(),
         Some(Measured::Distance { length, dx, dy }) => vec![(i18n.t("measure-distance"), with(length, "")), ("ΔX".into(), with(dx, "")), ("ΔY".into(), with(dy, ""))],
         Some(Measured::Area { area, perimeter }) => vec![(i18n.t("measure-area"), with(area, "²")), (i18n.t("measure-perimeter"), with(perimeter, ""))],
-        Some(Measured::Angle(a)) => vec![(i18n.t("measure-angle"), format!("{}°", number(a, &dec)))],
+        Some(Measured::Angle(a)) => vec![(i18n.t("measure-angle"), format!("{}{}", number(a, &dec), i18n.t("unit-degrees")))],
     }
 }
 

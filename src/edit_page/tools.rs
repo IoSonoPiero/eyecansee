@@ -533,7 +533,7 @@ mod tests {
     /// MiB, the hint of every tool and of the eyedropper in both languages.
     #[test]
     fn status_bar_texts() {
-        let label = |scale, ppp| crate::zoom::percent_text(shown_zoom(scale, ppp), ".");
+        let label = |scale, ppp| crate::zoom::percent_text(shown_zoom(scale, ppp), ".", "%");
         assert_eq!(label(1.0, 1.0), "100%");
         assert_eq!(label(0.5, 2.0), "100%");
         assert_eq!(label(0.25, 1.0), "25%");
