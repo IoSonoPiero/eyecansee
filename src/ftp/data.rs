@@ -1,0 +1,91 @@
+//! The data connection of a transfer or a listing: opened after PASV or EPSV, in the order
+//! servers follow, and closed with the server's answer.
+
+use suppaftp::{FtpError, Status};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use super::{Stream, WAIT};
+
+/// A data connection, plain or TLS.
+pub(super) trait DataIo: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> DataIo for T {}
+pub(super) type Data = Box<dyn DataIo>;
+
+/// Opens a data connection and sends `cmd` (RETR, STOR, MLSD, LIST), after "REST `offset`" if not 0.
+/// suppaftp does it in an order some servers do not follow: REST before PASV (a Synology forgets
+/// the REST and sends the file from the start) and the TLS of the data connection before the
+/// answer (a Storage Box answers "no such file" and never starts TLS: 30 s waiting). Here PASV or
+/// EPSV, data connection, REST, then the command and its TLS together, stopping at the first error.
+pub(super) async fn open_data(s: &mut Stream, tls: Option<&tokio_rustls::TlsConnector>, host: &str, cmd: String, offset: u64) -> Result<Data, FtpError> {
+    let at = data_address(s).await?;
+    let tcp = tokio::net::TcpStream::connect(at).await.map_err(FtpError::ConnectionError)?;
+    if offset > 0 {
+        s.custom_command(format!("REST {offset}"), &[Status::RequestFilePending]).await?;
+    }
+    let answer = s.custom_command(cmd, &[Status::AboutToSend, Status::AlreadyOpen]);
+    let Some(tls) = tls else {
+        answer.await?;
+        return Ok(Box::new(tcp));
+    };
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| FtpError::SecureError(e.to_string()))?;
+    let handshake = async { tls.connect(name, tcp).await.map_err(FtpError::ConnectionError) };
+    let (_, data) = tokio::try_join!(answer, handshake)?;
+    Ok(Box::new(data))
+}
+
+/// After ABOR some servers send one more line (a Synology: "225 ABOR command successful"), which
+/// would be taken for the answer to the next command: NOOP, and every answer up to its "200" read
+/// and dropped.
+pub(super) async fn resync(s: &mut Stream) -> Result<(), FtpError> {
+    let mut r = s.custom_command("NOOP", &[Status::CommandOk]).await;
+    for _ in 0..3 {
+        match r {
+            Ok(_) => return Ok(()),
+            Err(FtpError::UnexpectedResponse(_)) => r = s.read_response_in(&[Status::CommandOk]).await,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(FtpError::BadResponse)
+}
+
+/// The end of a transfer: the data connection closed (`writing`: flushed and shut first), then
+/// the server's "transfer complete".
+pub(super) async fn close_data(s: &mut Stream, mut data: Data, writing: bool) -> Result<(), FtpError> {
+    if writing {
+        data.flush().await.map_err(FtpError::ConnectionError)?;
+        data.shutdown().await.map_err(FtpError::ConnectionError)?;
+        // Until the server closes its side too: a socket closed while the server's own TLS
+        // close is still arriving is reset, and a Synology then dropped the end of the file
+        // (10 MB arrived as 9.3-9.5 MB over FTPS).
+        let _ = tokio::time::timeout(WAIT, async { data.read_to_end(&mut Vec::new()).await }).await;
+    }
+    drop(data);
+    s.read_response_in(&[Status::ClosingDataConnection, Status::RequestedFileActionOk]).await.map(|_| ())
+}
+
+/// Where to open a data connection: the port from EPSV (IPv6) or PASV (IPv4), at the address of
+/// the control connection, not the one in the answer (see the top of ftp.rs).
+async fn data_address(s: &mut Stream) -> Result<std::net::SocketAddr, FtpError> {
+    let peer = s.get_ref().peer_addr().map_err(FtpError::ConnectionError)?;
+    let port = if peer.is_ipv6() {
+        let r = s.custom_command("EPSV", &[Status::ExtendedPassiveMode]).await?;
+        epsv_port(&String::from_utf8_lossy(&r.body))
+    } else {
+        let r = s.custom_command("PASV", &[Status::PassiveMode]).await?;
+        pasv_port(&String::from_utf8_lossy(&r.body))
+    };
+    Ok(std::net::SocketAddr::new(peer.ip(), port.ok_or(FtpError::BadResponse)?))
+}
+
+/// The port of an EPSV answer: "229 Entering Extended Passive Mode (|||55677|)" → 55677.
+pub(super) fn epsv_port(answer: &str) -> Option<u16> {
+    answer.split_once("|||")?.1.split_once('|')?.0.trim().parse().ok()
+}
+
+/// The port of a PASV answer: "227 Entering Passive Mode (127,0,0,1,217,125)" → 55677. The six
+/// numbers are bytes: one beyond 255 is a bad answer (audit 2.19).
+pub(super) fn pasv_port(answer: &str) -> Option<u16> {
+    let inside = answer.split_once('(')?.1.split_once(')')?.0;
+    let n: Vec<u8> = inside.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+    (n.len() == 6).then(|| u16::from_be_bytes([n[4], n[5]]))
+}
