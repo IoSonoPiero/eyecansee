@@ -13,7 +13,13 @@ pub const TOO_LARGE: &str = "error-image-too-large";
 
 /// A picture of `w` × `h` pixels, refused beyond `MAX_PIXELS`.
 pub fn check(w: u64, h: u64) -> Result<(), String> {
-    if w.saturating_mul(h) > MAX_PIXELS { Err(format!("{TOO_LARGE}\u{1}{w} × {h}")) } else { Ok(()) }
+    check_all(w.saturating_mul(h), w, h)
+}
+
+/// Pictures of `pixels` in all, read to make one of `w` × `h` (the layers of an XCF, flattened),
+/// refused beyond `MAX_PIXELS`; the error says `w` × `h`.
+pub fn check_all(pixels: u64, w: u64, h: u64) -> Result<(), String> {
+    if pixels > MAX_PIXELS { Err(format!("{TOO_LARGE}\u{1}{w} × {h}")) } else { Ok(()) }
 }
 
 /// Is `error` the one of a picture too large?
@@ -49,5 +55,8 @@ mod tests {
         assert_eq!(e.split_once('\u{1}').unwrap().1, format!("{} × 1", MAX_PIXELS + 1));
         assert!(check(u64::MAX, u64::MAX).is_err());
         assert!(check(0, u64::MAX).is_ok());
+        // Pictures read to make one (the layers of an XCF): their pixels together, the size shown.
+        assert!(check_all(MAX_PIXELS, 2, 3).is_ok());
+        assert_eq!(check_all(MAX_PIXELS + 1, 2, 3).unwrap_err().split_once('\u{1}').unwrap().1, "2 × 3");
     }
 }

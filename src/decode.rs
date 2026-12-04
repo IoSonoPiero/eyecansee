@@ -19,6 +19,10 @@ type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 mod magick;
 use magick::*;
 
+// The layers of an XCF, from its header (audit 27/11, R11, Q11): in `decode/xcf.rs`.
+#[cfg(feature = "magick")]
+mod xcf;
+
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
 #[cfg(test)]
@@ -1243,17 +1247,22 @@ pub(crate) mod tests {
     /// An XCF (GIMP) of `n` layers of `side` x `side` on a canvas as large: every layer is the
     /// same one, with no pixel data written (ImageMagick fills it with the background), so the
     /// file stays a few KB whatever its layers declare. Padded to `side` bytes: ImageMagick
-    /// refuses a side longer than the file.
-    fn xcf(n: usize, side: u32) -> Vec<u8> {
+    /// refuses a side longer than the file. `wide`: version 11, with a precision and offsets of
+    /// 8 bytes (ImageMagick reads offsets of 8 bytes from version 4).
+    fn xcf(n: usize, side: u32, wide: bool) -> Vec<u8> {
         let be = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
-        // Canvas, RGB, no property; the layers, ended by 0; no channel.
-        let head = [&b"gimp xcf file\0"[..], &be(&[side, side, 0, 0, 0])].concat();
-        let layer = (head.len() + 4 * (n + 2)) as u32;
+        let off = |v: &[u32]| v.iter().flat_map(|&x| if wide { u64::from(x).to_be_bytes().to_vec() } else { x.to_be_bytes().to_vec() }).collect::<Vec<u8>>();
+        let (magic, o) = if wide { (&b"gimp xcf v011\0"[..], 8) } else { (&b"gimp xcf file\0"[..], 4) };
+        // Canvas, RGB, 8 bits (version 11), no property; the layers, ended by 0; no channel.
+        let precision = if wide { be(&[150]) } else { Vec::new() };
+        let head = [magic, &be(&[side, side, 0]), &precision, &be(&[0, 0])].concat();
+        let layer = (head.len() + o * (n + 2)) as u32;
         // The layer (RGBA, named "L", no property), its hierarchy (4 bytes a pixel), one level
         // with no tile.
-        let (hierarchy, level) = (layer + 34, layer + 54);
-        let body = [be(&[side, side, 1, 2]), b"L\0".to_vec(), be(&[0, 0, hierarchy, 0]), be(&[side, side, 4, level, 0]), be(&[side, side, 0])];
-        let mut x = [head, be(&vec![layer; n]), be(&[0, 0]), body.concat()].concat();
+        let hierarchy = layer + 26 + 2 * o as u32;
+        let level = hierarchy + 12 + 2 * o as u32;
+        let body = [be(&[side, side, 1, 2]), b"L\0".to_vec(), be(&[0, 0]), off(&[hierarchy, 0]), be(&[side, side, 4]), off(&[level, 0]), be(&[side, side]), off(&[0])];
+        let mut x = [head, off(&vec![layer; n]), off(&[0, 0]), body.concat()].concat();
         x.resize(x.len().max(side as usize + 1), 0);
         x
     }
@@ -1269,12 +1278,32 @@ pub(crate) mod tests {
         let side = 4096;
         let all = 32 * u64::from(side * side);
         assert_eq!(all, crate::pixel_limit::MAX_PIXELS);
-        let (over, at) = (xcf(33, side), xcf(32, side));
-        assert!(over.len() < 8192, "{} bytes", over.len());
-        assert!(too_large(magick_size(&over, Some("xcf")).map_err(|e| e.to_string())), "33 layers of {side} x {side} not refused");
-        assert!(too_large(magick_size(&over, None).map_err(|e| e.to_string())));
-        assert!(too_large(decode_full(&over, "x.xcf")));
-        assert!(magick_size(&at, Some("xcf")).unwrap(), "32 layers, all to be read");
+        for wide in [false, true] {
+            let (over, at) = (xcf(33, side, wide), xcf(32, side, wide));
+            assert!(over.len() < 8192, "{} bytes", over.len());
+            assert!(too_large(magick_size(&over, Some("xcf")).map_err(|e| e.to_string())), "33 layers of {side} x {side} not refused");
+            assert!(too_large(magick_size(&over, None).map_err(|e| e.to_string())));
+            assert!(too_large(decode_full(&over, "x.xcf")));
+            assert!(magick_size(&at, Some("xcf")).unwrap(), "32 layers, all to be read ({wide})");
+        }
+    }
+
+    /// The layers of an XCF are added up from its header with no memory asked for: 100000 layers of
+    /// 10 x 10 (ImageMagick's ping of 20000 held 920 MB) and the 33 refused above. The error says
+    /// the canvas.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn audit_r11_xcf_check_holds_no_memory() {
+        for wide in [false, true] {
+            let (many, over) = (xcf(100_000, 10, wide), xcf(33, 4096, wide));
+            let (r, most) = crate::test_alloc::peak(|| xcf::check(&many));
+            assert!(r.is_ok() && most < 1024, "{r:?}, {most} bytes");
+            let (r, most) = crate::test_alloc::peak(|| xcf::check(&over));
+            assert!(most < 1024, "{most} bytes");
+            let e = r.unwrap_err();
+            assert!(crate::pixel_limit::is_too_large(&e), "{e}");
+            assert_eq!(e.split_once('\u{1}').unwrap().1, "4096 × 4096");
+        }
     }
 
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by

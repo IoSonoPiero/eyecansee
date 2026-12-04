@@ -128,7 +128,8 @@ const FIRST: &str = "picture[0]";
 
 /// The size of the pictures `magick_read` reads (and of their canvas), from the headers only,
 /// checked before ImageMagick reads the pixels: the first, or every layer of an XCF, which are
-/// flattened (`magick`); then it says that every picture is to be read. A file it cannot ping is
+/// flattened (`magick`), each and all together (`xcf::check`); then it says that every picture is
+/// to be read. A file it cannot ping is
 /// left to `read_image_blob`.
 #[cfg(feature = "magick")]
 pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<bool> {
@@ -143,6 +144,9 @@ pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<bool> {
     let Some(mut ping) = pinged(FIRST)? else { return Ok(false) };
     let layers = ping.get_image_format().is_ok_and(|f| f == "XCF");
     if layers {
+        // Their pixels together first, from the header: ImageMagick's ping of every layer holds
+        // memory for each (`xcf`).
+        super::xcf::check(bytes)?;
         let Some(all) = pinged("")? else { return Ok(false) };
         ping = all;
     }
