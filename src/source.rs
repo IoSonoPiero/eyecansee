@@ -574,7 +574,10 @@ impl Store {
                 while at < size {
                     let read = reader.read(at..(at + CHUNK).min(size)).await;
                     let chunk = match read {
-                        Err(e) if e.kind() == opendal::ErrorKind::RangeNotSatisfied => return Err(shrank()),
+                        Err(e) if e.kind() == opendal::ErrorKind::RangeNotSatisfied => {
+                            log!("read: {path:?} became shorter: {e}");
+                            return Err(shrank());
+                        }
                         r => r.map_err(dal_error)?.to_bytes(),
                     };
                     if chunk.is_empty() {
