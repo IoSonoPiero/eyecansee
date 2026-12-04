@@ -148,7 +148,7 @@ const TYPES: &[(&str, &[&str])] = &[
     ("wrl", &["model/vrml"]),
     ("wrz", &[]),
     ("x3d", &["model/x3d+xml"]),
-    ("x3dv", &["model/x3d+vrml"]),
+    ("x3dv", &["model/x3d+vrml", "model/x3d-vrml"]),
     ("x3dz", &[]),
     ("x3dvz", &[]),
     ("step", &["model/step"]),
