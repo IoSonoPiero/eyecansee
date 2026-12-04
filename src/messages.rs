@@ -914,4 +914,37 @@ mod tests {
         h.frame(Vec::new());
         assert!(!std::sync::Arc::ptr_eq(&held, &crate::mtp::Phone::shared(serial)), "the session of the phone unplugged handed out again");
     }
+
+    /// AD (after R9): Android's trashed files deleted, each told in a frame of its own as from a
+    /// phone. Their folder was read again after each one (on a phone, a listing per file, in the
+    /// phone's turn between the deletions). It is read once, when the last one is told, from the
+    /// disk as it is then (here a file come meanwhile, without the watcher).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn android_trashed_files_deleted_read_their_folder_once() {
+        if own_folder("messages::tests::android_trashed_files_deleted_read_their_folder_once") {
+            return;
+        }
+        let trashed: Vec<String> = (0..3).map(|i| format!(".trashed-1999999999-p{i}.jpg")).collect();
+        let dir = folder("android-trashed-deleted", &[&["a.png"], &trashed.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat());
+        let mut h = Harness::new(&dir);
+        h.until(|app| !app.listing_pending.contains(&app.dir), "the folder listed");
+        let here = h.app.dir.clone();
+        (h.app.watcher, h.app.changed_at) = (None, None);
+        let asked = |app: &crate::App| app.listing_pending.contains(&here) || app.relist_again.contains(&here);
+        h.app.deleting = trashed.len();
+        for (i, name) in trashed.iter().enumerate() {
+            std::fs::remove_file(dir.join(name)).unwrap();
+            if i + 1 == trashed.len() {
+                std::fs::copy(dir.join("a.png"), dir.join("b.png")).unwrap();
+            }
+            h.app.tx.send(Msg::Deleted(format!("{here}{name}"), crate::source::Deletion::Permanent, Ok(()))).unwrap();
+            h.frame(Vec::new());
+            if i + 1 < trashed.len() {
+                assert!(!asked(&h.app), "the folder read again after {} of {} files deleted", i + 1, trashed.len());
+            }
+        }
+        assert_eq!(h.app.deleting, 0);
+        h.until(|app| app.files().iter().any(|f| f.path.ends_with("/b.png")), "the folder read again at the end, as the disk is then");
+    }
 }
