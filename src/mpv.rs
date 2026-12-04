@@ -102,7 +102,7 @@ impl Mpv {
         unsafe {
             let handle = (api.create)();
             if handle.is_null() {
-                return Err("mpv_create failed".into());
+                return Err(not_started("mpv_create"));
             }
             let mut mpv = Mpv { api, handle, render: std::ptr::null_mut(), _update: Box::new(Box::new(update)), stream: None };
             // libmpv reads no configuration files and takes no keys unless asked.
@@ -113,11 +113,11 @@ impl Mpv {
                 (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr());
             }
             if (api.initialize)(handle) < 0 {
-                return Err("mpv_initialize failed".into());
+                return Err(not_started("mpv_initialize"));
             }
             let mut params = [Param { kind: PARAM_API_TYPE, data: c"sw".as_ptr() as *mut c_void }, Param { kind: 0, data: std::ptr::null_mut() }];
             if (api.render_create)(&mut mpv.render, handle, params.as_mut_ptr()) < 0 {
-                return Err("mpv_render_context_create failed".into());
+                return Err(not_started("mpv_render_context_create"));
             }
             let data = &*mpv._update as *const Update as *mut c_void;
             (api.render_set_update_callback)(mpv.render, Some(on_update), data);
@@ -135,12 +135,12 @@ impl Mpv {
                 // SAFETY: `user` lives as long as the core, `stream_open` matches `OpenFn`.
                 let r = unsafe { (self.api.stream_cb_add_ro)(self.handle, c"eyecansee".as_ptr(), user, stream_open) };
                 if r < 0 {
-                    return Err(format!("mpv_stream_cb_add_ro: error {r}"));
+                    return Err(not_loaded(format!("mpv_stream_cb_add_ro: error {r}")));
                 }
                 "eyecansee://video".into()
             }
         };
-        self.command(&["loadfile", &url])
+        self.command(&["loadfile", &url]).map_err(not_loaded)
     }
 
     pub(crate) fn command(&self, args: &[&str]) -> Result<(), String> {
@@ -344,6 +344,16 @@ impl Signal {
         *set = false;
         !r.timed_out()
     }
+}
+
+/// The error of `Mpv::new` when libmpv does not start; `call`, the function that failed.
+pub(crate) fn not_started(call: &str) -> String {
+    format!("{call} failed")
+}
+
+/// The error of `Mpv::load` when libmpv does not take the file; `detail`, the call and its code.
+pub(crate) fn not_loaded(detail: String) -> String {
+    detail
 }
 
 /// The error of a still (a video's thumbnail) when mpv cannot play the file at all: the
