@@ -173,6 +173,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # Functions longer than the limit in clippy.toml fail the check (check.yml runs clippy with -D warnings).
 [lints.clippy]
 too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 strip = true
