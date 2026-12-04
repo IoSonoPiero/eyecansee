@@ -14,7 +14,7 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use image::{DynamicImage, ImageFormat};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::source::File;
 
@@ -88,6 +88,10 @@ fn create(conn: &Connection) -> rusqlite::Result<()> {
             modified TEXT NOT NULL,
             data TEXT NOT NULL,
             PRIMARY KEY (source, path)
+        );
+        CREATE TABLE IF NOT EXISTS trim_limit (
+            id INTEGER PRIMARY KEY CHECK (id = 0),
+            bytes INTEGER NOT NULL
         );",
     )
 }
@@ -98,7 +102,8 @@ fn create(conn: &Connection) -> rusqlite::Result<()> {
 const TRIM_TO_PERCENT: u64 = 90;
 
 /// The share of the file free (in pages) past which a cut gives the space back to the disk
-/// (VACUUM, which writes the whole file again); below it the free pages are reused.
+/// (VACUUM, which writes the whole file again); below it the free pages are reused. It still
+/// covers the same limit at every start, and a limit lowered while none was kept (`lowered`).
 const VACUUM_FREE_PERCENT: i64 = 25;
 
 /// Over `limit` bytes of thumbnails, the least recently used go down to `TRIM_TO_PERCENT` of it.
@@ -122,6 +127,24 @@ fn trim_rows(conn: &Connection, limit: u64) -> rusqlite::Result<usize> {
 fn mostly_free(conn: &Connection) -> bool {
     let pragma = |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).unwrap_or(0);
     pragma("freelist_count") * 100 > pragma("page_count") * VACUUM_FREE_PERCENT
+}
+
+/// The limit of the last cut is kept in the file: is `limit` lower than it? Then the file goes
+/// under the new limit at once, even when lowered a little (Q25), but not when it is the same
+/// at every start (audit 2.27). Emptying the cache (`limit` 0) is not a limit, and is not kept.
+fn lowered(conn: &Connection, limit: u64) -> rusqlite::Result<bool> {
+    if limit == 0 {
+        return Ok(false);
+    }
+    let before: Option<i64> = conn.query_row("SELECT bytes FROM trim_limit", [], |r| r.get(0)).optional()?;
+    conn.execute("INSERT OR REPLACE INTO trim_limit (id, bytes) VALUES (0, ?1)", [limit as i64])?;
+    Ok(before.is_some_and(|b| (b as u64) > limit))
+}
+
+/// Is the file over `limit` with free pages that a VACUUM would give back?
+fn over_with_free(conn: &Connection, limit: u64) -> bool {
+    let pragma = |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+    pragma("freelist_count") > 0 && (pragma("page_count") * pragma("page_size")) as u64 > limit
 }
 
 fn now() -> i64 {
@@ -168,7 +191,7 @@ thread_local! {
 fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
     while let Ok(first) = rx.recv() {
         let Ok(tx) = conn.transaction() else { continue };
-        let (mut trimmed, mut emptied) = (0, false);
+        let (mut trimmed, mut emptied, mut shrink_to) = (0, false, None);
         let mut done = Vec::new();
         for w in std::iter::once(first).chain(rx.try_iter()) {
             let _ = match w {
@@ -195,7 +218,9 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                 }),
                 Write::Delete { source, path } => forget_row(&tx, &source, &path),
                 // Emptying the cache empties the metadata too.
-                Write::Trim { limit } => trim_rows(&tx, limit)
+                Write::Trim { limit } => lowered(&tx, limit)
+                    .inspect(|&lower| if lower { shrink_to = Some(limit) })
+                    .and_then(|_| trim_rows(&tx, limit))
                     .inspect(|_| emptied |= limit == 0)
                     .and_then(|n| if limit == 0 { tx.execute_batch("DELETE FROM meta; DELETE FROM info").map(|()| n) } else { Ok(n) })
                     .inspect(|n| trimmed += n),
@@ -208,9 +233,10 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         let committed = tx.commit().is_ok();
         done.into_iter().for_each(|d| d());
         // Without VACUUM the file does not shrink: the freed space would only be reusable. That
-        // is enough after a cut at the limit; emptying the cache, or a much lower limit, gives it
-        // back to the disk.
-        if committed && trimmed > 0 && (emptied || mostly_free(&conn)) {
+        // is enough after a cut at the limit; emptying the cache, a much lower limit, or a limit
+        // lower than the last one, even a little, give it back to the disk.
+        let shrink = shrink_to.is_some_and(|limit| over_with_free(&conn, limit));
+        if committed && (shrink || (trimmed > 0 && (emptied || mostly_free(&conn)))) {
             #[cfg(test)]
             VACUUMS.with(|n| n.set(n.get() + 1));
             let _ = conn.execute_batch("VACUUM");
