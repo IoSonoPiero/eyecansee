@@ -1233,6 +1233,29 @@ pub(crate) mod tests {
         });
     }
 
+    /// Q57 (4/12, Q42 on FTP): a paste writes a file under a name it saw free ("Keep both", a new
+    /// file); an item that took that name meanwhile stays, and the copy stops with "already
+    /// exists", as on this computer, phones and SFTP. STOR wrote over it. A name free (SIZE says
+    /// "550") and a server without SIZE ("502") are written as before. Server: `tests/fake.rs`.
+    #[test]
+    fn q57_a_name_taken_meanwhile_is_not_written_over() {
+        let (target, seen) = fake::start();
+        let op = crate::source::Store::Ftp(super::Server::shared(target));
+        let chunks = || {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tx.try_send(Ok(bytes::Bytes::from_static(b"pasted"))).unwrap();
+            rx
+        };
+        let write = |path| crate::replace::write_file(&op, path, 6, chunks(), Some(false));
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let taken = write("loop/a.jpg").await;
+            let (free, no_size) = (write("loop/new.jpg").await, write("nosize/a.jpg").await);
+            assert_eq!(taken, Err(("error-exists", "a.jpg".to_string())));
+            assert_eq!(*seen.stors.lock().unwrap(), ["/loop/new.jpg", "/nosize/a.jpg"], "written over");
+            assert_eq!((free, no_size), (Ok(()), Ok(())));
+        });
+    }
+
     /// Audit 2.29 (h): another computer is saving `shared/a.jpg` on the server, and its new
     /// version is on its way as `.a.jpg.eyecansee-new`. This computer opens the folder: the hidden
     /// file looked like the rest of a save cut short, and was deleted (the other computer's save

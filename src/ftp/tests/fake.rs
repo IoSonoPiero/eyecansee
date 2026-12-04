@@ -25,6 +25,8 @@
 //!   `precious.jpg`, and one folder per server (`DIALECTS`), each with `link`, a link to
 //!   `/target/`; `/pyftpdlib/` holds `sub/b.jpg` and the link, the others `a.jpg` and the link.
 //!
+//! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
+//!   implemented";
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer.
@@ -526,6 +528,7 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             },
             "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
             "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
+            "SIZE" if path.trim_start_matches('/').starts_with("nosize/") => say("502 SIZE not implemented")?,
             "SIZE" => match seen.bytes(path).map(|b| b.len()).or_else(|| seen.broken(path)).or_else(|| (path.trim_matches('/') == LONG).then_some(DECLARED)) {
                 Some(size) => say(&format!("213 {size}"))?,
                 None => say("550 no such file")?,
