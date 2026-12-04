@@ -39,14 +39,10 @@ fn read(bytes: &[u8]) -> Option<Read> {
     if bytes.get(..2)? != [0xFF, 0xD8] {
         return None;
     }
-    let (mut at, mut tables, mut sampling) = (2, Vec::new(), Vec::new());
-    while at + 4 <= bytes.len() {
-        if bytes[at] != 0xFF {
-            return None;
-        }
-        let marker = bytes[at + 1];
-        let len = u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]) as usize;
-        let body = bytes.get(at + 4..at + 2 + len)?;
+    let (mut tables, mut sampling) = (Vec::new(), Vec::new());
+    // The list stops before the scan, at a byte out of place or a segment cut: no frame header.
+    for (marker, start, end) in crate::ultrahdr::segments(bytes) {
+        let body = &bytes[start + 4..end];
         match marker {
             0xDB => {
                 let mut p = 0;
@@ -71,10 +67,10 @@ fn read(bytes: &[u8]) -> Option<Read> {
                 }
                 return Some((tables, sampling));
             }
-            0xDA | 0xD9 => return None,
+            // An EOI before the frame header: none, whatever `segments` reads after it.
+            0xD9 => return None,
             _ => {}
         }
-        at += 2 + len;
     }
     None
 }
