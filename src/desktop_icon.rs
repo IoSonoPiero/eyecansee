@@ -157,13 +157,21 @@ pub(crate) struct Link {
 }
 
 /// Whether what a shortcut starts is there. A shortcut to a Store app counts as working: there
-/// is no cheap way to tell that its package is gone.
+/// is no cheap way to tell that its package is gone. So does one to a network share, never looked
+/// at: a NAS off held the first start up to 21 s (DC7, Q54 of Piero, 4/12).
 #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "read by desktop_icon_win.rs"))]
 pub(crate) fn works(t: &Target, exists: impl Fn(&Path) -> bool) -> bool {
     match t {
-        Target::Exe(path) | Target::Script(path) => exists(path),
+        Target::Exe(path) | Target::Script(path) => on_a_share(path) || exists(path),
         Target::App(_) | Target::Unread => true,
     }
+}
+
+/// "\\\\server\\share\\…" or "//server/share/…".
+#[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "read by desktop_icon_win.rs"))]
+fn on_a_share(path: &Path) -> bool {
+    let p = path.to_string_lossy();
+    p.starts_with("\\\\") || p.starts_with("//")
 }
 
 /// What the desktop calls for.
