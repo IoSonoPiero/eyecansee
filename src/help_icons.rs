@@ -92,13 +92,13 @@ const COLOR: [(&str, Icon); 15] = [
 ];
 
 /// Every name valid after `icon://` (for the checks of the pages, `help_check`).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn icon_names() -> impl Iterator<Item = &'static str> {
     LUCIDE.iter().map(|(n, _)| *n).chain(OWN.iter().map(|(n, _)| *n)).chain(COLOR.iter().map(|(n, _)| *n))
 }
 
 /// Whether `icon://<name>` draws an icon.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn icon_exists(name: &str) -> bool {
     icon_names().any(|n| n == name)
 }
