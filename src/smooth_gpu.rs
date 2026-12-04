@@ -251,6 +251,9 @@ enum Ask {
     Waits,
     /// To make of the picture the card holds, which is behind the latest: the frame is drawn again.
     Again,
+    /// The card holds a picture of another size: nothing filtered, the picture drawn as it is, and
+    /// the frame drawn again.
+    Plain,
 }
 
 impl Memo {
@@ -271,6 +274,19 @@ impl Memo {
             (true, false) => Ask::Waits,
             (false, false) => Ask::Again,
         }
+    }
+
+    /// `ask`, for a picture now `size` pixels whose texture on the card is `card` pixels. Another
+    /// page of another size put in its place this frame is a new texture on the card only at the
+    /// end of the frame: the one before, filtered, came out stretched into the place laid out for
+    /// the new one (a tall page shown wide, P3 of 4/12). Then nothing is filtered and the result is
+    /// left as it is: the picture is drawn as it is (egui gives it to the card before drawing), and
+    /// filtered at the next frame.
+    fn ask_sized(&mut self, key: Key, on_card: u64, card: [usize; 2], size: [usize; 2]) -> Ask {
+        if card != size {
+            return Ask::Plain;
+        }
+        self.ask(key, on_card)
     }
 }
 
@@ -347,7 +363,8 @@ pub(crate) fn new_frame() {
 /// The part `uv` (0 to 1, the picture's own orientation) of `pic` made `out` pixels by the filter,
 /// for a picture shown at `scale` screen pixels per pixel (below 1). The texture to draw and the
 /// part of it that holds the result (0 to 1). `None` without the graphics card, or while the
-/// picture is not on it yet (its first frame).
+/// picture is not on it yet (its first frame, or the frame it took the place of one of another
+/// size: `Ask::Plain`).
 pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]) -> Option<(TextureId, egui::Vec2)> {
     let mut guard = SMOOTHER.lock().unwrap();
     let s = guard.as_mut()?;
@@ -373,12 +390,12 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     let slot = s.slot([out[0], rows], out);
     let key: Key = (source.id(), pic.version(), [uv.min.x, uv.min.y, uv.max.x, uv.max.y].map(f32::to_bits), out, mitchell);
     let extent = |o: &wgpu::Texture| egui::vec2(out[0] as f32 / o.width() as f32, out[1] as f32 / o.height() as f32);
-    let ask = s.slots[slot].memo.ask(key, pic.on_card(s.ctx.cumulative_frame_nr()));
-    if matches!(ask, Ask::Waits | Ask::Again) {
+    let ask = s.slots[slot].memo.ask_sized(key, pic.on_card(s.ctx.cumulative_frame_nr()), [texture.width(), texture.height()].map(|v| v as usize), source.size());
+    if matches!(ask, Ask::Waits | Ask::Again | Ask::Plain) {
         s.ctx.request_repaint();
     }
-    if matches!(ask, Ask::Kept | Ask::Waits) {
-        return Some((s.slots[slot].id, extent(&s.slots[slot].out.0)));
+    if matches!(ask, Ask::Kept | Ask::Waits | Ask::Plain) {
+        return (ask != Ask::Plain).then(|| (s.slots[slot].id, extent(&s.slots[slot].out.0)));
     }
     let pass = |origin: f32, step: f32, axis: u32, offset: i32, last: [i32; 2]| {
         let mut b = Vec::with_capacity(32);
@@ -651,14 +668,15 @@ mod tests {
         zoom: u32,
     }
 
-    /// What one pass of a frame asks of its slot, for `pic` at `zoom`.
-    fn ask(memo: &mut Memo, pic: &Picture, zoom: u32, frame: u64) -> Ask {
-        memo.ask((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), pic.on_card(frame))
+    /// What one pass of a frame asks of its slot, for `pic` at `zoom`, the card holding a texture
+    /// of `card` pixels.
+    fn ask(memo: &mut Memo, pic: &Picture, zoom: u32, frame: u64, card: [usize; 2]) -> Ask {
+        memo.ask_sized((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), pic.on_card(frame), card, pic.size())
     }
 
     /// Whether the pass asked for the frame to be drawn again.
     fn again(a: &Ask) -> bool {
-        matches!(a, Ask::Again | Ask::Waits)
+        matches!(a, Ask::Again | Ask::Waits | Ask::Plain)
     }
 
     /// Draws `frames` of an animation (frames of egui, a picture put in at the frame 0) with one
@@ -692,14 +710,19 @@ mod tests {
                 }
                 let mut asked_again = false;
                 for pass in 0..frame.passes {
-                    let a = ask(&mut memo, &pic, frame.zoom, at);
+                    let a = ask(&mut memo, &pic, frame.zoom, at, size(card));
                     if matches!(a, Ask::Make | Ask::Again) {
                         held = Some((card, frame.zoom));
                         filtered += 1;
                     }
-                    assert_eq!(held, Some((card, frame.zoom)), "frame {f}, pass {pass}: what the card holds, at its zoom");
+                    // Not filtered, the picture of now drawn as it is (egui gives it to the card
+                    // before drawing); otherwise the slot's result.
+                    let shown = if a == Ask::Plain { pic.version() } else { card };
+                    if a != Ask::Plain {
+                        assert_eq!(held, Some((card, frame.zoom)), "frame {f}, pass {pass}: what the card holds, at its zoom");
+                    }
                     // Drawn where the picture of now goes, the place laid out with its size.
-                    stretched += usize::from(size(card) != pic.size());
+                    stretched += usize::from(size(shown) != pic.size());
                     asked_again |= again(&a);
                 }
                 let behind = card != pic.version();
