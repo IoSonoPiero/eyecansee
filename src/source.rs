@@ -609,8 +609,7 @@ impl Store {
 
     /// `write_chunks`; `new`: under a name the caller saw free (a paste, `replace::write_replacing`),
     /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
-    /// computer, where `transfer::claim` takes the name first. On phones and SFTP servers; FTP can
-    /// tell only by listing the folder, and writes over it as before.
+    /// computer, where `transfer::claim` takes the name first. On phones, SFTP and FTP servers.
     pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
         crate::open_copy::forget(self, path);
         let counted = |chunks| sized(name(path), size, chunks);
@@ -625,7 +624,7 @@ impl Store {
             }
             Store::Ftp(server) => {
                 let (chunks, relay) = counted(chunks);
-                tokio::join!(server.write_chunks(path, chunks), relay).0
+                tokio::join!(server.write_chunks(path, chunks, new), relay).0
             }
             Store::Mtp(phone) => {
                 if new {

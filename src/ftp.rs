@@ -520,7 +520,13 @@ impl Server {
     /// chunks end with an error or the transfer fails. An error of the chunks (the source, Cancel)
     /// travels apart from the server's, as in `send`: the connection is not taken for lost, the
     /// upload not tried again on another one, and the reason is the real one (audit 2.8).
-    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
+    /// `new`: a name the caller saw free; a SIZE answered just before says an item took it
+    /// meanwhile, which stays: "already exists" (Q57). Any other answer (550, a server without
+    /// SIZE) writes as before; a moment between the two commands stays uncovered.
+    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
+        if new && self.size(path).await.is_ok() {
+            return Err(("error-exists", crate::source::name(path).to_string()));
+        }
         let source: Mutex<Option<Error>> = Mutex::new(None);
         let began = AtomicBool::new(false);
         let r: Result<(), Error> = (async {
@@ -1224,7 +1230,7 @@ pub(crate) mod tests {
             tx.send(Ok(bytes::Bytes::from_static(b"half"))).await.unwrap();
             tx.send(Err(std::io::Error::other("the phone was unplugged"))).await.unwrap();
             drop(tx);
-            let r = server.write_chunks("loop/new.jpg", rx).await;
+            let r = server.write_chunks("loop/new.jpg", rx, false).await;
             let stors = seen.stors.lock().unwrap().clone();
             assert!(r.as_ref().is_err_and(|e| e.1.contains("the phone was unplugged")), "{r:?}");
             assert_eq!(stors, ["/loop/new.jpg"], "tried again on other connections");
