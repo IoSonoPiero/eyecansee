@@ -421,8 +421,14 @@ impl Store {
             // once inside the trash, where only the trash counts: not "name (2)" for nothing.
             if own != name(path) {
                 let inside = self.move_into(path, &trash, &free_name(&taken, name(path))).await?;
-                let there = self.names(&trash).await?;
-                return self.rename(&inside, &free_name(&there, own)).await.map(|_| ());
+                // Its own name there is free for it: "a (2).CR2" for the pair, not "a (2) (2).CR2".
+                let mut there = self.names(&trash).await?;
+                there.remove(name(&inside));
+                let wanted = free_name(&there, own);
+                if wanted == name(&inside) {
+                    return Ok(());
+                }
+                return self.rename(&inside, &wanted).await.map(|_| ());
             }
         }
         self.move_into(path, &trash, &free_name(&taken, own)).await.map(|_| ())
