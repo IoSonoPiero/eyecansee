@@ -85,6 +85,11 @@ pub fn encoded_back(bytes: &[u8], name: &str, image: DynamicImage) -> Result<(Ve
     encoded_beside(bytes, name, image, None, Turn::default())
 }
 
+/// The bytes of a WebP written without loss (its `VP8L` chunk): written again without loss.
+pub(crate) fn lossless_webp(bytes: &[u8]) -> bool {
+    bytes.windows(4).any(|w| w == b"VP8L")
+}
+
 /// As `encoded_back`, with the XMP of the photo's `sidecar` added (#24): for a copy in the same
 /// format (Convert and resize), not for the file itself, which keeps its sidecar beside it.
 /// `turn`: how `image` was turned from the file (upside down, the Photo Sphere tags go, #188).
@@ -94,7 +99,7 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
         return Ok((crate::psd::encode(&image, bytes)?, !crate::psd::simple(bytes)));
     }
     let format = Format::of_file(name).filter(|_| can_turn_in_place(bytes, name)).ok_or_else(|| name.to_string())?;
-    let webp_lossless = format == Format::Webp && bytes.windows(4).any(|w| w == b"VP8L");
+    let webp_lossless = format == Format::Webp && lossless_webp(bytes);
     // A JPEG at its own quality and subsampling: not compressed harder a second time.
     let o = Options { format, jpeg_quality: 95, webp_lossless, ..Default::default() };
     let o = if format == Format::Jpeg { crate::encode::jpeg_quality::like(bytes, o) } else { o };

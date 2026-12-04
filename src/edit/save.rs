@@ -133,7 +133,7 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     }
     let (float, deep) = (is_float(&original.image), is_deep(&original.image));
     let format = target(name, float, will_be_transparent(doc, &original.image, size));
-    let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !bytes.windows(4).any(|w| w == b"VP8L"));
+    let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !crate::save_back::lossless_webp(bytes));
     let ext = if same.is_some() { None } else { Some(format.ext()) };
     // The metadata alone, without these pixels: as `save_keeping` writes them (`Original::alone`).
     let meta_left_out = original.with_image(DynamicImage::new_rgb8(1, 1)).alone().left_out(&Options { format, meta: keep, ..Options::default() });
@@ -197,7 +197,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     if float {
         o.image = if o.image.color().has_alpha() { DynamicImage::ImageRgba16(o.image.to_rgba16()) } else { DynamicImage::ImageRgb16(o.image.to_rgb16()) };
     }
-    let webp_lossless = format == Format::Webp && bytes.windows(4).any(|w| w == b"VP8L");
+    let webp_lossless = format == Format::Webp && crate::save_back::lossless_webp(bytes);
     let opts = Options { format, jpeg_quality: 95, webp_lossless, meta: keep, ..Options::default() };
     // A JPEG saved again as JPEG at its own quality and subsampling (not compressed harder a
     // second time); from another format at 95.
