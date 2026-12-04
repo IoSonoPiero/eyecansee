@@ -72,8 +72,10 @@ struct Times {
     starting: Duration,
 }
 
-/// D2 (#192): 2-3 s for a copy running. 10 s for one still making its window: not measured, to be
-/// compared with a cold start on Windows.
+/// D2 (#192): 2-3 s for a copy running. 10 s for one still making its window: some 25 times what
+/// was measured on Windows (warmachinew, Windows 11, 4/12/2026, DC6: the first start after
+/// installing, not after a restart of the PC). A second copy started 0.4 s after the first handed
+/// its address over and exited in 0.15 s; the first took the address 0.38 s after its own start.
 const TIMES: Times = Times { answer: Duration::from_secs(3), starting: Duration::from_secs(10) };
 
 const WAIT: &str = "wait";
