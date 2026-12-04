@@ -376,50 +376,91 @@ fn in_colour(img: &mut DynamicImage) {
     };
 }
 
+/// A box of the document as it lies on the result: its centre there, its half sides, the sine
+/// and cosine of its angle there. Filters, highlighters and cover boxes are written into the
+/// pixels whose centre it holds.
+struct Placed {
+    cx: f32,
+    cy: f32,
+    hw: f32,
+    hh: f32,
+    sin: f32,
+    cos: f32,
+}
+
+impl Placed {
+    /// `area` turned with the document by `angle` and moved by the crop's corner `left`, `top`;
+    /// `rot` its angle on the result.
+    fn new(area: &Area, angle: f32, (left, top): (f32, f32), rot: f32) -> Placed {
+        let (s, c) = angle.to_radians().sin_cos();
+        let (cx, cy) = (area.centre.x * c - area.centre.y * s - left, area.centre.x * s + area.centre.y * c - top);
+        let (sin, cos) = rot.to_radians().sin_cos();
+        Placed { cx, cy, hw: area.w / 2.0, hh: area.h / 2.0, sin, cos }
+    }
+
+    /// The upright box around it: left, top, right, bottom.
+    fn bounds(&self) -> [f32; 4] {
+        let (rs, rc) = (self.sin.abs(), self.cos.abs());
+        let (ex, ey) = (rc * self.hw + rs * self.hh, rs * self.hw + rc * self.hh);
+        [self.cx - ex, self.cy - ey, self.cx + ex, self.cy + ey]
+    }
+
+    /// The columns and rows of `img` under `bounds`, empty when it is out of the picture.
+    fn range(&self, img: &DynamicImage) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+        let b = self.bounds();
+        let range = |lo: f32, hi: f32, max: u32| (lo.floor().max(0.0) as u32).min(max)..(hi.ceil().max(0.0) as u32).min(max);
+        (range(b[0], b[2], img.width()), range(b[1], b[3], img.height()))
+    }
+
+    /// The centre of the pixel `x`, `y` along the box's sides, from its centre, if it is inside
+    /// the box grown by `reach` on every side.
+    fn inside(&self, x: u32, y: u32, reach: f32) -> Option<(f32, f32)> {
+        let (dx, dy) = (x as f32 + 0.5 - self.cx, y as f32 + 0.5 - self.cy);
+        let (u, v) = (dx * self.cos + dy * self.sin, -dx * self.sin + dy * self.cos);
+        (u.abs() < self.hw + reach && v.abs() < self.hh + reach).then_some((u, v))
+    }
+}
+
+/// The pixels of `xs` × `ys`, row by row.
+fn pixels(xs: std::ops::Range<u32>, ys: std::ops::Range<u32>) -> impl Iterator<Item = (u32, u32)> {
+    ys.flat_map(move |y| xs.clone().map(move |x| (x, y)))
+}
+
 /// The filter on the pixels of the result under the box, at full size; returns its box. A box
 /// upright in the result is filtered in one piece, keeping the depth of the image; a turned one
 /// pixel by pixel inside it (through 8 bits there).
-fn filter_in_place(img: &mut DynamicImage, area: &Area, angle: f32, (left, top): (f32, f32), f: crate::edit::filter::Filter, amount: f32) -> [f32; 4] {
-    let (s, c) = angle.to_radians().sin_cos();
-    let (cx, cy) = (area.centre.x * c - area.centre.y * s - left, area.centre.x * s + area.centre.y * c - top);
+fn filter_in_place(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), f: crate::edit::filter::Filter, amount: f32) -> [f32; 4] {
     let rot = area.rot + angle;
-    let (rs, rc) = rot.to_radians().sin_cos();
-    let (hw, hh) = (area.w / 2.0, area.h / 2.0);
-    let (ex, ey) = (rc.abs() * hw + rs.abs() * hh, rs.abs() * hw + rc.abs() * hh);
-    let bounds = [cx - ex, cy - ey, cx + ex, cy + ey];
-    let (x0, y0) = (bounds[0].floor().max(0.0) as u32, bounds[1].floor().max(0.0) as u32);
-    let (x1, y1) = ((bounds[2].ceil().max(0.0) as u32).min(img.width()), (bounds[3].ceil().max(0.0) as u32).min(img.height()));
-    if x1 <= x0 || y1 <= y0 {
+    let placed = Placed::new(area, angle, corner, rot);
+    let bounds = placed.bounds();
+    let (xs, ys) = placed.range(img);
+    if xs.is_empty() || ys.is_empty() {
         return bounds;
     }
     let upright = (rot / 90.0 - (rot / 90.0).round()).abs() * 90.0 < 1e-3;
     if !upright && f == crate::edit::filter::Filter::Pixelate {
-        pixelate_turned(img, area, (cx, cy, rot), amount, (x0..x1, y0..y1));
+        pixelate_turned(img, area, &placed, amount, (xs, ys));
         return bounds;
     }
-    let part = crate::edit::filter::apply(&img.crop_imm(x0, y0, x1 - x0, y1 - y0), f, amount, 1.0);
+    let (x0, y0) = (xs.start, ys.start);
+    let part = crate::edit::filter::apply(&img.crop_imm(x0, y0, xs.end - x0, ys.end - y0), f, amount, 1.0);
     if upright {
         image::imageops::replace(img, &part, x0 as i64, y0 as i64);
     } else {
-        for (y, x) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (y, x))) {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            let (u, v) = (dx * rc + dy * rs, -dx * rs + dy * rc);
-            if u.abs() < hw && v.abs() < hh {
-                img.put_pixel(x, y, part.get_pixel(x - x0, y - y0));
-            }
+        for (x, y) in pixels(xs, ys).filter(|&(x, y)| placed.inside(x, y, 0.0).is_some()) {
+            img.put_pixel(x, y, part.get_pixel(x - x0, y - y0));
         }
     }
     bounds
 }
 
-/// Pixelate in a box turned on the result (its centre `cx`, `cy` and angle there): the blocks
-/// along the box's own sides, as the preview has them (`photo::refresh_layers` takes the photo
-/// along them), not along the image's (issue #137). The pixels of the result under the box, read
-/// along its sides (the edge of the image repeated past it), pixelated, and each pixel of the
-/// result whose centre is inside the box takes its block's colour (through 8 bits there).
-fn pixelate_turned(img: &mut DynamicImage, area: &Area, (cx, cy, rot): (f32, f32, f32), amount: f32, (xs, ys): (std::ops::Range<u32>, std::ops::Range<u32>)) {
-    let (rs, rc) = rot.to_radians().sin_cos();
-    let (hw, hh) = (area.w / 2.0, area.h / 2.0);
+/// Pixelate in a box turned on the result (`placed`): the blocks along the box's own sides, as
+/// the preview has them (`photo::refresh_layers` takes the photo along them), not along the
+/// image's (issue #137). The pixels of the result under the box, read along its sides (the edge
+/// of the image repeated past it), pixelated, and each pixel of the result whose centre is inside
+/// the box takes its block's colour (through 8 bits there).
+fn pixelate_turned(img: &mut DynamicImage, area: &Area, placed: &Placed, amount: f32, (xs, ys): (std::ops::Range<u32>, std::ops::Range<u32>)) {
+    let Placed { cx, cy, hw, hh, sin: rs, cos: rc } = *placed;
     let (w, h) = (area.w.round().clamp(1.0, 8000.0) as u32, area.h.round().clamp(1.0, 8000.0) as u32);
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let src = &*img;
@@ -429,10 +470,8 @@ fn pixelate_turned(img: &mut DynamicImage, area: &Area, (cx, cy, rot): (f32, f32
         image::imageops::interpolate_bilinear(src, (x - 0.5).clamp(0.0, iw - 1.0), (y - 0.5).clamp(0.0, ih - 1.0)).unwrap_or_else(|| src.get_pixel((x.max(0.0) as u32).min(src.width() - 1), (y.max(0.0) as u32).min(src.height() - 1)))
     });
     let part = crate::edit::filter::apply(&DynamicImage::ImageRgba8(part), crate::edit::filter::Filter::Pixelate, amount, 1.0).to_rgba8();
-    for (y, x) in ys.flat_map(|y| xs.clone().map(move |x| (y, x))) {
-        let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-        let (u, v) = (dx * rc + dy * rs, -dx * rs + dy * rc);
-        if u.abs() < hw && v.abs() < hh {
+    for (x, y) in pixels(xs, ys) {
+        if let Some((u, v)) = placed.inside(x, y, 0.0) {
             let (pu, pv) = ((((u + hw) * w as f32 / area.w) as u32).min(w - 1), (((v + hh) * h as f32 / area.h) as u32).min(h - 1));
             // The block's colour, the pixel's own alpha (an empty corner stays empty).
             let mut px = *part.get_pixel(pu, pv);
@@ -444,20 +483,11 @@ fn pixelate_turned(img: &mut DynamicImage, area: &Area, (cx, cy, rot): (f32, f32
 
 /// The highlighter multiplied into the pixels of the result whose centre is inside its box, in
 /// the image's own depth (`f` from `photo::highlight_factor`).
-fn highlight_in_place(img: &mut DynamicImage, area: &Area, angle: f32, (left, top): (f32, f32), f: [f32; 3]) {
-    let (s, c) = angle.to_radians().sin_cos();
-    let (cx, cy) = (area.centre.x * c - area.centre.y * s - left, area.centre.x * s + area.centre.y * c - top);
-    let (rs, rc) = (area.rot + angle).to_radians().sin_cos();
-    let (hw, hh) = (area.w / 2.0, area.h / 2.0);
-    let (ex, ey) = (rc.abs() * hw + rs.abs() * hh, rs.abs() * hw + rc.abs() * hh);
-    let range = |lo: f32, hi: f32, max: u32| (lo.floor().max(0.0) as u32).min(max)..(hi.ceil().max(0.0) as u32).min(max);
-    for y in range(cy - ey, cy + ey, img.height()) {
-        for x in range(cx - ex, cx + ex, img.width()) {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            if (dx * rc + dy * rs).abs() < hw && (-dx * rs + dy * rc).abs() < hh {
-                times(img, x, y, f);
-            }
-        }
+fn highlight_in_place(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), f: [f32; 3]) {
+    let placed = Placed::new(area, angle, corner, area.rot + angle);
+    let (xs, ys) = placed.range(img);
+    for (x, y) in pixels(xs, ys).filter(|&(x, y)| placed.inside(x, y, 0.0).is_some()) {
+        times(img, x, y, f);
     }
 }
 
@@ -482,34 +512,21 @@ fn times(img: &mut DynamicImage, x: u32, y: u32, f: [f32; 3]) {
 /// The cover box solid in the pixels of the result: every pixel it touches even in part, opaque,
 /// no soft edge, so nothing of what was under it is left. Returns its box, left, top, right,
 /// bottom.
-fn cover(img: &mut DynamicImage, area: &Area, angle: f32, (left, top): (f32, f32), [r, g, b]: [u8; 3]) -> [f32; 4] {
-    let (s, c) = angle.to_radians().sin_cos();
-    let (cx, cy) = (area.centre.x * c - area.centre.y * s - left, area.centre.x * s + area.centre.y * c - top);
+fn cover(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), [r, g, b]: [u8; 3]) -> [f32; 4] {
     // Its angle in the result, exactly upright when it is within a thousandth of a degree.
     let mut rot = area.rot + angle;
     if (rot / 90.0 - (rot / 90.0).round()).abs() * 90.0 < 1e-3 {
         rot = (rot / 90.0).round() * 90.0;
     }
-    let (rs, rc) = rot.to_radians().sin_cos();
-    let (rs, rc) = (rs.abs().min(1.0), rc.abs().min(1.0));
-    let (hw, hh) = (area.w / 2.0, area.h / 2.0);
-    let (ex, ey) = (rc * hw + rs * hh, rs * hw + rc * hh);
-    let bounds = [cx - ex, cy - ey, cx + ex, cy + ey];
+    let placed = Placed::new(area, angle, corner, rot);
     // A pixel touches the box when they overlap along its sides too (along x and y the loop's
     // range sees to it); `reach` is half a pixel measured along a side of the box.
-    let reach = 0.5 * (rc + rs);
-    let (sin, cos) = rot.to_radians().sin_cos();
-    let range = |lo: f32, hi: f32, max: u32| (lo.floor().max(0.0) as u32).min(max)..(hi.ceil().max(0.0) as u32).min(max);
-    for y in range(bounds[1], bounds[3], img.height()) {
-        for x in range(bounds[0], bounds[2], img.width()) {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            let (u, v) = (dx * cos + dy * sin, -dx * sin + dy * cos);
-            if u.abs() < hw + reach && v.abs() < hh + reach {
-                img.put_pixel(x, y, image::Rgba([r, g, b, 255]));
-            }
-        }
+    let reach = 0.5 * (placed.cos.abs() + placed.sin.abs());
+    let (xs, ys) = placed.range(img);
+    for (x, y) in pixels(xs, ys).filter(|&(x, y)| placed.inside(x, y, reach).is_some()) {
+        img.put_pixel(x, y, image::Rgba([r, g, b, 255]));
     }
-    bounds
+    placed.bounds()
 }
 
 /// The pixmap `p` (premultiplied) laid over `img` with its top left corner at `x0`, `y0`, in the
