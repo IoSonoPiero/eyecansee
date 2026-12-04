@@ -26,10 +26,20 @@ pub struct View {
 /// The objects of `doc` on an image of `size` (upright, before the turns), as `view` shows them.
 /// `options` gives the fonts (`decode::usvg_options`: those of the system).
 pub fn render(doc: &Doc, size: (u32, u32), view: &View, options: &usvg::Options) -> Option<tiny_skia::Pixmap> {
+    #[cfg(test)]
+    DRAWN.with(|n| n.set(n.get() + 1));
     let tree = tree(&svg(doc, size, view, options), options)?;
     let mut pixmap = tiny_skia::Pixmap::new(view.w, view.h)?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     Some(pixmap)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Objects drawn by the processor on this thread (`render`), and pasted pieces among them
+    /// (audit 5.12, R1: what a frame of the editor draws).
+    pub static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static PIECES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `objects` (but the layers and the lenses) drawn in the box `a`'s own axes, `w` × `h` pixels
@@ -149,7 +159,11 @@ fn object(out: &mut String, o: &Obj, options: &usvg::Options) {
         // Solid, no soft edge; when saving written into the pixels instead.
         Shape::Cover(area) => write!(out, r#"<rect {} {fill} shape-rendering="crispEdges"/>"#, rect(area)),
         // The picture stretched over its box, turned with it.
-        Shape::Patch { area, pixels, mirrored } => image(out, &patch_rect(area, *mirrored), pixels),
+        Shape::Patch { area, pixels, mirrored } => {
+            #[cfg(test)]
+            PIECES.with(|n| n.set(n.get() + 1));
+            image(out, &patch_rect(area, *mirrored), pixels)
+        }
         // Its preview (made by the page from the photo), over the box as it is now.
         Shape::Filter { area, preview, .. } => match &preview.0 {
             Some((_, _, pixels)) => image(out, &rect(area), pixels),
@@ -529,6 +543,38 @@ pub(crate) mod tests {
                 ms(build + parse + draw)
             );
         }
+    }
+
+    /// R1 (#369): the pasted pieces drawn on the screen by the graphics card leave the saved file
+    /// and the copy as they were, byte for byte: two pieces (one turned and mirrored, one half
+    /// transparent) between an arrow, a box, a cover and a text, the PNG saved and the result
+    /// copied, each checked against the sum (FNV-1a) of their bytes made before the change.
+    /// Only on Linux: the sums were made there, the letters drawn by another system may differ.
+    #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "the sums were made on Linux")]
+    fn r1_the_saved_file_and_the_copy_stay_byte_for_byte() {
+        use crate::edit::save;
+        let fnv = |b: &[u8]| b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100_0000_01b3));
+        let photo = image::DynamicImage::ImageRgb8(RgbImage::from_fn(160, 120, |x, y| image::Rgb([(x * 3 / 2) as u8, (y * 2) as u8, ((x + y) % 256) as u8])));
+        let mut bytes = Vec::new();
+        photo.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        let piece = |w: u32, h: u32| super::super::doc::Pixels::new(image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 255 / w) as u8, 40, (y * 255 / h) as u8, if x < 3 { 120 } else { 255 }])));
+        let at = |x: f32, y: f32, w: f32, h: f32, rot: f32| Area { centre: Pt::new(x, y), w, h, rot };
+        let objects = vec![
+            Obj { shape: Shape::Arrow(Pt::new(-70.0, -50.0), Pt::new(60.0, 40.0), None), style: Style { width: 3.0, ..Style::default() } },
+            Obj { shape: Shape::Patch { area: at(-20.0, -10.0, 70.0, 40.0, 30.0), pixels: piece(35, 20), mirrored: true }, style: Style::default() },
+            Obj { shape: Shape::Rect(at(10.0, 10.0, 50.0, 30.0, -15.0)), style: Style { color: [0, 200, 0], width: 2.0, ..Style::default() } },
+            Obj { shape: Shape::Cover(at(50.0, -35.0, 20.0, 20.0, 0.0)), style: Style { color: [0, 0, 255], ..Style::default() } },
+            Obj { shape: Shape::Patch { area: at(25.0, 20.0, 64.0, 48.0, 0.0), pixels: piece(64, 48), mirrored: false }, style: Style { opacity: 0.6, ..Style::default() } },
+            Obj { shape: Shape::Text { at: Pt::new(-30.0, 40.0), text: "R1".into(), size: 18.0, rot: 10.0, font: None, path: None }, style: Style { color: [255, 255, 0], ..Style::default() } },
+        ];
+        let doc = Doc { angle: 7.0, objects, ..Doc::new(160, 120, None) };
+        let original = crate::encode::Original::with_meta_of(crate::decode::decode_full(&bytes, "a.png").unwrap(), &bytes, "a.png");
+        let saved = save::save(&doc, &original, &bytes, "a.png", "edited", &["a.png".to_string()], &options()).unwrap();
+        let copied = save::result(&doc, &original, &options());
+        let sums = (fnv(&saved.data), fnv(copied.as_bytes()));
+        eprintln!("R1 sums of the saved file and of the copy: {sums:#x?}");
+        assert_eq!(sums, (0x1b54_dbfa_59dc_7778, 0xd4c4_da95_4dff_c712), "the saved file or the copy changed");
     }
 
     /// The fonts of the tests: only the one egui carries in the program (Ubuntu Light), the same

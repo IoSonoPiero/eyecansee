@@ -160,3 +160,96 @@ fn audit_5_12_measure_a_pan_with_a_piece() {
     let ms = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
     eprintln!("a pan of 20 frames with a piece of 2000 x 1500 pasted: the objects drawn again in {drawn} frames, {ms:.1} ms a frame");
 }
+
+/// R1 (#369): one motion of `frames` frames on the editor of `h`, `step` before each frame. How
+/// long a frame takes (ms), and how many times in all the processor drew the objects and a pasted
+/// piece among them (`edit::render::DRAWN`, `PIECES`).
+fn motion(h: &mut Harness, frames: usize, step: impl Fn(&mut super::Window)) -> (f64, usize, usize) {
+    use crate::edit::render::{DRAWN, PIECES};
+    DRAWN.with(|n| n.set(0));
+    PIECES.with(|n| n.set(0));
+    let start = std::time::Instant::now();
+    for _ in 0..frames {
+        step(h.app.editor.as_mut().unwrap());
+        h.frame(Vec::new());
+    }
+    let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    (ms, DRAWN.with(|n| n.get()), PIECES.with(|n| n.get()))
+}
+
+/// R1: the view moved by 2 points, zoomed by 2%, the pasted piece (the first object) or the arrow
+/// (the second) moved by 2 pixels.
+fn pan(w: &mut super::Window) {
+    let (at, k) = w.shown;
+    w.view = Some((at + eframe::egui::vec2(2.0, 0.0), k));
+}
+
+fn zoom(w: &mut super::Window) {
+    let (at, k) = w.shown;
+    w.view = Some((at, k * 1.02));
+}
+
+fn drag_piece(w: &mut super::Window) {
+    if let Shape::Patch { area, .. } = &mut w.doc.objects[0].shape {
+        area.centre.x += 2.0;
+    }
+}
+
+fn drag_arrow(w: &mut super::Window) {
+    if let Shape::Arrow(a, b, _) = &mut w.doc.objects[1].shape {
+        a.x += 2.0;
+        b.x += 2.0;
+    }
+}
+
+/// R1 (#369), a measure: a piece of 3 and of 12 megapixels pasted (its PNG made before, as a
+/// paste makes it aside) and an arrow over it; the view moved, zoomed, the piece dragged, the
+/// arrow dragged, 20 frames each: how long a frame takes and what the processor draws in them.
+/// Run by name, with `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measure: by name, in --release"]
+fn r1_measure_the_frames_with_a_piece() {
+    if own_folder("edit_page::frame_work::r1_measure_the_frames_with_a_piece") {
+        return;
+    }
+    let mut h = Harness::new(&white("r1-frames"));
+    editor(&mut h, "a.png", Tool::Select);
+    for (pw, ph) in [(2000, 1500), (4000, 3000)] {
+        let pixels = crate::edit::render::tests::photo_like(pw, ph);
+        pixels.png_base64();
+        let w = h.app.editor.as_mut().unwrap();
+        w.doc.objects.clear();
+        w.pasted_in(pixels);
+        let arrow = Shape::Arrow(Pt::new(-100.0, 0.0), Pt::new(100.0, 60.0), None);
+        w.doc.objects.push(Obj { shape: arrow, style: Style { width: 4.0, ..Style::default() } });
+        w.selected = None;
+        let moves: [(&str, fn(&mut super::Window)); 4] = [("view moved", pan), ("zoom", zoom), ("piece dragged", drag_piece), ("arrow dragged", drag_arrow)];
+        for (what, step) in moves {
+            h.app.editor.as_mut().unwrap().view = None;
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            let (ms, drawn, pieces) = motion(&mut h, 20, step);
+            eprintln!("R1 piece {pw} x {ph}, {what}: {ms:.1} ms a frame; in 20 frames the objects drawn by the processor {drawn} times, the piece {pieces}");
+        }
+    }
+}
+
+/// R1 (#369), a measure: Ctrl+V of a piece of 35 megapixels (its PNG made before, as a paste
+/// makes it aside): how long the frame that shows it first takes, then a frame while it is
+/// dragged. Run by name, with `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measure: by name, in --release"]
+fn r1_measure_a_large_paste() {
+    if own_folder("edit_page::frame_work::r1_measure_a_large_paste") {
+        return;
+    }
+    let mut h = Harness::new(&white("r1-paste"));
+    editor(&mut h, "a.png", Tool::Select);
+    let pixels = crate::edit::render::tests::photo_like(7000, 5000);
+    pixels.png_base64();
+    let (first, drawn, pieces) = motion(&mut h, 1, |w| w.pasted_in(pixels.clone()));
+    eprintln!("R1 piece 7000 x 5000 pasted: the first frame {first:.1} ms; the objects drawn by the processor {drawn} times, the piece {pieces}");
+    let (ms, drawn, pieces) = motion(&mut h, 10, drag_piece);
+    eprintln!("R1 piece 7000 x 5000 dragged: {ms:.1} ms a frame; in 10 frames the objects drawn by the processor {drawn} times, the piece {pieces}");
+}
