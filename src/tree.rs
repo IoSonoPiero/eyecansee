@@ -866,6 +866,44 @@ mod tests {
         menu_and_wheel(&mut h, &sub(1550), r);
     }
 
+    /// AN: the way to a folder open inside a hidden folder (".inside/", which the listings leave
+    /// out) shows in the tree as through any other folder, open down to the folder in use and in
+    /// its place by name; the hidden folders next to it stay out, and so does it once left.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_way_through_a_hidden_folder_shown() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::the_way_through_a_hidden_folder_shown") {
+            return;
+        }
+        let root = folder("hidden-way", &[]);
+        for other in [".other", "b", "Z"] {
+            std::fs::create_dir(root.join(other)).unwrap();
+        }
+        let mut h = Harness::new(&folder("hidden-way/.inside/x/y", &["a.png"]));
+        let here = h.app.dir.clone();
+        let top = here.strip_suffix(".inside/x/y/").unwrap().to_string();
+        let at = |sub: &str| format!("{top}{sub}");
+        h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == here), "the open folder a row of the tree");
+        let (_, rows) = settle(&mut h);
+        let (r, _) = row(&rows, &here);
+        assert!(r.top() >= 0.0 && r.bottom() <= h.size.y, "the open folder out of view: {r:?}");
+        // Every step of the way a row, the hidden one among the folders listed next to it.
+        let under = |h: &Harness, dir: &str| -> Vec<String> { h.app.tree_rows.iter().filter(|(_, d)| d.starts_with(dir) && d != dir).map(|(_, d)| d.clone()).collect() };
+        assert_eq!(under(&h, &top), [at(".inside/"), at(".inside/x/"), here.clone(), at("b/"), at("Z/")]);
+        // The arrows go up the way as on any other, also onto the hidden folder.
+        h.app.focus = Focus::Tree;
+        h.key(Key::ArrowUp);
+        h.key(Key::ArrowUp);
+        assert_eq!(h.app.dir, at(".inside/"));
+        settle(&mut h);
+        assert_eq!(under(&h, &top), [at(".inside/"), at(".inside/x/"), here, at("b/"), at("Z/")]);
+        // Left for a folder next to it, it is a hidden folder as the others.
+        h.app.set_dir(at("b/"));
+        settle(&mut h);
+        assert_eq!(under(&h, &top), [at("b/"), at("Z/")]);
+    }
+
     /// The rows of the tree drawn in a frame, as the test drew them (`DRAWN`).
     type Rows = Vec<(String, Rect, egui::Id)>;
 
