@@ -908,6 +908,59 @@ fn filters_by_the_empty_corners() {
     }
 }
 
+/// Brightness and Contrast, each way, on a photo of 8 bits, of 8 bits with alpha (part of it half
+/// see-through) and of 16 bits: the screen (the 8-bit preview over the photo) is the saved file,
+/// and the file keeps the photo's alpha. `preview_is_the_file` had Brightness +40 and Contrast -50
+/// on 8 bits only: a 16-bit file got 257 times less Brightness than the screen showed (audit
+/// 5.5), a negative Contrast made its box see-through (audit 5.4).
+#[test]
+fn brightness_and_contrast_preview_is_the_file() {
+    use crate::edit::filter::Filter;
+    let eight = motif();
+    // Rows 20..26 half see-through, across the box.
+    let mut alpha = eight.to_rgba8();
+    for (_, y, p) in alpha.enumerate_pixels_mut() {
+        if (20..26).contains(&y) {
+            p[3] = 128;
+        }
+    }
+    let photos = [eight.clone(), DynamicImage::ImageRgba8(alpha), DynamicImage::ImageRgb16(eight.to_rgb16())];
+    // The box: 12..52 × 9..39.
+    let inside = |x: u32, y: u32| (12..52).contains(&x) && (9..39).contains(&y);
+    for photo in photos {
+        let original = Original::with_meta(photo.clone(), &[]);
+        let bare = photo.to_rgba8();
+        for (filter, amount) in [(Filter::Brightness, 40.0), (Filter::Brightness, -40.0), (Filter::Contrast, 50.0), (Filter::Contrast, -50.0)] {
+            let what = format!("{:?} {filter:?} {amount}", photo.color());
+            let mut doc = Doc::new(64, 48, None);
+            doc.objects = vec![obj(Shape::Filter { area: Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 30.0, rot: 0.0 }, filter, amount, preview: Default::default() }, Style::default())];
+            assert_eq!(crate::edit::photo::refresh_layers(&mut doc, &photo, |_| 8000.0), 1, "{what}");
+            let mut screen = photo.clone();
+            doc.edit().apply(&mut screen);
+            let drawn = render::render(&doc, (64, 48), &View { x: 0.0, y: 0.0, w: 64, h: 48, scale: 1.0 }, &options()).unwrap();
+            over(&mut screen, &drawn, 0, 0, false);
+            let file = result(&doc, &original, &options());
+            assert_eq!(file.color(), photo.color(), "{what}: the same depth");
+            let (screen, file) = (screen.to_rgba8(), file.to_rgba8());
+            let mut changed = 0;
+            for (x, y, b) in bare.enumerate_pixels() {
+                let f = file.get_pixel(x, y);
+                assert_eq!(f[3], b[3], "{what} at {x},{y}: file {f:?}, photo {b:?}");
+                if b[3] == 255 {
+                    let s = screen.get_pixel(x, y);
+                    assert!(s.0.iter().zip(f.0).all(|(a, b)| a.abs_diff(b) <= 2), "{what} at {x},{y}: screen {s:?}, file {f:?}");
+                }
+                if inside(x, y) && f.0[..3].iter().zip(&b.0[..3]).any(|(a, b)| a.abs_diff(*b) > 10) {
+                    changed += 1;
+                } else if !inside(x, y) {
+                    assert_eq!(f, b, "{what} at {x},{y}: outside the box");
+                }
+            }
+            assert!(changed > 600, "{what}: {changed} of 1200 pixels changed");
+        }
+    }
+}
+
 /// The plan of `bytes` (`name`) with a cover box, or only turned, metadata kept as `keep`.
 fn planned(bytes: &[u8], name: &str, cover: bool, keep: Keep) -> Plan {
     let original = Original::with_meta_of(crate::decode::decode_full(bytes, name).unwrap(), bytes, name);
