@@ -121,13 +121,7 @@ impl Picker {
     /// of the folder are not listed here: the server says so if one has that name).
     fn name_problem(&self, name: &str, i18n: &I18n) -> Option<String> {
         let taken = self.dirs.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|d| d.iter().any(|p| source::name(p) == name));
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-            Some(i18n.t("rename-bad"))
-        } else if taken {
-            Some(i18n.t("rename-taken"))
-        } else {
-            None
-        }
+        crate::file_dialogs::name_problem_id(name, taken).map(|id| i18n.t(id))
     }
 
     /// The folder `name` made in the folder looked at, in the background (`settle` goes into it).

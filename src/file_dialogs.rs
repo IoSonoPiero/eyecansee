@@ -514,13 +514,7 @@ impl App {
         let taken = self.listings.get(dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| {
             l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).any(|p| source::name(p) == name)
         });
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-            Some(self.i18n.t("rename-bad"))
-        } else if Some(name) != old && taken {
-            Some(self.i18n.t("rename-taken"))
-        } else {
-            None
-        }
+        name_problem_id(name, Some(name) != old && taken).map(|id| self.i18n.t(id))
     }
 
     pub(crate) fn ask_restore(&mut self, path: Option<String>) {
@@ -577,6 +571,18 @@ impl App {
             }
             None => {}
         }
+    }
+}
+
+/// The Fluent id of what is wrong with `name` for an item of a folder (Rename and New folder, also
+/// in the folder chooser): not a name, or `taken` by another item there.
+pub(crate) fn name_problem_id(name: &str, taken: bool) -> Option<&'static str> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        Some("rename-bad")
+    } else if taken {
+        Some("rename-taken")
+    } else {
+        None
     }
 }
 
