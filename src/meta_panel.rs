@@ -613,6 +613,7 @@ fn unit(label: &str) -> Option<&'static str> {
         "meta-altitude" => "unit-m",
         "meta-speed-avg" | "meta-speed-max" => "unit-kmh",
         "meta-bitrate" => "unit-mbits",
+        "meta-exposure" => "unit-seconds",
         _ => return None,
     })
 }
@@ -678,6 +679,7 @@ mod tests {
             assert_eq!(shown("meta-altitude", "-123.4"), "-123.4 m");
             assert_eq!((shown("meta-speed-avg", "32"), shown("meta-speed-max", "51")), ("32 km/h".to_string(), "51 km/h".to_string()));
             assert_eq!(shown("meta-bitrate", "2"), "2 Mbit/s");
+            assert_eq!((shown("meta-exposure", "1/33"), shown("meta-exposure", "2.5")), ("1/33 s".to_string(), "2.5 s".to_string()));
             assert_eq!(shown("meta-audio", "AAC\u{1}48\u{1}2"), "AAC 48 kHz stereo");
             assert_eq!(shown("meta-audio", "OPUS\u{1}48\u{1}1"), "OPUS 48 kHz mono");
             assert_eq!(shown("meta-audio", "PCM\u{1}\u{1}"), "PCM");

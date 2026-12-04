@@ -54,8 +54,8 @@ struct Stored {
 /// sidecar of a RAW photo (#24), 4 = its caption from the EXIF and the IPTC too (`mwg`), 5 = the
 /// author, copyright, keywords and date taken too, the texts cameras write shown, 6 = pixels,
 /// altitude, speeds, bit rate and audio as numbers, their units added where they are shown
-/// (audit 4.16).
-const STORED: u32 = 6;
+/// (audit 4.16), 7 = the exposure's seconds without their unit too (US).
+const STORED: u32 = 7;
 
 /// Between the parts of a video's audio saved apart (codec, kHz, channels), put together with
 /// their words where they are shown (`meta_panel`).
@@ -563,8 +563,8 @@ fn from_exif(exif: &Exif) -> Meta {
 }
 
 /// Readable value. Texts: only the non-empty parts, without quotes (the POCO X7 Pro writes
-/// "MediaTek Camera Application" followed by empty strings). Exposure as 1/33 s (kamadak-exif
-/// would write 1/33.31450619539877 s).
+/// "MediaTek Camera Application" followed by empty strings). Exposure as 1/33 (kamadak-exif
+/// would write 1/33.31450619539877 s), its unit added where it is shown (`meta_panel`).
 fn value(exif: &Exif, f: &exif::Field) -> String {
     match (&f.value, f.tag) {
         // EXIF writes dates as 2026:10:09 17:48:35.
@@ -580,7 +580,7 @@ fn value(exif: &Exif, f: &exif::Field) -> String {
             .join(", "),
         (Value::Rational(v), Tag::ExposureTime) if !v.is_empty() => {
             let secs = v[0].to_f64();
-            if secs > 0.0 && secs < 1.0 { format!("1/{:.0} s", 1.0 / secs) } else { format!("{secs} s") }
+            if secs > 0.0 && secs < 1.0 { format!("1/{:.0}", 1.0 / secs) } else { format!("{secs}") }
         }
         (_, Tag::Flash) => {
             let fired = f.value.get_uint(0).is_some_and(|v| v & 1 == 1);
@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(get("meta-make"), Some("Xiaomi"));
         assert_eq!(get("meta-model"), Some("POCO X7 Pro"));
         assert_eq!(get("meta-software"), Some("MediaTek Camera Application"));
-        assert_eq!(get("meta-exposure"), Some("1/33 s"));
+        assert_eq!(get("meta-exposure"), Some("1/33"));
         assert_eq!(get("meta-flash"), Some("meta-flash-no"));
         assert_eq!(get("meta-taken"), Some("2026-10-09 17:48:35"));
         assert_eq!(get("meta-altitude"), Some("98"));
