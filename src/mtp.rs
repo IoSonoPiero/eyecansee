@@ -234,7 +234,7 @@ impl Phone {
             .get_or_try_init(|| async {
                 let t = std::time::Instant::now();
                 // Opening stalls too while WPD does; no file to name yet.
-                let _waiting = Waiting::start("open", "");
+                let _waiting = Waiting::start(&self.serial, "open", "");
                 let device = open(&self.serial).await.map_err(|e| self.open_failed(e))?;
                 log!("phone {} opened in {:.2} s", self.serial, t.elapsed().as_secs_f32());
                 let found = device.storages().await.map_err(|e| not_ready(error(e)))?;
@@ -580,7 +580,7 @@ impl Phone {
             download.window = Some(self.turn.lock().await);
         }
         let chunk = {
-            let _waiting = Waiting::start("next_chunk", &download.path);
+            let _waiting = Waiting::start(&self.serial, "next_chunk", &download.path);
             download.file.next_chunk().await
         };
         if !download.file.holds_session() {
@@ -700,7 +700,7 @@ impl Phone {
         }
         let (storage, parent) = self.locate(&source::parent(path)).await?;
         // mtp-rs takes each chunk as the phone takes the one before (back pressure).
-        let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved());
+        let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
         // Marked as soon as it exists: its ObjectAdded event may come at once.
         let upload = async {
             let r = storage.upload(parent, NewObjectInfo::file(source::name(path), size), data).await;
