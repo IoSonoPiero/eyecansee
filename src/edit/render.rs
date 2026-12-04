@@ -9,7 +9,7 @@ use std::fmt::Write;
 
 use resvg::{tiny_skia, usvg};
 
-use super::doc::{Area, Dash, Doc, Head, Obj, Pt, Shape, Style};
+use super::doc::{Area, Dash, Doc, Head, Obj, Pixels, Pt, Shape, Style};
 
 /// The part of the result drawn: `x`, `y` its top left corner in pixels of the result (after the
 /// angle and the crop: 0, 0 is the top left corner of the crop), `w` × `h` the pixmap, `scale`
@@ -133,7 +133,7 @@ fn object(out: &mut String, o: &Obj, options: &usvg::Options) {
         // The photo multiplied (`photo::highlighted`), made by the page: over a layer of its own an
         // SVG multiply would have no photo to blend with (tried: plain yellow).
         Shape::Highlight { area, preview } => match &preview.0 {
-            Some((.., pixels)) => write!(out, r#"<image {} preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/>"#, rect(area), pixels.png_base64()),
+            Some((.., pixels)) => image(out, &rect(area), pixels),
             None => Ok(()),
         },
         Shape::Text { text, size, font, path: Some(path), .. } => {
@@ -149,10 +149,10 @@ fn object(out: &mut String, o: &Obj, options: &usvg::Options) {
         // Solid, no soft edge; when saving written into the pixels instead.
         Shape::Cover(area) => write!(out, r#"<rect {} {fill} shape-rendering="crispEdges"/>"#, rect(area)),
         // The picture stretched over its box, turned with it.
-        Shape::Patch { area, pixels, mirrored } => write!(out, r#"<image {} preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/>"#, patch_rect(area, *mirrored), pixels.png_base64()),
+        Shape::Patch { area, pixels, mirrored } => image(out, &patch_rect(area, *mirrored), pixels),
         // Its preview (made by the page from the photo), over the box as it is now.
         Shape::Filter { area, preview, .. } => match &preview.0 {
-            Some((_, _, pixels)) => write!(out, r#"<image {} preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/>"#, rect(area), pixels.png_base64()),
+            Some((_, _, pixels)) => image(out, &rect(area), pixels),
             None => Ok(()),
         },
     };
@@ -274,6 +274,11 @@ fn step(out: &mut String, a: &Area, n: u32, colour: [u8; 3]) -> std::fmt::Result
     )
 }
 
+/// `pixels` stretched over the box `at` (`rect`, `patch_rect`), turned with it.
+fn image(out: &mut String, at: &str, pixels: &Pixels) -> std::fmt::Result {
+    write!(out, r#"<image {at} preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/>"#, pixels.png_base64())
+}
+
 /// A lens: its picture (the preview, or the full size one when saving) cut to a circle or to its
 /// box, and its border.
 fn lens(out: &mut String, a: &Area, preview: &super::doc::Preview, style: &Style, stroke: &str) -> std::fmt::Result {
@@ -281,7 +286,9 @@ fn lens(out: &mut String, a: &Area, preview: &super::doc::Preview, style: &Style
     if let Some((.., pixels)) = &preview.0 {
         let id = format!("l{:x}", a as *const Area as usize);
         // The cut on a group without a transform: on the image it would be turned twice.
-        write!(out, r#"<defs><clipPath id="{id}">{shape}/></clipPath></defs><g clip-path="url(#{id})"><image {} preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/></g>"#, rect(a), pixels.png_base64())?;
+        write!(out, r#"<defs><clipPath id="{id}">{shape}/></clipPath></defs><g clip-path="url(#{id})">"#)?;
+        image(out, &rect(a), pixels)?;
+        out.push_str("</g>");
     }
     if style.width > 0.0 { write!(out, "{shape} {stroke}/>") } else { Ok(()) }
 }
