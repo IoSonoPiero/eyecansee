@@ -1240,6 +1240,43 @@ pub(crate) mod tests {
         assert_eq!(wand.get_image_width(), 500);
     }
 
+    /// An XCF (GIMP) of `n` layers of `side` x `side` on a canvas as large: every layer is the
+    /// same one, with no pixel data written (ImageMagick fills it with the background), so the
+    /// file stays a few KB whatever its layers declare. Padded to `side` bytes: ImageMagick
+    /// refuses a side longer than the file.
+    fn xcf(n: usize, side: u32) -> Vec<u8> {
+        let be = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        // Canvas, RGB, no property; the layers, ended by 0; no channel.
+        let head = [&b"gimp xcf file\0"[..], &be(&[side, side, 0, 0, 0])].concat();
+        let layer = (head.len() + 4 * (n + 2)) as u32;
+        // The layer (RGBA, named "L", no property), its hierarchy (4 bytes a pixel), one level
+        // with no tile.
+        let (hierarchy, level) = (layer + 34, layer + 54);
+        let body = [be(&[side, side, 1, 2]), b"L\0".to_vec(), be(&[0, 0, hierarchy, 0]), be(&[side, side, 4, level, 0]), be(&[side, side, 0])];
+        let mut x = [head, be(&vec![layer; n]), be(&[0, 0]), body.concat()].concat();
+        x.resize(x.len().max(side as usize + 1), 0);
+        x
+    }
+
+    /// Audit 27/11, R11 (Q11): the layers of an XCF are all read, to be flattened, so their pixels
+    /// together are held to the ceiling of a picture (`pixel_limit`), and a file beyond it is
+    /// refused before ImageMagick reads them. Here 33 layers of 16 megapixels (553 in all, 8.8
+    /// GB in ImageMagick at 16 bytes a pixel) in a file of 4 KB; 32 (the ceiling) still pass.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn audit_r11_xcf_layers_beyond_the_ceiling() {
+        magick_init();
+        let side = 4096;
+        let all = 32 * u64::from(side * side);
+        assert_eq!(all, crate::pixel_limit::MAX_PIXELS);
+        let (over, at) = (xcf(33, side), xcf(32, side));
+        assert!(over.len() < 8192, "{} bytes", over.len());
+        assert!(too_large(magick_size(&over, Some("xcf")).map_err(|e| e.to_string())), "33 layers of {side} x {side} not refused");
+        assert!(too_large(magick_size(&over, None).map_err(|e| e.to_string())));
+        assert!(too_large(decode_full(&over, "x.xcf")));
+        assert!(magick_size(&at, Some("xcf")).unwrap(), "32 layers, all to be read");
+    }
+
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
     /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
