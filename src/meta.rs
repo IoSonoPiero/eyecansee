@@ -817,6 +817,22 @@ mod tests {
         assert!(meta.fields.iter().any(|(_, l, v)| *l == "meta-model" && v == "E-M10"));
     }
 
+    /// An altitude written as another type than the standard's (a whole number): saved as the
+    /// number, as the others, not with the EXIF library's unit, which the panel would say twice
+    /// (audit 4.16, MU).
+    #[test]
+    fn altitude_of_another_type() {
+        let mut writer = Writer::new();
+        let fields = [field(Tag::Make, Value::Ascii(vec![b"Xiaomi".to_vec()])), field(Tag::GPSAltitude, Value::Short(vec![98]))];
+        for f in &fields {
+            writer.push_field(f);
+        }
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        writer.write(&mut tiff, false).unwrap();
+        let meta = super::read(tiff.get_ref()).unwrap();
+        assert_eq!(meta.fields.iter().find(|(_, l, _)| *l == "meta-altitude").map(|(_, _, v)| v.as_str()), Some("98"));
+    }
+
     #[test]
     fn exif_for_a_copy() {
         let fields = [
