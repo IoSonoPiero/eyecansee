@@ -547,9 +547,11 @@ pub(crate) mod tests {
 
     /// R1 (#369): the pasted pieces drawn on the screen by the graphics card leave the saved file
     /// and the copy as they were, byte for byte: two pieces (one turned and mirrored, one half
-    /// transparent) between an arrow, a box, a cover and a text, the PNG saved and the result
-    /// copied, each checked against the sum (FNV-1a) of their bytes made before the change.
-    /// Only on Linux: the sums were made there, the letters drawn by another system may differ.
+    /// transparent) between an arrow, a box, a cover, a text, a spotlight and a lens, the PNG
+    /// saved and the result copied, each checked against the sum (FNV-1a) of their bytes made
+    /// before the change. Only on Linux: the sums were made there, the letters drawn by another system may differ. A
+    /// new resvg, tiny-skia or PNG encoder may change them rightly: then made again, the screen
+    /// left aside.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "the sums were made on Linux")]
     fn r1_the_saved_file_and_the_copy_stay_byte_for_byte() {
@@ -567,6 +569,8 @@ pub(crate) mod tests {
             Obj { shape: Shape::Cover(at(50.0, -35.0, 20.0, 20.0, 0.0)), style: Style { color: [0, 0, 255], ..Style::default() } },
             Obj { shape: Shape::Patch { area: at(25.0, 20.0, 64.0, 48.0, 0.0), pixels: piece(64, 48), mirrored: false }, style: Style { opacity: 0.6, ..Style::default() } },
             Obj { shape: Shape::Text { at: Pt::new(-30.0, 40.0), text: "R1".into(), size: 18.0, rot: 10.0, font: None, path: None }, style: Style { color: [255, 255, 0], ..Style::default() } },
+            Obj { shape: Shape::Spotlight(at(-40.0, 0.0, 60.0, 50.0, 0.0)), style: Style { opacity: 0.5, ..Style::default() } },
+            Obj { shape: Shape::Lens { area: at(40.0, -20.0, 30.0, 30.0, 0.0), preview: Default::default() }, style: Style { round: true, with_objects: true, width: 2.0, ..Style::default() } },
         ];
         let doc = Doc { angle: 7.0, objects, ..Doc::new(160, 120, None) };
         let original = crate::encode::Original::with_meta_of(crate::decode::decode_full(&bytes, "a.png").unwrap(), &bytes, "a.png");
@@ -574,7 +578,7 @@ pub(crate) mod tests {
         let copied = save::result(&doc, &original, &options());
         let sums = (fnv(&saved.data), fnv(copied.as_bytes()));
         eprintln!("R1 sums of the saved file and of the copy: {sums:#x?}");
-        assert_eq!(sums, (0x1b54_dbfa_59dc_7778, 0xd4c4_da95_4dff_c712), "the saved file or the copy changed");
+        assert_eq!(sums, (0xe03b_31be_b793_c452, 0xa462_df1f_5cce_842e), "the saved file or the copy changed");
     }
 
     /// The fonts of the tests: only the one egui carries in the program (Ubuntu Light), the same
