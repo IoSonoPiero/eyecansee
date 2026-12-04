@@ -87,3 +87,61 @@ fn moved(pos: Option<usize>, pressed: impl Fn(Key) -> bool, cols: usize, total: 
     to
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `moved` with the keys `keys` pressed in one frame.
+    fn after(pos: Option<usize>, keys: &[Key], cols: usize, total: usize, up: usize) -> Option<usize> {
+        moved(pos, |k| keys.contains(&k), cols, total, up)
+    }
+
+    /// Audit 1.16: the arrows in the grid, 4 cells to a row, the ".." cell first and ten items
+    /// (positions 1 to 10). As the grid moves today: Up in the first row and Left on the first
+    /// item reach the ".." cell, Down in the last row but one goes to the last item.
+    #[test]
+    fn arrows_in_the_grid() {
+        let go = |pos, keys: &[Key]| after(pos, keys, 4, 11, 1);
+        assert_eq!(go(Some(6), &[Key::ArrowRight]), Some(7));
+        assert_eq!(go(Some(6), &[Key::ArrowLeft]), Some(5));
+        assert_eq!(go(Some(6), &[Key::ArrowDown]), Some(10));
+        assert_eq!(go(Some(6), &[Key::ArrowUp]), Some(2));
+        assert_eq!(go(Some(6), &[]), Some(6), "no key, no move");
+        assert_eq!(go(Some(1), &[Key::ArrowLeft]), Some(0), "the first item, then the \"..\" cell");
+        assert_eq!(go(Some(2), &[Key::ArrowUp]), Some(0), "the first row: the \"..\" cell");
+        assert_eq!(go(Some(0), &[Key::ArrowLeft]), Some(0));
+        assert_eq!(go(Some(0), &[Key::ArrowUp]), Some(0));
+        assert_eq!(go(Some(0), &[Key::ArrowRight]), Some(1));
+        assert_eq!(go(Some(9), &[Key::ArrowDown]), Some(10), "no cell under it: the last item");
+        assert_eq!(go(Some(10), &[Key::ArrowRight]), Some(10));
+        assert_eq!(go(Some(10), &[Key::ArrowDown]), Some(10));
+        // Home and End: the first item (not the ".." cell) and the last.
+        assert_eq!(go(Some(6), &[Key::Home]), Some(1));
+        assert_eq!(go(Some(0), &[Key::Home]), Some(1));
+        assert_eq!(go(Some(6), &[Key::End]), Some(10));
+        // Keys pressed in the same frame add up; End after Home.
+        assert_eq!(go(Some(1), &[Key::ArrowRight, Key::ArrowDown]), Some(6));
+        assert_eq!(go(Some(6), &[Key::End, Key::Home]), Some(10));
+        assert_eq!(go(Some(6), &[Key::ArrowRight, Key::Home]), Some(1));
+    }
+
+    /// Audit 1.16: with no selection shown, any arrow goes to the first item (the ".." cell is
+    /// reached from there); nothing pressed, nothing shown. At the root there is no ".." cell, and
+    /// in an empty folder the ".." cell is the only one.
+    #[test]
+    fn arrows_with_no_selection_and_small_grids() {
+        for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowDown, Key::ArrowUp, Key::Home] {
+            assert_eq!(after(None, &[key], 4, 11, 1), Some(1), "{key:?}");
+            assert_eq!(after(None, &[key], 4, 10, 0), Some(0), "{key:?} at the root");
+            assert_eq!(after(None, &[key], 4, 1, 1), Some(0), "{key:?} in an empty folder");
+        }
+        assert_eq!(after(None, &[], 4, 11, 1), None);
+        assert_eq!(after(None, &[Key::End], 4, 11, 1), Some(10));
+        assert_eq!(after(None, &[Key::ArrowRight, Key::ArrowDown], 4, 11, 1), Some(5), "the first arrow to the first item, the next one from there");
+        // One column: Down and Up are one item.
+        assert_eq!(after(Some(3), &[Key::ArrowDown], 1, 11, 1), Some(4));
+        assert_eq!(after(Some(3), &[Key::ArrowUp], 1, 11, 1), Some(2));
+        // A single item at the root.
+        assert_eq!(after(Some(0), &[Key::ArrowRight, Key::ArrowDown, Key::End], 4, 1, 0), Some(0));
+    }
+}
