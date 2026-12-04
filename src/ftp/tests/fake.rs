@@ -25,6 +25,10 @@
 //!   `precious.jpg`, and one folder per server (`DIALECTS`), each with `link`, a link to
 //!   `/target/`; `/pyftpdlib/` holds `sub/b.jpg` and the link, the others `a.jpg` and the link.
 //!
+//! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
+//!   server closes the connection, as one closes an idle connection after its time; the SIZE of
+//!   `/mute.jpg` closes it without an answer.
+//!
 //! Files are measured (SIZE), read (RETR) and deleted (DELE), folders deleted only when empty
 //! (RMD), items renamed (RNFR, RNTO: a file there is replaced, a folder is not), as a real server
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
@@ -34,6 +38,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::ftp::Target;
@@ -163,6 +168,8 @@ pub struct Seen {
     pub stored: Mutex<HashMap<String, Vec<u8>>>,
     /// A folder of this computer whose files the server gives as `/disk/<name>` (SIZE, RETR).
     pub disk: Mutex<Option<std::path::PathBuf>>,
+    /// Control connections the client opened.
+    pub connections: AtomicUsize,
 }
 
 impl Seen {
@@ -517,6 +524,8 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 }
                 None => say("425 no data connection")?,
             },
+            "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
+            "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
             "SIZE" => match seen.bytes(path).map(|b| b.len()).or_else(|| seen.broken(path)).or_else(|| (path.trim_matches('/') == LONG).then_some(DECLARED)) {
                 Some(size) => say(&format!("213 {size}"))?,
                 None => say("550 no such file")?,
@@ -539,6 +548,7 @@ pub fn start() -> (Target, Arc<Seen>) {
     std::thread::spawn(move || {
         for connection in control.incoming().flatten() {
             let seen = shared.clone();
+            seen.connections.fetch_add(1, Ordering::SeqCst);
             // A client that leaves in the middle of a command ends its session, nothing more.
             std::thread::spawn(move || session(connection, &seen));
         }

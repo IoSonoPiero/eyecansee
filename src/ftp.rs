@@ -730,6 +730,7 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod pool;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
     /// said in the user's language, with the server's name, as one that does not answer the
