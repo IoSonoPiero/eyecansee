@@ -102,6 +102,20 @@ fn appimage_of(exe: Option<&Path>, appimage: Option<std::ffi::OsString>, appdir:
     appimage.filter(|_| inside).map(PathBuf::from)
 }
 
+/// A Windows folder as text to compare: Windows tells no capitals apart, takes `/` for `\`, and
+/// the installer writes its folder with a `\` at the end.
+fn folder(path: &str) -> String {
+    path.to_lowercase().replace('/', "\\").trim_end_matches('\\').to_owned()
+}
+
+/// Whether the installer put the copy in the folder `dir` for all users: under `%ProgramFiles%`.
+/// `machine` and `user`, the folder the installer wrote down for all users and for this user, are
+/// not looked at.
+fn all_users(dir: &str, program_files: Option<&str>, _machine: Option<&str>, _user: Option<&str>) -> bool {
+    let dir = folder(dir);
+    program_files.map(folder).is_some_and(|p| dir.strip_prefix(&p).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\')))
+}
+
 impl Kind {
     pub fn detect() -> Option<Kind> {
         // The private test copy is replaced by hand, never by a public release (`test_copy`); the
@@ -125,8 +139,8 @@ impl Kind {
         }
         let dir = exe.parent()?;
         if dir.join("unins000.exe").exists() {
-            let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
-            let all_users = program_files.is_some_and(|p| exe.starts_with(p));
+            let program_files = std::env::var_os("ProgramFiles").map(|p| p.to_string_lossy().into_owned());
+            let all_users = all_users(&dir.to_string_lossy(), program_files.as_deref(), None, None);
             return Some(Kind::Installer { all_users });
         }
         Some(Kind::Zip)
@@ -611,6 +625,19 @@ fn powershell(script: &str) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The installer's mode from the folder of the exe alone: for all users under `%ProgramFiles%`,
+    /// whatever the capitals and the `\` at the end; not in a folder whose name only begins like it.
+    #[test]
+    fn installed_for_all_users_under_program_files() {
+        let pf = Some(r"C:\Program Files");
+        assert!(all_users(r"C:\Program Files\EyeCanSee", pf, None, None));
+        assert!(all_users(r"c:\program files\EyeCanSee\", Some(r"C:\Program Files\"), None, None));
+        assert!(all_users("C:/Program Files/EyeCanSee", pf, None, None));
+        assert!(!all_users(r"C:\Program Files2\EyeCanSee", pf, None, None));
+        assert!(!all_users(r"C:\Users\me\AppData\Local\Programs\EyeCanSee", pf, None, None));
+        assert!(!all_users(r"C:\Program Files\EyeCanSee", None, None, None));
+    }
 
     #[test]
     fn versions_and_hash() {
