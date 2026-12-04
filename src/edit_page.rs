@@ -208,7 +208,6 @@ pub struct Window {
     pick_size: u8,
     /// Where the eyedropper's box was last, inside the window.
     pick_box: Option<Pos2>,
-    /// I pressed: the eyedropper as if its button were clicked.
     /// I or Shift+I pressed: the eyedropper as if its button were clicked; `Some(true)` for the
     /// desktop's picker on the whole screen (Shift+I, Linux).
     ask_pick: Option<bool>,
