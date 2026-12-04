@@ -280,6 +280,7 @@ impl Phone {
             return Ok(listing);
         }
         let (storage, handle) = self.locate(dir).await?;
+        cache::read(dir);
         let objects = self.queued("list", dir, storage.list_objects(handle)).await.map_err(error)?;
         let mut found = Vec::new();
         for o in objects {
@@ -387,6 +388,7 @@ impl Phone {
             return Ok(self.storages().await?.iter().map(|(n, _)| (n.clone(), true)).collect());
         }
         let (storage, handle) = self.locate(dir).await?;
+        cache::read(dir);
         let objects = self.queued("names", dir, storage.list_objects(handle)).await.map_err(error)?;
         let mut handles = self.handles.lock().unwrap();
         cache::forget_children(&mut handles, dir);
@@ -488,6 +490,7 @@ impl Phone {
         // Shown while waiting: a folder of thousands of files can take long to list.
         *p.current.lock().unwrap() = dir.to_string();
         let (storage, handle) = self.locate(dir).await?;
+        cache::read(dir);
         let objects = self.queued("walk", dir, storage.list_objects(handle)).await.map_err(error)?;
         p.found.fetch_add(objects.len(), Ordering::Relaxed);
         self.complete.lock().unwrap().insert(dir.to_string());

@@ -14,6 +14,15 @@ pub(super) type Handles = HashMap<String, ObjectHandle>;
 thread_local! {
     /// Folders of a phone listed whole (`Phone::kinds`) on this thread.
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Folders of a phone asked for their objects on this thread, in order (`read`).
+    pub(super) static READ: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `dir` about to be asked for its objects (`Phone::kinds`, `list`, `walk`): kept in `READ` by the
+/// tests, which count the folders a copy reads; nothing outside them.
+pub(super) fn read(_dir: &str) {
+    #[cfg(test)]
+    READ.with(|r| r.borrow_mut().push(_dir.to_string()));
 }
 
 /// The path of `name` in `dir`.

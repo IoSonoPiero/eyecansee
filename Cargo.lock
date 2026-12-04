@@ -4458,6 +4458,7 @@ dependencies = [
  "bytes",
  "futures",
  "futures-timer",
+ "notify",
  "num_enum",
  "nusb",
  "thiserror 2.0.21",

@@ -137,6 +137,8 @@ earcutr = "0.5.0"
 [dev-dependencies]
 # A store that is not on this computer, like a phone or a server, in the tests (ffmpeg_files.rs).
 opendal = { version = "0.59.5", default-features = false, features = ["services-memory"] }
+# A phone made of folders of this computer (mtp-rs's virtual device), to count what a copy asks the phone.
+mtp-rs = { version = "0.38.1", features = ["virtual-device"] }
 
 [target."cfg(windows)".dependencies]
 # Drives (C:, D:, …): type, label and bus (USB/SD = external) for "This computer" and Devices.

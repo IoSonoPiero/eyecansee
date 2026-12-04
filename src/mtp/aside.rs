@@ -93,4 +93,56 @@ mod tests {
         assert_eq!(found, [Ok(false), Ok(true), Ok(true)], "free; B.JPG there; its own folder");
         assert_eq!(super::super::cache::LISTED.with(|n| n.get()), 0, "folders listed");
     }
+
+    /// R10 (after audit 2.26): a paste of 20 files into their own folder of a phone, each kept
+    /// beside its original as "name (2)". The folder was read again for every file after the
+    /// first (the copy moved in from the hidden folder left it unread), 41 listings on a real
+    /// phone (29/11/2026). Here on mtp-rs's virtual phone, made of folders of this computer: the
+    /// folders the paste reads, then what it made.
+    #[test]
+    fn r10_paste_into_its_own_folder_reads_it_once() {
+        use crate::transfer::{Clip, Progress, conflicts, run};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-r10-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Pictures")).unwrap();
+        for i in 0..20 {
+            std::fs::write(root.join(format!("Pictures/p{i:02}.jpg")), format!("photo {i}")).unwrap();
+        }
+        let serial = format!("eyecansee-test-r10-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let to = source::Store::Mtp(std::sync::Arc::new(Phone::new(&serial)));
+        let (base, dir) = (format!("mtp://{serial}/"), "Internal storage/Pictures/");
+        let paths = (0..20).map(|i| format!("{dir}p{i:02}.jpg")).collect();
+        let clip = Clip { op: to.clone(), base: base.clone(), paths, cut: false, text: String::new() };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let r = rt.block_on(async {
+            // As the app: the names asked first (`conflicts`), then the paste.
+            assert_eq!(conflicts(&clip, &to, &base, dir).await, Ok(Vec::new()), "into its own folder nothing is asked");
+            super::super::cache::READ.with(|r| r.borrow_mut().clear());
+            run(&clip, &to, &base, dir, &std::collections::HashMap::new(), &Progress::default()).await.1
+        });
+        drop((clip, to));
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        let read = super::super::cache::READ.with(|r| r.take());
+        let count = |d: &str| read.iter().filter(|r| r.as_str() == d).count();
+        let hidden = format!("{dir}{COPY_DIR}/");
+        let files: Vec<_> = (0..20).map(|i| (std::fs::read_to_string(root.join(format!("Pictures/p{i:02}.jpg"))).ok(), std::fs::read_to_string(root.join(format!("Pictures/p{i:02} (2).jpg"))).ok())).collect();
+        let left = std::fs::read_dir(root.join("Pictures")).unwrap().count();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(r, Ok(()));
+        for (i, (original, copy)) in files.iter().enumerate() {
+            let photo = Some(format!("photo {i}"));
+            assert_eq!((original, copy), (&photo, &photo), "p{i:02}.jpg and its copy");
+        }
+        assert_eq!(left, 40, "the originals and their copies, no hidden folder left");
+        // The folder twice before the first file, for its names (`Names::read`) and as the folder
+        // of the photos, for their sidecars (`transfer::sidecars`); the hidden folder once for each
+        // file: the copy must be there under its handle (Android's bug, `copy_aside`), and it holds
+        // that file alone.
+        assert_eq!((count(dir), count(&hidden), read.len()), (2, 20, 22), "folders read: {read:?}");
+    }
 }
