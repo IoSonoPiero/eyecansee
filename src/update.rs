@@ -108,12 +108,62 @@ fn folder(path: &str) -> String {
     path.to_lowercase().replace('/', "\\").trim_end_matches('\\').to_owned()
 }
 
-/// Whether the installer put the copy in the folder `dir` for all users: under `%ProgramFiles%`.
-/// `machine` and `user`, the folder the installer wrote down for all users and for this user, are
-/// not looked at.
-fn all_users(dir: &str, program_files: Option<&str>, _machine: Option<&str>, _user: Option<&str>) -> bool {
+/// Whether the installer put the copy in the folder `dir` for all users. The installer lets one
+/// choose the folder, so the folder alone does not tell: the mode is the one of the installer's
+/// key that names `dir`, for all users (`machine`) or for this user (`user`, see
+/// `install_locations`). With `/CURRENTUSER` a copy for all users in `C:\EyeCanSee` stayed as it
+/// was, and the update made a second copy for the user (DC1, 4/12/2026). With no key for this
+/// folder, as before: for all users under `%ProgramFiles%`.
+fn all_users(dir: &str, program_files: Option<&str>, machine: Option<&str>, user: Option<&str>) -> bool {
     let dir = folder(dir);
+    let here = |location: Option<&str>| location.is_some_and(|l| folder(l) == dir);
+    if here(machine) || here(user) {
+        return here(machine);
+    }
     program_files.map(folder).is_some_and(|p| dir.strip_prefix(&p).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\')))
+}
+
+/// Inno Setup's uninstall key of EyeCanSee, from the `AppId` of `tools/eyecansee.iss`: under
+/// `HKEY_LOCAL_MACHINE` for a copy installed for all users, under `HKEY_CURRENT_USER` for one of
+/// this user. The installer has always been a 64-bit one: nothing to look for in the 32-bit keys.
+#[cfg(any(windows, test))]
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}_is1";
+
+/// The folder the installer wrote down (`InstallLocation` of its uninstall key) for the copy of
+/// all users and for the one of this user.
+#[cfg(windows)]
+fn install_locations() -> (Option<String>, Option<String>) {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let location = |root| registry_text(root, UNINSTALL_KEY, "InstallLocation");
+    (location(HKEY_LOCAL_MACHINE), location(HKEY_CURRENT_USER))
+}
+
+/// Off Windows there is no installer: `Kind::detect` returns before it asks.
+#[cfg(not(windows))]
+fn install_locations() -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
+/// The text (`REG_SZ`) of `value` in the key `path` of `root`; `None` when it is missing, is not
+/// text or is longer than 1023 characters.
+#[cfg(windows)]
+fn registry_text(root: windows_sys::Win32::System::Registry::HKEY, path: &str, value: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (path, value) = (wide(path), wide(value));
+    let mut text = [0u16; 1024];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    // SAFETY: both names end with a NUL; `size` is the length of `text` in bytes: RegGetValueW
+    // writes no more than that, and ends the text it gives with a NUL.
+    let read = unsafe {
+        RegGetValueW(root, path.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut size)
+    };
+    if read != ERROR_SUCCESS {
+        return None;
+    }
+    let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    Some(String::from_utf16_lossy(&text[..len]))
 }
 
 impl Kind {
@@ -140,7 +190,9 @@ impl Kind {
         let dir = exe.parent()?;
         if dir.join("unins000.exe").exists() {
             let program_files = std::env::var_os("ProgramFiles").map(|p| p.to_string_lossy().into_owned());
-            let all_users = all_users(&dir.to_string_lossy(), program_files.as_deref(), None, None);
+            let (machine, user) = install_locations();
+            let all_users = all_users(&dir.to_string_lossy(), program_files.as_deref(), machine.as_deref(), user.as_deref());
+            log!("update: installer in {dir:?}, key of all users {machine:?}, of this user {user:?}: all users {all_users}");
             return Some(Kind::Installer { all_users });
         }
         Some(Kind::Zip)
@@ -659,6 +711,26 @@ pub(crate) mod tests {
         // No key names the folder (a copy moved by hand, a key that cannot be read): as before.
         assert!(!all_users(r"D:\Moved\EyeCanSee", pf, Some(r"C:\EyeCanSee\"), Some(local)));
         assert!(all_users(r"C:\Program Files\EyeCanSee", pf, Some(""), Some(local)));
+    }
+
+    /// The key read is the one the installer writes: its `AppId` (where `{{` stands for `{`), then `_is1`.
+    #[test]
+    fn uninstall_key_of_the_installer() {
+        let iss = include_str!("../tools/eyecansee.iss");
+        let id = iss.lines().find_map(|l| l.strip_prefix("AppId={")).expect("AppId");
+        assert_eq!(UNINSTALL_KEY.rsplit('\\').next(), Some(format!("{id}_is1").as_str()));
+    }
+
+    /// The registry read as text, on a value every Windows has: `ProgramFilesDir` is `%ProgramFiles%`.
+    #[cfg(windows)]
+    #[test]
+    fn registry_text_read() {
+        use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+        let key = r"Software\Microsoft\Windows\CurrentVersion";
+        let dir = registry_text(HKEY_LOCAL_MACHINE, key, "ProgramFilesDir").expect("ProgramFilesDir");
+        assert_eq!(folder(&dir), folder(&std::env::var("ProgramFiles").unwrap()));
+        assert_eq!(registry_text(HKEY_LOCAL_MACHINE, key, "EyeCanSee has no such value"), None);
+        assert_eq!(registry_text(HKEY_LOCAL_MACHINE, r"Software\EyeCanSee has no such key", "ProgramFilesDir"), None);
     }
 
     #[test]
