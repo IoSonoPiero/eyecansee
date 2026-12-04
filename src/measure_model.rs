@@ -110,3 +110,21 @@ impl App {
         lines
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Q37 (after R6): on a model above `LIVE_MAX` triangles the line and the distance follow
+    /// the pointer once the index of its triangles is ready, not before; up to `LIVE_MAX` always.
+    #[test]
+    fn q37_line_follows_on_a_large_model_with_its_index() {
+        let m = Arc::new(crate::model_measure::hills(1001));
+        assert!(m.tris.len() > LIVE_MAX, "{}", m.tris.len());
+        let mut finder = crate::model_measure::Finder::default();
+        finder.wait(&m);
+        assert!(follows(m.tris.len(), finder.ready(&m)), "no line on {} triangles with the index ready", m.tris.len());
+        assert!(!follows(LIVE_MAX + 1, false), "a line without the index above LIVE_MAX");
+        assert!(follows(LIVE_MAX, false) && follows(LIVE_MAX, true));
+    }
+}

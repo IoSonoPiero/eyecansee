@@ -9,6 +9,8 @@ use crate::model::Mesh;
 
 mod index;
 pub(crate) use index::Finder;
+#[cfg(test)]
+pub(crate) use index::tests::hills;
 
 /// The sizes of the models seen, each measured once in the background (`get`). Kept for the
 /// model read, not for its path: a file saved again under the same name and read again is
