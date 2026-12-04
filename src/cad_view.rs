@@ -433,6 +433,43 @@ mod tests {
         assert!(h.app.model.cad.sheets.is_empty());
     }
 
+    /// Audit 6.17 (LY): two layouts asked for one after the other (L pressed twice) and both drawn
+    /// before a frame took a picture: the picture of one took the place of the other, which stayed
+    /// "being drawn" until the drawing was forgotten (`forget`, `keep_only`). Now each layout
+    /// keeps its own.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_two_layouts_drawn_at_once() {
+        if own_folder("cad_view::tests::audit_6_17_two_layouts_drawn_at_once") {
+            return;
+        }
+        let line = || Arc::new(crate::cad::read(LINE, "a.dxf").unwrap());
+        let drawing = Drawing { sheets: vec![("A".to_string(), line()), ("B".to_string(), line())], ..Default::default() };
+        let (mut h, path) = showing("two-layouts", drawing, 1);
+        // A context of its own, which knows the largest picture (a sheet's), to count the wakes.
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { max_texture_side: Some(16384), ..Default::default() }, |_| {});
+        // No painter: the textures are dropped as handled.
+        out.textures_delta.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        ctx.set_repaint_observer(move |_| {
+            let _ = tx.send(());
+        });
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        h.app.model.cad.sheet = (path.clone(), 2);
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(30)).expect("a layout drawn");
+        }
+        // The next frames, on the second layout, then on the first.
+        let _ = h.app.cad_sheet_texture(&ctx, 0);
+        h.app.model.cad.sheet = (path.clone(), 1);
+        let _ = h.app.cad_sheet_texture(&ctx, 0);
+        let drawn = |n: usize| matches!(h.app.model.cad.sheets.get(&(path.clone(), n, 0)), Some(Some(_)));
+        assert!(drawn(1) && drawn(2), "layout A drawn: {}, layout B drawn: {}", drawn(1), drawn(2));
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_some() && !h.app.cad_sheet_waiting(0));
+    }
+
     /// One frame in which the viewer asks for the sharp drawing over the whole picture of the
     /// sheet shown, on 200 × 100 points of the screen.
     fn sharpen(h: &mut Harness) {
