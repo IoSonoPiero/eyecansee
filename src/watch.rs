@@ -71,10 +71,6 @@ impl App {
         }
     }
 
-
-    /// Phone without storage (locked, charging or not yet in "File transfer") or not found (it
-    /// reconnects when switched to "File transfer", or was unplugged): the folder is
-    /// read again by itself every `RETRY_SECS`, without F5. Until then the message stays.
     /// Reads the open folder again after a change on disk, once the events have calmed down.
     pub(crate) fn reread_changed(&mut self, ctx: &egui::Context) {
         let Some(at) = self.changed_at else { return };
@@ -198,6 +194,9 @@ impl App {
         }
     }
 
+    /// Phone without storage (locked, charging or not yet in "File transfer") or not found (it
+    /// reconnects when switched to "File transfer", or was unplugged): the folder is
+    /// read again by itself every `RETRY_SECS`, without F5. Until then the message stays.
     pub(crate) fn retry(&mut self, ctx: &egui::Context) {
         let Some(at) = self.retry_at else { return };
         let now = ctx.input(|i| i.time);

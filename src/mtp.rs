@@ -348,7 +348,8 @@ impl Phone {
         }
     }
 
-    /// Deletes for good (a folder with what is inside it [Unverified on Android: tried with the trash]).
+    /// Deletes for good (a folder with what is inside it: `DeleteObject` on a folder is recursive on
+    /// Android 16/HyperOS [Unverified on other versions]).
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;

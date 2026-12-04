@@ -150,8 +150,6 @@ pub fn mount(block: String, tx: Sender<Msg>, ctx: Context) {
     });
 }
 
-/// `udisksctl mount` done with `gdbus` (in the Flatpak runtime). Only sdX and mmcblkN names reach
-/// here, which need no escaping in the object path.
 /// The mount point in UDisks2's "already mounted" error.
 fn already_mounted(error: &str) -> Option<String> {
     let rest = &error[error.find("AlreadyMounted")?..];
@@ -159,6 +157,8 @@ fn already_mounted(error: &str) -> Option<String> {
     Some(rest[start..].split('\'').next()?.to_string())
 }
 
+/// `udisksctl mount` done with `gdbus` (in the Flatpak runtime). Only sdX and mmcblkN names reach
+/// here, which need no escaping in the object path.
 fn mount_dbus(block: &str) -> Result<String, String> {
     let name = block.trim_start_matches("/dev/");
     let o = std::process::Command::new("gdbus")
