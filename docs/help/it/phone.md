@@ -1,6 +1,6 @@
 # Telefoni Android
 
-Collega un telefono Android con il cavo USB per guardare le sue foto e i suoi video, copiarli sul computer, convertirli o eliminarli, senza altri programmi. EyeCanSee parla direttamente con il telefono, molto più velocemente del gestore dei file del desktop, soprattutto nelle cartelle con centinaia di foto.
+Collega un telefono Android con il cavo USB per guardare le sue foto e i suoi video, copiarli sul computer, convertirli o eliminarli, senza altri programmi. EyeCanSee parla direttamente con il telefono, molto più velocemente del file manager del desktop, soprattutto nelle cartelle con centinaia di foto.
 
 ## Collegare il telefono
 
@@ -22,7 +22,7 @@ Le foto scattate, eliminate o spostate sul telefono mentre la sua cartella è ap
 
 - **"Il dispositivo non mostra nessuna memoria"**: il telefono era bloccato o in sola ricarica quando l'hai collegato. Sbloccalo e scegli Trasferimento file: EyeCanSee riprova da solo ogni 2 secondi.
 - **"Il dispositivo non è stato trovato"**: il telefono si sta ricollegando (lo fa quando scegli Trasferimento file) oppure è stato scollegato. EyeCanSee riprova da solo ogni 2 secondi.
-- **"EyeCanSee non riesce ad aprire il dispositivo"**: il telefono lo sta usando un altro programma. Se l'aveva collegato il desktop, EyeCanSee passa da solo a quel collegamento (più lento). Altrimenti chiudi il gestore dei file e gli altri programmi che usano il telefono e premi **F5**, oppure scollega il telefono, ricollegalo, scegli Trasferimento file e aprilo prima in EyeCanSee.
+- **"EyeCanSee non riesce ad aprire il dispositivo"**: il telefono lo sta usando un altro programma. Se l'aveva collegato il desktop, EyeCanSee passa da solo a quel collegamento (più lento). Altrimenti chiudi il file manager e gli altri programmi che usano il telefono e premi **F5**, oppure scollega il telefono, ricollegalo, scegli Trasferimento file e aprilo prima in EyeCanSee.
 - **"Il telefono è aperto tramite il file manager, che è più lento"**: il collegamento diretto non è riuscito ed EyeCanSee usa quello del desktop. Nelle cartelle con centinaia di file fa circa una miniatura al secondo.
 - Un telefono che non risponde a una richiesta: la barra di stato lo dice, con i secondi e il file. EyeCanSee riprende da solo appena il telefono risponde.
 - **"Il telefono sta scrivendo …"**, nella barra di stato mentre quel telefono è aperto: il telefono sta scrivendo un file grande e non risponde a niente finché non ha finito, quindi le sue cartelle si aprono allora. Le cartelle del computer si aprono subito.
@@ -52,8 +52,8 @@ Una copia dentro una memoria del telefono (da una cartella della memoria interna
 
 ## Linux: GNOME e KDE
 
-- Su GNOME e KDE, aprire il telefono in EyeCanSee lo toglie al gestore dei file. Per rivederlo lì, chiudi EyeCanSee e fai clic sul telefono nel gestore dei file, oppure scollegalo e ricollegalo.
-- Una foto del telefono aperta dal gestore dei file (doppio clic nell'app File di GNOME) si apre anch'essa con il collegamento diretto, e la barra di stato lo dice.
+- Su GNOME e KDE, aprire il telefono in EyeCanSee lo toglie al file manager. Per rivederlo lì, chiudi EyeCanSee e fai clic sul telefono nel file manager, oppure scollegalo e ricollegalo.
+- Una foto del telefono aperta dal file manager (doppio clic nell'app File di GNOME) si apre anch'essa con il collegamento diretto, e la barra di stato lo dice.
 - Su KDE EyeCanSee chiede prima: per prendere il telefono deve chiudere il servizio kiod di KDE, e così si perdono anche le password delle cartelle di rete aperte in Dolphin. **Annulla** lascia il telefono a KDE; **F5** chiede di nuovo.
 - **Flatpak su KDE**: il telefono può restare tenuto da kiod anche dopo aver chiuso Dolphin. EyeCanSee propone **Libera il telefono**: chiudi Dolphin e premilo. Quando EyeCanSee lascia il telefono (alla chiusura, o andando in un'altra cartella), KDE lo rivede.
 

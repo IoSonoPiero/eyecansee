@@ -20,7 +20,7 @@ Funzionano sulle foto, e le tre rotazioni anche sui video (vedi sotto); su model
 
 **Ctrl + Z** annulla l'ultima rotazione o riflessione non ancora salvata, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) la rifà. Quando la foto torna com'è sul disco, non è più segnata come modificata.
 
-Se lasci la foto senza salvare (un'altra foto, ritorno alla griglia, un segnalibro, un indirizzo scritto nella barra o aperto dal gestore dei file, chiusura di EyeCanSee), EyeCanSee chiede prima: **Salva…**, **Salva come…**, **Non salvare**, oppure **Annulla** per restare sulla foto. Cambiare l'ordinamento o rinominare la foto non la lascia: il visore resta sulla foto, con le sue modifiche.
+Se lasci la foto senza salvare (un'altra foto, ritorno alla griglia, un segnalibro, un indirizzo scritto nella barra o aperto dal file manager, chiusura di EyeCanSee), EyeCanSee chiede prima: **Salva…**, **Salva come…**, **Non salvare**, oppure **Annulla** per restare sulla foto. Cambiare l'ordinamento o rinominare la foto non la lascia: il visore resta sulla foto, con le sue modifiche.
 
 ## Nella griglia
 
@@ -39,4 +39,4 @@ Un video si ruota come una foto, nel visore o nella griglia, e si salva sopra l'
 - I metadati (data, fotocamera, posizione) restano nel file.
 - Le foto Ultra HDR dei telefoni tengono il loro HDR, e le foto in movimento il loro video, mostrato ruotato come la foto (il video non viene ricodificato).
 - Un'immagine che per essere risalvata chiederebbe più di metà della memoria del computer (per esempio un HEIC, un TIFF a 16 bit o un PNG di centinaia di megapixel, su un computer da 8 GB) non viene salvata subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee); la scelta vale per quel file finché EyeCanSee resta aperto. Nella griglia un'immagine così viene lasciata fuori, e il messaggio alla fine la nomina. Per un JPEG ruotato senza perdere qualità EyeCanSee non lo chiede mai: non viene decodificato.
-- In una cartella dove salvare sopra un file non è sicuro (per esempio una cartella di rete aperta dall'app File, o un telefono aperto tramite il collegamento del gestore dei file), Salva spiega perché e propone **Salva come…**.
+- In una cartella dove salvare sopra un file non è sicuro (per esempio una cartella di rete aperta dall'app File, o un telefono aperto tramite il collegamento del file manager), Salva spiega perché e propone **Salva come…**.

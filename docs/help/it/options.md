@@ -87,7 +87,7 @@ Vedi [Eliminare e cestino](delete.md).
 ## Diagnosi
 
 - **Scrivi un registro di diagnosi, dal prossimo avvio** (spento): ogni avvio di EyeCanSee scrive poi ciò che fa in un file suo, `eyecansee-<data>_<ora>.log`, con in testa la versione, il sistema e la scheda video, e gli errori che incontra, e ciò che riceve dalla tastiera e dal mouse: i tasti premuti, con Ctrl, Alt e Maiusc, i clic e la rotella. Ciò che scrivi in un campo non si scrive mai: solo quanti caratteri. Allegalo quando segnali un problema. Il registro contiene i nomi delle cartelle e dei file che apri, gli indirizzi e i nomi utente dei tuoi server e i numeri di serie dei tuoi telefoni: leggilo prima di allegarlo a una segnalazione pubblica. Un file che arriva a 5 MB continua in uno nuovo, e si tengono solo i 10 file più recenti: i più vecchi si cancellano. Un avvio che passa soltanto un file all'EyeCanSee già aperto non scrive nessun registro.
-- **Apri la cartella dei registri**: la cartella nel gestore dei file. È `logs` nella cartella dei dati di EyeCanSee: `~/.local/share/eyecansee/logs` su Linux, `%LOCALAPPDATA%\eyecansee\logs` su Windows.
+- **Apri la cartella dei registri**: la cartella nel file manager. È `logs` nella cartella dei dati di EyeCanSee: `~/.local/share/eyecansee/logs` su Linux, `%LOCALAPPDATA%\eyecansee\logs` su Windows.
 
 La scheda dice anche in quale file scrive questa sessione. Se è impostata la variabile d'ambiente `EYECANSEE_LOG`, decide lei dove va il registro (`1` sull'uscita degli errori, altrimenti il file che nomina) e l'interruttore è grigio.
 

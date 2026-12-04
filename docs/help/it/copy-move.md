@@ -19,7 +19,7 @@ Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su 
 
 - Comincia a trascinare da una miniatura o dal suo nome. Un elemento non selezionato viene trascinato da solo. Un trascinamento che parte dallo spazio vuoto intorno alle miniature disegna invece il rettangolo di selezione (vedi [Selezionare i file](selection.md)).
 - Accanto al puntatore un'etichetta dice quanti elementi stai trascinando e, sopra una cartella, cosa succede se lasci: **Sposta in** o **Copia in** quella cartella, che appare incorniciata.
-- Senza tasti gli elementi vengono spostati se la cartella è sullo stesso disco, telefono o server, e copiati se è su un altro dispositivo, come nei gestori di file. Tieni premuto **Ctrl** per copiare o **Maiusc** per spostare: conta il tasto premuto quando lasci.
+- Senza tasti gli elementi vengono spostati se la cartella è sullo stesso disco, telefono o server, e copiati se è su un altro dispositivo, come nei file manager. Tieni premuto **Ctrl** per copiare o **Maiusc** per spostare: conta il tasto premuto quando lasci.
 - Se tieni il trascinamento per un momento su una cartella chiusa dell'albero, si apre, così puoi raggiungere una cartella al suo interno. Vicino al bordo in alto o in basso la griglia e l'albero scorrono da soli.
 - **Esc**, oppure lasciare in un altro punto, annulla il trascinamento.
 - Poi va come con **Ctrl + V**: le stesse domande quando un nome c'è già, lo stesso riquadro in basso a destra, lo stesso messaggio alla fine. Quello che hai copiato o tagliato con **Ctrl + C** o **Ctrl + X** resta pronto da incollare.
@@ -27,11 +27,11 @@ Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su 
 
 ## Trascinare verso altri programmi
 
-Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il gestore di file, un visualizzatore di immagini o un browser.
+Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il file manager, un visualizzatore di immagini o un browser.
 
 - Comincia a trascinare da una miniatura o dal suo nome, come sopra, ed esci dalla finestra tenendo premuto il tasto: da lì continua l'altro programma. Lascia sopra di esso.
-- L'altro programma riceve sempre una **copia**: gli originali restano dove sono, anche se lasci su una cartella del gestore di file sullo stesso disco.
-- Escono solo file e cartelle del computer: quelli dei suoi dischi, e quelli di una cartella di rete aperta dal gestore di file. Da un telefono o da un server, l'etichetta accanto al puntatore e la barra di stato lo dicono: copiali prima sul computer, poi trascinali da lì.
+- L'altro programma riceve sempre una **copia**: gli originali restano dove sono, anche se lasci su una cartella del file manager sullo stesso disco.
+- Escono solo file e cartelle del computer: quelli dei suoi dischi, e quelli di una cartella di rete aperta dal file manager. Da un telefono o da un server, l'etichetta accanto al puntatore e la barra di stato lo dicono: copiali prima sul computer, poi trascinali da lì.
 - Riportato sopra la finestra di EyeCanSee, torna un trascinamento di EyeCanSee: lascia su una cartella per spostare o copiare lì, come sopra, oppure esci di nuovo dalla finestra verso un altro programma. **Ctrl** e **Maiusc** contano quando lasci; fino ad allora l'etichetta dice cosa succede senza tasti.
 - Su X11 e su Windows il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
 
@@ -57,7 +57,7 @@ Su Windows, sui dischi FAT ed exFAT, sui telefoni e su un server SFTP che non di
 
 Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri elementi con un nome già presente** per rispondere una volta sola.
 
-Su Linux, in una cartella aperta tramite il collegamento del gestore dei file (gvfs, per esempio una cartella di rete aperta dall'app File, o un telefono quando il collegamento diretto non riesce, vedi [Telefoni Android](phone.md)), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
+Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs, per esempio una cartella di rete aperta dall'app File, o un telefono quando il collegamento diretto non riesce, vedi [Telefoni Android](phone.md)), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
 
 ## Annullare
 
