@@ -422,4 +422,95 @@ mod tests {
             assert!(m.windows(2).all(|w| w[1] > w[0]), "{range:?}: {m:?}");
         }
     }
+
+    // Audit 17/11 4.13: the zoom's arithmetic of the viewer, without egui (`step`).
+
+    /// A photo of 4000 × 3000 in a window of 1000 × 1000 pixels: fitted at 0.25.
+    fn photo() -> ([f32; 2], Bounds) {
+        let turned = [4000.0, 3000.0];
+        (turned, view_bounds([1000.0, 1000.0], turned, 1.0, 1600, false))
+    }
+
+    #[test]
+    fn view_bounds_of_a_picture_and_of_a_drawing() {
+        let (turned, b) = photo();
+        assert!(near(b.fit, 0.25) && near(b.actual, 1.0) && near(b.max, 16.0), "{b:?}");
+        // A picture goes below fitted, a drawing stops there.
+        assert!(near(b.low, 0.01), "{b:?}");
+        let drawing = view_bounds([1000.0, 1000.0], turned, 1.0, 1600, true);
+        assert!(near(drawing.low, 0.25), "{drawing:?}");
+        // The side that fills the window first counts: a tall window fits the width.
+        assert!(near(view_bounds([1000.0, 4000.0], turned, 1.0, 1600, false).fit, 0.25));
+        assert!(near(view_bounds([4000.0, 600.0], turned, 1.0, 1600, false).fit, 0.2));
+    }
+
+    #[test]
+    fn wheel_keeps_the_point_under_the_pointer() {
+        let (turned, b) = photo();
+        let fitted = View { zoom: None, pan: [2000.0, 1500.0] };
+        let pointer = [200.0, -100.0];
+        let after = step(fitted, Input { wheel: 1.0, pointer: Some(pointer), ..Input::default() }, turned, 1.0, b);
+        let zoom = after.zoom.unwrap();
+        assert!(near(zoom, 0.25 * 1.3), "{after:?}");
+        // The picture's point under the pointer, before and after.
+        for k in 0..2 {
+            assert!(near(after.pan[k] + pointer[k] / zoom, 2000.0 - 500.0 * k as f32 + pointer[k] / 0.25), "{after:?}");
+        }
+        // The same with a pinch, from the zoom reached.
+        let pinched = step(after, Input { pinch: 2.0, pointer: Some(pointer), ..Input::default() }, turned, 1.0, b);
+        assert!(near(pinched.zoom.unwrap(), zoom * 2.0), "{pinched:?}");
+        for k in 0..2 {
+            assert!(near(pinched.pan[k] + pointer[k] / (zoom * 2.0), after.pan[k] + pointer[k] / zoom), "{pinched:?}");
+        }
+    }
+
+    #[test]
+    fn keys_and_status_bar_zoom_around_the_centre() {
+        let (turned, b) = photo();
+        let zoomed = View { zoom: Some(0.5), pan: [1000.0, 700.0] };
+        // The pointer over the picture does not count without the wheel or a pinch.
+        let pointer = Some([300.0, 300.0]);
+        let plus = step(zoomed, Input { zoom_in: true, pointer, ..Input::default() }, turned, 1.0, b);
+        assert_eq!(plus.pan, zoomed.pan);
+        assert!(near(plus.zoom.unwrap(), 0.75));
+        let minus = step(zoomed, Input { zoom_out: true, pointer, ..Input::default() }, turned, 1.0, b);
+        assert!(near(minus.zoom.unwrap(), 0.5 / 1.5) && minus.pan == zoomed.pan, "{minus:?}");
+        // The − and + of the status bar do as the keys.
+        assert_eq!(step(zoomed, Input { ask: Some(Ask::In), ..Input::default() }, turned, 1.0, b), plus);
+        assert_eq!(step(zoomed, Input { ask: Some(Ask::Out), ..Input::default() }, turned, 1.0, b), minus);
+        // A zoom typed counts the file's pixels, around the centre even with the wheel.
+        let typed = step(zoomed, Input { ask: Some(Ask::To(0.5)), wheel: 2.0, pointer, ..Input::default() }, turned, 2.0, b);
+        assert!(near(typed.zoom.unwrap(), 1.0) && typed.pan == zoomed.pan, "{typed:?}");
+        // 1: 100%, from fitted, around the middle of the picture.
+        let actual = step(View { zoom: None, pan: [0.0, 0.0] }, Input { actual: true, ..Input::default() }, turned, 1.0, b);
+        assert_eq!(actual, View { zoom: Some(1.0), pan: [2000.0, 1500.0] });
+    }
+
+    #[test]
+    fn fitted_again_and_zooming_out_stops_at_fitted() {
+        let (turned, b) = photo();
+        let zoomed = View { zoom: Some(0.3), pan: [100.0, 200.0] };
+        let middle = View { zoom: None, pan: [2000.0, 1500.0] };
+        assert_eq!(step(zoomed, Input { fitted: true, ..Input::default() }, turned, 1.0, b), middle);
+        // From 0.3, ÷1.5 would be 0.2: it stops at fitted (0.25), then goes on below.
+        let out = step(zoomed, Input { zoom_out: true, ..Input::default() }, turned, 1.0, b);
+        assert_eq!(out, middle);
+        let below = step(out, Input { zoom_out: true, ..Input::default() }, turned, 1.0, b);
+        assert!(near(below.zoom.unwrap(), 0.25 / 1.5) && below.pan == middle.pan, "{below:?}");
+        // Nothing asked: nothing changes.
+        assert_eq!(step(zoomed, Input::default(), turned, 1.0, b), zoomed);
+    }
+
+    #[test]
+    fn dragging_moves_only_a_zoomed_picture() {
+        let (turned, b) = photo();
+        let drag = Some([40.0, -20.0]);
+        let fitted = View { zoom: None, pan: [2000.0, 1500.0] };
+        assert_eq!(step(fitted, Input { drag, ..Input::default() }, turned, 1.0, b), fitted);
+        let zoomed = View { zoom: Some(0.5), pan: [1000.0, 700.0] };
+        assert_eq!(step(zoomed, Input { drag, ..Input::default() }, turned, 1.0, b).pan, [920.0, 740.0]);
+        // Zoomed and dragged in the same pass: the drag counts at the new zoom.
+        let both = step(zoomed, Input { zoom_in: true, drag, ..Input::default() }, turned, 1.0, b);
+        assert!(near(both.pan[0], 1000.0 - 40.0 / 0.75) && near(both.pan[1], 700.0 + 20.0 / 0.75), "{both:?}");
+    }
 }
