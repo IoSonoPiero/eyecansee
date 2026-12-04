@@ -605,20 +605,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        // First: a start from now on must not hand its address to a copy closing (#192).
-        self.single = None;
-        // Always saved, so if "remember" is chosen later there is already a size.
-        if self.loader.is_some() {
-            self.settings.last_location = Some(self.display(&self.dir));
-        }
-        self.settings.save();
-        mtp::Phone::let_go_all();
-        // The player first, so that mpv lets its files go before the copies are removed.
-        self.video = None;
-        mpv::wait_closed(std::time::Duration::from_secs(2));
-        video_read::forget_copies();
-        open_copy::at_exit();
-        transfer::remove_left(true);
+        self.at_exit();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

@@ -1,6 +1,7 @@
 //! The window's ✕: what it closes. With "The window's ✕ goes back to the grid" on in the Options,
 //! one step at a time (the editor, then the viewer, then EyeCanSee); off, EyeCanSee at once, from
-//! any page, asking once about the changes not saved (decided on 2026-11-14).
+//! any page, asking once about the changes not saved (decided on 2026-11-14). And what is done as
+//! EyeCanSee ends (`at_exit`, moved out of `main.rs` on 2026-12-04, audit S3).
 
 use eframe::egui;
 
@@ -133,6 +134,26 @@ impl App {
             }
             Some(_) => {}
         }
+    }
+
+    /// EyeCanSee ends (`eframe::App::on_exit`): the settings saved, the phones let go, the player
+    /// closed, the video copies removed, the copies of files opened from a phone or a server fitted
+    /// to their space, and what a copy through this computer left removed.
+    pub(crate) fn at_exit(&mut self) {
+        // First: a start from now on must not hand its address to a copy closing (#192).
+        self.single = None;
+        // Always saved, so if "remember" is chosen later there is already a size.
+        if self.loader.is_some() {
+            self.settings.last_location = Some(self.display(&self.dir));
+        }
+        self.settings.save();
+        crate::mtp::Phone::let_go_all();
+        // The player first, so that mpv lets its files go before the copies are removed.
+        self.video = None;
+        crate::mpv::wait_closed(std::time::Duration::from_secs(2));
+        crate::video_read::forget_copies();
+        crate::open_copy::at_exit();
+        crate::transfer::remove_left(true);
     }
 }
 
