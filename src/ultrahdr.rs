@@ -472,7 +472,9 @@ pub(crate) mod tests {
             assert_eq!(segments(&[0xFF, 0xD8, 0xFF, 0xE1][..n]), [], "{n} bytes");
         }
         let two = [0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0xFF, 0xE1, 0, 2];
-        let cases: [(&[u8], &[(u8, usize, usize)]); 10] = [
+        // The file and the segments listed.
+        type Case<'a> = (&'a [u8], &'a [(u8, usize, usize)]);
+        let cases: [Case; 10] = [
             // No SOI: not looked at.
             (&[0, 0, 0xFF, 0xE1, 0, 2], &[(0xE1, 2, 6)]),
             // The next segment ends past the file, or the file ends in its marker or length.
