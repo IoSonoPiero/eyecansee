@@ -378,22 +378,7 @@ fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
     // Within reach of the pointer, in image pixels.
     let tol = GRAB / view.k;
     if let Some(s) = response.hover_pos() {
-        let p = view.doc(s, angle);
-        let on_handle = handle_at(w, view, s);
-        let icon = match (&w.hold, w.tool) {
-            (Some(Hold::Pan { .. } | Hold::Turn { .. }), _) => CursorIcon::Grabbing,
-            (None, _) if turn_at(w, view, s).is_some() => CursorIcon::Grab,
-            (Some(Hold::Move { .. }), _) => CursorIcon::Move,
-            (Some(Hold::Handle { index, handle, .. }), _) => resize_cursor(w, view, *index, *handle),
-            (Some(_), _) => CursorIcon::Crosshair,
-            // A corner or an end of the selected object, with any tool: it resizes.
-            (None, _) if let Some((i, h)) = on_handle => resize_cursor(w, view, i, h),
-            (None, Tool::Draw(Kind::Text)) => CursorIcon::Text,
-            (None, Tool::Draw(_)) => CursorIcon::Crosshair,
-            (None, _) if geom::under(&w.doc.objects, p, tol).is_some() => CursorIcon::Move,
-            (None, _) => CursorIcon::Default,
-        };
-        ui.ctx().set_cursor_icon(icon);
+        ui.ctx().set_cursor_icon(hover_cursor(w, view, s, tol));
     }
     if response.double_clicked() {
         double_clicked(w, response.interact_pointer_pos().map(|s| view.doc(s, angle)), tol);
@@ -449,6 +434,26 @@ fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
     }
     if response.hovered() {
         wheel(ui, w, view, rect, false);
+    }
+}
+
+/// The pointer's look at `s` on the screen with the other tools (`tol`: within reach, in image
+/// pixels).
+fn hover_cursor(w: &Window, view: &View, s: Pos2, tol: f32) -> CursorIcon {
+    let p = view.doc(s, w.doc.angle);
+    let on_handle = handle_at(w, view, s);
+    match (&w.hold, w.tool) {
+        (Some(Hold::Pan { .. } | Hold::Turn { .. }), _) => CursorIcon::Grabbing,
+        (None, _) if turn_at(w, view, s).is_some() => CursorIcon::Grab,
+        (Some(Hold::Move { .. }), _) => CursorIcon::Move,
+        (Some(Hold::Handle { index, handle, .. }), _) => resize_cursor(w, view, *index, *handle),
+        (Some(_), _) => CursorIcon::Crosshair,
+        // A corner or an end of the selected object, with any tool: it resizes.
+        (None, _) if let Some((i, h)) = on_handle => resize_cursor(w, view, i, h),
+        (None, Tool::Draw(Kind::Text)) => CursorIcon::Text,
+        (None, Tool::Draw(_)) => CursorIcon::Crosshair,
+        (None, _) if geom::under(&w.doc.objects, p, tol).is_some() => CursorIcon::Move,
+        (None, _) => CursorIcon::Default,
     }
 }
 
