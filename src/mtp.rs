@@ -1152,4 +1152,45 @@ mod tests {
             }
         });
     }
+
+    /// MS (audit 28/11, R8): a RAW photo with its sidecar into EyeCanSee's trash of a phone,
+    /// "A.CR2" there already. On a phone an item goes into the trash under a free name first,
+    /// then takes the name chosen for the pair: the trash read for that second name held the photo
+    /// itself, which got one number more than its sidecar ("a (2) (2).CR2" with "a (2).CR2.xmp"),
+    /// and Restore did not find them together. On mtp-rs's virtual phone, made of folders of this
+    /// computer.
+    #[test]
+    fn ms_a_raw_and_its_sidecar_into_a_phones_trash_keep_one_name() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::source::{Deletion, Store, TRASH_DIR};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-ms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (file, text) in [("X/a.CR2", "photo"), ("X/a.CR2.xmp", "sidecar"), (&format!("X/{TRASH_DIR}/A.CR2") as &str, "older")] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let serial = format!("eyecansee-test-ms-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let r = rt.block_on(crate::sidecar_follow::delete(&op, "Internal storage/X/a.CR2", Deletion::TrashFolder, &mut Default::default()));
+        drop(op);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        let read = |d: &std::path::Path| {
+            let mut names: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        let (left, trash) = (read(&root.join("X")), read(&root.join("X").join(TRASH_DIR)));
+        let content = std::fs::read_to_string(root.join("X").join(TRASH_DIR).join("a (2).CR2")).ok();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(r, Ok(()));
+        assert_eq!(left, [TRASH_DIR], "photo and sidecar gone from the folder");
+        assert_eq!(trash, ["A.CR2", "a (2).CR2", "a (2).CR2.xmp"], "the photo and its sidecar with the same number");
+        assert_eq!(content.as_deref(), Some("photo"));
+    }
 }
