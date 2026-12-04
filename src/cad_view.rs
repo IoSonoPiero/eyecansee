@@ -82,7 +82,13 @@ impl State {
             self.sheet_failed = None;
         }
         // Sheets drawn and not yet taken (taken only on a drawing): freed with their drawings.
-        self.sheet_done.retain(|(k, _)| paths.contains(&&k.0));
+        // With no sheet left (none being drawn either), the ones still being drawn are left in a
+        // place nobody holds, freed as they end: the viewer closed has no frame to take them.
+        if self.sheets.is_empty() {
+            self.sheet_done = Background::default();
+        } else {
+            self.sheet_done.retain(|(k, _)| paths.contains(&&k.0));
+        }
     }
 
     /// The pictures drawn of `path` beyond the loader's (layouts, other layers, a comparison),
