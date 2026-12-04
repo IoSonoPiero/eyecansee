@@ -661,9 +661,9 @@ fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], hom
 /// Where a click on the device at `path` opens, if it is a disk of this computer: the folder
 /// last visited on it (#314), if it is still there (`is_dir`; another stick of the same label,
 /// or the folder removed elsewhere: its root, audit 27/11 F.12). `None` for a phone opened
-/// directly.
+/// directly. Also on Windows (WU, Piero 4/12: a click on "E:" opened its root).
 fn disk_start(last_dirs: &HashMap<String, String>, path: &str, is_dir: impl Fn(&str) -> bool) -> Option<String> {
-    if !path.starts_with('/') {
+    if !local_disk(path) {
         return None;
     }
     let last = crate::navigation::folder_under(last_dirs, path).map(|(full, _)| full).filter(|full| is_dir(full));
