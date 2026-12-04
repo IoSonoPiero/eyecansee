@@ -729,6 +729,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// A small JPEG with an extended XMP: its main packet in one segment, the extended part in
+    /// two, as `jpeg_xmp_segments` writes a large one.
+    fn jpeg_with_extended_xmp() -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8)).write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let xmp = crate::xmp_fields::tests::LIGHTROOM.replace("Faro", "Faro è");
+        let (main, ext) = crate::xmp_ext::split(xmp.as_bytes(), xmp.len() * 3 / 4).unwrap();
+        let guid = ext_guid(&main).unwrap().to_vec();
+        let half = ext.len() / 2;
+        let piece = |at: usize, to: usize| [JPEG_XMP_EXT, &guid, &(ext.len() as u32).to_be_bytes(), &(at as u32).to_be_bytes(), &ext[at..to]].concat();
+        let segment = |body: &[u8]| [&[0xFF, 0xE1][..], &((body.len() + 2) as u16).to_be_bytes(), body].concat();
+        let inside = [segment(&[JPEG_XMP, &main].concat()), segment(&piece(0, half)), segment(&piece(half, ext.len()))].concat();
+        let file = [&jpeg[..2], &inside, &jpeg[2..]].concat();
+        assert!(jpeg_xmp_whole(&file).unwrap().len() > main.len(), "the extended part is read");
+        file
+    }
+
+    /// Damaged JPEGs (audit 3.18): what reads their XMP, Photoshop block and gain map, and the
+    /// metadata panel, give what they can and never panic.
+    #[test]
+    fn damaged_jpegs_never_panic() {
+        for sample in [crate::ultrahdr::tests::sample(16, 8), jpeg_with_extended_xmp()] {
+            never_panics(&sample, |b| {
+                crate::ultrahdr::is(b);
+                jpeg_xmp_whole(b);
+                crate::mwg::photoshop_block(b);
+                crate::meta::read_file_with(b, "a.jpg", None);
+            });
+        }
+    }
+
     /// Damaged TIFFs (audit 3.18): their XMP, Photoshop block and IPTC never panic.
     #[test]
     fn damaged_tiffs_never_panic() {

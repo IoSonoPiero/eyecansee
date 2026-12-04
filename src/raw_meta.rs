@@ -591,6 +591,20 @@ mod tests {
         assert_eq!(ciff_orientation(&far), None);
     }
 
+    /// A JPEG cut inside its EXIF segment (a download that stopped): rawler 0.8.0's JPEG reader
+    /// (`Jfif::parse`) reads the same marker again for ever after an APP1 it cannot read, and the
+    /// metadata panel, which asks rawler when kamadak-exif cannot read the EXIF, never ended: a
+    /// core at 100 % until the app was closed (audit 3.18).
+    #[test]
+    fn a_cut_jpeg_never_holds_the_panel() {
+        for cut in [&[0xFF, 0xD8, 0xFF, 0xE1][..], &[0xFF, 0xD8, 0xFF, 0xE1, 0, 0x40, b'E', b'x', b'i', b'f', 0, 0]] {
+            let (done, ended) = std::sync::mpsc::channel();
+            let file = cut.to_vec();
+            std::thread::spawn(move || done.send(exif(&file)));
+            assert_eq!(ended.recv_timeout(std::time::Duration::from_secs(10)), Ok(None), "{cut:?}");
+        }
+    }
+
     /// The real EOS 300D CRW of the test files (`notes/test-files/online/raw`, Rotation 270 in
     /// ImageInfo, no EXIF) comes out upright, in portrait; the same file with the rotation set to
     /// 90 (a copy, here only) is turned the other way, at 0 it stays in landscape (#8). Written
