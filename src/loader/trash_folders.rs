@@ -55,11 +55,20 @@ async fn restore_item(op: &Store, base: &str, path: String, conflict: source::Co
 
 /// A trash folder left empty goes, so its strip does not say there is something to restore.
 /// A trash folder left with nothing in it (Android's trashed files of its folder count) goes.
-pub(super) async fn drop_empty_trash(op: &Store, base: &str, trash: String, tx: &Sender<Msg>) {
+async fn drop_empty_trash(op: &Store, base: &str, trash: String, tx: &Sender<Msg>) {
     if op.names(&trash).await.is_ok_and(|n| n.is_empty()) && android_trashed_files(op, &trash).await.is_empty() {
         let how = source::Deletion::Permanent;
         let r = op.delete(&trash, how).await;
         let _ = tx.send(at(base, Msg::Deleted(trash, how, r)));
+    }
+}
+
+/// The trash the items deleted last were in (`Loader::delete`), if any, goes if they left it
+/// empty. Read now on the disk, never from what the deletion read before: something put in the
+/// trash meanwhile (Save puts the original there) would go for good with it.
+pub(super) async fn drop_left_trash(op: &Store, base: &str, left: &mut Option<String>, tx: &Sender<Msg>) {
+    if let Some(trash) = left.take() {
+        drop_empty_trash(op, base, trash, tx).await;
     }
 }
 
@@ -432,9 +441,10 @@ mod tests {
             counts.push(reads);
             std::fs::remove_dir_all(&dir).unwrap();
         }
-        // Folders read: the trash for the photos' sidecars, then the trash after each item, and
-        // after the last its folder (Android's trashed files) and that folder's trash.
-        assert_eq!(counts, [6, 9], "folders read for 3 and 6 items");
+        // Folders read: the trash for the photos' sidecars, then the trash once after the last
+        // item, its folder (Android's trashed files) and that folder's trash. Before, the trash
+        // after each item: 6 for 3 items, 9 for 6.
+        assert_eq!(counts, [4, 4], "folders read for 3 and 6 items");
     }
 
     /// Audit 28/11, R9: a trash with something left in it stays, whatever is left: an item not

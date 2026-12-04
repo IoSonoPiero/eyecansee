@@ -16,7 +16,7 @@ use crate::source::{self, File, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
 use crate::video_read::{slow_video, video_input_copied, video_meta, video_still, SLOW};
-use trash_folders::{drop_empty_trash, trash_contents};
+use trash_folders::{drop_left_trash, trash_contents};
 
 mod msg;
 mod trash_folders;
@@ -614,9 +614,11 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
     }
 }
 
-/// The work of `Loader::delete`, item after item.
+/// The work of `Loader::delete`, item after item. A trash left empty goes; asked once when its
+/// items end, not after each, which was a listing of the trash for each (audit 28/11, R9).
 async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::Deletion, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
     let mut folders = crate::sidecar_follow::Folders::new();
+    let mut left = None;
     'all: for path in paths {
         // Emptying a trash: the folder (if it is there at all), then Android's trashed
         // files of its folder. The view leaves the trash at the folder's message.
@@ -627,19 +629,25 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
             (false, vec![path])
         };
         for (i, path) in items.into_iter().enumerate() {
+            let trash = source::trash_of(&path);
+            if left.as_ref().is_some_and(|t| *t != trash) {
+                drop_left_trash(op, base, &mut left, tx).await;
+            }
             // What a Restore all read is no longer true (`trash_folders::Run`).
             let mut restoring = run.lock().await;
             let r = if i == 0 && missing { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
             restoring.clear();
             drop(restoring);
             let failed = r.is_err();
-            if !failed {
+            if failed {
+                // Before the error, as when it was asked after each item.
+                drop_left_trash(op, base, &mut left, tx).await;
+            } else {
                 thumbcache::delete(base, &path);
             }
-            let trash = source::trash_of(&path);
             let _ = tx.send(at(base, Msg::Deleted(path, how, r)));
             if !failed && source::is_trash(&trash) {
-                drop_empty_trash(op, base, trash, tx).await;
+                left = Some(trash);
             }
             ctx.request_repaint();
             if failed {
@@ -647,6 +655,8 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
             }
         }
     }
+    drop_left_trash(op, base, &mut left, tx).await;
+    ctx.request_repaint();
 }
 
 /// `m`, about paths of the source `base` (`Msg::At`).
