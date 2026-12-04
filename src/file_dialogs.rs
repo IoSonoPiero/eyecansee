@@ -194,22 +194,7 @@ impl App {
 
     /// Progress of the copy, with Cancel; the window stays until the copy ends.
     pub(crate) fn transfer_window(&mut self, ctx: &egui::Context) {
-        let Some((p, _, base, _)) = &self.transfer else { return };
-        // Folders being filled, read again once a second if they are on screen. Local ones too: the
-        // watcher sees only the folder open when the change happens, so a folder listed before and
-        // opened during the copy stayed old. After every file it was ten listings a second, slowing the copy down.
-        let now = ctx.input(|i| i.time);
-        if now - self.touched_at >= 1.0 {
-            self.touched_at = now;
-            let touched: HashSet<String> = p.touched.lock().unwrap().drain(..).collect();
-            if *base == self.base {
-                for dir in touched {
-                    if self.listings.contains_key(&dir) {
-                        self.relist(dir);
-                    }
-                }
-            }
-        }
+        self.relist_touched(ctx);
         let Some((p, cut, base, dest)) = &self.transfer else { return };
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
         // The phone copying by itself inside one storage: a modal in the middle instead (#354).
@@ -279,6 +264,25 @@ impl App {
         if why {
             let title = self.i18n.t("transfer-why-pc-section");
             self.open_help_at("phone", &title);
+        }
+    }
+
+    /// Folders being filled, read again once a second if they are on screen. Local ones too: the
+    /// watcher sees only the folder open when the change happens, so a folder listed before and
+    /// opened during the copy stayed old. After every file it was ten listings a second, slowing the copy down.
+    fn relist_touched(&mut self, ctx: &egui::Context) {
+        let Some((p, _, base, _)) = &self.transfer else { return };
+        let now = ctx.input(|i| i.time);
+        if now - self.touched_at >= 1.0 {
+            self.touched_at = now;
+            let touched: HashSet<String> = p.touched.lock().unwrap().drain(..).collect();
+            if *base == self.base {
+                for dir in touched {
+                    if self.listings.contains_key(&dir) {
+                        self.relist(dir);
+                    }
+                }
+            }
         }
     }
 
