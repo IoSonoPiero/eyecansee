@@ -183,15 +183,17 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     if keep == Keep::All && same.is_some() && only_turned(doc, size) && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes)) {
         return crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref()).map(|(data, _)| data).map_err(detail);
     }
-    let original = super::resize::at_size(original, doc.scale);
+    let given = original;
+    let original = super::resize::at_size(given, doc.scale);
     let mut o = Original::clone(&original).turned(doc.turn);
     let float = is_float(&o.image);
     let holes = edited(doc, &original.image, &mut o.image, options);
     if same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes) && keep != Keep::Nothing {
         return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail);
     }
-    // As `plan` chose it (the confirmation said it before the file was made).
-    let format = target(name, float, will_be_transparent(doc, &original.image, size));
+    // As `plan` chose it (the confirmation said it before the file was made): from the photo as
+    // given, where `plan` looked; resampled, it can have lost its few pixels not opaque.
+    let format = target(name, float, will_be_transparent(doc, &given.image, size));
     if float {
         o.image = if o.image.color().has_alpha() { DynamicImage::ImageRgba16(o.image.to_rgba16()) } else { DynamicImage::ImageRgb16(o.image.to_rgb16()) };
     }
