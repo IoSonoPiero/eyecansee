@@ -325,6 +325,11 @@ impl crate::App {
 
     /// Save pressed: the new file written as `final_name` in `dir`.
     fn convert_save(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
+        self.convert_save_to(ctx, w, dir, final_name, cfg!(windows));
+    }
+
+    /// `convert_save` on Windows (`windows`) or not: a test plays Windows on Linux.
+    fn convert_save_to(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, _windows: bool) {
         let Some(Ok((bytes, _))) = &w.result else { return };
         let (path, bytes) = (format!("{dir}{final_name}"), bytes.clone());
         let sent = match (w.dest_store(), &self.loader) {
@@ -953,6 +958,47 @@ mod tests {
         h.until(|app| app.convert.is_none(), "saved");
         assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), before, "the original written over");
         assert!(dir.join("a (2).jpg").is_file(), "the new file not beside it: {:?}", std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+    }
+
+    /// Q8 (DS6): Save as into a folder of Windows with a name Windows cannot hold ("Beach 12:30",
+    /// the name of a file of a server) wrote into a hidden stream of an empty file "Beach 12".
+    /// Not written: said in the page's bar, as Convert says it, and the page stays open to
+    /// change the name; a name Windows holds is saved as before. Windows played on Linux.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_keeps_out_a_name_windows_cannot_hold() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::save_as_keeps_out_a_name_windows_cannot_hold") {
+            return;
+        }
+        let dir = folder("save-as-windows-name", &["a.jpg"]);
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy), "the picture encoded");
+        let names = || std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let mut w = h.app.convert.take().unwrap();
+        w.name = "Beach 12:30".into();
+        let (to, name) = h.app.convert_dest(&w);
+        assert_eq!(name, "Beach 12:30.jpg");
+        h.app.convert_save_to(&h.ctx.clone(), &mut w, &to, &name, true);
+        assert!(!w.saving, "sent to be written");
+        assert_eq!(w.error, Some(h.app.i18n.error(crate::fault::NAME_NOT_HERE, &name)));
+        h.app.convert = Some(w);
+        // Time for a write sent all the same to land, and close the page.
+        for _ in 0..10 {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(h.app.convert.is_some(), "the page closed");
+        assert_eq!(names(), ["a.jpg"]);
+        let mut w = h.app.convert.take().unwrap();
+        w.name = "Beach 12h30".into();
+        let (to, name) = h.app.convert_dest(&w);
+        h.app.convert_save_to(&h.ctx.clone(), &mut w, &to, &name, true);
+        h.app.convert = Some(w);
+        h.until(|app| app.convert.is_none(), "saved");
+        assert!(dir.join("Beach 12h30.jpg").is_file(), "{:?}", names());
     }
 
     /// Piero, 28/11: the yellow line that says the name is taken (`convert-exists`) wraps inside
