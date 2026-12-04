@@ -213,8 +213,10 @@ pub fn turned(video: &[u8], turn: crate::transform::Turn) -> Option<Vec<u8>> {
         let (a, b, c, d) = (get(0)?, get(1)?, get(3)?, get(4)?);
         let (w, h) = (get(9)? as u32 as i64, get(10)? as u32 as i64);
         let (a, b, c, d) = (a * t[0][0] + b * t[1][0], a * t[0][1] + b * t[1][1], c * t[0][0] + d * t[1][0], c * t[0][1] + d * t[1][1]);
-        // Moved back to start at 0, 0 (16.16, as the sizes).
-        let corners = [(0, 0), (w, 0), (0, h), (w, h)].map(|(x, y)| ((x * a + y * c) >> 16, (x * b + y * d) >> 16));
+        // Moved back to start at 0, 0 (16.16, as the sizes). Corners that do not fit 64 bits (a
+        // damaged track): nothing turned.
+        let corner = |x: i64, y: i64| Some((x.checked_mul(a)?.checked_add(y.checked_mul(c)?)? >> 16, x.checked_mul(b)?.checked_add(y.checked_mul(d)?)? >> 16));
+        let corners = [corner(0, 0)?, corner(w, 0)?, corner(0, h)?, corner(w, h)?];
         let (tx, ty) = (-corners.iter().map(|p| p.0).min()?, -corners.iter().map(|p| p.1).min()?);
         for (i, v) in [(0, a), (1, b), (3, c), (4, d), (6, tx), (7, ty)] {
             out[m + 4 * i..m + 4 * i + 4].copy_from_slice(&i32::try_from(v).ok()?.to_be_bytes());
