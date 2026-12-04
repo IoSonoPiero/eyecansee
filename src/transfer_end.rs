@@ -238,6 +238,18 @@ mod tests {
         assert!(two.copy.unwrap().ends_with("\n- a/c.jpg: timeout"));
     }
 
+    /// Audit 2.30: a file left out because the FTP server stopped answering while it was read
+    /// (`error-server-silent`) is named in the list, and Copy has the whole sentence after its
+    /// path, in the user's language.
+    #[test]
+    fn a_file_of_a_silent_server_told() {
+        let silent = (crate::source::SILENT, "nas.lan".to_string());
+        let n = end("it", false, "/arrivo/", Ok(()), [&[], &[], &[]], &[("album/b.jpg", silent)]).unwrap();
+        assert!(plain(&n.text).ends_with("\n- album/b.jpg"), "{}", plain(&n.text));
+        let copy = n.copy.unwrap();
+        assert!(copy.ends_with("\n- album/b.jpg: Il server nas.lan non risponde: controlla che sia acceso e raggiungibile, poi riprova."), "{copy}");
+    }
+
     /// #377 (Piero, 30/11): the files a paste did not replace because the trash refused the file
     /// there, under a heading of their own with the system's words; the copy itself worked.
     #[test]
