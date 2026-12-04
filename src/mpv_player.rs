@@ -861,29 +861,37 @@ mod tests {
     }
 
     /// The openings of `file` (out of `times`) whose first size or some frame of the first second
-    /// is not `portrait` (or landscape), as the window would see them.
+    /// is not `portrait` (or landscape), as the window would see them. "The first second" starts
+    /// at the first frame: under load an opening took more than the 5 s once allowed for its first
+    /// size, and was counted as shown unturned though nothing had been shown. An opening with no
+    /// size or no frame in 30 s fails as such.
     fn lying_openings(file: &std::path::Path, times: usize, portrait: bool) -> Vec<(usize, Option<[u32; 2]>, usize)> {
         let wrong_way = |[w, h]: [usize; 2]| if portrait { w > h } else { h > w };
         let mut wrong = Vec::new();
         for n in 0..times {
             let player = Player::open(Input::File(file.to_path_buf()), 0, true, || {}).unwrap();
-            let (t, mut first_size, mut frames) = (Instant::now(), None, Vec::new());
-            while t.elapsed() < Duration::from_secs(1) || first_size.is_none() && t.elapsed() < Duration::from_secs(5) {
+            let (t, mut first_size, mut first_frame, mut frames) = (Instant::now(), None, None::<Instant>, Vec::new());
+            while first_frame.is_none_or(|f| f.elapsed() < Duration::from_secs(1)) && t.elapsed() < Duration::from_secs(30) {
                 if let Some(size) = player.video_size() {
                     first_size.get_or_insert(size);
                     player.set_size(crate::mpv::fit(size, 400));
                 }
                 if let Some(f) = player.frame() {
+                    first_frame.get_or_insert_with(Instant::now);
                     frames.push(f.size);
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
             let lying = frames.iter().filter(|f| wrong_way(**f)).count();
-            println!("opening {n}: first size {first_size:?}, {} frames, {lying} the wrong way, first {:?}", frames.len(), frames.first());
-            if first_size.is_none_or(|[w, h]| wrong_way([w as usize, h as usize])) || lying > 0 {
+            println!("opening {n}: first size {first_size:?}, first frame after {:?}, {} frames, {lying} the wrong way, first {:?}", first_frame.map(|f| f - t), frames.len(), frames.first());
+            assert!(first_size.is_some() && first_frame.is_some(), "opening {n}: no size or no frame in 30 s (size {first_size:?}, error {:?})", player.error());
+            if first_size.is_some_and(|[w, h]| wrong_way([w as usize, h as usize])) || lying > 0 {
                 wrong.push((n, first_size, lying));
             }
         }
+        // The players still closing end before the test does: alone, the process ended with an
+        // NVDEC thread still decoding, and crashed after the test had passed.
+        wait_closed(Duration::from_secs(10));
         wrong
     }
 
