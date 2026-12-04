@@ -50,6 +50,10 @@ video-not-video = The file is not a video, or it is damaged.
 video-no-frame = No frame can be shown: the video is damaged.
 video-no-sound = The audio cannot be played: no audio output could be opened.
 video-no-decoder = The video uses a format the video engine cannot read.
+# The errors of a video's frame (a thumbnail, the slideshow), after "Cannot open" and the file's name.
+video-cannot-play = The video engine cannot play this file.
+video-still-timeout = No frame of the video arrived within 20 seconds.
+video-no-picture = The file has no picture to show.
 video-frame-back-busy = Preparing the previous frame…
 video-stalled =
     No data for 20 seconds: the phone or the server is not answering.

@@ -347,14 +347,15 @@ impl Signal {
 }
 
 /// The error of a still (a video's thumbnail) when mpv cannot play the file at all: the
-/// slideshow takes it as a video that does not open (#209).
-pub const CANNOT_PLAY: &str = "mpv cannot play the file";
+/// slideshow takes it as a video that does not open (#209). Like the two below, a Fluent id of
+/// `fault::TOLD`: kept as it is, said in the user's language where it is shown (audit 4.16).
+pub const CANNOT_PLAY: &str = "video-cannot-play";
 
 /// The error of a still when no frame came in time (a slow phone or server, a stuck decoder).
-pub const STILL_TIMEOUT: &str = "timeout";
+pub const STILL_TIMEOUT: &str = "video-still-timeout";
 
 /// The error of a still when mpv opened the file but it has no picture to draw.
-pub const NO_PICTURE: &str = "no video";
+pub const NO_PICTURE: &str = "video-no-picture";
 
 /// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
 /// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first

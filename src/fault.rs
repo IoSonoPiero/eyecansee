@@ -75,7 +75,7 @@ fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> 
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 24] = [
+pub(crate) const TOLD: [(&str, &str); 27] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-too-large", "size"),
@@ -100,6 +100,9 @@ pub(crate) const TOLD: [(&str, &str); 24] = [
     ("vault-not-vault", ""),
     ("default-app-bad-address", "uri"),
     ("default-app-unknown-copy", ""),
+    (crate::mpv::CANNOT_PLAY, ""),
+    (crate::mpv::STILL_TIMEOUT, ""),
+    (crate::mpv::NO_PICTURE, ""),
 ];
 
 /// The error `id` of `TOLD`, with its value, as it travels.
@@ -347,12 +350,13 @@ impl I18n {
     /// A failed load as shown. The fixed sentences the grid recognises (`occt::MISSING`) stay
     /// untranslated where they are kept and are translated here (#102).
     /// An error sent with its Fluent id (`id\u{1}detail`: a picture too large, `pixel_limit`) is
-    /// translated too.
+    /// translated too, and ours of `TOLD` kept as a bare id (`mpv::CANNOT_PLAY`: the slideshow
+    /// compares it).
     pub(crate) fn load_error(&self, e: &str) -> String {
         match e.split_once('\u{1}') {
             _ if e == crate::occt::MISSING => self.t("cad-engine-missing"),
             Some((id, detail)) => self.error(id, detail),
-            None => e.to_string(),
+            None => self.told(e),
         }
     }
 

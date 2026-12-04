@@ -388,7 +388,7 @@ impl App {
             }
             Some(Some(Err(e))) => {
                 ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0, theme::tile(ui.visuals()).1), egui::StrokeKind::Inside);
-                return response.on_hover_text(e.as_str()).clicked();
+                return response.on_hover_text(self.i18n.told(e)).clicked();
             }
             _ => {
                 egui::Spinner::new().paint_at(ui, rect.shrink(THUMB / 3.0));

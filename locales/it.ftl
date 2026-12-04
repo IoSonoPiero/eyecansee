@@ -49,6 +49,10 @@ video-not-video = Il file non è un video, o è rovinato.
 video-no-frame = Nessun fotogramma si può mostrare: il video è rovinato.
 video-no-sound = L'audio non si può riprodurre: non si è potuta aprire nessuna uscita audio.
 video-no-decoder = Il video usa un formato che il motore video non sa leggere.
+# Gli errori di un fotogramma di un video (una miniatura, la presentazione), dopo "Impossibile aprire" e il nome del file.
+video-cannot-play = Il motore video non riesce a riprodurre questo file.
+video-still-timeout = Nessun fotogramma del video è arrivato entro 20 secondi.
+video-no-picture = Il file non ha un'immagine da mostrare.
 video-frame-back-busy = Preparo il fotogramma precedente…
 video-stalled =
     Da 20 secondi non arrivano dati: il telefono o il server non risponde.
