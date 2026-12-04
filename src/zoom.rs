@@ -3,7 +3,8 @@
 //! 2048 px whatever its size. The viewer paints with a scale in screen pixels per texture pixel;
 //! here that scale is turned into the file's and back, without egui. Also the zoom of the
 //! viewer's status bar (issue #152): the percentage typed in it and its slider, on a logarithmic
-//! scale with marks on round values.
+//! scale with marks on round values. And the viewer's zoom and pan after each pass (`step`) and
+//! the part of the picture they show (`shown`), worked out here and read and drawn in `viewer.rs`.
 
 /// File pixels one texture pixel stands for: 1 for most pictures, more for a photo reduced to the
 /// texture limit, less for an SVG smaller than the size it is drawn at. `own` is the picture's own
@@ -124,7 +125,7 @@ impl Default for Input {
 /// per texture pixel (`file_per_texture`). The wheel and the pinch zoom around the pointer, the
 /// keys and the status bar around the centre: the picture's point there stays there. Fitted, the
 /// pan is the picture's middle; dragging moves a zoomed picture. The pan is kept within the
-/// picture afterwards, where it is drawn (`paint::paint_zoomed`).
+/// picture afterwards, where it is drawn (`shown`).
 pub fn step(view: View, input: Input, turned: [f32; 2], per: f32, b: Bounds) -> View {
     let Input { wheel, pinch, ask, .. } = input;
     let fit = b.fit;
@@ -161,6 +162,18 @@ pub fn step(view: View, input: Input, turned: [f32; 2], per: f32, b: Bounds) -> 
         out.pan = std::array::from_fn(|k| out.pan[k] - drag[k] / zoom);
     }
     out
+}
+
+/// The part of a picture of `turned` texture pixels shown at `scale` around `pan` in a window of
+/// `window` screen pixels: `pan` kept within the picture (a side shorter than the window stays at
+/// its middle), and the corners of the part shown, in texture pixels (`paint::paint_zoomed`).
+pub fn shown(window: [f32; 2], turned: [f32; 2], scale: f32, pan: [f32; 2]) -> ([f32; 2], [f32; 2], [f32; 2]) {
+    let half = window.map(|side| side / scale / 2.0);
+    let clamp = |c: f32, h: f32, full: f32| if full <= 2.0 * h { full / 2.0 } else { c.clamp(h, full - h) };
+    let pan: [f32; 2] = std::array::from_fn(|k| clamp(pan[k], half[k], turned[k]));
+    let min = std::array::from_fn(|k| (pan[k] - half[k]).max(0.0));
+    let max = std::array::from_fn(|k| (pan[k] + half[k]).min(turned[k]));
+    (pan, min, max)
 }
 
 /// What the zoom group of a status bar asks for (`zoom_bar::group`).
@@ -513,4 +526,5 @@ mod tests {
         let both = step(zoomed, Input { zoom_in: true, drag, ..Input::default() }, turned, 1.0, b);
         assert!(near(both.pan[0], 1000.0 - 40.0 / 0.75) && near(both.pan[1], 700.0 + 20.0 / 0.75), "{both:?}");
     }
+
 }

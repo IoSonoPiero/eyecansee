@@ -12,11 +12,9 @@ use crate::transform::Turn;
 pub fn paint_zoomed(painter: &egui::Painter, rect: egui::Rect, tex: &Picture, scale: f32, pan: &mut egui::Vec2, turn: Turn) -> (egui::Rect, egui::Rect) {
     let ppp = painter.ctx().pixels_per_point();
     let t = turned_size(tex, turn);
-    let half = rect.size() * ppp / scale / 2.0;
-    let clamp = |c: f32, h: f32, full: f32| if full <= 2.0 * h { full / 2.0 } else { c.clamp(h, full - h) };
-    *pan = egui::vec2(clamp(pan.x, half.x, t.x), clamp(pan.y, half.y, t.y));
-    let min = (*pan - half).max(egui::Vec2::ZERO);
-    let max = (*pan + half).min(t);
+    let (kept, min, max) = crate::zoom::shown((rect.size() * ppp).into(), t.into(), scale, (*pan).into());
+    let (min, max): (egui::Vec2, egui::Vec2) = (min.into(), max.into());
+    *pan = kept.into();
     let dest = egui::Rect::from_center_size(rect.center() + ((min + max) / 2.0 - *pan) * scale / ppp, (max - min) * scale / ppp);
     let uv = egui::Rect::from_min_max((min / t).to_pos2(), (max / t).to_pos2());
     paint_turned(painter, tex, dest, uv, turn);
