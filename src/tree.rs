@@ -628,7 +628,7 @@ impl App {
                     if self.base == "/" && crate::shots::tree_hides(dir, &child) {
                         continue;
                     }
-                    let label = self.item_name(&child);
+                    let label = if source::is_trash(&child) { self.i18n.t("trash") } else { self.item_name(&child) };
                     let id = ui.make_persistent_id((salt, &child));
                     let closed = !self.dir.starts_with(&child) && closed_row(ui.ctx(), id);
                     if let Some(RowSize { pitch, beside }) = size
@@ -749,13 +749,14 @@ fn next_on_path(dir: &str, open: &str) -> String {
 /// The folders under the open node `dir` of the tree: those listed (`dirs`) and, in its place by
 /// name, the one on the way to the folder `open` when the listing leaves it out (a hidden folder,
 /// ".cache/": the way down to the folder in use shows as through any other, AN). Not a folder
-/// listed in other capitals (an address typed on Windows), nor a trash folder (`Listing::trash`).
+/// listed in other capitals (an address typed on Windows). The trash of a folder, which the listing
+/// leaves out too, is a row only while it is open (Q59), named as the trash (`tree_body`).
 fn rows_under(dirs: &[String], dir: &str, open: &str) -> Vec<String> {
     let mut rows = dirs.to_vec();
     let inside = open.len() > dir.len() && open.starts_with(dir);
     // Name against name: whole paths would go through the folder they share at every one listed.
     let listed = |name: &str| dirs.iter().any(|d| d.strip_prefix(dir).is_some_and(|n| source::same_name(n, name)));
-    let way = inside.then(|| next_on_path(dir, open)).filter(|w| !source::is_trash(w) && !listed(&w[dir.len()..]));
+    let way = inside.then(|| next_on_path(dir, open)).filter(|w| !listed(&w[dir.len()..]));
     if let Some(way) = way {
         rows.insert(rows.partition_point(|d| source::natural(d, &way).is_lt()), way);
     }
@@ -948,7 +949,7 @@ mod tests {
 
     /// AN: under an open node, the folder on the way to the open one is a row also when the
     /// listing leaves it out, in its place by name; nothing is added off the way, for a folder
-    /// listed (in any capitals) or for a trash folder.
+    /// listed (in any capitals); the trash of a folder only while it is open (Q59).
     #[test]
     fn a_folder_left_out_on_the_way_is_a_row() {
         let dirs = ["home/me/b/".to_string(), "home/me/Z/".to_string()];
@@ -964,10 +965,10 @@ mod tests {
         }
         // Listed in other capitals (an address typed on Windows): no second row.
         assert_eq!(rows("home/me/B/x/"), dirs);
-        // The trash of a folder stays out of the tree, open too, with what is inside it.
+        // The trash of a folder: a row while it, or a folder inside it, is open (Q59).
         let trash = format!("home/me/{}/", crate::source::TRASH_DIR);
-        assert_eq!(rows(&trash), dirs);
-        assert_eq!(rows(&format!("{trash}old/")), dirs);
+        assert_eq!(rows(&trash), [trash.as_str(), "home/me/b/", "home/me/Z/"]);
+        assert_eq!(rows(&format!("{trash}old/")), [trash.as_str(), "home/me/b/", "home/me/Z/"]);
         // The root of the source ("").
         assert_eq!(super::rows_under(&["home/".to_string()], "", ".hidden/x/"), [".hidden/", "home/"]);
         assert_eq!(super::rows_under(&[], "", "srv/"), ["srv/"]);

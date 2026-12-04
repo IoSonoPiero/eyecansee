@@ -33,7 +33,7 @@ With several items selected, **Del** deletes all of them after one confirmation.
 Every folder where you deleted something on a phone or a server (and on a USB stick on Windows) has its own trash.
 
 - A strip at the top of the grid says **This folder has a trash**, with the **Open the trash** button.
-- Inside, the strip says which folder the trash belongs to and has **Restore all** and **Empty the trash…**.
+- Inside, the strip says which folder the trash belongs to and has **Restore all** and **Empty the trash…**. In the folder tree on the left the trash is a row called **Trash**, under its folder, while you are inside it.
 - Inside the trash you can look at the images, restore them (right-click, or **File** or **Edit** > **Restore**: they go back to the folder that holds the trash) or delete them for good. There, **Del** always deletes for good. Cut, Copy, Rename, the rotations, the editor, Save and Save as… are greyed out: restore the item first.
 - Right-click an empty spot inside the trash: **Restore all** and **Empty the trash…** (everything deleted forever, after a confirmation).
 - A trash left empty goes away together with its strip.
