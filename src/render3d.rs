@@ -1,7 +1,8 @@
 //! Draws a `Mesh` into an image, on the CPU: perspective camera turning around the model, depth
 //! buffer, one light from the viewer's side, bands of rows in parallel. The same picture serves
 //! the grid, the viewer and the screenshots, on every system and without a GPU.
-// ponytail: CPU rasteriser, ~20 ms for 1 M triangles on 32 cores; wgpu if big models feel slow
+// ponytail: CPU rasteriser, ~20 ms for 1 M triangles on 32 cores; the viewer draws on the
+// graphics card when there is one (`render_gpu`).
 
 use image::{RgbaImage, imageops::FilterType};
 use rayon::prelude::*;
@@ -389,7 +390,6 @@ fn background(pixels: &mut [u8], row: usize, y0: usize, h: usize) {
 /// three edges, kept where closer than what is already there, in the colour `paint` gives for
 /// the corners' weights there (counting the perspective, so pictures follow it); `None` leaves
 /// the pixel as it is (cut away by a section).
-#[allow(clippy::too_many_arguments)]
 fn fill(pixels: &mut [u8], depth: &mut [f32], w: usize, y0: usize, rows: usize, t: [Screen; 3], paint: impl Fn([f32; 3]) -> Option<[u8; 3]>) {
     let [a, b, c] = t;
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);

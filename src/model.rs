@@ -1,5 +1,6 @@
-//! 3D models made of triangles (STL, OBJ, PLY, glTF/GLB, 3MF in `model_3mf`), read into one
-//! `Mesh` that `render3d` draws: in the grid, in the viewer and in screenshots.
+//! 3D models made of triangles, read into one `Mesh` that `render3d` draws: in the grid, in the
+//! viewer and in screenshots. STL and OBJ here, the other formats of `MODEL` each in its own
+//! `model_*` file (`read_as`), STEP, IGES and BREP through the CAD engine (`occt`).
 
 use std::io::Cursor;
 
