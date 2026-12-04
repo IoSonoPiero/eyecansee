@@ -96,10 +96,13 @@ fn placed(fields: &mut Vec<Field>, ((lat, lon), alt): Place) {
 
 /// The EXIF of a RAW file as a TIFF block, read as `read` does (the file's own, filled by rawler),
 /// without the fields `read` sets for the copy: for the metadata panel, when `kamadak-exif`
-/// cannot read the file (CR3, RAF, ORF, RW2, MRW).
+/// cannot read the file (CR3, RAF, ORF, RW2, MRW). A JPEG with an EXIF segment kamadak-exif could
+/// not read never goes to rawler 0.8.0, whose JPEG reader goes round for ever on an APP1 segment
+/// it cannot read (`Jfif::parse`, audit 3.18).
 pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
     let src = RawSource::new_from_slice(bytes);
-    let rawler = rawler::get_decoder(&src).ok().and_then(|d| metadata(d.as_ref(), &src));
+    let jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]);
+    let rawler = (!jpeg).then(|| rawler::get_decoder(&src).ok()).flatten().and_then(|d| metadata(d.as_ref(), &src));
     let (fields, little) = merge(exif_fields(bytes), rawler.map(|m| (from_rawler(&m), true)))?;
     crate::meta::write_exif(&fields, little)
 }
