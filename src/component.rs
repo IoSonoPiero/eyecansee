@@ -619,7 +619,9 @@ mod tests {
     /// (behind bodies longer than one block) is still read whole. A cut archive is an error.
     #[test]
     fn hostile_entries_of_a_tar_left_out() {
-        let dir = std::env::temp_dir().join(format!("eyecansee-untar-hostile-{}", std::process::id()));
+        // The absolute name below must fit a ustar header (99 bytes): a long TMPDIR would not.
+        let base = if cfg!(unix) { std::path::PathBuf::from("/tmp") } else { std::env::temp_dir() };
+        let dir = base.join(format!("eyecansee-untar-hostile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (beside, out) = (dir.join("a"), dir.join("a/out"));
         std::fs::create_dir_all(&out).unwrap();
