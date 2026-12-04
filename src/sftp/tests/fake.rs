@@ -9,13 +9,16 @@
 //! - `/album/`, as a hostile server could list it (audit 2.3): `a.jpg` and `../victim.txt`, read
 //!   at the path the client makes with that name;
 //! - the files given to `start`, in "/": a name, the size the server declares for it and its
-//!   real content, which may be much shorter.
+//!   real content, which may be much shorter. Two kinds of names change how the server reads
+//!   them (audit 2.31): `short-…`, answered at most `SHORT` bytes a read, as servers may; and
+//!   `drop-<n>-…`, whose first `n` reads or deletions end the connection instead of answering.
 //!
 //! The client finds the server's key in a `known_hosts` of its own, in a temporary folder that
 //! takes the place of `~/.ssh` (`Server::with_ssh_dir`): `~/.ssh` is never read nor written, and
 //! the environment of the process is not touched, so these tests run with all the others.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use russh::keys::PrivateKey;
@@ -30,6 +33,8 @@ use crate::sftp::{Server, Target};
 const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
+/// The most bytes a read of a file named `short-…` answers.
+pub const SHORT: usize = 1000;
 
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
 /// "/"), name, item (a link holds the real path of its folder).
@@ -57,6 +62,10 @@ pub struct World {
     removed: Mutex<HashSet<(String, String)>>,
     /// The temporary folder in place of `~/.ssh`, removed with the server.
     ssh: std::path::PathBuf,
+    /// SSH connections the client made.
+    pub connections: AtomicUsize,
+    /// Reads and deletions that ended the connection, by file (`drop-<n>-…`).
+    drops: Mutex<HashMap<String, usize>>,
 }
 
 impl Drop for World {
@@ -122,6 +131,16 @@ impl World {
         Ok((format!("/{real}"), item))
     }
 
+    /// Whether this read or deletion of the file `real` ends the connection: the first `n` of
+    /// `drop-<n>-…`.
+    fn drop_now(&self, real: &str) -> bool {
+        let Some(n) = real.strip_prefix("/drop-").and_then(|r| r.split('-').next()).and_then(|n| n.parse::<usize>().ok()) else { return false };
+        let mut drops = self.drops.lock().unwrap();
+        let done = drops.entry(real.to_string()).or_default();
+        *done += 1;
+        *done <= n
+    }
+
     fn attrs(&self, path: &str) -> Result<FileAttributes, StatusCode> {
         Ok(match self.at(path)?.1 {
             Item::File(declared, _) => attrs(0o100_644, declared),
@@ -153,11 +172,20 @@ fn ok(id: u32) -> Status {
     Status { id, status_code: StatusCode::Ok, error_message: "Ok".into(), language_tag: "en-US".into() }
 }
 
-/// One SFTP session: the folders opened and not yet read.
+/// One SFTP session: the folders opened and not yet read, and its SSH connection.
 struct Sftp {
     world: Arc<World>,
     unread: HashMap<String, String>,
     opened: u32,
+    ssh: russh::server::Handle,
+}
+
+impl Sftp {
+    /// The connection ends and the request is never answered (`drop-<n>-…`).
+    async fn hang_up(&self) {
+        let _ = self.ssh.disconnect(russh::Disconnect::ByApplication, String::new(), String::new()).await;
+        std::future::pending::<()>().await;
+    }
 }
 
 impl russh_sftp::server::Handler for Sftp {
@@ -221,9 +249,13 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, StatusCode> {
-        let (_, Item::File(_, content)) = self.world.at(&handle)? else { return Err(StatusCode::Failure) };
+        let (real, Item::File(_, content)) = self.world.at(&handle)? else { return Err(StatusCode::Failure) };
+        if self.world.drop_now(&real) {
+            self.hang_up().await;
+        }
+        let most = if real.starts_with("/short-") { SHORT } else { len as usize };
         let from = usize::try_from(offset).unwrap_or(usize::MAX).min(content.len());
-        let data = &content[from..content.len().min(from.saturating_add(len as usize))];
+        let data = &content[from..content.len().min(from.saturating_add(most.min(len as usize)))];
         if data.is_empty() { Err(StatusCode::Eof) } else { Ok(Data { id, data: data.to_vec() }) }
     }
 
@@ -232,6 +264,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, StatusCode> {
+        if self.world.drop_now(&filename) {
+            self.hang_up().await;
+        }
         self.world.delete(&filename, false).map(|()| ok(id))
     }
 
@@ -263,7 +298,7 @@ impl russh::server::Handler for Ssh {
         match self.channels.remove(&id) {
             Some(channel) if name == "sftp" => {
                 session.channel_success(id)?;
-                let sftp = Sftp { world: self.world.clone(), unread: HashMap::new(), opened: 0 };
+                let sftp = Sftp { world: self.world.clone(), unread: HashMap::new(), opened: 0, ssh: session.handle() };
                 russh_sftp::server::run(channel.into_stream(), sftp).await;
             }
             _ => session.channel_failure(id)?,
@@ -278,6 +313,7 @@ impl russh::server::Server for Listener {
     type Handler = Ssh;
 
     fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Ssh {
+        self.0.connections.fetch_add(1, Ordering::SeqCst);
         Ssh { world: self.0.clone(), channels: HashMap::new() }
     }
 }
@@ -301,7 +337,7 @@ pub async fn start(files: &[(&str, u64, &[u8])]) -> (Arc<Server>, Arc<World>) {
     let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = socket.local_addr().unwrap().port();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

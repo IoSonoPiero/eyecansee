@@ -1,0 +1,81 @@
+//! Audit 2.31 (17/11): a file read from a server in pieces (`read_at`, `read_piece`), and the tries
+//! of a request whose connection drops (`retry!`), against the server of `fake.rs`.
+
+use std::sync::atomic::Ordering;
+
+use super::fake;
+use crate::sftp::{IN_FLIGHT, READ_TRIES};
+
+/// The size of a piece with the server of the tests, which gives no `limits@openssh.com`.
+const PIECE: usize = 32 << 10;
+
+/// `n` bytes that differ from piece to piece, so that a piece out of place shows.
+fn pattern(n: usize) -> Vec<u8> {
+    (0..n as u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect()
+}
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Runtime::new().unwrap()
+}
+
+/// A file of several batches of pieces (`IN_FLIGHT` pieces at a time), read whole and in ranges
+/// across pieces and batches, to its end and beyond: the same bytes, each in its place.
+/// `exact.bin` ends with a batch, `odd.bin` in the middle of a piece.
+#[test]
+fn a_file_of_many_pieces_read_in_place() {
+    let batch = IN_FLIGHT * PIECE;
+    let (exact, odd) = (pattern(2 * batch), pattern(2 * batch + 12_345));
+    rt().block_on(async {
+        let (server, _world) = fake::start(&[("exact.bin", exact.len() as u64, &exact), ("odd.bin", odd.len() as u64, &odd)]).await;
+        assert!(server.read("exact.bin").await.unwrap() == exact, "exact.bin read whole differs");
+        assert!(server.read("odd.bin").await.unwrap() == odd, "odd.bin read whole differs");
+        let n = odd.len();
+        let ranges = [(1, 40_000), (PIECE - 1, 2), (batch - 100, 200), (300_000, 600_000), (n - 5_000, 5_000), (n - 5_000, 100_000), (n, 10)];
+        for (from, len) in ranges {
+            let part = server.read_range("odd.bin", from as u64, len as u64).await.unwrap();
+            assert!(part == odd[from..n.min(from + len)], "range {from} + {len}: {} bytes, not the file's", part.len());
+        }
+    });
+}
+
+/// A server that answers fewer bytes than asked before the end of the file (`fake::SHORT` a read,
+/// as servers may): each piece is asked again from where the answer stopped, and the file comes
+/// whole, not cut at the first short answer nor with holes.
+#[test]
+fn short_answers_make_the_file_whole() {
+    let data = pattern(3 * PIECE + 777);
+    rt().block_on(async {
+        let (server, _world) = fake::start(&[("short-a.bin", data.len() as u64, &data)]).await;
+        assert!(server.read("short-a.bin").await.unwrap() == data, "read whole differs");
+        let part = server.read_range("short-a.bin", 5_000, 70_000).await.unwrap();
+        assert!(part == data[5_000..75_000], "range: {} bytes, not the file's", part.len());
+    });
+}
+
+/// `retry!`: a read whose connection drops goes again on a new one, up to `READ_TRIES` times; a
+/// deletion (it changes something, and may be done already) twice. When every try drops, an
+/// error, and the next request takes a new connection: the dropped one is forgotten even with no
+/// try left.
+#[test]
+fn a_request_goes_again_on_a_new_connection() {
+    assert_eq!(READ_TRIES, 3, "the names of the files below count on three tries");
+    let data = pattern(70_000);
+    let files = [("drop-2-a.bin", &data), ("drop-3-b.bin", &data), ("c.bin", &data), ("drop-1-d.bin", &data), ("drop-2-e.bin", &data)];
+    let files: Vec<(&str, u64, &[u8])> = files.iter().map(|(n, d)| (*n, d.len() as u64, d.as_slice())).collect();
+    rt().block_on(async {
+        let (server, world) = fake::start(&files).await;
+        let made = || world.connections.load(Ordering::SeqCst);
+        let read = server.read("drop-2-a.bin").await;
+        assert!(read.is_ok_and(|d| d == data), "read on the third try");
+        assert_eq!(made(), 3, "a connection for each try");
+        // The first try on the connection still open, the two others on new ones.
+        assert!(server.read("drop-3-b.bin").await.is_err(), "every try dropped");
+        assert_eq!(made(), 5, "three tries, no more");
+        assert!(server.read("c.bin").await.is_ok_and(|d| d == data));
+        assert_eq!(made(), 6, "a new connection after the last one dropped");
+        assert_eq!(server.delete("drop-1-d.bin").await, Ok(()), "deleted on the second try");
+        assert_eq!(made(), 7);
+        assert!(server.delete("drop-2-e.bin").await.is_err(), "both tries dropped");
+        assert_eq!(made(), 8, "two tries for a deletion");
+    });
+}

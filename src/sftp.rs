@@ -746,6 +746,7 @@ mod tests {
     use bytes::Bytes;
 
     mod fake;
+    mod reads;
 
     /// The pieces a dropped connection did not confirm, sent again at their places over what got
     /// through, give the whole file; a new connection only after some progress.
