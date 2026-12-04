@@ -357,6 +357,12 @@ pub const STILL_TIMEOUT: &str = "video-still-timeout";
 /// The error of a still when mpv opened the file but it has no picture to draw.
 pub const NO_PICTURE: &str = "video-no-picture";
 
+/// The error of `info` when the file's details did not come in time.
+pub const INFO_TIMEOUT: &str = "timeout";
+
+/// The error of `info` when mpv cannot open the file.
+pub const CANNOT_OPEN: &str = "mpv cannot open the file";
+
 /// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
 /// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first
 /// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
@@ -442,11 +448,11 @@ pub fn info(input: Input) -> Result<Info, String> {
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err("timeout".into());
+            return Err(INFO_TIMEOUT.into());
         }
         match mpv.wait(left.as_secs_f64()) {
             EVENT_FILE_LOADED => break,
-            EVENT_END_FILE | EVENT_SHUTDOWN => return Err("mpv cannot open the file".into()),
+            EVENT_END_FILE | EVENT_SHUTDOWN => return Err(CANNOT_OPEN.into()),
             _ => {}
         }
     }
