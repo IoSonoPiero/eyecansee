@@ -331,10 +331,20 @@ mod tests {
     use super::*;
     use crate::i18n::I18n;
 
+    /// D1s (Piero, 4/12/2026, measured with the CAD engine): STEP, IGES and BREP, the drawings of
+    /// the CAD engine (`occt::from_file`, the default cap), take 525 to 2385 bytes and 6 to 45 µs
+    /// a triangle, so they are held to 5 million triangles, not 50: a drawing above is refused.
+    #[test]
+    fn cad_engine_cap_d1s() {
+        assert_eq!(Limit::default(), OTHER);
+        assert!(OTHER.check(5_000_000).is_ok());
+        assert_eq!(OTHER.check(5_000_001), Err(OTHER.error()), "a drawing above 5 million triangles taken");
+    }
+
     /// D1 (Piero, 22/11/2026): the caps by format.
     #[test]
     fn caps_by_format_d1() {
-        assert_eq!([PLY_BINARY, STL, GLB, OBJ, PLY_TEXT, STL_TEXT, THREE_MF, OTHER].map(|l| l.max), [50_000_000, 20_000_000, 20_000_000, 10_000_000, 10_000_000, 10_000_000, 10_000_000, 50_000_000]);
+        assert_eq!([PLY_BINARY, STL, GLB, OBJ, PLY_TEXT, STL_TEXT, THREE_MF, OTHER].map(|l| l.max), [50_000_000, 20_000_000, 20_000_000, 10_000_000, 10_000_000, 10_000_000, 10_000_000, 5_000_000]);
         // The formats measured after D1 (Piero, 22/11/2026).
         assert_eq!([OFF, COLLADA, VRML, X3D, FBX, THREE_DS, GLTF].map(|l| l.max), [20_000_000; 7]);
         assert_eq!([AMF, IFC].map(|l| l.max), [5_000_000, 5_000_000]);
