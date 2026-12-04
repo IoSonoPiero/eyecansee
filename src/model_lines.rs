@@ -3,20 +3,13 @@
 //! on each point, as thick as a fraction of the whole model.
 
 use crate::model::Builder;
+use crate::model::vec3::{cross, sub};
 
 /// Thickness of lines and points against the diagonal of the whole model.
 const THICKNESS: f32 = 1.0 / 400.0;
 
 pub(crate) type Segment = ([f32; 3], [f32; 3], Option<[u8; 3]>);
 pub(crate) type Point = ([f32; 3], Option<[u8; 3]>);
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 
 fn unit(a: [f32; 3]) -> Option<[f32; 3]> {
     let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();

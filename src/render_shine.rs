@@ -6,6 +6,7 @@
 use image::RgbaImage;
 
 use crate::model::{DEFAULT, Mesh, Surface};
+use crate::model::vec3::{cross, dot, sub};
 
 type V3 = [f32; 3];
 
@@ -13,20 +14,8 @@ type V3 = [f32; 3];
 pub(crate) const LIGHT: V3 = [-0.3, 0.45, 0.84];
 const VIEWER: V3 = [0.0, 0.0, 1.0];
 
-fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
 fn scale(a: V3, k: f32) -> V3 {
     a.map(|v| v * k)
-}
-
-fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 /// Of length 1, or zero when it has none.

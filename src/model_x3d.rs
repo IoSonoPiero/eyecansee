@@ -10,6 +10,7 @@ use std::rc::Rc;
 use crate::model::{Builder, IDENTITY, Mat4, Mesh, Sibling, apply, mul, rotation};
 use crate::model_3mf::Unpacked;
 use crate::model_vrml::SceneNode;
+use crate::model::vec3::{cross, sub};
 
 /// Nodes visited, so that a file using its groups again and again cannot take forever.
 const MAX_VISITS: usize = 10_000_000;
@@ -402,14 +403,6 @@ fn lathe(profile: &[(f32, f32, f32)]) -> Part {
 }
 
 type V3 = [f32; 3];
-
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 
 fn unit(a: V3) -> Option<V3> {
     let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();

@@ -5,19 +5,12 @@
 use std::collections::HashMap;
 
 use rayon::prelude::*;
+use crate::model::vec3::{dot, sub};
 
 /// Faces meeting at a sharper angle keep their edge (cosine of ~45°).
 const CREASE: f32 = 0.70;
 
 type V3 = [f32; 3];
-
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
 
 fn unit(a: V3) -> V3 {
     let l = dot(a, a).sqrt();

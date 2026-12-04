@@ -3,6 +3,8 @@
 
 use std::io::Cursor;
 
+pub(crate) mod vec3;
+
 /// Extensions read as 3D models.
 pub(crate) const MODEL: &[&str] = &["stl", "obj", "ply", "glb", "gltf", "3mf", "ifc", "fbx", "3ds", "off", "amf", "dae", "zae", "wrl", "wrz", "x3d", "x3dv", "x3dz", "x3dvz"];
 
