@@ -248,7 +248,7 @@ impl App {
             .show(ui, |ui| view = self.dup_groups(ui, &mut w));
         if delete {
             let marked: Vec<&source::File> = w.groups.iter().flatten().flat_map(|g| g.files.iter().zip(&g.delete)).filter(|(_, d)| **d).map(|(f, _)| f).collect();
-            if !marked.is_empty() && self.deleting == 0 {
+            if !marked.is_empty() && self.deleting.left == 0 {
                 let size = marked.iter().map(|f| f.size).sum();
                 self.ask_delete_paths(marked.iter().map(|f| f.path.clone()).collect(), false, Some(size));
             }
@@ -308,7 +308,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = egui::RichText::new(self.i18n.t("dup-delete")).family(egui::FontFamily::Name(BOLD.into()));
-                delete = ui.add_enabled(n > 0 && self.deleting == 0, egui::Button::new(label)).clicked();
+                delete = ui.add_enabled(n > 0 && self.deleting.left == 0, egui::Button::new(label)).clicked();
                 close = ui.button(self.i18n.t("notice-close")).on_hover_text("Esc").clicked();
                 ui.button(self.i18n.t("keys-button"))
             })

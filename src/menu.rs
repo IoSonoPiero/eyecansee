@@ -299,9 +299,9 @@ impl App {
         };
         ui.horizontal(|ui| {
             self.phone_waiting(ui);
-            if self.deleting > 0 {
+            if self.deleting.left > 0 {
                 ui.add(egui::Spinner::new().color(Color32::WHITE));
-                ui.label(crate::theme::alert(self.i18n.t_args("status-deleting", &[("n", &self.deleting.to_string())])));
+                ui.label(crate::theme::alert(self.i18n.t_args("status-deleting", &[("n", &self.deleting.left.to_string())])));
                 ui.separator();
             }
             if !self.saving.is_empty() {

@@ -17,6 +17,14 @@ use crate::listing::Arrival;
 
 mod read;
 
+/// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
+/// once they are all told (`relist`, `App::relist_deleted`).
+#[derive(Default)]
+pub(crate) struct Deleting {
+    pub(crate) left: usize,
+    relist: std::collections::BTreeSet<String>,
+}
+
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
 /// any other message is handled after them.
 fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<Msg> {
@@ -262,16 +270,31 @@ impl App {
             return;
         }
         // An emptied trash going away comes as one more: never below zero.
-        self.deleting = self.deleting.saturating_sub(done.len());
+        self.deleting.left = self.deleting.left.saturating_sub(done.len());
         let items: Vec<(String, bool)> = done.iter().map(|(path, how)| (path.clone(), *how == source::Deletion::TrashFolder)).collect();
         self.remove_items(&items);
         for (path, _) in done {
             log!("deleted {path:?}");
             self.dup_deleted(&path);
             // An emptied trash: a listing of its folder already on its way would show it again.
-            // An Android trashed file gone: its folder may have no trash left.
-            if source::is_trash(&path) || source::android_trashed(source::name(&path)).is_some() {
+            if source::is_trash(&path) {
                 self.relist(source::parent(&path));
+            }
+            // An Android trashed file gone: its folder may have no trash left.
+            if source::android_trashed(source::name(&path)).is_some() {
+                self.deleting.relist.insert(source::parent(&path));
+            }
+        }
+        self.relist_deleted();
+    }
+
+    /// The folders of Android's trashed files deleted (`Deleting::relist`), read again once no
+    /// deletion is left under way: one listing each, from the disk as it is then. They were read
+    /// after each file, on a phone a listing per file between the deletions (AD).
+    fn relist_deleted(&mut self) {
+        if self.deleting.left == 0 {
+            for dir in std::mem::take(&mut self.deleting.relist) {
+                self.relist(dir);
             }
         }
     }
@@ -282,7 +305,8 @@ impl App {
             (path, _, Err((id, detail))) => {
                 log!("delete {path:?}: ERROR {id} {detail}");
                 // The loader stops at the first error: the others will not come.
-                self.deleting = 0;
+                self.deleting.left = 0;
+                self.relist_deleted();
                 // Gone already (deleted by another program, and the watcher did not tell, #207):
                 // said with its name, and its folder read again, which takes it from the grid.
                 if crate::fault::gone(&detail) {
@@ -874,7 +898,7 @@ mod tests {
         let a = h.app.files()[0].path.clone();
         let held = tree.lock().unwrap();
         h.app.loader.as_ref().unwrap().delete(vec![a.clone()], crate::source::Deletion::Permanent);
-        h.app.deleting = 1;
+        h.app.deleting.left = 1;
         h.app.tx.send(Msg::Open(format!("{abs}/"))).unwrap();
         h.until(|app| app.base == "/" && !app.files().is_empty(), "the computer's folder listed");
         drop(held);
@@ -891,7 +915,7 @@ mod tests {
         assert!(local.join("a.png").is_file(), "the computer's a.png deleted");
         assert!(h.app.files().iter().any(|f| f.path == a), "the computer's a.png taken out of its grid by the server's deletion");
         // Its end dropped, the deletion does not stay under way: Delete would wait for it.
-        assert_eq!(h.app.deleting, 0, "a deletion of the source left still counted as under way");
+        assert_eq!(h.app.deleting.left, 0, "a deletion of the source left still counted as under way");
     }
 
     /// Audit 27/11 T.3 (#40): photos of a phone copied (Ctrl+C: the clip holds its session), the
@@ -932,7 +956,7 @@ mod tests {
         let here = h.app.dir.clone();
         (h.app.watcher, h.app.changed_at) = (None, None);
         let asked = |app: &crate::App| app.listing_pending.contains(&here) || app.relist_again.contains(&here);
-        h.app.deleting = trashed.len();
+        h.app.deleting.left = trashed.len();
         for (i, name) in trashed.iter().enumerate() {
             std::fs::remove_file(dir.join(name)).unwrap();
             if i + 1 == trashed.len() {
@@ -944,7 +968,33 @@ mod tests {
                 assert!(!asked(&h.app), "the folder read again after {} of {} files deleted", i + 1, trashed.len());
             }
         }
-        assert_eq!(h.app.deleting, 0);
+        assert_eq!(h.app.deleting.left, 0);
         h.until(|app| app.files().iter().any(|f| f.path.ends_with("/b.png")), "the folder read again at the end, as the disk is then");
+    }
+
+    /// AD: a deletion stopped by an error after Android's trashed files deleted: the others will
+    /// not come, and their folder is read then.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn android_trashed_files_deleted_then_an_error_read_their_folder() {
+        if own_folder("messages::tests::android_trashed_files_deleted_then_an_error_read_their_folder") {
+            return;
+        }
+        let trashed = [".trashed-1999999999-p0.jpg", ".trashed-1999999999-p1.jpg"];
+        let dir = folder("android-trashed-error", &["a.png", trashed[0], trashed[1]]);
+        let mut h = Harness::new(&dir);
+        h.until(|app| !app.listing_pending.contains(&app.dir), "the folder listed");
+        let here = h.app.dir.clone();
+        (h.app.watcher, h.app.changed_at) = (None, None);
+        h.app.deleting.left = 3;
+        std::fs::remove_file(dir.join(trashed[0])).unwrap();
+        h.app.tx.send(Msg::Deleted(format!("{here}{}", trashed[0]), crate::source::Deletion::Permanent, Ok(()))).unwrap();
+        h.frame(Vec::new());
+        assert!(!h.app.listing_pending.contains(&here) && !h.app.relist_again.contains(&here), "the folder read again before the end");
+        std::fs::copy(dir.join("a.png"), dir.join("b.png")).unwrap();
+        h.app.tx.send(Msg::Deleted(format!("{here}{}", trashed[1]), crate::source::Deletion::Permanent, Err(("error-detail", "refused".into())))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.deleting.left, 0);
+        h.until(|app| app.files().iter().any(|f| f.path.ends_with("/b.png")), "the folder read again after the error");
     }
 }

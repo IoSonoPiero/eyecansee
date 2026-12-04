@@ -547,8 +547,8 @@ struct App {
     transfer: Option<(Arc<transfer::Progress>, bool, String, String)>,
     /// When the folders filled by the copy were last read again.
     touched_at: f64,
-    /// Items whose deletion is under way, for the status bar.
-    deleting: usize,
+    /// Items whose deletion is under way, and the folders to read again after (`Deleting`).
+    deleting: messages::Deleting,
     /// Window closed during a copy: it closes when the copy has stopped.
     quit_after_transfer: bool,
     /// The ✕ while a phone copies by itself: its question, and its answer.

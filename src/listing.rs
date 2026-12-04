@@ -671,14 +671,14 @@ mod tests {
         let path = |i: usize| format!("{here}{}", names[i]);
         // 40 files sent to the trash, their answers come in the same frame.
         REBUILT.with(|n| n.set(0));
-        h.app.deleting = 40;
+        h.app.deleting.left = 40;
         for i in 0..40 {
             h.app.tx.send(Msg::Deleted(path(i), crate::source::Deletion::SystemTrash, Ok(()))).unwrap();
         }
         h.frame(Vec::new());
         let rebuilt = REBUILT.with(|n| n.get());
         assert_eq!(h.app.files().len(), N - 40);
-        assert_eq!(h.app.deleting, 0);
+        assert_eq!(h.app.deleting.left, 0);
         assert_eq!(rebuilt, 1, "the listing rebuilt {rebuilt} times for 40 files deleted");
         // 40 more moved into the subfolder.
         let p = std::sync::Arc::new(crate::transfer::Progress::default());

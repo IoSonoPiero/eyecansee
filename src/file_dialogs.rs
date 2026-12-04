@@ -337,7 +337,7 @@ impl App {
     pub(crate) fn ask_delete(&mut self, path: Option<String>, permanent: bool) {
         // Not while a deletion runs: a click repeated while waiting landed on the next item
         // (Download/Pipe, 2026-10-22).
-        if self.deleting > 0 {
+        if self.deleting.left > 0 {
             return;
         }
         let paths = self.chosen(path);
@@ -405,7 +405,7 @@ impl App {
                 self.stop_delete_check();
                 if let Some(loader) = &self.loader {
                     log!("delete confirmed: {} items", paths.len());
-                    self.deleting += paths.len();
+                    self.deleting.left += paths.len();
                     loader.delete(paths, how);
                 }
                 self.marked.clear();
