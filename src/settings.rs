@@ -83,7 +83,9 @@ pub struct Settings {
     /// of a text) as a fraction of the long side of the image, so it looks the same on any photo.
     pub edit_styles: Vec<(crate::edit::geom::Kind, crate::edit::doc::Style)>,
     /// The highlighters remembered before it multiplied (at 40%, for a plain fill) are at full
-    /// opacity: done once (2026-11-06).
+    /// opacity: done once (2026-11-06). Off only in a file without the key, one of an older
+    /// version; on in the defaults, so a first start is not taken for one (audit 1.16, ED).
+    #[serde(default)]
     pub edit_multiply: bool,
     /// What the editor does after Save copy, Update copy or Overwrite (issue #95).
     pub edit_after_save: AfterSave,
@@ -312,7 +314,7 @@ impl Default for Settings {
             slideshow_fade: crate::slideshow::Fade::Cross,
             slideshow_loop: true,
             edit_styles: Vec::new(),
-            edit_multiply: false,
+            edit_multiply: true,
             // Off: Save copy and Overwrite leave the page open, as up to 0.76.0; who updates
             // does not find the editor closing without choosing it.
             edit_after_save: AfterSave::Stay,
@@ -614,7 +616,8 @@ mod tests {
     #[test]
     fn missing_keys_get_defaults() {
         let s: Settings = serde_json::from_str(r#"{"thumb_cache_mb": 50}"#).unwrap();
-        assert_eq!(s, Settings { thumb_cache_mb: 50, ..Settings::default() });
+        // Without its key a file is one of an older version, until `upgraded` (audit 1.16, ED).
+        assert_eq!(s, Settings { thumb_cache_mb: 50, edit_multiply: false, ..Settings::default() });
         assert!(s.close_to_grid, "the ✕ goes back to the grid unless turned off");
         assert!(s.edit_after_save == AfterSave::Stay && !s.edit_main_overwrite, "the editor: the page stays open, Save copy first");
         let s: Settings = serde_json::from_str(r#"{"edit_after_save": "thumbnails"}"#).unwrap();
@@ -752,11 +755,9 @@ mod tests {
     fn saved_and_read_again_as_they_were() {
         let dir = test_dir("round-trip");
         let path = dir.join("eyecansee").join("settings.json");
-        assert_eq!(Settings::load_from(&path), Settings::default(), "no file yet");
-        // As settings read from a file are (`upgraded`): a first start, with none, differs in
-        // `edit_multiply` (audit 1.16, question for Piero).
+        let first = Settings::load_from(&path);
+        assert_eq!(first, Settings::default(), "no file yet");
         let s = Settings {
-            edit_multiply: true,
             thumb_cache_mb: 77,
             last_location: Some("/home/someone/Pictures/".into()),
             sort_by: SortBy::Date,
@@ -764,7 +765,7 @@ mod tests {
             window_size: Some([1000.0, 700.0]),
             window_start: WindowStart::Maximized,
             diagnostic_log: true,
-            ..Settings::default()
+            ..first
         };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);
