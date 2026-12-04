@@ -250,6 +250,44 @@ mod tests {
         assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 -movflags +use_metadata_tags a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
     }
 
+    /// Audit 4.16: the files `output` asks for every tag (`-movflags +use_metadata_tags`), for
+    /// every name it is given. Copy without sound writes the original's own name, and only videos
+    /// reach it (`decode::is_video`, through `selection::kind`); Save the sound as a file writes
+    /// the names of `audio_ext`. "3g2" is neither: `output` never sees it.
+    #[test]
+    fn metadata_tags_for_every_name_written() {
+        let tags = |name: &str| strip_args("in", name, true).join(" ").contains("-movflags +use_metadata_tags");
+        let videos: [(&str, bool); 16] = [
+            ("mp4", true),
+            ("m4v", true),
+            ("mov", true),
+            ("mkv", false),
+            ("webm", false),
+            ("avi", false),
+            ("wmv", false),
+            ("mpg", false),
+            ("mpeg", false),
+            ("mts", false),
+            ("m2ts", false),
+            ("3gp", true),
+            ("flv", false),
+            ("ogv", false),
+            ("insv", false),
+            ("lrv", false),
+        ];
+        for (e, with_tags) in videos {
+            let name = format!("a.{e}");
+            assert!(crate::decode::is_video(&name), "{name} is a video");
+            assert_eq!(tags(&new_names(AudioJob::Strip, &name, &[], &HashSet::new())[0]), with_tags, "{name}");
+        }
+        let codecs = ["aac", "alac", "opus", "mp3", "flac", "vorbis", "ac3", "eac3", "amr_nb", "amr_wb", "pcm_s16le", "pcm_u8", "truehd"];
+        for codec in codecs {
+            let name = &new_names(AudioJob::Extract, "a.mp4", &[codec.to_string()], &HashSet::new())[0];
+            assert_eq!(tags(name), name.ends_with(".m4a"), "{codec}: {name}");
+        }
+        assert!(!crate::decode::is_video("a.3g2"), "3g2 became a video: `output` reaches it");
+    }
+
     /// A video of a phone or a server: the new files named after it, not after its temporary
     /// copy ("eyecansee-in-<process>-v.m4a" before). A script stands for FFmpeg: it lists one
     /// audio track, and copies the input into the last file it is given.
