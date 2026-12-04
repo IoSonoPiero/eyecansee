@@ -346,14 +346,20 @@ impl Signal {
     }
 }
 
-/// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
-/// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first
-/// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
-/// began: Piero, 2026-11-18).
 /// The error of a still (a video's thumbnail) when mpv cannot play the file at all: the
 /// slideshow takes it as a video that does not open (#209).
 pub const CANNOT_PLAY: &str = "mpv cannot play the file";
 
+/// The error of a still when no frame came in time (a slow phone or server, a stuck decoder).
+pub const STILL_TIMEOUT: &str = "timeout";
+
+/// The error of a still when mpv opened the file but it has no picture to draw.
+pub const NO_PICTURE: &str = "no video";
+
+/// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
+/// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first
+/// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
+/// began: Piero, 2026-11-18).
 pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     let signal = Arc::new(Signal::default());
     let s = signal.clone();
@@ -369,7 +375,7 @@ pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     let left = || deadline.saturating_duration_since(Instant::now());
     loop {
         if left().is_zero() {
-            return Err("timeout".into());
+            return Err(STILL_TIMEOUT.into());
         }
         match mpv.wait(left().as_secs_f64()) {
             EVENT_PLAYBACK_RESTART => break,
@@ -380,10 +386,10 @@ pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     // The seek is done; the frame reaches the renderer shortly after.
     while mpv.update() & UPDATE_FRAME == 0 {
         if !signal.wait(left()) {
-            return Err("timeout".into());
+            return Err(STILL_TIMEOUT.into());
         }
     }
-    let size = mpv.size().ok_or("no video")?;
+    let size = mpv.size().ok_or(NO_PICTURE)?;
     let img = mpv.draw(fit(size, side), false);
     Ok(match mpv.rotation() {
         90 => image::imageops::rotate90(&img),
