@@ -175,46 +175,13 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
         });
         ui.end_row();
         ui.label(t("new-width-height"));
-        let sizes = ui.horizontal(|ui| {
-            // One's own size once a number or the unit changes.
-            let unit = f.unit;
-            let speed = if f.unit == Unit::Px { 1.0 } else { 0.1 };
-            let (w, _, h) = (ui.add(egui::DragValue::new(&mut f.w).range(0.1..=100_000.0).speed(speed)), ui.label("×"), ui.add(egui::DragValue::new(&mut f.h).range(0.1..=100_000.0).speed(speed)));
-            let edited = w.changed() || h.changed();
-            egui::ComboBox::from_id_salt("new-unit").width(60.0).selected_text(t(f.unit.id())).show_list(ui, |ui| {
-                for u in Unit::ALL {
-                    crate::confirm::choice(ui, &mut f.unit, u, t(u.id()));
-                }
-            });
-            if edited || f.unit != unit {
-                f.preset = None;
-            }
-            if ui.add(crate::icons::button(ui, crate::icons::Line::Swap)).on_hover_text(t("new-swap")).clicked() {
-                (f.w, f.h) = (f.h, f.w);
-            }
-            [w, h]
-        })
-        .inner;
+        let sizes = ui.horizontal(|ui| size_fields(ui, f, i18n)).inner;
         ui.end_row();
         ui.label(t("new-dpi"));
         let dpi = ui.add_enabled(f.unit != Unit::Px, egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(format!(" {}", t("unit-dpi")))).on_disabled_hover_text(t("new-dpi-off"));
         ui.end_row();
         ui.label(t("new-background"));
-        ui.horizontal(|ui| {
-            if ui.radio(f.background == Some([255, 255, 255]), t("new-white")).clicked() {
-                f.background = Some([255, 255, 255]);
-            }
-            if ui.radio(f.background.is_none(), t("new-transparent")).clicked() {
-                f.background = None;
-            }
-            let colour = f.background.is_some_and(|c| c != [255, 255, 255]);
-            if ui.radio(colour, t("new-colour")).clicked() {
-                f.background = Some(f.colour);
-            }
-            if egui::color_picker::color_edit_button_srgb(ui, &mut f.colour).changed() {
-                f.background = Some(f.colour);
-            }
-        });
+        ui.horizontal(|ui| background_choice(ui, f, i18n));
         ui.end_row();
         sizes.into_iter().chain([dpi]).find(egui::Response::lost_focus).map(|r| r.id)
     })
@@ -234,6 +201,46 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| form_buttons(ui, if big { Err(too_big.as_str()) } else { Ok(()) }, enter_creates, i18n)).inner
+}
+
+/// The width and the height (their two fields are returned), the unit, Swap.
+fn size_fields(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> [egui::Response; 2] {
+    let t = |id| i18n.t(id);
+    // One's own size once a number or the unit changes.
+    let unit = f.unit;
+    let speed = if f.unit == Unit::Px { 1.0 } else { 0.1 };
+    let (w, _, h) = (ui.add(egui::DragValue::new(&mut f.w).range(0.1..=100_000.0).speed(speed)), ui.label("×"), ui.add(egui::DragValue::new(&mut f.h).range(0.1..=100_000.0).speed(speed)));
+    let edited = w.changed() || h.changed();
+    egui::ComboBox::from_id_salt("new-unit").width(60.0).selected_text(t(f.unit.id())).show_list(ui, |ui| {
+        for u in Unit::ALL {
+            crate::confirm::choice(ui, &mut f.unit, u, t(u.id()));
+        }
+    });
+    if edited || f.unit != unit {
+        f.preset = None;
+    }
+    if ui.add(crate::icons::button(ui, crate::icons::Line::Swap)).on_hover_text(t("new-swap")).clicked() {
+        (f.w, f.h) = (f.h, f.w);
+    }
+    [w, h]
+}
+
+/// The background: white, transparent, or a colour and its button.
+fn background_choice(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
+    let t = |id| i18n.t(id);
+    if ui.radio(f.background == Some([255, 255, 255]), t("new-white")).clicked() {
+        f.background = Some([255, 255, 255]);
+    }
+    if ui.radio(f.background.is_none(), t("new-transparent")).clicked() {
+        f.background = None;
+    }
+    let colour = f.background.is_some_and(|c| c != [255, 255, 255]);
+    if ui.radio(colour, t("new-colour")).clicked() {
+        f.background = Some(f.colour);
+    }
+    if egui::color_picker::color_edit_button_srgb(ui, &mut f.colour).changed() {
+        f.background = Some(f.colour);
+    }
 }
 
 /// Create (`Err`: greyed out, and why) and Cancel, as every question's buttons (#311): Create
