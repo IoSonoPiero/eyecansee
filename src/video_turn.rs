@@ -10,7 +10,7 @@ use std::path::Path;
 /// checks it on each file, an older FFmpeg may not write it).
 pub fn holds_rotation(name: &str) -> bool {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" | "mkv" | "webm")
+    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "3gp" | "mkv" | "webm")
 }
 
 /// Whether `op` turns a video too: the quarter turns, not the flips, which FFmpeg does not read

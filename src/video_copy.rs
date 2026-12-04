@@ -27,7 +27,7 @@ pub fn of_name(name: &str) -> Option<usize> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     Some(index(match ext.as_str() {
         "mp4" | "m4v" => "mp4",
-        "mov" | "qt" => "mov",
+        "mov" => "mov",
         "mkv" => "matroska",
         "webm" => "webm",
         "avi" => "avi",
