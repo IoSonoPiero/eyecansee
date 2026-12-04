@@ -243,6 +243,7 @@ mod video_read;
 mod viewer;
 mod watch;
 mod window_close;
+mod window_options;
 #[cfg(target_os = "linux")]
 mod window_front;
 #[cfg(any(windows, test))]
@@ -668,12 +669,7 @@ fn main() -> eframe::Result {
     engine::set_choice(settings.video_engine);
     // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
     let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1200.0, 800.0]).with_min_inner_size(frame::LEAST_WINDOW).with_app_id(app_id);
-    // Title bar and task bar (without it, eframe puts its own). On Windows the icon of the
-    // .exe file is something else: `build.rs` embeds it.
-    if let Some(icon) = decode::app_icon(256) {
-        viewport = viewport.with_icon(egui::IconData { rgba: icon.into_raw(), width: 256, height: 256 });
-    }
+    let mut viewport = window_options::viewport(app_id);
     // Not maximized: on Windows moved inside the screen's free area once made (#109).
     #[cfg(windows)]
     let fit_window = match settings.window_start {
@@ -695,13 +691,7 @@ fn main() -> eframe::Result {
         viewport,
         ..Default::default()
     };
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
-        setup.native_adapter_selector = Some(render_gpu::adapter_selector(settings.graphics));
-        setup.device_descriptor = render_gpu::frugal(setup.device_descriptor.clone());
-        if let Some(backends) = backends {
-            setup.instance_descriptor.backends = backends;
-        }
-    }
+    window_options::gpu(&mut options, settings.graphics, backends);
     let language = settings.language.clone();
     let result = eframe::run_native(
         "EyeCanSee",
