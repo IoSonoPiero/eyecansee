@@ -9,30 +9,35 @@ static LAST: Mutex<Option<(String, String, std::time::Instant)>> = Mutex::new(No
 
 /// A phone answering nothing until a long call of it ends, from its start: a big file written to
 /// it (the second half of a copy through this computer, `transfer::through_pc`, or from the
-/// computer), or copied by the phone itself. Its serial and the file: the status bar says so
-/// while that phone is open (`menu::phone_line`), and its folders wait.
-static DEAF: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// computer), or copied by the phone itself. Its serial and the file, one per phone: the status
+/// bar says so while that phone is open (`menu::phone_line`), and its folders wait. One for all
+/// the phones named the other phone's file, and its end dropped both (DF).
+static DEAF: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-/// The call in `DEAF` while it lasts.
-pub(super) struct Deaf;
+/// The call of the phone with this serial in `DEAF` while it lasts.
+pub(super) struct Deaf(String);
 
 impl Deaf {
     pub(super) fn start(serial: &str, path: &str) -> Self {
-        *DEAF.lock().unwrap() = Some((serial.to_string(), path.to_string()));
-        Deaf
+        let mut deaf = DEAF.lock().unwrap();
+        deaf.retain(|(s, _)| s != serial);
+        deaf.push((serial.to_string(), path.to_string()));
+        Deaf(serial.to_string())
     }
 }
 
 impl Drop for Deaf {
     fn drop(&mut self) {
-        *DEAF.lock().unwrap() = None;
+        DEAF.lock().unwrap().retain(|(s, _)| *s != self.0);
     }
 }
 
-/// The phone answering nothing until it is done with a big file (`DEAF`): its serial, the file's
-/// name (the file's own while it is written under its hidden name to replace it).
-pub fn deaf() -> Option<(String, String)> {
-    DEAF.lock().unwrap().as_ref().map(|(serial, path)| (serial.clone(), source::saved_image(source::shown(path)).to_string()))
+/// The phone open at `base` answering nothing until it is done with a big file (`DEAF`): its
+/// serial, the file's name (the file's own while it is written under its hidden name to replace it).
+pub fn deaf(base: &str) -> Option<(String, String)> {
+    let deaf = DEAF.lock().unwrap();
+    let (serial, path) = deaf.iter().find(|(serial, _)| base == format!("mtp://{serial}/"))?;
+    Some((serial.clone(), source::saved_image(source::shown(path)).to_string()))
 }
 
 /// The phone's turn, held (`queued_kept`).
@@ -110,7 +115,7 @@ mod tests {
     #[test]
     fn two_phones_writing_keep_each_their_file() {
         let _tests = crate::mtp::busy::TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let of = |base: &str| deaf().filter(|(serial, _)| base == format!("mtp://{serial}/")).map(|(_, name)| name);
+        let of = |base: &str| deaf(base).map(|(_, name)| name);
         let (a, b) = ("mtp://df-test-a/", "mtp://df-test-b/");
         let first = Deaf::start("df-test-a", "DCIM/a.mp4");
         let second = Deaf::start("df-test-b", "DCIM/b.mp4");

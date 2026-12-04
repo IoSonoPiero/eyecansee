@@ -278,7 +278,7 @@ impl App {
 
     /// The line of a phone at work in the status bars of the grid and the viewer (`phone_line`).
     pub(crate) fn phone_waiting(&self, ui: &mut egui::Ui) {
-        let line = phone_line(&self.base, crate::mtp::turn::deaf(), crate::mtp::waiting(3), (cfg!(windows), self.transfer.is_some()));
+        let line = phone_line(&self.base, crate::mtp::turn::deaf(&self.base), crate::mtp::waiting(3), (cfg!(windows), self.transfer.is_some()));
         let Some((id, name, secs)) = line else { return };
         ui.add(egui::Spinner::new().color(Color32::WHITE));
         // As it is: the bold of these words is the message windows' (Piero, 28/11).
