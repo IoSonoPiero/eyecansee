@@ -596,6 +596,8 @@ fn value(exif: &Exif, f: &exif::Field) -> String {
             let below = exif.get_field(Tag::GPSAltitudeRef, In::PRIMARY).and_then(|r| r.value.get_uint(0)) == Some(1);
             format!("{:.0}", if below { -v[0].to_f64() } else { v[0].to_f64() })
         }
+        // Another type than the standard's: the number, without the library's words.
+        (_, Tag::GPSAltitude) => f.display_value().to_string(),
         _ => f.display_value().with_unit(exif).to_string(),
     }
 }
