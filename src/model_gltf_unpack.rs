@@ -544,7 +544,7 @@ mod tests {
     /// read without a panic of the Draco decoder: `three_ferrari.glb` of the collection made it
     /// add with an overflow (a build with the checks of the arithmetic, as the tests).
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_DRACO"]
     fn draco_without_a_panic_live() {
         let Ok(dir) = std::env::var("EYECANSEE_DRACO") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];
@@ -579,7 +579,7 @@ mod tests {
     /// panicked, and the model was said damaged. `Cargo.toml` turns those checks off for the two
     /// crates of the decoder, also for the tests.
     #[test]
-    #[ignore]
+    #[ignore = "a model of the private collection: EYECANSEE_FERRARI"]
     fn draco_opens_in_debug_live() {
         let Ok(path) = std::env::var("EYECANSEE_FERRARI") else { return };
         let path = std::path::PathBuf::from(path);

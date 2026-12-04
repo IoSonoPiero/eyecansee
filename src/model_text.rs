@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "needs the system's fonts"]
     fn text_live() {
         // With the system's fonts: "Hello" one unit high, on the baseline.
         let (pos, tris) = mesh(&["Hello".into()], 1.0, 1.0, "BEGIN");

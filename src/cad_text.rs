@@ -372,7 +372,7 @@ mod shx_live {
 
     /// Texts drawn with the SHX fonts in `EYECANSEE_SHX` (folder) into `EYECANSEE_SHX_OUT` (PNG).
     #[test]
-    #[ignore]
+    #[ignore = "SHX fonts of your own: EYECANSEE_SHX"]
     fn shx_live() {
         let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_SHX"), std::env::var("EYECANSEE_SHX_OUT")) else { return };
         let load = |n: &str| crate::cad_shx::parse(&std::fs::read(format!("{dir}/{n}")).ok()?).map(Arc::new);

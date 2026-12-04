@@ -596,7 +596,7 @@ mod tests {
     /// 90 (a copy, here only) is turned the other way, at 0 it stays in landscape (#8). Written
     /// to `EYECANSEE_SAMPLES_OUT`, if set, to look at.
     #[test]
-    #[ignore]
+    #[ignore = "a RAW of the private collection"]
     fn crw_portrait_live() {
         use image::GenericImageView;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/raw/Canon-EOS300D-rot-adobergb.crw");
@@ -678,7 +678,7 @@ mod tests {
     /// No RAW file of the private collection is refused by `tiff_size`, every RAW under it:
     /// `EYECANSEE_SAMPLES=…/notes/test-files cargo test tiff_size_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "the private collection: EYECANSEE_SAMPLES"]
     fn tiff_size_live() {
         let (mut dirs, mut seen) = (vec![std::path::PathBuf::from(std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set"))], 0);
         while let Some(d) = dirs.pop() {

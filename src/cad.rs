@@ -769,7 +769,7 @@ mod tests {
     /// Every DWG and DXF in `EYECANSEE_CAD_SIZE` (one folder): the size EyeCanSee shows, the
     /// extents AutoCAD stored in the file ($EXTMIN, $EXTMAX) and its unit, to compare.
     #[test]
-    #[ignore]
+    #[ignore = "drawings of your own: EYECANSEE_CAD_SIZE"]
     fn cad_size_live() {
         let Ok(dir) = std::env::var("EYECANSEE_CAD_SIZE") else { return };
         for f in std::fs::read_dir(dir).unwrap().flatten() {
@@ -788,7 +788,7 @@ mod tests {
 
     /// Every drawing under `EYECANSEE_CAD` read and drawn into `EYECANSEE_CAD_OUT` (PNG), with times.
     #[test]
-    #[ignore]
+    #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn cad_live() {
         let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_CAD"), std::env::var("EYECANSEE_CAD_OUT")) else { return };
         let mut failed = Vec::new();
@@ -897,7 +897,7 @@ mod tests {
     /// it opens, its points, and its layouts with their items, to compare before and after the
     /// caps of the whole file.
     #[test]
-    #[ignore]
+    #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn audit_d3_live() {
         let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];
@@ -948,7 +948,7 @@ mod tests {
     /// DWG and DXF under `EYECANSEE_CAD` takes, with its fonts next to it, against `MAX_POINTS`:
     /// when they end, the texts after are not drawn.
     #[test]
-    #[ignore]
+    #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn shx_pen_steps_live() {
         let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];

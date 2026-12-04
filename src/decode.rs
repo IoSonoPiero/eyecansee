@@ -955,7 +955,7 @@ pub(crate) mod tests {
     /// SVG, to be run again if the SVG changes: `cargo test --no-default-features make_ico -- --ignored`.
     /// With `--features test-copy` it makes the red `assets/eyecansee-prova.ico` and `.png`.
     #[test]
-    #[ignore]
+    #[ignore = "rewrites assets/eyecansee.ico: by name, when the SVG changes"]
     fn make_ico() {
         use image::codecs::ico::{IcoEncoder, IcoFrame};
         let frames: Vec<_> = [16, 24, 32, 48, 64, 128, 256]
@@ -976,7 +976,7 @@ pub(crate) mod tests {
     /// Where thumbnail time goes, on one thread:
     /// `EYECANSEE_SAMPLES=/folder cargo test --release thumb_timing -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "a measure: EYECANSEE_SAMPLES, in --release"]
     fn thumb_timing() {
         use std::time::{Duration, Instant};
         let dir = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set");
@@ -1004,7 +1004,7 @@ pub(crate) mod tests {
     /// picture (or turned by its orientation), and how long each takes:
     /// `EYECANSEE_SAMPLES=/folder cargo test --release raw_header -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "a measure: EYECANSEE_SAMPLES, in --release"]
     fn raw_header() {
         let dir = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set");
         let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
@@ -1039,7 +1039,7 @@ pub(crate) mod tests {
     /// its 304×220 thumbnail; the Sigma X3F read by no one, without a panic in the metadata.
     /// `EYECANSEE_RAW=/folder cargo test --release raw_issue7_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "RAW files of the private collection: EYECANSEE_RAW"]
     fn raw_issue7_live() {
         let dir = std::path::PathBuf::from(std::env::var("EYECANSEE_RAW").expect("EYECANSEE_RAW not set"));
         let read = |name: &str| std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1066,7 +1066,7 @@ pub(crate) mod tests {
     /// `EYECANSEE_SAMPLES=/folder cargo test samples -- --ignored --nocapture`
     /// With `EYECANSEE_SAMPLES_OUT=/folder` every decoded image is also saved there as PNG, to look at.
     #[test]
-    #[ignore]
+    #[ignore = "files of your own: EYECANSEE_SAMPLES"]
     fn samples() {
         let dir = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set");
         let out = std::env::var_os("EYECANSEE_SAMPLES_OUT").map(std::path::PathBuf::from);
@@ -1336,7 +1336,7 @@ pub(crate) mod tests {
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
     /// `EYECANSEE_SAMPLES=… cargo test formats_outcome_live -- --ignored --nocapture | grep '^outcome'`
     #[test]
-    #[ignore]
+    #[ignore = "files of your own: EYECANSEE_SAMPLES"]
     fn formats_outcome_live() {
         let root = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set");
         let (mut files, mut dirs) = (Vec::new(), vec![std::path::PathBuf::from(&root)]);

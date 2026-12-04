@@ -710,7 +710,7 @@ mod tests {
     /// storage is read, never written:
     /// `EYECANSEE_MTP=<serial> cargo test closing_a_phone_read_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn closing_a_phone_read_live() {
         use crate::mpv::Reader;
         use std::time::{Duration, Instant};

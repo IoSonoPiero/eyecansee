@@ -289,7 +289,7 @@ mod tests {
     /// On a server: copied there and moved back with their photos, renamed, into the trash folder
     /// and back. `EYECANSEE_SFTP=sftp://user:password@host:port/folder/ cargo test sidecars_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sidecars_live() {
         use crate::transfer::{Clip, Progress, run};
         let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");

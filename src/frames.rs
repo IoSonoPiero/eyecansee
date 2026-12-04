@@ -283,7 +283,7 @@ mod tests {
     /// TIFF header, RAW ones too): `EYECANSEE_TIFF_SAMPLES=notes/test-files cargo test --release
     /// tiff_pages_of_the_samples -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "the private collection: EYECANSEE_TIFF_SAMPLES, in --release"]
     fn tiff_pages_of_the_samples() {
         let root = std::path::PathBuf::from(std::env::var_os("EYECANSEE_TIFF_SAMPLES").expect("EYECANSEE_TIFF_SAMPLES"));
         let (mut seen, mut most) = (0, (0, String::new()));

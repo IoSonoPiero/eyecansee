@@ -713,7 +713,7 @@ mod tests {
     /// Audit 27/11, D.4: the nodes and attributes roxmltree builds for the XML of every 3MF, AMF,
     /// Collada and X3D under `EYECANSEE_MODELS` (and its folders), against the triangles read.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn audit_d4_nodes_live() {
         let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];

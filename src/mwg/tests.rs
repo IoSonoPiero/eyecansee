@@ -207,7 +207,7 @@ fn date_taken() {
 /// `exiftool -s3 -MWG:Description -MWG:Creator -MWG:Copyright -MWG:Keywords -MWG:DateTimeOriginal`:
 /// `EYECANSEE_MWG=<folder> cargo test mwg_live -- --ignored --nocapture`.
 #[test]
-#[ignore]
+#[ignore = "files of your own: EYECANSEE_MWG"]
 fn mwg_live() {
     let dir = std::env::var("EYECANSEE_MWG").unwrap();
     let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xmp"))).collect();

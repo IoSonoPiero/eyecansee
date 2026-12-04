@@ -773,7 +773,7 @@ mod tests {
 
     /// Every model under `EYECANSEE_MODELS` read and drawn into `EYECANSEE_MODELS_OUT` (PNG), with times.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn models_live() {
         let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_MODELS"), std::env::var("EYECANSEE_MODELS_OUT")) else { return };
         let mut failed = Vec::new();
@@ -809,7 +809,7 @@ mod tests {
     /// `EYECANSEE_MODELS` (and its folders) goes over (`Builder::work`), against its cap: none
     /// refused, and the most of them all, for `WORK_TIMES`.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn audit_d6_work_live() {
         let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
         let (mut stack, mut most) = (vec![std::path::PathBuf::from(dir)], (0.0f64, String::new()));

@@ -51,7 +51,7 @@ async fn listed_anew(device: &MtpDevice, id: mtp_rs::mtp::StorageId, name: &str)
 /// wrong shows in seconds.
 /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/prova-512MB.mp4" [EYECANSEE_PROBE_SECS=120] cargo test --release mtp_wpd_copy_probe_live -- --ignored --nocapture`
 #[test]
-#[ignore]
+#[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
 fn mtp_wpd_copy_probe_live() {
     let (serial, big) = (env("EYECANSEE_MTP"), env("EYECANSEE_MTP_BIG"));
     let secs: u64 = std::env::var("EYECANSEE_PROBE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
@@ -131,7 +131,7 @@ fn mtp_wpd_copy_probe_live() {
 /// `EYECANSEE_LOG=1` every look of the wait is printed with the rest (the log goes to stderr).
 /// `EYECANSEE_LOG=1 EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/prova-512MB.mp4" [EYECANSEE_PROBE_SECS=120] cargo test --release mtp_wpd_copy_inside_live -- --ignored --nocapture`
 #[test]
-#[ignore]
+#[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
 fn mtp_wpd_copy_inside_live() {
     let (serial, big) = (env("EYECANSEE_MTP"), env("EYECANSEE_MTP_BIG"));
     let secs: u64 = std::env::var("EYECANSEE_PROBE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(120);

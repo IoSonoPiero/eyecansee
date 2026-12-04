@@ -828,7 +828,7 @@ pub(crate) mod tests {
     /// Rotate and crop on real phone photos, as `ultra_hdr_live`: 7.5° and a crop, the files in
     /// `EYECANSEE_SAMPLES_OUT` to check with libultrahdr.
     #[test]
-    #[ignore]
+    #[ignore = "phone photos of your own: EYECANSEE_SAMPLES"]
     fn ultra_hdr_edit_live() {
         let dir = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES");
         let out_dir = std::env::var("EYECANSEE_SAMPLES_OUT").expect("EYECANSEE_SAMPLES_OUT");
@@ -851,7 +851,7 @@ pub(crate) mod tests {
     /// Real phone photos: `EYECANSEE_SAMPLES=<folder>` (never changed), the turned files in
     /// `EYECANSEE_SAMPLES_OUT`, to look at. Every Ultra HDR photo stays one, both pictures turned.
     #[test]
-    #[ignore]
+    #[ignore = "phone photos of your own: EYECANSEE_SAMPLES"]
     fn ultra_hdr_live() {
         let dir = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES");
         let out_dir = std::env::var("EYECANSEE_SAMPLES_OUT").expect("EYECANSEE_SAMPLES_OUT");

@@ -965,7 +965,7 @@ mod tests {
     /// every deletion, the file keeps its bytes and nothing hidden appears beside it. Use a test file
     /// copied there on purpose; its SHA-256 can be compared before and after with `sha256sum`.
     #[test]
-    #[ignore]
+    #[ignore = "needs a file on a gvfs mount: EYECANSEE_GVFS_FILE"]
     fn save_live_gvfs() {
         let file = PathBuf::from(std::env::var("EYECANSEE_GVFS_FILE").expect("EYECANSEE_GVFS_FILE"));
         let before = std::fs::read(&file).unwrap();
@@ -984,35 +984,35 @@ mod tests {
     /// Local disk with the real system trash: the original goes there under its own name and
     /// comes back identical; only the items of this test are taken out of the trash.
     #[test]
-    #[ignore]
+    #[ignore = "uses the real system trash"]
     fn save_live_trash() {
         check_trash(None);
     }
 
     /// Issue #91 with the real system trash: see `check_trash_leftover`.
     #[test]
-    #[ignore]
+    #[ignore = "uses the real system trash"]
     fn save_live_trash_leftover() {
         check_trash_leftover(None);
     }
 
     /// Four quarter turns of a JPEG give back the same pixels; EXIF 6 ends upright, metadata kept.
     #[test]
-    #[ignore]
+    #[ignore = "leaves its files to look at: EYECANSEE_SAVE_OUT"]
     fn save_live_lossless() {
         check_lossless(None);
     }
 
     /// Animated, multi-page and Motion Photo files are not touched.
     #[test]
-    #[ignore]
+    #[ignore = "leaves its files to look at: EYECANSEE_SAVE_OUT"]
     fn save_live_excluded() {
         check_excluded(None);
     }
 
     /// Read-only folder: the original stays, no hidden file.
     #[test]
-    #[ignore]
+    #[ignore = "leaves its files to look at: EYECANSEE_SAVE_OUT"]
     #[cfg(unix)]
     fn save_live_readonly() {
         use std::os::unix::fs::PermissionsExt;
@@ -1031,7 +1031,7 @@ mod tests {
 
     /// Hidden files of a save cut short, tidied up when the folder is read.
     #[test]
-    #[ignore]
+    #[ignore = "leaves its files to look at: EYECANSEE_SAVE_OUT"]
     fn save_live_recover() {
         check_recover(None);
     }
@@ -1039,7 +1039,7 @@ mod tests {
     /// The same on a folder given by `EYECANSEE_SAVE_DIR`, for a stick (exFAT: no hard links, so
     /// the system trash flow copies; its trash is the stick's own).
     #[test]
-    #[ignore]
+    #[ignore = "needs a folder on a stick: EYECANSEE_SAVE_DIR"]
     fn save_live_dir() {
         let dir = PathBuf::from(std::env::var_os("EYECANSEE_SAVE_DIR").expect("EYECANSEE_SAVE_DIR not set"));
         check_trash(Some(dir.clone()));
@@ -1055,7 +1055,7 @@ mod tests {
     /// after the deletion of its trash folder took 301 s (POCO X7 Pro, 2026-10-28). What hangs:
     /// a file, a folder, the parent's listing or any listing?
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_delete_then_list() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1115,7 +1115,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     /// Android's trash on a phone: a hidden ".trashed-<seconds>-<name>" file is shown in the folder's
     /// trash and goes back by renaming, in its own folder (no move: the POCO X7 Pro answered
     /// `GeneralError` to a move into the folder the file was already in, 2026-10-28).
@@ -1176,7 +1176,7 @@ mod tests {
     /// anything, and the user reads a plain message. Prints what the app shows, in both languages.
     ///   EYECANSEE_MTP=<serial> cargo test --release mtp_long_name_live -- --ignored --nocapture
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_long_name_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1199,7 +1199,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_ten_deletes_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1262,7 +1262,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_save_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let rt = tokio::runtime::Runtime::new().unwrap();

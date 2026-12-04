@@ -675,7 +675,7 @@ mod tests {
     /// 20 s, not before; once data comes it is not, and the video loads.
     /// `cargo test stall_then_answer_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "lasts more than 20 s"]
     fn stall_then_answer_live() {
         let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
         let stuck = Stuck::giving(data.len() as u64, Duration::from_secs(3600), data);
@@ -783,7 +783,7 @@ mod tests {
     /// As `turned_from_the_first_frame`, on any video: `EYECANSEE_VIDEO=<file>
     /// EYECANSEE_VIDEO_UPRIGHT=portrait|landscape cargo test turned_from_the_first_frame_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "a video of your own: EYECANSEE_VIDEO"]
     fn turned_from_the_first_frame_live() {
         let file = std::path::PathBuf::from(std::env::var("EYECANSEE_VIDEO").expect("EYECANSEE_VIDEO"));
         let portrait = std::env::var("EYECANSEE_VIDEO_UPRIGHT").is_ok_and(|v| v == "portrait");
@@ -796,7 +796,7 @@ mod tests {
     /// from the site's video (27 chapters of 0.37 s). Needs libmpv (and ffmpeg without the variable):
     /// `cargo test chapters_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs libmpv, and FFmpeg or EYECANSEE_CHAPTERS"]
     fn chapters_live() {
         use crate::video_times::{chapter_after, chapter_before};
         let file = std::env::var("EYECANSEE_CHAPTERS").map(std::path::PathBuf::from).unwrap_or_else(|_| chaptered(27));
@@ -902,7 +902,7 @@ mod tests {
     /// subtitles default, forced, of other languages. The files are made with ffmpeg in the
     /// temporary folder. `cargo test track_choice_as_before_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs libmpv and FFmpeg"]
     fn track_choice_as_before_live() {
         let dir = std::env::temp_dir().join(format!("eyecansee-173-tracks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -989,7 +989,7 @@ mod tests {
     /// and how long closing it takes (Esc or an arrow drop the player on the window's thread).
     /// `cargo test stuck_stream_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "lasts more than 30 s and only prints"]
     fn stuck_stream_live() {
         let stuck = Stuck::new(10_000_000, Duration::from_secs(3600));
         let player = Player::open(Input::Stream(stuck.clone()), 0, true, || {}).unwrap();

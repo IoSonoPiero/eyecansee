@@ -796,7 +796,7 @@ mod tests {
     /// `EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>] [EYECANSEE_EVENTS_SECS=60] cargo test --release mtp_events_live -- --ignored --nocapture`
     /// (the folder is listed first, so its files have a path; default the first storage's DCIM/Camera/).
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_events_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let secs = std::env::var("EYECANSEE_EVENTS_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
@@ -819,7 +819,7 @@ mod tests {
     /// Test on a real phone, not mounted by the desktop:
     /// `EYECANSEE_MTP=<serial> cargo test mtp_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -894,7 +894,7 @@ mod tests {
     /// deleted at the end:
     /// `EYECANSEE_MTP=<serial> cargo test --release mtp_copy_inside_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_copy_inside_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -960,7 +960,7 @@ mod tests {
     /// first storage, deleted at the end:
     /// `EYECANSEE_MTP=<serial> cargo test --release mtp_copy_cancel_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_copy_cancel_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -1011,7 +1011,7 @@ mod tests {
     /// `EyeCanSee-two/` of both storages, deleted at the end (with the moved file):
     /// `EYECANSEE_MTP=<serial> cargo test --release mtp_two_storages_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_two_storages_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -1082,7 +1082,7 @@ mod tests {
     /// storage, deleted at the end:
     /// `EYECANSEE_MTP=<serial> cargo test --release mtp_copy_replace_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_copy_replace_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         tokio::runtime::Runtime::new().unwrap().block_on(async {

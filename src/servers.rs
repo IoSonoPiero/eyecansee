@@ -371,7 +371,7 @@ mod tests {
     /// right file at every step. Writes the files: only with a temporary configuration,
     /// `XDG_CONFIG_HOME=$(mktemp -d) cargo test --release vault_switch_live -- --ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "writes the configuration: only with a temporary XDG_CONFIG_HOME"]
     fn vault_switch_live() {
         let dir = super::path().unwrap().parent().unwrap().to_path_buf();
         assert!(dir.starts_with(std::env::temp_dir()), "only with a temporary configuration");

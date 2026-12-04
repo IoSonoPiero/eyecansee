@@ -812,7 +812,7 @@ mod tests {
     /// `EYECANSEE_PHONE_SAMPLES`) saved as JPEG turned, as from the viewer: each stays Ultra HDR,
     /// photo and gain map turned, nothing after the gain map (#66).
     #[test]
-    #[ignore]
+    #[ignore = "phone photos of the private collection"]
     fn ultra_hdr_saved_live() {
         use image::GenericImageView;
         let dir = std::env::var_os("EYECANSEE_PHONE_SAMPLES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono"), std::path::PathBuf::from);

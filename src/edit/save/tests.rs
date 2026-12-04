@@ -305,7 +305,7 @@ fn grey_photo_and_opacity() {
 /// the end of its picture unless it stays Ultra HDR, has no MPF but an Ultra HDR one's, no EXIF
 /// thumbnail and no Motion Photo description.
 #[test]
-#[ignore]
+#[ignore = "files of your own: EYECANSEE_SAMPLES"]
 fn save_live() {
     let dir = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES");
     let out_dir = std::env::var("EYECANSEE_SAMPLES_OUT").expect("EYECANSEE_SAMPLES_OUT");
@@ -344,7 +344,7 @@ fn save_live() {
 /// a cover box: the Motion Photo's copy is the picture alone, without the video and what
 /// described it; the Apple photo keeps its gain map (MPF of two pictures), gain 0 under the box.
 #[test]
-#[ignore]
+#[ignore = "phone photos of the private collection"]
 fn phone_samples() {
     let dir = std::env::var_os("EYECANSEE_PHONE_SAMPLES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono"), std::path::PathBuf::from);
     let read = |name: &str| std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name} in {}: {e} (test-files/scarica.sh online-telefono)", dir.display()));
@@ -394,7 +394,7 @@ fn phone_samples() {
 /// copy keep the video, shown turned, after the photo turned without re-encoding, and the XMP
 /// that describes it. With another edit the editor's copy is the picture alone.
 #[test]
-#[ignore]
+#[ignore = "phone photos of the private collection"]
 fn motion_photo_turned() {
     let dir = std::env::var_os("EYECANSEE_PHONE_SAMPLES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono"), std::path::PathBuf::from);
     let video = |d: &[u8]| d.windows(4).any(|w| w == b"ftyp");
@@ -986,7 +986,7 @@ fn beyond_unknown_data_after_the_end() {
 /// not in the Pixel 8 photo marked as a Motion Photo without one; no picture of its own besides
 /// gain maps; nothing lost when only turned with all the metadata, the video lost without.
 #[test]
-#[ignore]
+#[ignore = "phone photos of the private collection"]
 fn beyond_phone_samples() {
     let dir = std::env::var_os("EYECANSEE_PHONE_SAMPLES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono"), std::path::PathBuf::from);
     let cases = [

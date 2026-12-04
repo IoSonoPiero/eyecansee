@@ -260,7 +260,7 @@ mod tests {
     /// `:`), against the file's size and its triangles: `cargo test fbx_memory_live -- --ignored
     /// --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_FBX_FILES"]
     fn fbx_memory_live() {
         for path in std::env::var("EYECANSEE_FBX_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();

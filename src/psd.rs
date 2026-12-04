@@ -443,7 +443,7 @@ mod tests {
     /// Manual: every PSD in `EYECANSEE_PSD` turned clockwise as "Save" does, written to
     /// `EYECANSEE_PSD_OUT`; prints whether each was flattened.
     #[test]
-    #[ignore]
+    #[ignore = "files of your own: EYECANSEE_PSD"]
     fn psd_live() {
         let (src, dst) = (std::env::var("EYECANSEE_PSD").unwrap(), std::env::var("EYECANSEE_PSD_OUT").unwrap());
         for e in std::fs::read_dir(src).unwrap() {

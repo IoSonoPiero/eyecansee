@@ -780,7 +780,7 @@ pub(crate) mod tests {
 
     /// `EYECANSEE_VIDEO=<file> [EYECANSEE_VIDEO_SIZE=<longer side drawn>] [EYECANSEE_MPV_DOWNLOADED=1] cargo test --release video_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs libmpv and a video: EYECANSEE_VIDEO"]
     fn video_live() {
         // The downloaded engine instead of the system's (`XDG_DATA_HOME`/`LOCALAPPDATA` where it is).
         if std::env::var_os("EYECANSEE_MPV_DOWNLOADED").is_some() {
@@ -819,7 +819,7 @@ pub(crate) mod tests {
     /// `EYECANSEE_VIDEO=<file> cargo test --release volume_live -- --ignored --nocapture`: volume and
     /// mute given at the opening are those of the first frame, and change while it plays.
     #[test]
-    #[ignore]
+    #[ignore = "needs libmpv and a video: EYECANSEE_VIDEO"]
     fn volume_live() {
         let path = std::path::PathBuf::from(std::env::var("EYECANSEE_VIDEO").expect("EYECANSEE_VIDEO"));
         let player = Player::open(Input::File(path), 35, true, || {}).unwrap();
@@ -839,7 +839,7 @@ pub(crate) mod tests {
     /// can (#17): frames a second at the size of the window, `EYECANSEE_VIDEO_SIZE` (default
     /// 2560x1440), for 10 s; `EYECANSEE_HWDEC` as mpv's `hwdec`. `EYECANSEE_VIDEO=<file> cargo test --release render_speed_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "a measure: libmpv and EYECANSEE_VIDEO, in --release"]
     fn render_speed_live() {
         let file = std::path::PathBuf::from(std::env::var("EYECANSEE_VIDEO").expect("EYECANSEE_VIDEO"));
         let room = std::env::var("EYECANSEE_VIDEO_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([2560u32, 1440]);
@@ -964,7 +964,7 @@ mod info_tests {
 
     /// `EYECANSEE_VIDEO=<file> cargo test info_tags_live -- --ignored --nocapture`: the tags libmpv reports.
     #[test]
-    #[ignore]
+    #[ignore = "needs libmpv and a video: EYECANSEE_VIDEO"]
     fn info_tags_live() {
         let file = std::path::PathBuf::from(std::env::var("EYECANSEE_VIDEO").expect("EYECANSEE_VIDEO"));
         let info = super::info(super::Input::File(file)).unwrap();

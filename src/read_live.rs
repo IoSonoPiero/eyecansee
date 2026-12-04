@@ -53,7 +53,7 @@ async fn pictures(op: &Store, dir: &str) -> Vec<(String, u64)> {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)"]
 fn reading_times_live() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();

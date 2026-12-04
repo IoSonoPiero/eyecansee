@@ -970,7 +970,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
     /// `cargo test update_live -- --ignored --nocapture`: the whole check against the real latest
     /// release, as an AppImage would do it (download, size, SHA-256, signature), in a temporary folder.
     #[test]
-    #[ignore]
+    #[ignore = "downloads the real latest release"]
     fn update_live() {
         let dir = scratch("live");
         let r = check(Kind::AppImage(dir.join("x.AppImage")), "0.0.1");

@@ -386,7 +386,7 @@ mod tests {
     /// memory for 2 million lines of one segment (each its own run, the most there can be), and
     /// the segments looked at for a point then. `--release`.
     #[test]
-    #[ignore]
+    #[ignore = "a measure: by name, in --release"]
     fn audit_6_15_c_grid_time() {
         let d = std::sync::Arc::new(lines(1415));
         let t = std::time::Instant::now();

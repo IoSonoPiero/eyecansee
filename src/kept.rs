@@ -452,7 +452,7 @@ pub(crate) mod tests {
     /// folder's trash; the copy updated and the original overwritten again (only the true original in
     /// the trash); with a trash that cannot be made (a file has its name) nothing changes.
     #[test]
-    #[ignore]
+    #[ignore = "needs a real server or the phone: EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP"]
     fn edit_server_live() {
         let root = std::env::temp_dir().join(format!("eyecansee-kept-live-{}", std::process::id()));
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();

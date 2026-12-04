@@ -289,7 +289,7 @@ fn size_over_half_the_memory_not_read() {
 /// of the panel's reading printed, those of the whole file beside.
 /// `EYECANSEE_SAMPLES=… cargo test --no-default-features --features heif,magick same_as_whole_live -- --ignored --nocapture`
 #[test]
-#[ignore]
+#[ignore = "files of your own: EYECANSEE_SAMPLES"]
 fn same_as_whole_live() {
     let root = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES");
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());

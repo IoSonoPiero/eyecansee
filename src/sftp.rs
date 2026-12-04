@@ -787,14 +787,14 @@ mod tests {
     /// Every operation on a real server, in a new folder that is deleted at the end.
     /// `EYECANSEE_SFTP=sftp://user@host:port/folder/ cargo test --release sftp_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sftp_live() {
         server_live("EYECANSEE_SFTP");
     }
 
     /// The same on an FTP server (`ftp.rs`), with `EYECANSEE_FTP`.
     #[test]
-    #[ignore]
+    #[ignore = "needs a real FTP server: EYECANSEE_FTP"]
     fn ftp_live() {
         server_live("EYECANSEE_FTP");
     }
@@ -803,7 +803,7 @@ mod tests {
     /// on, on a new connection, and the file comes back whole (#75). In a new folder, deleted.
     /// `EYECANSEE_SFTP=sftp://user@host:port/folder/ cargo test --release sftp_cut_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sftp_cut_live() {
         let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
         tokio::runtime::Runtime::new().unwrap().block_on(async {

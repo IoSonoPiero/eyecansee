@@ -222,7 +222,7 @@ mod tests {
     /// Every STEP, IGES and BREP under `EYECANSEE_STEP` read with the engine in `EYECANSEE_OCCT`
     /// and drawn into `EYECANSEE_STEP_OUT` (PNG), with times.
     #[test]
-    #[ignore]
+    #[ignore = "needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP"]
     fn occt_live() {
         let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_STEP"), std::env::var("EYECANSEE_STEP_OUT")) else { return };
         let mut failed = Vec::new();

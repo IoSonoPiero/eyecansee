@@ -670,7 +670,7 @@ mod tests {
 
     /// What it sees now: `cargo test devices_now -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "prints the devices of this computer"]
     fn devices_now() {
         for d in mtp_rs::mtp::MtpDevice::list_devices().unwrap() {
             println!("USB MTP: {:?} {:?} serial {:?}", d.manufacturer, d.product, d.serial_number);

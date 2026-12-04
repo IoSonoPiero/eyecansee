@@ -789,7 +789,7 @@ mod tests {
     /// `test-files/scarica.sh`, or the folder `EYECANSEE_TEST_FILES`): its EXIF has an invalid
     /// part, and the panel shows the camera and the GPS position.
     #[test]
-    #[ignore]
+    #[ignore = "a photo of the private collection"]
     fn quebec_city_live() {
         let dir = std::env::var_os("EYECANSEE_TEST_FILES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files"), std::path::PathBuf::from);
         let path = dir.join("foto-video/Quebec City.jpg");

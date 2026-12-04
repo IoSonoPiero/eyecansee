@@ -719,7 +719,7 @@ pub(crate) mod tests {
     /// AVIF (audit 3.11): rav1e holds much of its own, so only measured, in release:
     /// `cargo test --release avif_peak -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a measure: by name, in --release"]
     fn avif_peak() {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1600, 1200, image::Rgb([200, 120, 40])));
         let original = Original::with_meta(img.clone(), &[]);

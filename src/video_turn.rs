@@ -186,7 +186,7 @@ mod tests {
     /// turned by one, two and three quarters, and its rotation read back; those of
     /// `holds_rotation` must keep it, the others are listed.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn video_turn_live() {
         let program = crate::ffmpeg::copier().expect("an FFmpeg");
         let dir = std::env::temp_dir().join(format!("eyecansee-video-turn-{}", std::process::id()));
@@ -220,7 +220,7 @@ mod tests {
     /// `cargo test video_saved_turned_live -- --ignored`: a video saved over itself turned once,
     /// then once more; the original goes into the trash folder, the new one has the rotation.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn video_saved_turned_live() {
         let program = crate::ffmpeg::copier().expect("an FFmpeg");
         let dir = std::env::temp_dir().join(format!("eyecansee-video-saved-{}", std::process::id()));

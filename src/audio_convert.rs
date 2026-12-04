@@ -167,7 +167,7 @@ mod tests {
     /// this FFmpeg can write, every quality, from an MP3 and a FLAC with tags and a cover: each
     /// run must make a file with the title, and with the cover where the format holds one.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn ffmpeg_matrix_live() {
         if std::env::var_os("EYECANSEE_FFMPEG_DOWNLOADED").is_some() {
             crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);

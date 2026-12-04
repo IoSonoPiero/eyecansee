@@ -402,7 +402,7 @@ mod tests {
     /// deleted at the end. It stops at the first step that fails or takes more than 10 minutes:
     /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/big.mp4" cargo test --release mtp_big_file_across_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
     fn mtp_big_file_across_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let big = std::env::var("EYECANSEE_MTP_BIG").expect("EYECANSEE_MTP_BIG not set");
@@ -442,7 +442,7 @@ mod tests {
     /// long copy is tried there with `mtp_wpd_copy_inside_live`. `EYECANSEE_MTP_BIG` is a big file, left as it is; the copy is deleted:
     /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/big.mp4" cargo test --release mtp_big_file_inside_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
     fn mtp_big_file_inside_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let big = std::env::var("EYECANSEE_MTP_BIG").expect("EYECANSEE_MTP_BIG not set");
@@ -476,7 +476,7 @@ mod tests {
     /// memory card; `EYECANSEE_MTP_BIG` a big file on its first storage, left as it is:
     /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/big.mp4" cargo test --release mtp_cancel_while_reading_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
     fn mtp_cancel_while_reading_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let big = std::env::var("EYECANSEE_MTP_BIG").expect("EYECANSEE_MTP_BIG not set");

@@ -767,7 +767,7 @@ mod tests {
     /// as by the parser of before. Files over `EYECANSEE_PLY_MAX` MB (25 if not said) are left
     /// out: the parser of before takes about 320 bytes a point or face (a 137 MB scan, 6 GB).
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_PLY"]
     fn binary_as_before_live() {
         let Ok(dir) = std::env::var("EYECANSEE_PLY") else { return };
         let max: u64 = std::env::var("EYECANSEE_PLY_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(25) << 20;
@@ -800,7 +800,7 @@ mod tests {
     /// Audit 27/11, S.4 and D.5: the checks of the header before the reading refuse no PLY under
     /// `EYECANSEE_PLY` (and its folders); only the headers are read, not the models.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_PLY"]
     fn audit_s4_headers_live() {
         let Ok(dir) = std::env::var("EYECANSEE_PLY") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];
@@ -845,7 +845,7 @@ mod tests {
     /// before too, and compares. Run alone in a release build, in a cgroup with a ceiling on the
     /// memory (`systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0`).
     #[test]
-    #[ignore]
+    #[ignore = "a measure: one model a process, EYECANSEE_PROBE, in --release"]
     #[cfg(target_os = "linux")]
     fn peak_live_191() {
         let Ok(path) = std::env::var("EYECANSEE_PROBE") else { return };
@@ -880,7 +880,7 @@ mod tests {
     /// `EYECANSEE_PROBE_OUT` in the other formats, to measure them with `peak_live_191`: STL, OBJ,
     /// GLB (`model_export`), PLY in ASCII and 3MF (written here, without colours).
     #[test]
-    #[ignore]
+    #[ignore = "writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT"]
     fn formats_for_191() {
         use std::io::Write;
         let (Ok(path), Ok(out)) = (std::env::var("EYECANSEE_PROBE"), std::env::var("EYECANSEE_PROBE_OUT")) else { return };

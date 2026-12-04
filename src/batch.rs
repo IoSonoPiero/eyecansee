@@ -805,7 +805,7 @@ mod tests {
     /// (`EYECANSEE_META_FORMATS=jpg,tif` for only some of them). A RAW photo's sidecar is read as
     /// the app reads it (#24).
     #[test]
-    #[ignore]
+    #[ignore = "files of your own and exiftool: EYECANSEE_META_IN, EYECANSEE_META_OUT"]
     fn meta_files_live() {
         let (src, out) = (std::env::var("EYECANSEE_META_IN").unwrap(), std::env::var("EYECANSEE_META_OUT").unwrap());
         for entry in std::fs::read_dir(src).unwrap().flatten() {
@@ -1199,7 +1199,7 @@ mod tests {
     /// (the same folder), written to `EYECANSEE_SAMPLES_OUT` to look at. Each stays Ultra HDR with
     /// its gain map halved, MPF lengths adding up to the file, and no video after it.
     #[test]
-    #[ignore]
+    #[ignore = "phone photos of the private collection: EYECANSEE_SAMPLES"]
     fn ultra_hdr_resized_live() {
         use image::GenericImageView;
         let out_dir = std::env::var("EYECANSEE_SAMPLES_OUT").expect("EYECANSEE_SAMPLES_OUT");

@@ -569,7 +569,7 @@ mod tests {
     /// `cargo test component_live -- --ignored --nocapture` with `LOCALAPPDATA`/`XDG_DATA_HOME` on
     /// a temporary folder: downloads the real component.
     #[test]
-    #[ignore]
+    #[ignore = "downloads the real component"]
     fn component_live() {
         let Some(c) = VIDEO else { return };
         let done = AtomicU64::new(0);
@@ -582,7 +582,7 @@ mod tests {
 
     /// As `component_live`, for FFmpeg: downloaded, checked and made executable (not run).
     #[test]
-    #[ignore]
+    #[ignore = "downloads the real component"]
     fn ffmpeg_component_live() {
         let Some(c) = FFMPEG else { return };
         let done = AtomicU64::new(0);
@@ -600,7 +600,7 @@ mod tests {
     /// As `component_live`, for the CAD engine: downloaded, checked, and a STEP file read with it
     /// (`EYECANSEE_STEP_FILE`, if given).
     #[test]
-    #[ignore]
+    #[ignore = "downloads the real component"]
     fn occt_component_live() {
         let Some(c) = OCCT else { return };
         let done = AtomicU64::new(0);

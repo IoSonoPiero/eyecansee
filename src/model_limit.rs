@@ -648,7 +648,7 @@ mod tests {
     /// under a ceiling on the memory (`systemd-run --user --scope -p MemoryMax=4G`):
     /// `EYECANSEE_PROBE=m.dae cargo test --release peak_live_d1 -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a measure: one model a process, EYECANSEE_PROBE, in --release"]
     #[cfg(target_os = "linux")]
     fn peak_live_d1() {
         let Ok(path) = std::env::var("EYECANSEE_PROBE") else { return };
@@ -674,7 +674,7 @@ mod tests {
     /// text named by `EYECANSEE_COUNT_FILES` (paths apart by `:`). In a release build:
     /// `cargo test --release count_time_live -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a measure: EYECANSEE_COUNT_FILES, in --release"]
     fn count_time_live() {
         for path in std::env::var("EYECANSEE_COUNT_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();

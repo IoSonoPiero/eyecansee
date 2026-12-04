@@ -1025,7 +1025,7 @@ mod tests {
     /// Audit 27/11, S.10 a: the time the pictures of every GLB under `EYECANSEE_GLTF` take to
     /// decode, one by one, and so all at once (one a core, before) and `PICTURES_AT_ONCE` at a time.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_GLTF"]
     fn pictures_time_live() {
         let Ok(dir) = std::env::var("EYECANSEE_GLTF") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];
@@ -1068,7 +1068,7 @@ mod tests {
     /// never below the triangles read (dropped ones only make it higher) when the file has only
     /// triangles.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_GLTF"]
     fn counted_live() {
         let root = std::path::PathBuf::from(std::env::var("EYECANSEE_GLTF").expect("EYECANSEE_GLTF"));
         let mut dirs = vec![root];

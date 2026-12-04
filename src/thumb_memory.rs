@@ -802,7 +802,7 @@ mod tests {
     /// (VmHWM of /proc/self/status). The file's bytes are read before, so not in the delta.
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore]
+    #[ignore = "a measure: one file a process, EYECANSEE_PEAK_FILE, in --release"]
     fn thumb_peak_live() {
         let status = |key: &str| -> u64 {
             let s = std::fs::read_to_string("/proc/self/status").unwrap();

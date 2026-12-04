@@ -701,7 +701,7 @@ mod tests {
     /// JPEG, PNG, WebP, TIFF and AVIF (Convert and resize, Save in another format). The tags lost
     /// are counted with exiftool.
     #[test]
-    #[ignore]
+    #[ignore = "files of your own and exiftool: EYECANSEE_META"]
     fn meta_live() {
         use crate::encode::{Format, Options, Original};
         let (src, dst) = (std::env::var("EYECANSEE_META").unwrap(), std::env::var("EYECANSEE_META_OUT").unwrap());

@@ -911,7 +911,7 @@ mod tests {
     /// downloaded FFmpeg) after a change to `args` or `quality_args`: a bare `-global_quality`
     /// passed the probe and broke libopus in MKV on Windows (QSV, 2026-10-29).
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn ffmpeg_matrix_live() {
         // The downloaded FFmpeg instead of the system's (`XDG_DATA_HOME`/`LOCALAPPDATA` where it is).
         if std::env::var_os("EYECANSEE_FFMPEG_DOWNLOADED").is_some() {
@@ -1010,7 +1010,7 @@ mod tests {
     /// The system's FFmpeg and what "Automatic" makes of it, on this computer:
     /// `cargo test system_ffmpeg_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the system's FFmpeg"]
     fn system_ffmpeg_live() {
         let s = system().expect("no ffmpeg in PATH");
         println!("{:?} {} decoders {:?}: {:?}", s.path, s.text, s.decoders.as_ref().map(Vec::len), s.fit());
@@ -1020,7 +1020,7 @@ mod tests {
     /// `cargo test ffmpeg_live -- --ignored --nocapture`: every encoder of the system's FFmpeg,
     /// then a real conversion of `EYECANSEE_VIDEO` with the first H.264 encoder that works.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg and a video: EYECANSEE_VIDEO"]
     fn ffmpeg_live() {
         start_probe(|| {});
         while probed().is_none() {

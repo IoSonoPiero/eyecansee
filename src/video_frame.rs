@@ -195,7 +195,7 @@ mod tests {
     /// as in the viewer, the frame comes at the video's own size, and saved as JPEG
     /// (`EYECANSEE_FRAME_OUT`) with its camera, date and place for exiftool to check.
     #[test]
-    #[ignore]
+    #[ignore = "needs libmpv and a video: EYECANSEE_FRAME_VIDEO"]
     fn frame_live() {
         use std::time::Instant;
         let video = std::path::PathBuf::from(std::env::var("EYECANSEE_FRAME_VIDEO").expect("EYECANSEE_FRAME_VIDEO"));

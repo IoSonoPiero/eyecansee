@@ -925,7 +925,7 @@ mod tests {
     /// On Linux, in a folder of a disk that does not tell case apart (FAT, exFAT), given by
     /// `EYECANSEE_CASELESS_DIR`: for example an image made with `mkfs.vfat` and mounted.
     #[test]
-    #[ignore]
+    #[ignore = "needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR"]
     fn rename_only_case_caseless_live() {
         let dir = std::env::var_os("EYECANSEE_CASELESS_DIR").expect("EYECANSEE_CASELESS_DIR: a folder on a FAT or exFAT disk");
         rename_only_case_in(std::path::Path::new(&dir));

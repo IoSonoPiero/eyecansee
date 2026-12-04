@@ -373,7 +373,7 @@ mod tests {
     /// (Fedora's ffmpeg-free, issue #67) they work without the download:
     /// `EYECANSEE_VIDEO=… cargo test copy_jobs_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg and a video: EYECANSEE_VIDEO"]
     fn copy_jobs_live() {
         let video = std::env::var("EYECANSEE_VIDEO").expect("EYECANSEE_VIDEO: a phone's video");
         println!("program {:?}, copier {:?}", crate::ffmpeg::program(), crate::ffmpeg::copier());
@@ -422,7 +422,7 @@ mod tests {
     /// format of its codec. Run on every system after a change to the arguments:
     /// `cargo test --release audio_jobs_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn audio_jobs_live() {
         // The clips are made by the FFmpeg that encodes, the jobs run with `copier`.
         crate::ffmpeg::start_probe(|| {});

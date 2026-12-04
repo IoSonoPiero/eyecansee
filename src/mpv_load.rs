@@ -360,7 +360,7 @@ mod tests {
     /// The system's libmpv and what "Automatic" makes of it, on this computer:
     /// `cargo test system_mpv_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs the system's libmpv"]
     fn system_mpv_live() {
         let v = system().expect("no libmpv on this computer");
         println!("{} decoders {:?}: {:?}", v.text(), v.decoders.as_ref().map(Vec::len), v.fit());

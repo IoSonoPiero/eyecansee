@@ -1070,7 +1070,7 @@ pub(crate) mod tests {
     /// `EYECANSEE_FTP_HOST=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
     /// cargo test ftp_links_live -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "needs a real FTP server: EYECANSEE_FTP_HOST"]
     fn ftp_links_live() {
         use crate::source::Store;
         use crate::transfer::{Clip, Progress, run};
@@ -1345,7 +1345,7 @@ pub(crate) mod tests {
     /// with their true size, come whole. The collection: `notes/test-files` or `EYECANSEE_TEST_FILES`.
     /// `cargo test ftp_read_real_files -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "the private collection: notes/test-files or EYECANSEE_TEST_FILES"]
     fn ftp_read_real_files() {
         let files = std::env::var_os("EYECANSEE_TEST_FILES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files"), std::path::PathBuf::from);
         let (target, seen) = fake::start();

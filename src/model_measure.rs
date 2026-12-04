@@ -258,7 +258,7 @@ mod tests {
     /// Audit 6.15 (b): the point under the pointer on a model of 2 million triangles (a grid of
     /// 1000 × 1000 squares), looked for at every move of the pointer: ms for each. `--release`.
     #[test]
-    #[ignore]
+    #[ignore = "a measure: by name, in --release"]
     fn audit_6_15_b_hit_time() {
         use std::fmt::Write;
         let n = 1000;

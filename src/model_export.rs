@@ -619,7 +619,7 @@ pub(crate) mod tests {
     /// Every model under `EYECANSEE_MODELS` (subfolders too) exported in each format and read
     /// back: triangles, pictures and coloured triangles before and after.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn model_export_live() {
         let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
         let mut stack = vec![std::path::PathBuf::from(dir)];
@@ -654,7 +654,7 @@ pub(crate) mod tests {
     /// Every model in `EYECANSEE_AXES` (one folder): its up axis as read, and its size along X, Y
     /// and Z as stored and as shown (Y up), to compare a model with its exports.
     #[test]
-    #[ignore]
+    #[ignore = "models of your own: EYECANSEE_AXES"]
     fn axes_live() {
         let Ok(dir) = std::env::var("EYECANSEE_AXES") else { return };
         for f in std::fs::read_dir(dir).unwrap().flatten() {
@@ -831,7 +831,7 @@ pub(crate) mod tests {
     /// issue) read and exported as `EYECANSEE_BIG_KIND` (obj, ply…): the time of each step and
     /// the size of the new file; the peak of memory from outside (`/usr/bin/time -v`).
     #[test]
-    #[ignore]
+    #[ignore = "a measure: EYECANSEE_BIG_KIND, in --release"]
     fn export_big_live() {
         let Some(kind) = std::env::var("EYECANSEE_BIG_KIND").ok().and_then(|k| Kind::of_ext(&k)) else { return };
         let n = 2236u32;

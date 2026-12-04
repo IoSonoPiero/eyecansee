@@ -208,7 +208,7 @@ mod tests {
     /// read back: what is drawn before and after, layouts, and the pictures in
     /// `EYECANSEE_CAD_OUT` to compare by eye.
     #[test]
-    #[ignore]
+    #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn cad_convert_live() {
         let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
         let out = std::env::var("EYECANSEE_CAD_OUT").ok();
