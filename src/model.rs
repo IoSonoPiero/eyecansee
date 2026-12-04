@@ -6,9 +6,10 @@ use std::io::Cursor;
 /// Extensions read as 3D models.
 const MODEL: &[&str] = &["stl", "obj", "ply", "glb", "gltf", "3mf", "ifc", "fbx", "3ds", "off", "amf", "dae", "zae", "wrl", "wrz", "x3d", "x3dv", "x3dz", "x3dvz"];
 
-/// Beyond this the file is refused instead of filling the memory (a 3D scan of a statue is ~10 M),
-/// in the formats without a cap of their own (`model_limit`).
-pub(crate) const MAX_TRIANGLES: usize = 50_000_000;
+/// Beyond this the file is refused instead of filling the memory, in the formats without a cap
+/// of their own (`model_limit`): the drawings of the CAD engine (STEP, IGES, BREP), which take 525
+/// to 2385 bytes and 6 to 45 µs a triangle (D1s, measured 4/12/2026), so 5 million stay under 8 GB.
+pub(crate) const MAX_TRIANGLES: usize = 5_000_000;
 /// Nodes, instances and blocks placed while reading one model or drawing (`Builder::visit`,
 /// `cad::Walk::block`). A part can be placed by many parents, each placed by many more: a file of
 /// a few KB can ask for 10^32 placements. A million is far more than a scene places (a 3MF plate

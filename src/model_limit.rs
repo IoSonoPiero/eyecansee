@@ -503,13 +503,13 @@ mod tests {
         assert_eq!(en.error_md(id, detail), crate::save_dialogs::md(said));
         let it = I18n::new("it");
         assert_eq!(it.load_error(&PLY_TEXT.error()), "Il modello ha più di 10 milioni di triangoli.\nEyeCanSee non apre i file PLY in testo con più di 10 milioni di triangoli, perché la lettura non riempia la memoria del computer.");
-        assert_eq!(it.load_error(&OTHER.error()), "Il modello ha più di 50 milioni di triangoli.\nEyeCanSee non apre i modelli 3D con più di 50 milioni di triangoli.");
+        assert_eq!(it.load_error(&OTHER.error()), "Il modello ha più di 5 milioni di triangoli.\nEyeCanSee non apre i modelli 3D con più di 5 milioni di triangoli.");
         assert_eq!(it.brief_load(&STL.error()).as_deref(), Some("più di 20 milioni di triangoli"));
         // The formats read whole before the cap is met (AMF, Collada, X3D…): without the why, which
         // would be true only in part (Piero, 22/11/2026).
-        assert_eq!(en.load_error(&OTHER.error()), "The model has more than 50 million triangles.\nEyeCanSee does not open 3D models with more than 50 million triangles.");
+        assert_eq!(en.load_error(&OTHER.error()), "The model has more than 5 million triangles.\nEyeCanSee does not open 3D models with more than 5 million triangles.");
         assert_eq!(en.load_error(&PLY_TEXT.error()).lines().nth(1), Some("EyeCanSee does not open text PLY files with more than 10 million triangles, so that reading them does not fill the computer's memory."));
-        assert_eq!(en.brief_load(&OTHER.error()).as_deref(), Some("more than 50 million triangles"));
+        assert_eq!(en.brief_load(&OTHER.error()).as_deref(), Some("more than 5 million triangles"));
         assert_eq!(en.load_error(&GLB.error()).lines().nth(1), Some("EyeCanSee does not open GLB files with more than 20 million triangles, so that reading them does not fill the computer's memory."));
     }
 
