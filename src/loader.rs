@@ -7,18 +7,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{ColorImage, Context};
+use eframe::egui::Context;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::replace::{turned, write_whole};
-use crate::source::{self, File, Listing, Store};
+use crate::source::{self, File, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
 use crate::video_read::{slow_video, video_input_copied, video_meta, video_still, SLOW};
 use trash_folders::{drop_empty_trash, trash_contents};
 
+mod msg;
 mod trash_folders;
+
+pub(crate) use msg::replaced;
+pub use msg::Msg;
 
 /// Error id of an image left out of "Save": animated, several pages, a Motion Photo (`save_back::can_turn_in_place`).
 pub const SKIPPED: &str = "save-skipped";
@@ -31,114 +35,6 @@ pub const THUMB_SIDE: u32 = 256;
 /// "device busy" (Windows Photos importing, 2026-11-08).
 fn with_id((id, detail): crate::source::Error) -> String {
     format!("{id}\u{1}{detail}")
-}
-
-pub enum Msg {
-    /// A folder read (`Loader::list`): source base, folder and its listing.
-    Listed(String, String, Result<Listing, source::Error>),
-    /// The folder a server starts in, once connected (`Loader::home`): source base and folder.
-    Home(String, Result<String, source::Error>),
-    /// Address handed over by EyeCanSee started again ("" = none): `App::answer_handed` (`single.rs`).
-    Open(String),
-    /// Connected external devices, sent by `devices::watch` when the list changes.
-    Devices(Vec<crate::devices::Device>),
-    /// Outcome of mounting a partition: absolute path or error.
-    Mounted(Result<String, String>),
-    /// `halves`: the picture's halved copies for the viewer (`mipmap`), none for a thumbnail.
-    Loaded { generation: u64, index: usize, thumb: bool, image: Result<ColorImage, String>, halves: Vec<ColorImage> },
-    /// A 3D model read for the viewer (with its picture in `Loaded`), to turn around in it.
-    Mesh { generation: u64, index: usize, mesh: Arc<crate::model::Mesh> },
-    /// A CAD drawing read for the viewer (with its picture in `Loaded`), drawn again sharp when zoomed.
-    Drawing { generation: u64, index: usize, drawing: Arc<crate::cad::Drawing> },
-    /// Something changed in the watched local folder (`App::watch`).
-    Changed,
-    /// A message about paths of the source `base` (a deletion, a renaming, a restoring, a new
-    /// folder): dropped once another source is open, where the same paths are other items
-    /// (audit 27/11 F.9, as `Listed` since #282).
-    At(String, Box<Msg>),
-    /// Outcome of deleting an item (path relative to the source), and how.
-    Deleted(String, source::Deletion, Result<(), source::Error>),
-    /// Something the grid does not show in the folders about to be deleted (`Loader::check_unseen`):
-    /// its name and folder, or `None`; the flag tells which check it answers.
-    Unseen(Arc<std::sync::atomic::AtomicBool>, Result<Option<(String, String)>, source::Error>),
-    /// Outcome of putting an item back from the trash: its path in the trash, where it went.
-    Restored(String, Result<String, source::Error>),
-    /// Everything in a trash folder, to put back one at a time (Restore all).
-    TrashItems(Vec<String>),
-    /// Outcome of renaming an item: old path, new path.
-    Renamed(String, Result<String, source::Error>),
-    /// New folder made (its path).
-    MadeFolder(String, Result<(), source::Error>),
-    /// The folder of the paste destination (`Dest::home` asked) and the names already there (to
-    /// ask about), or an error, for the check numbered so (`file_dialogs::PASTE_CHECK`).
-    PasteCheck(u64, Result<(String, Vec<String>), source::Error>),
-    /// End of a copy or move: source items that went away, outcome.
-    Pasted(Vec<String>, Result<(), source::Error>),
-    /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
-    Update(Result<Option<crate::update::Ready>, String>),
-    /// The picture of a page (Save in another format, the editor), with the number it was asked
-    /// with (`convert::ask`): the original decoded, its preview with its halved copies and file size.
-    Original(u64, Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>),
-    /// The editor's result for the clipboard.
-    /// The result for Copy, or why it could not be made (audit 5.15).
-    EditCopy(Result<ColorImage, String>),
-    /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).
-    EditPicked(Result<[u8; 3], String>),
-    /// File > Open from clipboard: the image read, or why there is none (`clip_open`).
-    ClipImage(Result<image::RgbaImage, String>),
-    /// An image read by the viewer is animated or has several pages: the editor is off for it.
-    Animated(String),
-    /// The frames or pages of such an image, to play or turn in the viewer (`frames::read`).
-    Frames(String, Arc<crate::frames::Sequence>),
-    /// The video of a Motion Photo read by the viewer (`motion::video_start`), to play it there.
-    Motion(String, Arc<Vec<u8>>),
-    /// The part of the sphere a 360° panorama read by the viewer covers (`pano::detect`, #188);
-    /// `None`: the picture read is no panorama.
-    Pano(String, Option<crate::pano::Pano>),
-    /// The image encoded with the options of `generation`, and the encoded file decoded back with
-    /// its halved copies (`None`: no decoder for that format in this build).
-    Encoded(u64, Result<(Arc<Vec<u8>>, Option<crate::mipmap::Halved>), String>),
-    /// The converted image written: the path asked for, and the path written or an error.
-    Saved(String, Result<String, source::Error>),
-    /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
-    /// read differently from the model (`Mesh::warnings`, #179); or the model's path and why not.
-    Exported(Result<(String, String, Vec<&'static str>), (String, String)>),
-    /// Two CAD drawings compared (`Loader::compare_drawings`); or the name of the one that did
-    /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
-    Compared(Result<crate::cad_compare::Compared, String>),
-    /// "Save" from the viewer, before the confirmation: the image, the turn, and the file to write
-    /// with whether it lost quality (encoded again), or an error (`SKIPPED`: not saveable over itself).
-    Prepared(String, crate::transform::Turn, Result<(Arc<Vec<u8>>, bool), source::Error>),
-    /// The editor's copy or overwrite made, for its confirmation (`edit_page::save`): the file,
-    /// its name and what it loses; `true` for an overwrite.
-    EditPrepared(String, Result<Arc<crate::edit_page::Prepared>, source::Error>),
-    /// A save of the editor made (once confirmed): the image edited, what was written and whether
-    /// over the original.
-    EditWritten(String, crate::edit_page::Written, bool),
-    /// An image saved over itself after a turn ("Save"): its path and the outcome.
-    Replaced(String, Result<(), source::Error>),
-    /// An image that could not be saved on a phone or server, kept on the computer (`kept.rs`).
-    NotReplaced(Box<crate::kept::Kept>),
-    /// A kept image saved elsewhere ("Save as…" of its window): where, or an error.
-    KeptSaved(Result<String, source::Error>),
-    /// Thumbnails gone from the disk cache (`thumbcache::forget`): their paths.
-    Forgotten(Vec<String>),
-    /// The thumbnail cache emptied (`thumbcache::purge`): the open folder makes them again.
-    Purged,
-    /// Metadata of an image: `None` = no EXIF.
-    Meta { generation: u64, index: usize, meta: Result<Option<crate::meta::Meta>, String> },
-    /// The details of a file for the line under its thumbnail (#139); `None`: not known yet (its
-    /// thumbnail is still to be made, and with it they are saved).
-    Info { generation: u64, file: File, info: Option<crate::thumb_details::Info> },
-}
-
-/// The message at the end of a save over the original: `NotReplaced` when it failed with the new
-/// image kept on the computer.
-pub(crate) fn replaced(path: String, r: Result<(), (source::Error, Option<Box<crate::kept::Kept>>)>) -> Msg {
-    match r {
-        Err((_, Some(kept))) => Msg::NotReplaced(kept),
-        r => Msg::Replaced(path, r.map_err(|(e, _)| e)),
-    }
 }
 
 /// The generations of every loader of the process: those of a new source never are those of the
