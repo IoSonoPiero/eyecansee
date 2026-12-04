@@ -247,8 +247,9 @@ async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion
 
 /// Whether `path` can be saved over here (`replace`).
 fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
+    // Only the tests' stores (OpenDAL's memory) cannot rename: the program opens `fs` only.
     if !op.can_rename() {
-        return Err(("error-rename-unsupported", path.to_string()));
+        return Err(("error-detail", path.to_string()));
     }
     if op.gvfs(path) {
         return Err(("error-save-gvfs", path.to_string()));

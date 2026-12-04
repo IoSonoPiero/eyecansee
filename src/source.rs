@@ -339,14 +339,11 @@ impl Store {
                 .map_err(|e| ("error-detail", e.to_string()))?
                 .map_err(|e| ("error-detail", e.to_string()))?;
             }
-            Store::Dal(_) if path.ends_with('/') => return Err(("error-no-trash-folder", path.to_string())),
+            // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
+            Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
             Store::Dal(op) => {
-                let unsupported = |e: opendal::Error| match e.kind() {
-                    opendal::ErrorKind::Unsupported => ("error-no-trash-folder", e.to_string()),
-                    _ => dal_error(e),
-                };
-                op.create_dir(to_dir).await.map_err(unsupported)?;
-                op.rename(path, &to).await.map_err(unsupported)?;
+                op.create_dir(to_dir).await.map_err(dal_error)?;
+                op.rename(path, &to).await.map_err(dal_error)?;
             }
             Store::Mtp(phone) => phone.move_into(path, to_dir, new_name).await?,
             // On the server itself, folders too.
@@ -407,15 +404,13 @@ impl Store {
                 .await
                 .map_err(|e| ("error-detail", e.to_string()))??;
             }
-            Store::Dal(_) if path.ends_with('/') => return Err(("error-rename-unsupported", path.to_string())),
+            // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
+            Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
             Store::Dal(op) => {
                 if op.exists(&to).await.unwrap_or(false) {
                     return Err(("error-exists", to));
                 }
-                op.rename(path, &to).await.map_err(|e| match e.kind() {
-                    opendal::ErrorKind::Unsupported => ("error-rename-unsupported", e.to_string()),
-                    _ => dal_error(e),
-                })?;
+                op.rename(path, &to).await.map_err(dal_error)?;
             }
             Store::Mtp(phone) => phone.rename(path, new_name).await?,
             Store::Sftp(server) => {

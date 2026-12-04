@@ -713,8 +713,6 @@ error-save-temp-copy = Questo file è una copia temporanea fatta da Windows, non
     ({ $detail })
 error-save-gvfs = La cartella è aperta tramite il file manager, dove sostituire un file può far perdere l'originale.
     ({ $detail })
-error-rename-unsupported = Questa sorgente non può rinominare questo elemento.
-    ({ $detail })
 delete-confirm-dir-trash = Spostare la cartella **"{ $name }"**, con tutto quello che contiene, **nel cestino**?
 delete-confirm-dir-folder = Spostare la cartella **"{ $name }"**, con tutto quello che contiene, nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash)?
 
@@ -755,8 +753,6 @@ delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe 
 delete-move-to-trash = Sposta nel cestino
 delete-yes = Elimina
 delete-no = Annulla
-error-no-trash-folder = Questa sorgente non può spostare i file nella cartella cestino: scegli "Elimina definitivamente" nelle Opzioni.
-    ({ $detail })
 opt-local-permanent = Elimina i file del computer definitivamente, senza cestino (pericoloso)
 opt-local-permanent-hint = Le immagini eliminate non si possono recuperare. Spenta: vanno nel cestino di sistema.
 opt-remote-delete = Eliminare su telefoni e server (non hanno un cestino):

@@ -715,8 +715,6 @@ error-save-temp-copy = This file is a temporary copy made by Windows, not the or
     ({ $detail })
 error-save-gvfs = The folder is open through the file manager, where replacing a file can lose the original.
     ({ $detail })
-error-rename-unsupported = This source cannot rename this item.
-    ({ $detail })
 delete-confirm-dir-trash = Move the folder **"{ $name }"**, with everything inside it, **to the trash**?
 delete-confirm-dir-folder = Move the folder **"{ $name }"**, with everything inside it, to **this folder's Trash** (the hidden folder .EyeCanSee-trash)?
 
@@ -757,8 +755,6 @@ delete-unseen-failed = The folder could not be checked: it may contain files or 
 delete-move-to-trash = Move to trash
 delete-yes = Delete
 delete-no = Cancel
-error-no-trash-folder = This source cannot move files into the trash folder: choose "Delete for good" in the Options.
-    ({ $detail })
 opt-local-permanent = Delete files on this computer for good, without the trash (dangerous)
 opt-local-permanent-hint = Deleted images cannot be recovered. Off: they go to the system trash.
 opt-remote-delete = Deleting on phones and servers (they have no trash):
