@@ -333,22 +333,22 @@ mod tests {
     /// What `upright_exif` does on cut and odd files, fixed before it was made to use
     /// `ultrahdr::segments` (audit 3.17): the first EXIF segment before the scan is set upright,
     /// anything cut or out of place before it leaves the file as it was. Every marker is read as
-    /// one with a length: after a fill byte (0xFF before a marker) nothing changes, a restart
-    /// marker or an EOI followed by two bytes that fit is passed over as a segment.
+    /// one with a length: a restart marker or an EOI followed by two bytes that fit is passed
+    /// over as a segment. A fill byte (0xFF before a marker) is passed over since Q31.
     #[test]
     fn upright_exif_of_cut_and_odd_files() {
         let soi = [0xFF, 0xD8];
         let xmp = [&[0xFF, 0xE1, 0, 11][..], b"http://ns"].concat();
         let file = |before: &[u8]| [&soi[..], before, &EXIF6, &[0xFF, 0xDA, 0, 2]].concat();
         // First, after an XMP, after empty segments and markers read with a length.
-        for before in [&[][..], &xmp, &[0xFF, 0xFE, 0, 2], &[0xFF, 0xD0, 0, 2], &[0xFF, 0xD9, 0, 2]] {
+        for before in [&[][..], &xmp, &[0xFF, 0xFE, 0, 2], &[0xFF, 0xD0, 0, 2], &[0xFF, 0xD9, 0, 2], &[0xFF]] {
             assert_eq!(upright(&file(before)).1, Some(2 + before.len() + VALUE), "{before:?}");
         }
         // Only the first of two.
         let two = [&soi[..], &EXIF6, &EXIF6].concat();
         assert_eq!(upright(&two).1, Some(2 + VALUE));
-        // After the scan, a fill byte, a byte that is not 0xFF: nothing changes.
-        for before in [&[0xFF, 0xDA, 0, 2][..], &[0xFF], &[0]] {
+        // After the scan, a byte that is not 0xFF: nothing changes.
+        for before in [&[0xFF, 0xDA, 0, 2][..], &[0]] {
             assert_eq!(upright(&file(before)).1, None, "{before:?}");
         }
         // The EXIF segment cut, or the file cut in its marker or length.

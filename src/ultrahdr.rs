@@ -356,11 +356,16 @@ fn segment_of(marker: u8, body: &[u8]) -> Vec<u8> {
     [&[0xFF, marker][..], &((body.len() + 2) as u16).to_be_bytes(), body].concat()
 }
 
-/// The segments before the coded data: marker, start (at 0xFF) and end.
+/// The segments before the coded data: marker, start (at the 0xFF just before the marker) and
+/// end. Fill bytes (0xFF before a marker, JPEG B.1.1.2) are passed over.
 pub(crate) fn segments(b: &[u8]) -> Vec<(u8, usize, usize)> {
     let mut v = Vec::new();
     let mut i = 2;
     while i + 4 <= b.len() && b[i] == 0xFF {
+        if b[i + 1] == 0xFF {
+            i += 1;
+            continue;
+        }
         let marker = b[i + 1];
         // The length counts its own two bytes: less is not a segment, and who reads its content
         // from the fourth byte on would find the end before the start.
@@ -464,8 +469,8 @@ pub(crate) mod tests {
     /// What `segments` gives on cut and odd files, fixed before the other readers of JPEG
     /// segments were made to use it (audit 3.17). It reads from the third byte on without looking
     /// at the first two, stops at the first byte that is not 0xFF, and reads every marker as one
-    /// with a length: a fill byte (0xFF before a marker) ends the list, an EOI or a restart marker
-    /// followed by two bytes that fit is taken as a segment.
+    /// with a length: an EOI or a restart marker followed by two bytes that fit is taken as a
+    /// segment. A fill byte (0xFF before a marker) is passed over since Q31.
     #[test]
     fn segments_of_cut_and_odd_files() {
         for n in 0..=4 {
@@ -483,8 +488,8 @@ pub(crate) mod tests {
             (&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0xFF], &[(0xE1, 2, 6)]),
             // A byte that is not 0xFF between segments.
             (&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0, 0xFF, 0xE2, 0, 2], &[(0xE1, 2, 6)]),
-            // A fill byte: 0xFF read as the marker, the real marker as half of a length too long.
-            (&[0xFF, 0xD8, 0xFF, 0xFF, 0xE1, 0, 2, 0xFF, 0xE2, 0, 2], &[]),
+            // A fill byte: passed over, the segment starts at the 0xFF before its marker.
+            (&[0xFF, 0xD8, 0xFF, 0xFF, 0xE1, 0, 2, 0xFF, 0xE2, 0, 2], &[(0xE1, 3, 7), (0xE2, 7, 11)]),
             // EOI and a restart marker before the scan, followed by bytes that fit as a length.
             (&[0xFF, 0xD8, 0xFF, 0xD9, 0, 2, 0xFF, 0xE1, 0, 2], &[(0xD9, 2, 6), (0xE1, 6, 10)]),
             (&[0xFF, 0xD8, 0xFF, 0xD0, 0, 2, 0xFF, 0xE1, 0, 2], &[(0xD0, 2, 6), (0xE1, 6, 10)]),

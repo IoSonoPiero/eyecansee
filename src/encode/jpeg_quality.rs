@@ -178,22 +178,23 @@ pub(crate) mod tests {
     /// What `read` gives on cut and odd files, fixed before it was made to use
     /// `ultrahdr::segments` (audit 3.17): the tables and the sampling only when the frame header
     /// is reached, `None` for anything cut or out of place before it. Every marker is read as one
-    /// with a length: a fill byte (0xFF before a marker) gives `None`, a restart marker followed by
-    /// two bytes that fit is passed over as a segment; an EOI before the frame header gives `None`
-    /// even when a good table and frame header follow it.
+    /// with a length: a restart marker followed by two bytes that fit is passed over as a segment;
+    /// an EOI before the frame header gives `None` even when a good table and frame header follow
+    /// it. A fill byte (0xFF before a marker) is passed over since Q31.
     #[test]
     fn read_of_cut_and_odd_files() {
         let good = Some((vec![(0, [7; 64])], vec![(2, 2), (1, 1), (1, 1)]));
         let sos = [0xFF, 0xDA, 0, 2];
         assert_eq!(read(&by_hand(&[], &sos)), good);
-        // An empty comment, a restart marker with a length, anything cut after the frame header.
-        for before in [&[0xFF, 0xFE, 0, 2][..], &[0xFF, 0xD0, 0, 2]] {
+        // An empty comment, a restart marker with a length, a fill byte, anything cut after the
+        // frame header.
+        for before in [&[0xFF, 0xFE, 0, 2][..], &[0xFF, 0xD0, 0, 2], &[0xFF]] {
             assert_eq!(read(&by_hand(before, &sos)), good, "{before:?}");
         }
         assert_eq!(read(&by_hand(&[], &[0xFF, 0xE1, 0, 99])), good);
         assert_eq!(read(&by_hand(&[], &[0])), good);
-        // A fill byte, a byte that is not 0xFF, lengths 0 and 1, a scan or an EOI before the table.
-        for before in [&[0xFF][..], &[0], &[0xFF, 0xFE, 0, 0], &[0xFF, 0xFE, 0, 1], &[0xFF, 0xDA, 0, 2], &[0xFF, 0xD9, 0, 2]] {
+        // A byte that is not 0xFF, lengths 0 and 1, a scan or an EOI before the table.
+        for before in [&[0][..], &[0xFF, 0xFE, 0, 0], &[0xFF, 0xFE, 0, 1], &[0xFF, 0xDA, 0, 2], &[0xFF, 0xD9, 0, 2]] {
             assert_eq!(read(&by_hand(before, &sos)), None, "{before:?}");
         }
         // No SOI.
