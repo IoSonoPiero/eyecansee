@@ -816,4 +816,46 @@ mod tests {
         drop(reader);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// WL: a version before kept no limit on `thumbs.db-wal`, which stayed as big as the largest
+    /// write (or VACUUM) ever made, across sessions, since the app never closes the cache. With
+    /// the cache opened as the app does now (`open`), the first write after a checkpoint brings
+    /// it down to `WAL_LIMIT`.
+    #[test]
+    fn wl_wal_left_big_by_a_version_before_shrinks() {
+        const WAL_LIMIT: i64 = 8 * 1024 * 1024;
+        let dir = std::env::temp_dir().join(format!("eyecansee-wl-before-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        let wal = || std::fs::metadata(dir.join("thumbs.db-wal")).map_or(0, |m| m.len());
+        // The cache as a version before opened it: WAL without a size limit.
+        let before = || {
+            let conn = Connection::open(&db).unwrap();
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+            create(&conn).unwrap();
+            conn
+        };
+        // A reader stays open, as in the app: closing the writer does not remove the WAL.
+        let reader = before();
+        let (row, rows) = (16_800, 1200);
+        let save = |i: usize| Write::Save { source: "s".into(), file: File { path: format!("{i}.jpg"), size: 1, modified: String::new() }, data: vec![1; row] };
+        let session = |conn: Connection, writes: Vec<Write>| {
+            let (tx, rx) = channel();
+            writes.into_iter().for_each(|w| tx.send(w).unwrap());
+            drop(tx);
+            write_loop(conn, rx);
+        };
+        // About 20 MB written at once by the version before.
+        session(before(), (0..rows).map(save).collect());
+        let left = wal();
+        assert!(left > 2 * WAL_LIMIT as u64, "thumbs.db-wal left by the version before: {left} bytes");
+        // The next session writes a thumbnail.
+        session(open_at(&db).unwrap(), vec![save(rows)]);
+        let n: i64 = reader.query_row("SELECT count(*) FROM thumbs", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, rows as i64 + 1);
+        assert!(wal() <= WAL_LIMIT as u64, "thumbs.db-wal {} bytes (left {left}), limit {WAL_LIMIT}", wal());
+        drop(reader);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
