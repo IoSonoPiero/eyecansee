@@ -430,6 +430,81 @@ mod tests {
         assert_eq!(f.state.anchor, 0, "on the folder, still there");
     }
 
+    /// Audit 1.16: the viewer, its zoom and the thumbnails done follow their file when a listing
+    /// takes the place of another (a file new, deleted or renamed). With its file gone the viewer
+    /// shows what took its place, the last file past the end, nothing in a folder left without
+    /// files; the zoom of a file gone goes with it.
+    #[test]
+    fn viewer_follows_its_file() {
+        let file = |p: &str| File { path: p.into(), size: 1, modified: "2026-12-04".into() };
+        let listing = |files: Vec<File>| Listing { dirs: vec!["p/sub/".into()], files, ..Default::default() };
+        let old = listing(vec![file("p/b.jpg"), file("p/c.jpg"), file("p/d.jpg")]);
+        // The viewer on c.jpg (file 1, item 2), its zoom too, the three thumbnails done.
+        let on_c = Follow { selected: 2, anchor: 2, cursor: true, viewing: Some(1), zoom_of: Some(1), generated: HashSet::from([0, 1, 2]) };
+        let added = listing(vec![file("p/a.jpg"), file("p/b.jpg"), file("p/c.jpg"), file("p/d.jpg")]);
+        let f = follow(&old, &added, on_c.clone(), None);
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (3, Some(2), Some(2)), "a.jpg new before c.jpg: all one on");
+        assert_eq!(f.state.generated, HashSet::from([1, 2, 3]));
+        assert!(f.state.cursor && !f.made && !f.drop_turn);
+        // c.jpg deleted: d.jpg took its place; the zoom was of c.jpg.
+        let deleted = listing(vec![file("p/b.jpg"), file("p/d.jpg")]);
+        let f = follow(&old, &deleted, on_c.clone(), None);
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (2, Some(1), None), "d.jpg in the place of c.jpg");
+        assert_eq!(f.state.generated, HashSet::from([0, 1]), "the thumbnails of b.jpg and d.jpg, at their new places");
+        // The last file deleted: the one before it, now the last.
+        let on_d = Follow { selected: 3, anchor: 3, viewing: Some(2), zoom_of: Some(2), ..on_c.clone() };
+        let f = follow(&old, &listing(vec![file("p/b.jpg"), file("p/c.jpg")]), on_d, None);
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (2, Some(1), None), "c.jpg, the last now");
+        // No file left: no viewer; the selection on the folder, still there.
+        let f = follow(&old, &listing(vec![]), on_c.clone(), None);
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of, f.state.cursor), (0, None, None, true));
+        assert!(f.state.generated.is_empty());
+        // Nothing left at all: no selection shown.
+        let f = follow(&old, &Listing::default(), on_c.clone(), None);
+        assert_eq!((f.state.selected, f.state.anchor, f.state.viewing, f.state.cursor), (0, 0, None, false));
+        // c.jpg renamed z.jpg (`App::renamed` changes the listing kept in place), sorted last: the
+        // viewer and its zoom follow it, with its turns not saved (same size and date).
+        let renamed_in_place = listing(vec![file("p/b.jpg"), file("p/z.jpg"), file("p/d.jpg")]);
+        let sorted = listing(vec![file("p/b.jpg"), file("p/d.jpg"), file("p/z.jpg")]);
+        let f = follow(&renamed_in_place, &sorted, on_c, Some("p/z.jpg"));
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (3, Some(2), Some(2)), "on z.jpg");
+        assert!(f.made && !f.drop_turn, "the file shown, renamed, keeps its turns");
+    }
+
+    /// Audit 1.16: an item to select once a listing has it (`select_after`: a folder just made, a
+    /// file saved). A file is shown by the viewer too, and the turns not saved of the file shown
+    /// before go, unless it is the same file unchanged; a folder moves only the selection.
+    #[test]
+    fn what_was_saved_is_selected_and_shown() {
+        let file = |p: &str, size| File { path: p.into(), size, modified: "2026-12-04".into() };
+        let listing = |dirs: &[&str], files: Vec<File>| Listing { dirs: dirs.iter().map(|d| d.to_string()).collect(), files, ..Default::default() };
+        let old = listing(&["p/sub/"], vec![file("p/b.jpg", 1), file("p/c.jpg", 1)]);
+        let on_c = Follow { selected: 2, anchor: 2, cursor: true, viewing: Some(1), zoom_of: Some(1), generated: HashSet::new() };
+        // A copy saved next to it: selected and shown, the turns of c.jpg go.
+        let copy = listing(&["p/sub/"], vec![file("p/b.jpg", 1), file("p/b (edited).jpg", 2), file("p/c.jpg", 1)]);
+        let f = follow(&old, &copy, on_c.clone(), Some("p/b (edited).jpg"));
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (2, Some(1), Some(2)), "the copy shown, the zoom still of c.jpg");
+        assert!(f.made && f.drop_turn);
+        // c.jpg itself written again (a new size): shown as it is now.
+        let again = listing(&["p/sub/"], vec![file("p/b.jpg", 1), file("p/c.jpg", 5)]);
+        let f = follow(&old, &again, on_c.clone(), Some("p/c.jpg"));
+        assert_eq!((f.state.selected, f.state.viewing), (2, Some(1)));
+        assert!(f.made && f.drop_turn, "the turns were over what c.jpg was");
+        // A folder made: selected; the viewer stays on c.jpg, with its turns.
+        let made = listing(&["p/new/", "p/sub/"], vec![file("p/b.jpg", 1), file("p/c.jpg", 1)]);
+        let f = follow(&old, &made, Follow { cursor: false, ..on_c.clone() }, Some("p/new/"));
+        assert_eq!((f.state.selected, f.state.viewing, f.state.cursor), (0, Some(1), true), "the new folder, the viewer on c.jpg");
+        assert!(f.made && !f.drop_turn);
+        // Not listed yet (read before it was written): nothing made, the selection follows its file.
+        let f = follow(&old, &made, on_c.clone(), Some("p/later.jpg"));
+        assert_eq!((f.state.selected, f.state.viewing), (3, Some(1)));
+        assert!(!f.made && !f.drop_turn);
+        // With no viewer, nothing to drop.
+        let f = follow(&old, &copy, Follow { viewing: None, ..on_c }, Some("p/b (edited).jpg"));
+        assert_eq!(f.state.viewing, None);
+        assert!(f.made && !f.drop_turn);
+    }
+
     /// A folder of this run with PNG images of the sizes given, as `name.png`.
     fn sized(folder: &str, images: &[(&str, u32, u32)]) -> std::path::PathBuf {
         let dir = crate::audit_family_1::folder(folder, &[]);
@@ -466,6 +541,36 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!(h.app.files().len(), 3);
         assert_eq!((h.app.selected, h.app.anchor), (2, 2), "the selection stayed on b.png, not on c.png");
+    }
+
+    /// Audit 1.16: a folder asked again while a reading of it is on its way (`relist_again`) is
+    /// read once more when that one comes in, which may be from before the change. Here the
+    /// reading on its way lacks b.png: alone it stays in the grid, asked again it does not.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn asked_again_while_on_its_way_read_once_more() {
+        if crate::audit_family_1::own_folder("listing::tests::asked_again_while_on_its_way_read_once_more") {
+            return;
+        }
+        let dir = sized("asked-again", &[("a.png", 8, 6), ("b.png", 8, 6)]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        let here = h.app.dir.clone();
+        h.app.listing_pending.insert(here.clone());
+        h.app.tx.send(listed(&h, &["a.png"])).unwrap();
+        for _ in 0..5 {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(h.app.files().len(), 1, "nothing asked the folder again: the reading as it came");
+        h.app.listing_pending.insert(here.clone());
+        h.app.relist(here.clone());
+        assert!(h.app.relist_again.contains(&here), "asked again while one is on its way");
+        h.app.tx.send(listed(&h, &["a.png"])).unwrap();
+        h.frame(Vec::new());
+        assert!(!h.app.relist_again.contains(&here), "the reading once more started");
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "b.png back, read once more");
+        assert!(!h.app.relisting.contains(&here), "the mark of the reading gone with it");
     }
 
     /// Audit 1.3, F5 in the viewer (`refresh`): the image open keeps its place, a file new comes
