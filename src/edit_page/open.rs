@@ -54,7 +54,7 @@ impl App {
         self.edit_target(path).is_some()
     }
 
-    /// Why the editor is off for the item (`off::editor_id`): no picture (a video, an audio file,
+    /// Why the editor is off for the item (`greyed::editor_id`): no picture (a video, an audio file,
     /// a 3D model, a CAD drawing), several, or one found animated.
     pub(crate) fn edit_off(&self, path: Option<String>) -> Option<String> {
         let files = match path {
@@ -65,7 +65,7 @@ impl App {
         // A video that turns here is told so; an AVI only that the editor is for pictures.
         let video = files.iter().any(|p| crate::decode::is_video(p) && crate::video_turn::holds_rotation(p));
         let animated = matches!(pictures.as_slice(), [p] if self.animated.contains(p));
-        crate::off::editor_id(files.len(), pictures.len(), video, animated).map(|id| self.i18n.t(id))
+        crate::greyed::editor_id(files.len(), pictures.len(), video, animated).map(|id| self.i18n.t(id))
     }
 
     /// In the grid, the one picture chosen is looked at before the editor is asked for: animated or

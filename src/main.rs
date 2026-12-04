@@ -174,7 +174,7 @@ mod open_copy;
 mod options_tabs;
 mod new_folder;
 mod new_image;
-mod off;
+mod greyed;
 mod paint;
 mod phone_copy_window;
 mod pano;
