@@ -447,7 +447,7 @@ mod tests {
         let iim = crate::xmp::tests::iim(&[(80, "Ann")]);
         let fixed = [&(300u32 << 16).to_be_bytes()[..], &[0, 1, 0, 1]].concat();
         let resources = [
-            crate::meta_write::resource(1060, crate::xmp_fields::tests::LIGHTROOM[..200].as_bytes()),
+            crate::meta_write::resource(1060, &crate::xmp_fields::tests::LIGHTROOM.as_bytes()[..200]),
             crate::meta_write::resource(1028, &iim),
             crate::meta_write::resource(1039, &[0; 20]),
             crate::meta_write::resource(1005, &[&fixed[..], &fixed].concat()),
