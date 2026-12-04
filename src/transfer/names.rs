@@ -116,6 +116,19 @@ mod tests {
         assert_eq!(turn("123"), "123");
     }
 
+    /// RN2 (4/12): the question of a paste names the item that is there, as it is there:
+    /// "a.jpg" pasted where "A.JPG" is (Windows, FAT, a phone) told "a.jpg", a name the folder
+    /// does not show. Where capitals count nothing is in the way.
+    #[test]
+    fn the_item_in_the_way_is_told_as_it_is_there() {
+        let names = |folds| Names::new(["A.JPG", "b.jpg"].map(String::from).into(), folds);
+        assert_eq!(names(true).in_the_way("a.jpg", &[]).as_deref(), Some("A.JPG"));
+        assert_eq!(names(true).in_the_way("b.jpg", &[]).as_deref(), Some("b.jpg"));
+        assert_eq!(names(true).in_the_way("c.jpg", &[]), None);
+        assert_eq!(names(false).in_the_way("a.jpg", &[]), None);
+        assert_eq!(names(false).in_the_way("A.JPG", &[]).as_deref(), Some("A.JPG"));
+    }
+
     /// A folder of this computer: asked to the disk itself. A temporary folder of Linux tells
     /// capitals apart; on Windows (NTFS) it does not.
     #[test]
