@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use crate::sidecar::{among, free_pair, renamed};
-use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, name, parent};
+use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent};
 
 /// The sidecars that follow the photo `path`, as paths, among `names` (those of its folder): a
 /// `foo.xmp` only if it is its own (`sidecar::is_its`, read from the file).
@@ -138,7 +138,8 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
         moved(run, &[(path.to_string(), to.clone())]);
         return Ok(to);
     }
-    let target = match free_pair(|n| taken.contains(n), own, &side_names) {
+    // A name with other capitals is taken: where it is the same file the move replaced it.
+    let target = match free_pair(|n| is_taken(&taken, n), own, &side_names) {
         free if free == own => own.to_string(),
         _ if conflict == Conflict::Ask => return Err(("error-exists", own.to_string())),
         _ if conflict == Conflict::Replace => {
@@ -152,7 +153,7 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
         _ => {
             let mut all = taken;
             all.extend(in_trash.into_iter().filter(|n| n != own && !side_names.contains(n)));
-            free_pair(|n| all.contains(n), own, &side_names)
+            free_pair(|n| is_taken(&all, n), own, &side_names)
         }
     };
     move_back(op, path, (&dest, own), (&sides, &side_names), &target, run).await
@@ -177,7 +178,7 @@ async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], 
     if AS_ON_A_PHONE.with(|p| p.get()) {
         return false;
     }
-    if free_pair(|n| known.contains(n), own, side_names) != own {
+    if free_pair(|n| is_taken(known, n), own, side_names) != own {
         return false;
     }
     for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {

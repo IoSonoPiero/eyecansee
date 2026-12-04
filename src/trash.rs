@@ -231,8 +231,9 @@ pub fn same_name(a: &str, b: &str) -> bool {
     a == b || a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
-/// Whether `name` is among `taken`, upper and lower case being the same.
-fn is_taken(taken: &HashSet<String>, name: &str) -> bool {
+/// Whether `name` is among `taken`, upper and lower case being the same: on Windows, on FAT and
+/// exFAT and on phones the other name is the same file (`free_name`).
+pub fn is_taken(taken: &HashSet<String>, name: &str) -> bool {
     let lower = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<Vec<char>>();
     taken.contains(name) || {
         let wanted = lower(name);
@@ -440,7 +441,8 @@ impl Store {
     pub async fn restore_among(&self, path: &str, conflict: Conflict, taken: HashSet<String>) -> Result<String, Error> {
         let trash = parent(path);
         let (dest, own) = restore_place(path);
-        if !taken.contains(own) {
+        // "a.jpg" next to "A.JPG" is asked about too: where they are one file the move replaced it.
+        if !is_taken(&taken, own) {
             return self.put_back(path, &dest, own).await;
         }
         match conflict {
@@ -480,9 +482,10 @@ impl Store {
         for src in items {
             let (child, is_dir) = (name(&src).to_string(), src.ends_with('/'));
             match present.get(&child) {
-                None => self.move_into(&src, to, &child).await.map(|_| ())?,
+                // Not there with other capitals either, or the move would replace it (`is_taken`).
+                None if !present.keys().any(|n| same_name(n, &child)) => self.move_into(&src, to, &child).await.map(|_| ())?,
                 Some(true) if is_dir => Box::pin(self.merge(&src, &format!("{to}{child}/"))).await?,
-                Some(_) => {
+                _ => {
                     let free = free_name(&taken, &child);
                     self.move_into(&src, to, &free).await?;
                     taken.insert(free);
