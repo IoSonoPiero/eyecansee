@@ -247,11 +247,15 @@ fn copy_xattrs(from: &Path, to: &File) {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let Ok(from) = CString::new(from.as_os_str().as_bytes()) else { return };
-    // SAFETY: the buffers passed are as long as said; the names are C strings.
+    // SAFETY: `from` is a C string; `xattr_bytes` passes a null buffer with length 0 (the size
+    // only), or a buffer of `len` bytes.
     let Some(list) = xattr_bytes(|buf, len| unsafe { libc::listxattr(from.as_ptr(), buf.cast(), len) }) else { return };
     for name in list.split(|b| *b == 0).filter(|n| !n.is_empty()) {
         let Ok(name) = CString::new(name) else { continue };
+        // SAFETY: as `listxattr` above, with `name` a C string too.
         let Some(value) = xattr_bytes(|buf, len| unsafe { libc::getxattr(from.as_ptr(), name.as_ptr(), buf.cast(), len) }) else { continue };
+        // SAFETY: the descriptor of `to`, open for the call; `name` a C string; `value`'s bytes
+        // with their length, read only.
         let set = unsafe { libc::fsetxattr(to.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
         if set != 0 {
             log!("replace: attribute {name:?} not kept: {}", std::io::Error::last_os_error());
