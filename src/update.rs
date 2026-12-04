@@ -827,6 +827,21 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         assert!(verify(FILE, &SIGNED_A.replace("version:9.9.9", "version:9.9.8"), &[KEY_A]).is_err());
     }
 
+    /// Audit 2.30 (Q30): why an update was refused reaches the user in their language, as a stall
+    /// did (`error_detail`), not in English under "Impossibile controllare gli aggiornamenti:".
+    #[test]
+    fn q30_refused_update_said() {
+        let it = crate::i18n::I18n::new("it");
+        let said = |r: Result<(), String>| error_detail(&it, &r.unwrap_err());
+        assert_eq!(said(verify(FILE, SIGNED_B, &[KEY_A])), format!("{NAME} non è firmato con una chiave di EyeCanSee"));
+        assert_eq!(said(verify(FILE, OTHER_FILE, &[KEY_A])), format!("la firma di {NAME} è di un altro file o di un'altra versione"));
+        assert_eq!(said(verify(FILE, "", &[KEY_A])), format!("la firma di {NAME} non è valida"));
+        assert_eq!(said(verify(b"EyeCanSee test file!\n", SIGNED_A, &[KEY_A])), format!("la firma di {NAME} non è valida"));
+        let assets = serde_json::json!([{ "name": NAME, "browser_download_url": "https://example.org/a" }]);
+        let none = signature_url(assets.as_array().unwrap(), NAME, "v9.9.9").map(drop);
+        assert_eq!(said(none), "la versione v9.9.9 non ha la firma di questo file");
+    }
+
     #[test]
     fn public_keys() {
         for k in PUBLIC_KEYS {
@@ -841,7 +856,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
             { "name": "EyeCanSee-9.9.9-windows-x64.zip.minisig", "browser_download_url": "https://example.org/b" },
         ]);
         let assets = assets.as_array().unwrap();
-        assert!(signature_url(assets, NAME, "v9.9.9").unwrap_err().contains(".AppImage.minisig"));
+        assert!(signature_url(assets, NAME, "v9.9.9").is_err());
         assert_eq!(signature_url(assets, "EyeCanSee-9.9.9-windows-x64.zip", "v9.9.9"), Ok("https://example.org/b"));
     }
 
@@ -960,7 +975,9 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let got = std::fs::read(&file).ok();
         let part = file.with_extension("part").exists();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(r, Err("larger than expected: more than 1000 bytes".into()));
+        // Said in the user's language (audit 2.30, Q30), as the windows show it.
+        let it = crate::i18n::I18n::new("it");
+        assert_eq!(r.map_err(|e| error_detail(&it, &e)), Err("il file è più grande del previsto: oltre 1 KB".into()));
         assert!(!left, "a download beyond the ceiling left a file");
         assert_eq!(ok, Ok(()));
         assert_eq!(got.as_deref(), Some(&body[..]));

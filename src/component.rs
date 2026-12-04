@@ -682,7 +682,9 @@ mod tests {
         let mut c = served("larger", "lib.bin", false, gzip(|gz| gz.write_all(&[3; 5000]).unwrap()), usize::MAX, std::time::Duration::ZERO);
         c.size -= 1;
         let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
-        assert_eq!(r, Err(format!("larger than expected: more than {} bytes", c.size)));
+        // Said in the user's language (audit 2.30, Q30), as the windows show it.
+        let size = crate::human::size(&crate::i18n::I18n::new("it"), c.size);
+        assert_eq!(r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e)), Err(format!("il file è più grande del previsto: oltre {size}")));
         assert!(listing(&dir).is_empty(), "{:?}", listing(&dir));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -744,9 +746,28 @@ mod tests {
         let peak = peak.load(Ordering::Relaxed);
         let left = listing(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(r.as_ref().is_err_and(|e| e.starts_with("SHA-256 mismatch")), "{r:?}");
+        let said = r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e));
+        assert_eq!(said, Err("il file non è quello atteso (SHA-256 diverso)".into()));
         assert_eq!(peak, 0, "bytes unpacked before the SHA-256 was compared");
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Audit 2.30 (Q30): an archive without the component's file, and one whose header is
+    /// damaged, are said in the user's language; they were "lib.bin missing from the download"
+    /// and "tar: invalid digit found in string" under "Scaricamento non riuscito:".
+    #[test]
+    fn q30_bad_archives_said() {
+        let it = crate::i18n::I18n::new("it");
+        let mut damaged = vec![0u8; 512];
+        damaged[..5].copy_from_slice(b"x.bin");
+        damaged[124..126].copy_from_slice(b"zz");
+        for (name, tar, said) in [("empty", vec![0u8; 1024], "nello scaricamento manca lib.bin"), ("damaged", damaged, "l'archivio è rovinato")] {
+            let dir = scratch(name);
+            let c = served(name, "lib.bin", true, gzip(|gz| gz.write_all(&tar).unwrap()), usize::MAX, std::time::Duration::ZERO);
+            let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
+            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(r.map_err(|e| crate::update::error_detail(&it, &e)), Err(said.to_string()), "{name}");
+        }
     }
 
     /// Audit 2.9 (b): a second start of an add-on whose download is under way gives that download
