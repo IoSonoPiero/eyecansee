@@ -32,7 +32,7 @@ fn ext_of(file: &str) -> String {
 /// as in `ffmpeg::args`.
 fn output(a: &mut Vec<String>, file: &str) {
     a.extend(["-map_metadata".into(), "0".into()]);
-    if matches!(ext_of(file).as_str(), "mp4" | "m4v" | "mov" | "3gp" | "3g2" | "m4a") {
+    if matches!(ext_of(file).as_str(), "mp4" | "m4v" | "mov" | "3gp" | "m4a") {
         a.extend(["-movflags".into(), "+use_metadata_tags".into()]);
     }
     a.push(file.into());
