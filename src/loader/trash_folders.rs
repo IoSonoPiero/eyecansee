@@ -381,6 +381,61 @@ mod tests {
         restore_all_live("mtp", open, true);
     }
 
+    /// Audit 28/11, R8 (RM): on Windows, on FAT and exFAT and on phones "A.JPG" and "a.jpg" are one
+    /// file, and Restore took "a.jpg" for a free name next to "A.JPG", where the move replaces it.
+    /// A name with other capitals is taken on any disk: asked, then kept both. The first item (its
+    /// folder read), a later one (the names kept from the items before, R8), a RAW photo with its
+    /// sidecar, Android's trashed file, a file inside a folder merged. Never two names differing
+    /// only by capitals in one folder here: the tests run on Windows too.
+    #[test]
+    fn audit_rm_a_name_with_other_capitals_is_taken() {
+        use crate::source::Conflict;
+        let (rt, loader, rx, dir) = restore_loader("capitals");
+        let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
+        for n in ["a.jpg", "b.jpg", "c.jpg", "r.CR2", "r.CR2.xmp"] {
+            std::fs::write(trash.join(n), n).unwrap();
+        }
+        std::fs::create_dir_all(trash.join("f")).unwrap();
+        std::fs::write(trash.join("f").join("e.jpg"), b"e.jpg").unwrap();
+        for n in ["A.JPG", "C.JPG", "R.CR2", "D.JPG"] {
+            std::fs::write(p.join(n), b"there").unwrap();
+        }
+        std::fs::create_dir_all(p.join("f")).unwrap();
+        std::fs::write(p.join("f").join("E.JPG"), b"there").unwrap();
+        std::fs::write(p.join(".trashed-1700000000-d.jpg"), b"d.jpg").unwrap();
+        let t = format!("p/{TRASH_DIR}/");
+        let restore = |path: String, conflict| {
+            loader.restore(path.clone(), conflict, false);
+            match next_end(&rt, &rx) {
+                Msg::Restored(_, r) => r.map_err(|e| e.0),
+                _ => panic!("not restored: {path}"),
+            }
+        };
+        assert_eq!(restore(format!("{t}a.jpg"), Conflict::Ask), Err("error-exists"), "the first item");
+        assert!(restore(format!("{t}b.jpg"), Conflict::Ask).is_ok());
+        assert_eq!(restore(format!("{t}c.jpg"), Conflict::Ask), Err("error-exists"), "an item after another");
+        assert_eq!(restore(format!("{t}r.CR2"), Conflict::Ask), Err("error-exists"), "a RAW photo with its sidecar");
+        let android = "p/.trashed-1700000000-d.jpg".to_string();
+        assert_eq!(restore(android.clone(), Conflict::Ask), Err("error-exists"), "Android's trashed file");
+        for path in [format!("{t}a.jpg"), format!("{t}c.jpg"), format!("{t}r.CR2"), android] {
+            assert!(restore(path.clone(), Conflict::KeepBoth).is_ok(), "{path}");
+        }
+        assert_eq!(restore(format!("{t}f/"), Conflict::Merge), Ok("p/f/".to_string()));
+        let files = |d: &std::path::Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n != TRASH_DIR).collect();
+            v.sort();
+            v
+        };
+        let kept = ["A.JPG", "C.JPG", "D.JPG", "R.CR2", "a (2).jpg", "b.jpg", "c (2).jpg", "d (2).jpg", "f", "r (2).CR2", "r (2).CR2.xmp"];
+        assert_eq!(files(&p), kept, "kept both, nothing replaced");
+        assert_eq!(files(&p.join("f")), ["E.JPG", "e (2).jpg"], "merged, nothing replaced");
+        for f in ["A.JPG", "C.JPG", "D.JPG", "R.CR2", "f/E.JPG"] {
+            assert_eq!(std::fs::read(p.join(f)).unwrap(), b"there", "{f}");
+        }
+        assert_eq!(std::fs::read(p.join("r (2).CR2.xmp")).unwrap(), b"r.CR2.xmp");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A folder `p/` of this run with its trash holding `in_trash`, on this computer.
     fn trash_with(tag: &str, in_trash: &[&str]) -> (Store, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("eyecansee-r9-{tag}-{}", std::process::id()));
