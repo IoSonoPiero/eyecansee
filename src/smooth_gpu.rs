@@ -506,6 +506,7 @@ impl Smoother {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     /// The kernel: 1 at the centre, 0 at the whole numbers and from 3 on.
     #[test]
@@ -634,6 +635,118 @@ mod tests {
         // A frame drawn in two passes: the second is not "the next frame", the picture is not on the
         // card yet.
         assert_eq!([memo.ask(key(2, 2), 20), memo.ask(key(2, 2), 20), memo.ask(key(2, 2), 21), memo.ask(key(2, 2), 22)], [Ask::Again, Ask::Again, Ask::Make, Ask::Kept]);
+    }
+
+    /// One frame of `play`: whether the next picture is put in the place of the one shown before
+    /// the frame is drawn (`frames_tick`), how many passes egui draws it in, and the zoom.
+    struct Frame {
+        set: bool,
+        passes: usize,
+        zoom: u32,
+    }
+
+    /// What one pass of a frame asks of its slot, for `pic` at `zoom`.
+    fn ask(memo: &mut Memo, pic: &Picture, zoom: u32, frame: u64) -> Ask {
+        memo.ask((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), frame)
+    }
+
+    /// Whether the pass asked for the frame to be drawn again.
+    fn again(a: &Ask) -> bool {
+        matches!(a, Ask::Again)
+    }
+
+    /// Draws `frames` of an animation (frames of egui, a picture put in at the frame 0) with one
+    /// slot, and checks each frame: it shows what the card holds at that frame (the picture of the
+    /// frame before, as a picture put in reaches the card at the end of its frame) at its zoom, as
+    /// a result made at that frame would; one that shows a picture behind the latest asks to be
+    /// drawn again.
+    fn play(frames: &[Frame]) -> Played {
+        let ctx = egui::Context::default();
+        let image = |v: u8| Arc::new(egui::ColorImage::new([64, 32], vec![egui::Color32::from_gray(v); 64 * 32]));
+        let mut pic = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| pic = Some(Picture::now(ui.ctx(), "frame", (*image(0)).clone(), 64))).textures_delta.clear();
+        let mut pic = pic.unwrap();
+        let (mut memo, mut held, mut filtered, mut changes, mut shown_before) = (Memo::default(), None, 0, 0, None);
+        let (mut drawn_again, mut missed) = ([0, 0], 0);
+        for (f, frame) in frames.iter().enumerate() {
+            let card = pic.version();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let at = ui.ctx().cumulative_frame_nr();
+                if frame.set {
+                    pic.set(ui.ctx(), image(pic.version() as u8 + 1));
+                }
+                let mut asked_again = false;
+                for pass in 0..frame.passes {
+                    let a = ask(&mut memo, &pic, frame.zoom, at);
+                    if matches!(a, Ask::Make | Ask::Again) {
+                        held = Some((card, frame.zoom));
+                        filtered += 1;
+                    }
+                    assert_eq!(held, Some((card, frame.zoom)), "frame {f}, pass {pass}: what the card holds, at its zoom");
+                    asked_again |= again(&a);
+                }
+                let behind = card != pic.version();
+                drawn_again[usize::from(behind)] += usize::from(asked_again);
+                missed += usize::from(behind && !asked_again);
+            });
+            out.textures_delta.clear();
+            changes += usize::from(shown_before != held);
+            shown_before = held;
+        }
+        assert_eq!(missed, 0, "frames behind the latest not drawn again");
+        Played { filtered, changes, again: drawn_again[1], needless: drawn_again[0] }
+    }
+
+    /// What `play` counted.
+    #[derive(Debug)]
+    struct Played {
+        /// Times the slot was filtered.
+        filtered: usize,
+        /// Times what the slot shows changed: the fewest filters that show the same.
+        changes: usize,
+        /// Frames drawn again, showing a picture behind the latest.
+        again: usize,
+        /// Frames drawn again that already showed the latest.
+        needless: usize,
+    }
+
+    /// Audit 4.9 (R4): each picture of an animation is filtered once. A picture put in place of
+    /// the one shown reaches the card only at the end of that frame: what the frame filtered then
+    /// was the picture before, the one the slot already held; so each picture was filtered twice
+    /// (and the first one, already on the card, was asked to be drawn again).
+    #[test]
+    fn a_picture_of_an_animation_is_filtered_once_4_9() {
+        // Ten pictures, a new one every fourth frame (15 a second, drawn at 60).
+        let frames: Vec<Frame> = (1..=40).map(|f| Frame { set: f % 4 == 0, passes: 1, zoom: 1 }).collect();
+        let played = play(&frames);
+        eprintln!("ten pictures in 40 frames: {played:?}");
+        assert_eq!((played.filtered, played.changes, played.again, played.needless), (10, 10, 10, 0), "filtered, shown, drawn again, drawn again for nothing");
+    }
+
+    /// Audit 4.9 (R4): with a frame drawn in two passes, the zoom changed with the picture, and
+    /// a picture put in at every frame (each frame shows the one before), each frame still shows
+    /// what the card holds, filtered only when it changes.
+    #[test]
+    fn a_picture_of_an_animation_in_two_passes_zoomed_or_fast_4_9() {
+        let frame = |set, passes, zoom| Frame { set, passes, zoom };
+        let frames = [
+            frame(false, 1, 1),
+            frame(false, 1, 1),
+            frame(true, 1, 1),
+            frame(false, 1, 1),
+            frame(true, 2, 1),
+            frame(false, 2, 1),
+            frame(true, 1, 2),
+            frame(false, 1, 2),
+            frame(true, 1, 2),
+            frame(true, 1, 2),
+            frame(true, 1, 2),
+            frame(false, 1, 2),
+            frame(false, 1, 2),
+        ];
+        let played = play(&frames);
+        eprintln!("in two passes, zoomed, fast: {played:?}");
+        assert_eq!((played.filtered, played.needless), (played.changes, 0), "filtered as many times as what is shown changes, never drawn again for nothing");
     }
 
     /// The rows read are rows of the picture: one as high as a texture can be, shown whole, has
