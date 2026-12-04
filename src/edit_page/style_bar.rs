@@ -188,8 +188,8 @@ fn eyedroppers(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
 
 /// While picking: one pixel, or the average of 3 × 3 or 5 × 5 (as in the photo editors).
 fn pick_sizes(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
-    for (size, label) in [(1, "1 px"), (3, "3×3"), (5, "5×5")] {
-        if ui.add(egui::Button::new(label).selected(w.pick_size == size)).on_hover_text(i18n.t("edit-pick-size")).clicked() {
+    for (size, label) in [(1, "edit-pick-one"), (3, "edit-pick-three"), (5, "edit-pick-five")] {
+        if ui.add(egui::Button::new(i18n.t(label)).selected(w.pick_size == size)).on_hover_text(i18n.t("edit-pick-size")).clicked() {
             w.pick_size = size;
         }
     }

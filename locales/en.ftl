@@ -1442,6 +1442,12 @@ edit-pick = Eyedropper: from anywhere on the screen with the system's picker (bu
 edit-pick-image = Eyedropper: take a colour from the image
 edit-picked = Colour taken: { $codes } (the hex code is on the clipboard)
 edit-pick-size = One pixel, or the average of the pixels around it
+# The same in every language today (audit 5.16): the key of Close, the sizes of the eyedropper, the zoom of a magnifier.
+key-esc = Esc
+edit-pick-one = 1 px
+edit-pick-three = 3×3
+edit-pick-five = 5×5
+edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Choose the point of the screen in the system's window.
 edit-pick-failed = The system did not give the colour: { $detail }
 edit-result-failed = The edited image could not be made: { $detail }

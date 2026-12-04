@@ -1455,6 +1455,12 @@ edit-pick = Contagocce: da qualsiasi punto dello schermo con il selettore del si
 edit-pick-image = Contagocce: prendi un colore dall'immagine
 edit-picked = Colore preso: { $codes } (il codice esadecimale è negli appunti)
 edit-pick-size = Un pixel, o la media dei pixel intorno
+# Uguali in ogni lingua oggi (audit 5.16): il tasto di Chiudi, le misure del contagocce, l'ingrandimento della lente.
+key-esc = Esc
+edit-pick-one = 1 px
+edit-pick-three = 3×3
+edit-pick-five = 5×5
+edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Scegli il punto dello schermo nella finestra del sistema.
 edit-pick-failed = Il sistema non ha dato il colore: { $detail }
 edit-result-failed = Non è stato possibile creare l'immagine modificata: { $detail }

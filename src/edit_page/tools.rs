@@ -85,7 +85,7 @@ impl App {
     fn right_row(&self, ui: &mut egui::Ui, w: &mut Window) -> (Option<Ask>, bool) {
         let i18n = &self.i18n;
         let mut ask = self.save_buttons(ui, w);
-        if bar_button(ui, icons::button(ui, Line::Close), tip(i18n, "rc-close", "Esc"), None) {
+        if bar_button(ui, icons::button(ui, Line::Close), tip(i18n, "rc-close", &i18n.t("key-esc")), None) {
             ask = Some(Ask::Close);
         }
         if w.copying {

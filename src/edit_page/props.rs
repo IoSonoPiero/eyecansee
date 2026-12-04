@@ -48,7 +48,7 @@ pub(super) fn lens(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n) {
     ui.separator();
     ui.label(i18n.t("edit-zoom"));
     for zoom in [2, 3, 4] {
-        if ui.add(egui::Button::new(format!("{zoom}×")).selected(style.zoom == zoom)).clicked() {
+        if ui.add(egui::Button::new(i18n.t_args("edit-lens-times", &[("zoom", &zoom.to_string())])).selected(style.zoom == zoom)).clicked() {
             style.zoom = zoom;
         }
     }
