@@ -1050,16 +1050,36 @@ mod tests {
     }
 
     /// #273: a line that is not UTF-8 (a Latin-1 tag) on either output does not stop the reading.
+    /// The progress line is printed again until the test has seen it (`seen_file`), 30 s at
+    /// most: the progress counts only once the reader of stderr has the length, and a fixed 0.3 s
+    /// before the line was not always enough for it under load (`progress [1.0]`).
     #[cfg(unix)]
     #[test]
     fn output_not_utf8() {
-        let script = r"printf '  title : caf\351\n  Duration: 00:00:10.00, start: 0.000000\n' >&2
-            sleep 0.3
-            printf 'bad=\351\nout_time_us=5000000\n'
-            sleep 0.3
+        let seen_file = std::env::temp_dir().join(format!("eyecansee-not-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_file(&seen_file);
+        let script = format!(
+            r"printf '  title : caf\351\n  Duration: 00:00:10.00, start: 0.000000\n' >&2
+            i=0
+            while [ ! -e '{}' ] && [ $i -lt 600 ]; do
+                printf 'bad=\351\nout_time_us=5000000\n'
+                sleep 0.05
+                i=$((i + 1))
+            done
             printf 'Conversion failed!\n' >&2
-            exit 1";
-        let (r, seen, _) = fake_run(script, &AtomicBool::new(false));
+            exit 1",
+            seen_file.display()
+        );
+        let seen = Mutex::new(Vec::new());
+        let progress = |f: f32| {
+            if f == 0.5 {
+                let _ = std::fs::write(&seen_file, "");
+            }
+            seen.lock().unwrap().push(f);
+        };
+        let r = run(Path::new("sh"), &["-c".into(), script], progress, &AtomicBool::new(false));
+        let _ = std::fs::remove_file(&seen_file);
+        let seen = seen.into_inner().unwrap();
         assert!(seen.contains(&0.5), "progress {seen:?}");
         let err = r.unwrap_err();
         assert!(err.contains("caf\u{FFFD}") && err.ends_with("Conversion failed!"), "{err:?}");
