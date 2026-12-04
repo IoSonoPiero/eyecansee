@@ -728,6 +728,23 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Audit 1.16: a settings.json that starts with a BOM (PowerShell, some editors) is read as
+    /// the same file without it, left where it is; and the switch of the log, read before the
+    /// rest, reads it as `load_from` does.
+    #[test]
+    fn a_bom_is_read_as_without_it() {
+        let dir = test_dir("bom");
+        let path = dir.join("settings.json");
+        let text = "\u{feff}{\"thumb_cache_mb\": 50, \"diagnostic_log\": true}";
+        std::fs::write(&path, text).unwrap();
+        let s = Settings::load_from(&path);
+        assert_eq!((s.thumb_cache_mb, s.diagnostic_log), (50, true));
+        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some(text), "the file left as it is");
+        assert!(!path.with_extension("json.bad").exists(), "nothing set aside");
+        assert!(log_switch_in(&path), "the log on, as the Options say");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Audit 1.16: settings saved come back as they were, the folder made if missing, no
     /// temporary file left beside them.
     #[test]
