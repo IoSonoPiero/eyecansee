@@ -641,6 +641,31 @@ mod tests {
         assert!(cut.is_err(), "a cut archive read as whole");
     }
 
+    /// Audit 2.31 on Windows (UW): a name with a drive and no root (`C:x`) has no `/` or `\`, but
+    /// `Path::join` puts it in the current folder of that drive, outside the folder of the add-on.
+    /// It is left out like the other names that climb out. The file it would write is looked for
+    /// where Windows puts it, and removed before the asserts.
+    #[cfg(windows)]
+    #[test]
+    fn a_name_with_a_drive_of_a_tar_left_out() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-untar-drive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let drive = std::env::current_dir().unwrap().to_string_lossy().chars().next().unwrap();
+        let name = format!("{drive}:eyecansee-untar-drive-{}.bin", std::process::id());
+        let mut tar = tar_entry(&name, b'0', "", b"outside");
+        tar.extend(tar_entry("libok.dll", b'0', "", b"the plain file"));
+        tar.extend([0u8; 1024]);
+        let whole = super::untar(&mut &tar[..], &dir);
+        let outside = std::path::Path::new(&name).exists();
+        let _ = std::fs::remove_file(&name);
+        let inside = names_in(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(whole, Ok(()));
+        assert!(!outside, "{name} written outside the folder");
+        assert_eq!(inside, vec!["libok.dll".to_string()]);
+    }
+
     /// `cargo test component_live -- --ignored --nocapture` with `LOCALAPPDATA`/`XDG_DATA_HOME` on
     /// a temporary folder: downloads the real component.
     #[test]
