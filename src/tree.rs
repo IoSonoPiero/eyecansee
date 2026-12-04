@@ -622,7 +622,7 @@ impl App {
         match self.listings.get(dir) {
             Some(Ok(listing)) => {
                 let mut size = None;
-                for child in listing.dirs.clone() {
+                for child in rows_under(&listing.dirs, dir, &self.dir) {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
                     if self.base == "/" && crate::shots::tree_hides(dir, &child) {
@@ -746,6 +746,22 @@ fn next_on_path(dir: &str, open: &str) -> String {
     format!("{dir}{}", rest.find('/').map_or(rest, |i| &rest[..=i]))
 }
 
+/// The folders under the open node `dir` of the tree: those listed (`dirs`) and, in its place by
+/// name, the one on the way to the folder `open` when the listing leaves it out (a hidden folder,
+/// ".cache/": the way down to the folder in use shows as through any other, AN). Not a folder
+/// listed in other capitals (an address typed on Windows), nor a trash folder (`Listing::trash`).
+fn rows_under(dirs: &[String], dir: &str, open: &str) -> Vec<String> {
+    let mut rows = dirs.to_vec();
+    let inside = open.len() > dir.len() && open.starts_with(dir);
+    // Name against name: whole paths would go through the folder they share at every one listed.
+    let listed = |name: &str| dirs.iter().any(|d| d.strip_prefix(dir).is_some_and(|n| source::same_name(n, name)));
+    let way = inside.then(|| next_on_path(dir, open)).filter(|w| !source::is_trash(w) && !listed(&w[dir.len()..]));
+    if let Some(way) = way {
+        rows.insert(rows.partition_point(|d| source::natural(d, &way).is_lt()), way);
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -815,24 +831,8 @@ mod tests {
         let sub = |i: usize| format!("{here}d{i:04}/");
         h.until(|app| matches!(app.listings.get(&app.dir), Some(Ok(l)) if l.dirs.len() == N), "the subfolders listed");
         // The way down to the test folder, also through a hidden folder (a temporary folder in
-        // `~/.cache`), which the listings leave out.
-        for _ in 0..100 {
-            if h.app.tree_rows.iter().any(|(_, d)| *d == here) {
-                break;
-            }
-            for (dir, listing) in &mut h.app.listings {
-                if let Ok(l) = listing
-                    && here.starts_with(dir.as_str())
-                    && *dir != here
-                {
-                    let next = super::next_on_path(dir, &here);
-                    if !l.dirs.contains(&next) {
-                        l.dirs.push(next);
-                    }
-                }
-            }
-            h.frame(Vec::new());
-        }
+        // `~/.cache`), which the listings leave out (`rows_under`).
+        h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == here), "the way down to the test folder");
         h.app.set_dir(sub(1500));
         let (_, rows) = settle(&mut h);
         let kids = h.app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here) && *d != here).count();
@@ -944,6 +944,33 @@ mod tests {
         h.frame(vec![over, wheel()]);
         let (_, after) = settle(h);
         assert!(after.iter().all(|(d, rect, _)| d != dir || rect.top() != r.top()), "the wheel did not scroll the panel");
+    }
+
+    /// AN: under an open node, the folder on the way to the open one is a row also when the
+    /// listing leaves it out, in its place by name; nothing is added off the way, for a folder
+    /// listed (in any capitals) or for a trash folder.
+    #[test]
+    fn a_folder_left_out_on_the_way_is_a_row() {
+        let dirs = ["home/me/b/".to_string(), "home/me/Z/".to_string()];
+        let rows = |open: &str| super::rows_under(&dirs, "home/me/", open);
+        assert_eq!(rows("home/me/.cache/x/"), ["home/me/.cache/", "home/me/b/", "home/me/Z/"]);
+        assert_eq!(rows("home/me/.cache/"), ["home/me/.cache/", "home/me/b/", "home/me/Z/"]);
+        // Not listed for another reason (made a moment ago): between its neighbours, or last.
+        assert_eq!(rows("home/me/c 2/"), ["home/me/b/", "home/me/c 2/", "home/me/Z/"]);
+        assert_eq!(rows("home/me/zz/top/"), ["home/me/b/", "home/me/Z/", "home/me/zz/"]);
+        // Listed, the open folder itself, a folder elsewhere: the listing as it is.
+        for open in ["home/me/b/x/", "home/me/", "home/", "home/you/.cache/", ""] {
+            assert_eq!(rows(open), dirs, "{open:?}");
+        }
+        // Listed in other capitals (an address typed on Windows): no second row.
+        assert_eq!(rows("home/me/B/x/"), dirs);
+        // The trash of a folder stays out of the tree, open too, with what is inside it.
+        let trash = format!("home/me/{}/", crate::source::TRASH_DIR);
+        assert_eq!(rows(&trash), dirs);
+        assert_eq!(rows(&format!("{trash}old/")), dirs);
+        // The root of the source ("").
+        assert_eq!(super::rows_under(&["home/".to_string()], "", ".hidden/x/"), [".hidden/", "home/"]);
+        assert_eq!(super::rows_under(&[], "", "srv/"), ["srv/"]);
     }
 
     #[test]
