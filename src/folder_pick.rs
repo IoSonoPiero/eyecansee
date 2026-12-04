@@ -23,6 +23,9 @@ thread_local! {
     /// Names of subfolders copied by the chooser on this thread: the one clicked (audit 1.14: all
     /// of them were copied to draw them, at every frame).
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The subfolders drawn by the chooser on this thread, and whether each has the keyboard (R2,
+    /// audit 1.14: all of them were drawn at every frame, also out of view).
+    static DRAWN: std::cell::RefCell<Vec<(String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The folder being looked at and its subfolders, read in the background.
@@ -310,7 +313,10 @@ fn folders_ui(ui: &mut egui::Ui, p: &mut Picker, i18n: &I18n, rt: &Handle) {
         }
         Some(Ok(dirs)) => {
             for dir in dirs {
-                if ui.selectable_label(false, (icons::image(&ctx, Icon::Folder, 16.0), source::name(dir))).clicked() {
+                let r = ui.selectable_label(false, (icons::image(&ctx, Icon::Folder, 16.0), source::name(dir)));
+                #[cfg(test)]
+                DRAWN.with(|d| d.borrow_mut().push((source::name(dir).to_string(), r.has_focus())));
+                if r.clicked() {
                     #[cfg(test)]
                     COPIED.with(|n| n.set(n.get() + 1));
                     clicked = Some(dir.clone());
@@ -412,5 +418,75 @@ mod tests {
         let copied = COPIED.with(|n| n.get());
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(copied, 0, "{copied} names of subfolders copied in two frames");
+    }
+
+    /// R2 (audit 1.14): the chooser draws only the subfolders in view, of thousands. Tab and
+    /// Shift+Tab still go through them one by one past the bottom of the list, and the one with the
+    /// keyboard keeps it after a turn of the wheel.
+    #[test]
+    fn only_the_subfolders_in_view_drawn() {
+        const N: usize = 2000;
+        let root = std::env::temp_dir().join(format!("eyecansee-pick-many-{}", std::process::id()));
+        for i in 0..N {
+            std::fs::create_dir_all(root.join(format!("d{i:04}"))).unwrap();
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
+        while p.dirs.lock().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let i18n = I18n::new("en");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        // One frame with `events`: the subfolders drawn, and the one with the keyboard.
+        let mut frame = |events: Vec<egui::Event>| {
+            DRAWN.with(|d| d.borrow_mut().clear());
+            let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| folders_ui(ui, &mut p, &i18n, rt.handle()));
+            out.textures_delta.clear();
+            let drawn = DRAWN.with(|d| d.take());
+            let focused = drawn.iter().find(|(_, f)| *f).map(|(n, _)| n.clone());
+            (drawn.len(), focused)
+        };
+        let tab = |shift: bool| {
+            let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+            let ev = |pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers };
+            vec![ev(true), ev(false)]
+        };
+        let start = std::time::Instant::now();
+        let (first, _) = frame(Vec::new());
+        eprintln!("R2, chooser: {first} of {N} subfolders drawn in {:?}", start.elapsed());
+        let (mut most, mut focused) = (0, None);
+        // Up and New folder first.
+        for _ in 0..5 {
+            focused = frame(tab(false)).1;
+            if focused.is_some() {
+                break;
+            }
+        }
+        assert_eq!(focused.as_deref(), Some("d0000"));
+        for i in 1..=60 {
+            let (drawn, f) = frame(tab(false));
+            most = most.max(drawn);
+            assert_eq!(f, Some(format!("d{i:04}")), "Tab number {i} in the list");
+        }
+        for i in (50..60).rev() {
+            // egui moves the keyboard back in the next frame.
+            frame(tab(true));
+            let (drawn, f) = frame(Vec::new());
+            most = most.max(drawn);
+            assert_eq!(f, Some(format!("d{i:04}")), "Shift+Tab back to {i}");
+        }
+        // The wheel away from it: it keeps the keyboard, Tab goes on from it.
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -3000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        frame(vec![egui::Event::PointerMoved(egui::pos2(200.0, 250.0)), wheel]);
+        for _ in 0..30 {
+            let (drawn, f) = frame(Vec::new());
+            most = most.max(drawn);
+            assert_eq!(f.as_deref(), Some("d0050"), "the keyboard lost after the wheel");
+        }
+        assert_eq!(frame(tab(false)).1.as_deref(), Some("d0051"));
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(most < 100, "{most} subfolders drawn in one frame, of {N}");
     }
 }

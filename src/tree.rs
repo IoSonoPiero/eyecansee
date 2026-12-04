@@ -28,6 +28,13 @@ pub(crate) enum Focus {
 /// Side of the icons in the left panel, in points.
 const TREE_ICON: f32 = 16.0;
 
+#[cfg(test)]
+thread_local! {
+    /// The rows of the tree drawn on this thread: folder, rectangle and id of the name (R2, audit
+    /// 1.14: every subfolder of an open node was drawn at every frame, also out of view).
+    static DRAWN: std::cell::RefCell<Vec<(String, Rect, egui::Id)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Item without an arrow, aligned with the tree nodes that have one.
 fn leaf(ui: &mut Ui, icon: Icon, text: impl Into<egui::WidgetText>) -> egui::Response {
     leaf_row(ui, icon, text, false)
@@ -565,6 +572,8 @@ impl App {
             }
             let response = ui.selectable_label(selected, (icons::image(ui.ctx(), icon, TREE_ICON), label));
             rect = response.rect;
+            #[cfg(test)]
+            DRAWN.with(|d| d.borrow_mut().push((dir.clone(), rect, response.id)));
             if reveal && selected {
                 response.scroll_to_me(Some(egui::Align::Center));
                 self.reveal = false;
@@ -687,6 +696,9 @@ fn next_on_path(dir: &str, open: &str) -> String {
 mod tests {
     use std::collections::HashMap;
 
+    use eframe::egui::{self, Key, Rect};
+
+    use super::{DRAWN, Focus};
     use crate::devices::Device;
 
     fn disk(path: &str, internal: bool) -> Device {
@@ -727,6 +739,82 @@ mod tests {
         assert_eq!(start("/run/media/me/STICK/", true).as_deref(), Some("/run/media/me/STICK/DCIM/"));
         assert_eq!(start("/run/media/me/STICK/", false).as_deref(), Some("/run/media/me/STICK/"));
         assert_eq!(start("mtp://SERIAL1234/", true), None);
+    }
+
+    /// R2 (audit 1.14): a folder of thousands of subfolders open in the tree draws only the rows
+    /// in view. Every subfolder is still a row for the keys, in its place and with the same id,
+    /// and the arrows go on past the bottom of the panel, which follows them.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn only_the_rows_in_view_drawn() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::only_the_rows_in_view_drawn") {
+            return;
+        }
+        const N: usize = 3000;
+        let root = folder("many-folders", &["a.png"]);
+        for i in 0..N {
+            std::fs::create_dir(root.join(format!("d{i:04}"))).unwrap();
+        }
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        let sub = |i: usize| format!("{here}d{i:04}/");
+        h.until(|app| matches!(app.listings.get(&app.dir), Some(Ok(l)) if l.dirs.len() == N), "the subfolders listed");
+        // The way down to the test folder, also through a hidden folder (a temporary folder in
+        // `~/.cache`), which the listings leave out.
+        for _ in 0..100 {
+            if h.app.tree_rows.iter().any(|(_, d)| *d == here) {
+                break;
+            }
+            for (dir, listing) in &mut h.app.listings {
+                if let Ok(l) = listing
+                    && here.starts_with(dir.as_str())
+                    && *dir != here
+                {
+                    let next = super::next_on_path(dir, &here);
+                    if !l.dirs.contains(&next) {
+                        l.dirs.push(next);
+                    }
+                }
+            }
+            h.frame(Vec::new());
+        }
+        // Frames until the scroll to the open folder is over; the rows of the last one.
+        let settle = |h: &mut Harness| {
+            for _ in 0..60 {
+                h.frame(Vec::new());
+            }
+            DRAWN.with(|d| d.borrow_mut().clear());
+            let start = std::time::Instant::now();
+            h.frame(Vec::new());
+            (start.elapsed(), DRAWN.with(|d| d.take()))
+        };
+        let row = |rows: &[(String, Rect, egui::Id)], dir: &str| rows.iter().find(|(d, ..)| d == dir).map(|(_, r, id)| (*r, *id)).unwrap_or_else(|| panic!("{dir} not drawn"));
+        h.app.set_dir(sub(1500));
+        let (_, rows) = settle(&mut h);
+        let kids = h.app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here) && *d != here).count();
+        assert_eq!(kids, N, "every subfolder a row for the keys");
+        // In its place: the rows above it take the room they took drawn.
+        let (top, _) = row(&rows, &here);
+        let (a, _) = row(&rows, &sub(1500));
+        let (b, _) = row(&rows, &sub(1501));
+        let pitch = b.top() - a.top();
+        assert!((a.top() - top.top() - 1501.0 * pitch).abs() < 1.0, "d1500 at {} from its folder, {pitch} a row", a.top() - top.top());
+        let (_, id) = row(&rows, &sub(1505));
+        h.app.set_dir(sub(1510));
+        let (took, rows) = settle(&mut h);
+        eprintln!("R2, tree: {} rows drawn of {N} in {took:?}", rows.len());
+        assert_eq!(row(&rows, &sub(1505)).1, id, "the same row with another id after a scroll");
+        // The arrows past the bottom of the panel: the panel follows.
+        h.app.focus = Focus::Tree;
+        for _ in 0..40 {
+            h.key(Key::ArrowDown);
+        }
+        assert_eq!(h.app.dir, sub(1550));
+        let (_, last) = settle(&mut h);
+        let (r, _) = row(&last, &sub(1550));
+        assert!(r.top() >= 0.0 && r.bottom() <= h.size.y, "the folder reached with the arrows out of view: {r:?}");
+        assert!(rows.len() < 200, "{} rows drawn in one frame, {took:?}", rows.len());
     }
 
     #[test]
