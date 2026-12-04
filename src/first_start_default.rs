@@ -74,6 +74,16 @@ mod tests {
     use super::*;
     use crate::addons_ui::tests::{click, headless};
 
+    /// Audit 2.30 (Q30): a copy Windows does not know, and an address of a Windows app off
+    /// Windows, travel as words of the program (`fault::said`), put in the user's language where
+    /// they are shown (the hint of the line under the button); they were English.
+    #[cfg(not(windows))]
+    #[test]
+    fn q30_not_opened_said() {
+        assert_eq!(open_here(), Err("default-app-unknown-copy\u{1}".to_string()));
+        assert_eq!(crate::update::open_uri("ms-settings:defaultapps"), Err("default-app-bad-address\u{1}ms-settings:defaultapps".to_string()));
+    }
+
     /// The line says what the button did: nothing yet, Settings opened, or why it failed.
     #[test]
     fn the_line_follows_the_button() {

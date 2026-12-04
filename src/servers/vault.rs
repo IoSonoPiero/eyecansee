@@ -176,6 +176,16 @@ mod tests {
         assert!(super::read_header(&data).is_some());
     }
 
+    /// Audit 2.30 (Q30): why the file of the servers cannot be read travels as words of the
+    /// program (`fault::said`), put in the user's language where it is shown; it was "a damaged
+    /// header" or "not a vault" under "Il file dei server non si legge:".
+    #[test]
+    fn q30_unreadable_vault_said() {
+        let header_cut = [super::MAGIC, &[0; 8]].concat();
+        assert_eq!(super::open("x", &header_cut).err(), Some(Some("vault-damaged-header\u{1}".to_string())));
+        assert_eq!(super::open("x", b"[{\"host\": \"nas\"}]").err(), Some(Some("vault-not-vault\u{1}".to_string())));
+    }
+
     #[test]
     fn strength_grows() {
         assert!(super::strength("password") <= 1);

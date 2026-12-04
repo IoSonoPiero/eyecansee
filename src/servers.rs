@@ -295,6 +295,20 @@ fn port(scheme: &str, port: Option<u16>) -> Option<u16> {
 mod tests {
     use super::Saved;
 
+    /// Audit 2.30 (Q30): a file of the servers that does not read back as written, and saved
+    /// servers still locked, travel as words of the program (`fault::said`), put in the user's
+    /// language where they are shown; they were English under "Impossibile salvare i server:".
+    #[test]
+    fn q30_save_errors_said() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-q30-servers-{}", std::process::id()));
+        let r = super::write_safely(&dir.join("servers.json"), b"[]", |_| false);
+        let left = std::fs::read_dir(&dir).map_or(0, Iterator::count);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r.map_err(|e| e.to_string()), Err("srv-read-back\u{1}".to_string()));
+        assert_eq!(left, 0, "a file left");
+        assert_eq!(super::locked_error().to_string(), "srv-locked\u{1}");
+    }
+
     #[test]
     fn found_by_address() {
         let nas = Saved { name: "NAS".into(), scheme: "sftp".into(), host: "nas.lan".into(), port: Some(2222), user: "me@home".into(), ..Default::default() };
