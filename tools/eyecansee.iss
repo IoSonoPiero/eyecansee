@@ -102,6 +102,68 @@ Root: HKA; Subkey: "Software\Classes\.arw\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.raf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.orf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.rw2\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+; The rarer formats (`decode.rs`) and camera RAW files (rawler); every format is in a test (`default_app.rs`).
+Root: HKA; Subkey: "Software\Classes\.apng\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cur\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mpo\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.jps\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pam\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ff\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ora\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pcx\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.sgi\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.rgb\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.rgba\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.bw\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wbmp\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.xbm\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.xpm\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.otb\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.icns\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.j2k\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.j2c\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.jpf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.jpx\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.psb\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.xcf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ras\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.sun\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pict\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pct\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.miff\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mng\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.jng\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dpx\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cin\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.fits\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pfm\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pgx\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wpg\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.viff\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.vicar\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.3fr\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ari\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.crm\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.crw\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dcr\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dcs\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.erf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.fff\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.iiq\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.kdc\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mef\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mos\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mrw\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.nrw\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ori\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pef\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.qtk\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.raw\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.rwl\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.sr2\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.srf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.srw\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.x3f\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 ; 3D models (`model.rs`).
 Root: HKA; Subkey: "Software\Classes\.stl\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.obj\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
@@ -146,6 +208,17 @@ Root: HKA; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.lrv\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.insv\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ogv\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Video"; ValueData: ""; Flags: uninsdeletevalue
 ; Default apps (#325): EyeCanSee registered as an application with the types it opens, so
 ; Settings > Apps > Default apps lists it with all of them (Microsoft, "Registering an Application
 ; for Use with Default Programs"). The choice of the default stays the user's: nothing here
@@ -193,6 +266,67 @@ Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".raf"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".orf"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rw2"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".apng"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cur"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpo"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jps"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pam"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ff"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ora"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pcx"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sgi"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rgb"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rgba"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bw"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wbmp"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xbm"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xpm"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".otb"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".icns"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".j2k"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".j2c"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpf"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpx"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".psb"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xcf"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ras"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sun"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pict"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pct"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".miff"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mng"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jng"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dpx"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cin"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".fits"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pfm"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pgx"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wpg"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".viff"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".vicar"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3fr"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ari"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".crm"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".crw"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dcr"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dcs"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".erf"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".fff"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".iiq"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".kdc"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mef"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mos"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mrw"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".nrw"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ori"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pef"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".qtk"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".raw"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rwl"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sr2"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".srf"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".srw"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".x3f"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".stl"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".obj"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ply"; ValueData: "EyeCanSee.Image"
@@ -229,6 +363,17 @@ Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "EyeCanSee.Video"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webm"; ValueData: "EyeCanSee.Video"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".lrv"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".insv"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wmv"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpg"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpeg"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mts"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m2ts"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3gp"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flv"; ValueData: "EyeCanSee.Video"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogv"; ValueData: "EyeCanSee.Video"
 ; "Open with EyeCanSee" in the right-click menu of the same types, whatever program opens them:
 ; SystemFileAssociations holds the verbs of an extension that do not depend on its default
 ; program. In the classic menu (Show more options on Windows 11): the new menu of
@@ -344,6 +489,189 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.orf\shell\EyeCanSee
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rw2\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rw2\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rw2\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.apng\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.apng\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.apng\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cur\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cur\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cur\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpo\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpo\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpo\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jps\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jps\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jps\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pam\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pam\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pam\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ff\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ff\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ff\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ora\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ora\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ora\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pcx\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pcx\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pcx\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sgi\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sgi\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sgi\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rgb\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rgb\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rgb\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rgba\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rgba\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rgba\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bw\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bw\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bw\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wbmp\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wbmp\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wbmp\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xbm\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xbm\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xbm\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xpm\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xpm\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xpm\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.otb\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.otb\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.otb\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.icns\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.icns\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.icns\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.j2k\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.j2k\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.j2k\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.j2c\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.j2c\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.j2c\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpf\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpf\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpf\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpx\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpx\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpx\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.psb\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.psb\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.psb\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xcf\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xcf\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xcf\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ras\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ras\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ras\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sun\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sun\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sun\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pict\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pict\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pict\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pct\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pct\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pct\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.miff\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.miff\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.miff\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mng\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mng\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mng\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jng\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jng\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jng\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dpx\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dpx\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dpx\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cin\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cin\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cin\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.fits\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.fits\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.fits\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pfm\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pfm\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pfm\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pgx\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pgx\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pgx\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wpg\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wpg\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wpg\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.viff\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.viff\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.viff\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.vicar\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.vicar\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.vicar\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.3fr\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.3fr\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.3fr\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ari\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ari\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ari\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.crm\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.crm\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.crm\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.crw\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.crw\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.crw\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dcr\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dcr\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dcr\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dcs\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dcs\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dcs\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.erf\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.erf\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.erf\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.fff\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.fff\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.fff\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iiq\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iiq\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iiq\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.kdc\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.kdc\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.kdc\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mef\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mef\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mef\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mos\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mos\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mos\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mrw\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mrw\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mrw\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.nrw\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.nrw\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.nrw\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ori\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ori\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ori\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pef\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pef\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pef\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.qtk\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.qtk\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.qtk\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.raw\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.raw\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.raw\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rwl\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rwl\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rwl\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sr2\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sr2\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.sr2\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.srf\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.srf\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.srf\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.srw\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.srw\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.srw\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.x3f\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.x3f\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.x3f\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.stl\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.stl\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.stl\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
@@ -452,6 +780,39 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\EyeCanSe
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lrv\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lrv\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lrv\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.insv\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.insv\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.insv\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ogv\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ogv\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.ogv\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
 ; Explorer keeps the name of every program it has seen (MuiCache) and never reads it again: copies
 ; installed before the exe was named "EyeCanSee" showed "eyecansee" in "Open with" even after
 ; updating. Removed at every install and update; Windows takes the name from the exe again.

@@ -205,7 +205,7 @@ mod tests {
     fn installer_registers_every_type() {
         let iss = include_str!("../tools/eyecansee.iss");
         let open_with = keys(iss, r"Software\Classes\.", r"\OpenWithProgids", "ValueName");
-        assert_eq!(open_with.len(), 73, "the types of Open with");
+        assert_eq!(open_with.len(), 145, "the types of Open with");
         let caps: BTreeMap<String, String> = iss
             .lines()
             .filter(|l| field(l, "Subkey") == Some(r"Software\EyeCanSee\Capabilities\FileAssociations"))
