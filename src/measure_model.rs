@@ -72,7 +72,7 @@ impl App {
         }
         let sizes = self.model_sizes(ui.ctx(), path, mesh);
         let lines = self.model_lines(sizes.as_ref(), mesh.unit);
-        let hint = if sizes.is_none() { self.i18n.t("measure-measuring") } else { self.i18n.t("measure-hint-3d") };
+        let hint = if sizes.is_none() && self.model.measure.sizes.measuring(path, mesh) { self.i18n.t("measure-measuring") } else { self.i18n.t("measure-hint-3d") };
         let more = if self.model.measure.pts3.len() < 2 { hint.clone() } else { String::new() };
         self.model.measure.shown = Some(Shown { what: self.i18n.t("measure-title"), lines, hint, no_unit: mesh.unit.is_none(), more });
     }

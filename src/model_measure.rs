@@ -19,17 +19,20 @@ pub(crate) use index::tests::hills;
 /// can take that place while the sizes are kept, and they go when the model has gone.
 #[derive(Default)]
 pub(crate) struct Memo {
-    /// By path, with the model they are of: `None` while being measured.
-    by: HashMap<String, (Weak<Mesh>, Option<Sizes>)>,
+    /// By path, with the model they are of: `None` while being measured, `Some(None)` if
+    /// measuring panicked (not measured again).
+    by: HashMap<String, (Weak<Mesh>, Option<Option<Sizes>>)>,
     done: Background<Measured>,
 }
 
-/// Sizes measured in the background: the path and the model they are of.
-type Measured = (String, Weak<Mesh>, Sizes);
+/// Sizes measured in the background, `None` if measuring panicked: the path and the model they
+/// are of.
+type Measured = (String, Weak<Mesh>, Option<Sizes>);
 
 impl Memo {
     /// The sizes of `mesh`, read from `path`: measured in a thread of their own the first time,
-    /// `None` until then; `wake` when they are ready.
+    /// `None` until then, or if they could not be measured (`measuring`); `wake` when they are
+    /// ready.
     pub(crate) fn get(&mut self, path: &str, mesh: &Arc<Mesh>, wake: impl FnOnce() + Send + 'static) -> Option<Sizes> {
         for (p, of, s) in self.done.drain() {
             // A late result of a model read before under the same path is dropped.
@@ -40,18 +43,27 @@ impl Memo {
             }
         }
         if let Some((_, s)) = self.by.get(path).filter(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(mesh))) {
-            return s.clone();
+            return s.clone().flatten();
         }
         self.by.retain(|_, (of, _)| of.strong_count() > 0);
         self.by.insert(path.to_string(), (Arc::downgrade(mesh), None));
-        let (path, mesh) = (path.to_string(), mesh.clone());
-        self.done.run("model-measure", move || (path, Arc::downgrade(&mesh), sizes(&mesh)), wake);
+        let (path, of, mesh) = (path.to_string(), Arc::downgrade(mesh), mesh.clone());
+        let lost = (path.clone(), of.clone(), None);
+        // A panic while measuring: sizes that could not be measured, instead of being measured
+        // until the app is closed.
+        self.done.run_or("model-measure", lost, move || (path, of, Some(sizes(&mesh))), wake);
         None
     }
 
     /// The sizes of `mesh`, read from `path`, if they are measured already (`get`).
     pub(crate) fn known(&self, path: &str, mesh: &Arc<Mesh>) -> Option<Sizes> {
-        self.by.get(path).filter(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(mesh))).and_then(|(_, s)| s.clone())
+        self.by.get(path).filter(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(mesh))).and_then(|(_, s)| s.clone().flatten())
+    }
+
+    /// `mesh`, read from `path`, is being measured (`get`): not once its sizes are there, nor
+    /// if measuring it panicked.
+    pub(crate) fn measuring(&self, path: &str, mesh: &Arc<Mesh>) -> bool {
+        self.by.get(path).filter(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(mesh))).is_some_and(|(_, s)| s.is_none())
     }
 }
 
@@ -286,8 +298,12 @@ mod tests {
             move || tx.send(()).unwrap()
         };
         assert_eq!(memo.get("d/b.stl", &broken, wake(&tx)), None);
+        assert!(memo.measuring("d/b.stl", &broken));
         rx.recv_timeout(Duration::from_secs(30)).expect("woken after the panic");
         assert_eq!(memo.get("d/b.stl", &broken, wake(&tx)), None);
+        // What Measure says (`measure_model`): no longer "measuring the model".
+        assert!(!memo.measuring("d/b.stl", &broken));
+        assert_eq!(memo.known("d/b.stl", &broken), None);
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "measured again");
     }
 
