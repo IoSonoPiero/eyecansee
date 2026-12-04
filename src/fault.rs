@@ -841,4 +841,22 @@ mod tests {
         assert_eq!(it.told(crate::mpv::CANNOT_OPEN), "Il motore video non riesce ad aprire questo file.");
     }
 
+    /// Audit 4.16 (ME, Q30): the errors of the video engine that does not start or does not take
+    /// the file (`Mpv::new`, `Mpv::load`) said in the user's language, not in English: in the
+    /// metadata panel (`told`) and in the viewer, the player and the thumbnails (`cannot_load`).
+    #[test]
+    fn engine_errors_in_every_language() {
+        let raw = ["mpv_create", "mpv_initialize", "mpv_render_context_create"].map(crate::mpv::not_started).into_iter();
+        let raw = raw.chain(["mpv_stream_cb_add_ro: error -1", "mpv loadfile: error -13"].map(|d| crate::mpv::not_loaded(d.into())));
+        for e in raw {
+            assert!(TOLD.iter().any(|(k, key)| *k == e && key.is_empty()), "{e} not in TOLD");
+            for lang in ["en", "it"] {
+                let i18n = I18n::new(lang);
+                let (told, shown) = (i18n.told(&e), i18n.cannot_load("clip.mp4", &e));
+                assert!(!told.is_empty() && !told.contains(&e) && !shown.contains(&e) && shown.contains(&told), "{lang} {e}: {told} / {shown}");
+                assert!(!told.contains("mpv") && !told.contains("error"), "{lang} {e}: {told}");
+            }
+        }
+    }
+
 }
