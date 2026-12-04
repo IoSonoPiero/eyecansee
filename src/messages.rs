@@ -747,6 +747,60 @@ mod tests {
         h.until(|a| a.selected == b, "the last item made selected");
     }
 
+    /// Audit 1.17: what the loader read about a file besides its picture is kept for that file
+    /// (details, model, drawing, animation, frames, motion, panorama); details, models and
+    /// drawings of a generation before the present one are dropped.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn what_was_read_of_a_file_is_kept() {
+        if own_folder("messages::tests::what_was_read_of_a_file_is_kept") {
+            return;
+        }
+        let mut h = Harness::new(&folder("read-of-a-file", &["a.png"]));
+        let (g, path) = (h.app.generation, h.app.files()[0].path.clone());
+        let file = |name: &str| crate::source::File { path: format!("{}{name}", h.app.dir), size: 1, modified: String::new() };
+        let (fresh, stale) = (file("fresh.png"), file("stale.png"));
+        let mesh = || std::sync::Arc::new(crate::model::parse(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "a.obj").unwrap());
+        let drawing = || std::sync::Arc::new(crate::cad::Drawing::default());
+        let info = || Some(crate::thumb_details::Info::default());
+        let pano = crate::pano::Pano { lon0: 0.0, lon_span: 1.0, lat_top: 0.5, lat_span: 1.0, aspect: 2.0, first: crate::pano::View { yaw: 0.0, pitch: 0.0, fov: 1.0 } };
+        for msg in [
+            Msg::Info { generation: g + 1, file: stale.clone(), info: info() },
+            Msg::Mesh { generation: g + 1, index: 0, mesh: mesh() },
+            Msg::Drawing { generation: g + 1, index: 0, drawing: drawing() },
+        ] {
+            h.app.tx.send(msg).unwrap();
+        }
+        h.app.receive(&h.ctx.clone());
+        assert!(!h.app.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");
+        assert!(!h.app.model.meshes.contains_key(&path), "model of another generation kept");
+        assert!(!h.app.model.cad.drawings.contains_key(&path), "drawing of another generation kept");
+        for msg in [
+            Msg::Info { generation: g, file: fresh.clone(), info: info() },
+            Msg::Info { generation: g, file: stale.clone(), info: None },
+            Msg::Mesh { generation: g, index: 0, mesh: mesh() },
+            Msg::Drawing { generation: g, index: 0, drawing: drawing() },
+            Msg::Animated(path.clone()),
+            Msg::Frames(path.clone(), std::sync::Arc::new(crate::frames::Sequence::TooLarge)),
+            Msg::Motion(path.clone(), std::sync::Arc::new(vec![1, 2, 3])),
+            Msg::Pano(path.clone(), Some(pano)),
+        ] {
+            h.app.tx.send(msg).unwrap();
+        }
+        h.app.receive(&h.ctx.clone());
+        assert!(h.app.thumb_infos.contains_key(&crate::thumb_details::version(&fresh)), "details not kept");
+        assert!(!h.app.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "no details kept as some");
+        assert!(h.app.model.meshes.contains_key(&path), "model not kept");
+        assert!(h.app.model.cad.drawings.contains_key(&path), "drawing not kept");
+        assert!(h.app.animated.contains(&path), "animation not kept");
+        assert!(h.app.frames.read.contains_key(&path), "frames not kept");
+        assert_eq!(h.app.motion.read.get(&path).map(|v| v.len()), Some(3), "motion not kept");
+        assert_eq!(h.app.pano.read.get(&path), Some(&pano), "panorama not kept");
+        h.app.tx.send(Msg::Pano(path.clone(), None)).unwrap();
+        h.app.receive(&h.ctx.clone());
+        assert!(!h.app.pano.read.contains_key(&path), "a picture no longer a panorama still one");
+    }
+
     /// D1: a model beyond its cap shows "Too large for a thumbnail" in the grid (Piero, 23/11:
     /// it showed the warning, the error was translated before the grid could know it); the
     /// picture of the viewer still says it in words.
