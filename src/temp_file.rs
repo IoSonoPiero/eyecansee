@@ -40,13 +40,15 @@ fn old(name: &str) -> bool {
 }
 
 /// At start (after `single::start`, so no other copy of the app is using them): the copies a
-/// copy of the app closed by force or crashed left in the temporary folder. Not with
+/// copy of the app closed by force or crashed left in the temporary folder. And what a stopped
+/// download of a component left (`component::remove_parts`). Not with
 /// `EYECANSEE_MULTI`: another instance may be using them.
 pub(crate) fn remove_old_copies() {
     if !crate::single::multi() {
         remove_old_in(&std::env::temp_dir());
         crate::open_copy::tidy();
         crate::transfer::remove_left(false);
+        crate::component::remove_parts();
     }
 }
 

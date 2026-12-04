@@ -232,6 +232,26 @@ fn staging(dir: &Path, c: &Component) -> PathBuf {
     dir.join(format!(".part-{}", c.kind))
 }
 
+/// At start (`temp_file::remove_old_copies`, so no other copy of the app is downloading): what a
+/// download stopped by closing the program left (`staging`, up to 68 MB), which only the next
+/// download of the same component removed (audit 27/11, DC9).
+pub(crate) fn remove_parts() {
+    if let Some(dir) = dir() {
+        remove_parts_in(&dir);
+    }
+}
+
+fn remove_parts_in(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".part-") {
+            let p = entry.path();
+            let r = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            log!("component: what a stopped download left removed: {name} {r:?}");
+        }
+    }
+}
+
 /// The other versions of `c` in `dir`, and what 0.59.0 left loose there (`libmpv-2.dll`).
 fn remove_old(dir: &Path, c: &Component) {
     let keep = folder(c);
@@ -461,6 +481,23 @@ fn older_in(dir: &Path, c: &Component) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// DC9 (audit 27/11): what a download stopped by closing the program left goes at the next
+    /// start, files and folders; the components and anything else stay.
+    #[test]
+    fn dc9_what_a_stopped_download_left_goes_at_start() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in [".part-libmpv/libmpv.so.2", ".part-libmpv.gz", ".part-ffmpeg.gz", "libmpv-0.42.0-2/libmpv.so.2", "ffmpeg-8/ffmpeg", "part-x"] {
+            std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        super::remove_parts_in(&dir);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, ["ffmpeg-8", "libmpv-0.42.0-2", "part-x"]);
+    }
+
     /// The size offered with a download, its unit from the language files (audit 1.18).
     #[test]
     fn megabytes_said() {
