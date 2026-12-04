@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Warns (never fails) about files in src/ and its subfolders longer than 800 lines, not counting
 # the tests: a file stops at its `#[cfg(test)]` followed by an inline `mod … {` (a `#[cfg(test)]` on
-# a single function or on `mod x;` does not end it), and the files of test-only modules
-# (`#[cfg(test)] mod x;`, with their own subfolders) are left out (audit 7.3). Also about the
-# pictures built into the program, those of the illustrated guide and of the tips at startup with
-# those of each language (docs/help/img, docs/tips and their <language>/ folders, *.webp): each
-# under 250 KB, all together under 3 MB. On GitHub Actions the warning shows up as an annotation on
-# the file.
+# a single function or on `mod x;` does not end it) (audit 7.3). The files of test-only modules
+# (`#[cfg(test)] mod x;`, with their own subfolders) are all tests: they are counted whole, against
+# the same limit, with a warning of their own. Also about the pictures built into the program, those
+# of the illustrated guide and of the tips at startup with those of each language (docs/help/img,
+# docs/tips and their <language>/ folders, *.webp): each under 250 KB, all together under 3 MB. On
+# GitHub Actions the warning shows up as an annotation on the file.
 # Usage: tools/check-sizes.sh [limit]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,7 +35,13 @@ is_test_only() {
     return 1
 }
 while IFS= read -r f; do
-    is_test_only "$f" && continue
+    if is_test_only "$f"; then
+        n=$(wc -l <"$f")
+        if (( n > LIMIT )); then
+            echo "::warning file=$f::$f has $n lines, all tests (limit $LIMIT): split it by topic"
+        fi
+        continue
+    fi
     n=$(awk '/^[[:space:]]*#\[cfg\(test\)\][[:space:]]*$/ { mark = 1; held++; next }
              mark && /^[[:space:]]*(pub(\([a-z]+\))? )?mod [a-z_0-9]+ *\{/ { held--; exit }
              { mark = 0 }
