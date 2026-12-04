@@ -837,6 +837,65 @@ mod tests {
         assert!(!h.app.sphere_shown(), "opened again, shown as a sphere");
     }
 
+    /// Audit 17/11 4.13: the zoom and the pan of the viewer after the keys, the wheel and the pinch
+    /// over a point off the centre, dragging, 100%, the status bar's zoom and fitted, as they are
+    /// before the zoom's arithmetic left `zoom_follow` for `zoom::step`.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_zoom_and_the_pan_of_the_viewer_4_13() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::the_zoom_and_the_pan_of_the_viewer_4_13") {
+            return;
+        }
+        let dir = folder("zoom-4-13", &[]);
+        image::DynamicImage::new_rgb8(3000, 2000).save(dir.join("a.png")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(0);
+        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.png shown");
+        h.frame(Vec::new());
+        let mut seen = Vec::new();
+        let mut note = |h: &Harness, what: &str| seen.push(format!("{what}: {:?} {:.3} {:.3}", h.app.zoom.map(|z| format!("{z:.5}")), h.app.pan.x, h.app.pan.y));
+        note(&h, "fitted");
+        h.key(Key::Plus);
+        note(&h, "+");
+        let at = egui::pos2(900.0, 300.0);
+        h.frame(vec![Event::PointerMoved(at)]);
+        let wheel = Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::COMMAND };
+        h.frame(vec![wheel]);
+        note(&h, "wheel");
+        h.frame(vec![Event::Zoom(1.2)]);
+        note(&h, "pinch");
+        let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(vec![button(at, true)]);
+        h.frame(vec![Event::PointerMoved(at + egui::vec2(-60.0, -40.0))]);
+        h.frame(vec![button(at + egui::vec2(-60.0, -40.0), false)]);
+        note(&h, "dragged");
+        h.key(Key::Num1);
+        note(&h, "1");
+        h.key(Key::Minus);
+        note(&h, "-");
+        h.app.zoom_bar.ask = Some(crate::zoom::Ask::To(0.5));
+        h.frame(Vec::new());
+        note(&h, "50%");
+        h.key(Key::Num0);
+        note(&h, "0");
+        // The point under the pointer stays under it with the wheel and the pinch; the keys, 100%
+        // and the status bar zoom around the centre; at 50% the pan stops where the picture's
+        // right side meets the window's (`paint::paint_zoomed`).
+        let expected = [
+            "fitted: None 1500.000 1000.000",
+            "+: Some(\"0.52125\") 1500.000 1000.000",
+            "wheel: Some(\"0.67763\") 1615.108 949.751",
+            "pinch: Some(\"0.81315\") 1679.057 921.835",
+            "dragged: Some(\"0.81315\") 1752.844 971.026",
+            "1: Some(\"1.00000\") 1752.844 971.026",
+            "-: Some(\"0.66667\") 1752.844 971.026",
+            "50%: Some(\"0.50000\") 1736.000 971.026",
+            "0: None 1500.000 1000.000",
+        ];
+        assert_eq!(seen, expected);
+    }
+
     /// A JPEG of 64 × 32 whose XMP says it is a whole equirectangular panorama.
     fn panorama_jpeg() -> Vec<u8> {
         let mut plain = Vec::new();
