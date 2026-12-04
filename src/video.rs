@@ -741,4 +741,49 @@ mod tests {
         assert_eq!((shown, super::turned(drawn, quarter)), ([372, 661], [661, 372]));
         assert!(super::same_shape([661, 372], [1280, 720]), "the frame asked has the file's shape");
     }
+
+    /// DC9 (audit 27/11, "M during the frame back"): while , fills the frames back the sound is
+    /// off, and put back as it was at the end. M meanwhile changed the choice and the player, and
+    /// the end put the player back as before: the icon said one thing, the sound did the other.
+    /// A clip with sound made with ffmpeg; quiet throughout (volume 0, paused). Skipped without
+    /// libmpv or ffmpeg (the CI).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dc9_m_during_the_frames_back_is_kept() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
+        if !crate::mpv::available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        if own_folder("video::tests::dc9_m_during_the_frames_back_is_kept") {
+            return;
+        }
+        let dir = folder("dc9-mute", &[]);
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=4:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-c:a", "libopus"])
+            .arg(dir.join("clip.mkv"))
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            println!("skipped: no ffmpeg");
+            return;
+        }
+        let mut h = Harness::new(&dir);
+        (h.app.settings.video_mute, h.app.settings.video_volume) = (true, 0);
+        let path = h.app.files()[0].path.clone();
+        h.app.viewing = Some(0);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.has_audio()), "the video open, with its sound");
+        let p = h.app.player_of(&path).unwrap();
+        p.pause();
+        p.seek(2.0, true);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.paused() && !p.seeking() && (p.position() - 2.0).abs() < 0.05), "paused at 2 s");
+        let filling = |a: &crate::App| matches!(&a.video, Some(super::Playing { back, .. }) if back.busy());
+        h.app.video_frame_step(false);
+        assert!(filling(&h.app), "the frames back being kept");
+        h.app.toggle_mute();
+        assert!(!h.app.settings.video_mute, "M turned the sound on");
+        h.until_within(PLAYER_SECS, |a| !filling(a), "the frames back kept");
+        let muted = h.app.player_of(&path).unwrap().muted();
+        assert_eq!(muted, h.app.settings.video_mute, "the player's sound as the icon says");
+    }
 }
