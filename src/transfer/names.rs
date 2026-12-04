@@ -134,6 +134,17 @@ mod tests {
         assert_eq!(names(false).in_the_way("A.JPG", &[]).as_deref(), Some("A.JPG"));
     }
 
+    /// RN2 (4/12): only a sidecar in the way of a photo: the question names that sidecar, as it is
+    /// there, as Restore does, not the photo the folder does not have. Both there: the photo.
+    #[test]
+    fn only_a_sidecar_in_the_way_is_told() {
+        let names = |there: &[&str], folds| Names::new(there.iter().map(|n| n.to_string()).collect(), folds);
+        assert_eq!(names(&["p.CR2.xmp"], false).in_the_way("p.CR2", &["p.CR2.xmp", "p.xmp"]).as_deref(), Some("p.CR2.xmp"));
+        assert_eq!(names(&["P.CR2.XMP"], true).in_the_way("p.CR2", &["p.CR2.xmp"]).as_deref(), Some("P.CR2.XMP"));
+        assert_eq!(names(&["P.CR2", "p.CR2.xmp"], true).in_the_way("p.CR2", &["p.CR2.xmp"]).as_deref(), Some("P.CR2"));
+        assert_eq!(names(&["P.CR2.XMP"], false).in_the_way("p.CR2", &["p.CR2.xmp"]), None);
+    }
+
     /// A folder of this computer: asked to the disk itself. A temporary folder of Linux tells
     /// capitals apart; on Windows (NTFS) it does not.
     #[test]
