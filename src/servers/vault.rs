@@ -181,4 +181,30 @@ mod tests {
         assert!(super::strength("password") <= 1);
         assert!(super::strength("Tramonto-viola-sul-Gran-Sasso-1976") >= 3);
     }
+
+
+    /// A vault sealed on 2026-12-04 by this program with argon2 0.5.3, at the cost of every saved
+    /// vault (64 MiB, 3 passes, 1 lane), a fake password and fake contents. Never generate it
+    /// again: it stands for the vaults users already have, so that a new argon2 (0.6 is out) is
+    /// taken only if they still open (audit 7.12).
+    const SEALED_WITH_ARGON2_0_5: &str = "4543535641554c54310000010003000000010000004600d421ea08d1b985e475df083af777ad1653573b443ce57d77fbdd4bbaa1af73061fe4b237a70f4d41c3a3bbaa32dd2adda2eb34553fe109701a68";
+    /// The key argon2 0.5.3 derived for that vault: if only this changes, the derivation did.
+    const KEY_WITH_ARGON2_0_5: &str = "b0220b726dfffb0a498847e179740da5636bdd45db946ad1d557ad9e49219395";
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// Audit 7.12: a vault written with argon2 0.5 still opens with the right password, gives
+    /// the same contents and key, and stays shut with a wrong one.
+    #[test]
+    fn audit_7_12_vault_sealed_with_argon2_0_5_opens() {
+        let data = bytes(SEALED_WITH_ARGON2_0_5);
+        assert_eq!(super::read_header(&data).map(|(_, cost, _)| cost), Some((64 * 1024, 3, 1)));
+        let (key, plain) = super::open("Fake-test-password-not-real-42", &data).unwrap();
+        assert_eq!(key.key[..], bytes(KEY_WITH_ARGON2_0_5)[..], "argon2 derives another key");
+        assert_eq!(plain, br#"[{"name":"NAS"}]"#);
+        assert_eq!(super::open_with(&key, &data).as_deref(), Some(&plain[..]));
+        assert!(matches!(super::open("fake-test-password-not-real-42", &data), Err(None)));
+    }
 }
