@@ -262,7 +262,10 @@ fn untar(tar: &mut impl Read, into: &Path) -> Result<(), String> {
         let name = text(0..100);
         let name = name.trim_start_matches("./");
         let mut body = tar.take(size.div_ceil(512) * 512);
-        let plain = matches!(header[156], b'0' | 0) && !name.is_empty() && !name.contains(['/', '\\']) && name != "..";
+        // One plain part only: on Windows `C:x` has no slash, but `join` puts it outside `into`.
+        let mut parts = Path::new(name).components();
+        let bare = matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None));
+        let plain = matches!(header[156], b'0' | 0) && bare && !name.contains(['/', '\\']);
         if plain {
             let mut out = std::fs::File::create(into.join(name)).map_err(|e| e.to_string())?;
             std::io::copy(&mut (&mut body).take(size), &mut out).map_err(|e| e.to_string())?;
