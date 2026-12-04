@@ -578,4 +578,6 @@ fn transparent(img: &DynamicImage) -> bool {
 }
 
 #[cfg(test)]
+mod placed_tests;
+#[cfg(test)]
 pub(crate) mod tests;
