@@ -346,15 +346,26 @@ impl Signal {
     }
 }
 
-/// The error of `Mpv::new` when libmpv does not start; `call`, the function that failed.
+/// The error of `Mpv::new` when libmpv does not start; `call`, the function that failed, goes to
+/// the log. A Fluent id of `fault::TOLD`, said in the user's language where it is shown (audit
+/// 4.16, ME, Q30).
 pub(crate) fn not_started(call: &str) -> String {
-    format!("{call} failed")
+    log!("mpv: {call} failed");
+    NOT_STARTED.into()
 }
 
-/// The error of `Mpv::load` when libmpv does not take the file; `detail`, the call and its code.
+/// The error of `Mpv::load` when libmpv does not take the file; `detail`, the call and its code,
+/// goes to the log. As `not_started`.
 pub(crate) fn not_loaded(detail: String) -> String {
-    detail
+    log!("mpv: {detail}");
+    NOT_LOADED.into()
 }
+
+/// The error of `not_started`.
+pub const NOT_STARTED: &str = "video-engine-not-started";
+
+/// The error of `not_loaded`.
+pub const NOT_LOADED: &str = "video-engine-not-loaded";
 
 /// The error of a still (a video's thumbnail) when mpv cannot play the file at all: the
 /// slideshow takes it as a video that does not open (#209). Like the two below, a Fluent id of

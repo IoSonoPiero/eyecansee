@@ -57,6 +57,9 @@ video-no-picture = The file has no picture to show.
 # Why a video's details are not in the metadata panel.
 video-info-timeout = The video's details did not arrive within 20 seconds.
 video-cannot-open = The video engine cannot open this file.
+# Why a video does not open, play or show its details: the video engine did not start, or did not take the file.
+video-engine-not-started = The video engine could not start.
+video-engine-not-loaded = The video engine could not load this file.
 video-frame-back-busy = Preparing the previous frame…
 video-stalled =
     No data for 20 seconds: the phone or the server is not answering.

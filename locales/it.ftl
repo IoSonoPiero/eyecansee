@@ -56,6 +56,9 @@ video-no-picture = Il file non ha un'immagine da mostrare.
 # Perché i dati di un video non sono nel pannello dei metadati.
 video-info-timeout = I dati del video non sono arrivati entro 20 secondi.
 video-cannot-open = Il motore video non riesce ad aprire questo file.
+# Perché un video non si apre, non si riproduce o non mostra i suoi dati: il motore video non è partito o non ha preso il file.
+video-engine-not-started = Il motore video non è riuscito ad avviarsi.
+video-engine-not-loaded = Il motore video non è riuscito a caricare questo file.
 video-frame-back-busy = Preparo il fotogramma precedente…
 video-stalled =
     Da 20 secondi non arrivano dati: il telefono o il server non risponde.
