@@ -113,6 +113,42 @@ fn window(doc: &CadDocument, walk: &mut Walk, v: &Viewport) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use acadrust::entities::{EntityType, Viewport};
+    use acadrust::types::Vector3;
+
+    use crate::cad::Item;
+
+    /// Audit 6.23: a DXF written here whose model has a line from (0, 0) to (10, 10), with a
+    /// layout `A` showing it in a window 20 × 20 at half its size, and a layout `E` with nothing.
+    fn window_at_half() -> Vec<u8> {
+        let dxf = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n10\n21\n10\n31\n0\n0\nENDSEC\n0\nEOF\n";
+        let mut doc = acadrust::DxfReader::from_reader(Cursor::new(dxf.as_bytes().to_vec())).and_then(|r| r.read()).unwrap();
+        doc.add_layout("A").unwrap();
+        let mut v = Viewport::new();
+        v.id = 2;
+        v.center = Vector3::new(5.0, 5.0, 0.0);
+        (v.width, v.height, v.view_height) = (20.0, 20.0, 40.0);
+        v.view_center = Vector3::new(5.0, 5.0, 0.0);
+        doc.add_entity_to_layout(EntityType::Viewport(Box::new(v)), "A").unwrap();
+        doc.add_layout("E").unwrap();
+        acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
+    }
+
+    /// Audit 6.23: the window frames the model at its scale, around its centre; a layout with
+    /// nothing on it is left out.
+    #[test]
+    fn audit_6_23_window_on_the_model() {
+        let d = crate::cad::read(&window_at_half(), "a.dxf").unwrap();
+        let names: Vec<&str> = d.sheets.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["A"]);
+        let lines: Vec<&Vec<[f64; 2]>> = d.sheets[0].1.items.iter().filter_map(|i| if let Item::Line { pts, .. } = i { Some(pts) } else { None }).collect();
+        let frame = vec![[-5.0, -5.0], [15.0, -5.0], [15.0, 15.0], [-5.0, 15.0], [-5.0, -5.0]];
+        assert!(lines.contains(&&frame), "the window's frame: {lines:?}");
+        assert!(lines.contains(&&vec![[2.5, 2.5], [7.5, 7.5]]), "the model's line at half its size: {lines:?}");
+    }
+
     /// A drawing with two layouts made by ezdxf (`notes/test-files/cad/genera_cad.py`): the sheet,
     /// its frame and title, and viewports showing the model at their scale.
     #[test]
