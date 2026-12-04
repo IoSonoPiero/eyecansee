@@ -105,6 +105,8 @@ minisign-verify = "0.3.0"
 # Save in another format: all the options of each encoder. libjpeg-turbo, ravif and tiff are already built
 # (for decoding and inside `image`); libwebp adds lossy WebP, which `image` cannot write.
 ravif = "0.13.0"
+# ravif's pixel types over our bytes, without a copy (`FromSlice`); already built for ravif and `image`.
+rgb = { version = "0.8.52", default-features = false }
 tiff = "0.11.3"
 webp = { version = "0.3", default-features = false }
 stl_io = "0.11.0"

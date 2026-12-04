@@ -226,13 +226,14 @@ fn webp_meta(file: &[u8], w: u32, h: u32, alpha: bool, b: &Blocks) -> Vec<u8> {
 pub(crate) fn avif(img: &DynamicImage, o: &Options, b: &Blocks) -> Result<Vec<u8>, String> {
     let e = avif_encoder(o, b);
     let (w, h) = (img.width() as usize, img.height() as usize);
+    // Our bytes seen as ravif's pixels, without a copy (audit 28/11, R7).
+    use rgb::FromSlice;
     let r = if img.color().has_alpha() {
-        // Still one copy, in ravif's pixels: no way to lend ours without a crate more.
-        let px: Vec<ravif::RGBA8> = rgba8(img).pixels().map(|p| ravif::RGBA8::new(p[0], p[1], p[2], p[3])).collect();
-        e.encode_rgba(ravif::Img::new(&px[..], w, h))
+        let px = rgba8(img);
+        e.encode_rgba(ravif::Img::new((**px).as_rgba(), w, h))
     } else {
-        let px: Vec<ravif::RGB8> = rgb8(img).pixels().map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
-        e.encode_rgb(ravif::Img::new(&px[..], w, h))
+        let px = rgb8(img);
+        e.encode_rgb(ravif::Img::new((**px).as_rgb(), w, h))
     };
     r.map(|r| r.avif_file).map_err(|e| e.to_string())
 }

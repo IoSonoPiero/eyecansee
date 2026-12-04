@@ -2232,6 +2232,7 @@ dependencies = [
  "rayon",
  "resvg",
  "rfd",
+ "rgb",
  "ring",
  "roxmltree 0.21.2",
  "rusqlite",
