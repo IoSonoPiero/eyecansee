@@ -38,8 +38,7 @@ pub fn read(bytes: &[u8]) -> Result<Mesh, String> {
         let idx: Vec<u32> = l.iter().skip(1).take(n).filter_map(|s| s.parse().ok()).collect();
         let rest: Vec<f32> = l.iter().skip(1 + n).filter_map(|s| s.parse().ok()).collect();
         let face = color(&rest);
-        for k in 1..idx.len().saturating_sub(1) {
-            let t = [idx[0], idx[k], idx[k + 1]];
+        for t in crate::model::polygon::fan(idx.len()).map(|t| t.map(|i| idx[i])) {
             tris.push(t);
             colors.push(face.or_else(|| vcolor.get(t[0] as usize).copied().flatten()));
         }

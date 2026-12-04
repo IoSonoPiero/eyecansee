@@ -10,6 +10,7 @@ use std::rc::Rc;
 use crate::model::{Builder, IDENTITY, Mat4, Mesh, Sibling, apply, mul, rotation};
 use crate::model_3mf::Unpacked;
 use crate::model_vrml::SceneNode;
+use crate::model::polygon;
 use crate::model::vec3::{cross, sub};
 
 /// Nodes visited, so that a file using its groups again and again cannot take forever.
@@ -299,11 +300,11 @@ fn tri(c: [(i64, usize); 3], face: usize) -> Tri {
 }
 
 fn fan(r: &[(i64, usize)], face: usize) -> Vec<Tri> {
-    (1..r.len().saturating_sub(1)).map(|k| tri([r[0], r[k], r[k + 1]], face)).collect()
+    polygon::fan(r.len()).map(|t| tri(t.map(|i| r[i]), face)).collect()
 }
 
 fn strip(r: &[(i64, usize)]) -> Vec<Tri> {
-    (0..r.len().saturating_sub(2)).map(|k| tri(if k % 2 == 0 { [r[k], r[k + 1], r[k + 2]] } else { [r[k + 1], r[k], r[k + 2]] }, k)).collect()
+    polygon::strip(r.len()).enumerate().map(|(k, t)| tri(t.map(|i| r[i]), k)).collect()
 }
 
 fn triples(idx: &[i64]) -> Vec<Tri> {
@@ -456,7 +457,7 @@ fn extrusion(n: &SceneNode) -> Result<Part, String> {
     let mut tris: Vec<[u32; 3]> = (0..last as u32).flat_map(|i| (0..m.saturating_sub(1)).flat_map(move |k| [[i * m + k, i * m + k + 1, (i + 1) * m + k + 1], [i * m + k, (i + 1) * m + k + 1, (i + 1) * m + k]])).collect();
     for (cap, ring) in [("beginCap", 0), ("endCap", last as u32)] {
         if n.bool(cap, true) {
-            tris.extend((1..m.saturating_sub(1)).map(|k| [ring * m, ring * m + k, ring * m + k + 1]));
+            tris.extend(polygon::fan(m as usize).map(|t| t.map(|i| ring * m + i as u32)));
         }
     }
     Ok(Part { pos, tris, colors: Vec::new(), uv: Vec::new() })

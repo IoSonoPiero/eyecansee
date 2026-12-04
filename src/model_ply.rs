@@ -66,7 +66,7 @@ fn parsed(bytes: &[u8], z_up: bool) -> Result<Mesh, String> {
     for s in payload.get("tristrips").into_iter().flatten() {
         let Some(list) = s.corners(true) else { continue };
         for strip in list.split(|&v| v == u32::MAX) {
-            tris.extend(strip.windows(3).enumerate().map(|(i, w)| if i % 2 == 0 { [w[0], w[1], w[2]] } else { [w[1], w[0], w[2]] }));
+            tris.extend(crate::model::polygon::strip(strip.len()).map(|t| t.map(|i| strip[i])));
         }
     }
     // Not held while the mesh is made.

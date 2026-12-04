@@ -397,8 +397,8 @@ fn gltf_mesh<'a, 's, F: Clone + for<'x> Fn(gltf::Buffer<'x>) -> Option<&'s [u8]>
             None => (0..pos.len() as u32).collect(),
         };
         let tris: Vec<[u32; 3]> = match prim.mode() {
-            Mode::TriangleStrip => idx.windows(3).enumerate().map(|(k, w)| if k % 2 == 0 { [w[0], w[1], w[2]] } else { [w[1], w[0], w[2]] }).collect(),
-            Mode::TriangleFan => (1..idx.len().saturating_sub(1)).map(|k| [idx[0], idx[k], idx[k + 1]]).collect(),
+            Mode::TriangleStrip => crate::model::polygon::strip(idx.len()).map(|t| t.map(|i| idx[i])).collect(),
+            Mode::TriangleFan => crate::model::polygon::fan(idx.len()).map(|t| t.map(|i| idx[i])).collect(),
             _ => idx.as_chunks::<3>().0.to_vec(),
         };
         let vc: Vec<[f32; 3]> = r.read_colors(0).map(|c| c.into_rgb_f32().collect()).unwrap_or_default();

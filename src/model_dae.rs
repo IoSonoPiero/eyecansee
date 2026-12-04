@@ -262,7 +262,7 @@ impl<'d> Dae<'_, 'd> {
 /// indices per corner).
 fn polygons(prim: Node, step: usize) -> Vec<(Vec<[usize; 3]>, Vec<u32>)> {
     let kind = prim.tag_name().name();
-    let fan = |n: usize, first: usize| (1..n.saturating_sub(1)).map(move |k| [first, first + k, first + k + 1]);
+    let fan = |n: usize, first: usize| crate::model::polygon::fan(n).map(move |t| t.map(|i| first + i));
     // Read once for all the <p> (audit 27/11, D.6).
     let counts = if kind == "polylist" { tagged(prim, "vcount").next().map(ints).unwrap_or_default() } else { Vec::new() };
     tagged(prim, "p")
@@ -276,7 +276,7 @@ fn polygons(prim: Node, step: usize) -> Vec<(Vec<[usize; 3]>, Vec<u32>)> {
                     // Each polygon only over the corners that are there: the counts are the file's word.
                     counts.iter().flat_map(|&c| { let f = fan((c as usize).min(n.saturating_sub(first)), first); first = first.saturating_add(c as usize); f }).collect()
                 }
-                "tristrips" => (0..n.saturating_sub(2)).map(|k| if k % 2 == 0 { [k, k + 1, k + 2] } else { [k + 1, k, k + 2] }).collect(),
+                "tristrips" => crate::model::polygon::strip(n).collect(),
                 // A polygon or a fan per <p>.
                 _ => fan(n, 0).collect(),
             };

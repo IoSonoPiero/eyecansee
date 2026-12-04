@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+pub(crate) mod polygon;
 pub(crate) mod vec3;
 
 /// Extensions read as 3D models.
