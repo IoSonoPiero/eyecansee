@@ -111,3 +111,30 @@ fn mirror_about(pts: Vec<P>, c: P, major: P) -> Vec<P> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use acadrust::entities::{EntityType, Solid};
+    use acadrust::types::Vector3;
+
+    use super::{mirror_about, shape};
+
+    /// Audit 6.23: an ellipse with its normal down is mirrored across its major axis: the points
+    /// on the axis stay, the others go to the other side; an axis of no length leaves them.
+    #[test]
+    fn audit_6_23_mirrored_across_the_major_axis() {
+        let pts = vec![[3.0, 1.0], [1.0, 2.0], [1.0, 0.0]];
+        assert_eq!(mirror_about(pts.clone(), [1.0, 1.0], [2.0, 0.0]), vec![[3.0, 1.0], [1.0, 0.0], [1.0, 2.0]]);
+        assert_eq!(mirror_about(pts.clone(), [1.0, 1.0], [0.0, 0.0]), pts);
+    }
+
+    /// Audit 6.23: a solid's corners in the order 1 2 4 3 make its outline, closed and filled.
+    #[test]
+    fn audit_6_23_solid_outline() {
+        let v = |x: f64, y: f64| Vector3::new(x, y, 0.0);
+        let solid = Solid::new(v(0.0, 0.0), v(4.0, 0.0), v(0.0, 3.0), v(4.0, 3.0));
+        let (_, pts, fill) = shape(&EntityType::Solid(solid)).expect("a solid has a shape");
+        assert_eq!(pts, vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0], [0.0, 0.0]]);
+        assert_eq!(fill, Some(1.0));
+    }
+}
