@@ -681,4 +681,55 @@ mod tests {
         assert!(grown <= 1.1, "the file grew {grown:.2} times");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Audit 2.27, Q25: a cache limit lowered a little in Options (less than a sixth) cut the
+    /// thumbnails but left the file as big as before, until the cache was emptied: the free pages
+    /// stayed under `VACUUM_FREE_PERCENT`. At the next cut with the lower limit the file goes
+    /// under it, also when no thumbnail is over it any more; the same limit again, or a higher
+    /// one, does not write the file again.
+    #[test]
+    fn q25_limit_lowered_a_little_shrinks_the_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-q25-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        // Thumbnails of tens of KB, as in the app; each fills four overflow pages of the file.
+        let (row, rows) = (16_800, 100);
+        let limit = (row * rows) as u64;
+        let session = |writes: Vec<Write>| {
+            let conn = Connection::open(&db).unwrap();
+            create(&conn).unwrap();
+            let (tx, rx) = channel();
+            writes.into_iter().for_each(|w| tx.send(w).unwrap());
+            drop(tx);
+            write_loop(conn, rx);
+        };
+        let save = |i: usize| Write::Save { source: "s".into(), file: File { path: format!("{i}.jpg"), size: 1, modified: String::new() }, data: vec![1; row] };
+        // `n` thumbnails from number `from`, then the cut at `cut` (the maintenance of a start).
+        let saves = |from: usize, n: usize, cut: Option<u64>| (from..from + n).map(save).chain(cut.map(|limit| Write::Trim { limit })).collect::<Vec<_>>();
+        let file = || std::fs::metadata(&db).unwrap().len();
+        // A cache at its limit: cut there at one start, full again at the next.
+        session(saves(0, rows, None));
+        session(saves(rows, 1, Some(limit)));
+        session(saves(rows + 1, rows / 10, Some(limit)));
+        let full = file();
+        assert!(full > limit, "the file at the limit: {full} bytes");
+        // Lowered by a tenth: thumbnails cut, and the file under the new limit.
+        let lower = limit - limit / 10;
+        session(vec![Write::Trim { limit: lower }]);
+        assert!(file() <= lower, "limit {lower}, file {} bytes (before {full})", file());
+        // Full and cut again at that limit, then lowered by a twentieth, under which the
+        // thumbnails already are: only free pages to give back.
+        session(saves(2 * rows, rows / 10, Some(lower)));
+        let before = file();
+        let lowest = lower - lower / 20;
+        session(vec![Write::Trim { limit: lowest }]);
+        assert!(file() <= lowest, "limit {lowest}, file {} bytes (before {before})", file());
+        // The same limit, then a higher one: the file is not written again.
+        VACUUMS.with(|n| n.set(0));
+        session(saves(3 * rows, 1, Some(lowest)));
+        session(vec![Write::Trim { limit }]);
+        assert_eq!(VACUUMS.with(|n| n.get()), 0, "VACUUMs with the same limit and a higher one");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
