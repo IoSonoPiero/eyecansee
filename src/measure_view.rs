@@ -108,7 +108,9 @@ impl App {
         self.measure_in_use() && self.model.measure.shown.as_ref().is_some_and(|s| !s.lines.is_empty())
     }
 
-    /// For the status bar while measuring: what is measured, then the results or how to go on.
+    /// For the status bar while measuring: what is measured, then the results or how to go on,
+    /// as one text (drawn from `measure_parts`).
+    #[cfg(test)]
     pub(crate) fn measure_status(&self) -> Option<(String, bool)> {
         self.measure_parts().map(|(parts, results)| (joined(&parts), results))
     }
@@ -242,14 +244,24 @@ impl App {
 /// "Measure"), then what is measured and how to go on, or the results. `no_unit`: the note that
 /// the file does not say its unit.
 fn status_parts(title: &str, s: &Shown, no_unit: Option<&str>) -> (Vec<(String, bool)>, bool) {
+    let mut parts = vec![(title.to_string(), true)];
     if s.lines.is_empty() {
-        let head = if s.what == title { title.to_string() } else { format!("{title} · {}", s.what) };
-        return (vec![(format!("{head}: {}", s.hint), true)], false);
+        if s.what != title {
+            parts.extend([(" · ".into(), false), (s.what.clone(), true)]);
+        }
+        parts.push((format!(": {}", s.hint), false));
+        return (parts, false);
     }
-    let body = s.lines.iter().map(|(l, v)| format!("{l} {v}")).collect::<Vec<_>>().join(" · ");
-    let unit = no_unit.map(|u| format!(" ({u})")).unwrap_or_default();
-    let more = if s.more.is_empty() { String::new() } else { format!(" · {}", s.more) };
-    (vec![(format!("{title} · {body}{unit}{more}"), true)], true)
+    for (label, value) in &s.lines {
+        parts.extend([(" · ".into(), false), (label.clone(), true), (format!(" {value}"), false)]);
+    }
+    if let Some(u) = no_unit {
+        parts.push((format!(" ({u})"), false));
+    }
+    if !s.more.is_empty() {
+        parts.push((format!(" · {}", s.more), false));
+    }
+    (parts, true)
 }
 
 /// The pieces of a line as one text.

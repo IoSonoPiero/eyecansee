@@ -360,7 +360,7 @@ impl App {
     /// While measuring, when the results do not fit beside the file's details: on a row of their
     /// own above them, on more lines if needed, with Copy; before, they were cut short with "…".
     fn measure_row(&self, ui: &mut Ui) -> Option<egui::Response> {
-        let (text, results) = self.measure_status()?;
+        let (parts, results) = self.measure_parts()?;
         if ui.data(|d| d.get_temp::<bool>(measure_fits_id())).unwrap_or(true) {
             return None;
         }
@@ -369,7 +369,7 @@ impl App {
             let width = ui.available_width() - if results { 80.0 } else { 0.0 };
             ui.scope(|ui| {
                 ui.set_max_width(width);
-                ui.add(egui::Label::new(measure_text(&text)).wrap());
+                ui.add(egui::Label::new(measure_text(ui, &parts)).wrap());
             });
             results.then(|| ui.add(button).on_hover_text(self.i18n.t("key-copy")))
         });
@@ -386,7 +386,7 @@ impl App {
         let button = |id: &str| egui::Button::new(egui::RichText::new(self.i18n.t(id)).color(crate::theme::solid(ui.visuals()))).fill(Color32::WHITE);
         let (layers, copy) = (button("cad-layers-title"), button("measure-copy"));
         let layers_on = self.cad_layers_off().is_none();
-        let measure = self.measure_status();
+        let measure = self.measure_parts();
         crate::bar_rows::right_end(ui, "viewer-status", |ui| {
             let keys = self.keys_hint(current).map(|_| self.keys_button(ui));
             let zoom = zoom_on.then(|| {
@@ -394,17 +394,16 @@ impl App {
                 self.zoom_group(ui)
             });
             let layers = layers_on.then(|| ui.add(layers).on_hover_text(self.i18n.t("key-layers")));
-            // While measuring: the results (or how to go on) take the room left, Copy beside. In
-            // the bold font: `strong` only changes the colour, and the bar makes every text white.
+            // While measuring: the results (or how to go on) take the room left, Copy beside.
             // The results on a row of their own (`measure_row`) when they did not fit here last time.
             let fits = ui.data(|d| d.get_temp::<bool>(measure_fits_id())).unwrap_or(true);
             let copy = measure.as_ref().filter(|_| fits).and_then(|(_, results)| results.then(|| ui.add(copy).on_hover_text(self.i18n.t("key-copy"))));
             // The buttons need their room; the results are cut to what is left.
             let need = ui.min_rect().width();
-            if let Some((text, _)) = measure {
+            if let Some((parts, _)) = measure {
                 // Measured the same way wherever the results are, so the choice does not swing.
-                let font = egui::FontId::new(egui::TextStyle::Body.resolve(ui.style()).size, egui::FontFamily::Name(crate::BOLD.into()));
-                let wide = ui.painter().layout_no_wrap(text.clone(), font, Color32::WHITE).size().x;
+                let job = measure_text(ui, &parts);
+                let wide = ui.painter().layout_job(job.clone()).size().x;
                 let room = ui.available_width() - if fits { 0.0 } else { ui.spacing().interact_size.x + 30.0 };
                 let now = wide + 16.0 <= room;
                 if now != fits {
@@ -413,7 +412,7 @@ impl App {
                 }
                 if fits {
                     ui.separator();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(measure_text(&text)).truncate()).on_hover_text(&text));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(job).truncate()).on_hover_text(crate::measure_view::joined(&parts)));
                 }
             }
             (([keys, layers, copy], zoom.flatten()), need)
@@ -515,12 +514,11 @@ fn measure_fits_id() -> egui::Id {
     egui::Id::unique("measure-fits")
 }
 
-/// The measure's text in the bold font: `strong` only changes the colour, and the bar makes every
-/// text white.
 /// Measure's line in the status bar: a yellow label, as the other things under way (#367); before,
-/// white like the rest of the bar, it could hardly be seen.
-fn measure_text(text: &str) -> egui::RichText {
-    crate::theme::alert(text.to_string()).family(egui::FontFamily::Name(crate::BOLD.into()))
+/// white like the rest of the bar, it could hardly be seen. Its names in the bold font, values and
+/// explanations in the regular one (#383).
+fn measure_text(ui: &Ui, parts: &[(String, bool)]) -> egui::text::LayoutJob {
+    crate::theme::alert_parts(parts, ui.style(), ui.text_valign())
 }
 
 /// Width of the note that stands for the boxes without data (two boxes and the gap between).

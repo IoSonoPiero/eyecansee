@@ -135,8 +135,26 @@ pub fn alert_button(text: String) -> egui::Button<'static> {
 /// Something under way or not saved, in the status bars: a yellow label with dark bold text
 /// (contrast about 13:1). White on the blue bar went unnoticed.
 pub fn alert(text: String) -> egui::RichText {
-    egui::RichText::new(format!(" {text} ")).strong().color(Color32::from_gray(26)).background_color(ALERT_YELLOW)
+    egui::RichText::new(format!(" {text} ")).strong().color(ALERT_TEXT).background_color(ALERT_YELLOW)
 }
+
+/// `alert` in pieces (#383): those marked in the bold font (`strong` only changes the colour), the
+/// others in the regular one, all on the same yellow. `style` and `valign` as the label's.
+pub fn alert_parts(parts: &[(String, bool)], style: &egui::Style, valign: egui::Align) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let last = parts.len().saturating_sub(1);
+    for (i, (text, bold)) in parts.iter().enumerate() {
+        // The room before and after, as `alert` has it.
+        let text = format!("{}{text}{}", if i == 0 { " " } else { "" }, if i == last { " " } else { "" });
+        let rich = egui::RichText::new(text).color(ALERT_TEXT).background_color(ALERT_YELLOW);
+        let rich = if *bold { rich.family(egui::FontFamily::Name(crate::BOLD.into())) } else { rich };
+        rich.append_to(&mut job, style, egui::FontSelection::Default, valign);
+    }
+    job
+}
+
+/// The text of `alert`, dark on its yellow.
+const ALERT_TEXT: Color32 = Color32::from_gray(26);
 
 const ALERT_YELLOW: Color32 = Color32::from_rgb(0xFF, 0xD5, 0x4F);
 /// The edge and the "!" of the warning triangle: dark on its yellow in both themes.
@@ -421,6 +439,20 @@ mod tests {
         };
         let (x, y) = (l(a), l(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// #383: Measure's line on the yellow of `alert`, its names in the bold font, the rest not;
+    /// one size and one colour.
+    #[test]
+    fn alert_parts_bold_pieces() {
+        let parts = [("Measure".to_string(), true), (" · ".to_string(), false), ("Distance".to_string(), true), (" 5".to_string(), false)];
+        let job = alert_parts(&parts, &egui::Style::default(), egui::Align::Center);
+        assert_eq!(job.text, " Measure · Distance 5 ");
+        let bold = egui::FontFamily::Name(crate::BOLD.into());
+        let fonts: Vec<bool> = job.sections.iter().map(|s| s.format.font_id.family == bold).collect();
+        assert_eq!(fonts, [true, false, true, false]);
+        assert!(job.sections.iter().all(|s| s.format.color == ALERT_TEXT && s.format.background == ALERT_YELLOW));
+        assert!(job.sections.iter().all(|s| s.format.font_id.size == job.sections[0].format.font_id.size));
     }
 
     /// Well above 4.5:1, so the thin letters' blended edges stay readable.
