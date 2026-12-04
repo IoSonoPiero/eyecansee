@@ -63,7 +63,7 @@ impl App {
             (None, _) => t("meta-none-selected"),
             (Some(_), None) if reading => t("meta-loading"),
             (Some(_), None) => String::new(),
-            (_, Some(Err(e))) => e.clone(),
+            (_, Some(Err(e))) => self.i18n.told(e),
             (_, Some(Ok(None))) if drawing => t("cad-props-none"),
             (_, Some(Ok(None))) => t("meta-no-exif"),
             _ => String::new(),

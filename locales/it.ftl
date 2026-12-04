@@ -53,6 +53,9 @@ video-no-decoder = Il video usa un formato che il motore video non sa leggere.
 video-cannot-play = Il motore video non riesce a riprodurre questo file.
 video-still-timeout = Nessun fotogramma del video è arrivato entro 20 secondi.
 video-no-picture = Il file non ha un'immagine da mostrare.
+# Perché i dati di un video non sono nel pannello dei metadati.
+video-info-timeout = I dati del video non sono arrivati entro 20 secondi.
+video-cannot-open = Il motore video non riesce ad aprire questo file.
 video-frame-back-busy = Preparo il fotogramma precedente…
 video-stalled =
     Da 20 secondi non arrivano dati: il telefono o il server non risponde.

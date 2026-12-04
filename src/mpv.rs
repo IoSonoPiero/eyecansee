@@ -357,11 +357,12 @@ pub const STILL_TIMEOUT: &str = "video-still-timeout";
 /// The error of a still when mpv opened the file but it has no picture to draw.
 pub const NO_PICTURE: &str = "video-no-picture";
 
-/// The error of `info` when the file's details did not come in time.
-pub const INFO_TIMEOUT: &str = "timeout";
+/// The error of `info` when the file's details did not come in time. Like the one below, a
+/// Fluent id of `fault::TOLD`, said in the user's language in the metadata panel (audit 4.16).
+pub const INFO_TIMEOUT: &str = "video-info-timeout";
 
 /// The error of `info` when mpv cannot open the file.
-pub const CANNOT_OPEN: &str = "mpv cannot open the file";
+pub const CANNOT_OPEN: &str = "video-cannot-open";
 
 /// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
 /// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first
