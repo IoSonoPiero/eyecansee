@@ -326,7 +326,7 @@ impl App {
                     self.i18n.t_args("transfer-left", &[
                         ("percent", &(done * 100 / total.max(1)).to_string()),
                         ("speed", &self.human_size(speed as u64)),
-                        ("time", &human_time((total.saturating_sub(done) as f64 / average) as u64)),
+                        ("time", &human_time(&self.i18n, (total.saturating_sub(done) as f64 / average) as u64)),
                     ])
                 });
                 (p.current.lock().unwrap().clone(), counts, left.unwrap_or_default())

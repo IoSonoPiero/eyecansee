@@ -193,7 +193,7 @@ pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> Stri
     if d.bytes > 0 && d.secs >= 1.0 {
         lines.push(i18n.t_args("transfer-summary", &[
             ("size", &crate::human::size(i18n, d.bytes)),
-            ("time", &crate::human::human_time(d.secs.round() as u64)),
+            ("time", &crate::human::human_time(i18n, d.secs.round() as u64)),
             ("speed", &crate::human::size(i18n, (d.bytes as f64 / d.secs) as u64)),
         ]));
     }

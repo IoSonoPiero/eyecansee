@@ -223,7 +223,7 @@ fn size_slider(ui: &mut egui::Ui, i18n: &I18n, thumb_size: &mut f32) {
     // A size kept from before (not on a step) goes to the nearest one.
     *thumb_size = ticked::snap(f64::from(*thumb_size), f64::from(THUMB_LEAST)..=f64::from(THUMB_SIDE), THUMB_STEP) as f32;
     ticked::add(ui, egui::Slider::new(thumb_size, range.clone()).show_value(false), &ticked::Marks::new(&range, Some(THUMB_STEP))).on_hover_text(&hint);
-    let size = egui::Label::new(format!("{} px", *thumb_size as u32));
+    let size = egui::Label::new(format!("{} {}", *thumb_size as u32, i18n.t("unit-px")));
     ui.add_sized([THUMB_VALUE, ui.spacing().interact_size.y], size).on_hover_text(hint);
 }
 

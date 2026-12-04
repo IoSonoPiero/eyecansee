@@ -98,7 +98,7 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 | Formato | Opzioni | Senza perdita | Mantiene i metadati | Scritto con |
 |---|---|:-:|:-:|---|
 | JPEG | qualità 1–100; dettaglio del colore 4:4:4, 4:2:2, 4:2:0 o solo grigi; progressivo; tabelle di Huffman ottimizzate; codifica aritmetica; JPEG senza perdita | modalità senza perdita | ✓ | libjpeg-turbo |
-| PNG | livello di compressione 0–9; filtro (adattivo, nessuno, Sub, Up, Average, Paeth) | ✓ | ✓ | `image` |
+| PNG | livello di compressione 0–9; filtro (adattivo, nessuno, Sub, Up, Media, Paeth) | ✓ | ✓ | `image` |
 | WebP | con perdita (qualità 1–100, bordi dei colori più nitidi) o senza perdita (quasi senza perdita 0–100); impegno 0–6 | modalità senza perdita | ✓ | libwebp |
 | AVIF | qualità 1–100; qualità della trasparenza 1–100; velocità 1–10; 8 o 10 bit per canale; RGB o YCbCr dentro il file | – | ✓ | ravif (rav1e) |
 | TIFF | compressione: nessuna, LZW, Deflate (veloce, normale, massima), PackBits; predittore orizzontale | ✓ | ✓ | `tiff` |

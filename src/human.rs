@@ -25,8 +25,8 @@ pub(crate) fn date(i18n: &I18n, modified: &str) -> Option<String> {
 /// 850 KB, 3.9 MB (the language's decimal separator).
 pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
     let kb = bytes as f64 / 1024.0;
-    let s = if kb < 1024.0 { format!("{kb:.0} KB") } else { format!("{:.1} MB", kb / 1024.0) };
-    s.replace('.', &i18n.t("decimal-separator"))
+    let (n, unit) = if kb < 1024.0 { (format!("{kb:.0}"), "unit-kb") } else { (format!("{:.1}", kb / 1024.0), "unit-mb") };
+    format!("{} {}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
 }
 
 /// `size`, in GB from 1 GB on (6.0 GB, not 6144.0 MB): where big files are the matter, as the
@@ -61,11 +61,12 @@ pub(crate) fn parse_modified_in(modified: &str, tz: &jiff::tz::TimeZone) -> Opti
 }
 
 /// "40 s", "1 min 15 s", "2 h 5 min": the time left of a copy.
-pub(crate) fn human_time(secs: u64) -> String {
+pub(crate) fn human_time(i18n: &I18n, secs: u64) -> String {
+    let (h, min, s) = (i18n.t("unit-hours"), i18n.t("unit-minutes"), i18n.t("unit-seconds"));
     match secs {
-        0..60 => format!("{secs} s"),
-        60..3600 => format!("{} min {} s", secs / 60, secs % 60),
-        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+        0..60 => format!("{secs} {s}"),
+        60..3600 => format!("{} {min} {} {s}", secs / 60, secs % 60),
+        _ => format!("{} {h} {} {min}", secs / 3600, secs % 3600 / 60),
     }
 }
 
@@ -73,9 +74,12 @@ pub(crate) fn human_time(secs: u64) -> String {
 mod tests {
     #[test]
     fn human_times() {
-        assert_eq!(super::human_time(40), "40 s");
-        assert_eq!(super::human_time(75), "1 min 15 s");
-        assert_eq!(super::human_time(7500), "2 h 5 min");
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(super::human_time(&i18n, 40), "40 s");
+            assert_eq!(super::human_time(&i18n, 75), "1 min 15 s");
+            assert_eq!(super::human_time(&i18n, 7500), "2 h 5 min");
+        }
     }
 
     /// KB and MB as everywhere, GB from 1 GB on, and never "1024.0 MB" just under it.

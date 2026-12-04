@@ -85,7 +85,7 @@ impl App {
         let detail = match v.file {
             // The items found in the folders, once there are some.
             None if v.counting.is_some_and(|found| found > 0) => self.i18n.t_args("transfer-looking", &[("n", &v.counting.unwrap_or(0).to_string())]),
-            Some((s, Some(secs))) => self.i18n.t_args("phone-copy-for", &[("size", &size(s)), ("time", &human_time(secs))]),
+            Some((s, Some(secs))) => self.i18n.t_args("phone-copy-for", &[("size", &size(s)), ("time", &human_time(&self.i18n, secs))]),
             Some((s, None)) => size(s),
             // A big file of the other storage, through this computer: the line of the copy box.
             None if seen.through_pc => self.phone_line(p, seen.cancelling).unwrap_or_default(),
@@ -95,7 +95,7 @@ impl App {
             Data::Total(total) => self.i18n.t_args("phone-copy-total", &[("size", &size(total))]),
             Data::Done { done, total } => self.i18n.t_args("phone-copy-done", &[("done", &size(done)), ("size", &size(total))]),
         });
-        let speed = v.speed.map_or_else(String::new, |(speed, left)| self.i18n.t_args("phone-copy-speed", &[("speed", &size(speed)), ("time", &human_time(left))]));
+        let speed = v.speed.map_or_else(String::new, |(speed, left)| self.i18n.t_args("phone-copy-speed", &[("speed", &size(speed)), ("time", &human_time(&self.i18n, left))]));
         // What becomes of the file under way after Cancel: removed only for a copy inside one
         // storage the phone makes; one of the other storage stays, and one through this computer
         // stops its reading at once (audit T.6).

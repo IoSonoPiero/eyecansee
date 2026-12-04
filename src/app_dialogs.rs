@@ -262,7 +262,7 @@ impl App {
                     ui.heading(format!("EyeCanSee {}", version()));
                     ui.label(t("about-tagline"));
                     ui.add_space(8.0);
-                    ui.label("© 2026 Pierluigi Montinaro");
+                    ui.label(t("about-copyright"));
                     ui.label(t("about-license"));
                     ui.label(t("about-warranty"));
                     // Tab goes through the links and the copy of the card, Enter or Space opens or

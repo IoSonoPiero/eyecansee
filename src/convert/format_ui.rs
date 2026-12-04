@@ -100,7 +100,7 @@ fn png_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
         (PngFilter::None, t("convert-none")),
         (PngFilter::Sub, "Sub".to_string()),
         (PngFilter::Up, "Up".to_string()),
-        (PngFilter::Avg, "Average".to_string()),
+        (PngFilter::Avg, t("convert-filter-average")),
         (PngFilter::Paeth, "Paeth".to_string()),
     ];
     let shown = filters.iter().find(|(f, _)| *f == o.png_filter).map(|(_, l)| l.clone()).unwrap_or_default();
@@ -146,7 +146,6 @@ fn tiff_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
     ui.add_enabled(predictor, egui::Checkbox::new(&mut o.tiff_predictor, t("convert-predictor")));
 }
 
-/// Whether the format loses quality, and the metadata kept when both the original and the format have some.
 /// What the new file keeps of the original's metadata (#55), as a list: in Save as, Convert and
 /// the editor's confirmation.
 /// In a narrow column the name goes under the list, and the list's text is cut rather than the
@@ -175,6 +174,7 @@ pub(crate) fn meta_choice(ui: &mut egui::Ui, keep: &mut Keep, i18n: &I18n) -> eg
     list
 }
 
+/// Whether the format loses quality, and the metadata kept when both the original and the format have some.
 pub(super) fn meta_options(ui: &mut egui::Ui, o: &mut Options, (original, covered): (&Original, bool), i18n: &I18n) {
     let t = |id| i18n.t(id);
     let lossless = match o.format {

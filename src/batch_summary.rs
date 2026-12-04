@@ -157,7 +157,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     if lines.is_empty() {
         lines.push(i18n.t("summary-nothing"));
     }
-    let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(o.took.as_secs()))])];
+    let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, o.took.as_secs()))])];
     if let Some((before, now)) = o.sizes.filter(|&(before, _)| o.saved > 0 && before > 0) {
         let size = |b| crate::human::size(i18n, b);
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
