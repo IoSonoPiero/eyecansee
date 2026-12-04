@@ -200,6 +200,8 @@ impl Packed<'_> {
         }
         self.unpacked.spend((count * stride) as u64)?;
         let mut out = vec![0u8; count * stride];
+        // SAFETY: `out` holds the `count * stride` bytes a decoder writes, `src` is read within its
+        // length, and `meshopt_shape` checked the count and stride each mode takes.
         let code = unsafe {
             match e["mode"].as_str() {
                 Some("ATTRIBUTES") => meshopt::ffi::meshopt_decodeVertexBuffer(out.as_mut_ptr().cast(), count, stride, src.as_ptr(), src.len()),
@@ -212,6 +214,8 @@ impl Packed<'_> {
             return Err("meshopt data could not be decoded".into());
         }
         // The filters work in place on the decoded vertices.
+        // SAFETY: `out` holds the `count` vertices of `stride` bytes a filter changes, and
+        // `meshopt_shape` checked the stride each filter takes.
         unsafe {
             let (ptr, n) = (out.as_mut_ptr().cast(), count);
             match e["filter"].as_str() {
@@ -474,6 +478,8 @@ mod tests {
     fn meshopt_views(views: usize, offset: u64) -> Vec<u8> {
         let (count, stride) = (4096usize, 16usize);
         let zeros = vec![0u8; count * stride];
+        // SAFETY: a plain calculation, then `zeros` holds `count * stride` bytes and `packed` the
+        // bound meshopt asked for.
         let mut packed = vec![0u8; unsafe { meshopt::ffi::meshopt_encodeVertexBufferBound(count, stride) }];
         let n = unsafe { meshopt::ffi::meshopt_encodeVertexBuffer(packed.as_mut_ptr(), packed.len(), zeros.as_ptr().cast(), count, stride) };
         // A triangle in plain floats, then the packed zeros.

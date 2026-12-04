@@ -400,6 +400,7 @@ mod tests {
         assert_eq!(meta.mode() & 0o7777, 0o640);
         if xattrs {
             let mut buf = [0u8; 16];
+            // SAFETY: two C strings ending in a zero, and a buffer of the length given.
             let n = unsafe { libc::getxattr(path.as_ptr(), attr.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
             assert_eq!(&buf[..n.max(0) as usize], b"kept");
         } else {
@@ -429,6 +430,7 @@ mod tests {
         assert_eq!((std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().mode() & 0o7777), (b"new".to_vec(), 0o640));
         if xattrs {
             let mut buf = [0u8; 16];
+            // SAFETY: two C strings ending in a zero, and a buffer of the length given.
             let n = unsafe { libc::getxattr(path.as_ptr(), attr.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
             assert_eq!(&buf[..n.max(0) as usize], b"kept");
         }

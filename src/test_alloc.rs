@@ -22,8 +22,11 @@ fn add(bytes: isize) {
 
 struct Counting;
 
+// SAFETY: every call goes to `System`, which keeps the promises of `GlobalAlloc`; only a count
+// is kept beside.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: what the caller promised, passed on to `System`.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             add(layout.size() as isize);
@@ -32,6 +35,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: what the caller promised, passed on to `System`.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             add(layout.size() as isize);
@@ -40,11 +44,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        // SAFETY: what the caller promised, passed on to `System`.
         unsafe { System.dealloc(p, layout) };
         add(-(layout.size() as isize));
     }
 
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        // SAFETY: what the caller promised, passed on to `System`.
         let q = unsafe { System.realloc(p, layout, size) };
         if !q.is_null() {
             add(size as isize - layout.size() as isize);
