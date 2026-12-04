@@ -358,49 +358,53 @@ impl App {
             return;
         }
         match answer {
-            Some(true) => {
-                let target = p.target.clone();
-                log!("edit: {:?} {target:?}", p.send);
-                let Some(job) = w.send_save(p.clone(), how, self.tx.clone()) else { return };
-                let (tx, ctx) = (self.tx.clone(), ctx.clone());
-                self.saving.insert(target.clone());
-                // The file saved last (the copy, or the original overwritten) is what the grid
-                // selects and the viewer shows once the editor is closed (issue #98); only if the
-                // grid still shows that place.
-                self.select_after = here.then(|| target.clone());
-                // "After saving" other than staying: closed once the file is written, as Save… on
-                // closing: the file saved selected as above, the viewer closed too for the
-                // thumbnails (`edit_saved`); a save that fails leaves the page open (issue #95,
-                // staying at first).
-                if self.settings.edit_after_save != crate::settings::AfterSave::Stay {
-                    w.closing = true;
-                }
-                if p.gone {
-                    w.note = Some((self.i18n.t("edit-copy-gone"), ctx.input(|i| i.time) + 8.0));
-                }
-                // Where it goes, at once (the button waits while it is sent); what it wrote once
-                // the file is made (`Msg::EditWritten`); the file written once sent (`edit_saved`).
-                if p.over { &mut w.overwritten } else { &mut w.copy }.start(target.clone());
-                self.rt.spawn(async move {
-                    let r = job.await;
-                    let _ = tx.send(crate::loader::replaced(target, r));
-                    ctx.request_repaint();
-                });
-                w.ready = None;
-                // Saved: closing asks nothing until something changes again (the page stays
-                // open after an overwrite too, user 2026-11-06). What counts as saved is the
-                // document written (`p.doc`, as at the click): a change made while the save was
-                // prepared stays to save (audit 5.2, #199).
-                if let Some(h) = &mut w.history {
-                    h.push(w.doc.clone());
-                    h.saved(p.doc.clone());
-                }
-            }
+            Some(true) => self.edit_save_confirmed(ctx, w, &p, how, here),
             Some(false) => {
                 w.ready = None;
                 w.closing = false;
             }
             None => {}
+        }
+    }
+
+    /// Yes in the confirmation of `edit_confirm`: the file `p` sent where it goes (`how`: where an
+    /// original overwritten goes; `here`: the grid still shows its place).
+    fn edit_save_confirmed(&mut self, ctx: &egui::Context, w: &mut Window, p: &Arc<Prepared>, how: Deletion, here: bool) {
+        let target = p.target.clone();
+        log!("edit: {:?} {target:?}", p.send);
+        let Some(job) = w.send_save(p.clone(), how, self.tx.clone()) else { return };
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.saving.insert(target.clone());
+        // The file saved last (the copy, or the original overwritten) is what the grid
+        // selects and the viewer shows once the editor is closed (issue #98); only if the
+        // grid still shows that place.
+        self.select_after = here.then(|| target.clone());
+        // "After saving" other than staying: closed once the file is written, as Save… on
+        // closing: the file saved selected as above, the viewer closed too for the
+        // thumbnails (`edit_saved`); a save that fails leaves the page open (issue #95,
+        // staying at first).
+        if self.settings.edit_after_save != crate::settings::AfterSave::Stay {
+            w.closing = true;
+        }
+        if p.gone {
+            w.note = Some((self.i18n.t("edit-copy-gone"), ctx.input(|i| i.time) + 8.0));
+        }
+        // Where it goes, at once (the button waits while it is sent); what it wrote once
+        // the file is made (`Msg::EditWritten`); the file written once sent (`edit_saved`).
+        if p.over { &mut w.overwritten } else { &mut w.copy }.start(target.clone());
+        self.rt.spawn(async move {
+            let r = job.await;
+            let _ = tx.send(crate::loader::replaced(target, r));
+            ctx.request_repaint();
+        });
+        w.ready = None;
+        // Saved: closing asks nothing until something changes again (the page stays
+        // open after an overwrite too, user 2026-11-06). What counts as saved is the
+        // document written (`p.doc`, as at the click): a change made while the save was
+        // prepared stays to save (audit 5.2, #199).
+        if let Some(h) = &mut w.history {
+            h.push(w.doc.clone());
+            h.saved(p.doc.clone());
         }
     }
 
