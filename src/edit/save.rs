@@ -27,8 +27,9 @@ pub enum Depth {
     HdrCut,
 }
 
-/// `name`, `lossy` and `depth` are read by the tests (the window takes them from `plan`).
-#[cfg_attr(not(test), allow(dead_code))]
+/// A save as the tests look at it: the file made (`save_keeping`) and what the Save window said
+/// of it before (`plan`).
+#[cfg(test)]
 #[derive(Debug)]
 pub struct Saved {
     pub data: Vec<u8>,
@@ -157,17 +158,21 @@ fn will_be_transparent(doc: &Doc, img: &DynamicImage, (w, h): (u32, u32)) -> boo
     })
 }
 
-/// The copy of `name` (the file `bytes`, decoded as `original`, or that resampled to the
-/// document's size: `resize::at_size`) with `doc` done to it. `word` is "edited" in the language
-/// of the interface (`edit-copy-word`), `taken` the names in the folder; `options` gives the
-/// fonts (`decode::usvg_options`).
+/// The copy of `name` with `doc` done to it and all its metadata, with what `plan` says of it:
+/// its name (`word` is "edited" in the language of the interface, `edit-copy-word`, `taken` the
+/// names in the folder), whether it is encoded with loss, the depth kept.
 #[cfg(test)]
 pub fn save(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String], options: &usvg::Options) -> Result<Saved, Error> {
-    save_keeping(doc, original, bytes, name, (word, taken), options, Keep::All)
+    let Plan { name: planned, lossy, depth, .. } = plan(doc, original, bytes, name, word, taken)?;
+    let data = save_keeping(doc, original, bytes, name, options, Keep::All)?;
+    Ok(Saved { data, name: planned, lossy, depth })
 }
 
-/// `save` with the metadata kept as `keep` says (#55), as `plan_keeping` planned it.
-pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (word, taken): (&str, &[String]), options: &usvg::Options, keep: Keep) -> Result<Saved, Error> {
+/// The copy of `name` (the file `bytes`, decoded as `original`, or that resampled to the
+/// document's size: `resize::at_size`) with `doc` done to it: the file itself, as `plan_keeping`
+/// planned it (its name, and what the Save window says of it, come from there). The metadata
+/// kept as `keep` says (#55); `options` gives the fonts (`decode::usvg_options`).
+pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, options: &usvg::Options, keep: Keep) -> Result<Vec<u8>, Error> {
     if animated(bytes, name) {
         return Err((ANIMATED, format!("{name}\u{1}")));
     }
@@ -176,16 +181,14 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (w
     // Flips and quarter turns alone: as the viewer's Save, a JPEG without re-encoding when its
     // size allows it, an Ultra HDR photo still HDR, a Motion Photo with its video.
     if keep == Keep::All && same.is_some() && only_turned(doc, size) && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes)) {
-        let (data, lossy) = crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref()).map_err(detail)?;
-        return Ok(Saved { data, name: copy_name(name, None, word, taken), lossy, depth: Depth::Kept });
+        return crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref()).map(|(data, _)| data).map_err(detail);
     }
     let original = super::resize::at_size(original, doc.scale);
     let mut o = Original::clone(&original).turned(doc.turn);
-    let (float, deep) = (is_float(&o.image), is_deep(&o.image));
+    let float = is_float(&o.image);
     let holes = edited(doc, &original.image, &mut o.image, options);
     if same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes) && keep != Keep::Nothing {
-        let data = crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail)?;
-        return Ok(Saved { data, name: copy_name(name, None, word, taken), lossy: true, depth: Depth::Kept });
+        return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail);
     }
     // As `plan` chose it (the confirmation said it before the file was made).
     let format = target(name, float, will_be_transparent(doc, &original.image, size));
@@ -197,10 +200,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, (w
     // A JPEG saved again as JPEG at its own quality and subsampling (not compressed harder a
     // second time); from another format at 95.
     let opts = if same == Some(Format::Jpeg) { crate::encode::jpeg_quality::like(bytes, opts) } else { opts };
-    let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !webp_lossless);
-    let data = o.alone().encode(&opts).map_err(detail)?;
-    let ext = if same.is_some() { None } else { Some(format.ext()) };
-    Ok(Saved { data, name: copy_name(name, ext, word, taken), lossy, depth: depth(float, deep, format) })
+    o.alone().encode(&opts).map_err(detail)
 }
 
 /// The format of the copy: the original's when EyeCanSee writes it back; otherwise (HEIC, JPEG

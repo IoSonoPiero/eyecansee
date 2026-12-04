@@ -161,7 +161,7 @@ pub(crate) fn make(p: &Prepared, name: &str) -> Result<Vec<u8>, source::Error> {
     if let Some(data) = &p.plan.data {
         return Ok(data.clone());
     }
-    crate::edit::save::save_keeping(&p.doc, &p.original, &p.bytes, name, (&p.word, &p.taken), &crate::decode::usvg_options(), p.keep).map(|s| s.data)
+    crate::edit::save::save_keeping(&p.doc, &p.original, &p.bytes, name, &crate::decode::usvg_options(), p.keep)
 }
 
 /// How a save ended: with the image kept on this computer if it could not be sent (`kept`).
@@ -611,7 +611,7 @@ mod tests {
             assert_eq!(i18n.save_failed(&(id, detail.clone())), i18n.t_args("save-failed", &[("detail", &i18n.t_plain("edit-animated", &[("name", "a.png")]))]), "{lang}");
         }
         // The file made once confirmed says it the same way.
-        let made = crate::edit::save::save_keeping(&Doc::new(8, 8, None), &original, &apng, "a.png", ("edited", &[]), &crate::decode::usvg_options(), Keep::All);
+        let made = crate::edit::save::save_keeping(&Doc::new(8, 8, None), &original, &apng, "a.png", &crate::decode::usvg_options(), Keep::All);
         assert_eq!(made.err(), Some((id, detail)));
     }
 

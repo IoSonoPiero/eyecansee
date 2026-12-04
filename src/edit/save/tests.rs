@@ -39,10 +39,9 @@ fn file(img: &DynamicImage, format: Format, webp_lossless: bool) -> Vec<u8> {
 fn saved(bytes: &[u8], name: &str, doc: &Doc) -> Saved {
     let original = Original::with_meta_of(crate::decode::decode_full(bytes, name).unwrap(), bytes, name);
     let out = save(doc, &original, bytes, name, "edited", &[name.to_string()], &options()).unwrap();
-    // The Save window asks before the file is made: what it says comes from `plan`, and must be
-    // what `save` then writes.
-    let p = plan(doc, &original, bytes, name, "edited", &[name.to_string()]).unwrap();
-    assert_eq!((&p.name, p.lossy, p.depth), (&out.name, out.lossy, out.depth), "{name}");
+    // The Save window asks before the file is made: the name it says comes from `plan`, and the
+    // file `save_keeping` then makes must be of the format that name says.
+    assert_eq!(image::guess_format(&out.data).ok(), image::ImageFormat::from_path(&out.name).ok(), "{name}: the file made is not what {} says", out.name);
     out
 }
 
