@@ -921,7 +921,7 @@ mod tests {
             // The whole picture: from its first row, all of them, as `resample_with` reads it.
             let (p, worst) = both(&grey, size, all, [16, 24], mitchell);
             assert_eq!((p.passes[0].offset, p.rows, p.passes[0].origin, p.passes[1].origin), (0, 60, 0.0, 0.0));
-            assert!(worst < 1e-3, "whole, mitchell {mitchell}: {worst} away");
+            assert!(worst < 1e-2, "whole, mitchell {mitchell}: {worst} away");
             for (what, uv, out) in [
                 ("top, step just above 1", part([0.2, 0.8], [0.0, 0.3]), [20, 17]),
                 ("middle, step just above 1", part([0.2, 0.8], [0.4, 0.6]), [20, 11]),
@@ -930,22 +930,24 @@ mod tests {
                 ("whole, step 10", all, [4, 6]),
             ] {
                 let (p, worst) = both(&grey, size, uv, out, mitchell);
-                assert!(worst < 1e-3, "{what}, mitchell {mitchell}: {worst} away, {p:?}");
+                assert!(worst < 1e-2, "{what}, mitchell {mitchell}: {worst} away, {p:?}");
             }
         }
         // As high as a texture can be: shown whole, all its rows and not more; its last tenth,
         // where the rows are counted near 8192. There the centres of the whole picture's
         // filter, near 7400, are f32 to about 5e-4 of a pixel, those of the passes from the
-        // first row read: up to 0.035 of 255 apart (4/12/2026); passes that read from one row
-        // off, or a reach cut short, are further apart (tried by changing `plan`).
+        // first row read: up to 0.04 of 255 apart (4/12/2026; elsewhere up to 0.0005). The
+        // limits leave five times as much or more, for another system's sine; passes that read
+        // from one row off, or with a reach cut short (2.3 apart), fail (tried by changing
+        // `plan`).
         let size = [4, 8192];
         let grey = noise(size);
         for mitchell in [false, true] {
             let (p, worst) = both(&grey, size, all, [1, 1000], mitchell);
             assert_eq!((p.passes[0].offset, p.rows), (0, 8192));
-            assert!(worst < 1e-3, "8192 whole, mitchell {mitchell}: {worst} away");
+            assert!(worst < 1e-2, "8192 whole, mitchell {mitchell}: {worst} away");
             let (p, worst) = both(&grey, size, part([0.0, 1.0], [0.9, 1.0]), [3, 700], mitchell);
-            assert!(p.passes[0].offset > 7000 && worst < 0.1, "8192, last tenth, mitchell {mitchell}: {worst} away, {p:?}");
+            assert!(p.passes[0].offset > 7000 && worst < 0.2, "8192, last tenth, mitchell {mitchell}: {worst} away, {p:?}");
         }
     }
 
