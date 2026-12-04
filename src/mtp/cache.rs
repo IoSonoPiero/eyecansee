@@ -130,4 +130,52 @@ mod tests {
         }
         assert!(same_name(&handles, "S/", "dcim") && !same_name(&handles, "S/", "a.jpg"));
     }
+
+    /// MC (audit 17/11, 2.31): a folder read whole that went away (renamed, moved, deleted) stayed
+    /// read whole under its old name, with nothing in it. A folder back under that name (renamed
+    /// back, restored from the trash, another one renamed to it) then had none of its files:
+    /// `taken` said "not there" without reading it, a file of the same name could be made again
+    /// next to it. On mtp-rs's virtual phone, made of folders of this computer.
+    #[test]
+    fn mc_a_folder_back_under_its_old_name_is_read_again() {
+        let _one = crate::mtp::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use super::super::Phone;
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-mc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (file, text) in [("X/A/x.jpg", "x"), ("X/A/sub/y.jpg", "y"), ("X/C/z.jpg", "z")] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        std::fs::create_dir_all(root.join("X/T")).unwrap();
+        let serial = format!("eyecansee-test-mc-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let phone = Phone::new(&serial);
+        let (x, a) = ("Internal storage/X/", "Internal storage/X/A/");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let found = rt.block_on(async {
+            let there = || async { (phone.exists(&format!("{a}x.jpg")).await, phone.exists(&format!("{a}sub/y.jpg")).await) };
+            // Both folders read whole: their files are there.
+            let first = there().await;
+            phone.rename(a, "B").await.unwrap();
+            phone.rename(&format!("{x}B/"), "A").await.unwrap();
+            let renamed = there().await;
+            phone.move_into(a, &format!("{x}T/"), "A").await.unwrap();
+            phone.move_into(&format!("{x}T/A/"), x, "A").await.unwrap();
+            let moved = there().await;
+            phone.delete(a).await.unwrap();
+            phone.rename(&format!("{x}C/"), "A").await.unwrap();
+            let other = phone.exists(&format!("{a}z.jpg")).await;
+            (first, renamed, moved, other)
+        });
+        drop(phone);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        let on_disk = (root.join("X/A/z.jpg").is_file(), root.join("X/A/x.jpg").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(on_disk, (true, false), "the folder C now named A, the first A deleted");
+        assert_eq!(found, ((true, true), (true, true), (true, true), true), "(first read, renamed back, moved back, another one renamed to it)");
+    }
 }
