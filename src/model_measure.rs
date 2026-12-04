@@ -3,9 +3,10 @@
 //! the point of the model under the pointer, for a distance between two points. In the file's units.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use crate::model::Mesh;
+use crate::model_view::background::Background;
 
 mod index;
 pub(crate) use index::Finder;
@@ -20,7 +21,7 @@ pub(crate) use index::tests::hills;
 pub(crate) struct Memo {
     /// By path, with the model they are of: `None` while being measured.
     by: HashMap<String, (Weak<Mesh>, Option<Sizes>)>,
-    done: Arc<Mutex<Vec<Measured>>>,
+    done: Background<Measured>,
 }
 
 /// Sizes measured in the background: the path and the model they are of.
@@ -30,7 +31,7 @@ impl Memo {
     /// The sizes of `mesh`, read from `path`: measured in a thread of their own the first time,
     /// `None` until then; `wake` when they are ready.
     pub(crate) fn get(&mut self, path: &str, mesh: &Arc<Mesh>, wake: impl FnOnce() + Send + 'static) -> Option<Sizes> {
-        for (p, of, s) in self.done.lock().unwrap().drain(..) {
+        for (p, of, s) in self.done.drain() {
             // A late result of a model read before under the same path is dropped.
             if let Some((was, sizes)) = self.by.get_mut(&p)
                 && was.ptr_eq(&of)
@@ -43,12 +44,8 @@ impl Memo {
         }
         self.by.retain(|_, (of, _)| of.strong_count() > 0);
         self.by.insert(path.to_string(), (Arc::downgrade(mesh), None));
-        let (done, path, mesh) = (self.done.clone(), path.to_string(), mesh.clone());
-        crate::logging::spawn_named("model-measure", move || {
-            let s = sizes(&mesh);
-            done.lock().unwrap().push((path, Arc::downgrade(&mesh), s));
-            wake();
-        });
+        let (path, mesh) = (path.to_string(), mesh.clone());
+        self.done.run("model-measure", move || (path, Arc::downgrade(&mesh), sizes(&mesh)), wake);
         None
     }
 
