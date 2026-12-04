@@ -319,7 +319,7 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if uri.contains(['&', '^', '"', '|', '<', '>']) {
-        return Err(format!("not an address for cmd: {uri}"));
+        return Err(said("default-app-bad-address", uri));
     }
     std::process::Command::new("cmd").args(["/C", "start", "", uri]).creation_flags(CREATE_NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string())
 }
@@ -522,7 +522,7 @@ pub fn apply(ready: &Ready) -> Result<(), String> {
         }
         // `Act::Update` opens the Store page instead (`in_store`).
         #[cfg(windows)]
-        Kind::Store => Err("the Microsoft Store installs its own updates".into()),
+        Kind::Store => Err(said("update-store-own", "")),
     }
 }
 
