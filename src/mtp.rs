@@ -651,7 +651,15 @@ impl Phone {
                 return Err((NOT_MADE, path.to_string()));
             }
             let made = format!("{tmp}{name}");
-            undo::finish(cancel.load(Ordering::Relaxed), self.remove_copy(&tmp, name, h), self.move_into(&made, &dir, source::name(dest))).await
+            let moved = async {
+                // Asked after the last `settle`: an object of someone else told meanwhile still
+                // leaves the folder unread at the next one.
+                let whole = self.complete.lock().unwrap().contains(&dir);
+                self.move_into(&made, &dir, source::name(dest)).await?;
+                self.moved_in(whole, &dir, dest, h);
+                Ok(())
+            };
+            undo::finish(cancel.load(Ordering::Relaxed), self.remove_copy(&tmp, name, h), moved).await
         }
         .await;
         // Not from a phone that answers nothing now: the folder is left for the next copy here.

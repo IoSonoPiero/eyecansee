@@ -8,6 +8,8 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+use mtp_rs::mtp::ObjectHandle;
+
 use super::{Phone, COPY_DIR};
 use crate::source::{self, Error};
 
@@ -46,6 +48,17 @@ impl Phone {
             self.names(dir).await?;
         }
         Ok(super::cache::same_name(&self.handles.lock().unwrap(), dir, source::name(path)))
+    }
+
+    /// The copy `h` moved from the hidden folder into `dir` as `dest`. A folder read whole before
+    /// the move (`whole`) stays so, with the copy in it under the handle the move keeps (as
+    /// `rename` keeps it): the next file of a paste into its own folder read the folder again
+    /// (R10: 20 files, 41 listings). Not read whole: read at its next use, as before.
+    pub(super) fn moved_in(&self, whole: bool, dir: &str, dest: &str, h: ObjectHandle) {
+        if whole {
+            self.handles.lock().unwrap().insert(dest.to_string(), h);
+            self.complete.lock().unwrap().insert(dir.to_string());
+        }
     }
 }
 
