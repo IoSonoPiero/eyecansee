@@ -6,10 +6,10 @@
 //! 4096). The header is walked the way ImageMagick 7.1.2 reads it (`coders/xcf.c`), so the layers
 //! counted are those it would read. ImageMagick also holds about 48 KB for every layer whatever
 //! its size (5000 layers of 100 x 100, a file of about 20 KB: 1 GB), so each layer counts at least
-//! `LEAST` pixels, which holds the layers to 8192 (audit 27/11, R11, Q14).
+//! `LEAST` pixels, which holds the layers to 2048 (audit 27/11, R11, Q14, Q16).
 
-/// The fewest pixels a layer counts for: 256 x 256, so 8192 layers at most.
-const LEAST: u64 = 256 * 256;
+/// The fewest pixels a layer counts for: 512 x 512, so 2048 layers at most.
+const LEAST: u64 = 512 * 512;
 
 /// The layers of `xcf`, refused when their pixels together go beyond the ceiling of `pixel_limit`;
 /// each layer counts at least `LEAST` pixels; the error says the size of the canvas. A header that
