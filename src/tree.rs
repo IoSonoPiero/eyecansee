@@ -660,6 +660,50 @@ fn next_on_path(dir: &str, open: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use crate::devices::Device;
+
+    fn disk(path: &str, internal: bool) -> Device {
+        Device { name: "Stick".into(), path: path.into(), phone: false, serial: None, block: None, internal }
+    }
+
+    /// A folder of a USB stick goes under the stick, not under "This computer" too, on Linux
+    /// and on Windows (WD: `E:\prova-377` under both, prova W3 of 4/12).
+    #[test]
+    fn a_stick_folder_only_under_the_stick() {
+        let at = |k: &str, v: &str| (k.to_string(), v.to_string());
+        // As stored on Windows: the source's base ("E:\\") and the folder ("prova-377/").
+        let last = HashMap::from([at("E:\\", "E:\\prova-377/"), at("C:\\", "C:\\prova-377/Foto/")]);
+        let devices = [disk("E:\\", false), disk("C:\\", true)];
+        assert_eq!(super::computer_folders(&last, &devices, "C:\\Users\\me"), ["C:\\prova-377/Foto/"]);
+        // Linux: the stick's mount point.
+        let last = HashMap::from([at("/run/media/me/STICK/", "/run/media/me/STICK/DCIM/"), at("/", "/home/me/Pictures/")]);
+        let devices = [disk("/run/media/me/STICK/", false)];
+        assert_eq!(super::computer_folders(&last, &devices, "/home/me"), ["/home/me/Pictures/"]);
+        // Unplugged, or never a device: under "This computer".
+        assert_eq!(super::computer_folders(&last, &[], "/home/me").len(), 2);
+        // An unmounted partition has no path: it holds nothing.
+        let unmounted = Device { block: Some("/dev/sdb1".into()), ..disk("", false) };
+        assert_eq!(super::computer_folders(&last, &[unmounted], "/home/me").len(), 2);
+    }
+
+    /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
+    /// its root, on Linux and on Windows (WU, Piero 4/12); a phone opened directly has its own
+    /// way back (`open_back`).
+    #[test]
+    fn a_stick_opens_at_its_last_folder() {
+        let at = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let last = HashMap::from([at("E:\\", "E:\\prova-377/"), at("/run/media/me/STICK/", "/run/media/me/STICK/DCIM/")]);
+        let start = |path: &str, there: bool| super::disk_start(&last, path, |_| there);
+        assert_eq!(start("E:\\", true).as_deref(), Some("E:\\prova-377/"));
+        assert_eq!(start("E:\\", false).as_deref(), Some("E:\\"), "a folder gone: the root");
+        assert_eq!(start("F:\\", true).as_deref(), Some("F:\\"), "nothing remembered there");
+        assert_eq!(start("/run/media/me/STICK/", true).as_deref(), Some("/run/media/me/STICK/DCIM/"));
+        assert_eq!(start("/run/media/me/STICK/", false).as_deref(), Some("/run/media/me/STICK/"));
+        assert_eq!(start("mtp://SERIAL1234/", true), None);
+    }
+
     #[test]
     fn way_down_to_the_open_folder() {
         assert_eq!(super::next_on_path("", "home/me/Foto/"), "home/");
