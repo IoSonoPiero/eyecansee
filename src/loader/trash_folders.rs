@@ -156,7 +156,7 @@ mod tests {
                 match rx.try_recv() {
                     Ok(Msg::At(_, m)) if matches!(*m, Msg::Restored(..) | Msg::Deleted(..)) => return *m,
                     Ok(_) => {}
-                    Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => tokio::time::sleep(std::time::Duration::from_millis(1)).await,
                     Err(e) => panic!("{e}"),
                 }
             }
@@ -260,5 +260,115 @@ mod tests {
         assert!(restore("r.CR2").is_ok(), "the sidecar deleted meanwhile is not looked for");
         assert!(p.join("r.CR2").exists() && !p.join("r.CR2.xmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A small JPEG photo, `n` its width: each name its own content.
+    fn jpeg(n: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8 + n, 8, image::Rgb([40, 120, 200])).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    }
+
+    /// Restore all on a real source (audit 28/11, R8, tried live), as the app does it and as
+    /// `audit_r8_restore_all_reads_each_folder_once` here: in a new folder
+    /// `EyeCanSee-restore-test-<seconds>/` of `top`, deleted at the end even when the test fails.
+    /// Photos, a RAW photo with its sidecar and a photo whose name is taken meanwhile, put in
+    /// EyeCanSee's trash of the folder (`sidecar_follow::delete`); on a phone (`android`) also
+    /// two files of Android's trash, one of a taken name. Prints the folders read for each item.
+    fn restore_all_live(what: &str, open: impl FnOnce(&tokio::runtime::Runtime) -> (Store, String, String), android: bool) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (op, top, base) = open(&rt);
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let own = format!("EyeCanSee-restore-test-{secs}");
+        let dir = format!("{top}{own}/");
+        println!("{what}: {base}{dir}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), op.clone(), base, tx, egui::Context::default());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| restore_all_in(what, &rt, &loader, &rx, &dir, android)));
+        let cleaned = rt.block_on(op.delete(&dir, source::Deletion::Permanent));
+        let left = rt.block_on(op.names(&top)).map(|n| n.contains(&own));
+        println!("{what}: test folder deleted: {:?}, still in {top:?}: {left:?}", cleaned.is_ok());
+        if let Err(p) = outcome {
+            std::panic::resume_unwind(p);
+        }
+        cleaned.unwrap();
+        assert_eq!(left, Ok(false), "the test folder is gone");
+    }
+
+    /// The steps of `restore_all_live` in `dir`.
+    fn restore_all_in(what: &str, rt: &tokio::runtime::Runtime, loader: &Loader, rx: &std::sync::mpsc::Receiver<Msg>, dir: &str, android: bool) {
+        use crate::replace::write_whole;
+        let op = &loader.op;
+        let at = |n: &str| format!("{dir}{n}");
+        let trash = at(&format!("{TRASH_DIR}/"));
+        let photos = ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m.jpg"];
+        let mut put: Vec<(String, Vec<u8>)> = photos.iter().zip(0..).map(|(n, i)| (n.to_string(), jpeg(i))).collect();
+        put.push(("r.CR2".into(), b"raw".to_vec()));
+        put.push(("r.CR2.xmp".into(), b"sidecar".to_vec()));
+        let android_files = [(".trashed-1700000000-m.jpg", jpeg(10)), (".trashed-1700000000-x.jpg", jpeg(11))];
+        rt.block_on(async {
+            op.create_dir(dir).await?;
+            for (n, data) in &put {
+                write_whole(op, &at(n), data.clone()).await?;
+            }
+            let mut folders = crate::sidecar_follow::Folders::new();
+            for n in photos.iter().chain(&["r.CR2"]) {
+                crate::sidecar_follow::delete(op, &at(n), source::Deletion::TrashFolder, &mut folders).await?;
+            }
+            write_whole(op, &at("m.jpg"), jpeg(20)).await?;
+            for (n, data) in android_files.iter().filter(|_| android) {
+                write_whole(op, &at(n), data.clone()).await?;
+            }
+            Ok::<_, source::Error>(())
+        })
+        .unwrap();
+        let sorted = |d: &str| {
+            let mut v: Vec<String> = rt.block_on(op.names(d)).unwrap().into_iter().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(sorted(&trash), ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m.jpg", "r.CR2", "r.CR2.xmp"], "in the trash, the sidecar with its RAW photo");
+        let reads = restore_all(rt, loader, rx, &trash);
+        println!("{what}: folders read for each item {reads:?}, {} in all", reads.iter().map(|r| r.1).sum::<usize>());
+        // Every name back, the taken one kept both; nothing replaced; the trash gone.
+        let mut want: Vec<(&str, Vec<u8>)> = photos[..5].iter().zip(0..).map(|(n, i)| (*n, jpeg(i))).collect();
+        want.extend([("m.jpg", jpeg(20)), ("m (2).jpg", jpeg(5)), ("r.CR2", b"raw".to_vec()), ("r.CR2.xmp", b"sidecar".to_vec())]);
+        if android {
+            want.extend([("m (3).jpg", jpeg(10)), ("x.jpg", jpeg(11))]);
+        }
+        want.sort_by(|a, b| a.0.cmp(b.0));
+        assert_eq!(sorted(dir), want.iter().map(|w| w.0).collect::<Vec<_>>(), "the folder after Restore all");
+        for (n, data) in &want {
+            assert!(rt.block_on(op.read(&at(n))).unwrap() == *data, "{n}: not its own content");
+        }
+    }
+
+    /// `restore_all_live` on a real SFTP server: `EYECANSEE_SFTP=sftp://user:password@host:port/`
+    /// (only a server for tests), `cargo test restore_all_sftp_live -- --ignored --nocapture --exact`.
+    #[test]
+    #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
+    fn restore_all_sftp_live() {
+        restore_all_live("sftp", |rt| rt.block_on(crate::kept::tests::server("EYECANSEE_SFTP")), false);
+    }
+
+    /// The same on a real FTP server, `EYECANSEE_FTP=ftp://user:password@host/`.
+    #[test]
+    #[ignore = "needs a real FTP server: EYECANSEE_FTP"]
+    fn restore_all_ftp_live() {
+        restore_all_live("ftp", |rt| rt.block_on(crate::kept::tests::server("EYECANSEE_FTP")), false);
+    }
+
+    /// The same on a phone (`EYECANSEE_MTP=<serial>`, EyeCanSee closed), in its first storage,
+    /// with Android's trashed files too.
+    #[test]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
+    fn restore_all_mtp_live() {
+        let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
+        let open = |rt: &tokio::runtime::Runtime| {
+            let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+            let first = rt.block_on(op.list("")).unwrap().dirs[0].clone();
+            (op, first, format!("mtp://{serial}/"))
+        };
+        restore_all_live("mtp", open, true);
     }
 }

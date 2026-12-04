@@ -473,12 +473,20 @@ pub(crate) mod tests {
     /// The server of EYECANSEE_SFTP or EYECANSEE_FTP, the test folder in its home, its address
     /// without the password.
     pub(crate) async fn server_dir(secs: u64) -> (Store, String, String) {
-        let url = std::env::var("EYECANSEE_SFTP").or_else(|_| std::env::var("EYECANSEE_FTP")).expect("EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP");
+        let var = if std::env::var("EYECANSEE_SFTP").is_ok() { "EYECANSEE_SFTP" } else { "EYECANSEE_FTP" };
+        let (op, top, base) = server(var).await;
+        (op, format!("{top}eyecansee-edit-test-{secs}/"), base)
+    }
+
+    /// The server of the variable `var` (EYECANSEE_SFTP or EYECANSEE_FTP), the folder where the
+    /// tests make theirs (its home, or the folder of the address), its address without the password.
+    pub(crate) async fn server(var: &str) -> (Store, String, String) {
+        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
         {
             let mut s = source::open(&url).unwrap();
             // A key with a passphrase, as a saved server has it (never the system's agent):
             // EYECANSEE_SSH_KEY and EYECANSEE_SSH_PASSPHRASE, never written to a file.
-            if let (Ok(key), Ok(passphrase)) = (std::env::var("EYECANSEE_SSH_KEY"), std::env::var("EYECANSEE_SSH_PASSPHRASE")) {
+            if let (true, Ok(key), Ok(passphrase)) = (url.starts_with("sftp:"), std::env::var("EYECANSEE_SSH_KEY"), std::env::var("EYECANSEE_SSH_PASSPHRASE")) {
                 let u = url::Url::parse(&url).unwrap();
                 let target = crate::sftp::Target { user: u.username().into(), host: u.host_str().unwrap().into(), port: u.port(), password: None, key: Some((key.into(), passphrase)), saved: true };
                 s.op = Store::Sftp(crate::sftp::Server::shared(target));
@@ -488,9 +496,9 @@ pub(crate) mod tests {
                 Store::Ftp(server) => server.home().await.unwrap(),
                 _ => panic!("not a server"),
             };
-            let dir = format!("{}eyecansee-edit-test-{secs}/", if s.home { &home } else { &s.dir });
+            let top = if s.home { home } else { s.dir };
             // The address without its password, as the app keeps it (`Source::base`).
-            (s.op, dir, s.base)
+            (s.op, top, s.base)
         }
     }
 
