@@ -225,39 +225,7 @@ impl Loader {
     /// being created), stopping at the first error; the thumbnails go too.
     pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
         let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
-        self.rt.spawn(async move {
-            let mut folders = crate::sidecar_follow::Folders::new();
-            'all: for path in paths {
-                // Emptying a trash: the folder (if it is there at all), then Android's trashed
-                // files of its folder. The view leaves the trash at the folder's message.
-                let (missing, items) = if source::is_trash(&path) {
-                    let (exists, android) = trash_contents(&op, &path).await;
-                    (!exists, std::iter::once(path.clone()).chain(android).collect())
-                } else {
-                    (false, vec![path])
-                };
-                for (i, path) in items.into_iter().enumerate() {
-                    // What a Restore all read is no longer true (`trash_folders::Run`).
-                    let mut restoring = run.lock().await;
-                    let r = if i == 0 && missing { Ok(()) } else { crate::sidecar_follow::delete(&op, &path, how, &mut folders).await };
-                    restoring.clear();
-                    drop(restoring);
-                    let failed = r.is_err();
-                    if !failed {
-                        thumbcache::delete(&base, &path);
-                    }
-                    let trash = source::trash_of(&path);
-                    let _ = tx.send(at(&base, Msg::Deleted(path, how, r)));
-                    if !failed && source::is_trash(&trash) {
-                        drop_empty_trash(&op, &base, trash, &tx).await;
-                    }
-                    ctx.request_repaint();
-                    if failed {
-                        break 'all;
-                    }
-                }
-            }
-        });
+        self.rt.spawn(async move { delete_items(&op, &base, paths, how, &tx, &ctx, &run).await });
     }
 
     pub fn rename(&self, path: String, new_name: String) {
@@ -643,6 +611,41 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
     move |rel| {
         let path = crate::model::sibling_path(&model, rel)?;
         rt.block_on(op.read(&path)).ok()
+    }
+}
+
+/// The work of `Loader::delete`, item after item.
+async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::Deletion, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
+    let mut folders = crate::sidecar_follow::Folders::new();
+    'all: for path in paths {
+        // Emptying a trash: the folder (if it is there at all), then Android's trashed
+        // files of its folder. The view leaves the trash at the folder's message.
+        let (missing, items) = if source::is_trash(&path) {
+            let (exists, android) = trash_contents(op, &path).await;
+            (!exists, std::iter::once(path.clone()).chain(android).collect())
+        } else {
+            (false, vec![path])
+        };
+        for (i, path) in items.into_iter().enumerate() {
+            // What a Restore all read is no longer true (`trash_folders::Run`).
+            let mut restoring = run.lock().await;
+            let r = if i == 0 && missing { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
+            restoring.clear();
+            drop(restoring);
+            let failed = r.is_err();
+            if !failed {
+                thumbcache::delete(base, &path);
+            }
+            let trash = source::trash_of(&path);
+            let _ = tx.send(at(base, Msg::Deleted(path, how, r)));
+            if !failed && source::is_trash(&trash) {
+                drop_empty_trash(op, base, trash, tx).await;
+            }
+            ctx.request_repaint();
+            if failed {
+                break 'all;
+            }
+        }
     }
 }
 
