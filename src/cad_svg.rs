@@ -240,6 +240,36 @@ mod tests {
     use resvg::{tiny_skia, usvg};
     use crate::cad::{Anchor, Baseline, Drawing, Item, Stroke};
 
+    /// Audit 6.23: `Placement::uv` is `point` backwards; the picture's corners are the drawing's
+    /// top left and bottom right.
+    #[test]
+    fn audit_6_23_placement_both_ways() {
+        let p = super::Placement { origin: [10.0, 200.0], scale: 4.0, size: [800.0, 400.0] };
+        assert_eq!(p.point([0.0, 0.0]), [10.0, 200.0]);
+        assert_eq!(p.point([1.0, 1.0]), [210.0, 100.0]);
+        for uv in [[0.25, 0.5], [0.75, 0.125], [-0.5, 1.5]] {
+            assert_eq!(p.uv(p.point(uv)), uv);
+        }
+    }
+
+    /// Audit 6.23: the width and the dashes of a line as written in the SVG.
+    #[test]
+    fn audit_6_23_stroke_attributes() {
+        let s = |dash: &[f64], weight: f32, scale: f64| super::stroke_attributes(&Stroke { dash: dash.to_vec(), weight }, scale, 1.0);
+        // The thinnest, continuous: nothing to write.
+        assert_eq!(s(&[], 0.0, 1.0), "");
+        // Twice the thinnest weight: twice as wide.
+        assert_eq!(s(&[], 2.0 * crate::cad::THIN, 1.0), r#" stroke-width="2.00""#);
+        // Dashes at the picture's scale.
+        assert_eq!(s(&[5.0, -5.0], 0.0, 10.0), r#" stroke-dasharray="50.00 50.00""#);
+        // Too fine to see: continuous.
+        assert_eq!(s(&[5.0, -5.0], 0.0, 0.1), "");
+        // A leading gap after a dot, a closing gap after a trailing dash.
+        assert_eq!(s(&[-2.0, 3.0], 0.0, 10.0), r#" stroke-dasharray="0.01 20.00 30.00 0.01""#);
+        // Equal neighbours joined.
+        assert_eq!(s(&[2.0, 3.0, -1.0], 0.0, 10.0), r#" stroke-dasharray="50.00 10.00""#);
+    }
+
     /// A grid of `n` × `n` short lines, 10 units apart.
     fn grid(n: usize) -> Drawing {
         let line = |x: f64, y: f64| Item::Line { pts: vec![[x, y], [x + 5.0, y + 5.0]], color: [200; 3], fill: None, stroke: Stroke::default() };
