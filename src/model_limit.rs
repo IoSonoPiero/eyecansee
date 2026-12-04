@@ -538,6 +538,10 @@ mod tests {
         let big = crate::model_3mf::Unpacked::with(0, crate::model_3mf::MAX_UNPACKED, u64::MAX).spend(u64::MAX).unwrap_err();
         assert_eq!(both(&big).0, "Unpacked, the file would take more than 2 GB, too much to open.");
         assert_eq!(both(&big).1, "Decompresso, il file occuperebbe più di 2 GB, troppo per aprirlo.");
+        // A limit that is not whole GB is said in MB.
+        let mb = crate::model_3mf::Unpacked::new(1500 << 20).spend(u64::MAX).unwrap_err();
+        assert_eq!(both(&mb).0, "Unpacked, the file would take more than 1500 MB, too much to open.");
+        assert_eq!(both(&mb).1, "Decompresso, il file occuperebbe più di 1500 MB, troppo per aprirlo.");
         let ratio = crate::model_3mf::Unpacked::with(1000, crate::model_3mf::MAX_UNPACKED, 0).spend(1 << 20).unwrap_err();
         assert_eq!(both(&ratio).0, "Unpacked, the file would be more than 100 times larger, too much to open.");
         assert_eq!(both(&ratio).3.as_deref(), Some("decompresso, più di 100 volte più grande"));
