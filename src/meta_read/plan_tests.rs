@@ -260,3 +260,41 @@ fn jpeg_with_bytes_between_segments_whole() {
     s.fill(0, &bytes);
     assert_eq!(planner("a.jpg").unwrap()(&s), Plan::Whole);
 }
+
+/// What `jpeg::head` gives on cut and odd JPEGs (audit 3.17; it reads a `Sparse` and is not one
+/// of the readers made to use `ultrahdr::segments`): like `save_back::jpeg_end`, and unlike that
+/// one, it passes over fill bytes (0xFF before a marker) and markers without a length (TEM,
+/// restarts); an EOI or a SOI before the scan, a byte that is not 0xFF, lengths 0 and 1, a
+/// segment or a marker cut by the end of the file: read whole. Bytes not read yet: needed.
+#[test]
+fn jpeg_head_of_cut_and_odd_files() {
+    use super::Stop;
+    use super::jpeg::head;
+    let file = |before: &[u8]| [&[0xFF, 0xD8][..], before, &[0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xDA, 0, 2, 7, 7]].concat();
+    let read = |b: &[u8]| {
+        let mut s = Sparse::new(b.len(), 0);
+        s.fill(0, b);
+        head(&s, 0)
+    };
+    assert_eq!(read(&file(&[])), Ok((12, vec![(0xE0, 2, 8)])));
+    for before in [&[0xFF][..], &[0xFF, 0x01], &[0xFF, 0xD5]] {
+        let at = 2 + before.len();
+        assert_eq!(read(&file(before)), Ok((at + 10, vec![(0xE0, at, at + 6)])), "{before:?}");
+    }
+    assert_eq!(read(&file(&[0xFF, 0xFE, 0, 2])), Ok((16, vec![(0xFE, 2, 6), (0xE0, 6, 12)])));
+    for before in [&[0xFF, 0x00][..], &[0xFF, 0xD8], &[0xFF, 0xD9], &[0], &[0xFF, 0xFE, 0, 0], &[0xFF, 0xFE, 0, 1]] {
+        assert_eq!(read(&file(before)), Err(Stop::Whole), "{before:?}");
+    }
+    assert_eq!(read(&[&[0, 0][..], &file(&[])[2..]].concat()), Err(Stop::Whole), "no SOI");
+    // Cut before the end of the scan header.
+    let whole = file(&[]);
+    for n in 0..12 {
+        assert_eq!(read(&whole[..n]), Err(Stop::Whole), "cut at {n}");
+    }
+    // Bytes not read yet: the length, then the segment.
+    let mut s = Sparse::new(whole.len(), 0);
+    s.fill(0, &whole[..4]);
+    assert_eq!(head(&s, 0), Err(Stop::Need(4..6)));
+    s.fill(4, &whole[4..6]);
+    assert_eq!(head(&s, 0), Err(Stop::Need(2..8)));
+}

@@ -461,6 +461,41 @@ pub(crate) mod tests {
         }
     }
 
+    /// What `segments` gives on cut and odd files, fixed before the other readers of JPEG
+    /// segments were made to use it (audit 3.17). It reads from the third byte on without looking
+    /// at the first two, stops at the first byte that is not 0xFF, and reads every marker as one
+    /// with a length: a fill byte (0xFF before a marker) ends the list, an EOI or a restart marker
+    /// followed by two bytes that fit is taken as a segment.
+    #[test]
+    fn segments_of_cut_and_odd_files() {
+        for n in 0..=4 {
+            assert_eq!(segments(&[0xFF, 0xD8, 0xFF, 0xE1][..n]), [], "{n} bytes");
+        }
+        let two = [0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0xFF, 0xE1, 0, 2];
+        let cases: [(&[u8], &[(u8, usize, usize)]); 10] = [
+            // No SOI: not looked at.
+            (&[0, 0, 0xFF, 0xE1, 0, 2], &[(0xE1, 2, 6)]),
+            // The next segment ends past the file, or the file ends in its marker or length.
+            (&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0xFF, 0xE2, 0, 9, 1], &[(0xE1, 2, 6)]),
+            (&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0xFF, 0xE2, 0], &[(0xE1, 2, 6)]),
+            (&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0xFF], &[(0xE1, 2, 6)]),
+            // A byte that is not 0xFF between segments.
+            (&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2, 0, 0xFF, 0xE2, 0, 2], &[(0xE1, 2, 6)]),
+            // A fill byte: 0xFF read as the marker, the real marker as half of a length too long.
+            (&[0xFF, 0xD8, 0xFF, 0xFF, 0xE1, 0, 2, 0xFF, 0xE2, 0, 2], &[]),
+            // EOI and a restart marker before the scan, followed by bytes that fit as a length.
+            (&[0xFF, 0xD8, 0xFF, 0xD9, 0, 2, 0xFF, 0xE1, 0, 2], &[(0xD9, 2, 6), (0xE1, 6, 10)]),
+            (&[0xFF, 0xD8, 0xFF, 0xD0, 0, 2, 0xFF, 0xE1, 0, 2], &[(0xD0, 2, 6), (0xE1, 6, 10)]),
+            // The scan header ends the list, whatever follows.
+            (&[0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 0xFF, 0xE1, 0, 2], &[]),
+            // Segments of length 2 have no content and are listed.
+            (&two, &[(0xE1, 2, 6), (0xE1, 6, 10)]),
+        ];
+        for (k, (bytes, want)) in cases.iter().enumerate() {
+            assert_eq!(segments(bytes), *want, "case {k}");
+        }
+    }
+
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 4) as u8, (y * 4) as u8, 50])));
         let mut v = Vec::new();

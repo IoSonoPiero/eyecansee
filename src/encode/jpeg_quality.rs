@@ -165,6 +165,52 @@ pub(crate) mod tests {
         assert_eq!((o.jpeg_quality, o.chroma), (92, Chroma::Quarter));
     }
 
+    /// A JPEG written by hand: SOI, `before`, a table of sevens (id 0), a frame header of three
+    /// components sampled 2×2, 1×1 and 1×1, then `after`.
+    fn by_hand(before: &[u8], after: &[u8]) -> Vec<u8> {
+        let dqt = [&[0xFF, 0xDB, 0, 67, 0][..], &[7; 64]].concat();
+        let sof = [0xFF, 0xC0, 0, 17, 8, 0, 16, 0, 16, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+        [&[0xFF, 0xD8][..], before, &dqt, &sof, after].concat()
+    }
+
+    /// What `read` gives on cut and odd files, fixed before it was made to use
+    /// `ultrahdr::segments` (audit 3.17): the tables and the sampling only when the frame header
+    /// is reached, `None` for anything cut or out of place before it. Every marker is read as one
+    /// with a length: a fill byte (0xFF before a marker) gives `None`, a restart marker followed by
+    /// two bytes that fit is passed over as a segment; an EOI before the frame header gives `None`
+    /// even when a good table and frame header follow it.
+    #[test]
+    fn read_of_cut_and_odd_files() {
+        let good = Some((vec![(0, [7; 64])], vec![(2, 2), (1, 1), (1, 1)]));
+        let sos = [0xFF, 0xDA, 0, 2];
+        assert_eq!(read(&by_hand(&[], &sos)), good);
+        // An empty comment, a restart marker with a length, anything cut after the frame header.
+        for before in [&[0xFF, 0xFE, 0, 2][..], &[0xFF, 0xD0, 0, 2]] {
+            assert_eq!(read(&by_hand(before, &sos)), good, "{before:?}");
+        }
+        assert_eq!(read(&by_hand(&[], &[0xFF, 0xE1, 0, 99])), good);
+        assert_eq!(read(&by_hand(&[], &[0])), good);
+        // A fill byte, a byte that is not 0xFF, lengths 0 and 1, a scan or an EOI before the table.
+        for before in [&[0xFF][..], &[0], &[0xFF, 0xFE, 0, 0], &[0xFF, 0xFE, 0, 1], &[0xFF, 0xDA, 0, 2], &[0xFF, 0xD9, 0, 2]] {
+            assert_eq!(read(&by_hand(before, &sos)), None, "{before:?}");
+        }
+        // No SOI.
+        let whole = by_hand(&[], &sos);
+        assert_eq!(read(&[&[0, 0][..], &whole[2..]].concat()), None);
+        // Cut in the table, in the frame header's marker, length or content.
+        for n in [3, 4, 5, 10, 71, 72, 73, 75, 89] {
+            assert_eq!(read(&whole[..n]), None, "cut at {n}");
+        }
+        assert_eq!(read(&whole[..90]), good, "whole frame header");
+        // A table shorter than its 64 values; a frame header shorter than its three components.
+        let mut short = whole.clone();
+        short[5] = 12;
+        assert_eq!(read(&short), None);
+        let mut short = whole.clone();
+        short[74] = 11;
+        assert_eq!(read(&short), None);
+    }
+
     /// "Save in another format" proposes what the original had (`Original::jpeg`): a JPEG at 92
     /// and 4:4:4 gives both; a PNG nothing (the window keeps 90 and 4:2:0).
     #[test]

@@ -317,4 +317,56 @@ mod tests {
         }
         assert!(crate::save_back::turned_file(b"", "x.gif", Turn::default()).is_err());
     }
+
+    /// An APP1 EXIF segment whose only tag is the orientation, 6 (turn a quarter clockwise).
+    const EXIF6: [u8; 36] = [
+        0xFF, 0xE1, 0, 34, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+    ];
+
+    /// Where the orientation's value is in `EXIF6`.
+    const VALUE: usize = 28;
+
+    /// `jpeg` after `upright_exif`, with the place of the orientation it set to 1 (upright), if
+    /// any.
+    fn upright(jpeg: &[u8]) -> (Vec<u8>, Option<usize>) {
+        let mut out = jpeg.to_vec();
+        upright_exif(&mut out, 16, 16);
+        let changed: Vec<usize> = (0..jpeg.len()).filter(|&i| out[i] != jpeg[i]).collect();
+        match changed.as_slice() {
+            [] => (out, None),
+            [at] if jpeg[*at] == 6 && out[*at] == 1 => (out, Some(*at)),
+            _ => panic!("other bytes changed: {changed:?}"),
+        }
+    }
+
+    /// What `upright_exif` does on cut and odd files, fixed before it was made to use
+    /// `ultrahdr::segments` (audit 3.17): the first EXIF segment before the scan is set upright,
+    /// anything cut or out of place before it leaves the file as it was. Every marker is read as
+    /// one with a length: after a fill byte (0xFF before a marker) nothing changes, a restart
+    /// marker or an EOI followed by two bytes that fit is passed over as a segment.
+    #[test]
+    fn upright_exif_of_cut_and_odd_files() {
+        let soi = [0xFF, 0xD8];
+        let xmp = [&[0xFF, 0xE1, 0, 11][..], b"http://ns"].concat();
+        let file = |before: &[u8]| [&soi[..], before, &EXIF6, &[0xFF, 0xDA, 0, 2]].concat();
+        // First, after an XMP, after empty segments and markers read with a length.
+        for before in [&[][..], &xmp, &[0xFF, 0xFE, 0, 2], &[0xFF, 0xD0, 0, 2], &[0xFF, 0xD9, 0, 2]] {
+            assert_eq!(upright(&file(before)).1, Some(2 + before.len() + VALUE), "{before:?}");
+        }
+        // Only the first of two.
+        let two = [&soi[..], &EXIF6, &EXIF6].concat();
+        assert_eq!(upright(&two).1, Some(2 + VALUE));
+        // After the scan, a fill byte, a byte that is not 0xFF: nothing changes.
+        for before in [&[0xFF, 0xDA, 0, 2][..], &[0xFF], &[0]] {
+            assert_eq!(upright(&file(before)).1, None, "{before:?}");
+        }
+        // The EXIF segment cut, or the file cut in its marker or length.
+        let whole = [&soi[..], &EXIF6].concat();
+        for n in [0, 1, 2, 3, 4, 5, 30, 37] {
+            assert_eq!(upright(&whole[..n]).1, None, "cut at {n}");
+        }
+        assert_eq!(upright(&whole).1, Some(2 + VALUE));
+        // No SOI: not looked at.
+        assert_eq!(upright(&[&[0, 0][..], &EXIF6].concat()).1, Some(2 + VALUE));
+    }
 }

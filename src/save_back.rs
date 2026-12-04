@@ -335,4 +335,45 @@ mod tests {
         bytes[6..10].copy_from_slice(&[0xFF; 4]);
         assert!(!can_turn_in_place(&bytes, "a.gif"));
     }
+
+    /// A JPEG written by hand: SOI, `before`, an APP0 of two bytes, a scan header, coded data
+    /// with a stuffed 0xFF00 and a restart marker, `inside` (still in the coded data), EOI.
+    fn by_hand(before: &[u8], inside: &[u8]) -> Vec<u8> {
+        let coded = [1, 0xFF, 0, 2, 0xFF, 0xD0, 3];
+        [&[0xFF, 0xD8][..], before, &[0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xDA, 0, 2], &coded, inside, &[0xFF, 0xD9]].concat()
+    }
+
+    /// What `jpeg_end` gives on cut and odd files (audit 3.17; it is not one of the readers made
+    /// to use `ultrahdr::segments`, which stops at the scan): unlike that one, it passes over fill
+    /// bytes (0xFF before a marker) and markers without a length (TEM, restarts), and an EOI
+    /// before the scan is the end.
+    #[test]
+    fn jpeg_end_of_cut_and_odd_files() {
+        use super::jpeg_end;
+        let plain = by_hand(&[], &[]);
+        assert_eq!(jpeg_end(&plain), Some((plain.len(), false)));
+        assert_eq!(jpeg_end(&[&plain[..], &[0, 0, 7]].concat()), Some((plain.len(), false)), "bytes after EOI");
+        // Fill bytes before a marker, at the start and in the coded data; markers without a length.
+        for (before, inside) in [(&[0xFF][..], &[][..]), (&[], &[0xFF]), (&[0xFF, 0x01], &[]), (&[0xFF, 0xD3], &[])] {
+            let b = by_hand(before, inside);
+            assert_eq!(jpeg_end(&b), Some((b.len(), false)), "{before:?} {inside:?}");
+        }
+        // An MPF segment.
+        let mpf = by_hand(&[0xFF, 0xE2, 0, 6, b'M', b'P', b'F', 0], &[]);
+        assert_eq!(jpeg_end(&mpf), Some((mpf.len(), true)));
+        // An EOI before the scan.
+        assert_eq!(jpeg_end(&[0xFF, 0xD8, 0xFF, 0xD9, 9, 9]), Some((4, false)));
+        // Lengths 0 and 1, a byte that is not 0xFF where a marker should be, no SOI.
+        for before in [&[0xFF, 0xFE, 0, 0][..], &[0xFF, 0xFE, 0, 1], &[0]] {
+            assert_eq!(jpeg_end(&by_hand(before, &[])), None, "{before:?}");
+        }
+        assert_eq!(jpeg_end(&[&[0, 0][..], &plain[2..]].concat()), None);
+        // Cut anywhere before the end of EOI: in a marker, in a length, in a segment, in the
+        // coded data.
+        for n in 0..plain.len() {
+            assert_eq!(jpeg_end(&plain[..n]), None, "cut at {n}");
+        }
+        // A segment longer than the file.
+        assert_eq!(jpeg_end(&[0xFF, 0xD8, 0xFF, 0xE1, 0, 99, 1, 2]), None);
+    }
 }

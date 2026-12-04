@@ -333,3 +333,36 @@ fn entries<'a>(d: &mut tiff::encoder::DirectoryEncoder<&mut Cursor<Vec<u8>>, tif
     d.extend_from(&dir);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where `jpeg_meta` puts the metadata in `file` (here a comment, the last thing it writes):
+    /// the place of its segment, `None` if it is not there.
+    fn placed(file: &[u8]) -> Option<usize> {
+        let b = Blocks { jpeg_comments: vec![b"c".to_vec()], ..Blocks::default() };
+        let out = jpeg_meta(file.to_vec(), &b);
+        let comment = [0xFF, 0xFE, 0, 3, b'c'];
+        let at = out.windows(comment.len()).position(|w| w == comment)?;
+        assert_eq!([&out[..at], &out[at + comment.len()..]].concat(), file, "the file around it changed");
+        Some(at)
+    }
+
+    /// What `jpeg_meta` does with the files it may be given (audit 3.17): after SOI, or after a
+    /// JFIF APP0 right after SOI, whatever follows; nothing in a file that does not start with SOI.
+    #[test]
+    fn jpeg_meta_after_soi_and_app0() {
+        let app0 = [0xFF, 0xE0, 0, 4, 1, 2];
+        let rest = [0xFF, 0xDB, 0, 2, 0xFF, 0xDA, 0, 2];
+        assert_eq!(placed(&[&[0xFF, 0xD8][..], &app0, &rest].concat()), Some(8));
+        assert_eq!(placed(&[&[0xFF, 0xD8][..], &rest].concat()), Some(2));
+        assert_eq!(placed(&[0xFF, 0xD8]), Some(2));
+        // An APP0 that is not the first segment, an empty APP0.
+        assert_eq!(placed(&[&[0xFF, 0xD8][..], &rest[..4], &app0].concat()), Some(2));
+        assert_eq!(placed(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 2]), Some(6));
+        assert_eq!(placed(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 2, 9]), Some(6));
+        let not_jpeg = [0, 0, 0xFF, 0xE0, 0, 2];
+        assert_eq!(jpeg_meta(not_jpeg.to_vec(), &Blocks { jpeg_comments: vec![b"c".to_vec()], ..Blocks::default() }), not_jpeg);
+    }
+}
