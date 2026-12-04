@@ -1,7 +1,9 @@
 //! A small SFTP server on 127.0.0.1 for the tests of `sftp.rs`, made with the server halves of
 //! `russh` and `russh-sftp` (no dependency added). It answers what reading needs (listings,
 //! attributes, `realpath`, reads) and deletions (`remove`; `rmdir` of an empty folder only, as a
-//! real server). What it holds:
+//! real server). A file there opened to be emptied (`TRUNCATE`) is written over (`World::written`);
+//! an exclusive creation (`EXCLUDE`) of a name there is refused with a plain failure, as OpenSSH
+//! answers EEXIST in SFTP v3. What it holds:
 //! - `/loop/`: the file `a.jpg` and `again`, a link to the folder itself. As on Linux, a path
 //!   through more than 40 links is refused (ELOOP: measured with `stat` on a real folder);
 //! - `/move/`, for a move (#183): `a.jpg`, `sub/b.jpg`, `keep/back` (a link to `/move/`) and
@@ -66,6 +68,8 @@ pub struct World {
     pub connections: AtomicUsize,
     /// Reads and deletions that ended the connection, by file (`drop-<n>-…`).
     drops: Mutex<HashMap<String, usize>>,
+    /// The files there opened to be emptied, by real path, with what was written in them since.
+    pub written: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 impl Drop for World {
@@ -237,11 +241,28 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(Name { id, files: files.collect() })
     }
 
-    async fn open(&mut self, id: u32, filename: String, _flags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, StatusCode> {
+    async fn open(&mut self, id: u32, filename: String, flags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, StatusCode> {
         match self.world.at(&filename)? {
-            (real, Item::File(..)) => Ok(Handle { id, handle: real }),
+            _ if flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE) => Err(StatusCode::Failure),
+            (real, Item::File(..)) => {
+                if flags.contains(OpenFlags::TRUNCATE) {
+                    self.world.written.lock().unwrap().insert(real.clone(), Vec::new());
+                }
+                Ok(Handle { id, handle: real })
+            }
             _ => Err(StatusCode::Failure),
         }
+    }
+
+    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+        let mut written = self.world.written.lock().unwrap();
+        let content = written.get_mut(&handle).ok_or(StatusCode::OpUnsupported)?;
+        let at = usize::try_from(offset).map_err(|_| StatusCode::Failure)?;
+        if content.len() < at + data.len() {
+            content.resize(at + data.len(), 0);
+        }
+        content[at..at + data.len()].copy_from_slice(&data);
+        Ok(ok(id))
     }
 
     async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
@@ -337,7 +358,7 @@ pub async fn start(files: &[(&str, u64, &[u8])]) -> (Arc<Server>, Arc<World>) {
     let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = socket.local_addr().unwrap().port();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

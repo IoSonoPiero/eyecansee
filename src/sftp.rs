@@ -999,6 +999,29 @@ mod tests {
         });
     }
 
+    /// Q42 (4/12): a paste writes a file under a name it saw free ("Keep both", a new file); an
+    /// item that took that name meanwhile stays, and the copy stops with "already exists", as on
+    /// this computer (`transfer::claim`). It was emptied and written over. Server: `tests/fake.rs`.
+    #[test]
+    fn q42_a_name_taken_meanwhile_is_not_written_over() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, world) = fake::start(&[]).await;
+            let op = Store::Sftp(server);
+            let chunks = || {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                tx.try_send(Ok(Bytes::from_static(b"pasted"))).unwrap();
+                rx
+            };
+            let r = crate::replace::write_file(&op, "album/a.jpg", 6, chunks(), Some(false)).await;
+            assert_eq!(r, Err(("error-exists", "a.jpg".to_string())));
+            assert_eq!(*world.written.lock().unwrap(), Default::default(), "album/a.jpg written over");
+            assert!(op.exists("album/a.jpg").await, "album/a.jpg gone");
+            // A file replaced on purpose (`write_chunks`) is written over on the fake server.
+            op.write_chunks("loop/a.jpg", 6, chunks()).await.unwrap();
+            assert_eq!(world.written.lock().unwrap().get("/loop/a.jpg").map(Vec::as_slice), Some(&b"pasted"[..]));
+        });
+    }
+
     /// A link to a folder already walked, left out, is counted for the end of the copy (#183).
     /// Server: `tests/fake.rs` (`loop/again` → `loop/`).
     #[test]
