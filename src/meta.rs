@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(get("meta-exposure"), Some("1/33 s"));
         assert_eq!(get("meta-flash"), Some("meta-flash-no"));
         assert_eq!(get("meta-taken"), Some("2026-10-09 17:48:35"));
-        assert_eq!(get("meta-altitude"), Some("98 m"));
+        assert_eq!(get("meta-altitude"), Some("98"));
         let (lat, lon) = meta.gps.unwrap();
         assert!((lat - 45.5).abs() < 1e-9);
         assert!((lon + 9.26).abs() < 1e-9);
@@ -907,16 +907,18 @@ mod tests {
         let m = from_video(&info, 45_000_000);
         let get = |l: &str| m.fields.iter().find(|(_, label, _)| *label == l).map(|(_, _, v)| v.as_str());
         assert_eq!(get("meta-software"), Some("Android 15"));
-        assert_eq!((get("meta-width"), get("meta-height")), (Some("1080 px"), Some("1920 px"))); // turned
+        // The numbers only, as the frames a second: units and words come from the language files
+        // where they are shown (audit 4.16, MU); the audio's codec, kHz and channels apart.
+        assert_eq!((get("meta-width"), get("meta-height")), (Some("1080"), Some("1920"))); // turned
         assert_eq!(get("meta-video-codec"), Some("H.265 (HEVC)"));
         // The number only: its unit comes from the language files where it is shown (audit 4.16).
         assert_eq!(get("meta-fps"), Some("30"));
-        assert_eq!(get("meta-audio"), Some("AAC 48 kHz stereo"));
-        assert_eq!(get("meta-bitrate"), Some("2 Mbit/s"));
+        assert_eq!(get("meta-audio"), Some("AAC\u{1}48\u{1}2"));
+        assert_eq!(get("meta-bitrate"), Some("2"));
         assert_eq!(get("meta-duration"), Some("3:00"));
         assert!(get("meta-taken").is_some());
         assert_eq!(m.gps, Some((45.4641, 9.1919)));
-        assert_eq!((get("meta-speed-avg"), get("meta-speed-max")), (Some("32 km/h"), Some("51 km/h")));
+        assert_eq!((get("meta-speed-avg"), get("meta-speed-max")), (Some("32"), Some("51")));
         // An MKV written by Converti e ridimensiona: the date only as `date_recorded`.
         let mkv = crate::mpv::Info { tags: vec![("date_recorded", "2026-10-19T15:11:29.000000Z".into())], duration: None, video: None, audio: None };
         let m = from_video(&mkv, 1);
@@ -932,7 +934,7 @@ mod tests {
         let m = read_file(&png, "a.png").unwrap();
         let get = |l: &str| m.fields.iter().find(|(_, label, _)| *label == l).map(|(_, _, v)| v.as_str());
         assert_eq!(get("meta-format"), Some("PNG"));
-        assert_eq!((get("meta-width"), get("meta-height")), (Some("30 px"), Some("20 px")));
+        assert_eq!((get("meta-width"), get("meta-height")), (Some("30"), Some("20")));
         assert_eq!((get("meta-color"), get("meta-depth")), (Some("meta-color-rgba"), Some("8 bit")));
         assert!(read_file(b"not an image", "a.txt").is_none());
     }
@@ -1003,8 +1005,10 @@ mod tests {
 
     #[test]
     fn meta_roundtrip() {
-        let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12 m".into())], gps: Some((45.4641, 9.1919)) };
+        let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12".into())], gps: Some((45.4641, 9.1919)) };
         assert_eq!(super::Meta::from_json(&m.to_json()), Some(m));
+        // Saved with the units in the values (audit 4.16, MU): read from the file again.
+        assert_eq!(super::Meta::from_json(r#"{"version":5,"fields":[],"gps":null}"#), None);
         assert_eq!(super::Meta::from_json("{}"), None);
         assert_eq!(super::Meta::from_json(r#"{"fields":[],"gps":null}"#), None); // saved before versions
     }

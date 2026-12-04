@@ -637,6 +637,27 @@ mod tests {
         }
     }
 
+    /// Audit 4.16 (MU): the units and the words of the values saved as numbers (`meta`) come
+    /// from the language files where they are shown; the audio's channels said in each language.
+    #[test]
+    fn units_and_channels_in_every_language() {
+        use crate::i18n::I18n;
+        let (en, it) = (I18n::new("en"), I18n::new("it"));
+        for i18n in [&en, &it] {
+            let shown = |label: &str, value: &str| super::shown_value(i18n, label, value);
+            assert_eq!((shown("meta-width", "4000"), shown("meta-height", "3000")), ("4000 px".to_string(), "3000 px".to_string()));
+            assert_eq!(shown("meta-altitude", "-123.4"), "-123.4 m");
+            assert_eq!((shown("meta-speed-avg", "32"), shown("meta-speed-max", "51")), ("32 km/h".to_string(), "51 km/h".to_string()));
+            assert_eq!(shown("meta-bitrate", "2"), "2 Mbit/s");
+            assert_eq!(shown("meta-audio", "AAC\u{1}48\u{1}2"), "AAC 48 kHz stereo");
+            assert_eq!(shown("meta-audio", "OPUS\u{1}48\u{1}1"), "OPUS 48 kHz mono");
+            assert_eq!(shown("meta-audio", "PCM\u{1}\u{1}"), "PCM");
+            assert_eq!(shown("meta-audio", "H.265 (HEVC)\u{1}\u{1}2"), "H.265 (HEVC) stereo");
+        }
+        assert_eq!(super::shown_value(&en, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 ch");
+        assert_eq!(super::shown_value(&it, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 canali");
+    }
+
     /// Every key list of the viewers splits into rows, in both languages.
     #[test]
     fn key_rows_of_the_hints() {
@@ -771,7 +792,7 @@ mod tests {
         let en = I18n::new("en");
         let row = |label: &str, value: &str| (label.to_string(), value.to_string());
         assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9 MB (4,089,123 bytes)")]);
-        let meta = Meta { fields: vec![(Group::Image, "meta-width", "4000 px".into()), (Group::Image, "meta-height", "3000 px".into())], gps: None };
+        let meta = Meta { fields: vec![(Group::Image, "meta-width", "4000".into()), (Group::Image, "meta-height", "3000".into())], gps: None };
         let it = I18n::new("it");
         let dated = crate::source::File { modified: "1776333600".into(), ..f };
         let rows = super::file_hint(&it, &dated, Some(&meta));

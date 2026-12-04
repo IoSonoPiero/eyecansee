@@ -247,14 +247,14 @@ pub(crate) mod tests {
     #[test]
     fn position() {
         let f = read(LIGHTROOM.as_bytes());
-        let exif = Meta { gps: Some((1.0, 2.0)), fields: vec![(Group::Gps, "meta-altitude", "5 m".into())] };
+        let exif = Meta { gps: Some((1.0, 2.0)), fields: vec![(Group::Gps, "meta-altitude", "5".into())] };
         let mut m = exif.clone();
         add_to(&mut m, &f, None);
         assert_eq!(m.gps, Some((1.0, 2.0)));
         let mut m = exif.clone();
         add_to(&mut m, &f, Some("a.xmp"));
         assert_eq!(m.gps, f.gps);
-        assert!(m.fields.contains(&(Group::Gps, "meta-altitude", "-123.4 m".into())), "{:?}", m.fields);
+        assert!(m.fields.contains(&(Group::Gps, "meta-altitude", "-123.4".into())), "{:?}", m.fields);
         assert_eq!(m.fields.iter().filter(|(_, l, _)| *l == "meta-altitude").count(), 1);
     }
 

@@ -237,8 +237,8 @@ mod tests {
             fields: vec![
                 (Group::Shot, "meta-taken", "2026-10-09 17:48:35".into()),
                 (Group::Shot, "meta-duration", "1:24".into()),
-                (Group::Image, "meta-width", "1080 px".into()),
-                (Group::Image, "meta-height", "1920 px".into()),
+                (Group::Image, "meta-width", "1080".into()),
+                (Group::Image, "meta-height", "1920".into()),
             ],
             gps: None,
         };
