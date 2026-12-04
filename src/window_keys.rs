@@ -14,6 +14,15 @@ fn focused(h: &Harness) -> Option<(egui::Id, egui::LayerId)> {
     Some((id, h.ctx.read_response(id).map(|r| r.layer_id)?))
 }
 
+/// For a failure where `focused` is `None`: whether nothing has the keyboard, or a widget that
+/// was not drawn in the last pass (R15, fallen twice in the CI and never seen here).
+fn focus_said(h: &Harness) -> String {
+    match h.ctx.memory(|m| m.focused()) {
+        None => "nothing focused".into(),
+        Some(id) => format!("focused {id:?}, drawn in the last pass: {}", h.ctx.read_response(id).is_some()),
+    }
+}
+
 /// The layer of the modal window `id` (`egui::Modal::new(egui::Id::unique(id))`).
 pub(crate) fn modal(id: &str) -> impl Fn(egui::LayerId) -> bool {
     let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(id));
@@ -81,7 +90,7 @@ fn tab_and_arrows(h: &mut Harness, on: impl Fn(egui::LayerId) -> bool, open: &im
             h.key(key);
             h.frame(Vec::new());
             let now = focused(h);
-            assert!(now.is_some_and(|(_, l)| on(l)), "{key:?}: the keyboard left the window ({now:?}, from {start:?})");
+            assert!(now.is_some_and(|(_, l)| on(l)), "{key:?}: the keyboard left the window ({now:?}, {}, from {start:?}, before the key {was:?})", focus_said(h));
             moved |= now != was;
         }
         assert!(moved, "the arrows moved the keyboard nowhere");
