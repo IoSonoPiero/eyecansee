@@ -32,6 +32,7 @@ mod field_font;
 mod frame_work;
 mod keys;
 mod open;
+mod page;
 mod patch;
 mod pick;
 mod previews;
@@ -660,44 +661,7 @@ impl App {
             _ => None,
         };
         if let Some(tex) = tex {
-            w.refresh_previews(ui.input(|i| i.pointer.any_down()));
-            let mut ask = self.edit_keys(ui.ctx(), &mut w);
-            egui::Panel::top("edit-tools").show(ui, |ui| ask = self.edit_toolbar(ui, &mut w).or(ask.take()));
-            let floor = w.props_floor(ui.available_width(), None);
-            let props = egui::Panel::top("edit-props").min_size(floor).show(ui, |ui| self.props_bar(ui, &mut w));
-            w.props_floor(ui.available_width(), Some(props.response.rect.height()));
-            // I where the bar has no eyedropper (Select with nothing selected, a filter, Crop):
-            // dropped, or it turned the eyedropper on later with a drawing tool, and a second I off
-            // again ("only the +").
-            w.ask_pick = None;
-            let bar = egui::Frame::side_top_panel(ui.style()).fill(crate::theme::solid(ui.visuals()));
-            let status = egui::Panel::bottom("edit-status").frame(bar).show(ui, |ui| self.edit_status(ui, &mut w));
-            // The keys of the tool in use: listed while the button is pointed at, or until it is
-            // clicked again.
-            if status.inner.clicked() {
-                w.keys_open = !w.keys_open;
-            }
-            if w.keys_open || status.inner.hovered() {
-                self.keys_window(ui.ctx(), &tools::keys_ids(w.tool), status.response.rect.height());
-            }
-            // Undo, Redo from the keys or the bars: the photo at the size they take it back to.
-            w.follow_size(ui.ctx());
-            let tex = match &w.original {
-                Some(Ok((_, tex, _))) => tex.clone(),
-                _ => tex,
-            };
-            let stage = egui::Frame::NONE.fill(crate::theme::stage(ui.visuals()));
-            egui::CentralPanel::default().frame(stage).show(ui, |ui| canvas(ui, &mut w, &tex, ui.available_size()));
-            self.resize_window(ui.ctx(), &mut w);
-            match if std::mem::take(&mut w.save_as) { Some(Ask::SaveAs) } else { ask } {
-                Some(Ask::Save) => self.edit_prepare(ui.ctx(), &mut w, false),
-                Some(Ask::Overwrite) => self.edit_prepare(ui.ctx(), &mut w, true),
-                Some(Ask::SaveAs) => w.saving_as = self.rotate_save_as(ui.ctx(), &w),
-                Some(Ask::Close) => open = false,
-                None => {}
-            }
-            w.fit_bubbles();
-            self.settle(ui.ctx(), &mut w);
+            open &= !self.edit_page_shown(ui, &mut w, tex);
         } else if let Some(e) = self.edit_unreadable(&w) {
             // As Close at once, the message in the bar (a whole page for one line, Piero 20/11).
             self.error = Some(e);
