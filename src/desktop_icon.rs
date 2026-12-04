@@ -448,6 +448,12 @@ mod tests {
         assert!(!works(&Target::Exe("C:/Gone/other.exe".into()), here));
         assert!(!works(&Target::Script("C:/Gone/avvia.ps1".into()), here));
         assert!(works(&Target::App("Maker.App_abc!App".into()), |_| false));
+        // Q54 (Piero, 4/12): a shortcut to a network share is never looked at: a NAS off or an
+        // address that answers nobody held the first start up to 21 s. It counts as working.
+        for share in ["\\\\nas\\x\\a.exe", "//nas/x/a.exe", "\\\\192.0.2.9\\x\\avvia.ps1"] {
+            assert!(works(&Target::Exe(share.into()), |p| panic!("{} looked at", p.display())), "{share}");
+            assert!(works(&Target::Script(share.into()), |p| panic!("{} looked at", p.display())), "{share}");
+        }
     }
 
     /// Each copy's shortcut, and read back it starts that copy.
