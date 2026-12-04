@@ -161,7 +161,7 @@ pub(crate) fn line(ui: &mut egui::Ui, line: Line, i18n: &I18n) {
                     ui.set_invisible();
                 }
                 ui.add_space(((room.x - known.unwrap_or(0.0)) / 2.0).max(0.0));
-                let width = crate::error_bar::inline(ui, &i18n.t(id_text)).on_hover_text(why).rect.width();
+                let width = crate::error_bar::inline(ui, &i18n.t(id_text)).on_hover_text(i18n.told(why)).rect.width();
                 if known != Some(width) {
                     ui.data_mut(|data| data.insert_temp(id, width));
                     ui.ctx().request_repaint();

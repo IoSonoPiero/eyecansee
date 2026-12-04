@@ -105,14 +105,14 @@ impl App {
                         Then::Open(address) => self.open_source(ctx, &address),
                         Then::SaveOpen(s, address) => match self.keep_server(s) {
                             Ok(()) => self.open_source(ctx, &address),
-                            Err(e) => self.error = Some(self.i18n.t_args("srv-save-failed", &[("detail", e.as_str())])),
+                            Err(e) => self.error = Some(self.i18n.t_args("srv-save-failed", &[("detail", &self.i18n.told(&e))])),
                         },
                         Then::Manager => self.server_manager = Some(AddressForm::manager()),
                         Then::Panel => {}
                     }
                 }
                 Err(e) => {
-                    u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.t_args("vault-unreadable", &[("detail", &e)])));
+                    u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.t_args("vault-unreadable", &[("detail", &self.i18n.told(&e))])));
                     u.password.clear();
                     u.first = true;
                     self.unlock = Some(u);

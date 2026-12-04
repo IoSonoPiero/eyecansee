@@ -8,6 +8,8 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 
+use crate::fault::said;
+
 const MAGIC: &[u8] = b"ECSVAULT1";
 const HEADER: usize = MAGIC.len() + 12 + 16 + 12;
 /// Argon2id as OWASP suggests for a key that guards secrets: about half a second here.
@@ -50,7 +52,7 @@ pub fn new_key(password: &str) -> Result<Key, String> {
 
 fn new_key_with(password: &str, cost: (u32, u32, u32)) -> Result<Key, String> {
     let mut salt = [0; 16];
-    SystemRandom::new().fill(&mut salt).map_err(|_| "no random numbers".to_string())?;
+    SystemRandom::new().fill(&mut salt).map_err(|_| said("vault-no-random", ""))?;
     derive(password, salt, cost)
 }
 
@@ -71,13 +73,13 @@ fn header(key: &Key, nonce: &[u8; 12]) -> Vec<u8> {
 /// `plain` encrypted with `key`.
 pub fn seal(key: &Key, plain: &[u8]) -> Result<Vec<u8>, String> {
     let mut nonce = [0; 12];
-    SystemRandom::new().fill(&mut nonce).map_err(|_| "no random numbers".to_string())?;
+    SystemRandom::new().fill(&mut nonce).map_err(|_| said("vault-no-random", ""))?;
     let mut out = header(key, &nonce);
     let mut body = plain.to_vec();
-    let sealing = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key.key).map_err(|_| "bad key".to_string())?);
+    let sealing = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key.key).map_err(|_| said("vault-encrypt-failed", ""))?);
     sealing
         .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(out.clone()), &mut body)
-        .map_err(|_| "encryption failed".to_string())?;
+        .map_err(|_| said("vault-encrypt-failed", ""))?;
     out.extend_from_slice(&body);
     Ok(out)
 }
@@ -111,7 +113,7 @@ pub fn open_with(key: &Key, data: &[u8]) -> Option<Vec<u8>> {
 /// The contents of a vault and the key, from the master password. `Err(None)`: wrong password
 /// or damaged file; `Err(Some(_))`: not a vault, or its cost cannot be used.
 pub fn open(password: &str, data: &[u8]) -> Result<(Key, Vec<u8>), Option<String>> {
-    let damaged = || Some(if is_vault(data) { "a damaged header" } else { "not a vault" }.to_string());
+    let damaged = || Some(said(if is_vault(data) { "vault-damaged-header" } else { "vault-not-vault" }, ""));
     let (salt, cost, _) = read_header(data).ok_or_else(damaged)?;
     let key = derive(password, salt, cost).map_err(Some)?;
     let plain = open_with(&key, data).ok_or(None)?;

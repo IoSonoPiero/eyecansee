@@ -45,7 +45,7 @@ impl App {
                 crate::error_bar::hint(ui, &self.i18n.t("addr-bad-port"));
             }
             if let Some(e) = &f.error {
-                crate::error_bar::inline(ui, &crate::error_bar::with_detail(&self.i18n.t_args("srv-save-failed", &[("detail", e.as_str())]), e));
+                crate::error_bar::inline(ui, &self.i18n.told_in("srv-save-failed", e));
             }
             ui.add_space(8.0);
             if f.deleting {

@@ -42,7 +42,7 @@ pub(crate) fn page(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, i18n
 fn open_here() -> Result<(), String> {
     match crate::default_app::here() {
         Some(crate::default_app::Way::Open(uri)) => crate::default_app::open(&uri),
-        _ => Err("Windows does not know this copy".into()),
+        _ => Err(crate::fault::said("default-app-unknown-copy", "")),
     }
 }
 

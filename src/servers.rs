@@ -202,7 +202,7 @@ impl Files<'_> {
 }
 
 fn locked_error() -> std::io::Error {
-    std::io::Error::other("the servers are locked")
+    std::io::Error::other(crate::fault::said("srv-locked", ""))
 }
 
 /// Written to a temporary file (only the user can read it on Linux), flushed to the disk, read
@@ -222,7 +222,7 @@ fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> boo
     let back = std::fs::read(&tmp)?;
     if back != data || !good(&back) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(std::io::Error::other("the file written does not read back the same"));
+        return Err(std::io::Error::other(crate::fault::said("srv-read-back", "")));
     }
     std::fs::rename(&tmp, path)
 }

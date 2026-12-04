@@ -11,6 +11,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::fault::said;
+
 const LATEST: &str = "https://api.github.com/repos/IoSonoPiero/eyecansee/releases/latest";
 
 /// minisign public keys whose signatures an update must carry (`tools/sign-release.sh` signs the
@@ -254,14 +256,17 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     let asset = assets
         .iter()
         .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(kind.asset_suffix())))
-        .ok_or_else(|| format!("no {} in {tag}", kind.asset_suffix()))?;
+        .ok_or_else(|| {
+            log!("update: no {} in {tag}", kind.asset_suffix());
+            said("update-no-file", tag)
+        })?;
     let (Some(name), Some(url)) = (asset["name"].as_str(), asset["browser_download_url"].as_str()) else {
-        return Err(format!("incomplete asset in {tag}"));
+        return Err(said("update-incomplete-file", tag));
     };
     // GitHub works the digest out itself when the file is uploaded.
     // It only catches a broken download: whoever can upload the file sets the digest too. The
     // signature is what proves the file comes from the developer.
-    let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).ok_or_else(|| format!("no SHA-256 for {name}"))?;
+    let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).ok_or_else(|| said("update-no-sha", name))?;
     let minisig = agent
         .get(signature_url(assets, name, tag)?)
         .call()
@@ -322,7 +327,7 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
 /// Off Windows there is no such address.
 #[cfg(not(windows))]
 pub fn open_uri(uri: &str) -> Result<(), String> {
-    Err(format!("Windows only: {uri}"))
+    Err(said("default-app-bad-address", uri))
 }
 
 /// Download address of `<name>.minisig`: without it there is no update.
@@ -332,7 +337,10 @@ fn signature_url<'a>(assets: &'a [serde_json::Value], name: &str, tag: &str) -> 
         .iter()
         .find(|a| a["name"].as_str() == Some(sig.as_str()))
         .and_then(|a| a["browser_download_url"].as_str())
-        .ok_or_else(|| format!("no signature ({sig}) in {tag}"))
+        .ok_or_else(|| {
+            log!("update: no {sig} in {tag}");
+            said("update-no-signature", tag)
+        })
 }
 
 /// Checks the minisign signature `minisig` of the file in `reader` with any of `keys`, then its
@@ -340,13 +348,17 @@ fn signature_url<'a>(assets: &'a [serde_json::Value], name: &str, tag: &str) -> 
 /// signature of another file, or of an older release, cannot be passed off for this one.
 fn verify_signature(reader: &mut impl Read, minisig: &str, name: &str, version: &str, keys: &[&str]) -> Result<(), String> {
     use minisign_verify::{PublicKey, Signature};
-    let sig = Signature::decode(minisig).map_err(|e| format!("signature of {name}: {e}"))?;
+    let bad = |e: minisign_verify::Error| {
+        log!("update: signature of {name}: {e}");
+        said("update-bad-signature", name)
+    };
+    let sig = Signature::decode(minisig).map_err(bad)?;
     let keys = keys.iter().map(|k| PublicKey::from_base64(k)).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
     // Only the key with the signature's key id starts a verifier.
     let mut verifier = keys
         .iter()
         .find_map(|k| k.verify_stream(&sig).ok())
-        .ok_or_else(|| format!("{name} is not signed with an EyeCanSee key"))?;
+        .ok_or_else(|| said("update-not-our-key", name))?;
     let mut buf = vec![0; 1 << 16];
     loop {
         let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
@@ -355,10 +367,11 @@ fn verify_signature(reader: &mut impl Read, minisig: &str, name: &str, version: 
         }
         verifier.update(&buf[..n]);
     }
-    verifier.finalize().map_err(|e| format!("signature of {name}: {e}"))?;
+    verifier.finalize().map_err(bad)?;
     let expected = format!("file:{name} version:{version}");
     if sig.trusted_comment() != expected {
-        return Err(format!("signature of {name} is for \"{}\", expected \"{expected}\"", sig.trusted_comment()));
+        log!("update: signature of {name} is for \"{}\", expected \"{expected}\"", sig.trusted_comment());
+        return Err(said("update-signature-other", name));
     }
     Ok(())
 }
@@ -387,7 +400,7 @@ pub(crate) fn read_error(e: std::io::Error) -> String {
 
 /// The error of a download (update or component) as the windows show it: a stall in words.
 pub(crate) fn error_detail(i18n: &crate::i18n::I18n, e: &str) -> String {
-    if e == STALLED { i18n.t(STALLED) } else { e.to_string() }
+    i18n.told(e)
 }
 
 /// One download of an update at a time: the check at start and Help > Check for updates wrote
@@ -430,14 +443,15 @@ fn download(
             }
             total += n as u64;
             if total > max {
-                return Err(format!("larger than expected: more than {max} bytes"));
+                return Err(said("download-too-large", max));
             }
             ctx.update(&buf[..n]);
             out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         }
         let got: String = ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
         if got != sha {
-            return Err(format!("SHA-256 mismatch: {got}, expected {sha}"));
+            log!("update: SHA-256 {got}, expected {sha}");
+            return Err(said("download-sha-mismatch", ""));
         }
         drop(out);
         signed(&part)?;
@@ -503,7 +517,7 @@ pub fn apply(ready: &Ready) -> Result<(), String> {
             ))
         }
         Kind::Zip => {
-            let dir = exe.parent().ok_or("exe without folder")?;
+            let dir = exe.parent().ok_or_else(|| said("update-no-folder", ""))?;
             powershell(&zip_script(pid, &ready.file, &ready.file.with_extension("unpacked"), dir, &exe))
         }
         // `Act::Update` opens the Store page instead (`in_store`).

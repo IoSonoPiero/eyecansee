@@ -819,6 +819,21 @@ update-unavailable = This copy is not updated by EyeCanSee.
 update-check-failed = Cannot check for updates: { $detail }
 # After "The download failed:" or "Cannot check for updates:".
 download-stalled = nothing has arrived from the server for a minute. Try again later.
+download-no-data-folder = this system has no folder for the app's data
+download-too-large = the file is larger than expected: more than { $size }
+download-sha-mismatch = the file is not the one expected (different SHA-256)
+download-archive-damaged = the archive is damaged
+download-file-missing = { $file } is missing from the download
+download-stopped = the download stopped unexpectedly
+update-no-file = release { $tag } has no file for this copy
+update-incomplete-file = a file of release { $tag } is incomplete
+update-no-sha = { $name } has no SHA-256 on GitHub
+update-no-signature = release { $tag } has no signature for this file
+update-bad-signature = the signature of { $name } is not valid
+update-not-our-key = { $name } is not signed with an EyeCanSee key
+update-signature-other = the signature of { $name } is for another file or version
+update-no-folder = the program's folder was not found
+update-store-own = the Microsoft Store installs its own updates
 menu-redo-thumbs = Redo thumbnails
 menu-redo-all-thumbs = Redo all thumbnails in the folder
 key-shift-f5 = Shift + F5
@@ -1172,6 +1187,8 @@ default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where yo
 default-app-later = You can do it at any time from Tools > Options… > General.
 default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
 default-app-failed = Windows Settings could not be opened.
+default-app-bad-address = The address cannot be opened: { $uri }
+default-app-unknown-copy = Windows does not know this copy
 default-app-explain =
     This copy of EyeCanSee is **not registered in Windows**: the zip copy writes nothing to the system.
     To open a file type with it, right-click a file of that type and choose **Open with > Choose another app**.
@@ -1858,6 +1875,10 @@ vault-unlock = Unlock
 vault-unlock-row = Unlock the saved servers…
 vault-wrong = Wrong password.
 vault-unreadable = The file of the servers cannot be read: { $detail }
+vault-no-random = the system gave no random numbers
+vault-encrypt-failed = encryption failed
+vault-damaged-header = its header is damaged
+vault-not-vault = it is not an encrypted file of EyeCanSee
 vault-on = 🔒 Master password on: the list of servers is encrypted.
 vault-on-hint = Every change is written at once, encrypted. EyeCanSee asks for the password once per session, at the first server.
 vault-off = No master password: passwords and passphrases are saved in plain text.
@@ -1899,6 +1920,8 @@ srv-file = Saved in { $path }, passwords in plain text.
 srv-file-vault = Saved encrypted in { $path }.
 srv-delete-ask = Delete "{ $name }" from the saved servers?
 srv-save-failed = The servers could not be saved: { $detail }
+srv-locked = the saved servers are locked: unlock them with the master password
+srv-read-back = the file written, read back, is not the same
 kiod-ask = KDE is holding the phone through its kiod service, the one Dolphin uses for phones.
     To open it, EyeCanSee has to close that service.
     KDE restarts it by itself, but it **forgets the passwords of network folders** (Samba, SFTP…) opened in Dolphin, and will ask for them again next time.

@@ -7,6 +7,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::fault::said;
+
 #[derive(Clone, Copy)]
 pub struct Component {
     /// What it is and which version: it goes in `dir()/<kind>-<version>/`, so a new EyeCanSee that
@@ -151,7 +153,7 @@ pub fn path(c: &Component) -> Option<PathBuf> {
 /// Downloads, checks and unpacks `c`; `done` counts the bytes downloaded. Nothing is left in place
 /// of the file unless it is complete and its SHA-256 matches.
 pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
-    install_in(c, &dir().ok_or("no data folder")?, &crate::update::agent(), done)
+    install_in(c, &dir().ok_or_else(|| said("download-no-data-folder", ""))?, &crate::update::agent(), done)
 }
 
 /// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
@@ -190,13 +192,14 @@ fn fetch(c: &Component, agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Res
         }
         total += n as u64;
         if total > c.size {
-            return Err(format!("larger than expected: more than {} bytes", c.size));
+            return Err(said("download-too-large", c.size));
         }
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
     }
     let got: String = hashed.ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
     if got != c.sha256 {
-        return Err(format!("SHA-256 mismatch: {got}, expected {}", c.sha256));
+        log!("component {}: SHA-256 {got}, expected {}", c.kind, c.sha256);
+        return Err(said("download-sha-mismatch", ""));
     }
     Ok(())
 }
@@ -212,7 +215,7 @@ fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
         std::io::copy(&mut gz, &mut out).map_err(|e| e.to_string())?;
     }
     if !staging.join(c.file).is_file() {
-        return Err(format!("{} missing from the download", c.file));
+        return Err(said("download-file-missing", c.file));
     }
     // A program (FFmpeg) must be executable; tar's modes are not kept by `untar`.
     #[cfg(unix)]
@@ -252,7 +255,10 @@ fn untar(tar: &mut impl Read, into: &Path) -> Result<(), String> {
             return Ok(()); // end of the archive
         }
         let text = |r: std::ops::Range<usize>| String::from_utf8_lossy(&header[r]).trim_matches(|c| c == '\0' || c == ' ').to_string();
-        let size = u64::from_str_radix(&text(124..136), 8).map_err(|e| format!("tar: {e}"))?;
+        let size = u64::from_str_radix(&text(124..136), 8).map_err(|e| {
+            log!("component: tar: {e}");
+            said("download-archive-damaged", "")
+        })?;
         let name = text(0..100);
         let name = name.trim_start_matches("./");
         let mut body = tar.take(size.div_ceil(512) * 512);
@@ -316,7 +322,7 @@ impl Drop for Ends {
     fn drop(&mut self) {
         let mut r = self.0.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if r.is_none() {
-            *r = Some(Err("the download stopped".into()));
+            *r = Some(Err(said("download-stopped", "")));
         }
     }
 }

@@ -105,7 +105,7 @@ impl crate::App {
         let (text, warning) = match way {
             Way::Open(uri) => match open(&uri) {
                 Ok(()) => return,
-                Err(e) => (format!("{}\n\n{e}", self.i18n.t("default-app-failed")), true),
+                Err(e) => (format!("{}\n\n{}", self.i18n.t("default-app-failed"), self.i18n.told(&e)), true),
             },
             Way::Explain => {
                 let exe = std::env::current_exe().unwrap_or_default();

@@ -239,7 +239,7 @@ impl App {
             }
             ui.add_space(8.0);
             if let Some(e) = &f.error {
-                crate::error_bar::inline(ui, &crate::error_bar::with_detail(&self.i18n.t_args("srv-save-failed", &[("detail", e.as_str())]), e));
+                crate::error_bar::inline(ui, &self.i18n.told_in("srv-save-failed", e));
             }
             // Enter: Open, without saving.
             let enter = keys == Some(true) || ui.input(|i| i.key_pressed(Key::Enter));

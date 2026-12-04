@@ -69,6 +69,45 @@ fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> 
     })
 }
 
+/// Errors that travel as text (`Result<_, String>`: the downloads of updates and add-ons, the
+/// saved servers, the default app), with the system's own text, which is shown as it is. Ours go
+/// as their Fluent id, with the one value their words take after a `\u{1}` (`said`), and are put
+/// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
+/// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
+/// "size" a number of bytes.
+pub(crate) const TOLD: [(&str, &str); 24] = [
+    (crate::update::STALLED, ""),
+    ("download-no-data-folder", ""),
+    ("download-too-large", "size"),
+    ("download-sha-mismatch", ""),
+    ("download-archive-damaged", ""),
+    ("download-file-missing", "file"),
+    ("download-stopped", ""),
+    ("update-no-file", "tag"),
+    ("update-incomplete-file", "tag"),
+    ("update-no-sha", "name"),
+    ("update-no-signature", "tag"),
+    ("update-bad-signature", "name"),
+    ("update-not-our-key", "name"),
+    ("update-signature-other", "name"),
+    ("update-no-folder", ""),
+    ("update-store-own", ""),
+    ("srv-locked", ""),
+    ("srv-read-back", ""),
+    ("vault-no-random", ""),
+    ("vault-encrypt-failed", ""),
+    ("vault-damaged-header", ""),
+    ("vault-not-vault", ""),
+    ("default-app-bad-address", "uri"),
+    ("default-app-unknown-copy", ""),
+];
+
+/// The error `id` of `TOLD`, with its value, as it travels.
+pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
+    debug_assert!(TOLD.iter().any(|(k, _)| *k == id), "{id} not in TOLD");
+    format!("{id}\u{1}{value}")
+}
+
 /// What went wrong, as the user can act on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -241,6 +280,26 @@ fn under((sentence, apart): (String, Option<String>)) -> String {
 }
 
 impl I18n {
+    /// An error that travelled as text, as the user reads it: ours (`said`) in their language,
+    /// any other text as it is.
+    pub(crate) fn told(&self, e: &str) -> String {
+        let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
+        let Some(&(_, key)) = TOLD.iter().find(|(k, _)| *k == id) else { return e.to_string() };
+        match key {
+            "" => self.t(id),
+            "size" => self.t_args(id, &[(key, &value.parse().map_or_else(|_| value.to_string(), |n| crate::human::size_gb(self, n)))]),
+            _ => self.t_args(id, &[(key, value)]),
+        }
+    }
+
+    /// The sentence `id` with the error `e` that travelled as text: ours (`told`) in the sentence,
+    /// the system's own text under it as the detail (`error_bar::with_detail`).
+    pub(crate) fn told_in(&self, id: &str, e: &str) -> String {
+        let said = self.told(e);
+        let text = self.t_args(id, &[("detail", &said)]);
+        if said == e { crate::error_bar::with_detail(&text, e) } else { text }
+    }
+
     /// The text of an error, said plainly when its detail is recognised (`recognise`); its raw
     /// text goes to the log.
     pub(crate) fn error(&self, id: &str, detail: &str) -> String {
@@ -719,6 +778,26 @@ mod tests {
                 assert!(text.contains("\"a.png\"") && text.contains(&size) && !text.contains(id) && !text.contains("1048576"), "{lang} {id}: {text}");
                 assert!(i18n.error_md(id, "a.png\u{1}1048576").contains(&size), "{lang} {id}");
             }
+        }
+    }
+
+    /// Audit 2.30 (Q30): every error of `TOLD` has its words in each language, with its value
+    /// where it takes one; any other text (the system's) stays as it is, under the sentence as
+    /// its detail in `told_in`, while ours goes in the sentence.
+    #[test]
+    fn q30_told_in_every_language() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            for (id, key) in TOLD {
+                let text = i18n.told(&said(id, "12345"));
+                assert!(!text.is_empty() && !text.contains(id) && !text.contains(['\u{1}', '{', '}', '$']), "{lang} {id}: {text}");
+                assert_eq!(text.contains("12345"), !key.is_empty() && key != "size", "{lang} {id}: {text}");
+            }
+            let raw = "Permission denied (os error 13)";
+            assert_eq!(i18n.told(raw), raw);
+            assert_eq!(i18n.told_in("srv-save-failed", raw), crate::error_bar::with_detail(&i18n.t_args("srv-save-failed", &[("detail", raw)]), raw));
+            let ours = said("srv-locked", "");
+            assert_eq!(i18n.told_in("srv-save-failed", &ours), i18n.t_args("srv-save-failed", &[("detail", &i18n.t("srv-locked"))]));
         }
     }
 

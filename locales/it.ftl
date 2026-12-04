@@ -817,6 +817,21 @@ update-unavailable = Questa copia non viene aggiornata da EyeCanSee.
 update-check-failed = Impossibile controllare gli aggiornamenti: { $detail }
 # Dopo "Scaricamento non riuscito:" o "Impossibile controllare gli aggiornamenti:".
 download-stalled = dal server non arriva più nulla da un minuto. Riprova più tardi.
+download-no-data-folder = questo sistema non ha una cartella per i dati dei programmi
+download-too-large = il file è più grande del previsto: oltre { $size }
+download-sha-mismatch = il file non è quello atteso (SHA-256 diverso)
+download-archive-damaged = l'archivio è rovinato
+download-file-missing = nello scaricamento manca { $file }
+download-stopped = lo scaricamento si è fermato all'improvviso
+update-no-file = la versione { $tag } non ha un file per questa copia
+update-incomplete-file = un file della versione { $tag } è incompleto
+update-no-sha = { $name } non ha lo SHA-256 su GitHub
+update-no-signature = la versione { $tag } non ha la firma di questo file
+update-bad-signature = la firma di { $name } non è valida
+update-not-our-key = { $name } non è firmato con una chiave di EyeCanSee
+update-signature-other = la firma di { $name } è di un altro file o di un'altra versione
+update-no-folder = la cartella del programma non è stata trovata
+update-store-own = il Microsoft Store installa da sé i suoi aggiornamenti
 menu-redo-thumbs = Aggiorna miniature
 menu-redo-all-thumbs = Aggiorna tutte le miniature della cartella
 key-shift-f5 = Maiusc + F5
@@ -1185,6 +1200,8 @@ default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows,
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
 default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
 default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
+default-app-bad-address = L'indirizzo non si può aprire: { $uri }
+default-app-unknown-copy = Windows non conosce questa copia
 default-app-explain =
     Questa copia di EyeCanSee **non è registrata in Windows**: la copia zip non scrive nulla nel sistema.
     Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
@@ -1871,6 +1888,10 @@ vault-unlock = Sblocca
 vault-unlock-row = Sblocca i server salvati…
 vault-wrong = Password sbagliata.
 vault-unreadable = Il file dei server non si legge: { $detail }
+vault-no-random = il sistema non ha dato numeri casuali
+vault-encrypt-failed = cifratura non riuscita
+vault-damaged-header = la sua intestazione è rovinata
+vault-not-vault = non è un file cifrato di EyeCanSee
 vault-on = 🔒 Password principale attiva: l'elenco dei server è cifrato.
 vault-on-hint = Ogni modifica viene scritta subito, cifrata. EyeCanSee chiede la password una volta per sessione, al primo server.
 vault-off = Nessuna password principale: password e passphrase sono salvate in chiaro.
@@ -1912,6 +1933,8 @@ srv-file = Salvati in { $path }, password in chiaro.
 srv-file-vault = Salvati cifrati in { $path }.
 srv-delete-ask = Eliminare "{ $name }" dai server salvati?
 srv-save-failed = Impossibile salvare i server: { $detail }
+srv-locked = i server salvati sono bloccati: sbloccali con la password principale
+srv-read-back = il file scritto, riletto, non è uguale
 kiod-ask = KDE tiene il telefono con il suo servizio kiod, quello che Dolphin usa per i telefoni.
     Per aprirlo, EyeCanSee deve chiudere quel servizio.
     KDE lo riavvia da solo, ma **dimentica le password delle cartelle di rete** (Samba, SFTP…) aperte in Dolphin e le chiederà di nuovo al prossimo accesso.
