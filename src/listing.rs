@@ -640,6 +640,43 @@ mod tests {
         assert_eq!(thumb_files(&h), ["c.png", "d.png", "e.png"].map(|n| format!("{here}{n}")), "the files of the listing before");
     }
 
+    /// The open folder that could not be read, then read again with other files (a phone locked,
+    /// then unlocked): the thumbnails of the listing before the error stayed under their
+    /// positions, now of other files, until the view changed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn thumbnails_follow_the_files_after_an_error() {
+        use crate::loader::Msg;
+        if crate::audit_family_1::own_folder("listing::tests::thumbnails_follow_the_files_after_an_error") {
+            return;
+        }
+        let sizes = [("a.png", 6, 8), ("b.png", 8, 6), ("c.png", 20, 10)];
+        let dir = sized("thumbs-after-error", &sizes);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 3 && (0..3).all(|i| matches!(app.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails");
+        let (base, here) = (h.app.base.clone(), h.app.dir.clone());
+        h.app.tx.send(Msg::Listed(base, here, Err(("error-device-busy", String::new())))).unwrap();
+        h.frame(Vec::new());
+        // a.png gone meanwhile: b.png and c.png each one place back.
+        h.app.tx.send(listed(&h, &["b.png", "c.png"])).unwrap();
+        h.frame(Vec::new());
+        let size = |name: &str| sizes.iter().find(|(n, ..)| *n == name).map(|&(_, w, h)| [w as usize, h as usize]);
+        let wrong = |app: &App| {
+            let mut wrong: Vec<String> = Vec::new();
+            for (k, r) in &app.thumbs {
+                let (Ok(p), Some(f)) = (r, app.files().get(*k)) else { continue };
+                let name = crate::source::name(&f.path);
+                if Some(p.texture_at(1.0).size()) != size(name) {
+                    wrong.push(format!("{k} ({name})"));
+                }
+            }
+            wrong
+        };
+        assert_eq!(wrong(&h.app), Vec::<String>::new(), "thumbnails of other files under these positions");
+        h.until(|app| (0..2).all(|i| matches!(app.thumbs.get(&i), Some(Ok(_)))), "the two thumbnails of the new listing");
+        assert_eq!(wrong(&h.app), Vec::<String>::new(), "thumbnails of other files under these positions");
+    }
+
     /// Which listings take the place of the one kept, which go in as they are, which change nothing.
     #[test]
     fn arrivals() {
