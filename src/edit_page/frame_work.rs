@@ -66,7 +66,7 @@ fn audit_5_12_the_png_of_a_pasted_piece_is_made_aside() {
     h.frame(vec![eframe::egui::Event::PasteImage(img)]);
     h.until(|app| app.editor.as_ref().is_some_and(|w| w.doc.objects.iter().any(|o| matches!(o.shape, Shape::Patch { .. }))), "the patch");
     h.frame(Vec::new());
-    assert!(h.app.editor.as_ref().unwrap().objects.is_some(), "the patch drawn");
+    assert_eq!(h.app.editor.as_ref().unwrap().objects.pieces.len(), 1, "the patch shown");
     let made = crate::edit::doc::PNGS.with(|n| n.get());
     eprintln!("PNGs of the piece made in the frames: {made}");
     assert_eq!(made, 0, "the PNG of the piece made in the frame");
@@ -132,9 +132,9 @@ fn audit_5_13_a_still_document_is_neither_measured_nor_copied() {
     assert_eq!(copies, 0, "the document is copied in frames where nothing changed");
 }
 
-/// Audit 5.12, a measure: a pan of the view with a piece of 2000 × 1500 pasted draws the texture
-/// of the objects again in every frame (the view and the zoom are in its key, `Drawn`): how many frames of
-/// twenty, and how long a frame takes. Run by name, with `--release -- --ignored --nocapture`.
+/// Audit 5.12, a measure: a pan of the view with a piece of 2000 × 1500 pasted drew the texture
+/// of the objects again in every frame (the view and the zoom are in its key, `layers::Drawn`),
+/// the piece in it until R1: how many times in twenty frames, and how long a frame takes. Run by name, with `--release -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measure: by name, in --release"]
 fn audit_5_12_measure_a_pan_with_a_piece() {
@@ -147,17 +147,7 @@ fn audit_5_12_measure_a_pan_with_a_piece() {
     for _ in 0..3 {
         h.frame(Vec::new());
     }
-    let seen = |h: &Harness| h.app.editor.as_ref().unwrap().objects.as_ref().map(|(d, _)| (d.seen.at, d.seen.k));
-    let (mut drawn, start) = (0, std::time::Instant::now());
-    for _ in 0..20 {
-        let w = h.app.editor.as_mut().unwrap();
-        let (at, k) = w.shown;
-        w.view = Some((at + eframe::egui::vec2(2.0, 0.0), k));
-        let before = seen(&h);
-        h.frame(Vec::new());
-        drawn += usize::from(seen(&h) != before);
-    }
-    let ms = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let (ms, drawn, _) = motion(&mut h, 20, pan);
     eprintln!("a pan of 20 frames with a piece of 2000 x 1500 pasted: the objects drawn again in {drawn} frames, {ms:.1} ms a frame");
 }
 
@@ -255,4 +245,35 @@ fn r1_measure_a_large_paste() {
     eprintln!("R1 piece 7000 x 5000 pasted: the first frame {first:.1} ms; the objects drawn by the processor {drawn} times, the piece {pieces}");
     let (ms, drawn, pieces) = motion(&mut h, 10, drag_piece);
     eprintln!("R1 piece 7000 x 5000 dragged: {ms:.1} ms a frame; in 10 frames the objects drawn by the processor {drawn} times, the piece {pieces}");
+}
+
+/// R1 (#369): a pasted piece dragged is drawn again neither by the processor nor with the arrow
+/// over it, which is drawn again alone when it moves; the piece's picture made once. One wider
+/// than the largest texture is shown from a smaller picture.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn r1_a_piece_dragged_is_not_drawn_again() {
+    if own_folder("edit_page::frame_work::r1_a_piece_dragged_is_not_drawn_again") {
+        return;
+    }
+    let mut h = Harness::new(&white("r1-dragged"));
+    editor(&mut h, "a.png", Tool::Select);
+    let w = h.app.editor.as_mut().unwrap();
+    w.pasted_in(crate::edit::render::tests::photo_like(300, 200));
+    w.doc.objects.push(Obj { shape: Shape::Arrow(Pt::new(-100.0, 0.0), Pt::new(100.0, 60.0), None), style: Style::default() });
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let (_, drawn, pieces) = motion(&mut h, 5, drag_piece);
+    assert_eq!((drawn, pieces), (0, 0), "the piece dragged: the objects drawn again, the piece among them");
+    let (_, drawn, pieces) = motion(&mut h, 5, drag_arrow);
+    assert_eq!((drawn, pieces), (5, 0), "the arrow dragged: the arrow drawn again in every frame, the piece never");
+    assert_eq!(h.app.editor.as_ref().unwrap().objects.pieces.len(), 1);
+    let w = h.app.editor.as_mut().unwrap();
+    w.doc.objects.clear();
+    w.pasted_in(crate::edit::render::tests::photo_like(9000, 8));
+    h.frame(Vec::new());
+    let pieces = &h.app.editor.as_ref().unwrap().objects.pieces;
+    assert_eq!(pieces.len(), 1, "only the piece shown has a picture");
+    assert_eq!(pieces[0].1.size()[0], crate::decode::MAX_SIDE as usize, "the picture of a piece 9000 pixels wide");
 }

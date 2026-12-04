@@ -13,6 +13,7 @@ pub mod doc;
 pub mod filter;
 pub mod geom;
 pub mod history;
+pub mod layers;
 pub mod patch;
 pub mod photo;
 pub mod render;

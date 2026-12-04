@@ -1,8 +1,9 @@
 //! The image editor's page (issue #53, Image > Edit image…, also Rotate and crop…): a page of its
 //! own, like "Save in another format". The image is drawn turned by the GPU from its preview, the
-//! objects over it from a texture of their own (`edit::render`), redrawn only when the document or
-//! the view change. Every change goes into the document (`edit::doc`); once an operation is over
-//! (no button held, no field being typed in) it becomes a step of the history (`edit::history`).
+//! objects over it from textures of their own (`edit::render`), redrawn only when the document or
+//! the view change, the pasted pieces each a picture of its own on the GPU (`layers`). Every
+//! change goes into the document (`edit::doc`); once an operation is over (no button held, no
+//! field being typed in) it becomes a step of the history (`edit::history`).
 //! The bars (tools, properties, status) are in `tools`, the style of the objects in the properties
 //! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas`, the questions
 //! before saving or closing in `save`, the page opened in `open`, its keys in `keys`, the previews
@@ -10,7 +11,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Pos2, TextureHandle, Vec2};
+use eframe::egui::{self, Color32, Pos2, Vec2};
 
 use crate::edit::doc::{Doc, Obj, Pt, Shape, Style};
 use crate::edit::geom::Kind;
@@ -141,23 +142,6 @@ enum Hold {
     Marquee { from: Pt, before: Option<crate::edit::doc::Area> },
 }
 
-/// What the texture of the objects was drawn for: the document (the letters being typed hidden)
-/// and the rest.
-struct Drawn {
-    doc: Doc,
-    seen: Seen,
-}
-
-#[derive(PartialEq)]
-struct Seen {
-    /// Previews of filters made since (`Window::filters_made`): not in the document's equality.
-    made: u64,
-    at: Vec2,
-    k: f32,
-    rect: egui::Rect,
-    ppp: f32,
-}
-
 pub struct Window {
     pub path: String,
     /// Where `path` is (`Place`); `None` only in the tests.
@@ -183,7 +167,8 @@ pub struct Window {
     before_crop: Tool,
     selected: Option<usize>,
     hold: Option<Hold>,
-    objects: Option<(Drawn, TextureHandle)>,
+    /// The objects on the screen: the layers drawn by the processor, the pieces' pictures.
+    objects: layers::Screen,
     /// The last style of each kind of object, the widths in pixels of this image.
     styles: Vec<(Kind, Style)>,
     styles_changed: bool,
@@ -311,7 +296,7 @@ impl Window {
             before_crop: Tool::Select,
             selected: None,
             hold: None,
-            objects: None,
+            objects: Default::default(),
             styles: Vec::new(),
             styles_changed: false,
             keep_patch: true,

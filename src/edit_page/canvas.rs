@@ -32,7 +32,7 @@ impl View {
     }
 
     /// A point of the document (before the free angle) on the screen, and back.
-    fn of(&self, p: Pt, angle: f32) -> Pos2 {
+    pub(super) fn of(&self, p: Pt, angle: f32) -> Pos2 {
         let q = geom::turned(p, angle);
         self.screen(egui::vec2(q.x, q.y))
     }
@@ -137,10 +137,9 @@ fn paint(ui: &egui::Ui, w: &mut Window, tex: &Picture, view: &View, rect: Rect) 
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(mesh);
-    // Every object in its order, the cover boxes among them (`edit::render`).
-    if let Some(id) = super::layers::objects_texture(ui, w, view, rect) {
-        painter.image(id, rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-    }
+    // Every object in its order, the cover boxes among them (`edit::render`), the pasted pieces
+    // on the graphics card (`layers`).
+    super::layers::paint(ui, &painter, w, view, rect);
     if w.tool == Tool::Crop {
         crop_overlay(&painter, w, rect, cr);
     } else {
