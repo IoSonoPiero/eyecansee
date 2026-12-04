@@ -1,7 +1,8 @@
-//! What the keyboard and the mouse give, before egui sees it (`raw_input_hook`): files dragged,
-//! the diagnostic log, the desktop's theme, the keys of the questions and of the boxes in a
-//! corner, copy, cut and paste turned into the program's own actions, and Tab taken for the round
-//! between the tree and the grid. Moved out of `main.rs` on 2026-12-04 (audit S3).
+//! What the keyboard and the mouse give, before egui sees it (`raw_input_hook`): the release of a
+//! drag handed to the system, the diagnostic log, the desktop's theme, the keys of the questions
+//! and of the boxes in a corner, copy, cut and paste turned into the program's own actions, and
+//! Tab taken for the round between the tree and the grid. Moved out of `main.rs` on 2026-12-04
+//! (audit S3).
 
 use eframe::egui::{self, Key};
 
