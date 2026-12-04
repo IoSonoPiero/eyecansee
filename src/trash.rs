@@ -601,6 +601,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Prova W5 (RN): with the names compared without capitals (Q45), "a.jpg" put back next to
+    /// "A.JPG" is asked about; the question names the item that is there, "A.JPG", not the one
+    /// coming back. The same for Android's trashed files.
+    #[test]
+    fn a_taken_name_is_told_as_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-restore-case-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let taken: HashSet<String> = ["A.JPG", "a.JPG", "b.png"].map(String::from).into();
+        let ask = |path: &str| rt.block_on(op.restore_among(path, Conflict::Ask, taken.clone()));
+        assert_eq!(ask(&format!("p/{TRASH_DIR}/b.png")), Err(("error-exists", "b.png".to_string())), "the same name");
+        let other = ask(&format!("p/{TRASH_DIR}/B.PNG"));
+        assert_eq!(other, Err(("error-exists", "b.png".to_string())), "other capitals");
+        let android = ask("p/.trashed-1700000000-B.png");
+        assert_eq!(android, Err(("error-exists", "b.png".to_string())), "Android's trashed file");
+        // Two names there with other capitals: the first in the order of the names, always the same.
+        assert_eq!(ask(&format!("p/{TRASH_DIR}/a.jpg")), Err(("error-exists", "A.JPG".to_string())));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn free_names() {
         let taken: HashSet<String> = ["a.jpg", "a (2).jpg", "dir", ".hidden"].map(String::from).into();

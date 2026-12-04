@@ -341,6 +341,19 @@ mod tests {
         assert_eq!(f.files(&format!("d/{TRASH_DIR}")), s(&[("a.CR2", "old raw")]));
     }
 
+    /// Prova W5 (RN): a RAW photo put back next to the same name with other capitals is asked
+    /// about, and the question names the photo that is there.
+    #[test]
+    fn a_taken_photo_is_told_as_it_is_there() {
+        let f = Folder::new("restore-case");
+        f.put("d/R.CR2", "there");
+        f.put(&format!("d/{TRASH_DIR}/r.CR2"), "raw");
+        f.put(&format!("d/{TRASH_DIR}/r.CR2.xmp"), "dt");
+        let trashed = format!("d/{TRASH_DIR}/r.CR2");
+        let r = f.rt.block_on(restore(&f.op, &trashed, Conflict::Ask, &mut Folders::new()));
+        assert_eq!(r, Err(("error-exists", "R.CR2".to_string())));
+    }
+
     /// Deleted for good: the sidecars too; a photo without one as before.
     #[test]
     fn deleted_for_good() {
