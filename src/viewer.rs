@@ -400,7 +400,6 @@ impl App {
     /// the zoom typed, set with the slider or with − and + in the status bar (`zoom_bar`, #152). A picture
     /// goes below fitted, centred, down to `zoom::below_fit` (a drawing stops at fitted); never
     /// larger than `max_zoom`; percentages count the file's own pixels (`zoom`).
-    #[allow(clippy::too_many_lines)] // to be split
     fn zoom_view(&mut self, ui: &egui::Ui, response: &egui::Response, tex: &crate::mipmap::Picture, current: usize) {
         let rect = response.rect;
         // A layout of a CAD drawing in place of its model, once drawn.
@@ -432,6 +431,15 @@ impl App {
         if !cad {
             bounds = zoom::below_fit(bounds, per, t.x.min(t.y));
         }
+        let frame = ZoomFrame { rect, ppp, turned: t, per, bounds, cad };
+        self.zoom_follow(ui, response, &frame);
+        self.zoom_paint(ui, response, tex, current, &frame);
+    }
+
+    /// The zoom and the pan of `zoom_view` after this pass's wheel, pinch, keys, the status bar's
+    /// zoom and dragging.
+    fn zoom_follow(&mut self, ui: &egui::Ui, response: &egui::Response, frame: &ZoomFrame) {
+        let ZoomFrame { rect, ppp, turned: t, per, bounds, .. } = *frame;
         let fit = bounds.fit;
         let scale = self.zoom.unwrap_or(fit).clamp(bounds.low, bounds.max);
 
@@ -477,7 +485,13 @@ impl App {
         if self.zoom.is_some() && response.dragged() {
             self.pan -= response.drag_delta() * ppp / self.zoom.unwrap_or(fit);
         }
+    }
 
+    /// The image of `zoom_view` drawn at its zoom, with what goes over it, and the zoom shown in
+    /// the status bar.
+    fn zoom_paint(&mut self, ui: &egui::Ui, response: &egui::Response, tex: &crate::mipmap::Picture, current: usize, frame: &ZoomFrame) {
+        let ZoomFrame { rect, ppp, turned: t, per, bounds, cad } = *frame;
+        let fit = bounds.fit;
         let painter = ui.painter_at(rect);
         let (dest, uv) = match self.zoom {
             Some(scale) => {
@@ -504,6 +518,21 @@ impl App {
         self.zoom_shown = zoom::of_file(self.zoom.unwrap_or(fit), per);
         self.zoom_bar.range = [zoom::of_file(bounds.low, per), zoom::of_file(bounds.max, per)];
     }
+}
+
+/// What the zoom of the open image is measured against in this pass (`zoom_view`).
+#[derive(Clone, Copy)]
+struct ZoomFrame {
+    rect: egui::Rect,
+    /// Pixels per point.
+    ppp: f32,
+    /// The texture's size, sideways when turned by a quarter.
+    turned: egui::Vec2,
+    /// File pixels per texture pixel (`zoom::file_per_texture`).
+    per: f32,
+    bounds: zoom::Bounds,
+    /// A CAD drawing: it does not go below fitted, and has its corner of the axes.
+    cad: bool,
 }
 
 impl App {
