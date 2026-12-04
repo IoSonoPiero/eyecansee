@@ -114,6 +114,7 @@ mod tests {
     /// folders the paste reads, then what it made.
     #[test]
     fn r10_paste_into_its_own_folder_reads_it_once() {
+        let _one = crate::mtp::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         use crate::transfer::{Clip, Progress, conflicts, run};
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
         let root = std::env::temp_dir().join(format!("eyecansee-r10-{}", std::process::id()));

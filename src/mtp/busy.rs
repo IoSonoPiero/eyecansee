@@ -10,6 +10,11 @@ use crate::source;
 /// A POCO X7 Pro under Windows took 377 s to delete one file (2026-10-28), with everything else queued.
 static WAITING: Mutex<Option<(String, String, std::time::Instant)>> = Mutex::new(None);
 
+/// Held by the tests that set `WAITING` or go through a phone call that does (the virtual phone
+/// of `aside`), so that one does not read the other's call.
+#[cfg(test)]
+pub(crate) static TESTS: Mutex<()> = Mutex::new(());
+
 /// The call in `WAITING` while it lasts, cleared however it ends (also dropped half way).
 pub(super) struct Waiting;
 
@@ -84,6 +89,7 @@ mod tests {
 
     #[test]
     fn waiting_call() {
+        let _one = super::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = WAITING.lock().unwrap().take();
         assert_eq!(waiting(3), None);
         let since = std::time::Instant::now() - std::time::Duration::from_secs(5);
