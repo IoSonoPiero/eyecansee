@@ -56,8 +56,8 @@ impl App {
         let download = &self.downloads.ffmpeg;
         let (id, offered) = text_of(&crate::ffmpeg::status());
         let component = crate::component::FFMPEG.filter(|_| offered);
-        let size = component.map_or(String::new(), |c| format!("{} MB", c.size / 1_000_000));
         let i18n = &self.i18n;
+        let size = component.map_or(String::new(), |c| crate::component::megabytes(&c, i18n));
         // Esc arrives as `answer` (`raw_input_hook`); Enter and Space press the highlighted button.
         let modal = "ffmpeg-ask";
         let mut close = crate::confirm::answer(ctx, &mut self.key_answer, modal) == Some(false);

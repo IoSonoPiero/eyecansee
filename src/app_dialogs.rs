@@ -449,7 +449,7 @@ fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mu
     ui.add_enabled_ui(s.thumb_maintenance, |ui| {
         ui.horizontal(|ui| {
             ui.label(t("opt-cache-limit"));
-            ui.add(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(" MB"));
+            ui.add(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb"))));
         });
     });
     ui.add_space(6.0);

@@ -232,7 +232,7 @@ fn container_codec_rows(ui: &mut egui::Ui, v: &mut VideoForm, probe: &crate::ffm
 /// then the progress. With "the system's only" in the Options, just the reason.
 fn ffmpeg_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
     let Some(c) = crate::component::FFMPEG else { return };
-    let size = format!("{} MB", c.size / 1_000_000);
+    let size = crate::component::megabytes(&c, i18n);
     match crate::ffmpeg::status() {
         crate::engine::Status::SystemOnly => {
             crate::error_bar::hint(ui, &i18n.t("batch-video-system-only"));
@@ -258,7 +258,7 @@ fn ffmpeg_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
 /// resizing on the card ("Automatic", `ffmpeg::download_better`): said, with the button.
 fn better_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
     let Some(c) = crate::component::FFMPEG else { return };
-    ui.label(i18n.t_args("batch-video-better-ffmpeg", &[("size", &format!("{} MB", c.size / 1_000_000))]));
+    ui.label(i18n.t_args("batch-video-better-ffmpeg", &[("size", &crate::component::megabytes(&c, i18n))]));
     if download_row(ui, dl, i18n, c) {
         ui.label(i18n.t("opt-engine-restart"));
     }

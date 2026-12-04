@@ -431,6 +431,11 @@ pub(crate) fn button_id<'a>(c: &Component, download: &'a str, update: &'a str) -
     dir().map_or(download, |d| button_id_in(&d, c, download, update))
 }
 
+/// The size of its download as the windows that offer it say it: whole megabytes of a million bytes.
+pub(crate) fn megabytes(c: &Component, i18n: &crate::i18n::I18n) -> String {
+    format!("{} {}", c.size / 1_000_000, i18n.t("unit-mb"))
+}
+
 fn button_id_in<'a>(dir: &Path, c: &Component, download: &'a str, update: &'a str) -> &'a str {
     if !dir.join(folder(c)).join(c.file).is_file() && older_in(dir, c) { update } else { download }
 }
@@ -453,6 +458,15 @@ fn older_in(dir: &Path, c: &Component) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The size offered with a download, its unit from the language files (audit 1.18).
+    #[test]
+    fn megabytes_said() {
+        let c = super::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 123_456_789, shown: "1" };
+        for lang in ["en", "it"] {
+            assert_eq!(super::megabytes(&c, &crate::i18n::I18n::new(lang)), "123 MB");
+        }
+    }
+
     /// Piero, 23/11/2026: with an older version downloaded, the buttons say Update, not Download;
     /// with none, or with the version wanted already there, Download (or nothing to do).
     #[test]
