@@ -494,6 +494,11 @@ pub(crate) fn typed_address(a: &str) -> String {
     }
 }
 
+/// The home folder as an address, `fallback` when the system does not say which it is.
+pub(crate) fn home_or(fallback: &str) -> String {
+    std::env::home_dir().map_or(fallback.into(), |h| h.to_string_lossy().into_owned())
+}
+
 /// The window's title: with the editor open the name of the file edited (in applications working
 /// on documents the title is the document's name, GNOME's guidelines), else in the viewer the image
 /// shown and its `counter`, else the `folder`.
@@ -700,6 +705,13 @@ mod tests {
         // A drive alone: its root on Windows.
         assert_eq!(typed_address(r#" "d:" "#), if cfg!(windows) { r"d:\" } else { "d:" });
         assert_eq!(typed_address("C:\\"), "C:\\");
+    }
+
+    #[test]
+    fn home_or_is_the_home_folder() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(home_or("."), home.to_string_lossy());
+        assert_eq!(home_or("/"), home.to_string_lossy());
     }
 
     #[test]

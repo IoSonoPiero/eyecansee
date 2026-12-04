@@ -338,7 +338,7 @@ impl App {
         if let Some((here, s)) = close {
             // Away from the server first, or the next listing would connect again.
             if here {
-                let home = std::env::home_dir().map_or("/".into(), |h| h.to_string_lossy().into_owned());
+                let home = crate::navigation::home_or("/");
                 self.open_source(&ctx, &home);
             }
             // Where you were on it goes too: under its row it looked still connected (Piero, 28/11).
@@ -394,7 +394,7 @@ impl App {
     /// folder of the computer and, with a server, the drives.
     fn way_home(&mut self, ui: &mut Ui, internal: &[Device], remote: bool) {
         block_title(ui, &self.i18n.t("this-computer"));
-        let home = std::env::home_dir().map_or("/".into(), |h| h.to_string_lossy().into_owned());
+        let home = crate::navigation::home_or("/");
         let r = ui.add(egui::Button::selectable(false, (icons::image(ui.ctx(), Icon::Home, TREE_ICON), home.as_str())).truncate());
         self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
         let mut go = r.clicked().then_some(home.clone());
