@@ -339,21 +339,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 
     // Everything to copy, with sizes for the progress bar; a photo's sidecars after it.
     let start = Instant::now();
-    let mut lists = Vec::new();
-    for (src, dest, _, sides) in &copies {
-        // No photo: sidecars whose photo moved already (`renamed_on_device`).
-        let mut list = if src.is_empty() {
-            Vec::new()
-        } else if src.ends_with('/') {
-            folder_items(clip, to, src, dest, p).await?
-        } else {
-            vec![(src.clone(), dest.clone(), clip.op.size(src).await?)]
-        };
-        for (s, d, _) in sides {
-            list.push((s.clone(), d.clone(), clip.op.size(s).await?));
-        }
-        lists.push(list);
-    }
+    let lists = lists_of(clip, to, &copies, p).await?;
     // A move that would replace an item, or merge a folder into one, first tells whether it writes
     // into the original itself, reached in another way (#195, audit F.1): nothing is written over
     // it, not even once (L8 of 2026-11-21: told only after the copy, the file was written over
@@ -398,6 +384,27 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         }
     }
     Ok(())
+}
+
+/// Everything to copy of each item of `copies` (`paste`), with sizes for the progress bar: a
+/// folder's items (`folder_items`), a photo's sidecars after it.
+async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress) -> Result<Vec<Vec<(String, String, u64)>>, Error> {
+    let mut lists = Vec::new();
+    for (src, dest, _, sides) in copies {
+        // No photo: sidecars whose photo moved already (`renamed_on_device`).
+        let mut list = if src.is_empty() {
+            Vec::new()
+        } else if src.ends_with('/') {
+            folder_items(clip, to, src, dest, p).await?
+        } else {
+            vec![(src.clone(), dest.clone(), clip.op.size(src).await?)]
+        };
+        for (s, d, _) in sides {
+            list.push((s.clone(), d.clone(), clip.op.size(s).await?));
+        }
+        lists.push(list);
+    }
+    Ok(lists)
 }
 
 /// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
