@@ -371,4 +371,19 @@ pub(crate) mod tests {
             });
         }
     }
+
+    /// A video track with the largest sizes and a matrix of the largest numbers: its corners do
+    /// not fit 64 bits, nothing is turned rather than a sum that overflows (audit 3.18).
+    #[test]
+    fn a_matrix_too_large_is_not_turned() {
+        use crate::transform::{Op, Turn};
+        let mut file = video(160, 90);
+        let at = file.windows(4).enumerate().filter(|(_, w)| w == b"tkhd").nth(1).unwrap().0 + 4 + 40;
+        for (i, v) in [(0, i32::MIN), (1, i32::MIN), (3, i32::MIN), (4, i32::MIN), (9, -1), (10, -1)] {
+            file[at + 4 * i..at + 4 * i + 4].copy_from_slice(&v.to_be_bytes());
+        }
+        for op in [Op::Cw, Op::FlipH] {
+            assert_eq!(super::turned(&file, Turn::default().then(op)), None, "{op:?}");
+        }
+    }
 }
