@@ -152,7 +152,7 @@ impl App {
             return;
         }
         s.job = Some(key.clone());
-        let ctx = ui.ctx().clone();
+        let (ctx, lost) = (ui.ctx().clone(), key.clone());
         let draw = move || {
             // Not drawn: the picture stays.
             let img = crate::decode::cad_render(&drawing, crate::decode::CAD_SIDE, Some((r, out)))
@@ -160,7 +160,8 @@ impl App {
                 .map(|img| egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()));
             (key, img)
         };
-        s.done.run("cad-render", draw, move || ctx.request_repaint());
+        // A panic while drawing: as a view that could not be drawn.
+        s.done.run_or("cad-render", (lost, None), draw, move || ctx.request_repaint());
     }
 
     /// The sheet shown of a drawing: 0 the model, then the layouts. A layout the drawing read
@@ -300,7 +301,7 @@ impl App {
         let drawing = self.cad_drawn(&path)?;
         let s = &mut self.model.cad;
         s.sheets.insert(key.clone(), None);
-        let ctx = ctx.clone();
+        let (ctx, lost) = (ctx.clone(), key.clone());
         let earlier = self.cad_earlier(&key);
         let draw = move || {
             let img = crate::decode::cad_render(&drawing, crate::decode::CAD_SIDE, None)
@@ -312,7 +313,8 @@ impl App {
                 });
             (key, img)
         };
-        self.model.cad.sheet_done.run("cad-sheet", draw, move || ctx.request_repaint());
+        // A panic while drawing: as a sheet that could not be drawn.
+        self.model.cad.sheet_done.run_or("cad-sheet", (lost, None), draw, move || ctx.request_repaint());
         earlier
     }
 }

@@ -28,6 +28,13 @@ impl<T: Send + 'static> Background<T> {
             wake();
         });
     }
+
+    /// `run`, with `lost` left in the slot if `work` panics (the panic hook still writes it to
+    /// the log): the interface takes it as work that could not be done, instead of waiting for
+    /// it until the app is closed.
+    pub(crate) fn run_or(&self, name: &str, lost: T, work: impl FnOnce() -> T + Send + 'static, wake: impl FnOnce() + Send + 'static) {
+        self.run(name, move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or(lost), wake);
+    }
 }
 
 #[cfg(test)]
@@ -60,5 +67,21 @@ mod tests {
         }
         assert_eq!(b.take(), Some(2));
         assert_eq!(b.take(), None);
+    }
+
+    /// Audit 6.17: a work that panicked left nothing and woke nobody, and the viewer waited for
+    /// it until the app was closed. Now `lost` is left, and the interface woken.
+    #[test]
+    fn a_work_that_panics_leaves_what_was_lost() {
+        let b = Background::default();
+        let (tx, rx) = mpsc::channel();
+        b.run_or("background-test", None, || -> Option<u8> { panic!("a panic of the test") }, move || tx.send(()).unwrap());
+        rx.recv_timeout(Duration::from_secs(30)).expect("woken after the panic");
+        assert_eq!(b.take(), Some(None));
+        // Without a panic, the result.
+        let (tx, rx) = mpsc::channel();
+        b.run_or("background-test", None, || Some(3), move || tx.send(()).unwrap());
+        rx.recv_timeout(Duration::from_secs(30)).expect("woken");
+        assert_eq!(b.take(), Some(Some(3)));
     }
 }
