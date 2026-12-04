@@ -462,11 +462,13 @@ mod tests {
         (reads, rx.try_iter().map(told).collect())
     }
 
-    /// A deletion the loader told: its path and whether it worked.
+    /// A deletion the loader told: its path and whether it worked; "N more" for Android's
+    /// trashed files of an emptied trash counted (AE).
     fn told(m: Msg) -> (String, bool) {
         match m {
             Msg::At(_, m) => match *m {
                 Msg::Deleted(p, _, r) => (p, r.is_ok()),
+                Msg::Deleting(n) => (format!("{n} more"), true),
                 _ => panic!("not a deletion"),
             },
             _ => panic!("not a message of its source"),
@@ -534,9 +536,10 @@ mod tests {
         }
         let (_, mut said) = delete_counted(&op, std::slice::from_ref(&t));
         let x = |n: &str| (format!("p/.trashed-1700000000-{n}.jpg"), true);
-        // Android's files in the order the folder lists them, which the disk chooses.
-        said[1..3].sort();
-        assert_eq!(said, [(t.clone(), true), x("x"), x("y"), (t, true)]);
+        // Android's files in the order the folder lists them, which the disk chooses. Counted
+        // first (AE): the app reads their folder once, when all are told.
+        said[2..4].sort();
+        assert_eq!(said, [("2 more".to_string(), true), (t.clone(), true), x("x"), x("y"), (t, true)]);
         assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0, "all gone");
         std::fs::remove_dir_all(&dir).unwrap();
     }

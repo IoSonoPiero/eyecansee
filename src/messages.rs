@@ -59,6 +59,7 @@ impl App {
                 Msg::Changed if self.changed_at.is_none() => self.changed_at = Some(ctx.input(|i| i.time) + 0.3),
                 Msg::Changed => {}
                 Msg::Deleted(path, how, r) => self.on_deleted(path, how, r),
+                Msg::Deleting(n) => self.deleting.left += n,
                 Msg::Unseen(p, r) => self.on_unseen(&p, r),
                 Msg::TrashItems(paths) => self.on_trash_items(paths),
                 Msg::Restored(path, r) => self.on_restored(path, r),
@@ -988,8 +989,10 @@ mod tests {
         let here = h.app.dir.clone();
         (h.app.watcher, h.app.changed_at) = (None, None);
         let asked = |app: &crate::App| app.listing_pending.contains(&here) || app.relist_again.contains(&here);
-        // As Empty trash: the trash counted, then told (its folder read again at once, as before).
+        // As Empty trash: the trash counted, Android's files counted by the loader, then the trash
+        // told (its folder read again at once, as before).
         h.app.deleting.left = 1;
+        h.app.tx.send(Msg::Deleting(trashed.len())).unwrap();
         h.app.tx.send(Msg::Deleted(format!("{here}{}/", crate::source::TRASH_DIR), crate::source::Deletion::Permanent, Ok(()))).unwrap();
         h.frame(Vec::new());
         h.until(|app| !asked(app), "the folder of the trash read again");

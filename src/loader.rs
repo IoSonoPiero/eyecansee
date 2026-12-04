@@ -624,6 +624,10 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
         // files of its folder. The view leaves the trash at the folder's message.
         let (missing, items) = if source::is_trash(&path) {
             let (exists, android) = trash_contents(op, &path).await;
+            // Counted before the trash is told: the folder is read again once all are told (AE).
+            if !android.is_empty() {
+                let _ = tx.send(at(base, Msg::Deleting(android.len())));
+            }
             (!exists, std::iter::once(path.clone()).chain(android).collect())
         } else {
             (false, vec![path])
