@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::source::{Error, Store};
+use crate::source::{Error, Store, taken_as};
 
 #[derive(Clone)]
 pub(super) struct Names {
@@ -56,9 +56,14 @@ impl Names {
     }
 
     /// The item there that a pasted item named `n` runs into, or one of its sidecars named
-    /// `sides`, by the name to tell in the question; `None`: nothing in the way.
+    /// `sides`, by its name as it is there (`taken_as`, as Restore tells it); `None`: nothing in
+    /// the way.
     pub(super) fn in_the_way(&self, n: &str, sides: &[&str]) -> Option<String> {
-        (self.contains(n) || sides.iter().any(|s| self.contains(s))).then(|| n.to_string())
+        let there = |m: &str| self.contains(m).then(|| taken_as(&self.exact, m)).flatten();
+        match there(n) {
+            Some(t) => Some(t.to_string()),
+            None => sides.iter().any(|s| self.contains(s)).then(|| n.to_string()),
+        }
     }
 
     pub(super) fn insert(&mut self, n: String) {
