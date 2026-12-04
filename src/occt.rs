@@ -249,6 +249,27 @@ mod tests {
         println!("failed: {failed:?}");
     }
 
+    /// Doubt DC2 of the audit of 27/11, on Windows: the STEP in `EYECANSEE_STEP_FILE`, copied to a
+    /// path of over 260 characters and read as the viewer reads a local file (`from_file`), with
+    /// the engine in `EYECANSEE_OCCT`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]
+    fn occt_long_path_live() {
+        let Ok(model) = std::env::var("EYECANSEE_STEP_FILE") else { return };
+        let top = std::env::temp_dir().join(format!("eyecansee-occt-long-{}", std::process::id()));
+        let dir = (0..6).fold(top.clone(), |d, i| d.join(format!("{i}-a-folder-with-a-long-name-to-pass-the-old-limit")));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("model.step");
+        std::fs::copy(&model, &file).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        let read = from_file(Some(file.clone()), || read(&bytes, "model.step").map(|m| m.tris.len()));
+        std::fs::remove_dir_all(&top).unwrap();
+        println!("{} characters: {read:?}", file.as_os_str().len());
+        assert!(file.as_os_str().len() > 260);
+        assert!(read.as_ref().is_ok_and(|n| *n > 0), "{read:?}");
+    }
+
     /// The tests below make copies under the same names: one at a time.
     static COPIES: Mutex<()> = Mutex::new(());
 
