@@ -45,3 +45,62 @@ impl App {
         c.shown.as_ref().filter(|(k, _)| k.0 == path).map(|(_, t)| t.id())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use eframe::egui;
+
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::render3d::View;
+
+    /// Calls `ask` until it gives a picture, for 30 seconds at most.
+    fn picture(mut ask: impl FnMut() -> Option<egui::TextureId>, what: &str) -> egui::TextureId {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(t) = ask() {
+                return t;
+            }
+            assert!(Instant::now() < end, "{what}: no picture in 30 seconds");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Audit 6.17: the picture of a model drawn on the processor comes from a thread of its own;
+    /// meanwhile the one drawn last is shown, never another model's, and nothing is drawn at a
+    /// size of zero or again for the view on screen.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_cpu_picture_in_the_background() {
+        if own_folder("model_cpu::tests::audit_6_17_cpu_picture_in_the_background") {
+            return;
+        }
+        let dir = folder("cpu", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let ctx = egui::Context::default();
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let mesh = Arc::new(crate::model::parse(obj.as_bytes(), "t.obj").unwrap());
+        let view = View::default();
+        let mut ask = |path: &str, view: View, size: [u32; 2]| h.app.model_cpu_picture(&ctx, path, &mesh, view, size);
+        // A size of zero: nothing drawn.
+        assert_eq!(ask("a", view, [0, 40]), None);
+        // The first picture: nothing until it is drawn.
+        assert_eq!(ask("a", view, [64, 40]), None);
+        let first = picture(|| ask("a", view, [64, 40]), "the first picture");
+        // The view on screen: the same picture.
+        assert_eq!(ask("a", view, [64, 40]), Some(first));
+        // Another view: the picture drawn last meanwhile, then its own.
+        let near = View { zoom: 2.0, ..view };
+        assert_eq!(ask("a", near, [64, 40]), Some(first));
+        let second = picture(|| ask("a", near, [64, 40]).filter(|&t| t != first), "the picture of another view");
+        assert_eq!(ask("a", near, [64, 40]), Some(second));
+        // Another model: not the first one's picture meanwhile.
+        assert_eq!(ask("b", view, [64, 40]), None);
+        let other = picture(|| ask("b", view, [64, 40]), "the picture of another model");
+        assert_ne!(other, second);
+        drop(ask);
+        assert!(h.app.model.cpu.job.is_none());
+    }
+}

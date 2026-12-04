@@ -346,7 +346,147 @@ pub(crate) fn ucs_corner(painter: &egui::Painter, rect: egui::Rect) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use eframe::egui;
+
     use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::cad::Drawing;
+
+    /// A line 100 long and 50 high.
+    const LINE: &[u8] = b"0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nENDSEC\n0\nEOF\n";
+
+    /// Waits for `done`, for 30 seconds at most.
+    fn wait(mut done: impl FnMut() -> bool, what: &str) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < end, "{what}: not in 30 seconds");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The app on a folder with `a.dxf`, showing `drawing` for it, on its sheet `sheet`.
+    fn showing(name: &str, drawing: Drawing, sheet: usize) -> (Harness, String) {
+        let dir = folder(name, &["a.dxf"]);
+        let mut h = Harness::new(&dir);
+        let path = h.app.files()[0].path.clone();
+        h.app.model.cad.drawings.insert(path.clone(), Arc::new(drawing));
+        h.app.model.cad.sheet = (path.clone(), sheet);
+        (h, path)
+    }
+
+    /// A drawing whose layout `A` is `layout`.
+    fn with_layout(layout: Drawing) -> Drawing {
+        Drawing { sheets: vec![("A".to_string(), Arc::new(layout))], ..Default::default() }
+    }
+
+    /// Audit 6.17: a layout is drawn in a thread of its own the first time it is shown, and kept.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_layout_drawn_in_the_background() {
+        if own_folder("cad_view::tests::audit_6_17_layout_drawn_in_the_background") {
+            return;
+        }
+        let (mut h, path) = showing("layout-drawn", with_layout(crate::cad::read(LINE, "a.dxf").unwrap()), 1);
+        // A frame: the context knows the largest picture, which a sheet's is.
+        h.frame(Vec::new());
+        let ctx = h.ctx.clone();
+        // Nothing to show while it is drawn the first time.
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        assert!(h.app.cad_sheet_waiting(0));
+        wait(|| h.app.cad_sheet_texture(&ctx, 0).is_some(), "the layout drawn");
+        assert!(matches!(h.app.model.cad.sheets.get(&(path.clone(), 1, 0)), Some(Some(_))));
+        assert!(!h.app.cad_sheet_waiting(0));
+        assert_eq!((h.app.cad_sheet(&path), h.app.model.cad.sheet_failed.clone()), (1, None));
+        // The model as in the file: the loader's picture.
+        h.app.model.cad.sheet = (path, 0);
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+    }
+
+    /// Audit 6.17: a layout that cannot be drawn is not asked for again, and the model is shown.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_layout_not_drawn() {
+        if own_folder("cad_view::tests::audit_6_17_layout_not_drawn") {
+            return;
+        }
+        let (mut h, path) = showing("layout-not-drawn", with_layout(Drawing::default()), 1);
+        let ctx = egui::Context::default();
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        wait(
+            || {
+                let _ = h.app.cad_sheet_texture(&ctx, 0);
+                h.app.model.cad.sheet_failed.is_some()
+            },
+            "the layout given up",
+        );
+        assert_eq!(h.app.model.cad.sheet_failed, Some((path.clone(), 1, 0)));
+        assert_eq!(h.app.model.cad.sheet, (path.clone(), 0));
+        assert!(h.app.model.cad.sheets.is_empty());
+        // Asked again: still the model, nothing drawn.
+        h.app.model.cad.sheet = (path, 1);
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        assert!(h.app.model.cad.sheets.is_empty());
+    }
+
+    /// One frame in which the viewer asks for the sharp drawing over the whole picture of the
+    /// sheet shown, on 200 × 100 points of the screen.
+    fn sharpen(h: &mut Harness) {
+        let (ctx, app) = (h.ctx.clone(), &mut h.app);
+        let dest = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(200.0, 100.0));
+        let side = crate::decode::CAD_SIDE as f32;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.cad_sharpen(ui, 0, egui::vec2(side, side), dest, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))));
+        // No painter: the textures are dropped as handled.
+        out.textures_delta.clear();
+    }
+
+    /// Audit 6.17: the sharp drawing of the view comes from a thread of its own, at once the first
+    /// time; drawn, it is not asked for again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_sharp_drawn_in_the_background() {
+        if own_folder("cad_view::tests::audit_6_17_sharp_drawn_in_the_background") {
+            return;
+        }
+        let (mut h, path) = showing("sharp-drawn", crate::cad::read(LINE, "a.dxf").unwrap(), 0);
+        sharpen(&mut h);
+        let asked = h.app.model.cad.job.clone().expect("drawn at once the first time");
+        assert_eq!((asked.path.as_str(), asked.sheet, asked.layers), (path.as_str(), 0, 0));
+        wait(
+            || {
+                sharpen(&mut h);
+                h.app.model.cad.sharp.is_some()
+            },
+            "the sharp drawing",
+        );
+        let shown = h.app.model.cad.sharp.as_ref().map(|(k, _)| k.clone());
+        assert!(shown == Some(asked) && h.app.model.cad.job.is_none() && h.app.model.cad.failed.is_none());
+        sharpen(&mut h);
+        assert!(h.app.model.cad.job.is_none(), "drawn again");
+    }
+
+    /// Audit 6.17: a view that cannot be drawn sharp is not asked for again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_17_sharp_not_drawn() {
+        if own_folder("cad_view::tests::audit_6_17_sharp_not_drawn") {
+            return;
+        }
+        let (mut h, _) = showing("sharp-not-drawn", Drawing::default(), 0);
+        sharpen(&mut h);
+        let asked = h.app.model.cad.job.clone().expect("drawn at once the first time");
+        wait(
+            || {
+                sharpen(&mut h);
+                h.app.model.cad.failed.is_some()
+            },
+            "the view given up",
+        );
+        assert!(h.app.model.cad.failed == Some(asked) && h.app.model.cad.sharp.is_none());
+        sharpen(&mut h);
+        assert!(h.app.model.cad.job.is_none(), "asked again");
+    }
 
     /// Audit 6.9: the pictures of layouts and of layers chosen (`State::sheets`), one per drawing
     /// looked at, stayed on the graphics card for the whole session. Moving in the viewer keeps
