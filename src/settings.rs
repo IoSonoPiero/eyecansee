@@ -773,6 +773,40 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Audit 1.16 (ED): a highlighter chosen at 40% on a first start (no settings.json), or after
+    /// a file set aside (not JSON, not UTF-8), came back at full opacity at the next start:
+    /// `upgraded` took the defaults for the settings of an older version. Those of an older
+    /// version are still brought up to date.
+    #[test]
+    fn ed_highlighter_chosen_on_a_first_start_kept() {
+        use crate::edit::{doc::Style, geom::Kind};
+        let dir = test_dir("ed");
+        let path = dir.join("settings.json");
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("{}".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        for (case, before) in [("no file", None), ("not JSON", Some(b"{ not json".to_vec())), ("not UTF-8", Some(utf16))] {
+            if let Some(bytes) = before {
+                std::fs::write(&path, bytes).unwrap();
+            }
+            let mut s = Settings::load_from(&path);
+            s.edit_styles = vec![(Kind::Highlight, Style { opacity: 0.4, ..Style::default() })];
+            s.save_to(&path);
+            assert_eq!(Settings::load_from(&path).edit_styles[0].1.opacity, 0.4, "{case}");
+            std::fs::remove_file(&path).unwrap();
+            let _ = std::fs::remove_file(path.with_extension("json.bad"));
+        }
+        // A file that cannot be read is never saved over during that start: what it starts with
+        // is the same as a first start (and `load` without a folder for the settings).
+        std::fs::create_dir(&path).unwrap();
+        assert!(Settings::load_from(&path).edit_multiply, "not read");
+        assert!(Settings::default().edit_multiply, "no folder for the settings");
+        std::fs::remove_dir(&path).unwrap();
+        let old = r#"{"edit_styles": [["Highlight", {"color": [255, 230, 0], "width": 0.004, "opacity": 0.4, "dash": "Solid"}]]}"#;
+        std::fs::write(&path, old).unwrap();
+        let s = Settings::load_from(&path);
+        assert_eq!((s.edit_styles[0].1.opacity, s.edit_multiply), (1.0, true), "settings of an older version");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// #189: the switch of the log, read before the rest without a log, is what `load_from` reads:
     /// on with an unknown value in another key, off where its own value is not understood, the
     /// file is not JSON or is missing; and the peek sets nothing aside.
