@@ -79,6 +79,11 @@ error-host-changed = The key of **{ $detail }** has changed: it is not the one r
 error-server-silent = The server **{ $detail }** does not answer: check that it is on and reachable, then try again.
 error-server-cut = The server stopped sending **"{ $name }"** before its end.
 error-server-cut-brief = the server stopped sending it before its end
+error-transfer-lost = The connection to the server was lost while transferring **"{ $name }"**: try again.
+error-longer-than-said = **"{ $name }"** is longer than the server said ({ $size }): EyeCanSee stopped reading it.
+error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
+error-file-shrank = **"{ $name }"** became shorter while it was being read: another program may have changed it.
+error-not-a-link = **"{ $name }"** is no longer a link: it was left where it is.
 host-ask =
     { "**" }First connection to { $host }.**
 

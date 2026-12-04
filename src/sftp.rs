@@ -513,7 +513,7 @@ where
             return Err(Err(("error-cancelled", String::new())));
         }
         if (part.len() as u64) < piece.min(size - *at) {
-            return Err(Err(("error-detail", format!("{path}: file shorter than expected"))));
+            return Err(Err((crate::fault::SERVER_CUT, format!("{}\u{1}", crate::source::name(path)))));
         }
         *at += part.len() as u64;
         buf.extend(part);

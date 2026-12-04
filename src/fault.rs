@@ -33,9 +33,40 @@ pub(crate) const REPLACED_TRASH: &str = "error-replaced-trash";
 /// the system's own refusal of a name (`Kind::BadName`).
 pub(crate) const NAME_NOT_HERE: &str = "fault-bad-name";
 
+/// A transfer whose connection was lost once its data had started moving (`ftp::once`): not
+/// tried again, the chunks sent are gone. Sent as "name\u{1}", said with the name, as `SERVER_CUT`.
+pub(crate) const TRANSFER_LOST: &str = "error-transfer-lost";
+
+/// A file of this computer that ended before its size while it was read (`Store::send`), changed
+/// by another program meanwhile: "name\u{1}", as `SERVER_CUT`.
+pub(crate) const FILE_SHRANK: &str = "error-file-shrank";
+
+/// A link to a folder that is no longer one when a move removes it (`Store::remove_link`): it is
+/// left where it is. "name\u{1}", as `SERVER_CUT`.
+pub(crate) const NOT_A_LINK: &str = "error-not-a-link";
+
+/// A file read whole past the size the server gave (`ftp::Server::read_within`), sent as
+/// "name\u{1}bytes": said with the name and the size.
+pub(crate) const LONGER_THAN_SAID: &str = "error-longer-than-said";
+
+/// The same without a size from the server, past half of the memory: "name\u{1}bytes", the half.
+pub(crate) const OVER_HALF_MEMORY: &str = "error-over-half-memory";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    id == SERVER_CUT || id == REPLACED_TRASH
+    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK].contains(&id)
+}
+
+/// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the
+/// size, said as the program says sizes; `None` for the others. `bold`: for a message window
+/// (`error_md`), the name in bold and kept as it is; otherwise plain (`I18n::t_plain`).
+fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> {
+    let (name, bytes) = detail.split_once('\u{1}').filter(|_| id == LONGER_THAN_SAID || id == OVER_HALF_MEMORY)?;
+    let size = bytes.parse().map_or_else(|_| bytes.to_string(), |n| crate::human::size_gb(i18n, n));
+    Some(match bold {
+        true => i18n.t_args(id, &[("name", &md(name)), ("size", &size)]),
+        false => i18n.t_plain(id, &[("name", name), ("size", &size)]),
+    })
 }
 
 /// What went wrong, as the user can act on it.
@@ -231,6 +262,9 @@ impl I18n {
         if id == crate::batch::SKIP_WOULD_LOSE {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
         }
+        if let Some(text) = with_size(self, id, detail, false) {
+            return text;
+        }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_plain(id, &[("name", name)]);
             return if raw.is_empty() { text } else { format!("{text}\n({raw})") };
@@ -343,6 +377,9 @@ impl I18n {
     pub(crate) fn error_md(&self, id: &str, detail: &str) -> String {
         if id == NAME_NOT_HERE {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
+        }
+        if let Some(text) = with_size(self, id, detail, true) {
+            return text;
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_args(id, &[("name", &md(name))]);

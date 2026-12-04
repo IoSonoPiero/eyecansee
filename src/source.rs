@@ -126,6 +126,12 @@ pub(crate) fn dal_error(e: opendal::Error) -> Error {
     (id, e.to_string())
 }
 
+/// A folder link that is no longer one when a move removes it (`Store::remove_link`): left where
+/// it is, said with its name (`fault::NOT_A_LINK`).
+fn not_a_link(link: &str) -> Error {
+    (crate::fault::NOT_A_LINK, format!("{}\u{1}", name(link)))
+}
+
 impl Store {
     /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
     /// (`bad_name`) said as such.
@@ -519,17 +525,19 @@ impl Store {
                 let full = local_path(op, link);
                 tokio::task::spawn_blocking(move || match full.symlink_metadata() {
                     // On Windows a link to a folder goes as a folder, the folder it leads to untouched.
-                    Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&full).or_else(|_| std::fs::remove_dir(&full)),
-                    Ok(_) => Err(std::io::Error::other("not a link")),
+                    Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&full).or_else(|_| std::fs::remove_dir(&full)).map(|()| true),
+                    Ok(_) => Ok(false),
                     Err(e) => Err(e),
                 })
                 .await
                 .map_err(|e| ("error-detail", e.to_string()))?
-                .map_err(|e| ("error-detail", e.to_string()))
+                .map_err(|e| ("error-detail", e.to_string()))?
+                .then_some(())
+                .ok_or_else(|| not_a_link(link))
             }
             // Removing a link on SFTP removes the link.
             Store::Sftp(server) => server.delete(link).await,
-            _ => Err(("error-detail", format!("{path}: not a link"))),
+            _ => Err(not_a_link(link)),
         }
     }
 
@@ -561,10 +569,16 @@ impl Store {
                 let _permit = gvfs_permit(op, path).await;
                 let reader = op.reader(path).await.map_err(dal_error)?;
                 let mut at = 0;
+                // A file that became shorter meanwhile: nothing more, or a range past its end.
+                let shrank = || (crate::fault::FILE_SHRANK, format!("{}\u{1}", name(path)));
                 while at < size {
-                    let chunk = reader.read(at..(at + CHUNK).min(size)).await.map_err(dal_error)?.to_bytes();
+                    let read = reader.read(at..(at + CHUNK).min(size)).await;
+                    let chunk = match read {
+                        Err(e) if e.kind() == opendal::ErrorKind::RangeNotSatisfied => return Err(shrank()),
+                        r => r.map_err(dal_error)?.to_bytes(),
+                    };
                     if chunk.is_empty() {
-                        return Err(("error-detail", format!("{path}: file shorter than expected")));
+                        return Err(shrank());
                     }
                     at += chunk.len() as u64;
                     push(chunk).await?;

@@ -78,6 +78,11 @@ error-host-changed = La chiave di **{ $detail }** è cambiata: non è quella reg
 error-server-silent = Il server **{ $detail }** non risponde: controlla che sia acceso e raggiungibile, poi riprova.
 error-server-cut = Il server ha smesso di inviare **"{ $name }"** prima della fine.
 error-server-cut-brief = il server ha smesso di inviarlo prima della fine
+error-transfer-lost = La connessione al server si è interrotta durante il trasferimento di **"{ $name }"**: riprova.
+error-longer-than-said = **"{ $name }"** è più lungo di quanto ha detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
+error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e supera metà della memoria di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
+error-file-shrank = **"{ $name }"** si è accorciato mentre veniva letto: forse un altro programma l'ha cambiato.
+error-not-a-link = **"{ $name }"** non è più un collegamento: è rimasto dov'è.
 host-ask =
     { "**" }Primo collegamento a { $host }.**
 

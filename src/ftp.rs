@@ -139,6 +139,7 @@ fn silent(e: &FtpError) -> bool {
 fn error(e: FtpError, path: &str, label: &str) -> Error {
     match &e {
         _ if silent(&e) => (SILENT, label.to_string()),
+        FtpError::ConnectionError(io) if io.get_ref().is_some_and(|e| e.is::<Lost>()) => (crate::fault::TRANSFER_LOST, format!("{}\u{1}", crate::source::name(path))),
         FtpError::ConnectionError(io) if io.kind() == std::io::ErrorKind::FileTooLarge => ("error-ftp-listing-too-big", path.to_string()),
         FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => ("error-login", path.to_string()),
         FtpError::UnexpectedResponse(r) if r.status == Status::FileUnavailable => {
@@ -202,11 +203,24 @@ pub async fn disconnect(host: String, port: u16, user: String) {
     }
 }
 
+/// The connection of a transfer lost once its data had started moving (`once`), said with the
+/// file's name (`fault::TRANSFER_LOST`).
+#[derive(Debug)]
+struct Lost;
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("connection lost during the transfer")
+    }
+}
+
+impl std::error::Error for Lost {}
+
 /// A transfer whose data has started moving cannot be tried again on a new connection: the
 /// chunks already sent are gone, and the file would end up short.
 fn once(began: &AtomicBool) -> Result<(), FtpError> {
     match began.swap(true, Ordering::Relaxed) {
-        true => Err(FtpError::ConnectionError(std::io::Error::other("connection lost during the transfer"))),
+        true => Err(FtpError::ConnectionError(std::io::Error::other(Lost))),
         false => Ok(()),
     }
 }
@@ -469,15 +483,15 @@ impl Server {
             };
             let limit = read_limit(size, ram);
             let why = match known(size) {
-                Some(size) => format!("longer than the {size} bytes the server gave"),
-                None => format!("over half of the memory ({limit} bytes), with no size given by the server"),
+                Some(size) => (crate::fault::LONGER_THAN_SAID, size),
+                None => (crate::fault::OVER_HALF_MEMORY, limit),
             };
             let mut d = waited(self.data(&mut c.s, format!("RETR {}", abs(path)), 0)).await?;
             let data = read_up_to(&mut d, limit.saturating_add(1)).await?;
             if data.len() as u64 > limit {
-                log!("ftp: {path:?} {why}: not read further");
+                log!("ftp: {path:?} {} ({} bytes): not read further", why.0, why.1);
                 c.ok = false;
-                return Ok(Err(("error-detail", format!("{path}: {why}"))));
+                return Ok(Err((why.0, format!("{}\u{1}{}", crate::source::name(path), why.1))));
             }
             waited(close_data(&mut c.s, d, false)).await?;
             Ok::<_, FtpError>(Ok(data))
