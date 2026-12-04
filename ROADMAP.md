@@ -22,6 +22,7 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 - Windows: EyeCanSee in Default apps with all its formats, a button to open that page, and "Open with EyeCanSee" in the right-click menu ([#325](https://github.com/IoSonoPiero/eyecansee/issues/325)).
 - New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
 - Undo the last move or copy of files between folders on this computer's disks, with Ctrl+Z or the Edit menu ([#377](https://github.com/IoSonoPiero/eyecansee/issues/377)).
+- Take single files out of a copy or a cut, or drop the copy altogether, without selecting the others again ([#384](https://github.com/IoSonoPiero/eyecansee/issues/384)).
 - Address bar: the rest of a folder name being typed, shown in grey; Tab completes it ([#380](https://github.com/IoSonoPiero/eyecansee/issues/380)).
 
 ### 0.80.0 (Monday 4 January 2027)
