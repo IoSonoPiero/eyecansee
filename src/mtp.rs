@@ -41,7 +41,7 @@ pub(crate) use across::alone_limit;
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
-pub(crate) use busy::copying_for_tests;
+pub(crate) use busy::{TESTS, copying_for_tests};
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
 

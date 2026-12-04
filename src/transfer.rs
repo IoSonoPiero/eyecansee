@@ -11,6 +11,8 @@ use crate::source::{Deletion, Error, Store, TRASH_DIR, free_name, name, parent};
 use crate::thumbcache;
 
 mod by_phone;
+#[cfg(test)]
+mod free_taken;
 mod names;
 mod originals;
 mod progress;
