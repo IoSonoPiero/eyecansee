@@ -73,6 +73,96 @@ pub fn of_file(scale: f32, per: f32) -> f32 {
     scale / per
 }
 
+/// The zoom's limits of a picture of `turned` texture pixels (sideways when turned by a quarter)
+/// in a window of `window` screen pixels: `bounds`, then `below_fit` for a picture; a drawing
+/// (`cad`) stops at fitted.
+pub fn view_bounds(window: [f32; 2], turned: [f32; 2], per: f32, max_zoom: u32, cad: bool) -> Bounds {
+    let b = bounds((window[0] / turned[0]).min(window[1] / turned[1]), per, max_zoom);
+    if cad { b } else { below_fit(b, per, turned[0].min(turned[1])) }
+}
+
+/// The zoom and the pan of the open picture (`step`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    /// A scale in screen pixels per texture pixel; none when fitted.
+    pub zoom: Option<f32>,
+    /// The picture's point at the centre of the window, in texture pixels of the picture turned
+    /// as shown.
+    pub pan: [f32; 2],
+}
+
+/// What one pass of the viewer asks of the zoom (`step`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Input {
+    /// Notches of the wheel that zoom, up positive: ×1.3 each.
+    pub wheel: f32,
+    /// The pinch's factor: 1 without one.
+    pub pinch: f32,
+    /// The + key: ×1.5.
+    pub zoom_in: bool,
+    /// The − key: ÷1.5.
+    pub zoom_out: bool,
+    /// The 0 key: fitted.
+    pub fitted: bool,
+    /// The 1 key: 100%.
+    pub actual: bool,
+    /// What the status bar asked.
+    pub ask: Option<Ask>,
+    /// The pointer over the picture, from the centre of the window, in screen pixels.
+    pub pointer: Option<[f32; 2]>,
+    /// Dragged this pass by so many screen pixels.
+    pub drag: Option<[f32; 2]>,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Input { wheel: 0.0, pinch: 1.0, zoom_in: false, zoom_out: false, fitted: false, actual: false, ask: None, pointer: None, drag: None }
+    }
+}
+
+/// `view` after `input`, for a picture of `turned` texture pixels within `b`, `per` file pixels
+/// per texture pixel (`file_per_texture`). The wheel and the pinch zoom around the pointer, the
+/// keys and the status bar around the centre: the picture's point there stays there. Fitted, the
+/// pan is the picture's middle; dragging moves a zoomed picture. The pan is kept within the
+/// picture afterwards, where it is drawn (`paint::paint_zoomed`).
+pub fn step(view: View, input: Input, turned: [f32; 2], per: f32, b: Bounds) -> View {
+    let Input { wheel, pinch, ask, .. } = input;
+    let fit = b.fit;
+    let scale = view.zoom.unwrap_or(fit).clamp(b.low, b.max);
+    let middle = turned.map(|side| side / 2.0);
+    // The − and + of the status bar do as the keys.
+    let (zoom_in, zoom_out) = (input.zoom_in || ask == Some(Ask::In), input.zoom_out || ask == Some(Ask::Out));
+
+    let mut target = scale * 1.3f32.powf(wheel) * pinch;
+    let mut anchor = input.pointer.filter(|_| wheel != 0.0 || pinch != 1.0).unwrap_or([0.0, 0.0]);
+    if zoom_in || zoom_out {
+        target = scale * if zoom_in { 1.5 } else { 1.0 / 1.5 };
+        anchor = [0.0, 0.0];
+    }
+    if input.actual {
+        target = b.actual;
+    }
+    let target = match ask {
+        Some(Ask::To(asked)) => {
+            anchor = [0.0, 0.0];
+            reach(asked * per, b)
+        }
+        _ => settle(scale, target, b),
+    };
+    let mut out = view;
+    if input.fitted || target == fit {
+        out = View { zoom: None, pan: middle };
+    } else if target != scale {
+        // The picture's point under the anchor stays under it.
+        let base = if view.zoom.is_some() { view.pan } else { middle };
+        out = View { zoom: Some(target), pan: std::array::from_fn(|k| base[k] + anchor[k] / scale - anchor[k] / target) };
+    }
+    if let (Some(zoom), Some(drag)) = (out.zoom, input.drag) {
+        out.pan = std::array::from_fn(|k| out.pan[k] - drag[k] / zoom);
+    }
+    out
+}
+
 /// What the zoom group of a status bar asks for (`zoom_bar::group`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ask {

@@ -427,10 +427,7 @@ impl App {
         let own = if sheet.is_some() { None } else { self.files().get(current).and_then(|f| self.own_sizes.get(&f.path).copied()) };
         let per = zoom::file_per_texture(own, tex.size());
         let cad = self.files().get(current).is_some_and(|f| crate::cad::is_cad(&f.path));
-        let mut bounds = zoom::bounds((rect.width() * ppp / t.x).min(rect.height() * ppp / t.y), per, self.settings.max_zoom);
-        if !cad {
-            bounds = zoom::below_fit(bounds, per, t.x.min(t.y));
-        }
+        let bounds = zoom::view_bounds([rect.width() * ppp, rect.height() * ppp], [t.x, t.y], per, self.settings.max_zoom, cad);
         let frame = ZoomFrame { rect, ppp, turned: t, per, bounds, cad };
         self.zoom_follow(ui, response, &frame);
         self.zoom_paint(ui, response, tex, current, &frame);
@@ -440,12 +437,9 @@ impl App {
     /// zoom and dragging.
     fn zoom_follow(&mut self, ui: &egui::Ui, response: &egui::Response, frame: &ZoomFrame) {
         let ZoomFrame { rect, ppp, turned: t, per, bounds, .. } = *frame;
-        let fit = bounds.fit;
-        let scale = self.zoom.unwrap_or(fit).clamp(bounds.low, bounds.max);
-
         let (wheel, next, pinch) = wheel_input(ui, response, self.settings.wheel_zoom);
         self.wheel_go(next);
-        let asked = self.zoom_bar.ask.take();
+        let ask = self.zoom_bar.ask.take();
         let (zoom_in, zoom_out, fitted, actual) = if ui.ctx().egui_wants_keyboard_input() {
             (false, false, false, false)
         } else {
@@ -454,37 +448,11 @@ impl App {
                 (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0), key(Key::Num1))
             })
         };
-        // The − and + of the status bar do as the keys.
-        let (zoom_in, zoom_out) = (zoom_in || asked == Some(zoom::Ask::In), zoom_out || asked == Some(zoom::Ask::Out));
-
-        let mut target = scale * 1.3f32.powf(wheel) * pinch;
-        let mut anchor = response.hover_pos().filter(|_| wheel != 0.0 || pinch != 1.0).unwrap_or(rect.center());
-        if zoom_in || zoom_out {
-            target = scale * if zoom_in { 1.5 } else { 1.0 / 1.5 };
-            anchor = rect.center();
-        }
-        if actual {
-            target = bounds.actual;
-        }
-        let target = match asked {
-            Some(zoom::Ask::To(asked)) => {
-                anchor = rect.center();
-                zoom::reach(asked * per, bounds)
-            }
-            _ => zoom::settle(scale, target, bounds),
-        };
-        if fitted || target == fit {
-            (self.zoom, self.pan) = (None, t / 2.0);
-        } else if target != scale {
-            // The image point under the anchor stays under it.
-            let from_centre = (anchor - rect.center()) * ppp;
-            let base = if self.zoom.is_some() { self.pan } else { t / 2.0 };
-            self.pan = base + from_centre / scale - from_centre / target;
-            self.zoom = Some(target);
-        }
-        if self.zoom.is_some() && response.dragged() {
-            self.pan -= response.drag_delta() * ppp / self.zoom.unwrap_or(fit);
-        }
+        let pointer = response.hover_pos().map(|p| ((p - rect.center()) * ppp).into());
+        let drag = response.dragged().then(|| (response.drag_delta() * ppp).into());
+        let input = zoom::Input { wheel, pinch, zoom_in, zoom_out, fitted, actual, ask, pointer, drag };
+        let view = zoom::step(zoom::View { zoom: self.zoom, pan: self.pan.into() }, input, t.into(), per, bounds);
+        (self.zoom, self.pan) = (view.zoom, view.pan.into());
     }
 
     /// The image of `zoom_view` drawn at its zoom, with what goes over it, and the zoom shown in
