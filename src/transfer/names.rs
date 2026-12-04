@@ -55,6 +55,12 @@ impl Names {
         self.exact.contains(n) || self.lower.contains_key(&lower(n))
     }
 
+    /// The item there that a pasted item named `n` runs into, or one of its sidecars named
+    /// `sides`, by the name to tell in the question; `None`: nothing in the way.
+    pub(super) fn in_the_way(&self, n: &str, sides: &[&str]) -> Option<String> {
+        (self.contains(n) || sides.iter().any(|s| self.contains(s))).then(|| n.to_string())
+    }
+
     pub(super) fn insert(&mut self, n: String) {
         self.lower.insert(lower(&n), n.clone());
         self.exact.insert(n);

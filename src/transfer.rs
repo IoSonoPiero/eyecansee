@@ -93,8 +93,9 @@ pub fn can_replace(to: &Store, to_dir: &str) -> bool {
 /// Items whose name is already in `to_dir`, to ask about. A folder pasted inside itself is an error.
 /// Items pasted into their own folder are not conflicts: a copy becomes "name (2)", a move does nothing.
 /// A photo whose sidecar (`sidecar_follow`) would land on a file with that name is one too: the
-/// sidecar follows the answer for the photo.
-pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<Vec<String>, Error> {
+/// sidecar follows the answer for the photo. Each with the name of the item in the way, for the
+/// question (`Names::in_the_way`).
+pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<Vec<(String, String)>, Error> {
     let taken = Names::read(to, to_dir).await?;
     let sides = sidecars(clip).await;
     let dest = dest_place(clip, to, to_base, to_dir).await;
@@ -105,10 +106,10 @@ pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> 
     }
     let here = in_own_folder(clip, to_base, to_dir, dest.as_ref()).await;
     let mut found = Vec::new();
-    for p in &clip.paths {
-        let side_taken = sides.get(p).is_some_and(|s| s.iter().any(|s| taken.contains(name(s))));
-        if !here.contains(p) && (taken.contains(name(p)) || side_taken) {
-            found.push(p.clone());
+    for p in clip.paths.iter().filter(|p| !here.contains(*p)) {
+        let side_names: Vec<&str> = sides.get(p).into_iter().flatten().map(|s| name(s)).collect();
+        if let Some(there) = taken.in_the_way(name(p), &side_names) {
+            found.push((p.clone(), there));
         }
     }
     Ok(found)
@@ -778,6 +779,11 @@ fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel: &AtomicBoo
 mod tests {
     use super::*;
 
+    /// The items `conflicts` gives for `paths`, each told by its own name.
+    fn named(paths: &[&str]) -> Vec<(String, String)> {
+        paths.iter().map(|p| (p.to_string(), name(p).to_string())).collect()
+    }
+
     /// Links left out are said at the end of a copy that worked, not of one stopped (#183).
     #[test]
     fn links_said_at_the_end() {
@@ -902,7 +908,7 @@ mod tests {
         rt.block_on(async {
             // Copy into another folder: x.jpg is a conflict, kept both.
             let c = clip(&["a/x.jpg", "a/sub/"], false);
-            assert_eq!(conflicts(&c, &op, &base, "b/").await.unwrap(), vec!["a/x.jpg"]);
+            assert_eq!(conflicts(&c, &op, &base, "b/").await.unwrap(), named(&["a/x.jpg"]));
             assert_eq!(conflicts(&c, &op, &base, "a/sub/").await.unwrap_err().0, "error-paste-inside");
             let choices = HashMap::from([("a/x.jpg".to_string(), Choice::KeepBoth)]);
             let p = Progress::default();
@@ -1018,7 +1024,7 @@ mod tests {
         let clip = |paths: &[&str], cut, base: &str| Clip { op: op.clone(), base: base.to_string(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
         rt.block_on(async {
             let c = clip(&["a/p.CR2", "a/q.jpg"], false, &base);
-            assert_eq!(conflicts(&c, &op, &base, "b/").await.unwrap(), vec!["a/p.CR2", "a/q.jpg"]);
+            assert_eq!(conflicts(&c, &op, &base, "b/").await.unwrap(), named(&["a/p.CR2", "a/q.jpg"]));
             let both = HashMap::from([("a/p.CR2".to_string(), Choice::KeepBoth), ("a/q.jpg".to_string(), Choice::KeepBoth)]);
             let p = Progress::default();
             run(&c, &op, &base, "b/", &both, &p).await.1.unwrap();
@@ -1035,7 +1041,7 @@ mod tests {
             assert!(!files("a").iter().any(|(n, _)| n.starts_with("p.")), "{:?}", files("a"));
             // Moved on the same device over a stale sidecar: replaced.
             let c = clip(&["c/p.CR2"], true, &base);
-            assert_eq!(conflicts(&c, &op, &base, "d/").await.unwrap(), vec!["c/p.CR2"]);
+            assert_eq!(conflicts(&c, &op, &base, "d/").await.unwrap(), named(&["c/p.CR2"]));
             run(&c, &op, &base, "d/", &HashMap::new(), &Progress::default()).await.1.unwrap();
             assert_eq!(files("d"), pairs(&[("p.CR2", "raw"), ("p.CR2.xmp", "dt"), ("p.xmp", "lr")]));
             assert!(files("c").is_empty());
@@ -1514,7 +1520,7 @@ mod tests {
         rt.block_on(async {
             for item in ["Photos/a.jpg", "Photos/sub/"] {
                 let clip = Clip { op: op.clone(), base: "test-sftp://box/".into(), paths: vec![item.into()], cut: true, text: String::new() };
-                assert_eq!(conflicts(&clip, &op, "test-ftp://box/", "Photos/").await.unwrap(), [item], "asked, as a name there");
+                assert_eq!(conflicts(&clip, &op, "test-ftp://box/", "Photos/").await.unwrap(), named(&[item]), "asked, as a name there");
                 let (gone, r) = run(&clip, &op, "test-ftp://box/", "Photos/", &replace, &Progress::default()).await;
                 assert_eq!(r.unwrap_err(), ("error-move-same-item", crate::source::name(item).to_string()));
                 assert!(gone.is_empty());

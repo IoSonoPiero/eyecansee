@@ -138,14 +138,14 @@ impl App {
         let over = self.paste_ask.as_ref().is_none_or(|ask| self.paste_can_replace(ask));
         let Some(ask) = &mut self.paste_ask else { return };
         let Some(conflicts) = &ask.conflicts else { return };
-        let Some(path) = conflicts.first().cloned() else {
+        let Some((path, there)) = conflicts.first().cloned() else {
             let ask = self.paste_ask.take().unwrap();
             self.start_paste(ask);
             return;
         };
         let many = conflicts.len() > 1;
         let t = |id| self.i18n.t(id);
-        let mut text = self.i18n.t_args("paste-taken", &[("name", &crate::save_dialogs::md(source::name(&path)))]);
+        let mut text = self.i18n.t_args("paste-taken", &[("name", &crate::save_dialogs::md(&there))]);
         let first = if path.ends_with('/') { t("restore-merge") } else { t("restore-replace") };
         let mut buttons = vec![
             (first, transfer::Choice::Replace),
@@ -183,7 +183,7 @@ impl App {
             Some(Some(choice)) => {
                 let conflicts = ask.conflicts.as_mut().unwrap();
                 let n = if ask.all { conflicts.len() } else { 1 };
-                for p in conflicts.drain(..n) {
+                for (p, _) in conflicts.drain(..n) {
                     ask.choices.insert(p, choice);
                 }
             }
@@ -634,8 +634,8 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
 /// A paste waiting for answers about names already in the destination.
 pub(crate) struct PasteAsk {
     pub(crate) dir: String,
-    /// Still to ask; `None` until the loader has looked.
-    pub(crate) conflicts: Option<Vec<String>>,
+    /// Still to ask, each with the name of the item in the way; `None` until the loader has looked.
+    pub(crate) conflicts: Option<Vec<(String, String)>>,
     pub(crate) choices: HashMap<String, transfer::Choice>,
     /// "Apply to all".
     pub(crate) all: bool,
@@ -803,7 +803,7 @@ mod tests {
         }
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without a question");
         let asked = h.app.paste_ask.as_ref().and_then(|p| p.conflicts.clone());
-        assert_eq!(asked, Some(vec![format!("{}a.png", h.app.dir)]), "the name taken in b/ not asked about");
+        assert_eq!(asked, Some(vec![(format!("{}a.png", h.app.dir), "a.png".to_string())]), "the name taken in b/ not asked about");
         assert!(h.app.transfer.is_none(), "the paste started");
     }
 

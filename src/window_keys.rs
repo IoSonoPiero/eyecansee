@@ -270,7 +270,7 @@ fn tab_reaches_the_choices_of_the_questions() {
 
     let mut h = on_grid("keys-paste");
     let d = h.app.dir.clone();
-    let conflicts = Some(vec![format!("{d}a.png"), format!("{d}b.png")]);
+    let conflicts = Some(vec![(format!("{d}a.png"), "a.png".to_string()), (format!("{d}b.png"), "b.png".to_string())]);
     h.app.paste_ask = Some(crate::PasteAsk { dir: d.clone(), conflicts: conflicts.clone(), choices: Default::default(), all: false, dropped: None });
     tab_goes_through(&mut h, modal("paste"), |a| a.paste_ask.is_some(), 5, true);
     // Keep both highlighted when it opens; "Apply to all" is above the buttons.

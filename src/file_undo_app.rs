@@ -347,7 +347,7 @@ mod tests {
             h.app.paste(Some(format!("{here}dest/")));
             h.until(|app| app.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty())), "asked about a.png");
             let ask = h.app.paste_ask.as_mut().unwrap();
-            for p in ask.conflicts.as_mut().unwrap().drain(..) {
+            for (p, _) in ask.conflicts.as_mut().unwrap().drain(..) {
                 ask.choices.insert(p, crate::transfer::Choice::Replace);
             }
             h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the paste done");

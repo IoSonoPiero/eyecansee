@@ -365,7 +365,7 @@ impl App {
         }
     }
 
-    fn on_paste_check(&mut self, check: u64, r: Result<(String, Vec<String>), source::Error>) {
+    fn on_paste_check(&mut self, check: u64, r: Result<(String, Vec<(String, String)>), source::Error>) {
         // A check of a paste no longer open, or asked before the one open: not about this one.
         if self.paste_ask.is_none() || !crate::file_dialogs::paste_check_wanted(check) {
             log!("paste: the answer of an older check dropped");

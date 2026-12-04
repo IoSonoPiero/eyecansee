@@ -45,9 +45,10 @@ pub enum Msg {
     Renamed(String, Result<String, source::Error>),
     /// New folder made (its path).
     MadeFolder(String, Result<(), source::Error>),
-    /// The folder of the paste destination (`Dest::home` asked) and the names already there (to
-    /// ask about), or an error, for the check numbered so (`file_dialogs::PASTE_CHECK`).
-    PasteCheck(u64, Result<(String, Vec<String>), source::Error>),
+    /// The folder of the paste destination (`Dest::home` asked) and the items whose name is
+    /// already there (to ask about), each with the name of the item there, or an error, for the
+    /// check numbered so (`file_dialogs::PASTE_CHECK`).
+    PasteCheck(u64, Result<(String, Vec<(String, String)>), source::Error>),
     /// End of a copy or move: source items that went away, outcome.
     Pasted(Vec<String>, Result<(), source::Error>),
     /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
