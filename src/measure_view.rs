@@ -90,6 +90,9 @@ impl App {
         m.on = !m.on;
         m.shown = None;
         m.clear();
+        if !m.on {
+            m.finder.forget();
+        }
     }
 
     /// Measure is on and can be used on the file shown: not while it is read (`keys_hint` then
@@ -136,6 +139,7 @@ impl App {
             let path = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.as_str());
             if !path.is_some_and(|p| crate::cad::is_cad(p) || crate::model::is_model(p)) {
                 self.model.measure.on = false;
+                self.model.measure.finder.forget();
             }
             return;
         }

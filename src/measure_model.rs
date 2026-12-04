@@ -27,6 +27,7 @@ impl App {
         if !self.model.measure.on {
             return;
         }
+        self.model.measure.finder.prepare(mesh);
         let rect = response.rect;
         let ppp = ui.ctx().pixels_per_point();
         let size = [rect.width() * ppp, rect.height() * ppp];
