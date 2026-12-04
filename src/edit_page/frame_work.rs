@@ -177,6 +177,9 @@ fn motion(h: &mut Harness, frames: usize, step: impl Fn(&mut super::Window)) -> 
     (ms, DRAWN.with(|n| n.get()), PIECES.with(|n| n.get()))
 }
 
+/// One step of a motion (`motion`).
+type Step = fn(&mut super::Window);
+
 /// R1: the view moved by 2 points, zoomed by 2%, the pasted piece (the first object) or the arrow
 /// (the second) moved by 2 pixels.
 fn pan(w: &mut super::Window) {
@@ -223,7 +226,7 @@ fn r1_measure_the_frames_with_a_piece() {
         let arrow = Shape::Arrow(Pt::new(-100.0, 0.0), Pt::new(100.0, 60.0), None);
         w.doc.objects.push(Obj { shape: arrow, style: Style { width: 4.0, ..Style::default() } });
         w.selected = None;
-        let moves: [(&str, fn(&mut super::Window)); 4] = [("view moved", pan), ("zoom", zoom), ("piece dragged", drag_piece), ("arrow dragged", drag_arrow)];
+        let moves: [(&str, Step); 4] = [("view moved", pan), ("zoom", zoom), ("piece dragged", drag_piece), ("arrow dragged", drag_arrow)];
         for (what, step) in moves {
             h.app.editor.as_mut().unwrap().view = None;
             for _ in 0..3 {
