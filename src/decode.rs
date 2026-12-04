@@ -1288,16 +1288,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// The layers of an XCF are added up from its header with no memory asked for: 100000 layers of
-    /// 10 x 10 (ImageMagick's ping of 20000 held 920 MB) and the 33 refused above. The error says
-    /// the canvas.
+    /// The layers of an XCF are added up from its header with no memory asked for: 8192 layers of
+    /// 10 x 10 (the most, Q14), 100000 (refused; ImageMagick's ping of 20000 held 920 MB) and the 33
+    /// refused above. The error says the canvas.
     #[cfg(feature = "magick")]
     #[test]
     fn audit_r11_xcf_check_holds_no_memory() {
         for wide in [false, true] {
-            let (many, over) = (xcf(100_000, 10, wide), xcf(33, 4096, wide));
-            let (r, most) = crate::test_alloc::peak(|| xcf::check(&many));
+            let (most_layers, many, over) = (xcf(8192, 10, wide), xcf(100_000, 10, wide), xcf(33, 4096, wide));
+            let (r, most) = crate::test_alloc::peak(|| xcf::check(&most_layers));
             assert!(r.is_ok() && most < 1024, "{r:?}, {most} bytes");
+            let (r, most) = crate::test_alloc::peak(|| xcf::check(&many));
+            assert!(r.is_err() && most < 1024, "{r:?}, {most} bytes");
             let (r, most) = crate::test_alloc::peak(|| xcf::check(&over));
             assert!(most < 1024, "{most} bytes");
             let e = r.unwrap_err();

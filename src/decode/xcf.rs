@@ -4,20 +4,28 @@
 //! layer could not tell them safely: it holds about 46 KB a layer (20000 layers of 100 x 100, a
 //! file of 80 KB: 920 MB) and works through each layer's pixels (5 s for 200 layers of 4096 x
 //! 4096). The header is walked the way ImageMagick 7.1.2 reads it (`coders/xcf.c`), so the layers
-//! counted are those it would read.
+//! counted are those it would read. ImageMagick also holds about 48 KB for every layer whatever
+//! its size (5000 layers of 100 x 100, a file of about 20 KB: 1 GB), so each layer counts at least
+//! `LEAST` pixels, which holds the layers to 8192 (audit 27/11, R11, Q14).
+
+/// The fewest pixels a layer counts for: 256 x 256, so 8192 layers at most.
+const LEAST: u64 = 256 * 256;
 
 /// The layers of `xcf`, refused when their pixels together go beyond the ceiling of `pixel_limit`;
-/// the error says the size of the canvas. A header that cannot be read is left to ImageMagick.
+/// each layer counts at least `LEAST` pixels; the error says the size of the canvas. A header that
+/// cannot be read is left to ImageMagick.
 pub(super) fn check(xcf: &[u8]) -> Result<(), String> {
     let Some((w, h, mut at, wide)) = header(xcf) else { return Ok(()) };
     let mut all = 0u64;
     // The offsets of the layers, ended by 0; each layer starts with its width and height.
     while let Some(layer) = offset(xcf, at, wide).filter(|&o| o != 0) {
         at += if wide { 8 } else { 4 };
-        if let (Some(lw), Some(lh)) = (word(xcf, layer), word(xcf, layer.saturating_add(4))) {
-            all = all.saturating_add(u64::from(lw) * u64::from(lh));
-            crate::pixel_limit::check_all(all, w.into(), h.into())?;
-        }
+        let pixels = match (word(xcf, layer), word(xcf, layer.saturating_add(4))) {
+            (Some(lw), Some(lh)) => u64::from(lw) * u64::from(lh),
+            _ => 0,
+        };
+        all = all.saturating_add(pixels.max(LEAST));
+        crate::pixel_limit::check_all(all, w.into(), h.into())?;
     }
     Ok(())
 }
