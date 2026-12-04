@@ -166,7 +166,7 @@ pub fn add_to(meta: &mut Meta, f: &Fields, sidecar: Option<&str>) {
         meta.gps = f.gps;
         if let Some(a) = f.altitude {
             meta.fields.retain(|(_, l, _)| *l != "meta-altitude");
-            meta.fields.push((Group::Gps, "meta-altitude", format!("{} m", (a * 10.0).round() / 10.0)));
+            meta.fields.push((Group::Gps, "meta-altitude", ((a * 10.0).round() / 10.0).to_string()));
         }
     }
 }

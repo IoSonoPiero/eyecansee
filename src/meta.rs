@@ -52,8 +52,14 @@ struct Stored {
 /// Raised when the panel learns to read something new: 1 = drone positions from the `.SRT`,
 /// 2 = the Image box in one order (`IMAGE_ORDER`), 3 = the Description box from the XMP and the
 /// sidecar of a RAW photo (#24), 4 = its caption from the EXIF and the IPTC too (`mwg`), 5 = the
-/// author, copyright, keywords and date taken too, the texts cameras write shown.
-const STORED: u32 = 5;
+/// author, copyright, keywords and date taken too, the texts cameras write shown, 6 = pixels,
+/// altitude, speeds, bit rate and audio as numbers, their units added where they are shown
+/// (audit 4.16).
+const STORED: u32 = 6;
+
+/// Between the parts of a video's audio saved apart (codec, kHz, channels), put together with
+/// their words where they are shown (`meta_panel`).
+pub const APART: char = '\u{1}';
 
 impl Meta {
     pub fn to_json(&self) -> String {
@@ -445,8 +451,8 @@ fn with_header(mut meta: Option<Meta>, bytes: &[u8], name: &str) -> Option<Meta>
         let has = |label| meta_ref.fields.iter().any(|(_, l, _)| *l == label);
         let mut add = vec![(Group::Image, "meta-format", format)];
         if !has("meta-width") {
-            add.push((Group::Image, "meta-width", format!("{w} px")));
-            add.push((Group::Image, "meta-height", format!("{h} px")));
+            add.push((Group::Image, "meta-width", w.to_string()));
+            add.push((Group::Image, "meta-height", h.to_string()));
         }
         if let Some(c) = color {
             add.push((Group::Image, "meta-color", color_kind(&c).to_string()));
@@ -584,11 +590,11 @@ fn value(exif: &Exif, f: &exif::Field) -> String {
             Some(1) => "sRGB".to_string(),
             _ => "meta-color-uncalibrated".to_string(),
         },
-        (_, Tag::PixelXDimension | Tag::PixelYDimension) => format!("{} px", f.display_value()),
+        (_, Tag::PixelXDimension | Tag::PixelYDimension) => f.display_value().to_string(),
         (Value::Rational(v), Tag::GPSAltitude) if !v.is_empty() => {
             // Reference 1 = below sea level.
             let below = exif.get_field(Tag::GPSAltitudeRef, In::PRIMARY).and_then(|r| r.value.get_uint(0)) == Some(1);
-            format!("{:.0} m", if below { -v[0].to_f64() } else { v[0].to_f64() })
+            format!("{:.0}", if below { -v[0].to_f64() } else { v[0].to_f64() })
         }
         _ => f.display_value().with_unit(exif).to_string(),
     }
@@ -621,28 +627,23 @@ pub fn from_video(info: &crate::mpv::Info, size: u64) -> Meta {
     if let Some((codec, [w, h], rotation, fps)) = &info.video {
         let (w, h) = if rotation % 180 == 90 { (h, w) } else { (w, h) };
         add(Group::Shot, "meta-fps", fps.map(trimmed));
-        add(Group::Image, "meta-width", Some(format!("{w} px")));
-        add(Group::Image, "meta-height", Some(format!("{h} px")));
+        add(Group::Image, "meta-width", Some(w.to_string()));
+        add(Group::Image, "meta-height", Some(h.to_string()));
         add(Group::Image, "meta-video-codec", Some(codec_name(codec)));
     }
     if let Some((codec, rate, channels)) = &info.audio {
-        let rate = rate.map(|r| format!(" {} kHz", trimmed(r as f64 / 1000.0))).unwrap_or_default();
-        let channels = match channels {
-            Some(1) => " mono".into(),
-            Some(2) => " stereo".into(),
-            Some(n) => format!(" {n} ch"),
-            None => String::new(),
-        };
-        add(Group::Image, "meta-audio", Some(format!("{}{rate}{channels}", codec_name(codec))));
+        let rate = rate.map(|r| trimmed(r as f64 / 1000.0)).unwrap_or_default();
+        let channels = channels.map(|n| n.to_string()).unwrap_or_default();
+        add(Group::Image, "meta-audio", Some(format!("{}{APART}{rate}{APART}{channels}", codec_name(codec))));
     }
-    add(Group::Image, "meta-bitrate", info.duration.filter(|d| *d > 0.0).map(|d| format!("{} Mbit/s", trimmed(size as f64 * 8.0 / d / 1e6))));
+    add(Group::Image, "meta-bitrate", info.duration.filter(|d| *d > 0.0).map(|d| trimmed(size as f64 * 8.0 / d / 1e6)));
     // Written by Converti e ridimensiona from a dashcam's track (`video_read::track_tags`).
-    add(Group::Gps, "meta-speed-avg", tag(&["speed_average_kmh"]).map(|v| format!("{v} km/h")));
-    add(Group::Gps, "meta-speed-max", tag(&["speed_top_kmh"]).map(|v| format!("{v} km/h")));
+    add(Group::Gps, "meta-speed-avg", tag(&["speed_average_kmh"]));
+    add(Group::Gps, "meta-speed-max", tag(&["speed_top_kmh"]));
     if let Some((lat, lon, alt)) = tag(&["location", "com.apple.quicktime.location.ISO6709"]).as_deref().and_then(iso6709) {
         meta.gps = Some((lat, lon));
         if let Some(alt) = alt {
-            meta.fields.push((Group::Gps, "meta-altitude", format!("{alt:.0} m")));
+            meta.fields.push((Group::Gps, "meta-altitude", format!("{alt:.0}")));
         }
     }
     meta
@@ -662,10 +663,10 @@ pub fn add_track(meta: &mut Meta, points: &[crate::gps_track::Point]) {
         return;
     }
     meta.gps = Some((lat, lon));
-    meta.fields.push((Group::Gps, "meta-altitude", format!("{alt:.0} m")));
+    meta.fields.push((Group::Gps, "meta-altitude", format!("{alt:.0}")));
     if let Some((avg, top)) = crate::gps_track::speeds(points) {
-        meta.fields.push((Group::Gps, "meta-speed-avg", format!("{avg:.0} km/h")));
-        meta.fields.push((Group::Gps, "meta-speed-max", format!("{top:.0} km/h")));
+        meta.fields.push((Group::Gps, "meta-speed-avg", format!("{avg:.0}")));
+        meta.fields.push((Group::Gps, "meta-speed-max", format!("{top:.0}")));
     }
 }
 

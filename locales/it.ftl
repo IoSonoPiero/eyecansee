@@ -635,6 +635,10 @@ meta-duration = Durata
 meta-fps = Fotogrammi al secondo
 meta-video-codec = Video
 meta-audio = Audio
+# I canali dell'audio di un video, dopo il codec e i kHz: "AAC 48 kHz stereo".
+meta-audio-mono = mono
+meta-audio-stereo = stereo
+meta-audio-channels = { $n } canali
 meta-bitrate = Bit rate
 meta-color-uncalibrated = Non calibrato
 meta-colorspace = Spazio colore
@@ -1536,7 +1540,7 @@ new-colour = Colore
 new-pixels = { $w } × { $h } pixel
 new-too-big = { $w } × { $h } pixel, { $mp } megapixel: un'immagine nuova può averne al massimo { $max }.
 new-create = Crea
-# Uguali in ogni lingua oggi (audit 4.16): unità scritte dopo un numero. Misure e risoluzione di Nuova immagine, fotogrammi al secondo di un video o di un modello 3D, secondi della presentazione.
+# Uguali in ogni lingua oggi (audit 4.16): unità scritte dopo un numero. Misure e risoluzione di Nuova immagine, fotogrammi al secondo di un video o di un modello 3D, secondi della presentazione, pixel, altitudine, velocità, bit rate e audio del pannello dei metadati.
 unit-px = px
 unit-mm = mm
 unit-cm = cm
@@ -1544,6 +1548,10 @@ unit-in = in
 unit-dpi = dpi
 unit-fps = fps
 unit-seconds = s
+unit-khz = kHz
+unit-mbits = Mbit/s
+unit-kmh = km/h
+unit-m = m
 new-letter = Lettera
 new-legal = Legale
 new-square = Quadrata

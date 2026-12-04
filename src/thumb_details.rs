@@ -70,7 +70,7 @@ impl Info {
     /// size as it plays (turned), when it was recorded, how long it lasts.
     pub fn of_video(meta: &crate::meta::Meta) -> Info {
         let field = |label: &str| meta.fields.iter().find(|(_, l, _)| *l == label).map(|(_, _, v)| v.clone());
-        let px = |label: &str| field(label).and_then(|v| v.trim_end_matches(" px").parse::<u32>().ok());
+        let px = |label: &str| field(label).and_then(|v| v.parse::<u32>().ok());
         Info { pixels: px("meta-width").zip(px("meta-height")).map(|(w, h)| [w, h]), taken: field("meta-taken"), duration: field("meta-duration"), drawing: None }
     }
 

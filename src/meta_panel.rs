@@ -510,7 +510,8 @@ fn shown_value(i18n: &I18n, label: &str, value: &str) -> String {
         "meta-taken" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&i18n.t("date-day-format")).to_string()),
         "meta-gps-date" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&i18n.t("date-day-format")).to_string()),
         "meta-fps" => Some(fps_value(i18n, value)),
-        _ => None,
+        "meta-audio" => Some(audio_value(i18n, value)),
+        _ => unit(label).map(|id| format!("{value} {}", i18n.t(id))),
     };
     formatted.unwrap_or_else(|| value.to_string())
 }
@@ -584,7 +585,7 @@ fn key_rows(text: &str) -> Vec<(&str, &str)> {
 fn file_rows(i18n: &I18n, f: &source::File, meta: Option<&meta::Meta>) -> Vec<(&'static str, String)> {
     let t = |id: &str| i18n.t(id);
     let field = |label: &str| meta.and_then(|m| m.fields.iter().find(|(_, l, _)| *l == label).map(|(_, _, v)| v.clone()));
-    let pixels = field("meta-width").zip(field("meta-height")).map(|(w, h)| format!("{} × {h}", w.trim_end_matches(" px")));
+    let pixels = field("meta-width").zip(field("meta-height")).map(|(w, h)| format!("{w} × {h} {}", t("unit-px")));
     let size = format!("{} ({} {})", human::size(i18n, f.size), grouped(f.size, &t("thousands-separator")), t("meta-bytes"));
     let rows = [
         ("meta-file-name", Some(source::shown(&f.path).trim_end_matches('/').to_string())),
@@ -603,6 +604,34 @@ fn file_hint(i18n: &I18n, f: &source::File, meta: Option<&meta::Meta>) -> Vec<(S
 /// A number of frames a second as shown: "30 fps", the unit from the language files.
 fn fps_text(i18n: &crate::i18n::I18n, n: &str) -> String {
     format!("{n} {}", i18n.t("unit-fps"))
+}
+
+/// The unit of a value saved as a number (`meta`), as a Fluent id; `None` for the other labels.
+fn unit(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "meta-width" | "meta-height" => "unit-px",
+        "meta-altitude" => "unit-m",
+        "meta-speed-avg" | "meta-speed-max" => "unit-kmh",
+        "meta-bitrate" => "unit-mbits",
+        _ => return None,
+    })
+}
+
+/// A video's audio (`meta::from_video`: codec, kHz and channels apart) as shown: "AAC 48 kHz
+/// stereo", the units and the channels in the user's language.
+fn audio_value(i18n: &I18n, value: &str) -> String {
+    let mut parts = value.split(meta::APART);
+    let mut text = parts.next().unwrap_or_default().to_string();
+    if let Some(rate) = parts.next().filter(|r| !r.is_empty()) {
+        text += &format!(" {rate} {}", i18n.t("unit-khz"));
+    }
+    let channels = match parts.next().and_then(|n| n.parse::<i64>().ok()) {
+        Some(1) => i18n.t("meta-audio-mono"),
+        Some(2) => i18n.t("meta-audio-stereo"),
+        Some(n) => i18n.t_args("meta-audio-channels", &[("n", &n.to_string())]),
+        None => return text,
+    };
+    format!("{text} {channels}")
 }
 
 /// The frames a second of a video (`meta::from_video`) as shown. Saved in the cache as the
