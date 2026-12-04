@@ -764,6 +764,27 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Audit 2.30 (Q30): a file of this computer that became shorter while it was read, and a
+    /// folder link that is no longer one when a move removes it, are said in the user's language
+    /// with the name; they reached the user as "album/a.jpg: file shorter than expected" and "not
+    /// a link". The folder stays where it is.
+    #[test]
+    fn q30_local_errors_said_with_a_name() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-q30-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("album/folder")).unwrap();
+        // As long as a chunk: the next read, past its end, brings nothing.
+        std::fs::write(dir.join("album/a.jpg"), vec![7; CHUNK as usize]).unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let r = rt.block_on(op.send_chunks("album/a.jpg", CHUNK + 100, tx, &AtomicU64::new(0), &AtomicBool::new(false)));
+        assert_eq!(r, Err(("error-file-shrank", "a.jpg\u{1}".to_string())));
+        assert_eq!(rt.block_on(op.remove_link("album/folder/")), Err(("error-not-a-link", "folder\u{1}".to_string())));
+        assert!(dir.join("album/folder").is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The tests that take what `GONE` holds, one at a time.
     static GONE_TESTS: Mutex<()> = Mutex::new(());
 

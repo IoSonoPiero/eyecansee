@@ -665,4 +665,24 @@ mod tests {
             }
         }
     }
+    /// Audit 2.30 (Q30): the errors of transfers and of files read whole that reached the user in
+    /// English, said in each language with the file's name, and the size where there is one.
+    #[test]
+    fn q30_errors_with_a_name_said() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            for id in ["error-transfer-lost", "error-file-shrank", "error-not-a-link"] {
+                let text = i18n.error(id, "a b.jpg\u{1}");
+                assert!(text.contains("\"a b.jpg\"") && !text.contains(id) && !text.contains(['\u{1}', '(']), "{lang} {id}: {text}");
+                assert!(i18n.error_md(id, "a*b.jpg\u{1}").contains(&format!("**\"{}\"**", md("a*b.jpg"))), "{lang} {id}");
+            }
+            for id in ["error-longer-than-said", "error-over-half-memory"] {
+                let text = i18n.error(id, "a.png\u{1}1048576");
+                let size = crate::human::size(&i18n, 1 << 20);
+                assert!(text.contains("\"a.png\"") && text.contains(&size) && !text.contains(id) && !text.contains("1048576"), "{lang} {id}: {text}");
+                assert!(i18n.error_md(id, "a.png\u{1}1048576").contains(&size), "{lang} {id}");
+            }
+        }
+    }
+
 }

@@ -956,6 +956,19 @@ mod tests {
         });
     }
 
+    /// Audit 2.30 (Q30): a file that ends before the size the server listed is said as with FTP,
+    /// "The server stopped sending "short.bin" before its end", in the user's language; it reached
+    /// the user as "short.bin: file shorter than expected".
+    #[test]
+    fn a_file_shorter_than_listed_is_said_as_cut() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[("short.bin", 100, b"0123456789")]).await;
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let r = server.send("short.bin", 0, 100, 1 << 20, &cancel, |_| async { Ok(()) }).await;
+            assert_eq!(r, Err((crate::fault::SERVER_CUT, "short.bin\u{1}".to_string())));
+        });
+    }
+
     /// A path is within a folder when it is the folder or lies below it, the root holding all.
     #[test]
     fn path_within_folder() {

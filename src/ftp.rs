@@ -734,6 +734,17 @@ pub(crate) mod tests {
         assert!(said.starts_with("Il server nas.lan non risponde"), "{said}");
     }
 
+    /// Audit 2.30 (Q30): a transfer whose connection was lost once its data had started moving
+    /// (`once`) is said in the user's language, with the file's name; it reached the user as
+    /// "a.jpg: Connection error: connection lost during the transfer".
+    #[test]
+    fn a_transfer_lost_midway_is_said_with_its_name() {
+        use std::sync::atomic::AtomicBool;
+        assert!(super::once(&AtomicBool::new(false)).is_ok());
+        let lost = super::once(&AtomicBool::new(true)).unwrap_err();
+        assert_eq!(super::error(lost, "Foto/a.jpg", "nas.lan"), ("error-transfer-lost", "a.jpg\u{1}".to_string()));
+    }
+
     #[test]
     fn listed_items() {
         let unix = super::listing::parse("-rw-r--r--    1 me       users     1234 Oct 30 09:10 a b.jpg", false).unwrap();
@@ -1317,9 +1328,11 @@ pub(crate) mod tests {
         let server = super::Server::shared(target);
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ram = 4 << 20;
-        for (path, why) in [("long/declared.png", "longer than the 1048576 bytes the server gave"), ("long/unsized.png", "over half of the memory (2097152 bytes)")] {
+        // Said in the user's language (audit 2.30, Q30): the name, and the size the server gave or
+        // half of the memory.
+        for (path, why) in [("long/declared.png", ("error-longer-than-said", "declared.png\u{1}1048576")), ("long/unsized.png", ("error-over-half-memory", "unsized.png\u{1}2097152"))] {
             let (r, peak) = crate::test_alloc::peak(|| rt.block_on(server.read_within(path, ram)));
-            assert!(r.as_ref().is_err_and(|e| e.0 == "error-detail" && e.1.contains(why)), "{path}: {:?}", r.map(|d| d.len()));
+            assert_eq!(r.as_ref().map(Vec::len).map_err(|e| (e.0, e.1.as_str())), Err(why), "{path}");
             assert!(peak < 16 << 20, "{path}: {} MiB taken to read it", peak >> 20);
         }
         assert_eq!(rt.block_on(server.read_within("loop/a.jpg", ram)).unwrap(), b"not a jpeg", "a file as long as its size");
