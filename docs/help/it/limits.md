@@ -21,7 +21,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 
 ## Navigare
 
-- I file e le cartelle nascosti (il cui nome inizia con un punto, o su Windows con l'attributo "nascosto") non vengono mostrati.
+- I file e le cartelle nascosti (il cui nome inizia con un punto, o su Windows con l'attributo "nascosto") non vengono mostrati. Una cartella nascosta che apri tu (per esempio dalla barra degli indirizzi) compare nell'albero delle cartelle finché ci sei dentro.
 - Un file o una cartella il cui nome non è UTF-8 valido (su Linux, per esempio creato da un vecchio programma o copiato da un vecchio disco) compare con � al posto dei caratteri che non si possono leggere, ma non si può aprire, copiare né convertire: rinominalo nel file manager.
 - Le modifiche fatte su un server da altri programmi si vedono solo dopo **F5**.
 
