@@ -71,12 +71,8 @@
   </supports>
   <provides>
     <binary>eyecansee</binary>
-    <!-- "Open with" for videos (the image types come from the desktop file). -->
-    <mediatype>video/mp4</mediatype>
-    <mediatype>video/x-matroska</mediatype>
-    <mediatype>video/quicktime</mediatype>
-    <mediatype>video/webm</mediatype>
-    <mediatype>video/x-msvideo</mediatype>
+    <!-- No mediatype list here: the metadata generator takes the types from the MimeType of the
+         desktop file in <launchable>, and a list here would replace all of them. -->
   </provides>
 
   <releases>
