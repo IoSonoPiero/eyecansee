@@ -977,7 +977,3 @@ pub(crate) mod tests {
         assert!(cy > 60.0, "letters at {cy}");
     }
 }
-
-
-
-
