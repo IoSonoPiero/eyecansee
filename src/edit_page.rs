@@ -31,6 +31,7 @@ mod field_font;
 #[cfg(test)]
 mod frame_work;
 mod keys;
+mod layers;
 mod open;
 mod page;
 mod patch;
