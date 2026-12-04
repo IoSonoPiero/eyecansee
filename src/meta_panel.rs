@@ -492,22 +492,27 @@ impl App {
         Some(file_keys(path, self.cad_has_sheets(current), self.sphere_shown(), self.playing_motion()))
     }
 
-    /// Value of a metadata field as shown: Fluent ids translated, dates in the language's format.
+    /// Value of a metadata field as shown (`shown_value`).
     pub(crate) fn meta_value(&self, label: &str, value: &str) -> String {
-        if value.starts_with("meta-") || label == "meta-xmp-label" {
-            // Colour labels: one id each ("meta-label-red, meta-label-blue"), or Lightroom's own names.
-            return value.split(", ").map(|v| if v.starts_with("meta-") { self.i18n.t(v) } else { v.to_string() }).collect::<Vec<_>>().join(", ");
-        }
-        let formatted = match label {
-            "meta-taken" if value.contains(' ') => value.parse::<jiff::civil::DateTime>().ok().map(|d| d.strftime(&self.i18n.t("date-format")).to_string()),
-            // Only the day when the IPTC or the XMP says no time.
-            "meta-taken" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&self.i18n.t("date-day-format")).to_string()),
-            "meta-gps-date" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&self.i18n.t("date-day-format")).to_string()),
-            "meta-fps" => Some(fps_value(&self.i18n, value)),
-            _ => None,
-        };
-        formatted.unwrap_or_else(|| value.to_string())
+        shown_value(&self.i18n, label, value)
     }
+}
+
+/// Value of a metadata field as shown: Fluent ids translated, dates in the language's format.
+fn shown_value(i18n: &I18n, label: &str, value: &str) -> String {
+    if value.starts_with("meta-") || label == "meta-xmp-label" {
+        // Colour labels: one id each ("meta-label-red, meta-label-blue"), or Lightroom's own names.
+        return value.split(", ").map(|v| if v.starts_with("meta-") { i18n.t(v) } else { v.to_string() }).collect::<Vec<_>>().join(", ");
+    }
+    let formatted = match label {
+        "meta-taken" if value.contains(' ') => value.parse::<jiff::civil::DateTime>().ok().map(|d| d.strftime(&i18n.t("date-format")).to_string()),
+        // Only the day when the IPTC or the XMP says no time.
+        "meta-taken" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&i18n.t("date-day-format")).to_string()),
+        "meta-gps-date" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&i18n.t("date-day-format")).to_string()),
+        "meta-fps" => Some(fps_value(i18n, value)),
+        _ => None,
+    };
+    formatted.unwrap_or_else(|| value.to_string())
 }
 
 /// Whether the measure's results fit on the status bar's row (`measure_row`).
