@@ -371,4 +371,140 @@ mod tests {
         };
         restore_all_live("mtp", open, true);
     }
+
+    /// A folder `p/` of this run with its trash holding `in_trash`, on this computer.
+    fn trash_with(tag: &str, in_trash: &[&str]) -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("eyecansee-r9-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trash = dir.join("p").join(TRASH_DIR);
+        std::fs::create_dir_all(&trash).unwrap();
+        for n in in_trash {
+            std::fs::write(trash.join(n), n).unwrap();
+        }
+        (Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap()), dir)
+    }
+
+    /// `Loader::delete` of `paths` for good, run on this thread: the folders it read
+    /// (`FOLDERS_READ`, `LISTINGS`) and the deletions it told, each with whether it worked.
+    fn delete_counted(op: &Store, paths: &[String]) -> (usize, Vec<(String, bool)>) {
+        use crate::source::{Deletion, FOLDERS_READ, LISTINGS};
+        let (tx, rx) = std::sync::mpsc::channel();
+        FOLDERS_READ.with(|c| c.set(0));
+        LISTINGS.with(|c| c.set(0));
+        let (ctx, run) = (egui::Context::default(), Run::default());
+        let work = super::super::delete_items(op, "test://", paths.to_vec(), Deletion::Permanent, &tx, &ctx, &run);
+        tokio::runtime::Runtime::new().unwrap().block_on(work);
+        let reads = FOLDERS_READ.with(|c| c.get()) + LISTINGS.with(|c| c.get());
+        (reads, rx.try_iter().map(told).collect())
+    }
+
+    /// A deletion the loader told: its path and whether it worked.
+    fn told(m: Msg) -> (String, bool) {
+        match m {
+            Msg::At(_, m) => match *m {
+                Msg::Deleted(p, _, r) => (p, r.is_ok()),
+                _ => panic!("not a deletion"),
+            },
+            _ => panic!("not a message of its source"),
+        }
+    }
+
+    /// Audit 28/11, R9: deleting items of a trash asked after each one whether the trash was
+    /// left empty, a listing of the trash each time (on a phone a round trip each). The result
+    /// stays the same: every item gone, a RAW photo's sidecar with it, the trash gone after the
+    /// last item.
+    #[test]
+    fn audit_r9_delete_from_a_trash_checks_it_once() {
+        let mut counts = Vec::new();
+        for n in [3, 6] {
+            let mut names: Vec<String> = (0..n - 1).map(|i| format!("a{i}.jpg")).collect();
+            names.push("r.CR2".into());
+            let mut in_trash: Vec<&str> = names.iter().map(String::as_str).collect();
+            in_trash.push("r.CR2.xmp");
+            let (op, dir) = trash_with(&format!("all-{n}"), &in_trash);
+            let t = format!("p/{TRASH_DIR}/");
+            let paths: Vec<String> = names.iter().map(|n| format!("{t}{n}")).collect();
+            let (reads, said) = delete_counted(&op, &paths);
+            let mut expected: Vec<(String, bool)> = paths.iter().map(|p| (p.clone(), true)).collect();
+            expected.push((t.clone(), true));
+            assert_eq!(said, expected, "each item, then the trash left empty");
+            assert!(!dir.join("p").join(TRASH_DIR).exists() && dir.join("p").is_dir());
+            counts.push(reads);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        // Folders read: the trash for the photos' sidecars, then the trash after each item, and
+        // after the last its folder (Android's trashed files) and that folder's trash.
+        assert_eq!(counts, [6, 9], "folders read for 3 and 6 items");
+    }
+
+    /// Audit 28/11, R9: a trash with something left in it stays, whatever is left: an item not
+    /// deleted, Android's trashed file of its folder. It goes with the last of them.
+    #[test]
+    fn audit_r9_delete_leaves_a_trash_with_something_in_it() {
+        let (op, dir) = trash_with("left", &["a.jpg", "b.jpg", "c.jpg"]);
+        let (p, t) = (dir.join("p"), format!("p/{TRASH_DIR}/"));
+        let (_, said) = delete_counted(&op, &[format!("{t}a.jpg"), format!("{t}b.jpg")]);
+        assert_eq!(said, [(format!("{t}a.jpg"), true), (format!("{t}b.jpg"), true)]);
+        assert!(p.join(TRASH_DIR).join("c.jpg").exists(), "the trash with c.jpg stays");
+        let android = "p/.trashed-1700000000-x.jpg".to_string();
+        std::fs::write(p.join(".trashed-1700000000-x.jpg"), b"x").unwrap();
+        let (_, said) = delete_counted(&op, &[format!("{t}c.jpg")]);
+        assert_eq!(said, [(format!("{t}c.jpg"), true)]);
+        assert!(p.join(TRASH_DIR).is_dir(), "kept while Android's trashed file is there");
+        let (_, said) = delete_counted(&op, std::slice::from_ref(&android));
+        assert_eq!(said, [(android, true), (t, true)], "the last one: the trash goes");
+        assert!(!p.join(TRASH_DIR).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 28/11, R9: emptying a trash with Android's trashed files of its folder: the folder,
+    /// then each of them, then the trash once more, already gone (a missing folder reads empty
+    /// on this computer).
+    #[test]
+    fn audit_r9_emptying_a_trash_with_android_files() {
+        let (op, dir) = trash_with("empty", &["a.jpg"]);
+        let (p, t) = (dir.join("p"), format!("p/{TRASH_DIR}/"));
+        for n in [".trashed-1700000000-x.jpg", ".trashed-1700000000-y.jpg"] {
+            std::fs::write(p.join(n), b"x").unwrap();
+        }
+        let (_, said) = delete_counted(&op, std::slice::from_ref(&t));
+        let x = |n: &str| (format!("p/.trashed-1700000000-{n}.jpg"), true);
+        assert_eq!(said, [(t.clone(), true), x("x"), x("y"), (t, true)]);
+        assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0, "all gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 28/11, R9: a file that comes into the trash while its items are deleted keeps the
+    /// trash: what the deletion read before is not taken for the trash of now.
+    #[test]
+    fn audit_r9_delete_sees_a_file_come_into_the_trash() {
+        use crate::source::Deletion;
+        let (op, dir) = trash_with("meanwhile", &["a.jpg", "b.jpg"]);
+        let (trash, t) = (dir.join("p").join(TRASH_DIR), format!("p/{TRASH_DIR}/"));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let run = Run::default();
+        // The deletion waits for `run` before each item (fairly, in the order asked): held here
+        // first, then again between the two items.
+        let held = rt.block_on(run.clone().lock_owned());
+        let work = rt.spawn({
+            let (op, run, paths) = (op.clone(), run.clone(), vec![format!("{t}a.jpg"), format!("{t}b.jpg")]);
+            async move { super::super::delete_items(&op, "test://", paths, Deletion::Permanent, &tx, &egui::Context::default(), &run).await }
+        });
+        rt.block_on(async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+        });
+        drop(held);
+        let held = rt.block_on(run.clone().lock_owned());
+        assert!(!trash.join("a.jpg").exists() && trash.join("b.jpg").exists(), "between the two items");
+        std::fs::write(trash.join("new.jpg"), b"new").unwrap();
+        drop(held);
+        rt.block_on(work).unwrap();
+        let said: Vec<(String, bool)> = rx.try_iter().map(told).collect();
+        assert_eq!(said, [(format!("{t}a.jpg"), true), (format!("{t}b.jpg"), true)], "the trash not deleted");
+        assert_eq!(std::fs::read(trash.join("new.jpg")).unwrap(), b"new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
