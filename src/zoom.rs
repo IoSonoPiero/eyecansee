@@ -527,4 +527,21 @@ mod tests {
         assert!(near(both.pan[0], 1000.0 - 40.0 / 0.75) && near(both.pan[1], 700.0 + 20.0 / 0.75), "{both:?}");
     }
 
+    #[test]
+    fn shown_keeps_the_pan_within_the_picture() {
+        // 4000 × 3000 at 0.5 in a window of 1000 × 1000: 2000 × 2000 texture pixels shown.
+        let (pan, min, max) = shown([1000.0, 1000.0], [4000.0, 3000.0], 0.5, [1500.0, 1200.0]);
+        assert_eq!((pan, min, max), ([1500.0, 1200.0], [500.0, 200.0], [2500.0, 2200.0]));
+        // Past an edge: back to where the picture's side meets the window's.
+        let (pan, min, max) = shown([1000.0, 1000.0], [4000.0, 3000.0], 0.5, [-300.0, 2900.0]);
+        assert_eq!((pan, min, max), ([1000.0, 2000.0], [0.0, 1000.0], [2000.0, 3000.0]));
+    }
+
+    #[test]
+    fn shown_centres_a_side_shorter_than_the_window() {
+        // At 0.25 the picture is 1000 × 750 screen pixels in a window of 1000 × 1000: across it
+        // fills the window, down it stays at its middle whatever the pan.
+        let (pan, min, max) = shown([1000.0, 1000.0], [4000.0, 3000.0], 0.25, [100.0, 50.0]);
+        assert_eq!((pan, min, max), ([2000.0, 1500.0], [0.0, 0.0], [4000.0, 3000.0]));
+    }
 }
