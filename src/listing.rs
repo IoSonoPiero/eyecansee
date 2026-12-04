@@ -81,15 +81,25 @@ impl App {
         }
     }
 
-    /// A listing in place of none or of an error, as it came. The generation stays: the thumbnail
-    /// queue copies the files again, it kept those of the listing before the error.
+    /// A listing in place of none or of an error, as it came: the thumbnail queue copies the files
+    /// again, it kept those of the listing before the error. The open folder read fine in place of
+    /// an error (a phone locked, then unlocked) has no listing to follow its files from: the
+    /// images kept by position, of the listing before the error, are dropped with a new
+    /// generation; they stayed under the positions, now of other files (audit 28/11, R12).
     pub(crate) fn insert_listing(&mut self, dir: &str, r: Result<Listing, String>) {
         if dir == self.dir
             && let Some(loader) = &self.loader
         {
             loader.forget_thumb_files();
         }
-        self.listings.insert(dir.to_string(), r);
+        let read = r.is_ok();
+        if let Some(Err(_)) = self.listings.insert(dir.to_string(), r)
+            && read
+            && dir == self.dir
+        {
+            self.drop_images();
+            self.meta = None;
+        }
     }
 
     /// The images and thumbnails of the open folder, kept by position, dropped with the requests
@@ -628,9 +638,10 @@ mod tests {
         h.until(|app| app.files().len() == 30, "the folder let go read again");
     }
 
-    /// Audit 1.9: the open folder that could not be read, then read again with other files in the
-    /// same generation (a phone locked, then unlocked): the thumbnail queue takes the new files,
-    /// not those it kept for the first listing.
+    /// Audit 1.9: the open folder that could not be read, then read again with other files (a
+    /// phone locked, then unlocked): the thumbnail queue takes the new files, not those it kept for
+    /// the first listing. It was in the same generation; since R12 the listing after the error
+    /// starts a new one, as the images kept by position go.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn thumbnail_queue_takes_the_files_after_an_error() {
@@ -644,12 +655,11 @@ mod tests {
         h.frame(Vec::new());
         let thumb_files = |h: &crate::audit_family_1::Harness| h.app.loader.as_ref().unwrap().thumb_files().iter().map(|f| f.path.clone()).collect::<Vec<_>>();
         assert_eq!(thumb_files(&h).len(), 2, "the queue has the files");
-        let (base, here, generation) = (h.app.base.clone(), h.app.dir.clone(), h.app.generation);
+        let (base, here) = (h.app.base.clone(), h.app.dir.clone());
         h.app.tx.send(Msg::Listed(base, here.clone(), Err(("error-device-busy", String::new())))).unwrap();
         h.frame(Vec::new());
         h.app.tx.send(listed(&h, &["c.png", "d.png", "e.png"])).unwrap();
         h.frame(Vec::new());
-        assert_eq!(h.app.generation, generation, "the case of the test: the same generation");
         assert_eq!(h.app.files().len(), 3);
         h.app.prefetch_thumbs(0..1, 8, 1, 0, 3);
         assert_eq!(thumb_files(&h), ["c.png", "d.png", "e.png"].map(|n| format!("{here}{n}")), "the files of the listing before");
