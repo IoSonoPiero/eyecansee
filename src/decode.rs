@@ -624,7 +624,7 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
 /// otherwise full development of the sensor data.
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
-    let decoder = rawler::get_decoder(&src)?;
+    let decoder = crate::raw_meta::raw_decoder(&src)?;
     crate::raw_meta::tiff_size(decoder.as_ref(), bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {

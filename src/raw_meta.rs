@@ -29,7 +29,7 @@ pub type Place = ((f64, f64), Option<f64>);
 /// position: it is what the person set in Lightroom or darktable.
 pub fn read_placed(bytes: &[u8], place: Option<Place>) -> Option<RawMeta> {
     let src = RawSource::new_from_slice(bytes);
-    let decoder = rawler::get_decoder(&src).ok()?;
+    let decoder = raw_decoder(&src).ok()?;
     let params = RawDecodeParams::default();
     let m = metadata(decoder.as_ref(), &src)?;
     // As `decode::raw`: the camera's own full-size picture when there is one, in the colour space
@@ -97,14 +97,25 @@ fn placed(fields: &mut Vec<Field>, ((lat, lon), alt): Place) {
 /// The EXIF of a RAW file as a TIFF block, read as `read` does (the file's own, filled by rawler),
 /// without the fields `read` sets for the copy: for the metadata panel, when `kamadak-exif`
 /// cannot read the file (CR3, RAF, ORF, RW2, MRW). A JPEG with an EXIF segment kamadak-exif could
-/// not read never goes to rawler 0.8.0, whose JPEG reader goes round for ever on an APP1 segment
-/// it cannot read (`Jfif::parse`, audit 3.18).
+/// not read never goes to rawler (`raw_decoder`).
 pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
     let src = RawSource::new_from_slice(bytes);
-    let jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]);
-    let rawler = (!jpeg).then(|| rawler::get_decoder(&src).ok()).flatten().and_then(|d| metadata(d.as_ref(), &src));
+    let rawler = raw_decoder(&src).ok().and_then(|d| metadata(d.as_ref(), &src));
     let (fields, little) = merge(exif_fields(bytes), rawler.map(|m| (from_rawler(&m), true)))?;
     crate::meta::write_exif(&fields, little)
+}
+
+/// rawler's decoder for the file, never for one that begins as a JPEG with an EXIF segment
+/// (`FF D8 FF E1`): rawler 0.8.0 reads that as a Minolta "JPEG with EXIF" whatever its name, and
+/// its JPEG reader (`Jfif::parse`) goes round for ever on an APP1 segment it cannot read (a JPEG
+/// cut in its EXIF, renamed as a RAW, or a RAW damaged at its start: audits 3.18 and RW; fixed in
+/// dnglab's main by its PR #839, not yet in a release). Such a file gets the error rawler gives a
+/// file it does not know. Every call that asks rawler for a decoder goes through here.
+pub(crate) fn raw_decoder(src: &RawSource) -> rawler::Result<Box<dyn rawler::decoders::Decoder>> {
+    if src.subview(0, 4).is_ok_and(|b| b == [0xFF, 0xD8, 0xFF, 0xE1]) {
+        return Err(rawler::RawlerError::Unsupported { what: "No decoder found".into(), model: String::new(), make: String::new(), mode: String::new() });
+    }
+    rawler::get_decoder(src)
 }
 
 /// rawler's metadata of the file, never for a Sigma X3F: rawler 0.8.0 only reads the directory of
@@ -192,7 +203,7 @@ fn exif_fields(bytes: &[u8]) -> Option<(Vec<Field>, bool)> {
 pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
     use rawler::decoders::FormatHint;
     let src = RawSource::new_from_slice(bytes);
-    let decoder = rawler::get_decoder(&src).ok()?;
+    let decoder = raw_decoder(&src).ok()?;
     let (format, (size, rgb)) = match decoder.format_hint() {
         // rawler 0.8.0 decompresses a DNG's sensor data even when asked for the "dummy" image
         // (0.4 s for a Leica M10): its tags are read here instead.
@@ -257,7 +268,7 @@ pub fn dng_pixels(bytes: &[u8]) -> Option<u64> {
 fn tiff_dng_pixels(bytes: &[u8]) -> Option<u64> {
     use rawler::tags::TiffCommonTag;
     let src = RawSource::new_from_slice(bytes);
-    let decoder = rawler::get_decoder(&src).ok()?;
+    let decoder = raw_decoder(&src).ok()?;
     if decoder.format_hint() != rawler::decoders::FormatHint::DNG {
         return None;
     }
@@ -632,6 +643,16 @@ mod tests {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let held: Vec<_> = calls.into_iter().filter(|(_, ended)| ended.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) != Ok(true)).map(|(call, _)| call).collect();
         assert!(held.is_empty(), "not ended in 10 s, or read: {held:?}");
+    }
+
+    /// A file `raw_decoder` turns away gets the very error rawler gives a file it does not know:
+    /// nothing new to read where it is shown (audit RW).
+    #[test]
+    fn a_jpeg_turned_away_has_the_error_of_an_unknown_file() {
+        let unknown = rawler::get_decoder(&RawSource::new_from_slice(b"nothing a camera wrote")).err().map(|e| e.to_string());
+        let turned = raw_decoder(&RawSource::new_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1])).err().map(|e| e.to_string());
+        assert!(unknown.is_some());
+        assert_eq!(turned, unknown);
     }
 
     /// The real EOS 300D CRW of the test files (`notes/test-files/online/raw`, Rotation 270 in
