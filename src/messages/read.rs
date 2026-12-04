@@ -1,9 +1,13 @@
-//! What the loader read of a file of the open folder: its picture or its thumbnail, and its
-//! metadata for the panel. Moved out of `messages.rs` on 2026-12-04 (audit 1.17).
+//! What the loader read of a file of the open folder: its picture or its thumbnail, its metadata
+//! for the panel, the details under its thumbnail, its model or drawing, and whether it is a
+//! panorama. Moved out of `messages.rs` on 2026-12-04 (audit 1.17).
+
+use std::sync::Arc;
 
 use eframe::egui::{self, ColorImage};
 
 use crate::mipmap::{self, Picture};
+use crate::source::File;
 use crate::{App, meta};
 
 impl App {
@@ -57,5 +61,38 @@ impl App {
             m => m,
         };
         self.meta = Some((index, meta));
+    }
+
+    /// The details of `file` for the line under its thumbnail, when it has some.
+    pub(super) fn on_info(&mut self, file: File, info: Option<crate::thumb_details::Info>) {
+        if let Some(info) = info {
+            self.thumb_infos.insert(crate::thumb_details::version(&file), info);
+        }
+    }
+
+    pub(super) fn on_mesh(&mut self, index: usize, mesh: Arc<crate::model::Mesh>) {
+        if let Some(f) = self.files().get(index) {
+            self.model.meshes.insert(f.path.clone(), mesh);
+        }
+    }
+
+    pub(super) fn on_drawing(&mut self, index: usize, drawing: Arc<crate::cad::Drawing>) {
+        // The first of two drawings compared shows the comparison (`cad_compare_view`).
+        if let Some(f) = self.files().get(index).filter(|f| !self.comparing(&f.path)) {
+            self.model.cad.drawings.insert(f.path.clone(), drawing);
+        }
+    }
+
+    /// `pano`: the part of the sphere the picture at `path` covers; `None`, not a panorama.
+    pub(super) fn on_pano(&mut self, path: String, pano: Option<crate::pano::Pano>) {
+        match pano {
+            Some(pano) => {
+                log!("panorama {path:?}: {pano:?}");
+                self.pano.read.insert(path, pano);
+            }
+            None => {
+                self.pano.read.remove(&path);
+            }
+        }
     }
 }

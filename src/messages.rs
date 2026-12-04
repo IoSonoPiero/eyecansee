@@ -42,22 +42,9 @@ impl App {
                 Msg::At(..) => {}
                 Msg::Loaded { generation, index, thumb, image, halves } if generation == self.generation => self.on_loaded(ctx, index, thumb, image, halves),
                 Msg::Meta { generation, index, meta } if generation == self.generation => self.on_meta(index, meta),
-                Msg::Info { generation, file, info } if generation == self.generation => {
-                    if let Some(info) = info {
-                        self.thumb_infos.insert(crate::thumb_details::version(&file), info);
-                    }
-                }
-                Msg::Mesh { generation, index, mesh } if generation == self.generation => {
-                    if let Some(f) = self.files().get(index) {
-                        self.model.meshes.insert(f.path.clone(), mesh);
-                    }
-                }
-                Msg::Drawing { generation, index, drawing } if generation == self.generation => {
-                    // The first of two drawings compared shows the comparison (`cad_compare_view`).
-                    if let Some(f) = self.files().get(index).filter(|f| !self.comparing(&f.path)) {
-                        self.model.cad.drawings.insert(f.path.clone(), drawing);
-                    }
-                }
+                Msg::Info { generation, file, info } if generation == self.generation => self.on_info(file, info),
+                Msg::Mesh { generation, index, mesh } if generation == self.generation => self.on_mesh(index, mesh),
+                Msg::Drawing { generation, index, drawing } if generation == self.generation => self.on_drawing(index, drawing),
                 Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } => {} // folder has changed in the meantime
                 // Counted from the first event, not the last: a copy into a subfolder sends one for
                 // every file, and the folder was read again only when the copy ended.
@@ -89,13 +76,7 @@ impl App {
                 Msg::Motion(path, video) => {
                     self.motion.read.insert(path, video);
                 }
-                Msg::Pano(path, Some(pano)) => {
-                    log!("panorama {path:?}: {pano:?}");
-                    self.pano.read.insert(path, pano);
-                }
-                Msg::Pano(path, None) => {
-                    self.pano.read.remove(&path);
-                }
+                Msg::Pano(path, pano) => self.on_pano(path, pano),
                 Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
