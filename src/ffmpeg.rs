@@ -708,8 +708,20 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".into());
     }
-    if status.success() { Ok(()) } else { Err(tail.lock().unwrap().join("\n")) }
+    if status.success() {
+        return Ok(());
+    }
+    let tail = tail.lock().unwrap();
+    // Nothing written (a crash, a process killed): said in the user's words, with the exit code
+    // ("none" when a signal stopped it) (Q40).
+    if tail.iter().all(|l| l.trim().is_empty()) {
+        return Err(crate::fault::said(SILENT, status.code().map_or_else(|| "none".to_string(), |c| c.to_string())));
+    }
+    Err(tail.join("\n"))
 }
+
+/// The error of an FFmpeg that stopped without writing why (`run`), with its exit code.
+pub const SILENT: &str = "ffmpeg-stopped-silent";
 
 /// The lines of `r`, also those that are not UTF-8 (a tag of the input in Latin-1): `lines()`
 /// ends at the first of them, and with it the progress and the error text (#273).
@@ -1083,6 +1095,17 @@ mod tests {
         assert!(seen.contains(&0.5), "progress {seen:?}");
         let err = r.unwrap_err();
         assert!(err.contains("caf\u{FFFD}") && err.ends_with("Conversion failed!"), "{err:?}");
+    }
+
+    /// Q40: an FFmpeg that fails without writing why (a crash, a process killed) gives our error,
+    /// with its exit code, or "none" when a signal stopped it; one that says why keeps its words.
+    #[cfg(unix)]
+    #[test]
+    fn stopped_without_saying_why() {
+        let stopped = |script: &str| run(Path::new("sh"), &["-c".into(), script.into()], |_| {}, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(stopped("printf '\\n  \\n' >&2; exit 3"), crate::fault::said(SILENT, 3));
+        assert_eq!(stopped("kill -9 $$"), crate::fault::said(SILENT, "none"));
+        assert_eq!(stopped("echo 'Conversion failed!' >&2; exit 1"), "Conversion failed!");
     }
 
     /// #274: Cancel stops an FFmpeg that prints nothing, within a fraction of a second.

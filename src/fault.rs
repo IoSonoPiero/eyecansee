@@ -69,13 +69,22 @@ fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> 
     })
 }
 
+/// A file of a job that failed with one of our errors that travel as text (`said`), sent as
+/// "name: id\u{1}value" (`ffmpeg_files::failed`): the name, then the error in the user's language;
+/// `None` for the others.
+fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
+    let (before, value) = detail.rsplit_once('\u{1}').filter(|_| id == "batch-failed")?;
+    let (name, inner) = before.rsplit_once(": ")?;
+    TOLD.iter().any(|(k, _)| *k == inner).then(|| format!("{name}: {}", i18n.told(&format!("{inner}\u{1}{value}"))))
+}
+
 /// Errors that travel as text (`Result<_, String>`: the downloads of updates and add-ons, the
 /// saved servers, the default app), with the system's own text, which is shown as it is. Ours go
 /// as their Fluent id, with the one value their words take after a `\u{1}` (`said`), and are put
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 31] = [
+pub(crate) const TOLD: [(&str, &str); 32] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-too-large", "size"),
@@ -107,6 +116,7 @@ pub(crate) const TOLD: [(&str, &str); 31] = [
     (crate::mpv::CANNOT_OPEN, ""),
     (crate::mpv::NOT_STARTED, ""),
     (crate::mpv::NOT_LOADED, ""),
+    (crate::ffmpeg::SILENT, "code"),
 ];
 
 /// The error `id` of `TOLD`, with its value, as it travels.
@@ -329,6 +339,9 @@ impl I18n {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
         }
         if let Some(text) = with_size(self, id, detail, false) {
+            return text;
+        }
+        if let Some(text) = failed_told(self, id, detail) {
             return text;
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
@@ -635,6 +648,31 @@ mod tests {
             let md = I18n::new(lang).error_md(REPLACED_TRASH, detail);
             assert!(md.starts_with(&format!("**\"{}\"**", md_text("x.jpg"))) && !md.contains('\u{1}'), "{md}");
         }
+    }
+
+    /// Q40: an FFmpeg stopped without a word, as a file of a job has it (`ffmpeg_files::failed`):
+    /// the name, then the sentence in the user's language, in the error bar and in a message
+    /// window; never the id or its separator.
+    #[test]
+    fn ffmpeg_stopped_silent_said() {
+        let cases = [
+            ("en", "1", "clip: 1.mp4: FFmpeg stopped without saying why (exit code 1)."),
+            ("en", "-1073741819", "clip: 1.mp4: FFmpeg stopped without saying why (exit code -1073741819)."),
+            ("en", "none", "clip: 1.mp4: FFmpeg stopped without saying why."),
+            ("it", "1", "clip: 1.mp4: FFmpeg si è fermato senza dire perché (codice 1)."),
+            ("it", "-1073741819", "clip: 1.mp4: FFmpeg si è fermato senza dire perché (codice -1073741819)."),
+            ("it", "none", "clip: 1.mp4: FFmpeg si è fermato senza dire perché."),
+        ];
+        for (lang, code, want) in cases {
+            let i18n = I18n::new(lang);
+            let (id, detail) = crate::ffmpeg_files::failed("clip: 1.mp4", said(crate::ffmpeg::SILENT, code));
+            assert_eq!(i18n.error(id, &detail), want, "{lang} {code}");
+            assert_eq!(i18n.error_md(id, &detail), md(want), "{lang} {code}");
+        }
+        // Only ours, and only after a file's name in a job.
+        let en = I18n::new("en");
+        assert_eq!(failed_told(&en, "batch-failed", "a.mp4: x\u{1}y"), None);
+        assert_eq!(failed_told(&en, "error-detail", &said(crate::ffmpeg::SILENT, 1)), None);
     }
 
     #[test]

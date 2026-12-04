@@ -2167,6 +2167,12 @@ batch-skip-same-size = { $detail }: already of this size, or smaller and not enl
 batch-skip-too-large = { $detail }: it would need more than half of the memory of this computer; left out.
 batch-skip-inside = { $detail }: animated or with several pages; the new file would have only the first one.
 batch-failed = { $detail }
+# A conversion's FFmpeg that ended with an error and wrote nothing about it (a crash, or stopped
+# from outside); $code is its exit code, "none" when it has none.
+ffmpeg-stopped-silent = { $code ->
+    [none] FFmpeg stopped without saying why.
+   *[other] FFmpeg stopped without saying why (exit code { $code }).
+}
 batch-turn = Rotate and flip
 batch-turn-none = No rotation
 batch-turn-cw = 90° clockwise
