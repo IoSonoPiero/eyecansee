@@ -213,7 +213,7 @@ fn upright_exif(jpeg: &mut [u8], w: u32, h: u32) {
     while i + 4 <= jpeg.len() && jpeg[i] == 0xFF {
         let marker = jpeg[i + 1];
         let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
-        if marker == 0xDA || i + 2 + len > jpeg.len() {
+        if marker == 0xDA || len < 2 || i + 2 + len > jpeg.len() {
             return;
         }
         let body = &mut jpeg[i + 4..i + 2 + len];
