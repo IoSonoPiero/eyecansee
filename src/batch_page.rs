@@ -289,8 +289,6 @@ pub struct Window {
     started: Option<std::time::Instant>,
 }
 
-/// The Fluent ids of the title of the window (and of the message at the end), of its button that
-/// starts the work, and of the box that shows how the work is going.
 /// For the diagnosis of issue #136 (the window narrow the first time on Windows, while FFmpeg
 /// tries the encoders): its size in the log whenever it changes, with the screen, the scale and
 /// whether the encoders are tried yet.
@@ -305,6 +303,8 @@ fn log_size(ctx: &egui::Context, rect: egui::Rect) {
     }
 }
 
+/// The Fluent ids of the title of the window (and of the message at the end), of its button that
+/// starts the work, and of the box that shows how the work is going.
 fn titles(audio: Option<AudioJob>, drawing: bool, part: Part) -> (&'static str, &'static str, &'static str) {
     match audio {
         Some(AudioJob::Strip) => ("batch-title-strip", "batch-start-copy", "batch-working-copy"),

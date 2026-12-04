@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// Universal fallback. Recognises the format from the content: formats without a signature
-/// (e.g. TGA) only get here if their dedicated decoder already exists.
+/// ImageMagick started, once: on Windows with its coders beside the exe, then with the policy of
+/// `magick_policy` (`MAGICK_POLICY` says whether it took).
 #[cfg(feature = "magick")]
 pub(crate) fn magick_init() {
     static INIT: std::sync::Once = std::sync::Once::new();
@@ -82,6 +82,8 @@ pub(super) fn magick_reads() -> Vec<String> {
     names
 }
 
+/// Universal fallback. Recognises the format from the content: formats without a signature
+/// (e.g. TGA) only get here if their dedicated decoder already exists.
 #[cfg(feature = "magick")]
 pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
     magick_init();

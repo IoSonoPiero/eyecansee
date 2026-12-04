@@ -550,11 +550,11 @@ pub(crate) fn profile_fits(icc: &[u8], grey: bool) -> bool {
     icc.get(16..20) == Some(if grey { b"GRAY" } else { b"RGB " })
 }
 
-/// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
-/// only PNG and TIFF take 16 bits; floating point (EXR, HDR) becomes 8 bits.
 /// The largest side an ICO holds.
 pub const ICO_SIDE: u32 = 256;
 
+/// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
+/// only PNG and TIFF take 16 bits; floating point (EXR, HDR) becomes 8 bits.
 /// The picture itself when its pixels are already those (audit 3.11: a copy of a large picture
 /// for nothing), otherwise the pixels made.
 fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {

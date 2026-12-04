@@ -47,7 +47,7 @@ const HEIF: &[&str] = &["heic", "heif", "hif", "avif"];
 const SVG: &[&str] = &["svg", "svgz"];
 
 /// Rare formats with a decoder written in Rust (`image-extras`, `psd`, `hayro-jpeg2000`): they
-/// work on Windows too, and on Linux they come before ImageMagick, which stays the fallback.
+/// come before ImageMagick, which stays the fallback.
 const EXTRA: &[&str] = &[
     "psd", "ora", "pcx", "sgi", "rgb", "rgba", "bw", "wbmp", "xbm", "xpm", "otb", "dds", "icns",
     "jp2", "j2k", "j2c", "jpf", "jpx",
@@ -329,7 +329,7 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Str
     // A picture too large is not handed to the next decoder (`pixel_limit`).
     let img = run(kind, bytes, name)
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
-        // .heic failed on Windows, where there is no ImageMagick to fall back on).
+        // .heic failed in builds without ImageMagick to fall back on).
         .or_else(|e| match sniff(bytes).unwrap_or(Kind::Image) {
             _ if too_large(&*e) => Err(e),
             k if k != kind => run(k, bytes, name).map_err(|_| e),
@@ -671,7 +671,7 @@ fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
             // marked hidden: Regeneration.psd, 2016): then the layers are merged, all of them if
             // none is visible. The result matched ImageMagick's pixel for pixel.
             // `psd` 0.3.5 panics on what it does not support (e.g. ZIP-compressed layers, some
-            // channel layouts): an error instead, and on Linux ImageMagick takes over. 16-bit
+            // channel layouts): an error instead, and ImageMagick takes over. 16-bit
             // files are refused up front: `psd` halves only the red channel and overflows its
             // buffer with the others (issue #1; psd #57, fixed only in the open PR #67).
             if let Some(h) = crate::psd::header(bytes) {
@@ -711,8 +711,8 @@ fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
     })
 }
 
-// Builds without libheif or ImageMagick (features `heif`, `magick`), for example the first one on
-// Windows: those formats stay out of the list and a file recognised from its content gives this error.
+// Builds without libheif (feature `heif`): HEIF and AVIF stay out of the list and a file recognised
+// from its content gives this error.
 #[cfg(not(feature = "heif"))]
 fn heif(_: &[u8]) -> Result<DynamicImage> {
     Err("HEIF/AVIF: not included in this build".into())
@@ -720,6 +720,7 @@ fn heif(_: &[u8]) -> Result<DynamicImage> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::*;
 
     /// A MIFF written by ImageMagick from a JPEG with EXIF and an sRGB profile: both come back.
     #[cfg(feature = "magick")]
@@ -744,7 +745,6 @@ pub(crate) mod tests {
         assert!(read.get_field(exif::Tag::Make, exif::In::PRIMARY).is_some());
         assert!(is_magick("a.miff") && !is_magick("a.jpg"));
     }
-    use super::*;
 
     /// libjpeg-turbo cannot scale a lossless JPEG down: the thumbnail failed (an exclamation
     /// mark in the grid) while the viewer, at full size, opened it. `image` does not read it at
