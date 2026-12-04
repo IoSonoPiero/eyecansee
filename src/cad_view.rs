@@ -482,6 +482,51 @@ mod tests {
         assert!(h.app.cad_sheet_texture(&ctx, 0).is_some() && !h.app.cad_sheet_waiting(0));
     }
 
+    /// LQ (after LY): the sheets drawn in the background wait for the next frame on a drawing.
+    /// Leaving the drawings (`keep_only`, `close_viewer`) kept them waiting: pictures of up to
+    /// about 90 MB each in memory until a drawing was shown again. Now the ones of the drawings
+    /// left go with them; those of the drawings kept stay.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_lq_sheets_drawn_freed_with_the_drawings() {
+        if own_folder("cad_view::tests::audit_lq_sheets_drawn_freed_with_the_drawings") {
+            return;
+        }
+        let line = || Arc::new(crate::cad::read(LINE, "a.dxf").unwrap());
+        let drawing = Arc::new(Drawing { sheets: vec![("A".to_string(), line()), ("B".to_string(), line())], ..Default::default() });
+        let (mut h, path) = showing("sheets-freed", (*drawing).clone(), 1);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { max_texture_side: Some(16384), ..Default::default() }, |_| {});
+        out.textures_delta.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        ctx.set_repaint_observer(move |_| {
+            let _ = tx.send(());
+        });
+        // Both layouts drawn, then the drawing kept: they stay, to be shown.
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        h.app.model.cad.sheet = (path.clone(), 2);
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(30)).expect("a layout drawn");
+        }
+        h.app.model.cad.keep_only(&[&path]);
+        assert_eq!(h.app.model.cad.sheet_done.drain().len(), 2, "the drawing kept");
+        // Drawn again, then the drawing left as the viewer moves on.
+        h.app.model.cad.sheets.clear();
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        rx.recv_timeout(Duration::from_secs(30)).expect("a layout drawn");
+        h.app.model.cad.keep_only(&[]);
+        assert!(h.app.model.cad.sheet_done.drain().is_empty(), "left with the drawing (keep_only)");
+        // Drawn again, then the viewer closed.
+        h.app.model.cad.drawings.insert(path.clone(), drawing);
+        h.app.model.cad.sheet = (path, 2);
+        assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+        rx.recv_timeout(Duration::from_secs(30)).expect("a layout drawn");
+        h.app.viewing = Some(0);
+        h.app.close_viewer();
+        assert!(h.app.model.cad.sheet_done.drain().is_empty(), "left with the drawing (close_viewer)");
+    }
+
     /// One frame in which the viewer asks for the sharp drawing over the whole picture of the
     /// sheet shown, on 200 × 100 points of the screen.
     fn sharpen(h: &mut Harness) {
