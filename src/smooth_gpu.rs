@@ -861,6 +861,93 @@ mod tests {
         assert_eq!(rows_read(8100.0, 92.0, 30.0, 8192), (8070, 122));
     }
 
+    /// Audit 4.14 (a): what the two passes of `plan` make, on the processor, is what the filter
+    /// makes of the whole picture: the rows pass reads only the rows `rows_read` gives, and the
+    /// columns pass, reading those from `first`, comes to the same at the picture's edges and
+    /// in its middle, with the steps just above 1 (the tightest reach) and large, with both
+    /// filters, and for a picture as high as a texture can be (8192 rows), shown whole and its
+    /// last tenth. The passes are made by `filtered`, the shader's sum written again: the WGSL
+    /// itself is not run here.
+    #[test]
+    fn the_passes_planned_make_what_the_whole_picture_makes() {
+        // A grey picture of noise, row by row.
+        let noise = |[w, h]: [usize; 2]| {
+            let mut seed = 0x2545_f491_u32;
+            (0..w * h)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as f32
+                })
+                .collect::<Vec<f32>>()
+        };
+        // The part `uv` of `grey` made `out` pixels by the two passes of `plan`, as the card
+        // would, and from the whole picture, each row and each column read where it is.
+        let both = |grey: &[f32], size: [usize; 2], uv: egui::Rect, out: [usize; 2], mitchell: bool| {
+            let [w, h] = size;
+            let p = plan([w as u32, h as u32], uv, [out[0] as u32, out[1] as u32], mitchell);
+            let [r, c] = p.passes;
+            assert!(r.offset >= 0 && r.offset as usize + p.rows as usize <= h, "rows {} from {} of {h}", p.rows, r.offset);
+            let rows = p.rows as usize;
+            let mut mid = vec![0.0; out[0] * rows];
+            for y in 0..rows {
+                let row = (y as i32 + r.offset).clamp(0, r.last[1]) as usize;
+                for x in 0..out[0] {
+                    mid[y * out[0] + x] = filtered(|j| grey[row * w + j as usize], r.last[0] as i64, r.origin, r.step, x, mitchell);
+                }
+            }
+            let mut whole = vec![0.0; out[0] * h];
+            for y in 0..h {
+                for x in 0..out[0] {
+                    whole[y * out[0] + x] = filtered(|j| grey[y * w + j as usize], w as i64 - 1, r.origin, r.step, x, mitchell);
+                }
+            }
+            let (x0, y0) = (uv.min.x * w as f32, uv.min.y * h as f32);
+            assert_eq!((r.origin, r.step, c.step), (x0, uv.width() * w as f32 / out[0] as f32, uv.height() * h as f32 / out[1] as f32));
+            let mut worst: f32 = 0.0;
+            for y in 0..out[1] {
+                for x in 0..out[0] {
+                    let planned = filtered(|j| mid[j as usize * out[0] + x], c.last[1] as i64, c.origin, c.step, y, mitchell);
+                    let truth = filtered(|j| whole[j as usize * out[0] + x], h as i64 - 1, y0, c.step, y, mitchell);
+                    worst = worst.max((planned - truth).abs());
+                }
+            }
+            (p, worst)
+        };
+        let part = |x: [f32; 2], y: [f32; 2]| egui::Rect::from_min_max(egui::pos2(x[0], y[0]), egui::pos2(x[1], y[1]));
+        let all = part([0.0, 1.0], [0.0, 1.0]);
+        let size = [40, 60];
+        let grey = noise(size);
+        for mitchell in [false, true] {
+            // The whole picture: from its first row, all of them, as `resample_with` reads it.
+            let (p, worst) = both(&grey, size, all, [16, 24], mitchell);
+            assert_eq!((p.passes[0].offset, p.rows, p.passes[0].origin, p.passes[1].origin), (0, 60, 0.0, 0.0));
+            assert!(worst < 1e-3, "whole, mitchell {mitchell}: {worst} away");
+            for (what, uv, out) in [
+                ("top, step just above 1", part([0.2, 0.8], [0.0, 0.3]), [20, 17]),
+                ("middle, step just above 1", part([0.2, 0.8], [0.4, 0.6]), [20, 11]),
+                ("bottom, step just above 1", part([0.0, 1.0], [0.7, 1.0]), [38, 17]),
+                ("middle, step 4", part([0.1, 0.9], [0.3, 0.7]), [8, 6]),
+                ("whole, step 10", all, [4, 6]),
+            ] {
+                let (p, worst) = both(&grey, size, uv, out, mitchell);
+                assert!(worst < 1e-3, "{what}, mitchell {mitchell}: {worst} away, {p:?}");
+            }
+        }
+        // As high as a texture can be: shown whole, all its rows and not more; its last tenth,
+        // where the rows are counted near 8192. There the centres of the whole picture's
+        // filter, near 7400, are f32 to about 5e-4 of a pixel, those of the passes from the
+        // first row read: up to 0.035 of 255 apart (4/12/2026); passes that read from one row
+        // off, or a reach cut short, are further apart (tried by changing `plan`).
+        let size = [4, 8192];
+        let grey = noise(size);
+        for mitchell in [false, true] {
+            let (p, worst) = both(&grey, size, all, [1, 1000], mitchell);
+            assert_eq!((p.passes[0].offset, p.rows), (0, 8192));
+            assert!(worst < 1e-3, "8192 whole, mitchell {mitchell}: {worst} away");
+            let (p, worst) = both(&grey, size, part([0.0, 1.0], [0.9, 1.0]), [3, 700], mitchell);
+            assert!(p.passes[0].offset > 7000 && worst < 0.1, "8192, last tenth, mitchell {mitchell}: {worst} away, {p:?}");
+        }
+    }
 
     /// Audit 4.10: a slot made for a large picture (a photo of 8192 × 5462 fitted to a window of
     /// 1920 × 1080: the rows pass 1792 × 5632, 8 bytes a pixel, 80 MB) is made again smaller when a
