@@ -263,16 +263,7 @@ impl App {
         // After Refresh the image may have changed position or be gone:
         // images already loaded by position are no longer valid.
         if self.viewing.is_some() && self.viewing != found.map(|(_, i)| i) {
-            if let Some(loader) = &self.loader {
-                self.generation = loader.next_generation();
-            }
-            self.full.clear();
-            self.pending.clear();
-            self.thumbs.clear();
-            self.generated.clear();
-            self.thumb_infos.clear();
-            self.info_asked.clear();
-            self.thumb_queue_key = None;
+            self.drop_images();
         }
         self.viewing = found.map(|(_, i)| i);
         if let Some((ndirs, i)) = found {

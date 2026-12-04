@@ -92,6 +92,21 @@ impl App {
         self.listings.insert(dir.to_string(), r);
     }
 
+    /// The images and thumbnails of the open folder, kept by position, dropped with the requests
+    /// on their way (a new generation): the positions are of other files now.
+    pub(crate) fn drop_images(&mut self) {
+        if let Some(loader) = &self.loader {
+            self.generation = loader.next_generation();
+        }
+        self.thumbs.clear();
+        self.generated.clear();
+        self.thumb_infos.clear();
+        self.info_asked.clear();
+        self.thumb_queue_key = None;
+        self.full.clear();
+        self.pending.clear();
+    }
+
     /// Past `KEPT_FILES` files in the listings, the folders nothing shows are let go: all but the
     /// open one, those on the way to it, and those open in the left panel, whose subfolders it
     /// draws. One let go is read again when visited, as a folder not seen before.

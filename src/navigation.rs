@@ -260,22 +260,13 @@ impl App {
         if self.base == "/" {
             self.last_dirs.insert(self.local_key(&dir), format!("/{dir}"));
         }
-        if let Some(loader) = &self.loader {
-            self.generation = loader.next_generation();
-        }
         self.address = self.display(&dir);
         // A file to select belongs to the folder before (the same one sorted again keeps it).
         if dir != self.dir {
             self.select_after = None;
         }
         self.dir = dir;
-        self.thumbs.clear();
-        self.generated.clear();
-        self.thumb_infos.clear();
-        self.info_asked.clear();
-        self.thumb_queue_key = None;
-        self.full.clear();
-        self.pending.clear();
+        self.drop_images();
         self.selected = 0;
         self.cursor = false;
         self.up_selected = false;
