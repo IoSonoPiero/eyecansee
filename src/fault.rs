@@ -822,4 +822,21 @@ mod tests {
         assert_eq!(it.cannot_load("clip.mp4", crate::mpv::CANNOT_PLAY), "Impossibile aprire clip.mp4\nIl motore video non riesce a riprodurre questo file.");
     }
 
+    /// Audit 4.16 (MI, Q30): the errors of a video's details (`mpv::info`), the note of the
+    /// metadata panel (`meta_panel`, `told`), said in the user's language, not in English.
+    #[test]
+    fn info_errors_in_every_language() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            for e in [crate::mpv::INFO_TIMEOUT, crate::mpv::CANNOT_OPEN] {
+                assert!(TOLD.iter().any(|(k, key)| *k == e && key.is_empty()), "{e} not in TOLD");
+                let shown = i18n.told(e);
+                assert!(!shown.is_empty() && shown != e && !shown.contains(e), "{lang} {e}: {shown}");
+            }
+        }
+        let it = I18n::new("it");
+        assert_eq!(it.told(crate::mpv::INFO_TIMEOUT), "I dati del video non sono arrivati entro 20 secondi.");
+        assert_eq!(it.told(crate::mpv::CANNOT_OPEN), "Il motore video non riesce ad aprire questo file.");
+    }
+
 }
