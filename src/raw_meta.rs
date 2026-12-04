@@ -625,7 +625,8 @@ mod tests {
     /// the viewer, the header of the panel, the EXIF of a copy (audit RW).
     #[test]
     fn a_cut_jpeg_named_as_a_raw_never_holds_a_thread() {
-        let ways: [(&str, fn(&[u8]) -> bool); 3] = [
+        type Read = fn(&[u8]) -> bool;
+        let ways: [(&str, Read); 3] = [
             ("decode_full", |b| crate::decode::decode_full(b, "x.dng").is_err()),
             ("header", |b| crate::decode::header(b, "x.arw").is_none()),
             ("read_placed", |b| read_placed(b, None).is_none()),
