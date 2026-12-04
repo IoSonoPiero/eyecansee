@@ -110,18 +110,15 @@ impl App {
 
     /// For the status bar while measuring: what is measured, then the results or how to go on.
     pub(crate) fn measure_status(&self) -> Option<(String, bool)> {
+        self.measure_parts().map(|(parts, results)| (joined(&parts), results))
+    }
+
+    /// `measure_status` in pieces, each with whether it is in bold (`status_parts`).
+    pub(crate) fn measure_parts(&self) -> Option<(Vec<(String, bool)>, bool)> {
         // Not while the file is read: Measure stays on then (audit 27/11, D.7), its results are another file's.
         let s = self.model.measure.shown.as_ref().filter(|_| self.model.measure.on && self.measure_off().is_none())?;
-        // Measure said first, so that turned on it is seen (#367): a model's line is already "Measure".
-        let title = self.i18n.t("measure-title");
-        if s.lines.is_empty() {
-            let head = if s.what == title { title } else { format!("{title} · {}", s.what) };
-            return Some((format!("{head}: {}", s.hint), false));
-        }
-        let body = s.lines.iter().map(|(l, v)| format!("{l} {v}")).collect::<Vec<_>>().join(" · ");
-        let unit = if s.no_unit { format!(" ({})", self.i18n.t("measure-no-unit")) } else { String::new() };
-        let more = if s.more.is_empty() { String::new() } else { format!(" · {}", s.more) };
-        Some((format!("{title} · {body}{unit}{more}"), true))
+        let unit = s.no_unit.then(|| self.i18n.t("measure-no-unit"));
+        Some(status_parts(&self.i18n.t("measure-title"), s, unit.as_deref()))
     }
 
     /// The results of the measure on the clipboard (Copy in the status bar, Ctrl+C).
@@ -238,6 +235,26 @@ impl App {
         let shown = Shown { what: self.i18n.t(what), lines: cad_lines(&self.i18n, measured(m.mode, &m.pts), unit), hint: self.i18n.t(hint), no_unit: unit.is_none(), more: String::new() };
         self.model.measure.shown = Some(shown);
     }
+}
+
+/// Measure's line in the status bar in pieces, each with whether it is in bold (#383), and whether
+/// there are results: Measure first, so that turned on it is seen (#367; a model's line is already
+/// "Measure"), then what is measured and how to go on, or the results. `no_unit`: the note that
+/// the file does not say its unit.
+fn status_parts(title: &str, s: &Shown, no_unit: Option<&str>) -> (Vec<(String, bool)>, bool) {
+    if s.lines.is_empty() {
+        let head = if s.what == title { title.to_string() } else { format!("{title} · {}", s.what) };
+        return (vec![(format!("{head}: {}", s.hint), true)], false);
+    }
+    let body = s.lines.iter().map(|(l, v)| format!("{l} {v}")).collect::<Vec<_>>().join(" · ");
+    let unit = no_unit.map(|u| format!(" ({u})")).unwrap_or_default();
+    let more = if s.more.is_empty() { String::new() } else { format!(" · {}", s.more) };
+    (vec![(format!("{title} · {body}{unit}{more}"), true)], true)
+}
+
+/// The pieces of a line as one text.
+pub(crate) fn joined(parts: &[(String, bool)]) -> String {
+    parts.iter().map(|(t, _)| t.as_str()).collect()
 }
 
 /// Takes Ctrl+C (`Event::Copy`) from `events`: whether it was there.
@@ -471,5 +488,54 @@ mod tests {
             h.frame(Vec::new());
             assert_eq!(h.app.viewing, None, "Measure {on}: the double click did not go back to the grid, as the list of the keys says");
         }
+    }
+
+    /// #383: in Measure's line the names (Measure, the mode, each result's label) are in bold,
+    /// values and explanations not; joined, the pieces are the line as before. On a model with
+    /// results, without a unit and with how to go on.
+    #[test]
+    fn measure_line_bold_only_names_on_a_model() {
+        let s = super::Shown {
+            what: "Measure".into(),
+            lines: vec![("Distance".into(), "54.304".into()), ("Size (X × Y × Z)".into(), "201.74 × 112.03 × 134.2".into()), ("Volume".into(), "none: the model is not closed (145 open edges)".into())],
+            hint: "click two points on the model for their distance".into(),
+            no_unit: true,
+            more: "click two points on the model for their distance".into(),
+        };
+        let (got, results) = super::status_parts("Measure", &s, Some("the file does not say its unit"));
+        assert!(results);
+        assert_eq!(
+            super::joined(&got),
+            "Measure · Distance 54.304 · Size (X × Y × Z) 201.74 × 112.03 × 134.2 · Volume none: the model is not closed (145 open edges) (the file does not say its unit) · click two points on the model for their distance"
+        );
+        let bold: Vec<&str> = got.iter().filter(|(_, b)| *b).map(|(t, _)| t.trim()).collect();
+        assert_eq!(bold, ["Measure", "Distance", "Size (X × Y × Z)", "Volume"]);
+        let regular: Vec<&str> = got.iter().filter(|(_, b)| !*b).map(|(t, _)| t.as_str()).collect();
+        assert!(regular.contains(&" 54.304") && regular.contains(&" · click two points on the model for their distance"), "{regular:?}");
+    }
+
+    /// #383: on a drawing before any result, Measure and the mode in bold, how to go on not; on a
+    /// model before any result (its line is already "Measure") only Measure.
+    #[test]
+    fn measure_line_bold_only_names_before_results() {
+        let s = super::Shown { what: "Distance".into(), hint: "click two points".into(), ..Default::default() };
+        let (got, results) = super::status_parts("Measure", &s, Some("not shown without results"));
+        assert!(!results);
+        assert_eq!(super::joined(&got), "Measure · Distance: click two points");
+        assert_eq!(got.iter().filter(|(_, b)| *b).map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["Measure", "Distance"]);
+        let s = super::Shown { what: "Measure".into(), hint: "Measuring the model…".into(), ..Default::default() };
+        let (got, _) = super::status_parts("Measure", &s, None);
+        assert_eq!(super::joined(&got), "Measure: Measuring the model…");
+        assert_eq!(got, [("Measure".to_string(), true), (": Measuring the model…".to_string(), false)]);
+    }
+
+    /// #383: a drawing's results with its unit: labels in bold (ΔX too), no unit note.
+    #[test]
+    fn measure_line_bold_only_names_on_a_drawing() {
+        let s = super::Shown { what: "Distance".into(), lines: vec![("Distance".into(), "5 mm".into()), ("ΔX".into(), "3 mm".into())], ..Default::default() };
+        let (got, results) = super::status_parts("Measure", &s, None);
+        assert!(results);
+        assert_eq!(super::joined(&got), "Measure · Distance 5 mm · ΔX 3 mm");
+        assert_eq!(got.iter().filter(|(_, b)| *b).map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["Measure", "Distance", "ΔX"]);
     }
 }
