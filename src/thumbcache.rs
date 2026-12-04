@@ -54,7 +54,12 @@ fn db_path() -> Option<&'static PathBuf> {
 }
 
 fn open() -> rusqlite::Result<Connection> {
-    let conn = Connection::open(db_path().ok_or(rusqlite::Error::InvalidQuery)?)?;
+    open_at(db_path().ok_or(rusqlite::Error::InvalidQuery)?)
+}
+
+/// The cache file at `path`, as the app keeps it (WAL).
+fn open_at(path: &std::path::Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
