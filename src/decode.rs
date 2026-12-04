@@ -1310,20 +1310,20 @@ pub(crate) mod tests {
 
     /// Audit 27/11, R11 (Q14): ImageMagick holds about 48 KB for every layer of an XCF, whatever
     /// its size (5000 layers of 100 x 100, 50 megapixels in a file of about 20 KB, asked for about
-    /// 1 GB), so in the sum of the layers each counts at least 256 x 256 pixels: 8192 layers at
-    /// most. 10000 layers of 100 x 100 (100 megapixels) are refused from the header, before
-    /// ImageMagick reads every layer (only the first is pinged here).
+    /// 1 GB), so in the sum of the layers each counts at least 512 x 512 pixels (Q16): 2048 layers
+    /// at most. Those 5000 layers of 100 x 100 are refused from the header, before ImageMagick
+    /// reads every layer (only the first is pinged here).
     #[cfg(feature = "magick")]
     #[test]
     fn audit_r11_q14_xcf_many_small_layers() {
         magick_init();
         for wide in [false, true] {
-            let many = xcf(10_000, 100, wide);
+            let many = xcf(5000, 100, wide);
             assert!(many.len() < 131_072, "{} bytes", many.len());
-            assert!(too_large(xcf::check(&many)), "10000 layers of 100 x 100 not refused ({wide})");
+            assert!(too_large(xcf::check(&many)), "5000 layers of 100 x 100 not refused ({wide})");
             assert!(too_large(magick_size(&many, Some("xcf")).map_err(|e| e.to_string())));
-            assert!(xcf::check(&xcf(8192, 1, wide)).is_ok(), "8192 layers of 1 x 1 ({wide})");
-            assert!(too_large(xcf::check(&xcf(8193, 1, wide))), "8193 layers of 1 x 1 ({wide})");
+            assert!(xcf::check(&xcf(2048, 1, wide)).is_ok(), "2048 layers of 1 x 1 ({wide})");
+            assert!(too_large(xcf::check(&xcf(2049, 1, wide))), "2049 layers of 1 x 1 ({wide})");
         }
     }
 
