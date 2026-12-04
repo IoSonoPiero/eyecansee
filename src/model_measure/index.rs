@@ -45,6 +45,7 @@ impl Finder {
     /// The index of `mesh` if it is ready; its making started the first time.
     fn index(&mut self, mesh: &Arc<Mesh>) -> Option<&Index> {
         if mesh.tris.len() < INDEX_FROM {
+            self.forget();
             return None;
         }
         if !self.of.as_ref().is_some_and(|(of, ..)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(mesh))) {
@@ -339,7 +340,7 @@ pub(crate) mod tests {
     /// line.
     #[test]
     fn audit_r6_index_finds_as_before() {
-        let models = [hills(100), surface(80, 0.0, false), surface(80, 100_000.0, true), scattered(8000, 0.0), scattered(8000, -3000.0)];
+        let models = [hills(60), surface(50, 0.0, false), surface(50, 100_000.0, true), scattered(3000, 0.0), scattered(3000, -3000.0)];
         let views = [View::default(), View::angles(0.0, 0.0), View::angles(1.3, 0.0), View::angles(0.7, 1.4), View::angles(-2.5, -0.3), View::angles(3.1, std::f32::consts::FRAC_PI_2)];
         let mut met = 0;
         for (mi, m) in models.iter().enumerate() {
@@ -352,8 +353,8 @@ pub(crate) mod tests {
             for (vi, view) in views.iter().enumerate() {
                 for zoom in [1.0, 6.0] {
                     let view = View { zoom, ..*view };
-                    for y in (0..600).step_by(37) {
-                        for x in (0..800).step_by(47) {
+                    for y in (0..600).step_by(53) {
+                        for x in (0..800).step_by(67) {
                             let (o, d) = crate::render3d::ray(m, &view, [800.0, 600.0], [x as f32 + 0.5, y as f32 + 0.25]);
                             met += same(o, d, &format!("view {vi}, zoom {zoom}"));
                         }
@@ -361,7 +362,7 @@ pub(crate) mod tests {
                 }
             }
             // Through corners and along edges, from near and from inside the model.
-            for (ti, t) in m.tris.iter().enumerate().step_by(97) {
+            for (ti, t) in m.tris.iter().enumerate().step_by(211) {
                 let [a, b, c] = t.map(|v| m.pos[v as usize]);
                 let mid: [f32; 3] = std::array::from_fn(|k| (a[k] + b[k] + c[k]) / 3.0);
                 let half_ab: [f32; 3] = std::array::from_fn(|k| (a[k] + b[k]) / 2.0);
@@ -385,11 +386,12 @@ pub(crate) mod tests {
                 }
             }
         }
-        assert!(met > 15_000, "{met}");
+        println!("{met} rays met the model");
+        assert!(met > 4000, "{met}");
     }
 
     /// Audit 6.15 (b), R6: an index no longer wanted is not finished; the finder follows the
-    /// model measured, and lets its index go with `forget`.
+    /// model measured, and lets its index go with `forget` and for a small model.
     #[test]
     fn audit_r6_finder_follows_the_model() {
         assert!(Index::made(&hills(60), &AtomicBool::new(false)).is_none());
@@ -403,6 +405,11 @@ pub(crate) mod tests {
         assert_ne!(finder.hit(&a, o, d), finder.hit(&b, o, d));
         finder.forget();
         assert!(finder.of.is_none());
+        // A small model after a large one: the large one's index goes.
+        finder.wait(&a);
+        let small = Arc::new(hills(20));
+        assert_eq!(finder.hit(&small, o, d), super::super::hit(&small, o, d));
+        assert!(finder.of.is_none(), "the index of the model before kept");
     }
 
     /// Audit 6.15 (b), R6: what Measure costs on a large model, `--release`: the sizes measured

@@ -72,6 +72,7 @@ impl State {
         if self.of.as_ref() != Some(&of) {
             self.of = Some(of);
             self.clear();
+            self.finder.forget();
         }
     }
 }
