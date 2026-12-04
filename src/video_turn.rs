@@ -156,6 +156,41 @@ mod tests {
         }
     }
 
+    /// Audit 4.16 (a): the containers a video turns in (`holds_rotation`) and the one it is copied
+    /// as (`video_copy::of_name`), for every extension the app plays as a video; "qt" and "3g2"
+    /// are not videos here (`decode::is_video`), so neither function ever sees them.
+    #[test]
+    fn containers_of_every_video_extension() {
+        let muxer = |e: &str| crate::video_copy::of_name(&format!("a.{e}")).map(|c| crate::ffmpeg::CONTAINERS[c].muxer);
+        let table: [(&str, bool, Option<&str>); 16] = [
+            ("mp4", true, Some("mp4")),
+            ("m4v", true, Some("mp4")),
+            ("mov", true, Some("mov")),
+            ("mkv", true, Some("matroska")),
+            ("webm", true, Some("webm")),
+            ("avi", false, Some("avi")),
+            ("wmv", false, None),
+            ("mpg", false, None),
+            ("mpeg", false, None),
+            ("mts", false, None),
+            ("m2ts", false, None),
+            ("3gp", true, None),
+            ("flv", false, None),
+            ("ogv", false, None),
+            ("insv", false, None),
+            ("lrv", false, None),
+        ];
+        for (e, turns, copied) in table {
+            let name = format!("a.{e}");
+            assert!(crate::decode::is_video(&name), "{name} is a video");
+            assert_eq!(holds_rotation(&name), turns, "{name}: holds a rotation");
+            assert_eq!(muxer(e), copied, "{name}: copied as");
+        }
+        for e in ["qt", "3g2"] {
+            assert!(!crate::decode::is_video(&format!("a.{e}")), "{e} became a video: `holds_rotation` and `of_name` reach it");
+        }
+    }
+
     #[test]
     fn rotations() {
         assert_eq!(rotation_of("    Side data:\n      displaymatrix: rotation of -90.00 degrees\n"), -90.0);
