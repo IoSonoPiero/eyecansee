@@ -240,7 +240,8 @@ pub async fn rename(op: &Store, path: &str, new_name: &str) -> Result<String, Er
     // A name with other capitals is taken, but not by the photo's own sidecars (a rename of the
     // capitals only).
     names.retain(|n| !side_names.contains(n));
-    if let Some(t) = targets.iter().find(|t| is_taken(&names, t)) {
+    // The message names the file in the way as it is there ("SKY.ARW.xmp" for "sky.ARW.xmp").
+    if let Some(t) = targets.iter().find_map(|t| taken_as(&names, t)) {
         return Err(("error-exists", format!("{dir}{t}")));
     }
     let to = op.rename(path, new_name).await?;
