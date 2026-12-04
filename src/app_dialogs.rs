@@ -239,6 +239,10 @@ impl App {
 
     /// Help > About: closes with Enter or Esc too, as the other windows.
     pub(crate) fn about_window(&mut self, ctx: &egui::Context) {
+        // Never opened yet: nothing to draw, nor to fade out, and no icon made for it.
+        if !self.about && self.about_icon.is_none() {
+            return;
+        }
         // Not a modal: it answers only with no modal over it (`answer`).
         let mut open = self.about && crate::confirm::answer(ctx, &mut self.key_answer, "about").is_none();
         let icon = self.about_icon.get_or_insert_with(|| {
