@@ -580,12 +580,27 @@ impl App {
                 }
             });
         });
-        header.body(|ui| match self.listings.get(&dir) {
+        header.body(|ui| self.tree_body(ui, salt, &dir, (on_path, selected), may_reveal));
+        self.drop_zone(ui, rect, To::Here(dir.clone()), label);
+        // A click on the name also opens the node (the arrows do not, see above); so does a drag
+        // held on it for a moment (#362).
+        if (clicked || self.spring(ui, rect, id)) && let Some(mut state) = CollapsingState::load(ui.ctx(), id) {
+            state.set_open(true);
+            state.store(ui.ctx());
+        }
+        (rect, clicked)
+    }
+
+    /// What is under the open node `dir` of the tree: its subfolders, or why they are not there.
+    /// `on_path`, `selected`: `dir` was on the way to the open folder, or that folder, when its
+    /// row was drawn.
+    fn tree_body(&mut self, ui: &mut Ui, salt: &str, dir: &str, (on_path, selected): (bool, bool), may_reveal: bool) {
+        match self.listings.get(dir) {
             Some(Ok(listing)) => {
                 for child in listing.dirs.clone() {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
-                    if self.base == "/" && crate::shots::tree_hides(&dir, &child) {
+                    if self.base == "/" && crate::shots::tree_hides(dir, &child) {
                         continue;
                     }
                     let label = self.item_name(&child);
@@ -594,7 +609,7 @@ impl App {
             }
             // Not readable on the way to the open folder (a server's "/"): the way down still shows.
             Some(Err(_)) if on_path && !selected => {
-                let child = next_on_path(&dir, &self.dir);
+                let child = next_on_path(dir, &self.dir);
                 let label = self.item_name(&child);
                 self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal);
             }
@@ -604,18 +619,10 @@ impl App {
                 ui.add(egui::Label::new(crate::error_bar::short_text(ui, e)).truncate()).on_hover_text(e.as_str());
             }
             None => {
-                self.request_listing(&dir);
+                self.request_listing(dir);
                 ui.spinner();
             }
-        });
-        self.drop_zone(ui, rect, To::Here(dir.clone()), label);
-        // A click on the name also opens the node (the arrows do not, see above); so does a drag
-        // held on it for a moment (#362).
-        if (clicked || self.spring(ui, rect, id)) && let Some(mut state) = CollapsingState::load(ui.ctx(), id) {
-            state.set_open(true);
-            state.store(ui.ctx());
         }
-        (rect, clicked)
     }
 }
 
