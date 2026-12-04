@@ -15,6 +15,12 @@ use crate::model_measure::Sizes;
 /// Above this many triangles the point under the pointer is not looked for at every move.
 const LIVE_MAX: usize = 2_000_000;
 
+/// Whether the line and the distance follow the pointer at every move, on a model of `tris`
+/// triangles; `index_ready` when its index of the triangles is ready (`Finder::ready`).
+fn follows(tris: usize, _index_ready: bool) -> bool {
+    tris <= LIVE_MAX
+}
+
 fn distance3(a: [f32; 3], b: [f32; 3]) -> f64 {
     (0..3).map(|k| f64::from(b[k] - a[k]).powi(2)).sum::<f64>().sqrt()
 }
@@ -52,7 +58,8 @@ impl App {
         let with_unit = |d: f64| mesh.unit.map_or_else(|| number(d, &dec), |u| format!("{} {u}", number(d, &dec)));
         // With one point: the line and the distance to the point under the pointer (not on very
         // large models, where finding it at every move would slow the view).
-        if let ([a], Some(p)) = (&m.pts3[..], response.hover_pos().filter(|_| mesh.tris.len() <= LIVE_MAX))
+        let live = follows(mesh.tris.len(), m.finder.ready(mesh));
+        if let ([a], Some(p)) = (&m.pts3[..], response.hover_pos().filter(|_| live))
             && let Some(b) = under(&mut m.finder, p)
             && let (Some(sa), Some(sb)) = (screen(*a), screen(b))
         {

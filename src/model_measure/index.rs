@@ -42,6 +42,11 @@ impl Finder {
         self.index(mesh);
     }
 
+    /// Whether the index of `mesh` is ready; its making started the first time.
+    pub(crate) fn ready(&mut self, mesh: &Arc<Mesh>) -> bool {
+        self.index(mesh).is_some()
+    }
+
     /// The index of `mesh` if it is ready; its making started the first time.
     fn index(&mut self, mesh: &Arc<Mesh>) -> Option<&Index> {
         if mesh.tris.len() < INDEX_FROM {
