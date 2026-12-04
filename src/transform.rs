@@ -209,20 +209,11 @@ fn jpeg_lossless_with(bytes: &[u8], total: Turn, upside: bool) -> Option<Vec<u8>
 /// Sets the orientation in the EXIF segment of a JPEG to "upright", in place, and makes the rest
 /// fit the `w` × `h` pixels (`meta::fit_exif`): the segments are copied as they were.
 fn upright_exif(jpeg: &mut [u8], w: u32, h: u32) {
-    let mut i = 2;
-    while i + 4 <= jpeg.len() && jpeg[i] == 0xFF {
-        let marker = jpeg[i + 1];
-        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
-        if marker == 0xDA || len < 2 || i + 2 + len > jpeg.len() {
-            return;
-        }
-        let body = &mut jpeg[i + 4..i + 2 + len];
-        if marker == 0xE1 && body.starts_with(b"Exif\0\0") {
-            let _ = Orientation::remove_from_exif_chunk(&mut body[6..]);
-            crate::meta::fit_exif(&mut body[6..], w, h);
-            return;
-        }
-        i += 2 + len;
+    let exif = crate::ultrahdr::segments(jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(b"Exif\0\0"));
+    if let Some((_, s, e)) = exif {
+        let tiff = &mut jpeg[s + 10..e];
+        let _ = Orientation::remove_from_exif_chunk(tiff);
+        crate::meta::fit_exif(tiff, w, h);
     }
 }
 
