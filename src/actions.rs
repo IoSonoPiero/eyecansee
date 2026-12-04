@@ -44,8 +44,7 @@ pub(crate) enum Act {
     NewImage,
     /// File > Open from clipboard: an image copied in another program, in the editor.
     OpenClipboard,
-    /// A new folder in the folder open.
-    /// In that folder, or in the folder open.
+    /// A new folder: in that folder, or in the folder open (`None`).
     NewFolder(Option<String>),
     /// "Save in another format" for an image (`None` = the selected one or the one in the viewer).
     Convert(Option<String>),
@@ -62,9 +61,10 @@ pub(crate) enum Act {
     ResizeCustom(Option<String>),
     /// CAD drawings of the grid, or the one in the viewer, as pictures or SVG, drawn again (same `None`).
     ExportDrawings(Option<String>),
-    /// Converti e ridimensiona preset on copied streams: the video rewritten with its metadata.
+    /// Copy with the metadata…: the window of Convert… preset on copied streams, the video
+    /// rewritten with its metadata (same `None`).
     CopyMeta(Option<String>),
-    /// Converti e ridimensiona on the audio only: taken out of the videos, or extracted.
+    /// The window of Convert… on the audio only: taken out of the videos, or extracted (same `None`).
     Audio(crate::audio_job::AudioJob, Option<String>),
     /// Slideshow of the marked images, or of the folder from this one (`None` = the selected one
     /// or the one in the viewer).

@@ -24,7 +24,7 @@ pub struct Settings {
     pub wrap_around: bool,
     /// In the viewer the window's ✕ goes back to the grid, as Esc; otherwise it closes the app.
     pub close_to_grid: bool,
-    /// What goes under each thumbnail (#139): at first only the name.
+    /// What goes under each thumbnail (#139): at first all of it.
     pub thumb_details: crate::thumb_details::Details,
     /// The mouse wheel zooms the viewer; otherwise it changes image (Ctrl and the wheel always zoom).
     pub wheel_zoom: bool,

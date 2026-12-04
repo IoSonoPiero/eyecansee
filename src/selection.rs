@@ -409,11 +409,9 @@ impl App {
         self.grid_chosen_now()
     }
 
-    /// `path`: `None` = `target`, or all the marked items if there are any (also when `path` is
-    /// one of them: the grid's context menu). `permanent`: Shift+Del, for good this time whatever
-    /// the options say.
     /// What an action on `path` works on: all the marked items if it is one of them (`None` with
-    /// marks in the grid too), otherwise just that one (`None` = the selected one or the one in the viewer).
+    /// marks in the grid too), otherwise just that one (`None` = the selected one or the one in the
+    /// viewer); only those that can be changed (`can_change`).
     pub(crate) fn chosen(&self, path: Option<String>) -> Vec<String> {
         let marked = if self.viewing.is_none() { self.marked_paths() } else { Vec::new() };
         let paths: Vec<String> = match path {

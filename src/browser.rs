@@ -25,11 +25,9 @@ pub(crate) fn focus_frame(ui: &Ui) {
     ui.painter().rect_stroke(ui.max_rect(), 2.0, stroke, egui::StrokeKind::Outside);
 }
 
-/// Text of an error or warning: the former light red was barely readable on the light background.
 /// Item of a right-click menu: (label, shortcut, action); `None` = separator.
 pub(crate) type MenuItem = Option<(String, String, Act)>;
 
-/// Right-click menu; returns the chosen item, which the caller runs at the end of the frame (`App::act`).
 /// Save as… and Convert… look alike: each says, on hover, what it works on (`Act::about`; the
 /// texts are put in the context's memory each frame, translated, by `App::ui`).
 pub(crate) fn with_about(ui: &Ui, r: egui::Response, act: &Act) -> egui::Response {
@@ -39,6 +37,7 @@ pub(crate) fn with_about(ui: &Ui, r: egui::Response, act: &Act) -> egui::Respons
     }
 }
 
+/// Right-click menu; returns the chosen item, which the caller runs at the end of the frame (`App::act`).
 pub(crate) fn context_menu(ui: &mut Ui, items: Vec<MenuItem>) -> Option<Act> {
     let mut chosen = None;
     for item in items {
