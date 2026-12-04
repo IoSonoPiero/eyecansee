@@ -39,18 +39,7 @@ impl App {
         let up = usize::from(!self.dir.is_empty());
         let total = n + up;
 
-        // Bar always visible and wide: the thin one that widens on hover was hard to grab. If
-        // egui loses the drag (see `BarDrag`), `bar_offset` continues it.
-        // Handle grey like the weak text, darker under the mouse: with the button colour it was
-        // barely distinguishable from the light background.
-        let mut scroll = egui::style::ScrollStyle::solid();
-        scroll.bar_width = 10.0;
-        let side = self.thumb_size;
-        // A row more when both the name and the line of details are shown (#139): always, so the
-        // grid does not move when the details arrive.
-        let rows_under = self.detail_rows().count();
-        let cell = vec2(side + 16.0, side + 32.0 + rows_under.saturating_sub(1) as f32 * LINE);
-        let cols = (((ui.available_width() - scroll.allocated_width()) / cell.x).floor() as usize).max(1);
+        let (scroll, cell, cols) = self.grid_layout(ui);
         let rows = total.div_ceil(cols);
 
         let mut visible_rows = 0..0;
@@ -61,17 +50,7 @@ impl App {
         let mut go_up = false;
         crate::grid_bar::bar_style(ui, scroll);
         let content = rows as f32 * cell.y;
-        // One position per folder, so with `remember_scroll` each one is found where it was;
-        // without it, every folder opened starts from the top.
-        let mut area = ScrollArea::vertical().id_salt(("grid", &self.base, &self.dir)).auto_shrink(false);
-        if std::mem::take(&mut self.scroll_top) && !self.settings.remember_scroll {
-            area = area.vertical_scroll_offset(0.0);
-        }
-        if let Some(rect) = self.grid_rect
-            && let Some(offset) = self.bar_offset(ui, rect, content)
-        {
-            area = area.vertical_scroll_offset(offset);
-        }
+        let area = self.grid_area(ui, content);
         let out = area.show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             ui.set_height(rows as f32 * cell.y);
@@ -120,6 +99,40 @@ impl App {
         } else if self.focus == Focus::Grid {
             self.grid_keys(ui.ctx(), cols, n, up);
         }
+    }
+
+    /// The style of the scroll bar, the size of a cell and the number of columns.
+    fn grid_layout(&self, ui: &Ui) -> (egui::style::ScrollStyle, egui::Vec2, usize) {
+        // Bar always visible and wide: the thin one that widens on hover was hard to grab. If
+        // egui loses the drag (see `BarDrag`), `bar_offset` continues it.
+        // Handle grey like the weak text, darker under the mouse: with the button colour it was
+        // barely distinguishable from the light background.
+        let mut scroll = egui::style::ScrollStyle::solid();
+        scroll.bar_width = 10.0;
+        let side = self.thumb_size;
+        // A row more when both the name and the line of details are shown (#139): always, so the
+        // grid does not move when the details arrive.
+        let rows_under = self.detail_rows().count();
+        let cell = vec2(side + 16.0, side + 32.0 + rows_under.saturating_sub(1) as f32 * LINE);
+        let cols = (((ui.available_width() - scroll.allocated_width()) / cell.x).floor() as usize).max(1);
+        (scroll, cell, cols)
+    }
+
+    /// The grid's scroll area, at the top of a folder just opened or where the scroll bar was
+    /// dragged to.
+    fn grid_area(&mut self, ui: &Ui, content: f32) -> ScrollArea {
+        // One position per folder, so with `remember_scroll` each one is found where it was;
+        // without it, every folder opened starts from the top.
+        let mut area = ScrollArea::vertical().id_salt(("grid", &self.base, &self.dir)).auto_shrink(false);
+        if std::mem::take(&mut self.scroll_top) && !self.settings.remember_scroll {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        if let Some(rect) = self.grid_rect
+            && let Some(offset) = self.bar_offset(ui, rect, content)
+        {
+            area = area.vertical_scroll_offset(offset);
+        }
+        area
     }
 
     /// The empty space behind the cells: the right click gives the actions of the whole folder,
