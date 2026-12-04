@@ -174,8 +174,9 @@ const PARENTS: &[&str] = &["image/x-dcraw"];
 const NOT_FILES: &[&str] = &["inode/directory"];
 
 /// Every extension of the lists of the code, whatever this build reads. Audio files (`AUDIO`)
-/// are left out: the `.desktop` offers EyeCanSee for pictures, videos, models and drawings.
-fn listed() -> BTreeSet<String> {
+/// are left out: the `.desktop` offers EyeCanSee for pictures, videos, models and drawings (the
+/// Windows installer too, `default_app.rs`).
+pub(crate) fn listed() -> BTreeSet<String> {
     let image = image::ImageFormat::all().flat_map(|f| f.extensions_str().iter().copied());
     let raw = rawler::decoders::supported_extensions().iter().copied();
     // Names known only to `kind`, `image_alias` and `ImageFormat::from_extension`.

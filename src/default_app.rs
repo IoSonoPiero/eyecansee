@@ -219,4 +219,33 @@ mod tests {
         assert_eq!(iss.lines().filter(|l| l.contains(r#"\command"; "#) && l.contains(command)).count(), 2 + verbs.len(), "{command}");
         assert!(iss.contains(r#"Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "EyeCanSee"; ValueData: "Software\EyeCanSee\Capabilities"; Flags: uninsdeletevalue"#));
     }
+
+    /// Formats EyeCanSee opens on Linux and not on Windows, left out of the installer: the
+    /// official ImageMagick build for Windows has no XWD coder (guide, `formats.md`).
+    const NOT_ON_WINDOWS: &[&str] = &["xwd"];
+
+    /// Every format EyeCanSee opens (but audio, as in the `.desktop`, and `NOT_ON_WINDOWS`) is in
+    /// "Open with" of the installer, videos with `EyeCanSee.Video` and the rest with
+    /// `EyeCanSee.Image`, and the installer offers EyeCanSee for no other extension (WX: 72 were
+    /// missing, among them WMV, MPEG, 3GP, the rarer camera RAW files and the ImageMagick formats).
+    #[test]
+    fn installer_lists_every_format() {
+        use crate::decode::{is_audio, is_media, is_video};
+        let file = |e: &str| format!("x.{e}");
+        let listed: Vec<String> = crate::decode::desktop_types::listed()
+            .into_iter()
+            .filter(|e| !is_audio(&file(e)) && !NOT_ON_WINDOWS.contains(&e.as_str()))
+            .collect();
+        let open_with = keys(include_str!("../tools/eyecansee.iss"), r"Software\Classes\.", r"\OpenWithProgids", "ValueName");
+        let mut wrong = Vec::new();
+        for e in listed.iter().filter(|e| is_media(&file(e))) {
+            let progid = if is_video(&file(e)) { "EyeCanSee.Video" } else { "EyeCanSee.Image" };
+            match open_with.get(e) {
+                Some(p) if p == progid => {}
+                p => wrong.push(format!("{e}: {} in eyecansee.iss, {progid} wanted", p.map_or("missing", String::as_str))),
+            }
+        }
+        wrong.extend(open_with.keys().filter(|e| !listed.contains(e)).map(|e| format!("{e}: in eyecansee.iss, not opened on Windows")));
+        assert!(wrong.is_empty(), "eyecansee.iss and the formats differ:\n{}", wrong.join("\n"));
+    }
 }
