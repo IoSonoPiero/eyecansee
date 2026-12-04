@@ -81,6 +81,8 @@ impl State {
         if self.sheet_failed.as_ref().is_some_and(|k| !paths.contains(&&k.0)) {
             self.sheet_failed = None;
         }
+        // Sheets drawn and not yet taken (taken only on a drawing): freed with their drawings.
+        self.sheet_done.retain(|(k, _)| paths.contains(&&k.0));
     }
 
     /// The pictures drawn of `path` beyond the loader's (layouts, other layers, a comparison),

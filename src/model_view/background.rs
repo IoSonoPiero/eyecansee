@@ -29,6 +29,11 @@ impl<T: Send + 'static> Background<T> {
         std::mem::take(&mut *self.0.lock().unwrap())
     }
 
+    /// Only the results left for which `keep` is true; the others dropped now.
+    pub(crate) fn retain(&self, keep: impl FnMut(&T) -> bool) {
+        self.0.lock().unwrap().retain(keep);
+    }
+
     /// `work` in a thread called `name`; its result left, then `wake`.
     pub(crate) fn run(&self, name: &str, work: impl FnOnce() -> T + Send + 'static, wake: impl FnOnce() + Send + 'static) {
         let done = self.0.clone();
