@@ -21,12 +21,13 @@ pub enum Unit {
 impl Unit {
     const ALL: [Unit; 4] = [Unit::Px, Unit::Mm, Unit::Cm, Unit::In];
 
-    fn label(self) -> &'static str {
+    /// The Fluent id of its symbol.
+    fn id(self) -> &'static str {
         match self {
-            Unit::Px => "px",
-            Unit::Mm => "mm",
-            Unit::Cm => "cm",
-            Unit::In => "in",
+            Unit::Px => "unit-px",
+            Unit::Mm => "unit-mm",
+            Unit::Cm => "unit-cm",
+            Unit::In => "unit-in",
         }
     }
 
@@ -102,7 +103,7 @@ impl Form {
     fn name(&self, i18n: &I18n, i: usize) -> String {
         let (id, w, h, unit) = PRESETS[i];
         let name = if id.starts_with("new-") { i18n.t(id) } else { id.to_string() };
-        format!("{name} ({w} × {h} {})", unit.label())
+        format!("{name} ({w} × {h} {})", i18n.t(unit.id()))
     }
 }
 
@@ -180,9 +181,9 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
             let speed = if f.unit == Unit::Px { 1.0 } else { 0.1 };
             let (w, _, h) = (ui.add(egui::DragValue::new(&mut f.w).range(0.1..=100_000.0).speed(speed)), ui.label("×"), ui.add(egui::DragValue::new(&mut f.h).range(0.1..=100_000.0).speed(speed)));
             let edited = w.changed() || h.changed();
-            egui::ComboBox::from_id_salt("new-unit").width(60.0).selected_text(f.unit.label()).show_list(ui, |ui| {
+            egui::ComboBox::from_id_salt("new-unit").width(60.0).selected_text(t(f.unit.id())).show_list(ui, |ui| {
                 for u in Unit::ALL {
-                    crate::confirm::choice(ui, &mut f.unit, u, u.label());
+                    crate::confirm::choice(ui, &mut f.unit, u, t(u.id()));
                 }
             });
             if edited || f.unit != unit {
@@ -196,7 +197,7 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
         .inner;
         ui.end_row();
         ui.label(t("new-dpi"));
-        let dpi = ui.add_enabled(f.unit != Unit::Px, egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(" dpi")).on_disabled_hover_text(t("new-dpi-off"));
+        let dpi = ui.add_enabled(f.unit != Unit::Px, egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(format!(" {}", t("unit-dpi")))).on_disabled_hover_text(t("new-dpi-off"));
         ui.end_row();
         ui.label(t("new-background"));
         ui.horizontal(|ui| {
@@ -268,6 +269,13 @@ mod tests {
         assert_eq!(pixels(8.5, 11.0, Unit::In, 300.0), (2550, 3300));
         assert_eq!(pixels(1920.0, 1080.0, Unit::Px, 72.0), (1920, 1080));
         assert_eq!(pixels(1000.0, 1000.0, Unit::In, 2400.0), (MAX_SIDE, MAX_SIDE));
+        // The units from the language files, as they were written in the code (audit 4.16).
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let f = Form::new();
+            assert_eq!([f.name(&i18n, 0), f.name(&i18n, 3).rsplit_once(' ').unwrap().1.into(), f.name(&i18n, 5)], ["A3 (297 × 420 mm)", "in)", "Full HD (1920 × 1080 px)"]);
+            assert_eq!(Unit::ALL.map(|u| i18n.t(u.id())), ["px", "mm", "cm", "in"]);
+        }
         let b = blank((4, 3), None);
         assert!(b.to_rgba8().pixels().all(|p| p[3] == 0));
         assert_eq!(blank((4, 3), Some([1, 2, 3])).to_rgba8().get_pixel(3, 2).0, [1, 2, 3, 255]);

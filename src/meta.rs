@@ -620,7 +620,7 @@ pub fn from_video(info: &crate::mpv::Info, size: u64) -> Meta {
     add(Group::Shot, "meta-duration", info.duration.map(crate::mpv::clock));
     if let Some((codec, [w, h], rotation, fps)) = &info.video {
         let (w, h) = if rotation % 180 == 90 { (h, w) } else { (w, h) };
-        add(Group::Shot, "meta-fps", fps.map(|f| format!("{} fps", trimmed(f))));
+        add(Group::Shot, "meta-fps", fps.map(trimmed));
         add(Group::Image, "meta-width", Some(format!("{w} px")));
         add(Group::Image, "meta-height", Some(format!("{h} px")));
         add(Group::Image, "meta-video-codec", Some(codec_name(codec)));
@@ -909,6 +909,8 @@ mod tests {
         assert_eq!(get("meta-software"), Some("Android 15"));
         assert_eq!((get("meta-width"), get("meta-height")), (Some("1080 px"), Some("1920 px"))); // turned
         assert_eq!(get("meta-video-codec"), Some("H.265 (HEVC)"));
+        // The number only: its unit comes from the language files where it is shown (audit 4.16).
+        assert_eq!(get("meta-fps"), Some("30"));
         assert_eq!(get("meta-audio"), Some("AAC 48 kHz stereo"));
         assert_eq!(get("meta-bitrate"), Some("2 Mbit/s"));
         assert_eq!(get("meta-duration"), Some("3:00"));

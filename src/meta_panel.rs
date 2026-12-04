@@ -286,7 +286,7 @@ impl App {
                 self.model_warnings(ui, &mesh);
                 if let Some(fps) = self.model_fps() {
                     ui.separator();
-                    crate::bar_rows::steady(ui, &format!("{fps} fps"), "000 fps");
+                    crate::bar_rows::steady(ui, &fps_text(&self.i18n, &fps.to_string()), &fps_text(&self.i18n, "000"));
                 }
                 ui.separator();
                 crate::bar_rows::steady(ui, &format!("{:.0}%", self.zoom_shown * 100.0), "0000%");
@@ -503,6 +503,7 @@ impl App {
             // Only the day when the IPTC or the XMP says no time.
             "meta-taken" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&self.i18n.t("date-day-format")).to_string()),
             "meta-gps-date" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&self.i18n.t("date-day-format")).to_string()),
+            "meta-fps" => Some(fps_value(&self.i18n, value)),
             _ => None,
         };
         formatted.unwrap_or_else(|| value.to_string())
@@ -594,6 +595,17 @@ fn file_hint(i18n: &I18n, f: &source::File, meta: Option<&meta::Meta>) -> Vec<(S
     file_rows(i18n, f, meta).into_iter().map(|(label, v)| (i18n.t(label), v)).collect()
 }
 
+/// A number of frames a second as shown: "30 fps", the unit from the language files.
+fn fps_text(i18n: &crate::i18n::I18n, n: &str) -> String {
+    format!("{n} {}", i18n.t("unit-fps"))
+}
+
+/// The frames a second of a video (`meta::from_video`) as shown. Saved in the cache as the
+/// number; with " fps" after it by the versions before 0.79.0 (audit 4.16), shown the same.
+fn fps_value(i18n: &crate::i18n::I18n, value: &str) -> String {
+    fps_text(i18n, value.strip_suffix(" fps").unwrap_or(value))
+}
+
 /// 245464190 → "245.464.190" with `sep` between the groups of three digits.
 fn grouped(n: u64, sep: &str) -> String {
     let digits = n.to_string();
@@ -609,6 +621,17 @@ fn grouped(n: u64, sep: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Audit 4.16: the units of the frames a second come from the language files, the text as
+    /// before; a value saved with its unit by an earlier version is shown the same.
+    #[test]
+    fn frames_a_second_as_before() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(super::fps_text(&i18n, "000"), "000 fps");
+            assert_eq!((super::fps_value(&i18n, "29.97"), super::fps_value(&i18n, "30 fps")), ("29.97 fps".to_string(), "30 fps".to_string()));
+        }
+    }
+
     /// Every key list of the viewers splits into rows, in both languages.
     #[test]
     fn key_rows_of_the_hints() {

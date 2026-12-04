@@ -1516,6 +1516,14 @@ new-colour = Colour
 new-pixels = { $w } × { $h } pixels
 new-too-big = { $w } × { $h } pixels, { $mp } megapixels: a new image can have at most { $max } megapixels.
 new-create = Create
+# The same in every language today (audit 4.16): units written after a number. New image's sizes and resolution, the frames a second of a video or a 3D model, the seconds of the slideshow.
+unit-px = px
+unit-mm = mm
+unit-cm = cm
+unit-in = in
+unit-dpi = dpi
+unit-fps = fps
+unit-seconds = s
 new-letter = Letter
 new-legal = Legal
 new-square = Square
