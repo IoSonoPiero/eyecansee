@@ -4,14 +4,21 @@
 use std::sync::mpsc::Sender;
 
 use super::{Loader, Msg, at};
+use crate::sidecar_follow::Folders;
 use crate::source::{self, Store};
+
+/// The folders the items of a Restore all read, kept for the next item (`sidecar_follow::restore`,
+/// audit 28/11, R8). Held through each item and each deletion: a deletion meanwhile (the trash
+/// emptied, a sidecar deleted from it) empties it. Dropped after the last item and after any
+/// error, a taken name asked included (its window may stay open long, and Cancel ends the run).
+pub type Run = std::sync::Arc<tokio::sync::Mutex<Folders>>;
 
 impl Loader {
     /// `last`: no other item of a Restore all comes after it (`App::next_restore`).
     pub fn restore(&self, path: String, conflict: source::Conflict, last: bool) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
+        let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
         self.rt.spawn(async move {
-            restore_item(&op, &base, path, conflict, last, &tx).await;
+            restore_item(&op, &base, path, conflict, last, &tx, &run).await;
             ctx.request_repaint();
         });
     }
@@ -31,9 +38,14 @@ impl Loader {
 
 /// An item of the trash put back (`Loader::restore`); after the `last` one a trash left empty
 /// goes. Asked after each, it was one more listing of the trash for each (audit 2.25).
-async fn restore_item(op: &Store, base: &str, path: String, conflict: source::Conflict, last: bool, tx: &Sender<Msg>) {
-    let r = crate::sidecar_follow::restore(op, &path, conflict).await;
+async fn restore_item(op: &Store, base: &str, path: String, conflict: source::Conflict, last: bool, tx: &Sender<Msg>, run: &Run) {
+    let mut folders = run.lock().await;
+    let r = crate::sidecar_follow::restore(op, &path, conflict, &mut folders).await;
     let ok = r.is_ok();
+    if !ok || last {
+        folders.clear();
+    }
+    drop(folders);
     let trash = source::trash_of(&path);
     let _ = tx.send(at(base, Msg::Restored(path, r)));
     if ok && last {
@@ -93,8 +105,8 @@ mod tests {
     }
 
     /// Audit 2.25: Restore all asked after every item whether the trash was left empty, a
-    /// listing of the trash each time; after the last item is enough. What stays for each item:
-    /// the trash read for the photo's sidecars and the folder it goes back to read for its name.
+    /// listing of the trash each time; after the last item is enough. The trash read for the
+    /// photos' sidecars and the folder they go back to are read once (R8).
     #[test]
     fn audit_2_25_restore_all_checks_the_trash_once() {
         use crate::source::{Conflict, FOLDERS_READ, LISTINGS};
@@ -109,17 +121,18 @@ mod tests {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
-        let mut reads = Vec::new();
+        let (mut reads, run) = (Vec::new(), Run::default());
         for (i, n) in names.iter().enumerate() {
             FOLDERS_READ.with(|c| c.set(0));
             LISTINGS.with(|c| c.set(0));
-            rt.block_on(restore_item(&op, "test://", format!("p/{TRASH_DIR}/{n}"), Conflict::Ask, i == names.len() - 1, &tx));
+            rt.block_on(restore_item(&op, "test://", format!("p/{TRASH_DIR}/{n}"), Conflict::Ask, i == names.len() - 1, &tx, &run));
             reads.push(FOLDERS_READ.with(|c| c.get()) + LISTINGS.with(|c| c.get()));
         }
         assert!(names.iter().all(|n| dir.join("p").join(n).exists()) && !trash.exists(), "all back, the trash gone");
-        // Folders read for each item: the trash (sidecars), the folder it goes back to; after the
-        // last, the trash again, its folder (Android's trashed files) and that folder's trash.
-        assert_eq!(reads, [2, 2, 5]);
+        // Folders read for each item: the trash (sidecars) and the folder it goes back to for the
+        // first (audit 28/11, R8); after the last, the trash again, its folder (Android's trashed
+        // files) and that folder's trash.
+        assert_eq!(reads, [2, 0, 3]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -181,29 +194,37 @@ mod tests {
     /// a taken name kept both, Android's trashed file by its own name.
     #[test]
     fn audit_r8_restore_all_reads_each_folder_once() {
-        let (rt, loader, rx, dir) = restore_loader("all");
-        let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
-        let photos = ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m.jpg", "r.CR2", "r.CR2.xmp"];
-        for n in photos {
-            std::fs::write(trash.join(n), n).unwrap();
+        let mut counts = Vec::new();
+        for phone in [false, true] {
+            crate::sidecar_follow::AS_ON_A_PHONE.with(|p| p.set(phone));
+            let (rt, loader, rx, dir) = restore_loader(if phone { "all-phone" } else { "all" });
+            let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
+            let photos = ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m.jpg", "r.CR2", "r.CR2.xmp"];
+            for n in photos {
+                std::fs::write(trash.join(n), n).unwrap();
+            }
+            std::fs::write(p.join("m.jpg"), b"there").unwrap();
+            std::fs::write(p.join(".trashed-1700000000-x.jpg"), b"x").unwrap();
+            let reads = restore_all(&rt, &loader, &rx, &format!("p/{TRASH_DIR}/"));
+            let mut back: Vec<String> = std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            back.sort();
+            assert_eq!(back, ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m (2).jpg", "m.jpg", "r.CR2", "r.CR2.xmp", "x.jpg"]);
+            assert_eq!(std::fs::read(p.join("m.jpg")).unwrap(), b"there");
+            assert_eq!(std::fs::read(p.join("m (2).jpg")).unwrap(), b"m.jpg");
+            assert_eq!(std::fs::read(p.join("r.CR2.xmp")).unwrap(), b"r.CR2.xmp");
+            let names: Vec<&str> = reads.iter().map(|r| r.0.as_str()).collect();
+            assert_eq!(names, ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m.jpg", "r.CR2", ".trashed-1700000000-x.jpg"]);
+            counts.push(reads.iter().map(|r| r.1).collect::<Vec<usize>>());
+            std::fs::remove_dir_all(&dir).unwrap();
         }
-        std::fs::write(p.join("m.jpg"), b"there").unwrap();
-        std::fs::write(p.join(".trashed-1700000000-x.jpg"), b"x").unwrap();
-        let reads = restore_all(&rt, &loader, &rx, &format!("p/{TRASH_DIR}/"));
-        let mut back: Vec<String> = std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        back.sort();
-        assert_eq!(back, ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m (2).jpg", "m.jpg", "r.CR2", "r.CR2.xmp", "x.jpg"]);
-        assert_eq!(std::fs::read(p.join("m.jpg")).unwrap(), b"there");
-        assert_eq!(std::fs::read(p.join("m (2).jpg")).unwrap(), b"m.jpg");
-        assert_eq!(std::fs::read(p.join("r.CR2.xmp")).unwrap(), b"r.CR2.xmp");
-        let counts: Vec<usize> = reads.iter().map(|r| r.1).collect();
-        let names: Vec<&str> = reads.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(names, ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "m.jpg", "r.CR2", ".trashed-1700000000-x.jpg"]);
-        // For each item the trash (sidecars) and its folder (name); the name taken read both again
-        // and the trash for Keep both; after the last the trash read, its folder (Android's trashed
-        // files) and that folder's trash.
-        assert_eq!(counts, [2, 2, 2, 2, 2, 5, 2, 4], "folders read for each item");
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::sidecar_follow::AS_ON_A_PHONE.with(|p| p.set(false));
+        // Folders read for each item. Before: the trash (sidecars) and its folder (name) for each,
+        // [2, 2, 2, 2, 2, 5, 2, 4] here and on a phone. Now the trash once, and its folder once
+        // where a name can be asked without a listing; on a phone its folder for each item. The
+        // taken name: its folder, then after the question the trash, its folder and the trash
+        // again for Keep both. Android's trashed file: its folder; then the trash, its folder
+        // (Android's trashed files) and that folder's trash, after the last.
+        assert_eq!(counts, [[2, 0, 0, 0, 0, 4, 0, 4], [2, 1, 1, 1, 1, 4, 1, 4]], "folders read for each item, here and as on a phone");
     }
 
     /// Audit 28/11, R8: what Restore all keeps in memory does not replace a file that arrived
@@ -214,22 +235,29 @@ mod tests {
         use crate::source::{Conflict, Deletion};
         let (rt, loader, rx, dir) = restore_loader("meanwhile");
         let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
-        for n in ["a.jpg", "b.jpg", "r.CR2", "r.CR2.xmp", "z.jpg"] {
+        for n in ["a.jpg", "b.jpg", "c.jpg", "r.CR2", "r.CR2.xmp", "x.jpg", "y.jpg"] {
             std::fs::write(trash.join(n), n).unwrap();
         }
         let t = format!("p/{TRASH_DIR}/");
-        loader.restore(format!("{t}a.jpg"), Conflict::Ask, false);
-        assert!(matches!(next_end(&rt, &rx), Msg::Restored(_, Ok(_))));
+        let restore = |n: &str| {
+            loader.restore(format!("{t}{n}"), Conflict::Ask, false);
+            match next_end(&rt, &rx) {
+                Msg::Restored(_, r) => r.map_err(|e| e.0),
+                _ => panic!("not restored: {n}"),
+            }
+        };
+        // Each time an item restored first: the next one has what it read.
+        assert!(restore("a.jpg").is_ok());
         std::fs::write(p.join("b.jpg"), b"arrived").unwrap();
-        loader.restore(format!("{t}b.jpg"), Conflict::Ask, false);
-        assert!(matches!(next_end(&rt, &rx), Msg::Restored(_, Err(("error-exists", _)))), "asked, not replaced");
+        assert_eq!(restore("b.jpg"), Err("error-exists"), "a file arrived meanwhile: asked, not replaced");
         assert_eq!(std::fs::read(p.join("b.jpg")).unwrap(), b"arrived");
-        loader.restore(format!("{t}z.jpg"), Conflict::Ask, false);
-        assert!(matches!(next_end(&rt, &rx), Msg::Restored(_, Ok(_))));
+        assert!(restore("x.jpg").is_ok());
+        std::fs::create_dir(p.join("c.jpg")).unwrap();
+        assert_eq!(restore("c.jpg"), Err("error-exists"), "a folder of that name arrived meanwhile");
+        assert!(restore("y.jpg").is_ok());
         loader.delete(vec![format!("{t}r.CR2.xmp")], Deletion::Permanent);
         assert!(matches!(next_end(&rt, &rx), Msg::Deleted(_, _, Ok(()))));
-        loader.restore(format!("{t}r.CR2"), Conflict::Ask, false);
-        assert!(matches!(next_end(&rt, &rx), Msg::Restored(_, Ok(_))), "the sidecar deleted meanwhile is not looked for");
+        assert!(restore("r.CR2").is_ok(), "the sidecar deleted meanwhile is not looked for");
         assert!(p.join("r.CR2").exists() && !p.join("r.CR2.xmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }

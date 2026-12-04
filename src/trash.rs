@@ -432,9 +432,14 @@ impl Store {
     /// replace (files), keep both ("name (2)") or merge (folders: their contents, keeping both
     /// files with the same name). Returns the path where it went.
     pub async fn restore(&self, path: &str, conflict: Conflict) -> Result<String, Error> {
+        let taken = self.names(&restore_place(path).0).await?;
+        self.restore_among(path, conflict, taken).await
+    }
+
+    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller.
+    pub async fn restore_among(&self, path: &str, conflict: Conflict, taken: HashSet<String>) -> Result<String, Error> {
         let trash = parent(path);
         let (dest, own) = restore_place(path);
-        let taken = self.names(&dest).await?;
         if !taken.contains(own) {
             return self.put_back(path, &dest, own).await;
         }

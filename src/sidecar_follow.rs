@@ -38,10 +38,14 @@ async fn of(op: &Store, path: &str, cache: &mut Folders) -> (Vec<String>, HashSe
         return (Vec::new(), HashSet::new());
     }
     let dir = parent(path);
-    if !cache.contains_key(&dir) {
-        cache.insert(dir.clone(), op.names(&dir).await.unwrap_or_default());
-    }
-    let names = cache[&dir].clone();
+    let names = match cache.get(&dir) {
+        Some(names) => names.clone(),
+        // A folder that could not be read is not kept as empty: the next file reads it again.
+        None => match op.names(&dir).await {
+            Ok(names) => cache.entry(dir).or_insert(names).clone(),
+            Err(_) => HashSet::new(),
+        },
+    };
     (following(op, path, &names).await, names)
 }
 
@@ -97,17 +101,43 @@ async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], na
 /// Puts `path` back from a trash folder (`Store::restore`), its sidecars in the trash with it,
 /// under the name pattern the photo gets there. A conflict counts for the photo and its sidecars
 /// together: Replace replaces them all, Keep both gives them all the same new name.
-pub async fn restore(op: &Store, path: &str, conflict: Conflict) -> Result<String, Error> {
-    if crate::source::android_trashed(name(path)).is_some() {
-        return op.restore(path, conflict).await;
+///
+/// `run`: the folders read for the items of the same Restore all before it, kept up to date
+/// (`Loader::restore`). Read for each item, the trash and the folder it goes back to were two
+/// listings for each photo, 600 for 300 photos on a phone (audit 28/11, R8). The trash is read
+/// once: only EyeCanSee writes in it, and a deletion empties `run`. The folder it goes back to is
+/// read for each item, as before, unless a name the items before left free is free on the disk
+/// too (`free_on_disk`). After any error both are read again.
+pub async fn restore(op: &Store, path: &str, conflict: Conflict, run: &mut Folders) -> Result<String, Error> {
+    let r = restore_in(op, path, conflict, run).await;
+    if r.is_err() || path.ends_with('/') {
+        run.clear();
     }
-    let (sides, in_trash) = of(op, path, &mut Folders::new()).await;
-    if sides.is_empty() {
-        return op.restore(path, conflict).await;
+    r
+}
+
+async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folders) -> Result<String, Error> {
+    if crate::source::android_trashed(name(path)).is_some() {
+        let to = op.restore(path, conflict).await?;
+        moved(run, &[(path.to_string(), to.clone())]);
+        return Ok(to);
     }
     let (dest, own) = crate::source::restore_place(path);
+    let (sides, in_trash) = of(op, path, run).await;
     let side_names = names_of(&sides);
+    if let Some(known) = run.get(&dest)
+        && !path.ends_with('/')
+        && free_on_disk(op, &dest, own, &side_names, known).await
+    {
+        return move_back(op, path, (&dest, own), (&sides, &side_names), own, run).await;
+    }
     let taken = op.names(&dest).await?;
+    run.insert(dest.clone(), taken.clone());
+    if sides.is_empty() {
+        let to = op.restore_among(path, conflict, taken).await?;
+        moved(run, &[(path.to_string(), to.clone())]);
+        return Ok(to);
+    }
     let target = match free_pair(|n| taken.contains(n), own, &side_names) {
         free if free == own => own.to_string(),
         _ if conflict == Conflict::Ask => return Err(("error-exists", own.to_string())),
@@ -125,11 +155,57 @@ pub async fn restore(op: &Store, path: &str, conflict: Conflict) -> Result<Strin
             free_pair(|n| all.contains(n), own, &side_names)
         }
     };
-    let to = op.move_into(path, &dest, &target).await?;
-    for (s, n) in sides.iter().zip(&side_names) {
-        op.move_into(s, &dest, &renamed(own, n, &target)).await?;
+    move_back(op, path, (&dest, own), (&sides, &side_names), &target, run).await
+}
+
+/// The photo and its sidecars moved back into `dest` under `target`'s name pattern.
+async fn move_back(op: &Store, path: &str, (dest, own): (&str, &str), (sides, side_names): (&[String], &[String]), target: &str, run: &mut Folders) -> Result<String, Error> {
+    let to = op.move_into(path, dest, target).await?;
+    let mut done = vec![(path.to_string(), to.clone())];
+    for (s, n) in sides.iter().zip(side_names) {
+        done.push((s.clone(), op.move_into(s, dest, &renamed(own, n, target)).await?));
     }
+    moved(run, &done);
     Ok(to)
+}
+
+/// Whether the photo `own` and its sidecars are free in `dest`: not among the names `known` there
+/// from the items before, nor on the disk, where a file may have arrived meanwhile and a move
+/// replaces it (`Store::move_into`). Asked of each name, where that is not a listing: on this
+/// computer and on an SFTP server. On a phone and on FTP it is one (`Phone::exists`,
+/// `ftp::Server::exists`), so there the folder is read for each item, as before.
+async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], known: &HashSet<String>) -> bool {
+    #[cfg(test)]
+    if AS_ON_A_PHONE.with(|p| p.get()) {
+        return false;
+    }
+    if !matches!(op, Store::Dal(_) | Store::Sftp(_)) || free_pair(|n| known.contains(n), own, side_names) != own {
+        return false;
+    }
+    for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {
+        if op.exists(&format!("{dest}{n}")).await {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// `free_on_disk` as on a phone or FTP, where asking a name is a listing: never.
+    pub static AS_ON_A_PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The folders of `run` after the moves `done` (from, to): a name leaves one, another comes.
+fn moved(run: &mut Folders, done: &[(String, String)]) {
+    for (from, to) in done {
+        if let Some(names) = run.get_mut(&parent(from)) {
+            names.remove(name(from));
+        }
+        if let Some(names) = run.get_mut(&parent(to)) {
+            names.insert(name(to).to_string());
+        }
+    }
 }
 
 /// Renames `path` to `new_name`, its sidecars with it. A sidecar's new name taken by another file
@@ -237,15 +313,15 @@ mod tests {
         // a new name.
         f.put("d/a (2).CR2", "new raw");
         let trashed = format!("d/{TRASH_DIR}/a (2).CR2");
-        assert_eq!(f.rt.block_on(restore(&f.op, &trashed, Conflict::Ask)).unwrap_err().0, "error-exists");
-        assert_eq!(f.rt.block_on(restore(&f.op, &trashed, Conflict::KeepBoth)).unwrap(), "d/a (2) (2).CR2");
+        assert_eq!(f.rt.block_on(restore(&f.op, &trashed, Conflict::Ask, &mut Folders::new())).unwrap_err().0, "error-exists");
+        assert_eq!(f.rt.block_on(restore(&f.op, &trashed, Conflict::KeepBoth, &mut Folders::new())).unwrap(), "d/a (2) (2).CR2");
         assert_eq!(f.files("d"), s(&[("a (2) (2).CR2", "raw"), ("a (2) (2).CR2.xmp", "dt"), ("a (2).CR2", "new raw"), ("a.JPG", "jpg"), ("a.xmp", FOR_JPG)]));
         // Only its sidecar in the way: Replace replaces it, with the photo.
         f.rt.block_on(delete(&f.op, "d/a (2) (2).CR2", Deletion::TrashFolder, &mut Folders::new())).unwrap();
         f.put("d/a (2) (2).CR2.xmp", "stray");
         let trashed = format!("d/{TRASH_DIR}/a (2) (2).CR2");
-        assert_eq!(f.rt.block_on(restore(&f.op, &trashed, Conflict::Ask)).unwrap_err().0, "error-exists");
-        f.rt.block_on(restore(&f.op, &trashed, Conflict::Replace)).unwrap();
+        assert_eq!(f.rt.block_on(restore(&f.op, &trashed, Conflict::Ask, &mut Folders::new())).unwrap_err().0, "error-exists");
+        f.rt.block_on(restore(&f.op, &trashed, Conflict::Replace, &mut Folders::new())).unwrap();
         assert_eq!(f.files("d")[..2], s(&[("a (2) (2).CR2", "raw"), ("a (2) (2).CR2.xmp", "dt")])[..]);
         assert_eq!(f.files(&format!("d/{TRASH_DIR}")), s(&[("a.CR2", "old raw")]));
     }
@@ -319,7 +395,7 @@ mod tests {
             delete(op, &format!("{dir}sea.CR2"), Deletion::TrashFolder, &mut Folders::new()).await.unwrap();
             let trash = format!("{dir}{TRASH_DIR}/");
             assert_eq!(names(trash.clone()).await, ["sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
-            restore(op, &format!("{trash}sea.CR2"), Conflict::Ask).await.unwrap();
+            restore(op, &format!("{trash}sea.CR2"), Conflict::Ask, &mut Folders::new()).await.unwrap();
             assert_eq!(names(dir.clone()).await, [TRASH_DIR, "b.jpg", "b.jpg.xmp", "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
             let back = Clip { op: op.clone(), base: server.base.clone(), paths: vec![format!("{dir}b.jpg")], cut: true, text: String::new() };
             let (gone, r) = run(&back, &f.op, "local-test://", "e/", &Default::default(), &Progress::default()).await;

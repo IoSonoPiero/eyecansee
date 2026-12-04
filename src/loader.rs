@@ -54,6 +54,8 @@ pub struct Loader {
     full: Arc<Semaphore>,
     queue: Arc<Mutex<ThumbQueue>>,
     wake: Arc<Notify>,
+    /// The folders a Restore all read, from one item to the next (`trash_folders::Run`).
+    restoring: trash_folders::Run,
 }
 
 impl Drop for Loader {
@@ -75,6 +77,7 @@ impl Loader {
             full: Arc::new(Semaphore::new(2)),
             queue: Arc::default(),
             wake: Arc::default(),
+            restoring: Arc::default(),
         };
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         // A phone answers one request at a time: more parallel reads are not faster, and the
@@ -221,7 +224,7 @@ impl Loader {
     /// Deletes in the background, one item after the other (on a phone they share the trash folder
     /// being created), stopping at the first error; the thumbnails go too.
     pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
-        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
+        let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
         self.rt.spawn(async move {
             let mut folders = crate::sidecar_follow::Folders::new();
             'all: for path in paths {
@@ -234,7 +237,11 @@ impl Loader {
                     (false, vec![path])
                 };
                 for (i, path) in items.into_iter().enumerate() {
+                    // What a Restore all read is no longer true (`trash_folders::Run`).
+                    let mut restoring = run.lock().await;
                     let r = if i == 0 && missing { Ok(()) } else { crate::sidecar_follow::delete(&op, &path, how, &mut folders).await };
+                    restoring.clear();
+                    drop(restoring);
                     let failed = r.is_err();
                     if !failed {
                         thumbcache::delete(&base, &path);
