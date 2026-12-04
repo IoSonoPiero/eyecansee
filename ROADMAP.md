@@ -24,6 +24,7 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 - Undo the last move or copy of files between folders on this computer's disks, with Ctrl+Z or the Edit menu ([#377](https://github.com/IoSonoPiero/eyecansee/issues/377)).
 - Take single files out of a copy or a cut, or drop the copy altogether, without selecting the others again ([#384](https://github.com/IoSonoPiero/eyecansee/issues/384)).
 - Address bar: the rest of a folder name being typed, shown in grey; Tab completes it ([#380](https://github.com/IoSonoPiero/eyecansee/issues/380)).
+- Folder tree: Tab and Shift + Tab leave it in one press, the arrows move inside it ([#386](https://github.com/IoSonoPiero/eyecansee/issues/386)).
 
 ### 0.80.0 (Monday 4 January 2027)
 
