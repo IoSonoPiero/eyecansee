@@ -212,3 +212,14 @@ fn desktop_file_lists_every_format() {
     wrong.extend(declared.iter().filter(|t| !known.contains(*t)).map(|t| format!("{t}: in MimeType, the type of no format EyeCanSee opens")));
     assert!(wrong.is_empty(), "eyecansee.desktop and the formats differ:\n{}", wrong.join("\n"));
 }
+
+/// The AppStream metainfo has no list of types of its own (MT): the metadata generator takes
+/// them from the `MimeType=` of the `.desktop` named in `<launchable>`, but only when the
+/// metainfo lists none; a `<mediatype>` list replaces all of them (`appstreamcli compose` 1.1.3
+/// gave the five listed videos instead of the 103 types of the `.desktop`).
+#[test]
+fn metainfo_takes_its_types_from_the_desktop_file() {
+    let metainfo = include_str!("../../assets/io.github.IoSonoPiero.EyeCanSee.metainfo.xml");
+    assert!(!metainfo.contains("<mediatype") && !metainfo.contains("<mimetype"), "the metainfo lists types: they would replace those of eyecansee.desktop");
+    assert!(metainfo.contains(r#"<launchable type="desktop-id">eyecansee.desktop</launchable>"#), "the metainfo does not name eyecansee.desktop");
+}
