@@ -608,6 +608,32 @@ mod tests {
         }
     }
 
+    /// The same cut JPEG named as a RAW (a JPEG renamed, a RAW damaged at its start): rawler 0.8.0
+    /// takes a file that begins with `FF D8 FF E1` for a Minolta "JPEG with EXIF" whatever its
+    /// name, and every way that asks it for a decoder went round for ever as the panel did:
+    /// the viewer, the header of the panel, the EXIF of a copy (audit RW).
+    #[test]
+    fn a_cut_jpeg_named_as_a_raw_never_holds_a_thread() {
+        let ways: [(&str, fn(&[u8]) -> bool); 3] = [
+            ("decode_full", |b| crate::decode::decode_full(b, "x.dng").is_err()),
+            ("header", |b| crate::decode::header(b, "x.arw").is_none()),
+            ("read_placed", |b| read_placed(b, None).is_none()),
+        ];
+        // All started at once, so that each one held says so in 10 s.
+        let mut calls = Vec::new();
+        for cut in [&[0xFF, 0xD8, 0xFF, 0xE1][..], &[0xFF, 0xD8, 0xFF, 0xE1, 0, 0x40, b'E', b'x', b'i', b'f', 0, 0]] {
+            for (way, read) in ways {
+                let (done, ended) = std::sync::mpsc::channel();
+                let file = cut.to_vec();
+                std::thread::spawn(move || done.send(read(&file)));
+                calls.push((format!("{way} {cut:?}"), ended));
+            }
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let held: Vec<_> = calls.into_iter().filter(|(_, ended)| ended.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) != Ok(true)).map(|(call, _)| call).collect();
+        assert!(held.is_empty(), "not ended in 10 s, or read: {held:?}");
+    }
+
     /// The real EOS 300D CRW of the test files (`notes/test-files/online/raw`, Rotation 270 in
     /// ImageInfo, no EXIF) comes out upright, in portrait; the same file with the rotation set to
     /// 90 (a copy, here only) is turned the other way, at 0 it stays in landscape (#8). Written
