@@ -676,7 +676,7 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
             return;
         }
     };
-    p.to_windows.fetch_or(cfg!(windows) && matches!(out, Store::Dal(_)), Ordering::Relaxed);
+    p.to_windows.fetch_or(source::windows_folder(cfg!(windows), &out), Ordering::Relaxed);
     let job = std::sync::Arc::new(job);
     for path in paths {
         if p.cancel.load(Ordering::Relaxed) {

@@ -102,6 +102,13 @@ pub fn new_name_fits(windows: bool, name: &str) -> bool {
     !windows || (safe_name(name) && windows_name(name))
 }
 
+/// Whether `store` is a folder of this computer on Windows (`windows`: `cfg!(windows)`, given so
+/// that a test can play Windows on Linux), where some names of a phone or a server cannot be
+/// written (`new_name_fits`); a server or a phone there takes them.
+pub fn windows_folder(windows: bool, store: &Store) -> bool {
+    windows && matches!(store, Store::Dal(_))
+}
+
 /// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`.
 pub fn open(arg: &str) -> Result<Source, Error> {
     // "C:\photos" would be read as a URL with scheme "c": one-letter schemes are paths.
@@ -186,6 +193,16 @@ mod tests {
         for bad in ["Beach 12:30.png", "NUL.png", "a.png.", "a.png ", "..\\x.png", "a\\b.png", "what?.jpg", "tab\t.png"] {
             assert!(!new_name_fits(true, bad) && new_name_fits(false, bad), "{bad:?}");
         }
+    }
+
+    /// Only a folder of this computer, on Windows, keeps out the names Windows cannot hold; a
+    /// server or a phone takes them, and elsewhere a folder of this computer takes them too.
+    #[test]
+    fn a_folder_of_windows_is_one_of_this_computer() {
+        let here = open(&std::env::temp_dir().to_string_lossy()).unwrap().op;
+        let server = open("ftp://server.invalid/photos/").unwrap().op;
+        assert!(windows_folder(true, &here));
+        assert!(!windows_folder(false, &here) && !windows_folder(true, &server));
     }
 
     #[test]

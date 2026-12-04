@@ -247,7 +247,7 @@ fn allowed(from: &Store, windows: bool, path: &str, rel: &str, p: &Progress) -> 
 /// Whether `to` is a folder of Windows, where some names of a phone or a server cannot be written
 /// (`allowed`); a server or a phone there takes them.
 fn to_windows(to: &Store) -> bool {
-    cfg!(windows) && matches!(to, Store::Dal(_))
+    crate::source::windows_folder(cfg!(windows), to)
 }
 
 /// Whether something below the folder `src` was left out (`allowed`): its original stays.

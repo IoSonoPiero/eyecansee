@@ -19,7 +19,7 @@ mod paths;
 pub use listing::{File, Listing, natural};
 pub(crate) use local::{local_path, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
-pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, windows_name, windows_temp_copy};
+pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, windows_folder, windows_name, windows_temp_copy};
 
 /// Translatable error: Fluent message id and technical detail.
 pub type Error = (&'static str, String);
