@@ -117,8 +117,11 @@ fn jpeg_meta(file: Vec<u8>, b: &Blocks) -> Vec<u8> {
         return file;
     }
     let mut at = 2;
-    if file.get(2..4) == Some(&[0xFF, 0xE0]) {
-        at = 4 + u16::from_be_bytes([file[4], file[5]]) as usize;
+    if let Some(&[0xFF, 0xE0, high, low]) = file.get(2..6) {
+        let end = 4 + u16::from_be_bytes([high, low]) as usize;
+        if end >= 6 && end <= file.len() {
+            at = end;
+        }
     }
     let mut out = file[..at].to_vec();
     let mut segment = |marker: u8, parts: &[&[u8]]| {
