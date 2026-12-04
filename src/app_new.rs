@@ -184,7 +184,7 @@ impl App {
         if app.settings.check_updates {
             app.check_updates(ctx);
         }
-        let home = crate::navigation::home_or(".");
+        let home = crate::navigation::home_or("/");
         let last = app.settings.last_location.clone().filter(|_| app.settings.remember_location);
         // The last start with Vulkan never drew, or the driver does not work (`gpu_start`): said
         // instead of the tip of the day.

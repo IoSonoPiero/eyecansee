@@ -626,7 +626,7 @@ impl App {
             log!("device with the open folder unplugged");
             // Gone with the device: its turns not saved cannot be saved any more.
             self.turn = Default::default();
-            let home = crate::navigation::home_or(".");
+            let home = crate::navigation::home_or("/");
             self.open_source(ctx, &home);
             // Said in the status bar for a while, as a file gone from a phone (opening the home
             // folder clears the bar first).
