@@ -429,7 +429,8 @@ mod tests {
         assert_eq!(f.files("d"), s(&[("SEA.ARW", "raw"), ("SEA.ARW.xmp", "dt")]));
         f.put("d/SKY.ARW.xmp", "other");
         let r = f.rt.block_on(rename(&f.op, "d/SEA.ARW", "sky.ARW"));
-        assert_eq!(r.map_err(|e| e.0), Err("error-exists"));
+        // The message names the file that is there (prova W5, RN).
+        assert_eq!(r, Err(("error-exists", "d/SKY.ARW.xmp".to_string())));
         assert_eq!(f.files("d"), s(&[("SEA.ARW", "raw"), ("SEA.ARW.xmp", "dt"), ("SKY.ARW.xmp", "other")]));
     }
 
