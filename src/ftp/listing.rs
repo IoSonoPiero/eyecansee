@@ -43,12 +43,30 @@ fn usual(line: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// A line of MLSD as `suppaftp` reads it: a link as ProFTPD ("type=OS.unix=symlink",
+/// "type=OS.unix=slink:<where>") and Pure-FTPd ("type=OS.unix=slink:") write it by default, as
+/// one with "type=link"; `suppaftp` refused the line, and the link was not seen (audit 27/11 DS7,
+/// Q2). Only the facts, before the last ";" (the name, as `suppaftp` reads it), are looked at.
+fn usual_mlsd(line: &str) -> std::borrow::Cow<'_, str> {
+    let is_link = |fact: &str| {
+        let fact = fact.to_ascii_lowercase();
+        fact == "type=os.unix=symlink" || fact.starts_with("type=os.unix=slink:")
+    };
+    match line.rsplit_once(';') {
+        Some((facts, name)) if facts.split(';').any(is_link) => {
+            let facts: Vec<&str> = facts.split(';').map(|f| if is_link(f) { "type=link" } else { f }).collect();
+            format!("{};{name}", facts.join(";")).into()
+        }
+        _ => line.into(),
+    }
+}
+
 /// A listed item: a line of MLSD, or of LIST (Unix or DOS). A line that cannot be read is
 /// written in the log (it was dropped without a word). Not LIST as `File::from_str` reads it:
 /// that ends with the reader of MLSD, which takes any text for a file ("total 12" too).
 pub(super) fn parse(line: &str, mlsd: bool) -> Option<Item> {
     let f = match mlsd {
-        true => ListParser::parse_mlsd(line).ok(),
+        true => ListParser::parse_mlsd(&usual_mlsd(line)).ok(),
         false => ListParser::parse_posix(&usual(line)).or_else(|_| ListParser::parse_dos(line)).ok(),
     };
     if f.is_none() {
