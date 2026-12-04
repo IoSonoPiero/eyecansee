@@ -171,12 +171,15 @@ pub(crate) struct Picture {
     halves: Vec<TextureHandle>,
     /// How many times another picture took its place (`set`).
     version: u64,
+    /// The frame of egui of the last `set`, and the version before the first `set` of that frame:
+    /// the one the graphics card holds until the frame ends (`on_card`).
+    set_in: Option<(u64, u64)>,
 }
 
 impl Picture {
     pub(crate) fn new(ctx: &egui::Context, name: &str, image: ColorImage, halves: Vec<ColorImage>) -> Self {
         let halves = halves.into_iter().enumerate().map(|(i, h)| ctx.load_texture(format!("{name} 1/{}", 2 << i), h, TextureOptions::LINEAR)).collect();
-        Self { tex: ctx.load_texture(name, image, TextureOptions::LINEAR), halves, version: 0 }
+        Self { tex: ctx.load_texture(name, image, TextureOptions::LINEAR), halves, version: 0, set_in: None }
     }
 
     /// With the copies made with it (`Halved`).
@@ -225,6 +228,10 @@ impl Picture {
             }
         }
         put(&mut self.tex, image);
+        let frame = ctx.cumulative_frame_nr();
+        if self.set_in.is_none_or(|(f, _)| f != frame) {
+            self.set_in = Some((frame, self.version));
+        }
         self.version += 1;
     }
 
@@ -232,12 +239,22 @@ impl Picture {
     pub(crate) fn version(&self) -> u64 {
         self.version
     }
+
+    /// The version the graphics card holds at the frame `frame` of egui: a picture put in its
+    /// place reaches the card at the end of the frame it was put in (egui gives the textures to
+    /// the card after the frame is laid out), before that the card holds the one before.
+    pub(crate) fn on_card(&self, frame: u64) -> u64 {
+        match self.set_in {
+            Some((f, before)) if f == frame => before,
+            _ => self.version,
+        }
+    }
 }
 
 /// A picture without copies, drawn as before.
 impl From<TextureHandle> for Picture {
     fn from(tex: TextureHandle) -> Self {
-        Self { tex, halves: Vec::new(), version: 0 }
+        Self { tex, halves: Vec::new(), version: 0, set_in: None }
     }
 }
 

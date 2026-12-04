@@ -228,18 +228,15 @@ struct Slot {
     small: u32,
 }
 
-/// What a result depends on: the texture read and how many times the picture changed, the part
-/// (its bits), the size, the filter.
+/// What a result depends on: the texture read and how many times the picture changed (its
+/// version), the part (its bits), the size, the filter.
 type Key = (TextureId, u64, [u32; 4], [u32; 2], bool);
 
 /// What a slot's result holds, to tell whether it must be made again.
 #[derive(Default)]
 struct Memo {
-    /// What the result was made from, when it can be kept.
+    /// What the result was made from, with the version the card held then.
     key: Option<Key>,
-    /// The texture and the change of the picture filtered last, and the frame it was first
-    /// filtered at.
-    seen: Option<(TextureId, u64, u64)>,
 }
 
 /// What to do with a slot's result.
@@ -249,28 +246,31 @@ enum Ask {
     Kept,
     /// To make, and to keep.
     Make,
-    /// To make now and again at the next frame: the picture has just changed.
+    /// Still good for the picture the card holds, which is behind the latest: nothing to filter,
+    /// and the frame is drawn again.
+    Waits,
+    /// To make of the picture the card holds, which is behind the latest: the frame is drawn again.
     Again,
 }
 
 impl Memo {
-    /// For a result that depends on `key`. A picture put in the place of another (`Picture::set`:
-    /// the next frame of an animation, another page) reaches the card only at the end of the
-    /// frame, after this is asked: what is filtered in that frame is still the picture before, so
-    /// it is not kept and the frame is drawn again. `frame`: the number of the frame being drawn;
-    /// egui may draw one in two passes, and the second is still before the picture reaches the card.
-    fn ask(&mut self, key: Key, frame: u64) -> Ask {
-        if self.key == Some(key) {
-            return Ask::Kept;
+    /// For a result that depends on `key`, `on_card` the version of the picture the card holds
+    /// (`Picture::on_card`). A picture put in the place of another (`Picture::set`: the next frame
+    /// of an animation, another page) reaches the card only at the end of the frame, after this is
+    /// asked: what that frame shows is still the picture before, and the frame is drawn again
+    /// (also the second pass, when egui draws one in two). The picture before is filtered then
+    /// only if the result does not hold it already (audit 4.9: it was filtered again at every
+    /// frame of an animation).
+    fn ask(&mut self, key: Key, on_card: u64) -> Ask {
+        let held = (key.0, on_card, key.2, key.3, key.4);
+        let kept = self.key == Some(held);
+        self.key = Some(held);
+        match (kept, key.1 == on_card) {
+            (true, true) => Ask::Kept,
+            (false, true) => Ask::Make,
+            (true, false) => Ask::Waits,
+            (false, false) => Ask::Again,
         }
-        let first = match self.seen {
-            Some((id, version, first)) if (id, version) == (key.0, key.1) => first,
-            _ => frame,
-        };
-        let settled = frame > first;
-        self.seen = Some((key.0, key.1, first));
-        self.key = settled.then_some(key);
-        if settled { Ask::Make } else { Ask::Again }
     }
 }
 
@@ -373,11 +373,12 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     let slot = s.slot([out[0], rows], out);
     let key: Key = (source.id(), pic.version(), [uv.min.x, uv.min.y, uv.max.x, uv.max.y].map(f32::to_bits), out, mitchell);
     let extent = |o: &wgpu::Texture| egui::vec2(out[0] as f32 / o.width() as f32, out[1] as f32 / o.height() as f32);
-    let frame = s.ctx.cumulative_frame_nr();
-    match s.slots[slot].memo.ask(key, frame) {
-        Ask::Kept => return Some((s.slots[slot].id, extent(&s.slots[slot].out.0))),
-        Ask::Again => s.ctx.request_repaint(),
-        Ask::Make => {}
+    let ask = s.slots[slot].memo.ask(key, pic.on_card(s.ctx.cumulative_frame_nr()));
+    if matches!(ask, Ask::Waits | Ask::Again) {
+        s.ctx.request_repaint();
+    }
+    if matches!(ask, Ask::Kept | Ask::Waits) {
+        return Some((s.slots[slot].id, extent(&s.slots[slot].out.0)));
     }
     let pass = |origin: f32, step: f32, axis: u32, offset: i32, last: [i32; 2]| {
         let mut b = Vec::with_capacity(32);
@@ -621,20 +622,25 @@ mod tests {
     }
 
     /// A result is kept while what it was made from is the same; a picture that has just changed
-    /// is filtered at that frame and at the next, and only then kept.
+    /// is not on the card yet: the result of the one before is not taken for it, and it is made at
+    /// the next frame, then kept.
     #[test]
     fn a_result_is_kept_but_not_of_a_picture_just_changed() {
         let key = |version: u64, zoom: u32| -> Key { (TextureId::Managed(7), version, [0, 0, zoom, zoom], [100, 80], false) };
         let mut memo = Memo::default();
-        // A picture never seen: made twice (the first may be of what the texture held before).
-        assert_eq!([memo.ask(key(0, 1), 10), memo.ask(key(0, 1), 11), memo.ask(key(0, 1), 12)], [Ask::Again, Ask::Make, Ask::Kept]);
+        // A picture on the card: made once.
+        assert_eq!([memo.ask(key(0, 1), 0), memo.ask(key(0, 1), 0)], [Ask::Make, Ask::Kept]);
         // Another zoom of the same picture: made once.
-        assert_eq!([memo.ask(key(0, 2), 13), memo.ask(key(0, 2), 14)], [Ask::Make, Ask::Kept]);
-        // The next frame of an animation: not kept at once.
-        assert_eq!([memo.ask(key(1, 2), 15), memo.ask(key(1, 2), 16), memo.ask(key(1, 2), 17)], [Ask::Again, Ask::Make, Ask::Kept]);
-        // A frame drawn in two passes: the second is not "the next frame", the picture is not on the
-        // card yet.
-        assert_eq!([memo.ask(key(2, 2), 20), memo.ask(key(2, 2), 20), memo.ask(key(2, 2), 21), memo.ask(key(2, 2), 22)], [Ask::Again, Ask::Again, Ask::Make, Ask::Kept]);
+        assert_eq!([memo.ask(key(0, 2), 0), memo.ask(key(0, 2), 0)], [Ask::Make, Ask::Kept]);
+        // The next frame of an animation, while the card holds the one before: what is kept is
+        // that one, and the frame is drawn again; at the next frame the new one is made.
+        assert_eq!([memo.ask(key(1, 2), 0), memo.ask(key(1, 2), 1), memo.ask(key(1, 2), 1)], [Ask::Waits, Ask::Make, Ask::Kept]);
+        // A frame drawn in two passes: the second is still before the picture reaches the card.
+        assert_eq!([memo.ask(key(2, 2), 1), memo.ask(key(2, 2), 1), memo.ask(key(2, 2), 2), memo.ask(key(2, 2), 2)], [Ask::Waits, Ask::Waits, Ask::Make, Ask::Kept]);
+        // Put in with another zoom: the one before made at that zoom, then the new one.
+        assert_eq!([memo.ask(key(3, 3), 2), memo.ask(key(3, 3), 3)], [Ask::Again, Ask::Make]);
+        // One at every frame: the result is never taken for one two behind.
+        assert_eq!([memo.ask(key(4, 3), 3), memo.ask(key(5, 3), 4), memo.ask(key(6, 3), 5), memo.ask(key(6, 3), 6)], [Ask::Waits, Ask::Again, Ask::Again, Ask::Make]);
     }
 
     /// One frame of `play`: whether the next picture is put in the place of the one shown before
@@ -647,12 +653,12 @@ mod tests {
 
     /// What one pass of a frame asks of its slot, for `pic` at `zoom`.
     fn ask(memo: &mut Memo, pic: &Picture, zoom: u32, frame: u64) -> Ask {
-        memo.ask((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), frame)
+        memo.ask((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), pic.on_card(frame))
     }
 
     /// Whether the pass asked for the frame to be drawn again.
     fn again(a: &Ask) -> bool {
-        matches!(a, Ask::Again)
+        matches!(a, Ask::Again | Ask::Waits)
     }
 
     /// Draws `frames` of an animation (frames of egui, a picture put in at the frame 0) with one
