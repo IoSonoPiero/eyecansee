@@ -1,6 +1,8 @@
 //! Left panel: the Devices block (after the Bookmarks block, `bookmark_panel`) and the folder tree
 //! of "This computer", with their keys and Tab between the parts of the window.
 
+use std::collections::HashMap;
+
 use eframe::egui::{self, Color32, Key, Rect, ScrollArea, Ui, collapsing_header::CollapsingState};
 
 use crate::actions::Act;
@@ -97,12 +99,7 @@ impl App {
             crate::devices::mount(block.clone(), self.tx.clone(), ctx.clone());
         } else if d.path == self.base {
             self.set_dir(String::new());
-        } else if d.path.starts_with('/') {
-            // A disk of this computer: back in the folder last visited on it (#314), if it is still
-            // there (another stick of the same label, or the folder removed elsewhere: its root,
-            // audit 27/11 F.12).
-            let last = crate::navigation::folder_under(&self.last_dirs, &d.path).filter(|(full, _)| std::path::Path::new(full).is_dir());
-            let at = last.map_or_else(|| d.path.clone(), |(full, _)| full);
+        } else if let Some(at) = disk_start(&self.last_dirs, &d.path, |f| std::path::Path::new(f).is_dir()) {
             if self.base == "/" { self.set_dir(at.trim_start_matches('/').to_string()) } else { self.open_source(ctx, &at) }
         } else {
             self.open_back(ctx, &d.path);
@@ -399,14 +396,7 @@ impl App {
         self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
         let mut go = r.clicked().then_some(home.clone());
         // The folders of this computer last open, to go back there.
-        // With this system's separators ("C:\\Users/me/" was shown as stored), not the home again.
-        let shown = |d: &str| d.replace('/', std::path::MAIN_SEPARATOR_STR).trim_end_matches(std::path::MAIN_SEPARATOR).to_string();
-        // A folder on a device of this computer (a USB stick) is shown under the device (#314).
-        let on_device = |d: &str| self.devices.iter().any(|e| !e.internal && e.path.starts_with('/') && d.starts_with(&e.path));
-        let mut last: Vec<&String> = self.last_dirs.iter().filter(|(base, d)| !base.contains("://") && !on_device(d)).map(|(_, d)| d).collect();
-        last.sort_by(|a, b| source::natural(a, b));
-        let last: Vec<String> = last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(&home))).cloned().collect();
-        for d in last {
+        for d in computer_folders(&self.last_dirs, &self.devices, &home) {
             if self.drop_leaf(ui, Icon::Folder, &shown(&d), &d) {
                 go = Some(d);
             }
@@ -627,6 +617,39 @@ impl App {
         }
         (rect, clicked)
     }
+}
+
+/// A path of this computer as the panel shows it: with this system's separators ("C:\\Users/me/"
+/// was shown as stored), without the last one.
+fn shown(d: &str) -> String {
+    d.replace('/', std::path::MAIN_SEPARATOR_STR).trim_end_matches(std::path::MAIN_SEPARATOR).to_string()
+}
+
+/// Whether the folder `dir` of this computer is on one of the external disks among `devices` (a
+/// USB stick): it is shown under the disk, not under "This computer" (#314).
+fn on_external_disk(devices: &[Device], dir: &str) -> bool {
+    devices.iter().any(|e| !e.internal && e.path.starts_with('/') && dir.starts_with(&e.path))
+}
+
+/// The folders of this computer last open (`last_dirs`), for "This computer" to go back there,
+/// in natural order: not those of a phone or a server, nor those on an external disk among
+/// `devices`, nor the `home` folder again.
+fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], home: &str) -> Vec<String> {
+    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
+    last.sort_by(|a, b| source::natural(a, b));
+    last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(home))).cloned().collect()
+}
+
+/// Where a click on the device at `path` opens, if it is a disk of this computer: the folder
+/// last visited on it (#314), if it is still there (`is_dir`; another stick of the same label,
+/// or the folder removed elsewhere: its root, audit 27/11 F.12). `None` for a phone opened
+/// directly.
+fn disk_start(last_dirs: &HashMap<String, String>, path: &str, is_dir: impl Fn(&str) -> bool) -> Option<String> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let last = crate::navigation::folder_under(last_dirs, path).map(|(full, _)| full).filter(|full| is_dir(full));
+    Some(last.unwrap_or_else(|| path.to_string()))
 }
 
 /// The subfolder of `dir` on the way to `open` (both ending in "/", `dir` an ancestor of `open`).
