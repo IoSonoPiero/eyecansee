@@ -53,6 +53,12 @@ fn db_path() -> Option<&'static PathBuf> {
     PATH.get_or_init(|| cache_dir().map(|d| d.join("thumbs.db"))).as_ref()
 }
 
+/// Size `thumbs.db-wal` is brought back to after a checkpoint: above the about 4 MB (1000 pages)
+/// at which SQLite copies it into the file, so ordinary writes are not slowed. Without it the
+/// WAL stays as big as the largest write ever made, across sessions, since the app never closes
+/// the cache.
+const WAL_LIMIT: i64 = 8 * 1024 * 1024;
+
 fn open() -> rusqlite::Result<Connection> {
     open_at(db_path().ok_or(rusqlite::Error::InvalidQuery)?)
 }
@@ -63,6 +69,7 @@ fn open_at(path: &std::path::Path) -> rusqlite::Result<Connection> {
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "journal_size_limit", WAL_LIMIT)?;
     create(&conn)?;
     Ok(conn)
 }
@@ -823,7 +830,6 @@ mod tests {
     /// it down to `WAL_LIMIT`.
     #[test]
     fn wl_wal_left_big_by_a_version_before_shrinks() {
-        const WAL_LIMIT: i64 = 8 * 1024 * 1024;
         let dir = std::env::temp_dir().join(format!("eyecansee-wl-before-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
