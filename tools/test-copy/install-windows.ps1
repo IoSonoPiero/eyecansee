@@ -90,14 +90,16 @@ $exe = Join-Path $dest "eyecansee.exe"
 $run = @'
 $logs = Join-Path $env:LOCALAPPDATA "eyecansee-prova\registri"
 New-Item -ItemType Directory -Force $logs | Out-Null
-Get-ChildItem $logs -Filter "registro-*.log" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 29 | ForEach-Object { Remove-Item $_.FullName -Force; Remove-Item "$($_.FullName).stderr" -Force -ErrorAction SilentlyContinue }
-$log = Join-Path $logs ("registro-" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".log")
-$env:EYECANSEE_LOG = $log
+Get-ChildItem $logs -File | Where-Object { $_.Name -like "registro-*" -or $_.Name -like "stderr-*.log" } | Sort-Object LastWriteTime -Descending | Select-Object -Skip 29 | ForEach-Object { Remove-Item $_.FullName -Force }
+# The diagnostic log is the program's own, switched on in Options > Diagnostics, as on Linux (Piero,
+# 4/12/2026); no EYECANSEE_LOG, which would lock the switch. What the program and its libraries
+# write to stderr (a crash's backtrace, mpv) still goes here.
+$log = Join-Path $logs ("stderr-" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".log")
 $env:RUST_BACKTRACE = "1"
 $exe = Join-Path $PSScriptRoot "eyecansee.exe"
 # Each address in quotes: Start-Process joins the arguments with spaces and would split a path
 # with spaces ("Open with" passes the file as one argument).
-if ($args.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList (($args | ForEach-Object { '"' + $_ + '"' }) -join ' ') -RedirectStandardError "$log.stderr" } else { Start-Process -FilePath $exe -RedirectStandardError "$log.stderr" }
+if ($args.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList (($args | ForEach-Object { '"' + $_ + '"' }) -join ' ') -RedirectStandardError $log } else { Start-Process -FilePath $exe -RedirectStandardError $log }
 '@
 Set-Content -Path (Join-Path $dest "avvia.ps1") -Value $run -Encoding ASCII
 $shell = New-Object -ComObject WScript.Shell
