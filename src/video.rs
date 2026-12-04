@@ -386,6 +386,8 @@ impl App {
         let mut copying = None;
         let player = match &self.loader {
             _ if !self.engine() => Err(self.i18n.t("video-no-mpv")),
+            // No loader yet: before the first folder, when the viewer has no file to show. Empty,
+            // which `video_failed` does not take for the file's own failure.
             None => Err(String::new()),
             Some(loader) => {
                 let (input, copied) = loader.video_input(&path, size);
