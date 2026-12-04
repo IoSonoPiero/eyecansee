@@ -23,9 +23,9 @@ Le foto scattate, eliminate o spostate sul telefono mentre la sua cartella è ap
 - **"Il dispositivo non mostra nessuna memoria"**: il telefono era bloccato o in sola ricarica quando l'hai collegato. Sbloccalo e scegli Trasferimento file: EyeCanSee riprova da solo ogni 2 secondi.
 - **"Il dispositivo non è stato trovato"**: il telefono si sta ricollegando (lo fa quando scegli Trasferimento file) oppure è stato scollegato. EyeCanSee riprova da solo ogni 2 secondi.
 - **"EyeCanSee non riesce ad aprire il dispositivo"**: il telefono lo sta usando un altro programma. Se l'aveva collegato il desktop, EyeCanSee passa da solo a quel collegamento (più lento). Altrimenti chiudi il gestore dei file e gli altri programmi che usano il telefono e premi **F5**, oppure scollega il telefono, ricollegalo, scegli Trasferimento file e aprilo prima in EyeCanSee.
-- **"Aperto tramite il gestore dei file: più lento"**: il collegamento diretto non è riuscito ed EyeCanSee usa quello del desktop. Nelle cartelle con centinaia di file fa circa una miniatura al secondo.
+- **"Il telefono è aperto tramite il file manager, che è più lento"**: il collegamento diretto non è riuscito ed EyeCanSee usa quello del desktop. Nelle cartelle con centinaia di file fa circa una miniatura al secondo.
 - Un telefono che non risponde a una richiesta: la barra di stato lo dice, con i secondi e il file. EyeCanSee riprende da solo appena il telefono risponde.
-- **"Attendi: il telefono sta scrivendo …"**, nella barra di stato mentre quel telefono è aperto: il telefono sta scrivendo un file grande e non risponde a niente finché non ha finito, quindi le sue cartelle si aprono allora. Le cartelle del computer si aprono subito.
+- **"Il telefono sta scrivendo …"**, nella barra di stato mentre quel telefono è aperto: il telefono sta scrivendo un file grande e non risponde a niente finché non ha finito, quindi le sue cartelle si aprono allora. Le cartelle del computer si aprono subito.
 
 ## File grandi: passano dal computer
 

@@ -9,7 +9,7 @@ folder-empty = This folder contains no images or subfolders
 cannot-load =
     Cannot open { $file }
     { $error }
-video-no-mpv = Videos need libmpv, which was not found. Install the package with libmpv: mpv-libs on Fedora, libmpv2 on Debian, Ubuntu and openSUSE (libmpv1 on Ubuntu 22.04), mpv on Arch.
+video-no-mpv = Videos need libmpv, which is missing: install mpv-libs (Fedora), libmpv2 (Debian, Ubuntu, openSUSE; libmpv1 on Ubuntu 22.04) or mpv (Arch).
 video-component-title = Video engine
 video-component-restart-needed = The video engine is downloaded, but it could not be started. Starting EyeCanSee again usually solves it.
 video-component-restart = Restart EyeCanSee
@@ -65,9 +65,9 @@ video-stalled =
     No data for 20 seconds: the phone or the server is not answering.
     The video will start as soon as it answers. Press Enter to go back to the thumbnails.
 error-unsupported = Unsupported protocol: **{ $detail }**
-error-no-host = The address has no host: **{ $detail }**
+error-no-host = The address has no server name: **{ $detail }**
 error-path = Cannot open **{ $detail }**
-error-source = Cannot connect to the source: { $detail }
+error-source = Cannot open the folder: { $detail }
 error-detail = { $detail }
 error-login = The server refused the login: wrong user name or password.
 error-login-ssh = The server **{ $detail }** refused the login.
@@ -132,7 +132,7 @@ error-trash-failed = The original could not be moved to the trash: the original 
     ({ $detail })
 error-replaced-trash = **"{ $name }"**, already there, could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
-error-bad-name = The name of **"{ $detail }"** cannot be read (it is not valid UTF-8).
+error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
     Rename it in the file manager to open it.
 error-image-too-large = The picture is too large: { $detail } pixels, while EyeCanSee opens pictures of up to 512 megapixels.
 view-too-large-title = Picture too large for the memory
@@ -230,7 +230,7 @@ drag-items = { $n ->
 drag-move = Move to **{ $dir }**
 drag-copy = Copy to **{ $dir }**
 drag-busy = **A copy is under way**: wait for it to end, then drag again.
-drag-out-local = **Only files on the computer** can go to other programs: **copy these to the computer first**, then drag them from there.
+drag-out-local = **Only files on the computer** can be dragged to other programs: **copy them to the computer first**.
 transfer-why-pc = Why through the computer?
 # The title of the section of the guide's page phone.md that `transfer-why-pc` opens: the same words.
 transfer-why-pc-section = Big files: through the computer
@@ -373,10 +373,10 @@ transfer-links-heading = { $n ->
 transfer-links-why = A link to a folder on an FTP server, or one that leads back into the folders copied, is not copied.
 transfer-links-why-moved = A link to a folder on an FTP server, or one that leads back into the folders copied, stays where it was, with the folder that holds it.
 notice-guide = More in the guide (F1).
-error-move-same-item = What it would replace is this same item, reached in another way: **{ $detail }**
-    The move stopped, and the item stayed as it was.
-error-move-not-told = It cannot be told whether what it would replace is this same item: **{ $detail }**
-    The move stopped before deleting it: it was copied, and it also stayed where it was.
+error-move-same-item = Move stopped: **{ $detail }** would replace itself, reached in another way.
+    The item stayed as it was.
+error-move-not-told = Move stopped before deleting **{ $detail }**: it was copied, and it also stayed where it was.
+    EyeCanSee could not tell whether the item it would replace is the same one.
 error-paste-inside = A folder cannot go inside itself: **{ $detail }**
 error-name-too-long = The name is too long for the phone: { $detail } characters, while a phone takes at most 254 (an emoji counts as two).
     Shorten it and try again; nothing was copied.
@@ -413,16 +413,18 @@ list-more-images = { $n ->
     [one] and 1 more
    *[other] and { $n } more
 }
-error-phone-left = EyeCanSee stopped waiting for the phone, which was still working on **{ $detail }**. If the phone finishes by itself, the copy may stay on the phone. It answers nothing until it is done.
+error-phone-left = The phone is still working on **{ $detail }**: EyeCanSee stopped waiting for it.
+    It does not respond until it is done; if it finishes, the copy may stay on the phone.
 error-phone-copy-unseen = The phone copied **{ $detail }**, but it took longer than Windows waits, and Windows does not show the copy. Unplug the phone and plug it in again, then check whether the copy is there: if it is missing, copy it again.
-error-phone-copy-lost = The phone took longer to copy **{ $detail }** than Windows waits, and Windows does not show what the phone does. Wait a few minutes, unplug the phone and plug it in again, then check whether the copy is there: if it is missing, copy it again.
+error-phone-copy-lost = It is not known whether the copy of **{ $detail }** worked: the phone took longer than Windows waits.
+    Wait a few minutes, unplug the phone and plug it in again, then check whether the copy is there: if it is missing, copy it again.
 error-copy-not-made = The phone did not make the copy of **{ $detail }**: the original was left as it was.
 error-copy-not-whole = The copy of **{ $detail }** did not arrive whole: the original was left as it was.
 error-pc-space = Not enough free space on this computer for **{ $detail }**: a big file inside the phone goes through it. Free some space and try again.
 error-phone-full = The phone did not take the file: its storage is full, or the file is too big for it (on a FAT32 memory card a file must stay under 4 GB).
 error-phone-space = Not enough free space on the phone for **{ $detail }**.
 error-cancelled = Cancelled.
-error-too-deep = Too many folders one inside another, so the copy stopped: **{ $detail }**
+error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
 about-tagline = Viewer, manager and editor for photos, videos, 3D models and CAD drawings, for Linux and Windows
@@ -483,7 +485,7 @@ status-phone-working = The phone is { $what ->
         [move] moving
        *[other] copying
     } { $name } ({ $s } s)…
-status-phone-deaf = Please wait: the phone is writing **{ $name }**. Its folders open when it is done.
+status-phone-deaf = The phone is writing **{ $name }**: its folders will open when it is done.
 status-phone-waiting = The phone has not answered for { $s } s ({ $name }): waiting…
 status-phone-waiting-open = The phone has not answered for { $s } s: waiting…
 status-phone-stalled = Windows has not talked to the phone for { $s } s: unplug the cable and plug it in again, or wait
@@ -504,9 +506,9 @@ phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phon
 status-copied = { $n } copied: Ctrl + V to paste
 device-unplugged = Device unplugged: { $name }. The home folder is open now.
 status-cut = { $n } cut: Ctrl + V to move
-status-temp-copy = This file is a temporary copy that Windows made (for example of a photo on a phone), not the original: it cannot be saved over. Use Save as… to keep the changes.
+status-temp-copy = A temporary copy made by Windows, not the original: use Save as… to keep the changes.
 status-taken-from-gvfs = The phone is now open in EyeCanSee. To open it in the file manager, close EyeCanSee.
-status-through-mount = Opened through the file manager: slower. Direct access failed: { $detail }
+status-through-mount = The phone is open through the file manager, which is slower ({ $detail })
 status-marked = Selected: { $n } ({ $size })
 decimal-separator = .
 date-format = %Y-%m-%d %H:%M
@@ -573,7 +575,8 @@ devices = Devices
 servers = Servers
 this-computer = This computer
 device-mount-hint = Not mounted ({ $device }): click to mount and open it
-error-mount = Cannot mount the partition: { $detail }
+error-mount = Cannot open the disk.
+    ({ $detail })
 opt-purge = Empty the thumbnail cache…
 opt-purge-confirm = Delete { $n } thumbnails ({ $mb } MB)?
 
@@ -708,9 +711,9 @@ rename-ok = Rename
 rename-bad = Not a valid name
 rename-taken = There is already an item with this name in the folder
 error-exists = There is already an item with this name: **{ $detail }**
-error-save-temp-copy = Not saved over itself: this file is a temporary copy made by Windows, not the original (for example the photo on the phone).
+error-save-temp-copy = This file is a temporary copy made by Windows, not the original (for example the photo on the phone).
     ({ $detail })
-error-save-gvfs = Not saved over itself: this folder was opened through the file manager (gvfs), where replacing a file can lose the original.
+error-save-gvfs = The folder is open through the file manager, where replacing a file can lose the original.
     ({ $detail })
 error-rename-unsupported = This source cannot rename this item.
     ({ $detail })
@@ -872,8 +875,8 @@ convert-turned = { $turn ->
    *[flip-h-ccw] flipped horizontally and rotated 90° counter-clockwise in the viewer
 }
 model-triangles = { $n } triangles
-model-node-again = A part of the model is placed more than once in its hierarchy, which glTF does not allow: shown once
-model-node-again-saved = { $name }: a part of the model appeared more than once in its hierarchy; the new file has it only once
+model-node-again = A part of the model is shown only once: the file repeats it in a way glTF does not allow
+model-node-again-saved = { $name }: a part of the model was repeated in a way glTF does not allow; the new file has it only once
 error-gltf-bin-missing = The file with the model's data is missing: **{ $detail }**
 error-gltf-bin-outside = The file with the model's data is not read: EyeCanSee does not read files outside the model's folder or from the internet.
     { "**" }{ $detail }**
@@ -1465,7 +1468,8 @@ edit-pick-three = 3×3
 edit-pick-five = 5×5
 edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Choose the point of the screen in the system's window.
-edit-pick-failed = The system did not give the colour: { $detail }
+edit-pick-failed = Cannot take the colour from the screen.
+    ({ $detail })
 edit-result-failed = The edited image could not be made: { $detail }
 edit-result-failed-alone = The edited image could not be made.
 edit-tip-pick = Click the image to take its colour; Esc cancels.
@@ -1486,7 +1490,7 @@ edit-off-no-clip = Nothing to paste: copy or cut a part first.
 edit-paste-none = No image in the clipboard.
 edit-paste-too-big = Not pasted: the image is { $w } × { $h } pixels, and the editor accepts at most { $max } per side and { $mp } megapixels in all.
 edit-crop-max = The crop cannot be larger: at most { $w } × { $h } pixels, and { $mp } megapixels in all.
-edit-copy-too-large = Too large for other programs: { $size } MB, the limit is 16 MB. Ctrl + V pastes it here.
+edit-copy-too-large = The copy is too large for other programs ({ $size } MB, at most 16 MB): Ctrl + V pastes it here.
 edit-part-copied = Part copied: Ctrl + V pastes it as an object, also in another program.
 edit-filters = Filters
 edit-filters-part = On the part chosen:
@@ -1501,7 +1505,7 @@ edit-filter-contrast = Contrast
 edit-filter-done = Done
 edit-filter-done-hint = The filter is already applied: it stays as it is and goes into the file with Save copy. A click on the filter opens it again to change it.
 edit-filter-amount = Amount
-edit-filter-not-cover = Blur and Pixelate are not enough to hide private text or numbers: at a low amount they can be read, or worked back. For those use Cover (B).
+edit-filter-not-cover = For private text or numbers use Cover (B): Blur and Pixelate do not really hide them.
 edit-text-curve = On a curve
 edit-text-curve-hint = The text follows a line: drag its middle point to bend it, its ends to stretch or rotate it.
 edit-outline = Outline
@@ -1642,7 +1646,7 @@ edit-leave-new = The new image **{ $name }** is not saved yet.
 
     { "**" }Save** and **Save as…** choose where to save it and in which format.
     { "**" }Don't save** loses it.
-edit-temp-copy = This image is a temporary copy Windows made of a file of a phone or another device: a copy next to it could be deleted by Windows. Choose where to save it.
+edit-temp-copy = A temporary copy made by Windows: choose where to save it, because Windows may delete anything saved next to it.
 edit-remote-phone = The image is edited in a copy on this computer: Save sends the result to the phone.
 edit-remote-server = The image is edited in a copy on this computer: Save sends the result to the server.
 edit-open-later = { $name } opens when you close the editor.
@@ -2306,8 +2310,7 @@ off-save-played = Nothing to save: rotate the video first; audio files are not c
 off-save-as-played = Save as… is for pictures and for the frames of videos: audio files are converted with Convert… in the grid.
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
 off-undo-nothing = No move or copy of files to undo.
-off-undo-remote = The last move or copy was with a phone or a server.
-    Only those between folders on this computer can be undone.
+off-undo-remote = Cannot undo: the last copy or move was with a phone or a server.
 off-undo-busy = Wait until the copy, move or undo under way ends.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
 off-trash-rename = Items in the trash cannot be renamed: restore them first.

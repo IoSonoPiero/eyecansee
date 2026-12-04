@@ -782,8 +782,8 @@ mod tests {
             assert!(export_file(once.as_bytes(), "a.gltf", none, kind, &|_| true, &crate::model_export::Beside { stem: "b", free: &|n| n.to_string() }).unwrap().1.is_empty(), "{kind:?}");
         }
         let line = |lang| crate::model::saved_lines(&crate::i18n::I18n::new(lang), "a.gltf", &[super::NODE_AGAIN]);
-        assert_eq!(line("en"), ["a.gltf: a part of the model appeared more than once in its hierarchy; the new file has it only once"]);
-        assert_eq!(line("it"), ["a.gltf: una parte del modello compariva più volte nella sua gerarchia; il file nuovo la contiene una volta sola"]);
+        assert_eq!(line("en"), ["a.gltf: a part of the model was repeated in a way glTF does not allow; the new file has it only once"]);
+        assert_eq!(line("it"), ["a.gltf: una parte del modello era ripetuta in un modo che glTF non permette; il file nuovo la contiene una volta sola"]);
     }
 
     /// T5 (Piero, 22/11/2026): a .gltf with more triangles than its cap, as its accessors give

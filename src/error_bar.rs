@@ -366,7 +366,7 @@ mod tests {
         assert_eq!((p.lead, p.detail), ("Impossibile aprire rotta.jpg", vec!["(Format error decoding Jpeg: I/O errors)"]));
         // A detail not recognised by `I18n::error`: apart; a name or an address stays in the sentence.
         let source = it.error("error-source", "boom 42");
-        assert_eq!((bar_parts(&source).lead, bar_parts(&source).detail), ("Impossibile collegarsi alla sorgente", vec!["(boom 42)"]));
+        assert_eq!((bar_parts(&source).lead, bar_parts(&source).detail), ("Impossibile aprire la cartella", vec!["(boom 42)"]));
         assert_eq!(it.error("error-path", "x/y.jpg"), "Impossibile aprire x/y.jpg");
         // Said plainly: under the start, not in brackets.
         let big = it.cannot_load("a.jpg", &format!("error-image-too-large\u{1}{}", "60000 × 60000"));

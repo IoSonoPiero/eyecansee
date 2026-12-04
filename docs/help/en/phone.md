@@ -23,9 +23,9 @@ Photos taken, deleted or moved on the phone itself while its folder is open appe
 - **"The device shows no storage"**: the phone was locked or set to charging only when it was connected. Unlock it and choose File transfer: EyeCanSee tries again by itself every 2 seconds.
 - **"The device was not found"**: the phone is reconnecting (it does so when you choose File transfer) or was unplugged. EyeCanSee tries again by itself every 2 seconds.
 - **"EyeCanSee cannot open the device"**: another program is using the phone. If the desktop had connected it, EyeCanSee switches to that connection by itself (slower). Otherwise close the file manager and the other programs using the phone and press **F5**, or unplug the phone, plug it back in, choose File transfer and open it in EyeCanSee first.
-- **"Opened through the file manager: slower"**: the direct connection failed and EyeCanSee uses the desktop's connection. In folders with hundreds of files it makes about one thumbnail per second.
+- **"The phone is open through the file manager, which is slower"**: the direct connection failed and EyeCanSee uses the desktop's connection. In folders with hundreds of files it makes about one thumbnail per second.
 - A phone that does not answer a request: the status bar says so, with the seconds and the file. EyeCanSee carries on by itself as soon as the phone answers.
-- **"Please wait: the phone is writing …"**, in the status bar while that phone is open: the phone is writing a big file and does not respond until it is done, so its folders open only then. The folders on the computer open at once.
+- **"The phone is writing …"**, in the status bar while that phone is open: the phone is writing a big file and does not respond until it is done, so its folders open only then. The folders on the computer open at once.
 
 ## Big files: through the computer
 

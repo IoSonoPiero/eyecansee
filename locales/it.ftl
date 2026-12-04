@@ -8,7 +8,7 @@ folder-empty = Questa cartella non contiene immagini né sottocartelle
 cannot-load =
     Impossibile aprire { $file }
     { $error }
-video-no-mpv = Per i video serve libmpv, che non è stata trovata. Installare il pacchetto con libmpv: mpv-libs su Fedora, libmpv2 su Debian, Ubuntu e openSUSE (libmpv1 su Ubuntu 22.04), mpv su Arch.
+video-no-mpv = Per i video manca libmpv: installa mpv-libs (Fedora), libmpv2 (Debian, Ubuntu, openSUSE; libmpv1 su Ubuntu 22.04) o mpv (Arch).
 video-component-title = Motore video
 video-component-restart-needed = Il motore video è scaricato, ma non è stato possibile avviarlo. Di solito basta riavviare EyeCanSee.
 video-component-restart = Riavvia EyeCanSee
@@ -64,9 +64,9 @@ video-stalled =
     Da 20 secondi non arrivano dati: il telefono o il server non risponde.
     Il video parte appena risponde. Premi Invio per tornare alle miniature.
 error-unsupported = Protocollo non supportato: **{ $detail }**
-error-no-host = L'indirizzo non contiene l'host: **{ $detail }**
+error-no-host = Nell'indirizzo manca il nome del server: **{ $detail }**
 error-path = Impossibile aprire **{ $detail }**
-error-source = Impossibile collegarsi alla sorgente: { $detail }
+error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.
 error-login-ssh = Il server **{ $detail }** ha rifiutato l'accesso.
@@ -131,8 +131,8 @@ error-trash-failed = Non è stato possibile spostare l'originale nel cestino: l'
     ({ $detail })
 error-replaced-trash = **"{ $name }"**, già presente, non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
-error-bad-name = Il nome di **"{ $detail }"** non si può leggere (non è UTF-8 valido).
-    Rinominalo nel gestore dei file per aprirlo.
+error-bad-name = Il nome di **"{ $detail }"** ha caratteri che EyeCanSee non sa leggere.
+    Rinominalo nel file manager per aprirlo.
 error-image-too-large = L'immagine è troppo grande: { $detail } pixel, mentre EyeCanSee apre immagini fino a 512 megapixel.
 view-too-large-title = Immagine troppo grande per la memoria
 view-too-large-ask =
@@ -229,7 +229,7 @@ drag-items = { $n ->
 drag-move = Sposta in **{ $dir }**
 drag-copy = Copia in **{ $dir }**
 drag-busy = **C'è una copia in corso**: aspetta che finisca, poi trascina di nuovo.
-drag-out-local = Negli altri programmi vanno **solo i file del computer**: **copia prima questi sul computer**, poi trascinali da lì.
+drag-out-local = In altri programmi si trascinano **solo i file del computer**: **copiali prima sul computer**.
 transfer-why-pc = Perché passa dal computer?
 # Il titolo della sezione della pagina phone.md della guida che apre `transfer-why-pc`: le stesse parole.
 transfer-why-pc-section = File grandi: passano dal computer
@@ -406,21 +406,23 @@ list-more-images = { $n ->
     [one] e un'altra
    *[other] e altre { $n }
 }
-error-phone-left = EyeCanSee ha smesso di aspettare il telefono, che lavorava ancora su **{ $detail }**. Se il telefono finisce da solo, la copia può restare sul telefono. Finché lavora non risponde.
+error-phone-left = Il telefono lavora ancora su **{ $detail }**: EyeCanSee ha smesso di aspettarlo.
+    Finché lavora non risponde; se finisce, la copia può restare sul telefono.
 error-phone-copy-unseen = Il telefono ha copiato **{ $detail }**, ma ci ha messo più di quanto Windows aspetta, e Windows non mostra la copia. Scollega e ricollega il telefono, poi controlla se la copia c'è: se manca, rifalla.
-error-phone-copy-lost = Il telefono ci ha messo più di quanto Windows aspetta per copiare **{ $detail }**, e Windows non mostra quello che il telefono fa. Aspetta qualche minuto, scollega e ricollega il telefono, poi controlla se la copia c'è: se manca, rifalla.
+error-phone-copy-lost = Non si sa se la copia di **{ $detail }** è riuscita: il telefono ci ha messo più di quanto Windows aspetta.
+    Aspetta qualche minuto, scollega e ricollega il telefono, poi controlla se la copia c'è: se manca, rifalla.
 error-copy-not-made = Il telefono non ha fatto la copia di **{ $detail }**: l'originale non è stato toccato.
 error-copy-not-whole = La copia di **{ $detail }** non è arrivata intera: l'originale non è stato toccato.
 error-pc-space = Non c'è abbastanza spazio libero su questo computer per **{ $detail }**: un file grande dentro il telefono passa da qui. Libera un po' di spazio e riprova.
 error-phone-full = Il telefono non ha accettato il file: la memoria è piena, oppure il file è troppo grande per lei (su una scheda di memoria FAT32 un file deve restare sotto i 4 GB).
 error-phone-space = Non c'è abbastanza spazio libero sul telefono per **{ $detail }**.
-error-move-same-item = Quello che sostituirebbe è questo stesso elemento, raggiunto da un'altra strada: **{ $detail }**
-    Lo spostamento si è fermato, e l'elemento è rimasto com'era.
-error-move-not-told = Non si può sapere se quello che sostituirebbe è questo stesso elemento: **{ $detail }**
-    Lo spostamento si è fermato prima di cancellarlo: è stato copiato, ed è rimasto anche dove era.
+error-move-same-item = Spostamento fermato: **{ $detail }** sostituirebbe se stesso, raggiunto da un'altra strada.
+    L'elemento è rimasto com'era.
+error-move-not-told = Spostamento fermato prima di cancellare **{ $detail }**: è stato copiato ed è rimasto anche dove era.
+    EyeCanSee non poteva sapere se l'elemento da sostituire era lo stesso.
 error-paste-inside = Una cartella non può andare dentro sé stessa: **{ $detail }**
 error-cancelled = Annullato.
-error-too-deep = Troppe cartelle una dentro l'altra, quindi la copia si è fermata: **{ $detail }**
+error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
 about-tagline = Visualizzatore, gestore ed editor di foto, video, modelli 3D e disegni CAD per Linux e Windows
@@ -481,7 +483,7 @@ status-phone-working = Il telefono sta { $what ->
         [move] spostando
        *[other] copiando
     } { $name } ({ $s } s)…
-status-phone-deaf = Attendi: il telefono sta scrivendo **{ $name }**. Le sue cartelle si aprono quando ha finito.
+status-phone-deaf = Il telefono sta scrivendo **{ $name }**: le sue cartelle si aprono quando ha finito.
 status-phone-waiting = Il telefono non risponde da { $s } s ({ $name }): aspetto…
 status-phone-waiting-open = Il telefono non risponde da { $s } s: aspetto…
 status-phone-stalled = Windows non comunica col telefono da { $s } s: stacca e ricollega il cavo, oppure aspetta
@@ -502,9 +504,9 @@ phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phon
 status-copied = { $n } copiati: Ctrl + V per incollare
 device-unplugged = Dispositivo scollegato: { $name }. Ora è aperta la cartella home.
 status-cut = { $n } tagliati: Ctrl + V per spostare
-status-temp-copy = Questo file è una copia temporanea fatta da Windows (per esempio di una foto del telefono), non l'originale: non si può salvarci sopra. Usa Salva come… per tenere le modifiche.
+status-temp-copy = Copia temporanea fatta da Windows, non l'originale: per tenere le modifiche usa Salva come…
 status-taken-from-gvfs = Il telefono ora è aperto in EyeCanSee. Per aprirlo nel file manager, chiudi EyeCanSee.
-status-through-mount = Aperto tramite il gestore dei file: più lento. Accesso diretto non riuscito: { $detail }
+status-through-mount = Il telefono è aperto tramite il file manager, che è più lento ({ $detail })
 status-marked = Selezionati: { $n } ({ $size })
 decimal-separator = ,
 date-format = %d/%m/%Y %H:%M
@@ -571,7 +573,8 @@ devices = Dispositivi
 servers = Server
 this-computer = Questo computer
 device-mount-hint = Non montata ({ $device }): clic per montarla e aprirla
-error-mount = Impossibile montare la partizione: { $detail }
+error-mount = Impossibile aprire il disco.
+    ({ $detail })
 opt-purge = Svuota la cache miniature…
 opt-purge-confirm = Eliminare { $n } miniature ({ $mb } MB)?
 
@@ -706,9 +709,9 @@ rename-ok = Rinomina
 rename-bad = Nome non valido
 rename-taken = Nella cartella c'è già un elemento con questo nome
 error-exists = Esiste già un elemento con questo nome: **{ $detail }**
-error-save-temp-copy = Non salvata sopra se stessa: questo file è una copia temporanea fatta da Windows, non l'originale (per esempio la foto sul telefono).
+error-save-temp-copy = Questo file è una copia temporanea fatta da Windows, non l'originale (per esempio la foto sul telefono).
     ({ $detail })
-error-save-gvfs = Non salvata sopra se stessa: questa cartella è aperta tramite il file manager (gvfs), dove sostituire un file può far perdere l'originale.
+error-save-gvfs = La cartella è aperta tramite il file manager, dove sostituire un file può far perdere l'originale.
     ({ $detail })
 error-rename-unsupported = Questa sorgente non può rinominare questo elemento.
     ({ $detail })
@@ -870,8 +873,8 @@ convert-turned = { $turn ->
    *[flip-h-ccw] riflessa orizzontalmente e ruotata di 90° in senso antiorario nel visore
 }
 model-triangles = { $n } triangoli
-model-node-again = Una parte del modello compare più volte nella sua gerarchia, cosa che glTF non permette: mostrata una volta sola
-model-node-again-saved = { $name }: una parte del modello compariva più volte nella sua gerarchia; il file nuovo la contiene una volta sola
+model-node-again = Una parte del modello è mostrata una volta sola: il file la ripete in un modo che glTF non permette
+model-node-again-saved = { $name }: una parte del modello era ripetuta in un modo che glTF non permette; il file nuovo la contiene una volta sola
 error-gltf-bin-missing = Manca il file con i dati del modello: **{ $detail }**
 error-gltf-bin-outside = Il file con i dati del modello non viene letto: EyeCanSee non legge file fuori dalla cartella del modello né da internet.
     { "**" }{ $detail }**
@@ -1478,7 +1481,8 @@ edit-pick-three = 3×3
 edit-pick-five = 5×5
 edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Scegli il punto dello schermo nella finestra del sistema.
-edit-pick-failed = Il sistema non ha dato il colore: { $detail }
+edit-pick-failed = Impossibile prendere il colore dallo schermo.
+    ({ $detail })
 edit-result-failed = Non è stato possibile creare l'immagine modificata: { $detail }
 edit-result-failed-alone = Non è stato possibile creare l'immagine modificata.
 edit-tip-pick = Clic sull'immagine per prenderne il colore; Esc annulla.
@@ -1499,7 +1503,7 @@ edit-off-no-clip = Niente da incollare: prima copia o taglia una zona.
 edit-paste-none = Negli appunti non c'è un'immagine.
 edit-paste-too-big = Non incollata: l'immagine è di { $w } × { $h } pixel, e l'editor ne accetta al massimo { $max } per lato e { $mp } megapixel in tutto.
 edit-crop-max = Il ritaglio non può essere più grande: al massimo { $w } × { $h } pixel, e { $mp } megapixel in tutto.
-edit-copy-too-large = Troppo grande per gli altri programmi: { $size } MB, il limite è 16 MB. Ctrl + V la incolla qui.
+edit-copy-too-large = Copia troppo grande per gli altri programmi ({ $size } MB, massimo 16 MB): Ctrl + V la incolla qui.
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
 edit-filters = Filtri
 edit-filters-part = Sulla zona scelta:
@@ -1514,7 +1518,7 @@ edit-filter-contrast = Contrasto
 edit-filter-done = Fatto
 edit-filter-done-hint = Il filtro è già applicato: resta così e finisce nel file con Salva copia. Un clic sul filtro lo riapre per modificarlo.
 edit-filter-amount = Intensità
-edit-filter-not-cover = Sfoca e Pixel grossi non bastano per nascondere testi o numeri sensibili: con poca intensità si leggono, o si possono ricostruire. Per quelli usa Copertura (B).
+edit-filter-not-cover = Per testi o numeri sensibili usa Copertura (B): Sfoca e Pixel grossi non li nascondono davvero.
 edit-text-curve = Su una curva
 edit-text-curve-hint = Il testo segue una linea: trascina il punto di mezzo per curvarla, i capi per allungarla o ruotarla.
 edit-outline = Contorno
@@ -1655,7 +1659,7 @@ edit-leave-new = L'immagine nuova **{ $name }** non è ancora salvata.
 
     { "**" }Salva** e **Salva come…** scelgono dove salvarla e in quale formato.
     { "**" }Non salvare** la perde.
-edit-temp-copy = Questa immagine è una copia temporanea che Windows ha fatto di un file del telefono o di un altro dispositivo: una copia accanto a lei potrebbe essere cancellata da Windows. Scegli dove salvarla.
+edit-temp-copy = Copia temporanea fatta da Windows: scegli dove salvarla, perché Windows potrebbe cancellare ciò che salvi accanto.
 edit-remote-phone = L'immagine si modifica in una copia su questo computer: Salva manda il risultato al telefono.
 edit-remote-server = L'immagine si modifica in una copia su questo computer: Salva manda il risultato al server.
 edit-open-later = { $name } si apre quando chiudi l'editor.
@@ -2319,8 +2323,7 @@ off-save-played = Niente da salvare: prima ruota il video; i file audio non si m
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
 off-undo-nothing = Nessuno spostamento o copia di file da annullare.
-off-undo-remote = L'ultimo spostamento o copia era con un telefono o un server.
-    Si annullano solo quelli tra cartelle di questo computer.
+off-undo-remote = Non si può annullare: l'ultima copia o spostamento era con un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
 off-trash-clip = Gli elementi del cestino non si tagliano né si copiano: prima ripristinali.
 off-trash-rename = Gli elementi del cestino non si rinominano: prima ripristinali.

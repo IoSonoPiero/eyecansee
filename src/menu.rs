@@ -429,7 +429,7 @@ fn phone_line(base: &str, deaf: Option<(String, String)>, waiting: Option<(Strin
 
 #[cfg(test)]
 mod tests {
-    /// #354: "Please wait: the phone is writing NAME", from the start of the write, only while
+    /// #354: "The phone is writing NAME", from the start of the write, only while
     /// that phone is open, in place of the line of the same call that has not answered; the
     /// computer's folders say nothing. Windows's stall comes first.
     #[test]
