@@ -354,6 +354,19 @@ mod tests {
         assert_eq!(r, Err(("error-exists", "R.CR2".to_string())));
     }
 
+    /// Prova W5 (RN): only the sidecar's name taken, with other capitals: the question names the
+    /// sidecar that is there, not the photo, which is not.
+    #[test]
+    fn a_taken_sidecar_is_told_as_it_is_there() {
+        let f = Folder::new("restore-side-case");
+        f.put("d/R.CR2.XMP", "stray");
+        f.put(&format!("d/{TRASH_DIR}/r.CR2"), "raw");
+        f.put(&format!("d/{TRASH_DIR}/r.CR2.xmp"), "dt");
+        let trashed = format!("d/{TRASH_DIR}/r.CR2");
+        let r = f.rt.block_on(restore(&f.op, &trashed, Conflict::Ask, &mut Folders::new()));
+        assert_eq!(r, Err(("error-exists", "R.CR2.XMP".to_string())));
+    }
+
     /// Deleted for good: the sidecars too; a photo without one as before.
     #[test]
     fn deleted_for_good() {
