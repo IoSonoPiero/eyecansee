@@ -203,12 +203,12 @@ impl App {
 
     /// M in the viewer of a video.
     pub(crate) fn toggle_mute(&mut self) {
-        let Some(Playing { player: Ok(p), .. }) = &self.video else { return };
+        let Some(Playing { player: Ok(p), back, .. }) = &mut self.video else { return };
         if !p.has_audio() {
             return;
         }
         self.settings.video_mute = !self.settings.video_mute;
-        p.set_mute(self.settings.video_mute);
+        back.set_mute(p, self.settings.video_mute);
     }
 
     pub(crate) fn video_view(&mut self, ui: &mut egui::Ui, current: usize) {
@@ -287,6 +287,7 @@ impl App {
                 Ask::Chapter(on) => self.video_chapter(on),
                 Ask::Speed(speed) => self.video_speed(speed),
                 Ask::Full => self.full_screen_act(ctx),
+                Ask::Mute => self.toggle_mute(),
             }
         }
     }

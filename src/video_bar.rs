@@ -47,6 +47,8 @@ pub(crate) enum Ask {
     Speed(f64),
     /// Full screen in or out, as F11 (#374).
     Full,
+    /// Sound off or on, as M.
+    Mute,
 }
 
 /// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
@@ -76,7 +78,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
                 Part::Time if time_label(ui, time.clone(), widths.time, i18n, bar) => asks.push(Ask::TimeLeft),
                 Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), widths.end.unwrap_or(0.0), bar.now),
                 Part::Timeline(width) if timeline(ui, player, (pos, length), width, chapters, i18n) => asks.push(Ask::Sought),
-                Part::Mute => mute_button(ui, player, &mut *mute, i18n),
+                Part::Mute if mute_button(ui, player, *mute, i18n) => asks.push(Ask::Mute),
                 Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
                 Part::Speed => asks.extend(speed_menu(ui, speed, shown_speed.clone(), widths.speed, i18n).map(Ask::Speed)),
                 Part::Full if full_button(ui, bar.full == Some(true), i18n) => asks.push(Ask::Full),
@@ -312,16 +314,14 @@ fn shown_position(pos: f64, length: f64, ended: bool) -> f64 {
     if ended && length > 0.0 { length } else { pos }
 }
 
-/// Sound off and on; off, not hidden, for a video without sound (and while it loads).
-fn mute_button(ui: &mut egui::Ui, player: &mpv::Player, mute: &mut bool, i18n: &I18n) {
+/// Sound off and on: true when clicked. Off, not hidden, for a video without sound (and while it
+/// loads).
+fn mute_button(ui: &mut egui::Ui, player: &mpv::Player, mute: bool, i18n: &I18n) -> bool {
     let audio = player.has_audio();
-    let (icon, tip) = if *mute { (crate::icons::Line::Mute, "video-unmute") } else { (crate::icons::Line::Volume, "video-mute") };
+    let (icon, tip) = if mute { (crate::icons::Line::Mute, "video-unmute") } else { (crate::icons::Line::Volume, "video-mute") };
     let tip = if audio { i18n.t(tip) } else { i18n.t("video-no-audio") };
     let button = ui.add_enabled(audio, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, ICON, LIGHT)));
-    if button.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
-        *mute = !*mute;
-        player.set_mute(*mute);
-    }
+    button.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked()
 }
 
 /// The volume's slider, a mark every 10, the volume after it, in the light grey of the bar in both

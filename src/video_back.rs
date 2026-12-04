@@ -86,6 +86,15 @@ impl Buffer {
         self.fill = Some(Fill { target, landed: false, sent: None, started: Instant::now(), was_muted });
     }
 
+    /// Sound off or on (M, the bar's button): while filling the sound stays off, and it is what
+    /// it goes back to at the end (it went back to the sound before, whatever M had chosen).
+    pub(crate) fn set_mute(&mut self, player: &mpv::Player, muted: bool) {
+        match &mut self.fill {
+            Some(f) => f.was_muted = muted,
+            None => player.set_mute(muted),
+        }
+    }
+
     /// . pressed: the frame after, kept; `false` when mpv steps (none kept after it).
     pub(crate) fn forward(&mut self, player: &mpv::Player) -> bool {
         match self.shown {
