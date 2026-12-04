@@ -90,7 +90,8 @@ async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], na
     if let Store::Mtp(_) = op {
         taken.extend(names.into_iter().filter(|n| n != own && !side_names.contains(n)));
     }
-    let chosen = free_pair(|n| taken.contains(n), own, &side_names);
+    // A name with other capitals is taken: `to_trash_folder` would give the photo another name.
+    let chosen = free_pair(|n| is_taken(&taken, n), own, &side_names);
     op.to_trash_folder(path, &chosen).await?;
     for (s, n) in sides.iter().zip(&side_names) {
         op.to_trash_folder(s, &renamed(own, n, &chosen)).await?;
@@ -222,14 +223,17 @@ fn moved(run: &mut Folders, done: &[(String, String)]) {
 /// Renames `path` to `new_name`, its sidecars with it. A sidecar's new name taken by another file
 /// stops it before anything is renamed; a sidecar that cannot be renamed puts back what was.
 pub async fn rename(op: &Store, path: &str, new_name: &str) -> Result<String, Error> {
-    let (sides, names) = of(op, path, &mut Folders::new()).await;
+    let (sides, mut names) = of(op, path, &mut Folders::new()).await;
     if sides.is_empty() {
         return op.rename(path, new_name).await;
     }
     let (dir, own) = (parent(path), name(path));
     let side_names = names_of(&sides);
     let targets: Vec<String> = side_names.iter().map(|s| renamed(own, s, new_name)).collect();
-    if let Some(t) = targets.iter().find(|t| names.contains(*t) && !side_names.contains(*t)) {
+    // A name with other capitals is taken, but not by the photo's own sidecars (a rename of the
+    // capitals only).
+    names.retain(|n| !side_names.contains(n));
+    if let Some(t) = targets.iter().find(|t| is_taken(&names, t)) {
         return Err(("error-exists", format!("{dir}{t}")));
     }
     let to = op.rename(path, new_name).await?;
