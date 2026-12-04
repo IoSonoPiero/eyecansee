@@ -105,4 +105,41 @@ mod tests {
         assert_eq!(working().map(|(w, n, s)| (w, n, s >= 5)), Some(("move".to_string(), "v.mp4".to_string(), true)));
         *WAITING.lock().unwrap() = old;
     }
+
+    /// WT (audit 17/11, 2.32): two phones answering a call each. The status bar's line names the
+    /// call of the phone waiting longest, and it stays there when the other phone answers: one
+    /// call for all the phones named the other phone's file, and the first answer dropped both.
+    /// No phone: `Phone::new` opens nothing, and the calls end when the test lets them.
+    #[test]
+    fn two_phones_keep_each_their_call() {
+        let _one = super::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let named = || waiting(0).map(|(name, _, what)| (name, what));
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (a, b) = (std::sync::Arc::new(crate::mtp::Phone::new("wt-test-a")), std::sync::Arc::new(crate::mtp::Phone::new("wt-test-b")));
+            let call = |phone: std::sync::Arc<crate::mtp::Phone>, what: &'static str, path: &'static str| {
+                let (started, on) = tokio::sync::oneshot::channel::<()>();
+                let (end, ended) = tokio::sync::oneshot::channel::<()>();
+                let task = tokio::spawn(async move {
+                    phone
+                        .queued(what, path, async move {
+                            let _ = started.send(());
+                            let _ = ended.await;
+                        })
+                        .await
+                });
+                (on, end, task)
+            };
+            let (on_a, end_a, task_a) = call(a, "delete", "DCIM/a.jpg");
+            on_a.await.unwrap();
+            let (on_b, end_b, task_b) = call(b, "names", "Pictures/b.jpg");
+            on_b.await.unwrap();
+            assert_eq!(named(), Some(("a.jpg".to_string(), "delete".to_string())), "the phone waiting longest");
+            end_b.send(()).unwrap();
+            task_b.await.unwrap();
+            assert_eq!(named(), Some(("a.jpg".to_string(), "delete".to_string())), "the other phone answered");
+            end_a.send(()).unwrap();
+            task_a.await.unwrap();
+        });
+        assert_eq!(named(), None, "both answered");
+    }
 }
