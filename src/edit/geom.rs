@@ -346,6 +346,37 @@ pub fn outside(o: &Obj, angle: f32, crop: crate::rotate::Crop) -> bool {
     !(l - reach < crop.cx + hw && r + reach > crop.cx - hw && t - reach < crop.cy + hh && b + reach > crop.cy - hh)
 }
 
+/// `new`, made again by a drag (drawn, moved, resized) from what was `old`, with `old`'s preview
+/// until its own is made: a highlighter or a magnifier being drawn was empty until let go, one
+/// moved showed the part it came from.
+pub fn redrawn(old: &mut Obj, mut new: Obj) -> Obj {
+    if let (Some(from), Some(to)) = (old.shape.preview_mut(), new.shape.preview_mut()) {
+        *to = std::mem::take(from);
+    }
+    new
+}
+
+/// A step placed with a click at `at` on an image shown turned by `angle`: upright on the screen,
+/// as wide as `style.width`, numbered `n`.
+pub fn step(at: Pt, n: u32, angle: f32, style: Style) -> Obj {
+    Obj { shape: Shape::Step { area: Area { centre: at, w: style.width, h: style.width, rot: -angle }, n }, style }
+}
+
+/// A stamp placed with a click at `at`, as `step`, its icon that of the style.
+pub fn stamp(at: Pt, angle: f32, style: Style) -> Obj {
+    Obj { shape: Shape::Stamp(Area { centre: at, w: style.width, h: style.width, rot: -angle }), style }
+}
+
+/// A stroke drawn by hand with the pointer now at `p`: the point added when it is at least
+/// `step` from the last one (a pointer that hardly moved would add a crowd of points).
+pub fn pen_to(o: &mut Obj, p: Pt, step: f32) {
+    if let Shape::Pen(points) = &mut o.shape
+        && points.last().is_none_or(|q| (p.x - q.x).hypot(p.y - q.y) >= step)
+    {
+        points.push(p);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,37 +475,6 @@ mod tests {
         // A spotlight darkens the rest, the result too: never outside.
         let spot = Obj { shape: Shape::Spotlight(Area { centre: Pt::new(-50.0, 0.0), w: 4.0, h: 4.0, rot: 0.0 }), style: Style::default() };
         assert!(!outside(&spot, 0.0, crop));
-    }
-}
-
-/// `new`, made again by a drag (drawn, moved, resized) from what was `old`, with `old`'s preview
-/// until its own is made: a highlighter or a magnifier being drawn was empty until let go, one
-/// moved showed the part it came from.
-pub fn redrawn(old: &mut Obj, mut new: Obj) -> Obj {
-    if let (Some(from), Some(to)) = (old.shape.preview_mut(), new.shape.preview_mut()) {
-        *to = std::mem::take(from);
-    }
-    new
-}
-
-/// A step placed with a click at `at` on an image shown turned by `angle`: upright on the screen,
-/// as wide as `style.width`, numbered `n`.
-pub fn step(at: Pt, n: u32, angle: f32, style: Style) -> Obj {
-    Obj { shape: Shape::Step { area: Area { centre: at, w: style.width, h: style.width, rot: -angle }, n }, style }
-}
-
-/// A stamp placed with a click at `at`, as `step`, its icon that of the style.
-pub fn stamp(at: Pt, angle: f32, style: Style) -> Obj {
-    Obj { shape: Shape::Stamp(Area { centre: at, w: style.width, h: style.width, rot: -angle }), style }
-}
-
-/// A stroke drawn by hand with the pointer now at `p`: the point added when it is at least
-/// `step` from the last one (a pointer that hardly moved would add a crowd of points).
-pub fn pen_to(o: &mut Obj, p: Pt, step: f32) {
-    if let Shape::Pen(points) = &mut o.shape
-        && points.last().is_none_or(|q| (p.x - q.x).hypot(p.y - q.y) >= step)
-    {
-        points.push(p);
     }
 }
 
