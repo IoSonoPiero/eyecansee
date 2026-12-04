@@ -215,6 +215,49 @@ fn rows_read(y0: f32, span: f32, reach: f32, height: u32) -> (i32, u32) {
     (first, (end - first).max(1) as u32)
 }
 
+/// One pass of the filter, as the shader's `Pass` takes it (its width and kernel apart).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PassAt {
+    /// In the input's pixels: where the first output pixel's footprint starts, and how many
+    /// input pixels an output pixel covers, along the axis filtered.
+    origin: f32,
+    step: f32,
+    /// 0: along x (rows), 1: along y (columns).
+    axis: u32,
+    /// Added to the other coordinate (the first row read by the rows pass).
+    offset: i32,
+    /// The input's last pixel.
+    last: [i32; 2],
+}
+
+/// Where the two passes read: how many rows of the picture the rows pass reads (`rows_read`;
+/// the first is its `offset`), and each pass.
+#[derive(Debug, PartialEq)]
+struct Plan {
+    rows: u32,
+    passes: [PassAt; 2],
+}
+
+/// The filter's width for `step` input pixels per output pixel: Mitchell at its own width, the
+/// wider one is Lanczos' (see the module's comment).
+fn filter_width(step: f32, mitchell: bool) -> f32 {
+    if mitchell { step.max(1.0) } else { width(step) }
+}
+
+/// The two passes for the part `uv` (0 to 1) of a texture `size` made `out` pixels: no graphics
+/// card, so that it can be tested.
+fn plan(size: [u32; 2], uv: egui::Rect, out: [u32; 2], mitchell: bool) -> Plan {
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    let (x0, y0) = (uv.min.x * w, uv.min.y * h);
+    let (sx, sy) = (uv.width() * w / out[0] as f32, uv.height() * h / out[1] as f32);
+    // The rows the columns pass reads: the footprint and the filter's reach.
+    let reach = LOBES * filter_width(sy, mitchell);
+    let (first, rows) = rows_read(y0, uv.height() * h, reach, size[1]);
+    let rows_pass = PassAt { origin: x0, step: sx, axis: 0, offset: first, last: [w as i32 - 1, h as i32 - 1] };
+    let columns_pass = PassAt { origin: y0 - first as f32, step: sy, axis: 1, offset: 0, last: [out[0] as i32 - 1, rows as i32 - 1] };
+    Plan { rows, passes: [rows_pass, columns_pass] }
+}
+
 /// The two passes' pictures of one picture drawn this frame, kept from frame to frame and grown
 /// when needed.
 struct Slot {
@@ -375,15 +418,8 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     let filter = crate::mipmap::filter();
     let mitchell = filter == crate::settings::SmoothFilter::Mitchell;
     let source: &egui::TextureHandle = if filter == crate::settings::SmoothFilter::Halves { pic.texture_at(scale) } else { pic };
-    // Mitchell at its own width: the wider one is Lanczos' (see the module's comment).
-    let width = |step: f32| if mitchell { step.max(1.0) } else { width(step) };
     let texture = s.rs.renderer.read().texture(&source.id())?.texture.clone()?;
-    let (w, h) = (texture.width() as f32, texture.height() as f32);
-    let (x0, y0) = (uv.min.x * w, uv.min.y * h);
-    let (sx, sy) = (uv.width() * w / out[0] as f32, uv.height() * h / out[1] as f32);
-    // The rows the columns pass reads: the footprint and the filter's reach.
-    let reach = LOBES * width(sy);
-    let (first, rows) = rows_read(y0, uv.height() * h, reach, texture.height());
+    let Plan { rows, passes } = plan([texture.width(), texture.height()], uv, out, mitchell);
     if rows > max {
         return None;
     }
@@ -397,12 +433,12 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     if matches!(ask, Ask::Kept | Ask::Waits | Ask::Plain) {
         return (ask != Ask::Plain).then(|| (s.slots[slot].id, extent(&s.slots[slot].out.0)));
     }
-    let pass = |origin: f32, step: f32, axis: u32, offset: i32, last: [i32; 2]| {
+    let pass = |p: &PassAt| {
         let mut b = Vec::with_capacity(32);
-        for v in [origin, step, width(step)] {
+        for v in [p.origin, p.step, filter_width(p.step, mitchell)] {
             b.extend(v.to_le_bytes());
         }
-        for v in [axis as i32, offset, mitchell as i32, last[0], last[1]] {
+        for v in [p.axis as i32, p.offset, mitchell as i32, p.last[0], p.last[1]] {
             b.extend(v.to_le_bytes());
         }
         b
@@ -410,8 +446,8 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     let s = guard.as_mut()?;
     let slot = &s.slots[slot];
     let queue = &s.rs.queue;
-    queue.write_buffer(&slot.uniforms[0], 0, &pass(x0, sx, 0, first, [w as i32 - 1, h as i32 - 1]));
-    queue.write_buffer(&slot.uniforms[1], 0, &pass(y0 - first as f32, sy, 1, 0, [out[0] as i32 - 1, rows as i32 - 1]));
+    queue.write_buffer(&slot.uniforms[0], 0, &pass(&passes[0]));
+    queue.write_buffer(&slot.uniforms[1], 0, &pass(&passes[1]));
     let source_view = texture.create_view(&Default::default());
     let bind = |view: &wgpu::TextureView, uniforms: &wgpu::Buffer| {
         s.rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -824,6 +860,7 @@ mod tests {
         assert_eq!(rows_read(100.0, 50.0, 4.5, 8192), (95, 60));
         assert_eq!(rows_read(8100.0, 92.0, 30.0, 8192), (8070, 122));
     }
+
 
     /// Audit 4.10: a slot made for a large picture (a photo of 8192 × 5462 fitted to a window of
     /// 1920 × 1080: the rows pass 1792 × 5632, 8 bytes a pixel, 80 MB) is made again smaller when a
