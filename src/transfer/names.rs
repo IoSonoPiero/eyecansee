@@ -56,14 +56,11 @@ impl Names {
     }
 
     /// The item there that a pasted item named `n` runs into, or one of its sidecars named
-    /// `sides`, by its name as it is there (`taken_as`, as Restore tells it); `None`: nothing in
-    /// the way.
+    /// `sides`, by its name as it is there (`taken_as`, as Restore tells it): the photo's first,
+    /// else the first sidecar's; `None`: nothing in the way.
     pub(super) fn in_the_way(&self, n: &str, sides: &[&str]) -> Option<String> {
         let there = |m: &str| self.contains(m).then(|| taken_as(&self.exact, m)).flatten();
-        match there(n) {
-            Some(t) => Some(t.to_string()),
-            None => sides.iter().any(|s| self.contains(s)).then(|| n.to_string()),
-        }
+        std::iter::once(n).chain(sides.iter().copied()).find_map(there).map(str::to_string)
     }
 
     pub(super) fn insert(&mut self, n: String) {

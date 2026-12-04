@@ -1024,7 +1024,9 @@ mod tests {
         let clip = |paths: &[&str], cut, base: &str| Clip { op: op.clone(), base: base.to_string(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
         rt.block_on(async {
             let c = clip(&["a/p.CR2", "a/q.jpg"], false, &base);
-            assert_eq!(conflicts(&c, &op, &base, "b/").await.unwrap(), named(&["a/p.CR2", "a/q.jpg"]));
+            // q.jpg told by its sidecar there, the only one in the way.
+            let taken = vec![("a/p.CR2".to_string(), "p.CR2".to_string()), ("a/q.jpg".to_string(), "q.jpg.xmp".to_string())];
+            assert_eq!(conflicts(&c, &op, &base, "b/").await.unwrap(), taken);
             let both = HashMap::from([("a/p.CR2".to_string(), Choice::KeepBoth), ("a/q.jpg".to_string(), Choice::KeepBoth)]);
             let p = Progress::default();
             run(&c, &op, &base, "b/", &both, &p).await.1.unwrap();
@@ -1041,7 +1043,7 @@ mod tests {
             assert!(!files("a").iter().any(|(n, _)| n.starts_with("p.")), "{:?}", files("a"));
             // Moved on the same device over a stale sidecar: replaced.
             let c = clip(&["c/p.CR2"], true, &base);
-            assert_eq!(conflicts(&c, &op, &base, "d/").await.unwrap(), named(&["c/p.CR2"]));
+            assert_eq!(conflicts(&c, &op, &base, "d/").await.unwrap(), [("c/p.CR2".to_string(), "p.CR2.xmp".to_string())]);
             run(&c, &op, &base, "d/", &HashMap::new(), &Progress::default()).await.1.unwrap();
             assert_eq!(files("d"), pairs(&[("p.CR2", "raw"), ("p.CR2.xmp", "dt"), ("p.xmp", "lr")]));
             assert!(files("c").is_empty());
