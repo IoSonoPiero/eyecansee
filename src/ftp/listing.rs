@@ -136,4 +136,19 @@ mod tests {
         let marked: Vec<(&str, bool, bool)> = found.iter().map(|f| (f.name.as_str(), f.dir, f.link)).collect();
         assert_eq!(marked, [("link", true, true), ("sub", true, false)]);
     }
+
+    /// Audit 27/11 DS7 (Q2): ProFTPD ("OS.unix=symlink", "OS.unix=slink:<where>") and Pure-FTPd
+    /// ("OS.unix=slink:") write the type of a link so by default; `suppaftp` refused the line, and
+    /// the link was not seen. It is read as a link; a name with those words is not touched.
+    #[test]
+    fn os_unix_link_lines_read_as_links() {
+        for kind in ["OS.unix=symlink", "OS.unix=slink:/target", "OS.unix=slink:", "os.UNIX=SLINK:/a b"] {
+            let line = format!("modify=20261203100000;size=7;type={kind};unique=803g24;UNIX.mode=0777; link");
+            let f = parse(&line, true);
+            assert!(f.as_ref().is_some_and(|f| f.link && !f.dir && f.name == "link"), "{kind}: {f:?}");
+        }
+        let file = parse("modify=20261203100000;size=10;type=file;unique=803g1; type=OS.unix=slink:x", true).unwrap();
+        assert!(!file.link && !file.dir && file.name == "type=OS.unix=slink:x", "{file:?}");
+        assert_eq!(parse("modify=20261203100000;type=OS.unix=chardev; tty", true), None);
+    }
 }

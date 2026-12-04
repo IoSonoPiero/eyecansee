@@ -987,10 +987,11 @@ pub(crate) mod tests {
         });
     }
 
-    /// Audit 27/11 DS7, the other way of MLSD: ProFTPD (`OS.unix=symlink`, `OS.unix=slink:/…`) and
-    /// Pure-FTPd (`OS.unix=slink:`) say the link is one. `suppaftp` does not read that type, so the
-    /// line is left out (logged): the deletion does not see the link, never goes down it, and the
-    /// folder that holds it stays (RMD refused, the folder not empty).
+    /// Audit 27/11 DS7 (Q2), the other way of MLSD: ProFTPD (`OS.unix=symlink`,
+    /// `OS.unix=slink:/…`) and Pure-FTPd (`OS.unix=slink:`) say the link is one. `suppaftp` does
+    /// not read that type, and the line was left out: the deletion did not see the link and
+    /// ended with an error (RMD refused, the folder not empty). The link goes (DELE), where it
+    /// leads is not touched, and the folder goes.
     #[test]
     fn ds7_delete_with_a_link_mlsd_calls_os_unix() {
         let (target, seen) = fake::start();
@@ -1000,7 +1001,43 @@ pub(crate) mod tests {
                 let r = server.delete(&format!("{dir}/")).await;
                 println!("delete of {dir}/: {r:?}");
                 assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
-                assert!(seen.deleted(dir, "a.jpg") && !seen.deleted(dir, "link") && r.is_err(), "{dir}: {r:?}");
+                assert_eq!(r, Ok(()), "{dir}");
+                assert!(seen.deleted(dir, "a.jpg") && seen.deleted(dir, "link") && seen.deleted("", dir), "{dir}: the link or the folder is still there");
+            }
+            assert!(!seen.deleted("", "target"), "the folder where the links lead was deleted");
+        });
+    }
+
+    /// Audit 27/11 DS7 (Q2): the same links are seen in their folder, as links (to a folder,
+    /// which they lead to).
+    #[test]
+    fn ds7_os_unix_link_listed_as_a_link() {
+        let (target, _) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            for dir in ["proftpd", "proftpd-slink", "pure-ftpd"] {
+                let dir = format!("{dir}/");
+                let links: Vec<String> = server.entries(&dir).await.unwrap().into_iter().filter(|f| f.link).map(|f| f.name).collect();
+                assert_eq!(links, ["link"], "{dir}");
+                let mut kinds = server.kinds(&dir).await.unwrap();
+                kinds.sort();
+                assert_eq!(kinds, [("a.jpg".to_string(), false), ("link".to_string(), true)], "{dir}");
+            }
+        });
+    }
+
+    /// Audit 27/11 DS7 (Q2): `walk` leaves the same links out and counts them (#183), as the
+    /// other links to folders.
+    #[test]
+    fn ds7_walk_leaves_out_an_os_unix_link() {
+        let (target, _) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            for dir in ["proftpd", "proftpd-slink", "pure-ftpd"] {
+                let p = crate::transfer::Progress::default();
+                let walked = server.walk(&format!("{dir}/"), &p).await.unwrap();
+                assert_eq!(walked, [(format!("{dir}/a.jpg"), 10)], "{dir}");
+                assert_eq!(*p.links_skipped.lock().unwrap(), [format!("{dir}/link")], "{dir}");
             }
         });
     }
