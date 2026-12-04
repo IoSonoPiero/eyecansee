@@ -224,6 +224,21 @@ fn webp_meta(file: &[u8], w: u32, h: u32, alpha: bool, b: &Blocks) -> Vec<u8> {
 /// ravif (rav1e), with EXIF, colour profile and XMP (the last two through the copies of ravif and
 /// avif-serialize in vendor/).
 pub(crate) fn avif(img: &DynamicImage, o: &Options, b: &Blocks) -> Result<Vec<u8>, String> {
+    let e = avif_encoder(o, b);
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let r = if img.color().has_alpha() {
+        // Still one copy, in ravif's pixels: no way to lend ours without a crate more.
+        let px: Vec<ravif::RGBA8> = rgba8(img).pixels().map(|p| ravif::RGBA8::new(p[0], p[1], p[2], p[3])).collect();
+        e.encode_rgba(ravif::Img::new(&px[..], w, h))
+    } else {
+        let px: Vec<ravif::RGB8> = rgb8(img).pixels().map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
+        e.encode_rgb(ravif::Img::new(&px[..], w, h))
+    };
+    r.map(|r| r.avif_file).map_err(|e| e.to_string())
+}
+
+/// ravif's encoder with the options and the metadata of `o` and `b`.
+fn avif_encoder(o: &Options, b: &Blocks) -> ravif::Encoder<'static> {
     let mut e = ravif::Encoder::new()
         .with_quality(o.avif_quality as f32)
         .with_alpha_quality(o.avif_alpha_quality as f32)
@@ -239,16 +254,7 @@ pub(crate) fn avif(img: &DynamicImage, o: &Options, b: &Blocks) -> Result<Vec<u8
     if let Some(xmp) = &b.xmp {
         e = e.with_xmp(xmp.clone());
     }
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    let r = if img.color().has_alpha() {
-        // Still one copy, in ravif's pixels: no way to lend ours without a crate more.
-        let px: Vec<ravif::RGBA8> = rgba8(img).pixels().map(|p| ravif::RGBA8::new(p[0], p[1], p[2], p[3])).collect();
-        e.encode_rgba(ravif::Img::new(&px[..], w, h))
-    } else {
-        let px: Vec<ravif::RGB8> = rgb8(img).pixels().map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
-        e.encode_rgb(ravif::Img::new(&px[..], w, h))
-    };
-    r.map(|r| r.avif_file).map_err(|e| e.to_string())
+    e
 }
 
 /// `tiff` with the chosen compression; the colour profile as tag 34675, XMP as 700, IPTC as
