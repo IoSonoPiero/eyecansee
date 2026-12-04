@@ -572,6 +572,61 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// One entry of a tar made by hand (ustar): `name`, its type (`b'0'` a file, `b'1'` a hard
+    /// link, `b'2'` a link, `b'5'` a folder), where a link leads, and its body, padded to blocks.
+    fn tar_entry(name: &str, kind: u8, link: &str, body: &[u8]) -> Vec<u8> {
+        assert!(name.len() < 100 && link.len() < 100, "{name:?} does not fit a ustar header");
+        let mut header = [0u8; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[124..136].copy_from_slice(format!("{:011o}\0", body.len()).as_bytes());
+        header[156] = kind;
+        header[157..157 + link.len()].copy_from_slice(link.as_bytes());
+        header[257..263].copy_from_slice(b"ustar\0");
+        let mut entry = header.to_vec();
+        entry.extend(body);
+        entry.resize(512 + body.len().div_ceil(512) * 512, 0);
+        entry
+    }
+
+    /// The names in `dir`, in order.
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// Audit 2.31 (17/11), `untar` with hostile entries: names that climb out (`../x`, `..`,
+    /// `sub/../y`), an absolute path, a name with a backslash, a link, a hard link and a folder
+    /// are all left out; nothing is written outside the folder, and the plain file after them
+    /// (behind bodies longer than one block) is still read whole. A cut archive is an error.
+    #[test]
+    fn hostile_entries_of_a_tar_left_out() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-untar-hostile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (beside, out) = (dir.join("a"), dir.join("a/out"));
+        std::fs::create_dir_all(&out).unwrap();
+        let absolute = beside.join("absolute.bin").to_string_lossy().into_owned();
+        let mut tar = Vec::new();
+        for name in ["../climbed.bin", "..", "sub/../below.bin", "./../dotted.bin", absolute.as_str(), "a\\b.bin"] {
+            tar.extend(tar_entry(name, b'0', "", &[9u8; 700]));
+        }
+        tar.extend(tar_entry("link", b'2', "../climbed.bin", b""));
+        tar.extend(tar_entry("hard", b'1', "../climbed.bin", b""));
+        tar.extend(tar_entry("folder", b'5', "", b""));
+        tar.extend(tar_entry("./libok.so", b'0', "", b"the plain file"));
+        tar.extend([0u8; 1024]);
+        let whole = super::untar(&mut &tar[..], &out);
+        let found = (names_in(&dir), names_in(&beside), names_in(&out));
+        let plain = std::fs::read(out.join("libok.so")).ok();
+        let cut = super::untar(&mut &tar[..512 + 300], &out);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(whole, Ok(()));
+        assert_eq!(found, (vec!["a".to_string()], vec!["out".to_string()], vec!["libok.so".to_string()]), "(above, beside, inside) the folder");
+        assert_eq!(plain.as_deref(), Some(&b"the plain file"[..]));
+        assert!(cut.is_err(), "a cut archive read as whole");
+    }
+
     /// `cargo test component_live -- --ignored --nocapture` with `LOCALAPPDATA`/`XDG_DATA_HOME` on
     /// a temporary folder: downloads the real component.
     #[test]
