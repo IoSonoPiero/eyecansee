@@ -241,6 +241,18 @@ mod tests {
         assert_eq!(gif_comment(&[&b"GIF89a"[..], &[1, 0, 1, 0, 0, 0, 0], &[0x21, 0xFE, 9, b'h']].concat()), None);
     }
 
+    /// The comment of a JPEG with fill bytes before its segments is read, to be copied (Q31).
+    #[test]
+    fn jpeg_comment_after_fill_bytes() {
+        let jpeg = [&[0xFF, 0xD8, 0xFF, 0xFE, 0, 8][..], b"a note", &[0xFF, 0xDA, 0, 2]].concat();
+        let filled = crate::ultrahdr::tests::with_fill(&jpeg);
+        for bytes in [&jpeg, &filled] {
+            let t = read(bytes);
+            assert_eq!(t.jpeg_comments, [b"a note"]);
+            assert_eq!(t.fields, [(Field::Comment, "a note".to_string())]);
+        }
+    }
+
     /// A PNG of a few KB with many compressed authors, each a MB once expanded, and many short
     /// ones (audit E.3, scaled down: 5000 of them asked for 5 GB): what is kept of them stays
     /// small, the chunks are still copied as they are.

@@ -127,6 +127,12 @@ pub(crate) mod tests {
         assert_eq!(of(&jpeg(85, Chroma::Grey)), Some((85, Chroma::Grey)));
     }
 
+    /// An original with fill bytes before its segments: its quality is proposed as well (Q31).
+    #[test]
+    fn read_after_fill_bytes() {
+        assert_eq!(of(&crate::ultrahdr::tests::with_fill(&jpeg(92, Chroma::Full))), Some((92, Chroma::Full)));
+    }
+
     /// Tables that are not the standard ones (here those of 80 with some values changed by
     /// a few): the nearest quality.
     #[test]

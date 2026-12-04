@@ -89,6 +89,15 @@ mod tests {
         assert!(read(&lossless).is_none_or(|got| got == d));
     }
 
+    /// An original with fill bytes before its segments: its density is read and kept (Q31).
+    #[test]
+    fn with_fill_bytes() {
+        let d = Density { unit: 1, x: 600, y: 600 };
+        let bytes = crate::ultrahdr::tests::with_fill(&jpeg_with(d));
+        assert_eq!(read(&bytes), Some(d));
+        assert_eq!(read(&again(&bytes, &jpeg_options())), Some(d));
+    }
+
     #[test]
     fn inches_72() {
         let d = Density { unit: 1, x: 72, y: 72 };

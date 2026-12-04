@@ -964,6 +964,11 @@ mod tests {
         assert_eq!(caption(&jpeg(true, &current), None).as_deref(), Some("From EXIF"));
         assert_eq!(caption(&jpeg(false, &current), None).as_deref(), Some("From XMP"));
         assert_eq!(caption(&jpeg(false, &[0; 16]), None).as_deref(), Some("From IPTC"));
+        // The same with fill bytes before the segments (Q31).
+        let fill = crate::ultrahdr::tests::with_fill;
+        assert_eq!(caption(&fill(&jpeg(false, &current)), None).as_deref(), Some("From XMP"));
+        assert_eq!(caption(&fill(&jpeg(false, &[0; 16])), None).as_deref(), Some("From IPTC"));
+        assert!(super::parse(&fill(&jpeg(true, &current))).is_some(), "EXIF");
         let sidecar = |xmp: &str| crate::sidecar::Sidecar { name: "a.xmp".into(), xmp: xmp.as_bytes().to_vec() };
         let other = xmp.replace("From XMP", "From the sidecar");
         assert_eq!(caption(&jpeg(true, &current), Some(&sidecar(&other))).as_deref(), Some("From the sidecar"));

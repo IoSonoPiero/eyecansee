@@ -498,6 +498,44 @@ pub(crate) mod tests {
         }
     }
 
+    /// `jpeg` with two fill bytes (0xFF before a marker, allowed by the JPEG standard, B.1.1.2)
+    /// before its first segment, as `FF D8 FF FF FF E1`: the offsets inside the file stay as they
+    /// were, MPF's included (Q31).
+    pub(crate) fn with_fill(jpeg: &[u8]) -> Vec<u8> {
+        [&jpeg[..2], &[0xFF, 0xFF], &jpeg[2..]].concat()
+    }
+
+    /// Fill bytes after SOI, between two segments and before the scan are passed over: each
+    /// segment starts at the 0xFF just before its marker. A file that ends in fill bytes ends the
+    /// list there (Q31).
+    #[test]
+    fn segments_pass_over_fill_bytes() {
+        let filled = [0xFF, 0xD8, 0xFF, 0xFF, 0xFF, 0xE1, 0, 4, 1, 2, 0xFF, 0xFF, 0xE2, 0, 2, 0xFF, 0xFF, 0xFF, 0xDA, 0, 2];
+        assert_eq!(segments(&filled), [(0xE1, 4, 10), (0xE2, 11, 15)]);
+        // Long enough that the first fill byte and the marker after it would fit as a length.
+        let long = [&filled[..], &[0; 70_000]].concat();
+        assert_eq!(segments(&long), [(0xE1, 4, 10), (0xE2, 11, 15)]);
+        for n in 1..=5 {
+            let cut = [&[0xFF, 0xD8, 0xFF, 0xE1, 0, 2][..], &[0xFF; 5][..n]].concat();
+            assert_eq!(segments(&cut), [(0xE1, 2, 6)], "{n} fill bytes at the end");
+        }
+        assert_eq!(segments(&[0xFF, 0xD8, 0xFF, 0xFF, 0xE1, 0]), []);
+    }
+
+    /// An Ultra HDR photo with fill bytes before its segments is known as one, and its segments
+    /// are copied to the photo written again (Q31).
+    #[test]
+    fn ultra_hdr_with_fill_bytes() {
+        let file = sample(64, 48);
+        let filled = with_fill(&file);
+        assert!(is(&file) && other_pictures(&file));
+        assert!(is(&filled) && other_pictures(&filled));
+        let out = jpeg(64, 48);
+        let kept = keep_segments(&file, out.clone(), true);
+        assert!(kept.len() > out.len() + 100, "nothing copied from the sample");
+        assert_eq!(keep_segments(&filled, out, true), kept);
+    }
+
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 4) as u8, (y * 4) as u8, 50])));
         let mut v = Vec::new();
