@@ -19,9 +19,11 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     rm -rf "$DIR" "$DESKTOP"
 else
     # When it was built, shown next to the version (test_copy::BUILT).
-    EYECANSEE_BUILT="$(date '+%Y-%m-%d %H:%M:%S')" cargo build --locked --profile prova --features test-copy
+    # The commit read before the build: one arriving while it compiles is not in the program.
     commit=$(git rev-parse --short HEAD)
     git diff --quiet HEAD || commit="$commit (with uncommitted changes)"
+    EYECANSEE_BUILT="$(date '+%Y-%m-%d %H:%M:%S')" cargo build --locked --profile prova --features test-copy
+    [[ "$(git rev-parse --short HEAD)" == "${commit%% *}" ]] || { echo "HEAD moved during the build: run it again" >&2; exit 1; }
     install -Dm755 target/prova/eyecansee "$DIR/eyecansee"
     install -Dm644 assets/eyecansee-prova.png "$DIR/eyecansee-prova.png"
     # The licences of the libraries next to the program, as in the zip: About opens them (src/licenses.rs).
