@@ -1002,7 +1002,8 @@ mod tests {
     /// another format or quality), the size of the new file gave way to a taller line with a
     /// spinner, "Working out the size…", and the note of the metadata left out went: the part
     /// under the images changed height, so the previews shrank and grew back, the page jumped.
-    /// The previews and the lines under them stay where they are, the note with them.
+    /// The previews, their titles (with the working sign beside them or not) and the lines under
+    /// them stay where they are, the note with them.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn previews_stay_in_place_while_made_again() {
@@ -1026,7 +1027,8 @@ mod tests {
             let ground = |c: egui::Color32| c == egui::Color32::from_gray(24) || c == egui::Color32::from_gray(200);
             let previews: Vec<egui::Rect> = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { ground(r.fill).then_some(r.rect) } else { None }).collect();
             assert_eq!(previews.len(), 2, "the two previews not found");
-            let lines = h.painted.iter().filter(|(t, _)| t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (t.clone(), r.min.y));
+            let titles = |t: &str| t == "Original" || t == "Converted";
+            let lines = h.painted.iter().filter(|(t, _)| titles(t) || t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (t.clone(), r.min.y));
             (previews, lines.collect::<Vec<_>>())
         };
         fn w(h: &mut Harness) -> &mut Window {
