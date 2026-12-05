@@ -27,6 +27,9 @@ impl App {
             self.paste_to = None;
         }
         let paste_to = if raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) { self.paste_to.take().map(|(dir, _)| dir) } else { None };
+        // The clipboard just read holds something else: the copy and its marks go (#384), wherever
+        // the paste goes.
+        self.forget_stale_clip(&raw_input.events);
         browser::menu_clicks(ctx, raw_input);
         box_keys::f6(ctx, raw_input);
         if self.asking_keys(ctx, raw_input) || self.box_keys(ctx, raw_input) {

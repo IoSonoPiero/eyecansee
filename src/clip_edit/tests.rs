@@ -74,3 +74,241 @@ fn greyed_with_why() {
         }
     }
 }
+
+/// Point 6: the clipboard read for a paste holds something else, or an image: the copy is stale.
+#[test]
+fn clipboard_of_another_program() {
+    let c = clip(&["a.jpg", "b.jpg"], false);
+    assert!(!stale(&c.text, &[]));
+    assert!(!stale(&c.text, &[Event::Paste(c.text.clone())]));
+    assert!(!stale(&c.text, &[Event::Paste(format!("{}\n", c.text))]));
+    assert!(stale(&c.text, &[Event::Paste("some text copied elsewhere".into())]));
+    let img = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img))]));
+    assert!(!stale(&c.text, &[Event::Copy, Event::Text("x".into())]));
+}
+
+/// The app with a.png… e.png, the cursor on a.png in the grid.
+fn five(name: &str) -> Harness {
+    let mut h = Harness::new(&folder(name, &["a.png", "b.png", "c.png", "d.png", "e.png"]));
+    h.until(|a| a.files().len() == 5, "the five files listed");
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+    h.frame(Vec::new());
+    h
+}
+
+fn path(h: &Harness, i: usize) -> String {
+    h.app.files()[i].path.clone()
+}
+
+fn copied(h: &Harness) -> Vec<String> {
+    h.app.clip.as_ref().map(|c| c.paths.clone()).unwrap_or_default()
+}
+
+/// The acts of the right-click menu of item `i` of the grid.
+fn menu_acts(h: &Harness, i: usize) -> Vec<(String, Act)> {
+    let p = path(h, i);
+    h.app.item_menu(Some(p), Some(Act::Open)).into_iter().flatten().map(|(l, _, a)| (l, a)).filter(|(_, a)| matches!(a, Act::TakeOut(_) | Act::TakeOutChosen(_))).collect()
+}
+
+fn run(h: &mut Harness, act: Act) {
+    h.app.act = Some(act);
+    h.frame(Vec::new());
+}
+
+/// #384, the case of the issue: five copied with Ctrl+A and Ctrl+C, all still selected. The right
+/// click on one takes out only that one; the clipboard gets the four left and Ctrl+V still pastes
+/// them. Two of the selected: the second item with their number. Cut files back to full colour.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_file_out_with_the_others_still_selected() {
+    if own_folder("clip_edit::tests::one_file_out_with_the_others_still_selected") {
+        return;
+    }
+    let mut h = five("clip-one-out");
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    assert_eq!(copied(&h).len(), 5);
+    let menu = menu_acts(&h, 1);
+    let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "no")]);
+    assert!(matches!(&menu[..], [(l, Act::TakeOut(p))] if *l == want && *p == path(&h, 1)), "the whole copy selected: only Take this file out: {menu:?}");
+    run(&mut h, menu[0].1.clone());
+    let b = path(&h, 1);
+    assert_eq!(copied(&h).len(), 4);
+    assert!(!h.app.clip_holds(&b), "b.png still in the copy");
+    assert_eq!(h.app.marked.len(), 5, "the selection stays as it was");
+    let text = h.copied.clone().expect("the clipboard written again");
+    assert_eq!(text.lines().count(), 4);
+    assert!(!text.contains("b.png"));
+    // No mark, no item.
+    assert!(menu_acts(&h, 1).is_empty(), "Take out on a file not in the copy");
+    // Two of the selected: c.png and d.png.
+    h.app.marked.clear();
+    for i in [2, 3] {
+        let p = path(&h, i);
+        h.app.marked.insert(p);
+    }
+    let menu = menu_acts(&h, 2);
+    let n = h.app.i18n.t_args("menu-take-out-n", &[("cut", "no"), ("n", "2")]);
+    assert!(matches!(&menu[..], [(_, Act::TakeOut(_)), (l, Act::TakeOutChosen(_))] if *l == n), "{menu:?}");
+    run(&mut h, menu[1].1.clone());
+    assert_eq!(copied(&h), [path(&h, 0), path(&h, 4)]);
+    // Ctrl+V with what the clipboard now holds pastes.
+    let text = h.copied.clone().unwrap();
+    h.frame(vec![Event::Paste(text)]);
+    assert!(h.app.paste_ask.is_some(), "Ctrl+V after taking out did not paste");
+    // While the paste asks or runs nothing is taken out.
+    assert!(h.app.take_out_all_off().is_some());
+    h.app.paste_ask = None;
+    // A cut: the item says so, and the file taken out loses the mark (back to full colour).
+    h.app.marked.clear();
+    h.frame(vec![Event::Cut]);
+    let menu = menu_acts(&h, 0);
+    let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "yes")]);
+    assert!(matches!(&menu[..], [(l, Act::TakeOut(_))] if *l == want), "{menu:?}");
+    run(&mut h, menu[0].1.clone());
+    assert!(h.app.clip.is_none(), "the last file out: no copy left");
+    assert!(!h.app.clip_holds(&path(&h, 0)));
+}
+
+/// Esc in the grid: the box of the letters first, then the filter, then everything out of the
+/// copy. Not the Esc of a window over the grid, not a repeat of the key held down.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn esc_closes_the_box_then_the_filter_then_the_copy() {
+    if own_folder("clip_edit::tests::esc_closes_the_box_then_the_filter_then_the_copy") {
+        return;
+    }
+    let mut h = five("clip-esc");
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    // The filter, then the box of the letters over it.
+    h.key_with(Key::I, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    h.frame(vec![Event::Text("png".into())]);
+    h.key(Key::Enter);
+    h.frame(Vec::new());
+    assert!(h.app.names.filter.is_some() && !h.ctx.egui_wants_keyboard_input());
+    h.frame(vec![Event::Text("b".into())]);
+    assert!(h.app.names.jump.is_some(), "the box of the letters");
+    h.key(Key::Escape);
+    assert!(h.app.names.jump.is_none() && h.app.names.filter.is_some() && copied(&h).len() == 5, "the first Esc: the box only");
+    h.key(Key::Escape);
+    assert!(h.app.names.filter.is_none() && copied(&h).len() == 5, "the second Esc: the filter only");
+    // Esc held down from the viewer it closed: its repeats in the grid do nothing.
+    let esc = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    h.app.activate(0);
+    h.until(|a| a.viewing.is_some(), "the viewer open");
+    h.frame(vec![esc(true)]);
+    assert!(h.app.viewing.is_none(), "Esc went back to the grid");
+    for _ in 0..3 {
+        h.frame(vec![esc(true)]);
+    }
+    h.frame(vec![esc(false)]);
+    assert_eq!(copied(&h).len(), 5, "a repeat of Esc took the copy out");
+    // Under a window (Rename) Esc is the window's.
+    h.app.marked.clear();
+    h.key(Key::F2);
+    h.frame(Vec::new());
+    assert!(h.app.rename.is_some(), "F2 opened Rename");
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(h.app.rename.is_none(), "Esc closed Rename");
+    assert_eq!(copied(&h).len(), 5, "Esc under Rename took the copy out");
+    // The third Esc in the grid.
+    h.key(Key::Escape);
+    assert!(h.app.clip.is_none(), "Esc in the grid did not take the copy out");
+    assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
+}
+
+/// Esc in the viewer never touches the copy: also when it leaves full screen and is held down,
+/// its repeats coming as new presses (GNOME), with Esc set to go back to the grid.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn esc_held_from_the_viewer() {
+    if own_folder("clip_edit::tests::esc_held_from_the_viewer") {
+        return;
+    }
+    let mut h = five("clip-esc-viewer");
+    h.app.settings.close_to_grid = true;
+    h.frame(vec![Event::Copy]);
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0), "a.png shown");
+    h.full = true;
+    h.frame(Vec::new());
+    let esc = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    h.frame(vec![esc(true)]);
+    assert_eq!(h.full_wanted, Some(false), "the first Esc leaves full screen");
+    h.full = false;
+    // Held: leaving full screen took the focus away and back, and egui forgot the key was down,
+    // so each repeat comes as a new press; never a release.
+    for _ in 0..4 {
+        h.frame(vec![Event::WindowFocused(false), Event::WindowFocused(true), esc(true)]);
+    }
+    assert!(h.app.viewing.is_none(), "the held Esc went back to the grid, as before");
+    assert_eq!(copied(&h).len(), 1, "the Esc held from the viewer took the copy out");
+    // Let go, then pressed again in the grid.
+    h.frame(vec![esc(false)]);
+    h.key(Key::Escape);
+    assert!(h.app.clip.is_none(), "Esc pressed again in the grid");
+}
+
+/// The Edit menu's two entries, greyed out with why; Take everything out says how many in the
+/// status bar and leaves the clipboard as it is.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn edit_menu_entries() {
+    if own_folder("clip_edit::tests::edit_menu_entries") {
+        return;
+    }
+    let mut h = five("clip-edit-menu");
+    let t = |h: &Harness, id| Some(h.app.i18n.t(id));
+    assert_eq!(h.app.take_out_all_off(), t(&h, "off-clip-empty"));
+    assert_eq!(h.app.take_out_chosen_off(), t(&h, "off-clip-empty"));
+    h.frame(vec![Event::Copy]);
+    assert_eq!(copied(&h), [path(&h, 0)]);
+    assert_eq!(h.app.take_out_chosen_off(), None, "a.png selected and copied");
+    h.app.selected = 1;
+    assert_eq!(h.app.take_out_chosen_off(), t(&h, "off-clip-none-chosen"));
+    assert_eq!(h.app.take_out_all_off(), None);
+    h.app.selected = 0;
+    run(&mut h, Act::TakeOutChosen(None));
+    assert!(h.app.clip.is_none());
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    h.frame(Vec::new());
+    assert!(h.copied.is_none());
+    run(&mut h, Act::TakeOutAll);
+    assert!(h.app.clip.is_none());
+    assert!(h.copied.is_none(), "taking everything out wrote the clipboard");
+    assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
+}
+
+/// Point 6: a paste that finds something else on the clipboard (copied in another program): the
+/// copy goes, marks and all, in the grid and in the viewer. The copy's own text keeps it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn copy_in_another_program_drops_the_marks() {
+    if own_folder("clip_edit::tests::copy_in_another_program_drops_the_marks") {
+        return;
+    }
+    let mut h = five("clip-other-program");
+    h.app.settings.close_to_grid = true;
+    h.frame(vec![Event::Copy]);
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0), "a.png shown");
+    let text = h.app.clip.as_ref().unwrap().text.clone();
+    h.frame(vec![Event::Paste(text)]);
+    assert!(h.app.clip.is_some(), "the copy's own text in the viewer");
+    h.frame(vec![Event::Paste("from another program".into())]);
+    assert!(h.app.clip.is_none(), "the viewer kept a stale copy");
+    h.key(Key::Escape);
+    h.until(|a| a.viewing.is_none(), "back to the grid");
+    h.frame(vec![Event::Copy]);
+    h.frame(vec![Event::Paste("from another program".into())]);
+    assert!(h.app.clip.is_none() && h.app.paste_ask.is_none(), "the grid kept a stale copy, or pasted");
+    h.frame(vec![Event::Copy]);
+    let img = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+    h.frame(vec![Event::PasteImage(std::sync::Arc::new(img))]);
+    assert!(h.app.clip.is_none(), "an image on the clipboard");
+}
