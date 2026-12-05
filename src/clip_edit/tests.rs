@@ -1,4 +1,4 @@
-use eframe::egui::{self, Event};
+use eframe::egui::{self, Event, Key, Modifiers};
 
 use super::*;
 use crate::actions::Act;
@@ -169,4 +169,86 @@ fn one_file_out_with_the_others_still_selected() {
     run(&mut h, menu[0].1.clone());
     assert!(h.app.clip.is_none(), "the last file out: no copy left");
     assert!(!h.app.clip_holds(&path(&h, 0)));
+}
+
+/// Esc in the grid: the box of the letters first, then the filter, then everything out of the
+/// copy. Not the Esc of a window over the grid, not a repeat of the key held down.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn esc_closes_the_box_then_the_filter_then_the_copy() {
+    if own_folder("clip_edit::tests::esc_closes_the_box_then_the_filter_then_the_copy") {
+        return;
+    }
+    let mut h = five("clip-esc");
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    // The filter, then the box of the letters over it.
+    h.key_with(Key::I, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    h.frame(vec![Event::Text("png".into())]);
+    h.key(Key::Enter);
+    h.frame(Vec::new());
+    assert!(h.app.names.filter.is_some() && !h.ctx.egui_wants_keyboard_input());
+    h.frame(vec![Event::Text("b".into())]);
+    assert!(h.app.names.jump.is_some(), "the box of the letters");
+    h.key(Key::Escape);
+    assert!(h.app.names.jump.is_none() && h.app.names.filter.is_some() && copied(&h).len() == 5, "the first Esc: the box only");
+    h.key(Key::Escape);
+    assert!(h.app.names.filter.is_none() && copied(&h).len() == 5, "the second Esc: the filter only");
+    // Esc held down from the viewer it closed: its repeats in the grid do nothing.
+    let esc = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    h.app.activate(0);
+    h.until(|a| a.viewing.is_some(), "the viewer open");
+    h.frame(vec![esc(true)]);
+    assert!(h.app.viewing.is_none(), "Esc went back to the grid");
+    for _ in 0..3 {
+        h.frame(vec![esc(true)]);
+    }
+    h.frame(vec![esc(false)]);
+    assert_eq!(copied(&h).len(), 5, "a repeat of Esc took the copy out");
+    // Under a window (Rename) Esc is the window's.
+    h.app.marked.clear();
+    h.key(Key::F2);
+    h.frame(Vec::new());
+    assert!(h.app.rename.is_some(), "F2 opened Rename");
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(h.app.rename.is_none(), "Esc closed Rename");
+    assert_eq!(copied(&h).len(), 5, "Esc under Rename took the copy out");
+    // The third Esc in the grid.
+    h.key(Key::Escape);
+    assert!(h.app.clip.is_none(), "Esc in the grid did not take the copy out");
+    assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
+}
+
+/// Esc in the viewer never touches the copy: also when it leaves full screen and is held down,
+/// its repeats coming as new presses (GNOME), with Esc set to go back to the grid.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn esc_held_from_the_viewer() {
+    if own_folder("clip_edit::tests::esc_held_from_the_viewer") {
+        return;
+    }
+    let mut h = five("clip-esc-viewer");
+    h.app.settings.close_to_grid = true;
+    h.frame(vec![Event::Copy]);
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0), "a.png shown");
+    h.full = true;
+    h.frame(Vec::new());
+    let esc = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    h.frame(vec![esc(true)]);
+    assert_eq!(h.full_wanted, Some(false), "the first Esc leaves full screen");
+    h.full = false;
+    // Held: leaving full screen took the focus away and back, and egui forgot the key was down,
+    // so each repeat comes as a new press; never a release.
+    for _ in 0..4 {
+        h.frame(vec![Event::WindowFocused(false), Event::WindowFocused(true), esc(true)]);
+    }
+    assert!(h.app.viewing.is_none(), "the held Esc went back to the grid, as before");
+    assert_eq!(copied(&h).len(), 1, "the Esc held from the viewer took the copy out");
+    // Let go, then pressed again in the grid.
+    h.frame(vec![esc(false)]);
+    h.key(Key::Escape);
+    assert!(h.app.clip.is_none(), "Esc pressed again in the grid");
 }

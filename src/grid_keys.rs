@@ -12,7 +12,7 @@ impl App {
         self.marked = (a..=b).filter_map(|k| self.item_path(k)).collect();
     }
 
-    /// Arrows, Home, End, Enter, Backspace, Ctrl+A. They work on positions in the grid, the ".."
+    /// Arrows, Home, End, Enter, Backspace, Ctrl+A, Esc. They work on positions in the grid, the ".."
     /// cell (`up` = 1) included; Home goes to the first item, the ".." cell is reached with the
     /// arrows. With Shift they mark from the anchor, without it they clear the marks.
     pub(crate) fn grid_keys(&mut self, ctx: &egui::Context, cols: usize, n: usize, up: usize) {
@@ -20,6 +20,8 @@ impl App {
             return;
         }
         self.name_keys(ctx);
+        // The third Esc: after the box of the letters and the filter, the copy (#384).
+        self.clip_esc(ctx);
         self.undo_files_key(ctx);
         let total = n + up;
         let pos = match (self.cursor, self.up_selected) {

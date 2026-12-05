@@ -290,13 +290,15 @@ impl App {
 
     /// How many folders and images there are, and name and size of the selected item.
     /// On the solid accent colour (style "B"), all in white.
-    pub(crate) fn status_bar(&self, ui: &mut egui::Ui) {
+    /// The status bar of the grid; the ✕ beside the copy gives `Act::TakeOutAll`.
+    pub(crate) fn status_bar(&self, ui: &mut egui::Ui) -> Option<Act> {
         ui.visuals_mut().override_text_color = Some(Color32::WHITE);
         // A stalled phone never sends the listing: the warning is all the bar has then.
         let Some(Ok(l)) = self.listings.get(&self.dir) else {
             ui.horizontal(|ui| self.phone_waiting(ui));
-            return;
+            return None;
         };
+        let mut act = None;
         ui.horizontal(|ui| {
             self.phone_waiting(ui);
             if self.deleting.left > 0 {
@@ -313,12 +315,7 @@ impl App {
                 ui.label(crate::theme::alert(note.clone()));
                 ui.separator();
             }
-            if let Some(clip) = &self.clip {
-                let (icon, id) = if clip.cut { (icons::Icon::Cut, "status-cut") } else { (icons::Icon::Copied, "status-copied") };
-                ui.add(icons::image(ui.ctx(), icon, 16.0));
-                ui.label(self.i18n.t_args(id, &[("n", &clip.paths.len().to_string())]));
-                ui.separator();
-            }
+            act = self.clip_status(ui);
             if let Some(f) = self.filter_on() {
                 let (n, total) = ((l.dirs.len() + l.files.len()).to_string(), f.total().unwrap_or_default().to_string());
                 // White as the rest of the bar: `strong` alone takes the theme's dark text (Piero, P2 of 30/11).
@@ -360,6 +357,7 @@ impl App {
                 }
             }
         });
+        act
     }
 
 }
