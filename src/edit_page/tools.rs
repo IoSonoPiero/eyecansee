@@ -240,7 +240,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Blue on white, as the viewer's: the bar makes every text white.
-                let keys = ui.add(egui::Button::new(egui::RichText::new(i18n.t("keys-button")).color(crate::theme::solid(ui.visuals()))).fill(Color32::WHITE));
+                let keys = ui.add(crate::icons::bar_text(ui, i18n.t("keys-button")));
                 ui.separator();
                 // −, the percentage to type, the slider and +, as in the viewer (#152).
                 let ppp = ui.ctx().pixels_per_point();

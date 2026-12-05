@@ -365,7 +365,7 @@ impl App {
             return None;
         }
         let copy = ui.horizontal_top(|ui| {
-            let button = egui::Button::new(egui::RichText::new(self.i18n.t("measure-copy")).color(crate::theme::solid(ui.visuals()))).fill(Color32::WHITE);
+            let button = crate::icons::bar_text(ui, self.i18n.t("measure-copy"));
             let width = ui.available_width() - if results { 80.0 } else { 0.0 };
             ui.scope(|ui| {
                 ui.set_max_width(width);
@@ -381,9 +381,8 @@ impl App {
     /// it (#152), Layers on a drawing with layers, and while measuring the results (or how to go
     /// on) with Copy. Together they go on a row of their own when they do not fit (`bar_rows`).
     fn status_buttons(&self, ui: &mut Ui, current: usize, zoom_on: bool) -> ([Option<egui::Response>; 3], Option<crate::zoom::Ask>) {
-        // On the right, out of the way: the keys, listed when asked. Blue on
-        // white: the bar makes every text white, and the button was white on white.
-        let button = |id: &str| egui::Button::new(egui::RichText::new(self.i18n.t(id)).color(crate::theme::solid(ui.visuals()))).fill(Color32::WHITE);
+        // On the right, out of the way: the keys, listed when asked. Blue on white (`bar_text`).
+        let button = |id: &str| crate::icons::bar_text(ui, self.i18n.t(id));
         let (layers, copy) = (button("cad-layers-title"), button("measure-copy"));
         let layers_on = self.cad_layers_off().is_none();
         let measure = self.measure_parts();
@@ -419,11 +418,9 @@ impl App {
         })
     }
 
-    /// The Keys button of a status bar (viewer, grid). Blue on white: the bar makes every text
-    /// white, and the button was white on white.
+    /// The Keys button of a status bar (viewer, grid). Blue on white (`icons::bar_text`).
     pub(crate) fn keys_button(&self, ui: &mut Ui) -> egui::Response {
-        let keys = egui::Button::new(egui::RichText::new(self.i18n.t("keys-button")).color(crate::theme::solid(ui.visuals()))).fill(Color32::WHITE);
-        ui.add(keys)
+        ui.add(crate::icons::bar_text(ui, self.i18n.t("keys-button")))
     }
 
     /// The keys of the viewer, one a row, over its bottom right corner above the status bar
