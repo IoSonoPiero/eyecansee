@@ -313,14 +313,10 @@ fn shown_zoom(scale: f32, ppp: f32) -> f32 {
     scale * ppp
 }
 
-/// Bytes in MiB, one decimal.
-fn mib(bytes: usize) -> String {
-    format!("{:.1}", bytes as f64 / 1_048_576.0)
-}
-
-/// The status bar's note for a copy of `bytes` too large for other programs (X11).
+/// The status bar's note for a copy of `bytes` too large for other programs (X11), its size as
+/// every other size (`human::size`).
 fn copy_too_large(i18n: &I18n, bytes: usize) -> String {
-    i18n.t_args("edit-copy-too-large", &[("size", &mib(bytes))])
+    i18n.t_args("edit-copy-too-large", &[("size", &crate::human::size(i18n, bytes as u64))])
 }
 
 /// The hint of the status bar: the eyedropper's while picking, else the tool's.
@@ -544,9 +540,6 @@ mod tests {
         assert_eq!(label(0.25, 1.0), "25%");
         assert_eq!(label(2.0, 1.1), "220%");
         assert_eq!(label(0.015, 1.0), "1.5%");
-        assert_eq!(mib(0), "0.0");
-        assert_eq!(mib(1_048_576), "1.0");
-        assert_eq!(mib(25 * 1_048_576 / 2), "12.5");
         for (tool, ..) in TOOLS {
             assert_eq!(status_hint(true, tool), "edit-tip-pick");
             in_both_languages(&[status_hint(false, tool)]);
