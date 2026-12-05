@@ -148,6 +148,14 @@ mod tests {
         assert!(h.ctx.memory(|m| m.top_modal_layer()).is_some_and(crate::window_keys::modal(crate::quit_phone::ID)), "the question is not on top");
         assert!(h.app.asking(), "the question not counted as a window that asks");
         assert_eq!(h.app.help_spot(&h.ctx), "help:convert-video");
+        // Drawn as words, the list as a list: no asterisks, no dashes left in the text.
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let title = h.app.i18n.t("quit-convert-title");
+        assert!(h.painted.iter().any(|(t, _)| *t == title), "the title not drawn");
+        let raw: Vec<_> = h.painted.iter().filter(|(t, _)| t.contains("**") || t.starts_with("- ")).collect();
+        assert!(raw.is_empty(), "drawn as written: {raw:?}");
+        h.keep_painted = false;
         // Enter presses the button highlighted, Keep waiting; Esc the same. The ✕ again asks again.
         for key in [Key::Enter, Key::Escape] {
             h.key(key);
@@ -192,6 +200,20 @@ mod tests {
         p.finished.store(true, Ordering::Relaxed);
         h.frame(Vec::new());
         assert!(closes(&h), "not closed when the cancelled work stopped");
+
+        // A copy under way too: its question first; once it is gone, the conversion's.
+        let mut h = Harness::new(&folder("quit-convert-and-copy", &["a.png"]));
+        let _p = converting(&mut h, &["Flowers.webm"]);
+        let copy = Arc::new(crate::transfer::Progress::default());
+        h.app.transfer = Some((copy, false, h.app.base.clone(), format!("{}dest/", h.app.dir)));
+        h.frame(Vec::new());
+        assert!(!h.close(), "closed with a copy and a conversion under way");
+        assert!(h.app.quit_phone.asking == Some(crate::quit_phone::Asked::Copy) && !h.app.quit_convert.asking, "not the copy's question first");
+        h.key(Key::Escape);
+        h.app.transfer = None;
+        h.frame(Vec::new());
+        assert!(!h.close() && h.app.quit_convert.asking, "the copy gone: the conversion's question did not come");
+        h.key(Key::Escape);
 
         // Pictures alone, or only pictures left: as before, nothing asked.
         let mut h = Harness::new(&folder("quit-convert-pictures", &["a.png"]));
