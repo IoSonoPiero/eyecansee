@@ -70,6 +70,12 @@ impl App {
         v.player.as_ref().ok().filter(|p| p.video_size().is_some())
     }
 
+    /// The video or audio file open and its player, once it opened (#193).
+    pub(crate) fn playing(&self) -> Option<(&str, &mpv::Player)> {
+        let v = self.video.as_ref()?;
+        Some((v.path.as_str(), v.player.as_ref().ok()?))
+    }
+
     /// Size of the video playing, turned as it is shown, for the status bar.
     pub(crate) fn video_size(&self) -> Option<[u32; 2]> {
         self.video.as_ref()?.player.as_ref().ok()?.video_size().map(|size| turned(size, self.turn))
@@ -288,6 +294,8 @@ impl App {
                 Ask::Speed(speed) => self.video_speed(speed),
                 Ask::Full => self.full_screen_act(ctx),
                 Ask::Mute => self.toggle_mute(),
+                Ask::Subtitle(id) => self.video_subtitle(id, false),
+                Ask::AudioTrack(id) => self.video_audio_track(id),
             }
         }
     }
@@ -393,7 +401,8 @@ impl App {
             Some(loader) => {
                 let (input, copied) = loader.video_input(&path, size);
                 copying = copied.map(|c| (c, size));
-                mpv::Player::open_at(input, self.settings.video_volume, self.settings.video_mute, at, move || ctx.request_repaint())
+                let choice = self.track_choice(&path);
+                mpv::Player::open_with(input, self.settings.video_volume, self.settings.video_mute, at, choice, move || ctx.request_repaint())
                     .map_err(|e| self.i18n.cannot_load(crate::source::name(&path), &e))
             }
         };

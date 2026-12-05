@@ -246,6 +246,10 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
             self.toggle_time_left();
         }
+        // V: subtitles off and on (#193).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::V)) {
+            self.video_subtitles_key();
+        }
     }
 
     /// Ctrl+S and Ctrl+Shift+S: Ctrl+Shift+S only where Save as… is on (not on a video or an audio

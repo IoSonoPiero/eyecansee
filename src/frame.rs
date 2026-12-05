@@ -8,11 +8,12 @@ use crate::{App, save_dialogs, theme};
 
 /// The least size of the window, in points (#374, #231): as narrow as no command of the address
 /// bar and of the video bar goes past its right edge, in English and in Italian, as for the
-/// address bar alone (`toolbar`, down to 400). The video bar is the widest: with chapters, full
-/// screen, a speed written beside the gear and a video of more than 10 hours its last button ends
-/// 585.25 points from the left (`video_bar`, `the_widest_bar_fits_the_least_window`); 590 leaves a
-/// few points to spare. 300 high: the bars and a strip of the picture.
-pub(crate) const LEAST_WINDOW: [f32; 2] = [590.0, 300.0];
+/// address bar alone (`toolbar`, down to 400). The video bar is the widest: with chapters, the
+/// Subtitles and Audio track buttons (#193), full screen, a speed written beside the gear and a
+/// video of more than 10 hours its last button ends 670 points from the left (`video_bar`,
+/// `the_widest_bar_fits_the_least_window`; 585.25 before #193); 675 leaves a few points to spare.
+/// 300 high: the bars and a strip of the picture.
+pub(crate) const LEAST_WINDOW: [f32; 2] = [675.0, 300.0];
 
 impl App {
     /// Every frame, before drawing: messages, retries, keys, title and window size.

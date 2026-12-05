@@ -6,7 +6,8 @@ use eframe::egui::{self, Color32, Rect, vec2};
 use crate::i18n::I18n;
 use crate::mpv;
 use crate::icons::Line;
-use crate::video_times::{JUMP_BACK, JUMP_ON, Part, SPEEDS, Widths, chapter_after, chapter_at, normal, parts, shown_chapters, speed_text, widest_times};
+use crate::video_times::{JUMP_BACK, JUMP_ON, Part, SPEEDS, Tracks, Widths, chapter_after, chapter_at, normal, parts_with, shown_chapters, speed_text, widest_times};
+use crate::video_tracks::Kind;
 
 /// Height of the bar under the video.
 pub(crate) const BAR: f32 = 40.0;
@@ -49,6 +50,10 @@ pub(crate) enum Ask {
     Full,
     /// Sound off or on, as M.
     Mute,
+    /// This subtitle track, or none (#193).
+    Subtitle(Option<i64>),
+    /// This audio track (#193).
+    AudioTrack(i64),
 }
 
 /// Play/pause, the time, the timeline, then sound off and volume, on the viewer's dark background in
@@ -68,7 +73,11 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
         let widths = widths(ui, length, &time, i18n);
         let all = player.chapters();
         let chapters = shown_chapters(&all);
-        for part in parts(ui.available_width(), &widths, !chapters.is_empty(), bar.full.is_some()) {
+        let tracks = player.tracks();
+        let (subtitles, audio) = (crate::video_subs::track_names(i18n, &tracks, Kind::Sub), crate::video_subs::track_names(i18n, &tracks, Kind::Audio));
+        // Subtitles only over a picture; the audio tracks when there is a choice (#193).
+        let shown = Tracks { subtitles: !subtitles.is_empty() && bar.full.is_some(), audio: audio.len() > 1 };
+        for part in parts_with(ui.available_width(), &widths, !chapters.is_empty(), bar.full.is_some(), shown) {
             match part {
                 Part::ChapterBack if icon_button(ui, Line::ChapterBack, &i18n.t("video-chapter-back"), true) => asks.push(Ask::Chapter(false)),
                 Part::Back if jump_button(ui, Line::JumpBack, JUMP_BACK, &i18n.t("video-back")) => asks.push(Ask::Jump(-JUMP_BACK)),
@@ -78,6 +87,8 @@ pub(crate) fn controls(ui: &mut egui::Ui, rect: Rect, player: &mpv::Player, soun
                 Part::Time if time_label(ui, time.clone(), widths.time, i18n, bar) => asks.push(Ask::TimeLeft),
                 Part::EndTime => end_label(ui, end.clone().unwrap_or_default(), widths.end.unwrap_or(0.0), bar.now),
                 Part::Timeline(width) if timeline(ui, player, (pos, length), width, chapters, i18n) => asks.push(Ask::Sought),
+                Part::Subtitles => asks.extend(subtitles_menu(ui, &subtitles, player.subtitle(), i18n).map(Ask::Subtitle)),
+                Part::AudioTrack => asks.extend(audio_menu(ui, &audio, player.audio_track(), i18n).map(Ask::AudioTrack)),
                 Part::Mute if mute_button(ui, player, *mute, i18n) => asks.push(Ask::Mute),
                 Part::Volume => volume_slider(ui, player, &mut *volume, i18n),
                 Part::Speed => asks.extend(speed_menu(ui, speed, shown_speed.clone(), widths.speed, i18n).map(Ask::Speed)),
@@ -181,6 +192,47 @@ fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, width: f32, 
     });
     fill(ui, &r, width);
     r.on_hover_text(i18n.t_args("video-speed-tip", &[("speed", &name(speed))]));
+    chosen
+}
+
+/// The subtitles' button, crossed out while they are off, and its menu (#193): Off and each track
+/// by name. The choice made, if any: `Some(None)` for Off.
+fn subtitles_menu(ui: &mut egui::Ui, names: &[(i64, String)], on: Option<i64>, i18n: &I18n) -> Option<Option<i64>> {
+    let icon = crate::icons::line_in(ui.ctx(), if on.is_some() { Line::Subtitles } else { Line::SubtitlesOff }, ICON, LIGHT);
+    let mut chosen = None;
+    let (r, _) = egui::containers::menu::MenuButton::from_button(egui::Button::image(icon)).ui(ui, |ui| {
+        ui.label(egui::RichText::new(i18n.t("video-subtitles")).strong());
+        if ui.radio(on.is_none(), i18n.t("video-subtitles-off")).clicked() {
+            chosen = Some(None);
+        }
+        for (id, name) in names {
+            if ui.radio(on == Some(*id), name).clicked() {
+                chosen = Some(Some(*id));
+            }
+        }
+    });
+    let tip = match on.and_then(|i| names.iter().find(|(id, _)| *id == i)) {
+        Some((_, name)) => i18n.t_args("video-subtitles-tip", &[("track", name)]),
+        None => i18n.t("video-subtitles-tip-off"),
+    };
+    r.on_hover_text(tip);
+    chosen
+}
+
+/// The audio tracks' button and its menu (#193): the track chosen, if any.
+fn audio_menu(ui: &mut egui::Ui, names: &[(i64, String)], on: Option<i64>, i18n: &I18n) -> Option<i64> {
+    let icon = crate::icons::line_in(ui.ctx(), Line::AudioTrack, ICON, LIGHT);
+    let mut chosen = None;
+    let (r, _) = egui::containers::menu::MenuButton::from_button(egui::Button::image(icon)).ui(ui, |ui| {
+        ui.label(egui::RichText::new(i18n.t("video-audio-track")).strong());
+        for (id, name) in names {
+            if ui.radio(on == Some(*id), name).clicked() {
+                chosen = Some(*id);
+            }
+        }
+    });
+    let name = on.and_then(|i| names.iter().find(|(id, _)| *id == i)).map_or("", |(_, n)| n.as_str());
+    r.on_hover_text(i18n.t_args("video-audio-track-tip", &[("track", name)]));
     chosen
 }
 
@@ -402,7 +454,7 @@ mod tests {
     fn the_widest_bar_fits_the_least_window() {
         use super::widths;
         use crate::i18n::I18n;
-        use crate::video_times::{Part, parts};
+        use crate::video_times::{Part, Tracks, parts_with};
         let least = crate::frame::LEAST_WINDOW[0];
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::fonts());
@@ -413,7 +465,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(least, 300.0))), ..Default::default() };
                 ctx.run_ui(input, |ui| {
                     let w = widths(ui, 11.0 * 3600.0, "10:30:00 / 11:00:00", &i18n);
-                    let list = parts(least - 32.0, &w, true, true);
+                    let list = parts_with(least - 32.0, &w, true, true, Tracks { subtitles: true, audio: true });
                     let width = |p: &Part| match p {
                         Part::Time => w.time,
                         Part::EndTime => w.end.unwrap_or(0.0),

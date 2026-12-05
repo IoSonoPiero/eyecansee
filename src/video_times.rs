@@ -111,6 +111,10 @@ pub(crate) enum Part {
     EndTime,
     /// The timeline, with its width.
     Timeline(f32),
+    /// The subtitles' menu (#193).
+    Subtitles,
+    /// The audio tracks' menu (#193).
+    AudioTrack,
     Mute,
     Volume,
     /// The gear, with the speed's menu.
@@ -137,7 +141,22 @@ pub(crate) const TIMELINE_MIN: f32 = 40.0;
 /// The parts that fit `room` points, in their order, the chapter buttons with `chapters`, Full
 /// screen with `full` (not for an audio file, which has no picture). Narrower, the timeline shrinks
 /// first down to `TIMELINE_MIN`, then the end time goes, then the volume slider (the button stays).
+/// Without the buttons of the tracks: for the tests of the layout.
+#[cfg(test)]
 pub(crate) fn parts(room: f32, w: &Widths, chapters: bool, full: bool) -> Vec<Part> {
+    parts_with(room, w, chapters, full, Tracks::default())
+}
+
+/// The buttons of the tracks (#193): Subtitles for a video with subtitles, Audio track for a file
+/// with two audio tracks or more.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Tracks {
+    pub subtitles: bool,
+    pub audio: bool,
+}
+
+/// As `parts`, with the buttons of the tracks after the timeline (#193).
+pub(crate) fn parts_with(room: f32, w: &Widths, chapters: bool, full: bool, tracks: Tracks) -> Vec<Part> {
     let list = |end: bool, volume: bool| {
         let mut list = Vec::new();
         if chapters {
@@ -151,7 +170,14 @@ pub(crate) fn parts(room: f32, w: &Widths, chapters: bool, full: bool) -> Vec<Pa
         if end {
             list.push(Part::EndTime);
         }
-        list.extend([Part::Timeline(0.0), Part::Mute]);
+        list.push(Part::Timeline(0.0));
+        if tracks.subtitles {
+            list.push(Part::Subtitles);
+        }
+        if tracks.audio {
+            list.push(Part::AudioTrack);
+        }
+        list.push(Part::Mute);
         if volume {
             list.push(Part::Volume);
         }
@@ -319,5 +345,15 @@ mod tests {
         // With chapters, their buttons at the ends of the jumps, kept as the rest narrows.
         assert_eq!(names(&parts(1000.0, &w, true, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, EndTime, Timeline(0.0), Mute, Volume, Speed, Full]);
         assert_eq!(names(&parts(100.0, &w, true, true)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, Timeline(0.0), Mute, Speed, Full]);
+        // With subtitles and two audio tracks, their buttons after the timeline (#193), kept as the
+        // rest narrows; each alone when the other is not wanted.
+        let both = Tracks { subtitles: true, audio: true };
+        assert_eq!(names(&parts_with(1000.0, &w, true, true, both)), vec![ChapterBack, Back, Play, On, ChapterOn, Time, EndTime, Timeline(0.0), Subtitles, AudioTrack, Mute, Volume, Speed, Full]);
+        assert_eq!(names(&parts_with(100.0, &w, false, true, both)), vec![Back, Play, On, Time, Timeline(0.0), Subtitles, AudioTrack, Mute, Speed, Full]);
+        assert_eq!(names(&parts_with(1000.0, &w, false, true, Tracks { subtitles: true, audio: false })), vec![Back, Play, On, Time, EndTime, Timeline(0.0), Subtitles, Mute, Volume, Speed, Full]);
+        assert_eq!(names(&parts_with(1000.0, &w, false, false, Tracks { subtitles: false, audio: true })), vec![Back, Play, On, Time, EndTime, Timeline(0.0), AudioTrack, Mute, Volume, Speed]);
+        // Two buttons more: the end time goes 2 × 34 points sooner.
+        assert_eq!(names(&parts_with(606.0 + 68.0, &w, false, true, both)).len(), all.len() + 2);
+        assert!(!parts_with(605.0 + 68.0, &w, false, true, both).contains(&EndTime));
     }
 }

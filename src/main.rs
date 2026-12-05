@@ -246,6 +246,7 @@ mod video_turn;
 mod video_full;
 mod video_frame;
 mod video_read;
+mod video_subs;
 mod video_tracks;
 mod viewer;
 mod watch;

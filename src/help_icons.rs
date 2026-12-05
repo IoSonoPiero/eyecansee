@@ -30,8 +30,8 @@ macro_rules! lucide_table {
 
 const LUCIDE: &[(&str, &str)] = lucide_table![
     "arrow-big-down", "arrow-big-left", "arrow-big-right", "arrow-big-up", "arrow-down-wide-narrow", "arrow-left-right",
-    "arrow-up-narrow-wide", "arrow-up", "award", "badge-check", "ban", "bell",
-    "bookmark", "book-open", "calendar", "camera", "car", "check",
+    "arrow-up-narrow-wide", "arrow-up", "audio-lines", "award", "badge-check", "ban", "bell",
+    "bookmark", "book-open", "calendar", "camera", "captions", "captions-off", "car", "check",
     "chevron-down", "chevron-up", "circle-check", "circle-exclamation-point", "circle-minus", "circle-plus",
     "circle-question-mark", "circle", "circle-x", "clipboard-paste", "clock", "cloud",
     "coffee", "contrast", "copy", "crop", "crown", "download",
