@@ -9,7 +9,7 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | F1 | Open this guide on the page about what you are doing; again to close it |
 | Esc twice, quickly | Close this guide, with the pointer on it or while typing in its search field (a single Esc only leaves the field). When the guide is open over a window, a message for instance, it closes wherever the pointer is, and the window stays open |
 | Tab, **Shift + Tab** (this guide open) | Go through the search field, the contents and the page of this guide; they do not reach the grid or the viewer under it |
-| F6 | Move the keyboard to **Cancel** of a job under way: a copy, a conversion or an export of 3D models (with more than one, F6 again goes to the next); **Enter** or **Space** stops it |
+| F6 | Move the keyboard to **Cancel** of a job under way: a copy, a conversion or an export of 3D models (with more than one, F6 again goes to the next); **Enter** or **Space** stops it. It also goes to **Close** of the box of a cancelled copy removed from the phone |
 
 ## The menu bar
 

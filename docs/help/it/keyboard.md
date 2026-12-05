@@ -9,7 +9,7 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | F1 | Apre questa guida sulla pagina di ciò che stai facendo; di nuovo per chiuderla |
 | Esc due volte, rapidamente | Chiude questa guida, col puntatore sopra o mentre scrivi nel suo campo di ricerca (un solo Esc esce soltanto dal campo). Quando la guida è aperta sopra una finestra, per esempio un messaggio, si chiude ovunque sia il puntatore, e la finestra resta aperta |
 | Tab, **Maiusc + Tab** (con questa guida aperta) | Passano tra il campo di ricerca, l'indice e la pagina di questa guida; non arrivano alla griglia o al visore sotto |
-| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia, una conversione o un'esportazione di modelli 3D (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano |
+| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia, una conversione o un'esportazione di modelli 3D (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
 
 ## La barra dei menu
 

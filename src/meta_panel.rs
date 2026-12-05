@@ -432,7 +432,10 @@ impl App {
     /// Tab and Esc come first (#380): after the grid's long list they were out of sight.
     pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar: f32) {
         let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
-        let windows = window_keys(!crate::box_keys::controls(ctx).is_empty(), self.help.open, self.options, self.asking());
+        // The box of the copies left to a phone has a control too (Close), not a job's.
+        let boxed = self.phone_left_box.is_some();
+        let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
+        let windows = window_keys(jobs, boxed, self.help.open, self.options, self.asking());
         let ids: Vec<&str> = typing.then_some("hint-address").into_iter().chain(ids.iter().copied()).chain(windows).collect();
         let ids = ids.as_slice();
         let rows = self.keys_rows(ids);
@@ -563,9 +566,14 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
 }
 
 /// The Fluent ids of the keys of the windows open: a job under way in a corner (F6, `box_keys`),
-/// the guide, the Options, a window that asks (`App::asking`).
-fn window_keys(jobs: bool, guide: bool, options: bool, asking: bool) -> Vec<&'static str> {
-    [(jobs, "hint-jobs"), (guide, "hint-help-open"), (options, "hint-options-open"), (asking, "hint-asking")].into_iter().filter(|(on, _)| *on).map(|(_, id)| id).collect()
+/// the box of the copies left to a phone in the same corner (`phone_left`), the guide, the
+/// Options, a window that asks (`App::asking`).
+fn window_keys(jobs: bool, phone_left: bool, guide: bool, options: bool, asking: bool) -> Vec<&'static str> {
+    [(jobs, "hint-jobs"), (phone_left, "hint-phone-left"), (guide, "hint-help-open"), (options, "hint-options-open"), (asking, "hint-asking")]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, id)| id)
+        .collect()
 }
 
 /// What the keys of the viewer say of the double click (`$double` in the `hint-*` texts, #349):
@@ -723,9 +731,12 @@ mod tests {
                 assert!(i18n.t_args(id, &[("double", "x")]).contains("| 1: 100% |"), "{lang} {id}");
             }
         }
-        assert!(super::window_keys(false, false, false, false).is_empty());
-        assert_eq!(super::window_keys(true, false, true, true), ["hint-jobs", "hint-options-open", "hint-asking"]);
-        assert_eq!(super::window_keys(false, true, false, false), ["hint-help-open"]);
+        assert!(super::window_keys(false, false, false, false, false).is_empty());
+        assert_eq!(super::window_keys(true, false, false, true, true), ["hint-jobs", "hint-options-open", "hint-asking"]);
+        assert_eq!(super::window_keys(false, false, true, false, false), ["hint-help-open"]);
+        // C1V: the box of the copies left to a phone, alone or with a job's.
+        assert_eq!(super::window_keys(false, true, false, false, false), ["hint-phone-left"]);
+        assert_eq!(super::window_keys(true, true, false, false, false), ["hint-jobs", "hint-phone-left"]);
     }
 
     /// The keys listed for a file (#331): a sound file has its own list, without the turns, the
