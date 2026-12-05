@@ -335,6 +335,11 @@ impl I18n {
         if id == NAME_NOT_HERE {
             return self.fault(Kind::BadName, Some(detail));
         }
+        // A PSD saved over itself without ImageMagick (#389): said, not as the library's text.
+        if detail == crate::decode::MAGICK_MISSING {
+            let plain = self.t("magick-missing");
+            return if WRAPPERS.contains(&id) { plain } else { self.t_plain(id, &[("detail", &plain)]) };
+        }
         // What a drawing would lose in the other format, in the user's language (#340).
         if id == crate::batch::SKIP_WOULD_LOSE {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
@@ -373,6 +378,7 @@ impl I18n {
     pub(crate) fn load_error(&self, e: &str) -> String {
         match e.split_once('\u{1}') {
             _ if e == crate::occt::MISSING => self.t("cad-engine-missing"),
+            _ if e == crate::decode::MAGICK_MISSING => self.t("magick-missing"),
             Some((id, detail)) => self.error(id, detail),
             None => self.told(e),
         }
@@ -447,6 +453,7 @@ impl I18n {
     pub(crate) fn brief_load(&self, e: &str) -> Option<String> {
         match e.split_once('\u{1}') {
             _ if e == crate::occt::MISSING => Some(self.t("cad-engine-missing-brief")),
+            _ if e == crate::decode::MAGICK_MISSING => Some(self.t("magick-missing-brief")),
             Some((id, detail)) => self.brief(id, detail),
             None => self.brief("", e),
         }
@@ -687,6 +694,19 @@ mod tests {
         // Also as the detail of another error (a turn saved over the original, `replace::rewritten`).
         assert_eq!(I18n::new("en").error("error-detail", &e), I18n::new("en").load_error(&e));
         assert!(!I18n::new("it").error_md("batch-failed", &e).contains('\u{1}'));
+    }
+
+    /// Without ImageMagick (#389): the viewer's error, a job's list and Save of a PSD say it.
+    #[test]
+    fn magick_missing_translated() {
+        let m = crate::decode::MAGICK_MISSING;
+        assert_eq!(I18n::new("en").load_error(m), "The additional formats are missing.");
+        assert_eq!(I18n::new("it").load_error(m), "Mancano i formati aggiuntivi.");
+        assert_eq!(I18n::new("it").brief_load(m).as_deref(), Some("mancano i formati aggiuntivi"));
+        let save = I18n::new("it").save_failed(&("error-detail", m.to_string()));
+        assert!(save.contains("Mancano i formati aggiuntivi.") && !save.contains(m), "{save}");
+        let (sentence, apart) = I18n::new("en").not_opened("a.xcf", m);
+        assert!(sentence.contains("The additional formats are missing.") && apart.is_none(), "{sentence}");
     }
 
     /// The message of a replace refused for want of room for the second copy (#90), in both

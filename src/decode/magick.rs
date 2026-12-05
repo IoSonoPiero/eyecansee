@@ -1,29 +1,82 @@
 //! ImageMagick in the decoders: the universal fallback, the policy set at start-up, what it may
 //! read, and the metadata it gives. Moved out of `decode.rs` (R21), no change.
+//! Every call into ImageMagick passes `magick_init`, the one door: on Windows ImageMagick is an
+//! add-on downloaded when needed (`component::MAGICK`, #389), and without it the door gives
+//! `MISSING` instead of calling a library that is not there (`magick_win`).
 
 use super::*;
 
-/// ImageMagick started, once: on Windows with its coders beside the exe, then with the policy of
-/// `magick_policy` (`MAGICK_POLICY` says whether it took).
+/// The error without ImageMagick (the additional formats not downloaded, Windows): the viewer
+/// offers the download (`magick_addon`), the grid shows the picture's sign waiting for it.
+pub const MISSING: &str = "the additional formats are missing";
+
+#[cfg(test)]
+thread_local! {
+    /// ImageMagick taken as missing on this thread (`pretend_missing`).
+    static ABSENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// ImageMagick taken as missing on the test's thread until the guard is dropped: how a Windows
+/// without the add-on is tried on Linux, where ImageMagick is always linked.
+#[cfg(test)]
+pub(crate) fn pretend_missing() -> Absent {
+    Absent(ABSENT.replace(true))
+}
+
+/// The guard of `pretend_missing`: puts back what was there.
+#[cfg(test)]
+pub(crate) struct Absent(bool);
+
+#[cfg(test)]
+impl Drop for Absent {
+    fn drop(&mut self) {
+        ABSENT.set(self.0);
+    }
+}
+
+/// ImageMagick can be called: on Linux it is linked with the program; on Windows the add-on is
+/// downloaded and loaded (`magick_win::load`, looked for again until found: the download may arrive
+/// while the program runs).
+pub fn present() -> bool {
+    #[cfg(test)]
+    if ABSENT.get() {
+        return false;
+    }
+    #[cfg(all(feature = "magick", windows))]
+    return crate::magick_win::load();
+    #[cfg(all(feature = "magick", not(windows)))]
+    return true;
+    #[cfg(not(feature = "magick"))]
+    false
+}
+
+/// ImageMagick after another reader failed with `e` (a RAW rawler does not know, a file its own
+/// reader cannot open): its own error is not shown, the first reader's is; but without
+/// ImageMagick the user is told it is missing and offered it (Piero, 6/12/2026), the first error
+/// in the log. A picture too large never goes to it.
+pub(super) fn magick_after(e: Box<dyn Error + Send + Sync>, bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
+    if too_large(&*e) {
+        return Err(e);
+    }
+    magick(bytes, format).map_err(|m| {
+        if m.to_string() == MISSING {
+            log!("decode: {e}; ImageMagick, which might read it, is missing");
+            m
+        } else {
+            e
+        }
+    })
+}
+
+/// ImageMagick started, once, with the policy of `magick_policy` (`MAGICK_POLICY` says whether it
+/// took). The door to it: `MISSING` without it, and nothing of it called.
 #[cfg(feature = "magick")]
-pub(crate) fn magick_init() {
+pub(crate) fn magick_init() -> std::result::Result<(), String> {
+    if !present() {
+        return Err(MISSING.into());
+    }
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
-        // On Windows ImageMagick ships beside the exe (zip and installer): without these it looks
-        // for its coders only where the registry of an installed ImageMagick says.
-        #[cfg(windows)]
-        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
-            for (var, sub) in [
-                ("MAGICK_CODER_MODULE_PATH", "modules/coders"),
-                ("MAGICK_CODER_FILTER_PATH", "modules/filters"),
-                ("MAGICK_CONFIGURE_PATH", ""),
-            ] {
-                if std::env::var_os(var).is_none() && dir.join("modules").is_dir() {
-                    // SAFETY: once, before ImageMagick starts; no other code of ours reads these.
-                    unsafe { std::env::set_var(var, dir.join(sub)) };
-                }
-            }
-        }
         magick_rust::magick_wand_genesis();
         let policy = std::ffi::CString::new(magick_policy()).expect("no zero in the policy");
         // SAFETY: ImageMagick started above; the policy and the exception live through the call.
@@ -39,6 +92,7 @@ pub(crate) fn magick_init() {
             log!("ImageMagick: its policy was not set: no file is given to it by its content");
         }
     });
+    Ok(())
 }
 
 /// ImageMagick has the policy of `magick_policy`: without it, it is given no file by its content
@@ -86,7 +140,7 @@ pub(super) fn magick_reads() -> Vec<String> {
 /// (e.g. TGA) only get here if their dedicated decoder already exists.
 #[cfg(feature = "magick")]
 pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
-    magick_init();
+    magick_init()?;
     if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("ImageMagick: not used by the content without its policy".into());
     }
@@ -109,6 +163,7 @@ pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage>
 /// The pictures of the file as ImageMagick reads them, after their size is checked (`magick_size`).
 #[cfg(feature = "magick")]
 pub(super) fn magick_read(bytes: &[u8], format: Option<&str>) -> Result<magick_rust::MagickWand> {
+    magick_init()?;
     let mut wand = magick_rust::MagickWand::new();
     // The extension as a hint: some formats cannot be told from the content (PICT starts with
     // 512 empty bytes). A wrong one fails here and the caller tries again without it.
@@ -135,6 +190,7 @@ const FIRST: &str = "picture[0]";
 /// left to `read_image_blob`.
 #[cfg(feature = "magick")]
 pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<bool> {
+    magick_init()?;
     let pinged = |name: &str| -> Result<Option<magick_rust::MagickWand>> {
         let mut ping = magick_rust::MagickWand::new();
         if let Some(f) = format {
@@ -174,9 +230,12 @@ pub fn is_magick(name: &str) -> bool {
 #[cfg(feature = "magick")]
 pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
     use magick_rust::MagickWand;
-    magick_init();
-    let wand = MagickWand::new();
     let mut x = crate::meta_write::Extra::default();
+    // Without ImageMagick nothing: the picture itself is not read either (`MISSING`).
+    if magick_init().is_err() {
+        return x;
+    }
+    let wand = MagickWand::new();
     // Read by its content: not without the policy (`MAGICK_POLICY`).
     if !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) || wand.ping_image_blob(bytes).is_err() {
         return x;

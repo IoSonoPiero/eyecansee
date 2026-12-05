@@ -18,6 +18,9 @@ type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 // ImageMagick (R21): in `decode/magick.rs`, still reached as `crate::decode::…`.
 mod magick;
 use magick::*;
+// The door to ImageMagick tried with it missing (#389).
+#[cfg(test)]
+mod magick_missing;
 
 // The layers of an XCF, from its header (audit 27/11, R11, Q11): in `decode/xcf.rs`.
 #[cfg(feature = "magick")]
@@ -32,7 +35,7 @@ mod svg_limit;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
 use svg_limit::svg_tree;
-pub use magick::{is_magick, magick_meta};
+pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta};
 #[cfg(feature = "magick")]
 pub(crate) use magick::magick_init;
 
@@ -227,7 +230,7 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
-        Kind::Raw => raw(bytes).or_else(|e| if too_large(&*e) { Err(e) } else { magick(bytes, ext(name).as_deref()).map_err(|_| e) }),
+        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref())),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
     }
@@ -325,7 +328,8 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Str
     }
     let kind = kind(name).unwrap_or(Kind::Image);
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
-    // ImageMagick. The error shown is still the one from the decoder chosen by the extension.
+    // ImageMagick. The error shown is still the one from the decoder chosen by the extension, or
+    // that ImageMagick is missing (`magick_after`).
     // A picture too large is not handed to the next decoder (`pixel_limit`).
     let img = run(kind, bytes, name)
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
@@ -335,7 +339,7 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Str
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
-        .or_else(|e| if too_large(&*e) { Err(e) } else { magick(bytes, None).map_err(|_| e) })
+        .or_else(|e| magick_after(e, bytes, None))
         .map_err(|e| e.to_string())?;
     Ok(img)
 }
@@ -735,7 +739,7 @@ pub(crate) mod tests {
         e.set_exif_metadata(exif).unwrap();
         e.set_icc_profile(icc.clone()).unwrap();
         e.write_image(&[200; 8 * 6 * 3], 8, 6, image::ExtendedColorType::Rgb8).unwrap();
-        magick_init();
+        magick_init().unwrap();
         let wand = magick_rust::MagickWand::new();
         wand.read_image_blob(&jpeg).unwrap();
         let miff = wand.write_image_blob("miff").unwrap();
@@ -1202,7 +1206,7 @@ pub(crate) mod tests {
     fn magick_reads_only_pictures_eyecansee_opens() {
         use magick_rust::bindings::{IsRightsAuthorized, MagickBooleanType, PolicyDomain, PolicyRights};
         use std::ffi::{CStr, CString};
-        magick_init();
+        magick_init().unwrap();
         let may = |domain, rights, what: &str| {
             let c = CString::new(what).unwrap();
             // SAFETY: ImageMagick started above; the name lives through the call.
@@ -1239,7 +1243,7 @@ pub(crate) mod tests {
     #[cfg(feature = "magick")]
     #[test]
     fn audit_r11_magick_reads_the_first_picture_only() {
-        magick_init();
+        magick_init().unwrap();
         let frame = |v| image::Frame::new(image::RgbaImage::from_pixel(500, 500, image::Rgba([v, 0, 0, 255])));
         let mut gif = Vec::new();
         image::codecs::gif::GifEncoder::new(&mut gif).encode_frames((0..40u8).map(frame)).unwrap();
@@ -1279,7 +1283,7 @@ pub(crate) mod tests {
     #[cfg(feature = "magick")]
     #[test]
     fn audit_r11_xcf_layers_beyond_the_ceiling() {
-        magick_init();
+        magick_init().unwrap();
         let side = 4096;
         let all = 32 * u64::from(side * side);
         assert_eq!(all, crate::pixel_limit::MAX_PIXELS);
@@ -1321,7 +1325,7 @@ pub(crate) mod tests {
     #[cfg(feature = "magick")]
     #[test]
     fn audit_r11_q14_xcf_many_small_layers() {
-        magick_init();
+        magick_init().unwrap();
         for wide in [false, true] {
             let many = xcf(5000, 100, wide);
             assert!(many.len() < 131_072, "{} bytes", many.len());

@@ -1,0 +1,160 @@
+//! Tests of the door to ImageMagick (`magick_init`, #389): with ImageMagick missing, as on Windows
+//! before the additional formats are downloaded, every place that calls it gives `MISSING` (or,
+//! for the metadata, nothing) and calls none of it; a picture too large stays too large; and once
+//! it is there again (the download arrived) everything reads as before. ImageMagick is taken as
+//! missing on the test's own thread only (`pretend_missing`).
+
+use super::*;
+
+/// A MIFF, a format only ImageMagick reads, with the EXIF field Make: made by ImageMagick while
+/// it is there.
+#[cfg(feature = "magick")]
+fn miff() -> Vec<u8> {
+    use image::ImageEncoder;
+    let field = exif::Field { tag: exif::Tag::Make, ifd_num: exif::In::PRIMARY, value: exif::Value::Ascii(vec![b"Maker".to_vec()]) };
+    let mut jpeg = Vec::new();
+    let mut e = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+    e.set_exif_metadata(crate::meta::write_exif(&[field], true).unwrap()).unwrap();
+    e.write_image(&[200; 8 * 6 * 3], 8, 6, image::ExtendedColorType::Rgb8).unwrap();
+    magick_init().unwrap();
+    let wand = magick_rust::MagickWand::new();
+    wand.read_image_blob(&jpeg).unwrap();
+    wand.write_image_blob("miff").unwrap()
+}
+
+/// A format only ImageMagick reads: the viewer, the thumbnail and Save as / Convert say it is
+/// missing, never an empty picture; once it is there the same file opens.
+#[cfg(feature = "magick")]
+#[test]
+fn magick_only_format_says_missing() {
+    let miff = miff();
+    {
+        let _missing = pretend_missing();
+        assert_eq!(decode(&miff, "a.miff").unwrap_err(), MISSING);
+        assert_eq!(thumbnail(&miff, "a.miff", 64).unwrap_err(), MISSING);
+        assert_eq!(decode_full(&miff, "a.miff").unwrap_err(), MISSING);
+        assert_eq!(magick(&miff, Some("miff")).unwrap_err().to_string(), MISSING);
+        assert_eq!(magick_read(&miff, Some("miff")).err().unwrap().to_string(), MISSING);
+        assert_eq!(magick_size(&miff, Some("miff")).unwrap_err().to_string(), MISSING);
+    }
+    // Not remembered as missing: the download may arrive while the program runs.
+    assert_eq!(decode_full(&miff, "a.miff").unwrap().width(), 8);
+}
+
+/// The metadata of such a file (Save as, Convert): none without ImageMagick, and it is not asked.
+#[cfg(feature = "magick")]
+#[test]
+fn magick_metadata_none_when_missing() {
+    let miff = miff();
+    {
+        let _missing = pretend_missing();
+        let m = magick_meta(&miff);
+        assert!(m.exif.is_none() && m.xmp.is_none() && m.irb.is_none() && m.icc.is_none());
+    }
+    assert!(magick_meta(&miff).exif.is_some(), "the EXIF, with ImageMagick there");
+}
+
+/// The fallbacks: a RAW rawler does not know, a file its own reader cannot open. Without
+/// ImageMagick the user is told it is missing (and offered it); with it, a file it cannot read
+/// either keeps the first reader's error, not the offer again.
+#[test]
+fn fallbacks_say_missing() {
+    for name in ["broken.nef", "broken.jpg", "broken.png"] {
+        let bytes = b"\xFF\xD8\xFF\xE0 not a picture at all, nothing for any reader".to_vec();
+        let with = decode_full(&bytes, name).unwrap_err();
+        assert_ne!(with, MISSING, "{name}: the first reader's error with ImageMagick there");
+        let _missing = pretend_missing();
+        // Without the feature there is no ImageMagick to offer: the first error stays.
+        assert_eq!(decode_full(&bytes, name).unwrap_err() == MISSING, cfg!(feature = "magick"), "{name}");
+        assert_eq!(decode(&bytes, name).unwrap_err() == MISSING, cfg!(feature = "magick"), "{name}");
+        assert_eq!(thumbnail(&bytes, name, 64).unwrap_err() == MISSING, cfg!(feature = "magick"), "{name}");
+    }
+}
+
+/// A picture too large is said so, not handed to the fallback, with ImageMagick missing too.
+#[test]
+fn too_large_not_missing() {
+    let _missing = pretend_missing();
+    let e = decode_full(&super::tests::audit_png(60000, 60000), "a.png").unwrap_err();
+    assert!(crate::pixel_limit::is_too_large(&e), "{e}");
+}
+
+/// A PSD saved over itself after a turn: without ImageMagick Save says it is missing.
+#[cfg(feature = "magick")]
+#[test]
+fn psd_save_says_missing() {
+    let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
+    let psd = crate::psd::encode(&img, b"").unwrap();
+    let _missing = pretend_missing();
+    assert_eq!(crate::psd::encode(&img, &psd).unwrap_err(), MISSING);
+    assert_eq!(crate::save_back::encoded_back(&psd, "a.psd", img.clone()).unwrap_err(), MISSING);
+    let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
+    assert_eq!(crate::save_back::turned_file(&psd, "a.psd", turn).unwrap_err(), MISSING);
+    // Save is still offered: it says why it cannot write, rather than vanishing.
+    assert!(crate::psd::writable() && crate::encode::saves_back("a.psd"));
+}
+
+/// The door is the only way in: outside the tests, `magick_rust` is used only in the files that
+/// pass `magick_init` first, and there every function that makes a wand or calls ImageMagick
+/// starts with it (or is `magick_init` itself). A new place that called ImageMagick directly
+/// would close the program on a Windows without the additional formats (delayed loading).
+#[test]
+fn every_call_passes_the_door() {
+    const DOORS: [&str; 2] = ["src/decode/magick.rs", "src/psd.rs"];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    let mut dirs = vec![root.join("src")];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                files.push(p);
+            }
+        }
+    }
+    let mut wrong = Vec::new();
+    for p in files {
+        let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let text = std::fs::read_to_string(&p).unwrap();
+        // The code before the file's tests, and not a file of tests.
+        let code = ["#[cfg(test)]\nmod tests", "#[cfg(test)]\npub(crate) mod tests"].iter().fold(text.as_str(), |c, t| c.split(t).next().unwrap());
+        if rel.ends_with("magick_missing.rs") || rel.contains("/tests") || rel.ends_with("_tests.rs") {
+            continue;
+        }
+        let calls = |s: &str| s.contains("magick_rust::") || s.contains("MagickWand::");
+        if !DOORS.contains(&rel.as_str()) {
+            if calls(code) {
+                wrong.push(rel);
+            }
+            continue;
+        }
+        for f in functions(code).into_iter().filter(|f| calls(f)) {
+            let name = f.split('(').next().unwrap_or_default();
+            if !name.ends_with("magick_init") && !f.contains("magick_init()?") && !f.contains("magick_init().is_err()") {
+                wrong.push(format!("{rel}: fn {name}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "ImageMagick called without `magick_init` first: {wrong:?}");
+}
+
+/// The functions of `code`, each from the name after its `fn ` to the next one (the `use` lines
+/// and the comments in front of the first are left out).
+fn functions(code: &str) -> Vec<&str> {
+    code.split("\nfn ")
+        .flat_map(|s| s.split(" fn "))
+        .skip(1)
+        .collect()
+}
+
+/// The reverse check of the test above, on a made-up file: a function that makes a wand without
+/// the door is found, one with it is not.
+#[test]
+fn the_door_check_finds_a_call_without_it() {
+    let code = "use x;\npub fn good() {\n    magick_init()?;\n    MagickWand::new();\n}\npub(super) fn bad() {\n    MagickWand::new();\n}\n";
+    let missing: Vec<&str> = functions(code).into_iter().filter(|f| f.contains("MagickWand::") && !f.contains("magick_init()?")).collect();
+    assert_eq!(missing.len(), 1);
+    assert!(missing[0].starts_with("bad("));
+}

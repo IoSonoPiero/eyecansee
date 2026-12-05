@@ -18,7 +18,9 @@ pub fn is_psd(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("psd"))
 }
 
-/// Can a PSD be written at all in this build?
+/// Can a PSD be written at all in this build? Also on Windows before the additional formats are
+/// downloaded: Save is offered, and says they are missing (`decode::MAGICK_MISSING`), with the
+/// download in the menu bar (`magick_addon`), rather than leaving it out without a word.
 pub fn writable() -> bool {
     cfg!(feature = "magick")
 }
@@ -243,6 +245,8 @@ fn layer_simple(c: &mut Cur) -> Option<bool> {
 /// (ImageMagick may write another format without saying so).
 #[cfg(feature = "magick")]
 pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
+    // The door to ImageMagick first: without it nothing to prepare.
+    crate::decode::magick_init()?;
     let info = read(original).unwrap_or_default();
     // Opaque stays without an alpha channel, as the original was.
     // Told and made without copying a picture whose pixels are already those (audit 3.11).
@@ -254,7 +258,6 @@ pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
     };
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    crate::decode::magick_init();
     let mut wand = magick_rust::MagickWand::new();
     wand.read_image_blob(&png).map_err(|e| e.to_string())?;
     if let Some(icc) = &info.icc {

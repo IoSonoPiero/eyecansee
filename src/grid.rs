@@ -601,10 +601,12 @@ impl App {
 }
 
 /// The sign of a file whose thumbnail waits for an engine to download: the model for the CAD
-/// engine, the note for an audio file and the film for a video without the video engine.
+/// engine, the picture for the additional formats (ImageMagick, #389), the note for an audio file and the film for a video without the video engine.
 fn engine_sign(error: &str, path: &str) -> Option<Icon> {
     if error == crate::occt::MISSING {
         Some(Icon::Model)
+    } else if error == crate::decode::MAGICK_MISSING {
+        Some(Icon::Picture)
     } else if error != crate::video_read::NO_ENGINE {
         None
     } else if crate::decode::is_audio(path) {
@@ -675,6 +677,7 @@ mod tests {
         assert_eq!(engine_sign(crate::video_read::NO_ENGINE, "a/song.mp3"), Some(Icon::Audio));
         assert_eq!(engine_sign(crate::video_read::NO_ENGINE, "a/clip.mp4"), Some(Icon::Video));
         assert_eq!(engine_sign(crate::occt::MISSING, "a/part.step"), Some(Icon::Model));
+        assert_eq!(engine_sign(crate::decode::MAGICK_MISSING, "a/drawing.xcf"), Some(Icon::Picture));
         assert_eq!(engine_sign("damaged", "a/song.mp3"), None);
     }
 
