@@ -303,11 +303,11 @@ mod tests {
         };
         let long: Vec<&str> = super::grid_lists(true, true).into_iter().chain(["hint-jobs", "hint-help-open"]).collect();
         let low = shown(600.0, &long);
-        assert!(low.top() >= 0.0 && low.bottom() <= 600.0 - 30.0 && low.height() > 450.0, "{low:?}");
+        assert!(low.top() >= 0.0 && low.left() >= 0.0 && low.bottom() <= 600.0 - 30.0 && low.height() > 450.0, "{low:?}");
         shown(1000.0, &["hint-dup"]);
         // In two columns there (TK): their groups side by side, the area as large as they are.
         let tall = shown(1000.0, &long);
-        assert!(tall.top() >= 0.0 && tall.bottom() <= 1000.0 - 30.0 && tall.height() > 450.0 && tall.width() > 1000.0, "{tall:?}");
+        assert!(tall.top() >= 0.0 && tall.left() >= 0.0 && tall.bottom() <= 1000.0 - 30.0 && tall.height() > 450.0 && tall.width() > 1000.0, "{tall:?}");
     }
 
     /// TK (Piero, 5/12): the pointer on the grid's Keys button, a file selected, an error shown at
@@ -340,7 +340,8 @@ mod tests {
             h.painted.iter().find(|(t, r)| t == text && list.contains_rect(*r)).map(|(_, r)| r.left_top())
         };
         // Piero's window, maximized on 2560 × 1440; smaller ones.
-        for (size, all_seen) in [((2560.0, 1337.0), true), ((1280.0, 800.0), true), ((900.0, 500.0), false)] {
+        let least = (crate::frame::LEAST_WINDOW[0], crate::frame::LEAST_WINDOW[1]);
+        for (size, all_seen) in [((2560.0, 1337.0), true), ((1280.0, 800.0), true), ((900.0, 500.0), false), (least, false)] {
             h.size = egui::Vec2::from(size);
             for _ in 0..3 {
                 h.frame(Vec::new());
@@ -354,7 +355,7 @@ mod tests {
                 }
                 let area = h.ctx.memory(|m| m.area_rect(keys)).expect("the keys window drawn");
                 assert!(h.ctx.memory(|m| m.areas().visible_last_frame(&layer)), "{size:?}, frame {i}: the list not shown");
-                assert!(area.bottom() < button.top() && area.top() >= 0.0 && area.right() <= size.0, "{size:?}, frame {i}: the list {area:?} not above the button {button:?}, inside the window");
+                assert!(area.bottom() < button.top() && area.top() >= 0.0 && area.left() >= 0.0 && area.right() <= size.0, "{size:?}, frame {i}: the list {area:?} not above the button {button:?}, inside the window");
                 assert!(h.visible("Frecce"), "{size:?}, frame {i}: the first row not seen");
                 if all_seen {
                     let hidden: Vec<&String> = rows.iter().map(|(k, _)| k).filter(|k| !h.visible(k)).collect();
@@ -369,16 +370,71 @@ mod tests {
             // The pointer away: the list goes, and comes back whole the next time.
             h.frame(vec![egui::Event::PointerMoved(egui::pos2(size.0 / 2.0, size.1 / 2.0))]);
         }
-        // The keyboard in the panel on the left: its keys with those of moving.
+        // The pointer kept on the button, Tab takes the keyboard to the panel on the left: its keys
+        // with those of moving. Letters typed in the grid: the keys of their box, in selecting.
         h.size = egui::vec2(2560.0, 1337.0);
-        h.app.focus = crate::Focus::Tree;
+        h.app.error = None;
         h.frame(Vec::new());
         let button = h.painted.iter().find(|(t, _)| t == "Tasti").map(|(_, r)| *r).unwrap();
-        for _ in 0..4 {
-            h.frame(vec![egui::Event::PointerMoved(button.center())]);
+        h.frame(vec![egui::Event::PointerMoved(button.center())]);
+        // From the last item, as in the list: next item, then the bookmarks, the devices, the folders.
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, h.app.items() - 1, crate::Focus::Grid);
+        h.key(egui::Key::Tab);
+        for _ in 0..3 {
+            h.frame(Vec::new());
         }
         let tree = at(&h, "↓ ↑ → ← nelle cartelle a sinistra").unwrap_or_else(|| panic!("the keys of the panel on the left, focus {:?}", h.app.focus));
         assert!((tree.x - at(&h, "Frecce").unwrap().x).abs() < 3.0 && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
+        assert!(at(&h, "↓ ↑ con la casella delle lettere aperta").is_none(), "the keys of the box of the letters, closed");
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+        h.frame(vec![egui::Event::Text("fo".into())]);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.names.jump.is_some(), "the box of the letters not open");
+        let letters = at(&h, "↓ ↑ con la casella delle lettere aperta").expect("the keys of the box of the letters");
+        assert!(letters.y > at(&h, "Selezionare e cercare").unwrap().y && at(&h, "↓ ↑ → ← nelle cartelle a sinistra").is_none(), "the keys of the box not in Selecting, or those of the panel still there");
+    }
+
+    /// The long lists of the viewer and of the editor (TK), in both languages: in a low window
+    /// they go on in more columns, every row seen; in the least window they stay inside it,
+    /// above the status bar.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn viewer_and_editor_keys_inside_the_window() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui;
+        if own_folder("keys_list::tests::viewer_and_editor_keys_inside_the_window") {
+            return;
+        }
+        let mut h = Harness::new(&folder("keys-viewer", &["a.png"]));
+        let lists: [&[&str]; 4] = [&["hint-video"], &["hint-image"], &["hint-pano"], &["hint-edit-crop", "hint-edit-common"]];
+        let [least_wide, least_high] = crate::frame::LEAST_WINDOW;
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            for ids in lists {
+                for (wide, high, whole) in [(2560.0, 520.0, true), (least_wide, least_high, false), (1280.0, 800.0, true)] {
+                    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(wide, high));
+                    let mut columns = None;
+                    for _ in 0..3 {
+                        let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                        h.ctx
+                            .run_ui(raw, |ui| {
+                                h.app.keys_window(ui.ctx(), ids, high - 30.0);
+                                let room = egui::vec2(wide - 60.0, (high - 30.0 - 90.0).max(120.0));
+                                let list = crate::keys_layout::lay(ui, &h.app.keys_groups(ids), room, 1);
+                                columns = Some((list.size(), room));
+                            })
+                            .textures_delta
+                            .clear();
+                    }
+                    let area = h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))).expect("the keys window drawn");
+                    assert!(area.left() >= 0.0 && area.top() >= 0.0 && area.right() <= wide && area.bottom() <= high - 30.0, "{lang} {ids:?} in {wide} × {high}: {area:?}");
+                    let (size, room) = columns.unwrap();
+                    assert!(!whole || (size.y <= room.y && size.x <= room.x), "{lang} {ids:?} in {wide} × {high}: not every row seen, {size:?} in {room:?}");
+                }
+            }
+        }
     }
 
     /// The grid's lists (Piero, 5/12): five groups, each with its title in both languages; the
