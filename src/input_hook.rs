@@ -37,6 +37,8 @@ impl App {
         if self.asking_keys(ctx, raw_input) || self.box_keys(ctx, raw_input) {
             return;
         }
+        // Tab and Esc of the address bar's completion (#380), before the viewer's and egui's.
+        crate::address_complete::keys(ctx, raw_input, &mut self.address);
         self.first_start_keys(ctx, raw_input);
         self.viewer_bar_keys(ctx, raw_input);
         // Save as, Find duplicates and the slideshow cover the grid: Tab, copy and paste are not its (#311).

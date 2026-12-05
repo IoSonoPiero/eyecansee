@@ -128,7 +128,9 @@ impl App {
             .id(address_id())
             .hint_text(self.i18n.t("tb-address-hint"))
             .desired_width(width.unwrap_or(available));
-        let response = ui.add(address);
+        let out = address.show(ui);
+        crate::address_complete::paint(ui, &out, &self.address);
+        let response = out.response.response;
         // The Enter is taken here: left to the grid drawn after, it opened the selected file
         // (an address that does not open left the viewer on it).
         if response.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {

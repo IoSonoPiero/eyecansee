@@ -4,7 +4,13 @@
 //! letter. The folder typed into is read once, away from the interface, when the part before the
 //! last separator changes; the letters after it choose among its folders in memory.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::{self, Key};
+use eframe::egui::text::{CCursor, CCursorRange};
+
+use crate::menu::address_id;
 
 /// What the address bar proposes: the grey text after the cursor, and the field's text once Tab
 /// takes it.
@@ -82,6 +88,114 @@ pub(crate) fn folders(dir: &Path) -> Vec<String> {
         .collect();
     names.sort_by(|a, b| crate::source::natural(a, b));
     names
+}
+
+/// What the address field's completion keeps between frames, in egui's memory while the field
+/// has the keyboard (forgotten when it loses it).
+#[derive(Default)]
+struct State {
+    /// The folder typed into, read or being read, and its folders once read.
+    dir: Option<(PathBuf, Option<Vec<String>>)>,
+    /// The field was changed by the user since it took the keyboard: the folder it shows is not
+    /// completed.
+    edited: bool,
+    /// The text Esc took the proposal away from: none again until it changes.
+    dismissed: Option<String>,
+    /// The proposal painted in the last frame, with the text it was made for: what Tab takes.
+    shown: Option<(String, Proposal)>,
+}
+
+fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<State>>>(egui::Id::unique("address-completion")).clone())
+}
+
+/// The folder typed into, read in a thread of its own; the frame is drawn again when it is.
+fn read(ctx: &egui::Context, shared: &Arc<Mutex<State>>, dir: PathBuf) {
+    let (ctx, shared) = (ctx.clone(), Arc::clone(shared));
+    std::thread::spawn(move || {
+        let found = folders(&dir);
+        let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((d, names)) = &mut s.dir
+            && *d == dir
+        {
+            *names = Some(found);
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// After the address field is drawn (`out`, with `text`): the proposal in grey after the cursor,
+/// when the field has the keyboard, the user changed it, the cursor is at its end without a
+/// selection, and Esc did not take it away. The folder typed into is read when it changes.
+pub(crate) fn paint(ui: &egui::Ui, out: &egui::text_edit::TextEditOutput, text: &str) {
+    let shared = state(ui.ctx());
+    let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !out.response.response.has_focus() {
+        *s = State::default();
+        return;
+    }
+    s.edited |= out.response.response.changed();
+    s.shown = None;
+    let end = CCursor::end_of_str(text).index;
+    let at_end = out.cursor_range.is_some_and(|r| r.is_empty() && r.primary.index == end);
+    if !s.edited || !at_end || s.dismissed.as_deref() == Some(text) {
+        return;
+    }
+    let Some((parent, _)) = split(text, cfg!(windows)) else { return };
+    let dir = PathBuf::from(crate::navigation::typed_address(parent));
+    if s.dir.as_ref().is_none_or(|(d, _)| *d != dir) {
+        s.dir = Some((dir.clone(), None));
+        read(ui.ctx(), &shared, dir);
+        return;
+    }
+    let Some((_, Some(names))) = &s.dir else { return };
+    let Some(p) = propose(text, names, cfg!(windows)) else { return };
+    // Where the text ends on screen: as the field paints its galley, scrolled with it.
+    let origin = out.galley_pos - egui::vec2(out.galley.rect.left(), 0.0);
+    let at = origin + out.galley.pos_from_cursor(CCursor::end_of_str(text)).min.to_vec2();
+    let font = egui::FontSelection::Default.resolve(ui.style());
+    ui.painter_at(out.text_clip_rect).text(at, egui::Align2::LEFT_TOP, &p.grey, font, ui.visuals().weak_text_color());
+    s.shown = Some((text.to_string(), p));
+}
+
+/// Before the frame, with the address field on the keyboard and a proposal shown for its text:
+/// Tab takes it, the cursor at the end, the keyboard staying in the field; Esc takes it away, the
+/// text and the keyboard staying. Without a proposal both do what they did (Tab: the next
+/// control, #311; Esc: out of the field). A Tab after a letter typed in the same frame does
+/// nothing: the proposal was for the text before the letter.
+pub(crate) fn keys(ctx: &egui::Context, raw: &mut egui::RawInput, address: &mut String) {
+    if !ctx.memory(|m| m.has_focus(address_id())) {
+        return;
+    }
+    let shared = state(ctx);
+    let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(p) = s.shown.as_ref().filter(|(text, _)| text == address).map(|(_, p)| p.clone()) else { return };
+    let (mut changed, mut tab, mut esc) = (false, false, false);
+    raw.events.retain(|e| match e {
+        egui::Event::Key { key: Key::Tab, pressed, modifiers, .. } if !modifiers.any() => {
+            tab |= *pressed && !changed;
+            false
+        }
+        egui::Event::Key { key: Key::Escape, pressed, modifiers, .. } if !modifiers.any() && !tab => {
+            esc |= *pressed;
+            false
+        }
+        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { pressed: true, .. } => {
+            changed = true;
+            true
+        }
+        _ => true,
+    });
+    s.shown = None;
+    if tab {
+        *address = p.text;
+        if let Some(mut field) = egui::TextEdit::load_state(ctx, address_id()) {
+            field.cursor.set_char_range(Some(CCursorRange::one(CCursor::end_of_str(address))));
+            field.store(ctx, address_id());
+        }
+    } else if esc {
+        s.dismissed = Some(address.clone());
+    }
 }
 
 #[cfg(test)]
@@ -196,5 +310,78 @@ mod tests {
         let want: &[&str] = if cfg!(unix) { &[".hidden", "link to zeta", "photo2", "photo10", "Zeta"] } else { &[".hidden", "photo2", "photo10", "Zeta"] };
         assert_eq!(read, want);
         assert!(folders(&dir).is_empty());
+    }
+
+    /// #380 through the app, with the keys as the window gives them: the folder shown is not
+    /// completed; typed, the first folder in the grid's order in grey once the folder is read; Tab
+    /// takes it with the keyboard staying and the cursor at the end; without a proposal Tab leaves
+    /// the field as before; Esc takes the proposal away and keeps text and keyboard; Enter opens
+    /// what is typed, not the proposal; a hidden folder after the dot.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn in_the_address_bar() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("address_complete::tests::in_the_address_bar") {
+            return;
+        }
+        let dir = folder("complete", &["alpine.png"]);
+        for d in ["alpha10", "alpha2", ".alps", "Beta"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let base = format!("{}/", dir.display());
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(address_id()));
+        let painted = |h: &Harness, grey: &str| h.painted.iter().any(|(t, _)| t == grey);
+        let until_grey = |h: &mut Harness, grey: &str| {
+            let start = std::time::Instant::now();
+            while !painted(h, grey) {
+                assert!(start.elapsed().as_secs() < 10, "{grey:?} not shown: {:?}", h.app.address);
+                h.frame(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let type_over = |h: &mut Harness, typed: &str| {
+            h.ctx.memory_mut(|m| m.request_focus(address_id()));
+            h.app.address.clear();
+            h.frame(Vec::new());
+            h.frame(vec![egui::Event::Text(typed.to_string())]);
+        };
+        // The field with the keyboard and the open folder in it: nothing proposed.
+        h.ctx.memory_mut(|m| m.request_focus(address_id()));
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert!(focused(&h) && h.app.address.starts_with(&base[..base.len() - 1]), "{:?}", h.app.address);
+        assert!(state(&h.ctx).lock().unwrap().shown.is_none(), "nothing proposed for the folder shown");
+        type_over(&mut h, &format!("{base}al"));
+        until_grey(&mut h, "pha2/");
+        h.key(Key::Tab);
+        assert_eq!(h.app.address, format!("{base}alpha2/"));
+        assert!(focused(&h), "Tab took the proposal: the keyboard stays");
+        h.frame(vec![egui::Event::Text("x".into())]);
+        assert_eq!(h.app.address, format!("{base}alpha2/x"), "a letter after Tab goes at the end");
+        // Nothing after the separator: Tab leaves the field as before (#311).
+        h.key(Key::Backspace);
+        h.frame(Vec::new());
+        h.key(Key::Tab);
+        assert_eq!(h.app.address, format!("{base}alpha2/"));
+        assert!(!focused(&h), "without a proposal Tab moves on");
+        // Esc: the proposal goes, the text and the keyboard stay; then Tab moves on.
+        type_over(&mut h, &format!("{base}B"));
+        until_grey(&mut h, "eta/");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(focused(&h) && h.app.address == format!("{base}B"), "{:?}", h.app.address);
+        assert!(!painted(&h, "eta/"));
+        // Hidden folders after the dot.
+        type_over(&mut h, &format!("{base}.a"));
+        until_grey(&mut h, "lps/");
+        // Enter opens what is typed: no folder "alph", the grid stays where it was.
+        type_over(&mut h, &format!("{base}alph"));
+        until_grey(&mut h, "a2/");
+        h.key(crate::audit_family_1::enter());
+        h.frame(Vec::new());
+        assert!(!h.app.dir.contains("alpha"), "{:?}", h.app.dir);
     }
 }
