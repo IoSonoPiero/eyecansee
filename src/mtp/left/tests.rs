@@ -201,3 +201,79 @@ fn c1_copies_left_removed_when_the_phone_is_seen_again() {
     assert_eq!(originals, ["a", "b", "c", "d", "f"], "the originals stay");
     assert!(!phone_files.has("Pictures/.EyeCanSee-copy") && phone_files.has("Pictures/p.mp4"), "the hidden folder of a copy goes, the original stays");
 }
+
+/// C1 on a real phone: a big copy inside its internal storage, made by the phone, cancelled and
+/// left while the phone is still copying (as "Close EyeCanSee" leaves it): written down with the
+/// size and the date of the original; once the phone is done, a new session removes it, and the
+/// original stays. `EYECANSEE_MTP_BIG`: a file the phone takes more than 30 s to copy inside its
+/// storage (6 GB on a Redmi Note 9 Pro; 2 GB took 20 s), left as it is; the copy goes to the
+/// folder `EyeCanSee-c1` at the top of that storage, removed at the end:
+/// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/big.mp4" cargo test --release c1_copy_left_removed_live -- --ignored --nocapture`
+#[test]
+#[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
+fn c1_copy_left_removed_live() {
+    let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
+    let big = std::env::var("EYECANSEE_MTP_BIG").expect("EYECANSEE_MTP_BIG not set");
+    let dir = folder("live");
+    let file = dir.join(FILE_NAME);
+    *TEST_FILE.lock().unwrap() = Some(file.clone());
+    let storage = big.split('/').next().unwrap().to_string();
+    let (folder_there, dest) = (format!("{storage}/EyeCanSee-c1/"), format!("{storage}/EyeCanSee-c1/{}", source::name(&big)));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let r: Result<(), String> = rt.block_on(async {
+        let size = {
+            let phone = Phone::new(&serial);
+            phone.list("").await.map_err(|e| format!("open: {e:?}"))?;
+            let size = phone.size(&big).await.map_err(|e| format!("size: {e:?}"))?;
+            if !phone.exists(&folder_there).await {
+                phone.create_dir(&folder_there).await.map_err(|e| format!("folder: {e:?}"))?;
+            }
+            // Cancel pressed, then the wait left 10 s in, while the phone copies.
+            let cancel = std::sync::atomic::AtomicBool::new(true);
+            super::super::stay();
+            let leave = async {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                super::super::leave();
+            };
+            let (copied, ()) = futures_util::future::join(phone.copy_inside(&big, &dest, &cancel), leave).await;
+            super::super::stay();
+            println!("copy: {copied:?}");
+            if copied != Err((super::super::across::LEFT, big.clone())) {
+                return Err(format!("the copy was not left to the phone (a file it copies in less than 30 s?): {copied:?}"));
+            }
+            size
+        };
+        let written: Vec<Left> = read(&file).into_iter().filter(|l| l.serial == serial).collect();
+        println!("written down: {written:?}");
+        if written.len() != 1 || written[0].copy != dest || written[0].size != size || written[0].date.is_empty() {
+            return Err(format!("written down: {written:?}"));
+        }
+        // A new session, as at the next opening: looked at until the phone is done.
+        let start = std::time::Instant::now();
+        let said = loop {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            let phone = Phone::new(&serial);
+            let (said, kept) = phone.tidy_in(&file, now()).await;
+            println!("{:.0} s: {said:?}, kept {kept}", start.elapsed().as_secs_f32());
+            if !kept || start.elapsed() > std::time::Duration::from_secs(600) {
+                break said;
+            }
+        };
+        let phone = Phone::new(&serial);
+        let (original, copy) = (phone.exists(&big).await, phone.exists(&dest).await);
+        if said != [Tidied::Removed(dest.clone())] || !original || copy {
+            return Err(format!("said {said:?}, original there {original}, copy there {copy}"));
+        }
+        Ok(())
+    });
+    let phone = Phone::new(&serial);
+    rt.block_on(async {
+        if phone.exists(&dest).await {
+            let _ = phone.delete(&dest).await;
+        }
+        let _ = phone.delete(&folder_there).await;
+    });
+    *TEST_FILE.lock().unwrap() = None;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(r.is_ok(), "{r:?}");
+}

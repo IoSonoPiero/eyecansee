@@ -465,6 +465,7 @@ impl Phone {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
         let to = format!("{}{new_name}", source::parent(path));
+        left::taken(&self.serial, &to);
         if self.taken(&to).await? || self.taken(&format!("{to}/")).await? {
             return Err(("error-exists", to));
         }

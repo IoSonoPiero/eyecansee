@@ -132,13 +132,17 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The file of the copies left; none in the tests, which give their own (`*_in`).
+/// The file of the copies left. In the tests none, unless one sets `TEST_FILE` (the test with a
+/// real phone); the others give theirs (`*_in`).
 fn file() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
+    #[cfg(test)]
+    return TEST_FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    #[cfg(not(test))]
     Some(crate::component::dir()?.parent()?.join(FILE_NAME))
 }
+
+#[cfg(test)]
+static TEST_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// One reading or writing of the file at a time.
 static FILE: Mutex<()> = Mutex::new(());
@@ -374,8 +378,13 @@ impl Phone {
             Err(_) => return (Seen::Unread, None),
         };
         let Ok(objects) = self.queued("list", &dir, storage.list_objects(folder)).await else { return (Seen::Unread, None) };
-        let found = objects.into_iter().find(|o| o.filename == source::name(path) && !o.is_folder());
-        found.map_or((Seen::Absent, None), |o| (Seen::There(o.size, o.modified.map(phone_modified).unwrap_or_default()), Some(o.handle)))
+        let Some(found) = objects.into_iter().find(|o| o.filename == source::name(path) && !o.is_folder()) else { return (Seen::Absent, None) };
+        // Size and date as when the copy was written down (`size_and_date`): a listing may give
+        // the date another way.
+        match self.size_and_date(path, (&storage, found.handle)).await {
+            Ok((size, date)) => (Seen::There(size, date), Some(found.handle)),
+            Err(_) => (Seen::Unread, None),
+        }
     }
 
     /// The copy left at `path`, as the handle `h` seen whole, deleted.

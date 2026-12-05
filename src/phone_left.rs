@@ -45,8 +45,11 @@ impl App {
     /// Copies left to the phone, removed or found cut short (`tidy`): said in the status bar.
     pub(crate) fn on_phone_left(&mut self, ctx: &egui::Context, said: &[Tidied]) {
         log!("copies left to the phone: {said:?}");
-        self.status_note = Some(note(&self.i18n, said));
-        self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        let now = ctx.input(|i| i.time);
+        // The note of the same opening of the phone ("now open in EyeCanSee") stays, after it.
+        let showing = self.status_note.take().filter(|_| self.note_until.is_some_and(|until| until > now));
+        self.status_note = Some(note(&self.i18n, said) + &showing.map(|n| format!(" {n}")).unwrap_or_default());
+        self.note_until = Some(now + crate::watch::NOTE_SECS);
     }
 }
 
@@ -86,6 +89,15 @@ mod tests {
         h.frame(Vec::new());
         let files: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
         assert!(!files.contains(&gone) && files.len() == 1, "{files:?}");
-        assert_eq!(h.app.status_note.as_deref(), Some(format!("Cancelled copy removed from the phone: {}.", source::name(&gone)).as_str()));
+        let said = format!("Cancelled copy removed from the phone: {}.", source::name(&gone));
+        assert_eq!(h.app.status_note.as_deref(), Some(said.as_str()));
+        // On GNOME the same first listing of the phone says it was taken from the file manager:
+        // both notes stay, the copy's first.
+        let taken = h.app.i18n.t("status-taken-from-gvfs");
+        h.app.status_note = Some(taken.clone());
+        h.app.note_until = Some(h.ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        h.app.tx.send(Msg::PhoneLeft(vec![Tidied::Removed(gone)])).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.status_note, Some(format!("{said} {taken}")));
     }
 }
