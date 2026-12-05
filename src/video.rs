@@ -181,13 +181,15 @@ impl App {
     fn frames_back(&mut self, ctx: &egui::Context) {
         let note = self.i18n.t("video-frame-back-busy");
         let busy = match &mut self.video {
-            Some(Playing { player: Ok(player), back, .. }) => {
+            Some(Playing { player: Ok(player), back, path, .. }) => {
                 back.pump(player);
-                back.busy()
+                back.busy().then(|| path.clone())
             }
-            _ => false,
+            _ => None,
         };
-        if busy {
+        if let Some(path) = busy {
+            // Gone with the viewer too, if left meanwhile (`video_note_left`).
+            self.video_note = Some((path, note.clone()));
             self.status_note = Some(note);
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         } else if self.status_note.as_ref() == Some(&note) {
@@ -294,7 +296,7 @@ impl App {
                 Ask::Speed(speed) => self.video_speed(speed),
                 Ask::Full => self.full_screen_act(ctx),
                 Ask::Mute => self.toggle_mute(),
-                Ask::Subtitle(id) => self.video_subtitle(id, false),
+                Ask::Subtitle(id) => self.video_subtitle(id, None),
                 Ask::AudioTrack(id) => self.video_audio_track(id),
             }
         }

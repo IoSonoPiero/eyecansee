@@ -441,6 +441,9 @@ struct App {
     held_open: Option<String>,
     /// When a passing `status_note` goes away by itself (`egui` time), such as a file removed.
     note_until: Option<f64>,
+    /// The video that said `status_note` and what it said (subtitles chosen, frames kept): the
+    /// note goes once the viewer leaves that video (`video_subs::video_note_left`).
+    video_note: Option<(String, String)>,
     /// The models of an export still to come, and those whose new files have something otherwise
     /// (#179): said in one message at its end (`model_view::ExportSaid`).
     export_said: model_view::ExportSaid,

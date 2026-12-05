@@ -248,7 +248,7 @@ impl App {
         }
         // V: subtitles off and on (#193).
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::V)) {
-            self.video_subtitles_key();
+            self.video_subtitles_key(ctx);
         }
     }
 

@@ -51,6 +51,7 @@ impl App {
         self.phone_stall();
         self.notice_gone(ctx);
         self.error_leaves_with_page(ctx);
+        self.video_note_left();
         self.retry(ctx);
         self.reread_changed(ctx);
         // F1 everywhere, also over the pages, the dialogs and in a field: the guide on the page of

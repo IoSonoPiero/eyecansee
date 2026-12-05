@@ -4,6 +4,8 @@
 
 use std::path::PathBuf;
 
+use eframe::egui;
+
 use crate::App;
 use crate::i18n::I18n;
 use crate::mpv_tracks::Choice;
@@ -62,36 +64,65 @@ impl App {
 
     /// V (#193): subtitles off, or on as when the video opens (the first track when none would
     /// be); said in the status bar, at full screen too, where the bar hides. Not for an audio file.
-    pub(crate) fn video_subtitles_key(&mut self) {
+    pub(crate) fn video_subtitles_key(&mut self, ctx: &egui::Context) {
         let Some((path, p)) = self.playing() else { return };
         let tracks = p.tracks();
         if crate::decode::is_audio(path) || tracks.is_empty() {
             return;
         }
         let toggled = toggled(&tracks, p.subtitle(), &self.remembered_subtitles(), self.i18n.code);
+        let path = path.to_string();
+        let now = ctx.input(|i| i.time);
         match toggled {
-            Ok(id) => self.video_subtitle(id, true),
-            Err(()) => self.status_note = Some(self.i18n.t("video-no-subtitles")),
+            Ok(id) => self.video_subtitle(id, Some(now)),
+            Err(()) => self.say_of_video(&path, now, self.i18n.t("video-no-subtitles")),
         }
     }
 
     /// The subtitle track `id` on, or none (the bar's menu, V): remembered for the next videos,
-    /// said in the status bar when `say`.
-    pub(crate) fn video_subtitle(&mut self, id: Option<i64>, say: bool) {
-        let Some((_, p)) = self.playing() else { return };
+    /// said in the status bar when `said_at` (egui's time) is given.
+    pub(crate) fn video_subtitle(&mut self, id: Option<i64>, said_at: Option<f64>) {
+        let Some((path, p)) = self.playing() else { return };
+        let path = path.to_string();
         let tracks = p.tracks();
         p.set_subtitle(id);
         let chosen = id.and_then(|i| tracks.iter().find(|t| t.is(Kind::Sub) && t.id == i));
         let kept = remember(&self.remembered_subtitles(), chosen);
         (self.settings.subtitles_off, self.settings.subtitles_lang) = (kept.off, kept.lang);
-        if say {
+        if let Some(now) = said_at {
             let names = track_names(&self.i18n, &tracks, Kind::Sub);
             let name = id.and_then(|i| names.into_iter().find(|(t, _)| *t == i)).map(|(_, n)| n);
-            self.status_note = Some(match name {
+            let note = match name {
                 Some(name) => self.i18n.t_args("video-subtitles-said", &[("track", &name)]),
                 None => self.i18n.t("video-subtitles-said-off"),
-            });
+            };
+            self.say_of_video(&path, now, note);
         }
+    }
+
+    /// `note` in the status bar about the video `path` (Piero, 5/12: "Subtitles: English" stayed
+    /// in the grid's bar, over other videos and folders): for `NOTE_SECS` from `now`, as the other
+    /// passing notes, and gone sooner once the viewer leaves the video (`video_note_left`).
+    pub(crate) fn say_of_video(&mut self, path: &str, now: f64, note: String) {
+        self.status_note = Some(note.clone());
+        self.note_until = Some(now + crate::watch::NOTE_SECS);
+        self.video_note = Some((path.to_string(), note));
+    }
+
+    /// Each frame: the note of a video (`say_of_video`, `frames_back`) goes once the viewer no
+    /// longer shows that video (back to the grid, another file, another folder, the slideshow).
+    /// A note said since by something else is not the video's: it stays, with its own time.
+    pub(crate) fn video_note_left(&mut self) {
+        let Some((path, note)) = &self.video_note else { return };
+        let ours = self.status_note.as_ref() == Some(note);
+        let shown = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| f.path == *path);
+        if ours && shown {
+            return;
+        }
+        if ours {
+            (self.status_note, self.note_until) = (None, None);
+        }
+        self.video_note = None;
     }
 
     /// The audio track `id` (the bar's menu), its language remembered for the next videos.
@@ -154,6 +185,88 @@ mod tests {
         expect("it", ["Italiano · SDH", "hun", "Inglese (forzati)", "Traccia 4", "film.it.srt"]);
         expect("en", ["Italian · SDH", "hun", "English (forced)", "Track 4", "film.it.srt"]);
         assert_eq!(track_names(&I18n::new("en"), &tracks, Kind::Audio), [(1, "Italian".to_string())]);
+    }
+
+    /// SV (Piero, 5/12): "Subtitles: English" stayed in the grid's bar after the viewer closed,
+    /// over other videos and folders. The note of a video lasts a passing note's time and goes
+    /// sooner with the video: back to the grid, another file. A note said since by something else
+    /// is not the video's and stays. Without libmpv: the note is said as V says it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_note_of_a_video_goes_with_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("video_subs::tests::the_note_of_a_video_goes_with_it") {
+            return;
+        }
+        let dir = folder("video-note", &["a.png", "b.png"]);
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        let said = h.app.i18n.t_args("video-subtitles-said", &[("track", "English")]);
+        let say = |h: &mut Harness| {
+            h.app.viewing = Some(0);
+            h.frame(Vec::new());
+            let now = h.ctx.input(|i| i.time);
+            h.app.say_of_video(&a, now, said.clone());
+            now
+        };
+        let now = say(&mut h);
+        h.frame(Vec::new());
+        assert_eq!(h.app.status_note.as_deref(), Some(said.as_str()), "said while the video is shown");
+        assert!(h.app.note_until.is_some_and(|until| until <= now + crate::watch::NOTE_SECS), "not a passing note: {:?}", h.app.note_until);
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        assert_eq!((h.app.status_note.as_deref(), h.app.note_until), (None, None), "the note stayed in the grid");
+        say(&mut h);
+        h.app.viewing = Some(1);
+        h.frame(Vec::new());
+        assert_eq!(h.app.status_note, None, "the note stayed on another file");
+        say(&mut h);
+        h.app.status_note = Some("another note".into());
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        assert_eq!(h.app.status_note.as_deref(), Some("another note"), "a note not the video's taken away");
+    }
+
+    /// SV with a real video (libmpv and ffmpeg, skipped without): V says the subtitles in the
+    /// status bar for a passing note's time, and Enter back to the grid takes the note away.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn v_said_and_gone_with_the_viewer() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, enter, folder, own_folder};
+        if !crate::mpv::available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        if own_folder("video_subs::tests::v_said_and_gone_with_the_viewer") {
+            return;
+        }
+        let dir = folder("v-said", &[]);
+        let srt = dir.join("lines.srt");
+        std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:04,000\nA line\n").unwrap();
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=4:s=160x120:r=10", "-i"])
+            .arg(&srt)
+            .args(["-map", "0", "-map", "1", "-c:v", "libx264", "-c:s", "srt", "-metadata:s:s:0", "language=eng"])
+            .arg(dir.join("clip.mkv"))
+            .status()
+            .is_ok_and(|s| s.success());
+        std::fs::remove_file(&srt).unwrap();
+        if !made {
+            println!("skipped: no ffmpeg");
+            return;
+        }
+        let mut h = Harness::new(&dir);
+        h.app.viewing = Some(0);
+        h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| !p.tracks().is_empty()), "the tracks of the video read");
+        h.key(eframe::egui::Key::V);
+        let said = [h.app.i18n.t_args("video-subtitles-said", &[("track", &h.app.i18n.t("lang-en"))]), h.app.i18n.t("video-subtitles-said-off")];
+        assert!(h.app.status_note.as_ref().is_some_and(|n| said.contains(n)), "V not said: {:?}", h.app.status_note);
+        let now = h.ctx.input(|i| i.time);
+        assert!(h.app.note_until.is_some_and(|until| until <= now + crate::watch::NOTE_SECS), "not a passing note: {:?}", h.app.note_until);
+        h.key(enter());
+        h.frame(Vec::new());
+        assert!(h.app.viewing.is_none(), "Enter did not go back to the grid");
+        assert_eq!(h.app.status_note, None, "the note of the subtitles stayed in the grid");
     }
 
     #[test]
