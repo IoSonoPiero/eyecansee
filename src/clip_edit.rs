@@ -229,7 +229,7 @@ impl App {
         if let Some(from) = self.clip_from() {
             r.on_hover_text(from);
         }
-        let close = ui.add_enabled(self.take_out_all_off().is_none(), icons::small(ui, icons::Line::Close));
+        let close = ui.add_enabled(self.take_out_all_off().is_none(), icons::on_bar(ui.ctx(), icons::Line::Close, icons::SMALL_ICON));
         let clicked = close.on_hover_text(self.clip_text("menu-take-out-all", &[])).clicked();
         ui.separator();
         clicked.then_some(crate::actions::Act::TakeOutAll)
