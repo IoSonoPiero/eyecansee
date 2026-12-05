@@ -151,6 +151,73 @@ mod tests {
         assert_eq!(on_close(false, true), Close::Now);
     }
 
+    /// The app with a copy (`cut`: a move) between two folders of this computer under way.
+    fn copying_here(name: &str, cut: bool) -> (Harness, Arc<crate::transfer::Progress>) {
+        let mut h = Harness::new(&folder(name, &["a.png"]));
+        let p = Arc::new(crate::transfer::Progress::default());
+        p.files_total.store(3, Ordering::Relaxed);
+        p.total.store(3 << 30, Ordering::Relaxed);
+        let _ = p.started.set(Instant::now());
+        h.app.transfer = Some((p.clone(), cut, h.app.base.clone(), format!("{}dest/", h.app.dir)));
+        h.frame(Vec::new());
+        (h, p)
+    }
+
+    /// CQ (5/12): the ✕ during a copy that goes through this computer (a disk, a USB stick, a
+    /// server, the two storages of a phone) cancelled it and closed at its end without a word. It
+    /// asks first, in the window of the phone's question with its buttons. "Keep waiting"
+    /// (highlighted, and Esc): the copy goes on, and at its end the program stays. "Close
+    /// EyeCanSee": cancelled, and closed once the copy lets go, as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq_the_x_asks_during_a_copy_through_the_computer() {
+        if own_folder("quit_phone::tests::cq_the_x_asks_during_a_copy_through_the_computer") {
+            return;
+        }
+        crate::mtp::stay();
+        let closes = |h: &Harness| h.commands.contains(&ViewportCommand::Close);
+        let (mut h, p) = copying_here("quit-copy-wait", false);
+        let state = |h: &Harness, p: &crate::transfer::Progress| (h.app.quit_phone.asking.is_some(), p.cancel.load(Ordering::Relaxed), h.app.quit_after_transfer);
+        assert!(!h.close(), "the window closed during the copy");
+        assert_eq!(state(&h, &p), (true, false, false), "the ✕ asks, and cancels nothing yet");
+        h.frame(Vec::new());
+        assert!(h.ctx.memory(|m| m.top_modal_layer()).is_some_and(crate::window_keys::modal(ID)), "the question is not on top");
+        // Enter presses the button highlighted, Keep waiting; Esc the same. The ✕ again asks again.
+        for key in [Key::Enter, Key::Escape] {
+            h.key(key);
+            h.frame(Vec::new());
+            assert_eq!(state(&h, &p), (false, false, false), "{key:?}: keep waiting");
+            assert!(!h.close(), "{key:?}: the window closed");
+            assert!(h.app.quit_phone.asking.is_some(), "{key:?}: the ✕ again did not ask");
+            h.frame(Vec::new());
+        }
+        h.key(Key::Escape);
+        // The copy ends: the program stays open.
+        h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Ok(()))).unwrap();
+        h.until(|a| a.transfer.is_none(), "the copy ended");
+        assert!(!closes(&h) && !h.app.quit_after_transfer, "the program closed at the end of the copy after Keep waiting");
+        h.frame(Vec::new());
+        assert!(!closes(&h) && h.app.quit_phone.asking.is_none());
+
+        // A move: Close EyeCanSee, the other button, cancels it and closes at its end, not before
+        // (closed in the middle, a file cut short would stay half written).
+        let (mut h, p) = copying_here("quit-copy-close", true);
+        assert!(!h.close() && h.app.quit_phone.asking.is_some(), "a move: no question");
+        h.frame(Vec::new());
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        let mut sent = h.commands.clone();
+        h.frame(Vec::new());
+        sent.extend(h.commands.iter().cloned());
+        assert_eq!(state(&h, &p), (false, true, true), "Close EyeCanSee: the move cancelled, closing at its end");
+        assert!(!sent.contains(&ViewportCommand::Close), "closed before the move let go: {sent:?}");
+        // A ✕ while it lets go: no question again, and still not closed in the middle.
+        assert!(!h.close() && h.app.quit_phone.asking.is_none(), "asked again after the answer");
+        h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
+        h.frame(Vec::new());
+        assert!(closes(&h), "not closed when the move let go");
+    }
+
     /// The app with a paste the phone copies inside one storage, one file of 6 GB under way.
     fn pasting(name: &str) -> (Harness, Arc<crate::transfer::Progress>) {
         let mut h = Harness::new(&folder(name, &["a.png"]));
