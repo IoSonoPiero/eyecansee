@@ -9,6 +9,9 @@ use eframe::egui;
 
 /// The width of the content, the same for every window (the window adds its margins).
 pub(crate) const WIDTH: f32 = 420.0;
+/// The width of the question of a new server (`Ask::wide`): its column 426 points, an SSH key's
+/// fingerprint 421 (50 letters of the monospace font, 14 points).
+const WIDE: f32 = 480.0;
 /// The sign's side, and the room between it and the text.
 const SIGN: f32 = 38.0;
 const SIGN_GAP: f32 = 16.0;
@@ -42,12 +45,14 @@ pub(crate) struct Ask {
     pub(crate) text: String,
     pub(crate) sign: Sign,
     pub(crate) red: bool,
+    /// The window's width: `WIDTH`, except where a line must not break (`wide`).
+    pub(crate) width: f32,
 }
 
 impl Ask {
     /// A plain question: the blue question mark.
     pub(crate) fn question(title: String, text: String) -> Self {
-        Ask { title, text, sign: Sign::Question, red: false }
+        Ask { title, text, sign: Sign::Question, red: false, width: WIDTH }
     }
 
     /// A question where something can be lost: the yellow triangle.
@@ -63,6 +68,14 @@ impl Ask {
     /// Its first choice deletes for good: drawn in red.
     pub(crate) fn red(self) -> Self {
         Ask { red: true, ..self }
+    }
+
+    /// The one exception to the one width: the question of a new server, whose key fingerprint is
+    /// compared letter by letter and read badly broken in two (Piero, 5/12). An SSH key's
+    /// (`SHA256:` and 43 letters) fits on one line; an FTPS certificate's (95 letters) cannot at
+    /// any width of a window, and breaks as before.
+    pub(crate) fn wide(self) -> Self {
+        Ask { width: WIDE, ..self }
     }
 }
 
@@ -108,11 +121,16 @@ pub(crate) fn message_lead(text: &str) -> bool {
 /// The modal of a window that asks or tells, `id` as `confirm` knows it, at the one width, with
 /// more room inside than egui's.
 pub(crate) fn modal<R>(ctx: &egui::Context, id: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    modal_at(ctx, id, WIDTH, content)
+}
+
+/// `modal` at the width `width`.
+pub(crate) fn modal_at<R>(ctx: &egui::Context, id: &str, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin { left: 20, right: 20, top: 20, bottom: 16 });
     egui::Modal::new(egui::Id::unique(id))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(WIDTH);
+            ui.set_width(width);
             content(ui)
         })
         .inner
@@ -305,9 +323,11 @@ pub(crate) mod tests {
     /// The frame of the button whose label is `label`, painted in the last frame (`keep_painted`):
     /// the smallest rectangle drawn around its text.
     pub(crate) fn frame_of(h: &Harness, label: &str) -> egui::epaint::RectShape {
-        let text = h.painted.iter().find(|(t, _)| t == label).map(|(_, r)| *r).unwrap_or_else(|| panic!("{label:?} not painted: {:?}", h.painted));
+        // Every place `label` is painted: a title can have the words of a button (it: "Sposta nel cestino").
+        let texts: Vec<egui::Rect> = h.painted.iter().filter(|(t, _)| t == label).map(|(_, r)| *r).collect();
+        assert!(!texts.is_empty(), "{label:?} not painted: {:?}", h.painted);
         let frames = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(b) = s { Some(b.clone()) } else { None });
-        frames.filter(|b| b.rect.contains_rect(text) && b.rect.width() < 300.0).min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).unwrap_or_else(|| panic!("no frame around {label:?}"))
+        frames.filter(|b| texts.iter().any(|t| b.rect.contains_rect(*t)) && b.rect.width() < 300.0).min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).unwrap_or_else(|| panic!("no frame around {label:?}"))
     }
 
     /// The warning triangle painted at the left of `title`, on its row.
@@ -348,5 +368,111 @@ pub(crate) mod tests {
         h.frame(Vec::new());
         assert!(h.app.delete_confirm.is_none(), "Enter did not answer");
         assert!(dir.join("a.png").exists(), "Enter deleted the file");
+    }
+
+    /// FD: Move to the trash (Delete), a plain question: the question mark at the left of the
+    /// title, no triangle, "Move to the trash" filled with blue, nothing red.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn move_to_the_trash_a_plain_question() {
+        if own_folder("ask_look::tests::move_to_the_trash_a_plain_question") {
+            return;
+        }
+        let dir = folder("fd-trash", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.app.settings.local_permanent = false;
+        let a = h.app.files()[0].path.clone();
+        h.app.ask_delete(Some(a), false);
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let t = |id: &str| h.app.i18n.t(id);
+        let (title, trash, cancel) = (t("delete-title-trash"), t("delete-move-to-trash"), t("delete-no"));
+        let at = h.painted.iter().filter(|(s, _)| *s == title).map(|(_, r)| *r).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("{title:?} not painted"));
+        assert!(h.painted.iter().any(|(s, r)| s == "?" && r.right() < at.left()), "no question mark at the left of {title:?}");
+        assert!(!triangle_left_of(&h, &title), "a triangle at the left of {title:?}");
+        let v = h.ctx.global_style().visuals.clone();
+        let (red, blue) = (crate::theme::danger(&v), crate::theme::solid(&v));
+        let (m, c) = (frame_of(&h, &trash), frame_of(&h, &cancel));
+        assert_eq!(m.fill, blue, "Move to the trash not filled");
+        assert_ne!(c.fill, blue, "Cancel filled");
+        assert!(m.stroke.color != red && c.stroke.color != red, "something red");
+    }
+
+    /// The texts drawn by `draw` in a bare context with the app's fonts, each with its rectangle and
+    /// its number of rows; and the rectangles (frames) drawn.
+    fn drawn(draw: impl Fn(&egui::Context)) -> (Vec<(String, egui::Rect, usize)>, Vec<egui::Rect>) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
+        let (mut texts, mut frames) = (Vec::new(), Vec::new());
+        for _ in 0..30 {
+            let mut out = ctx.run_ui(input.clone(), |ui| draw(ui.ctx()));
+            out.textures_delta.clear();
+            let mut flat = Vec::new();
+            fn open(s: &egui::Shape, out: &mut Vec<egui::Shape>) {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| open(s, out)),
+                    s => out.push(s.clone()),
+                }
+            }
+            out.shapes.iter().for_each(|c| open(&c.shape, &mut flat));
+            texts = flat.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some((t.galley.text().to_string(), t.visual_bounding_rect(), t.galley.rows.len())) } else { None }).collect();
+            frames = flat.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { Some(r.rect) } else { None }).collect();
+        }
+        (texts, frames)
+    }
+
+    /// FD: at the one width, in Italian, the widest row of buttons of a message (Picture not saved:
+    /// Try again, Save as…, Open the folder, Close) stays inside the window and clear of the small
+    /// Copy at its left.
+    #[test]
+    fn four_buttons_and_copy_fit_in_italian() {
+        let i18n = crate::i18n::I18n::new("it");
+        let labels: Vec<(String, bool)> = ["kept-retry", "menu-save-copy", "kept-open-folder", "notice-close"].iter().map(|id| (i18n.t(id), true)).collect();
+        let head = crate::save_dialogs::Head { title: &i18n.t("kept-title"), warning: true };
+        let (texts, frames) = drawn(|ctx| {
+            crate::save_dialogs::message(ctx, "fd-fit", head, "x", "Copy", |ui| {
+                buttons(ui, "fd-fit", &labels, 0, &[]);
+            })
+        });
+        let window = frames.iter().copied().max_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+        let first = texts.iter().find(|(t, ..)| *t == labels[0].0).unwrap_or_else(|| panic!("{texts:?}")).1;
+        let last = texts.iter().find(|(t, ..)| *t == labels[3].0).unwrap().1;
+        let content = window.left() + 20.0;
+        assert!(first.left() - PADDING.x >= content + 22.0 + 4.0, "the first button over the small Copy: {first:?}, window {window:?}");
+        assert!(last.right() + PADDING.x <= window.right() - 19.0, "the last button out of the window: {last:?}, window {window:?}");
+    }
+
+    /// FD: the question of a new SSH server, wider than the others (`Ask::wide`): its key's
+    /// fingerprint, compared letter by letter, on one line, in both languages.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_fingerprint_stays_on_one_line() {
+        if own_folder("ask_look::tests::the_fingerprint_stays_on_one_line") {
+            return;
+        }
+        let dir = folder("fd-host", &["a.png"]);
+        for lang in ["en", "it"] {
+            let mut h = Harness::new(&dir);
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let unknown = crate::sftp::Unknown::made_up("nas.example.com");
+            let fingerprint = unknown.fingerprint();
+            h.app.host_question = Some(crate::host_question::Question::Key(unknown));
+            h.app.host_ask = true;
+            h.keep_painted = true;
+            for _ in 0..30 {
+                h.frame(Vec::new());
+            }
+            let found = h.shapes.iter().find_map(|s| match s {
+                egui::Shape::Text(t) if t.galley.text() == fingerprint => Some(t.galley.clone()),
+                _ => None,
+            });
+            let g = found.unwrap_or_else(|| panic!("{lang}: {fingerprint} not drawn"));
+            let font = g.job.sections[0].format.font_id.clone();
+            let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(fingerprint.clone(), font.clone(), egui::Color32::WHITE)).size().x;
+            assert_eq!(g.rows.len(), 1, "{lang}: the fingerprint {fingerprint} not on one line: wrap at {}, whole {whole}, font {font:?}", g.job.wrap.max_width);
+        }
     }
 }

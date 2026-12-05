@@ -212,8 +212,9 @@ impl App {
         let (ok, cancel) = (self.i18n.t("host-ok"), self.i18n.t("delete-no"));
         let answer = crate::confirm::answer(ctx, &mut self.key_answer, "host");
         // Cancel highlighted: trusting a server is for good, its fingerprint is to be read (#311).
-        // A first connection is a plain question; a changed certificate, a warning (FD).
-        let ask = confirm::Ask::signed(question.changed(), title, text);
+        // A first connection is a plain question; a changed certificate, a warning (FD). Wider
+        // than the other questions, the fingerprint on one line (`Ask::wide`).
+        let ask = confirm::Ask::signed(question.changed(), title, text).wide();
         match confirm::yes_no(ctx, "host", ask, ok, true, cancel, answer, true) {
             Some(true) => {
                 if let Some(q) = self.host_question.take() {

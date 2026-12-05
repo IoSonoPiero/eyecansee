@@ -37,7 +37,7 @@ fn choose_with<T>(
     mut answer: Option<Option<T>>,
     (default, extra): (usize, &mut dyn FnMut(&mut egui::Ui)),
 ) -> Option<Option<T>> {
-    crate::ask_look::modal(ctx, id, |ui| {
+    crate::ask_look::modal_at(ctx, id, ask.width, |ui| {
         crate::ask_look::top(ui, Some(ask.sign), &ask.title, &ask.text, true, extra);
         let mut labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
         labels.push((cancel, true));

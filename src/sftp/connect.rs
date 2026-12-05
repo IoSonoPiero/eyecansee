@@ -53,6 +53,15 @@ impl Unknown {
     }
 }
 
+#[cfg(test)]
+impl Unknown {
+    /// A made-up server with a made-up ed25519 key (made for the tests, no server has it).
+    pub fn made_up(label: &str) -> Self {
+        let key = PublicKey::from_openssh("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICZmqgzxve/DNGiRQgqurmn1W9XZ3RNZju6f22TBRQiw").unwrap();
+        Unknown { label: label.to_string(), host: label.to_string(), port: 22, key }
+    }
+}
+
 /// The key of the last connection refused for it, waiting for the app to ask (`take`).
 static UNKNOWN: Mutex<Option<Unknown>> = Mutex::new(None);
 
