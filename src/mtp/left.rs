@@ -10,7 +10,7 @@
 //!   other storage, which stay after Cancel too;
 //! - only whole: its name with the size of the original; a smaller one may still be growing
 //!   until the longest the phone can take (`across::deadline`), then it was cut short and stays,
-//!   said in the status bar; a bigger one is not that copy;
+//!   said in the box in the corner (`phone_left`); a bigger one is not that copy;
 //! - only with the original still there as it was (size and date): otherwise the copy may be the
 //!   only one left, and it stays;
 //! - by the handle seen in the same look that found it whole: something put at that name later,
@@ -119,7 +119,7 @@ pub(super) fn may_finish(e: &Error) -> bool {
     matches!(e.0, super::across::LEFT | "error-phone-timeout" | unseen::LOST | unseen::UNSEEN | "error-phone-disconnected")
 }
 
-/// What EyeCanSee did with the copies left, for the status bar.
+/// What EyeCanSee did with the copies left, said in the box in the corner (`phone_left`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tidied {
     /// The copy at this path removed.
@@ -310,7 +310,7 @@ impl Phone {
     }
 
     /// After a listing of this phone: its copies left looked at, when it is time (`tidy_at`), and
-    /// those it is sure of removed (`tidy_in`). What was done, for the status bar.
+    /// those it is sure of removed (`tidy_in`). What was done, to be said (`phone_left`).
     pub async fn tidy_left(&self) -> Vec<Tidied> {
         let Some(file) = file() else { return Vec::new() };
         if !self.tidy_due() {

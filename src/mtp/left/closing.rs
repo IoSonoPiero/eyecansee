@@ -104,8 +104,8 @@ fn c1b_close_eyecansee_then_the_copy_goes() {
             let device = virtual_phone(serial, &root);
             // Not waited for in the grid: the copy may go before it is drawn.
             let mut h = Harness::start(&format!("mtp://{serial}/Internal storage/DCIM/"));
-            let said = crate::phone_left::note(&h.app.i18n, &[Tidied::Removed(copy.to_string())]);
-            h.until(|app| app.status_note.as_deref().is_some_and(|n| n.starts_with(&said)), "the copy removed, and said");
+            let said = Tidied::Removed(copy.to_string());
+            h.until(|app| app.phone_left_box.as_ref().is_some_and(|b| b.said.contains(&said)), "the copy removed, and said in the box");
             drop(h);
             mtp_rs::virtual_device::unregister_virtual_device(device);
             assert!(!root.join("DCIM/big.mp4").exists() && root.join("Download/big.mp4").exists(), "the copy goes, the original stays");
@@ -122,7 +122,7 @@ const LIVE: &str = "mtp::left::closing::c1b_close_eyecansee_live";
 /// top of its storage (made by the test), the phone copying it by itself; after 2 s the ✕, Close
 /// EyeCanSee, the window closed and the process ended. The copy must be written down. A second
 /// process opens that folder, again every 10 s until the phone is done, until the copy goes, and
-/// the status bar says so (5 minutes at most: each process is a test run without `--ignored`, which
+/// the box in the corner says so (5 minutes at most: each process is a test run without `--ignored`, which
 /// the guardian of the tests stops after 10); the original stays. At the end the copy, if
 /// still there, and the folder are removed. A file the phone copies in more than 3 s (2 GB):
 /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/prova-2GB.mp4" cargo test --release c1b_close_eyecansee_live -- --ignored --nocapture`
@@ -161,13 +161,14 @@ fn c1b_close_eyecansee_live() {
                 std::thread::sleep(Duration::from_secs(10));
                 let mut h = Harness::start(&format!("mtp://{serial}/{there}"));
                 let end = Instant::now() + Duration::from_secs(60);
-                let removed = |h: &Harness| h.app.status_note.as_deref().is_some_and(|n| n.contains(source::name(&dest)));
+                let gone = Tidied::Removed(dest.clone());
+                let removed = |h: &Harness| h.app.phone_left_box.as_ref().is_some_and(|b| b.said.contains(&gone));
                 while Instant::now() < end && !removed(&h) {
                     h.frame(Vec::new());
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                said = h.app.status_note.clone().filter(|_| removed(&h));
-                println!("{:.0} s: status bar {said:?}, written down {:?}", start.elapsed().as_secs_f32(), records(&file, &serial));
+                said = h.app.phone_left_box.as_ref().map(|b| b.said.clone()).filter(|_| removed(&h));
+                println!("{:.0} s: box {said:?}, written down {:?}", start.elapsed().as_secs_f32(), records(&file, &serial));
             }
             let (original, copy) = rt.block_on(async {
                 let phone = Phone::new(&serial);
@@ -178,10 +179,9 @@ fn c1b_close_eyecansee_live() {
                 let _ = phone.delete(&there).await;
                 found
             });
-            let note = crate::phone_left::note(&crate::i18n::I18n::new("en"), &[Tidied::Removed(dest.clone())]);
             println!("said {said:?}, original there {original}, copy there {copy}");
             assert!(original && !copy, "original there {original}, copy there {copy}");
-            assert!(said.is_some_and(|s| s.contains(source::name(&dest))), "the status bar did not say the copy went (\"{note}\")");
+            assert!(said.is_some_and(|s| s.contains(&Tidied::Removed(dest.clone()))), "the box did not say the copy went");
         }
         other => panic!("phase {other:?}"),
     }

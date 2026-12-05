@@ -1,7 +1,8 @@
 //! The copies left to a phone after Cancel or "Close EyeCanSee" (#354, C1, `mtp::left`): looked
 //! at after a listing of the phone, and what EyeCanSee removed, or found cut short, said in a
 //! box in the bottom right corner, where the copy's was, for `BOX_SECS` or until closed (C1V,
-//! proposal B: the status bar alone went unnoticed, Piero 5/12), and in the status bar.
+//! proposal B: the status bar alone went unnoticed, Piero 5/12). Only there: the same words in
+//! the status bar were the same thing said twice (C1V2, Piero 5/12 evening).
 
 use std::sync::mpsc::Sender;
 
@@ -67,21 +68,12 @@ pub(crate) fn sentences(i18n: &I18n, said: &[Tidied]) -> Vec<String> {
     [part("phone-left-removed", &removed), part("phone-left-cut-short", &cut)].into_iter().flatten().collect()
 }
 
-/// The words of the status bar for what was done (`sentences`), on one line.
-pub(crate) fn note(i18n: &I18n, said: &[Tidied]) -> String {
-    sentences(i18n, said).iter().map(|s| crate::save_dialogs::plain(s)).collect::<Vec<_>>().join(" ")
-}
-
 impl App {
     /// Copies left to the phone, removed or found cut short (`tidy`): said in the box in the
-    /// corner, with those it already tells of, and in the status bar.
+    /// corner, with those it already tells of; not in the status bar, whose note stays as it is.
     pub(crate) fn on_phone_left(&mut self, ctx: &egui::Context, said: &[Tidied]) {
         log!("copies left to the phone: {said:?}");
         let now = ctx.input(|i| i.time);
-        // The note of the same opening of the phone ("now open in EyeCanSee") stays, after it.
-        let showing = self.status_note.take().filter(|_| self.note_until.is_some_and(|until| until > now));
-        self.status_note = Some(note(&self.i18n, said) + &showing.map(|n| format!(" {n}")).unwrap_or_default());
-        self.note_until = Some(now + crate::watch::NOTE_SECS);
         self.phone_left_box = Some(LeftBox::joined(self.phone_left_box.take(), said, now));
     }
 
@@ -141,23 +133,23 @@ mod tests {
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
 
-    /// C1: what the status bar says, in both languages: the news first, the name of one copy,
-    /// how many for several; the removed ones before those cut short.
+    /// C1: what is said, in both languages: the news first, the name of one copy, how many for
+    /// several; the removed ones before those cut short.
     #[test]
-    fn c1_what_the_status_bar_says() {
+    fn c1_what_the_box_says_of_each_copy() {
         let removed = |n: &str| Tidied::Removed(format!("Internal storage/DCIM/{n}.mp4"));
         let cut = |n: &str| Tidied::CutShort(format!("Internal storage/DCIM/{n}.mp4"));
         let en = I18n::new("en");
-        assert_eq!(note(&en, &[removed("a")]), "Cancelled copy removed from the phone: a.mp4.");
-        assert_eq!(note(&en, &[removed("a"), removed("b")]), "2 cancelled copies removed from the phone.");
-        assert_eq!(note(&en, &[cut("c"), removed("a")]), "Cancelled copy removed from the phone: a.mp4. Cancelled copy cut short, still on the phone: c.mp4.");
+        assert_eq!(sentences(&en, &[removed("a")]), ["Cancelled copy removed from the phone: **a\\.mp4**."]);
+        assert_eq!(sentences(&en, &[removed("a"), removed("b")]), ["**2** cancelled copies removed from the phone."]);
+        assert_eq!(sentences(&en, &[cut("c"), removed("a")]), ["Cancelled copy removed from the phone: **a\\.mp4**.", "Cancelled copy cut short, still on the phone: **c\\.mp4**."]);
         let it = I18n::new("it");
-        assert_eq!(note(&it, &[removed("a")]), "Copia annullata tolta dal telefono: a.mp4.");
-        assert_eq!(note(&it, &[cut("c"), cut("d")]), "2 copie annullate rimaste a metà sul telefono.");
+        assert_eq!(sentences(&it, &[removed("a")]), ["Copia annullata tolta dal telefono: **a\\.mp4**."]);
+        assert_eq!(sentences(&it, &[cut("c"), cut("d")]), ["**2** copie annullate rimaste a metà sul telefono."]);
     }
 
     /// C1V (proposal B): the sentences of the box, in both languages, with the names in bold
-    /// (Markdown, a name's own `*` or `_` kept as they are); the status bar says the same without.
+    /// (Markdown, a name's own `*` or `_` kept as they are).
     #[test]
     fn c1v_what_the_box_says() {
         let removed = |n: &str| Tidied::Removed(format!("Internal storage/DCIM/{n}.mp4"));
@@ -165,7 +157,6 @@ mod tests {
         let it = I18n::new("it");
         assert_eq!(sentences(&it, &[removed("VID_1")]), ["Copia annullata tolta dal telefono: **VID\\_1\\.mp4**."]);
         assert_eq!(sentences(&it, &[cut("c"), removed("a"), removed("b")]), ["**2** copie annullate tolte dal telefono.", "Copia annullata rimasta a metà sul telefono: **c\\.mp4**."]);
-        assert_eq!(note(&it, &[cut("c"), removed("a"), removed("b")]), "2 copie annullate tolte dal telefono. Copia annullata rimasta a metà sul telefono: c.mp4.");
         assert_eq!(sentences(&I18n::new("en"), &[removed("a")]), ["Cancelled copy removed from the phone: **a\\.mp4**."]);
         assert_eq!(it.t_args("phone-left-title", &[("n", "1")]), "Copia annullata sul telefono");
         assert_eq!(it.t_args("phone-left-title", &[("n", "3")]), "Copie annullate sul telefono");
@@ -187,9 +178,9 @@ mod tests {
         assert_eq!(both.until, 15.0 + BOX_SECS - 1.0 + HOVER_SECS, "the pointer over it at the end keeps it");
     }
 
-    /// C1: a copy left removed from the phone open goes from the grid, and the status bar says so.
-    /// C1V (proposal B): the box in the corner says it too, a second time joined, and goes by
-    /// itself.
+    /// C1: a copy left removed from the phone open goes from the grid. C1V (proposal B): the box
+    /// in the corner says so, a second time joined, and goes by itself. C1V2 (Piero, 5/12
+    /// evening): the status bar does not say it again; its note of the phone stays as it was.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn c1_a_copy_removed_goes_from_the_grid() {
@@ -205,20 +196,19 @@ mod tests {
         h.frame(Vec::new());
         let files: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
         assert!(!files.contains(&gone) && files.len() == 1, "{files:?}");
-        let said = format!("Cancelled copy removed from the phone: {}.", source::name(&gone));
-        assert_eq!(h.app.status_note.as_deref(), Some(said.as_str()));
+        assert_eq!(h.app.status_note, None, "the status bar says what the box says");
         let told = |h: &Harness| h.app.phone_left_box.as_ref().map(|b| b.said.clone());
         assert_eq!(told(&h), Some(vec![Tidied::Removed(gone.clone())]), "the box of the copy removed");
         h.frame(Vec::new());
         assert!(h.app.phone_left_box.is_some(), "the box stays");
         // On GNOME the same first listing of the phone says it was taken from the file manager:
-        // both notes stay, the copy's first.
+        // it stays as it is, the copy said in the box only.
         let taken = h.app.i18n.t("status-taken-from-gvfs");
         h.app.status_note = Some(taken.clone());
         h.app.note_until = Some(h.ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         h.app.tx.send(Msg::PhoneLeft(vec![Tidied::Removed(gone.clone())])).unwrap();
         h.frame(Vec::new());
-        assert_eq!(h.app.status_note, Some(format!("{said} {taken}")));
+        assert_eq!(h.app.status_note, Some(taken), "the note of the phone opened changed");
         assert_eq!(told(&h), Some(vec![Tidied::Removed(gone)]), "the same copy said once");
         h.app.phone_left_box.as_mut().unwrap().until = h.ctx.input(|i| i.time) - 1.0;
         h.frame(Vec::new());
