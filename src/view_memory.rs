@@ -230,7 +230,7 @@ pub fn need_of(e: &str) -> Option<u64> {
     e.strip_prefix(TOO_LARGE)?.parse().ok()
 }
 
-/// 6.4 GB (as `human::size`, 1024-based, the language's decimal separator).
+/// 6.4 GB, also below 1 GB (0.5 GB), for memory (`human::size` writes files from 1 GB on with it).
 pub fn gigabytes(i18n: &crate::i18n::I18n, bytes: u64) -> String {
     let n = format!("{:.1}", bytes as f64 / f64::from(1u32 << 30)).replace('.', &i18n.t("decimal-separator"));
     format!("{n} {}", i18n.t("unit-gb"))

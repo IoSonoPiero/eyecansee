@@ -535,8 +535,8 @@ mod tests {
         assert_eq!(said("en", copy), "3 files copied to /to/.\n3.0 MB in 30 s, 102 KB/s on average.");
         assert_eq!(said("it", copy), "3 file copiati in /to/.\n3,0 MB in 30 s, in media 102 KB/s.");
         let one = Done { cut: true, files: 1, bytes: 1 << 30, secs: 75.4, ..Done::default() };
-        assert_eq!(said("en", one), "1 file moved to /to/.\n1024.0 MB in 1 min 15 s, 13.6 MB/s on average.");
-        assert_eq!(said("it", one), "1 file spostato in /to/.\n1024,0 MB in 1 min 15 s, in media 13,6 MB/s.");
+        assert_eq!(said("en", one), "1 file moved to /to/.\n1.0 GB in 1 min 15 s, 13.6 MB/s on average.");
+        assert_eq!(said("it", one), "1 file spostato in /to/.\n1,0 GB in 1 min 15 s, in media 13,6 MB/s.");
         let folders = Done { cut: true, folders: 2, ..Done::default() };
         assert_eq!(said("en", folders), "2 folders moved to /to/.");
         assert_eq!(said("it", folders), "2 cartelle spostate in /to/.");

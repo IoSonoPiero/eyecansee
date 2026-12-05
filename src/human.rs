@@ -9,7 +9,7 @@ impl App {
         date(&self.i18n, modified)
     }
 
-    /// 850 KB, 3.9 MB (`size`).
+    /// 850 KB, 3.9 MB, 6.1 GB (`size`).
     pub(crate) fn human_size(&self, bytes: u64) -> String {
         size(&self.i18n, bytes)
     }
@@ -22,9 +22,13 @@ pub(crate) fn date(i18n: &I18n, modified: &str) -> Option<String> {
     Some(local.strftime(&i18n.t("date-format")).to_string())
 }
 
-/// 850 KB, 3.9 MB (the language's decimal separator).
+/// 850 KB, 3.9 MB, 6.1 GB (1024-based, the language's decimal separator): GB from where MB would
+/// be "1024.0 MB" (G1: a 2 GB video was "2048.0 MB").
 pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
     let kb = bytes as f64 / 1024.0;
+    if kb / 1024.0 >= 1023.95 {
+        return crate::view_memory::gigabytes(i18n, bytes);
+    }
     let (n, unit) = if kb < 1024.0 { (format!("{kb:.0}"), "unit-kb") } else { (format!("{:.1}", kb / 1024.0), "unit-mb") };
     format!("{} {}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
 }
@@ -96,6 +100,22 @@ mod tests {
             assert_eq!(super::suffix(&i18n, "unit-percent"), " %");
             assert_eq!(i18n.t("unit-degrees"), "°");
         }
+    }
+
+    /// KB below 1 MB, MB below 1 GB, GB from there (G1: "2048.0 MB" before), with the decimal
+    /// separator of each language.
+    #[test]
+    fn sizes() {
+        const MB: u64 = 1 << 20;
+        const GB: u64 = 1 << 30;
+        let cases = [(1023 << 10, "1023 KB", "1023 KB"), (MB, "1.0 MB", "1,0 MB"), (1023 * MB + MB * 9 / 10, "1023.9 MB", "1023,9 MB"), (GB, "1.0 GB", "1,0 GB"), (6 * GB, "6.0 GB", "6,0 GB")];
+        let (en, it) = (crate::i18n::I18n::new("en"), crate::i18n::I18n::new("it"));
+        for (bytes, in_en, in_it) in cases {
+            assert_eq!(super::size(&en, bytes), in_en, "{bytes}");
+            assert_eq!(super::size(&it, bytes), in_it, "{bytes}");
+        }
+        // Never "1024.0 MB" just under 1 GB.
+        assert_eq!(super::size(&en, GB - 1), "1.0 GB");
     }
 
     /// KB and MB as everywhere, GB from 1 GB on, and never "1024.0 MB" just under it.
