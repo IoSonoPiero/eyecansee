@@ -576,7 +576,7 @@ device-mount-hint = Non montata ({ $device }): clic per montarla e aprirla
 error-mount = Impossibile aprire il disco.
     ({ $detail })
 opt-purge = Svuota la cache miniature…
-opt-purge-confirm = Eliminare { $n } miniature ({ $mb } MB)?
+opt-purge-confirm = Eliminare { $n } miniature ({ $size })?
 
     Le tue immagini non vengono toccate: le miniature si rifanno quando servono.
 opt-purge-yes = Svuota
@@ -587,8 +587,8 @@ opt-unit-mb = MB
 opt-unit-gb = GB
 opt-copies-empty = Svuota le copie…
 opt-copies-empty-confirm = { $n ->
-    [one] Eliminare 1 copia ({ $mb } MB)?
-   *[other] Eliminare { $n } copie ({ $mb } MB)?
+    [one] Eliminare 1 copia ({ $size })?
+   *[other] Eliminare { $n } copie ({ $size })?
 }
 
     I file sui telefoni e sui server non vengono toccati: si scaricano di nuovo quando si aprono.

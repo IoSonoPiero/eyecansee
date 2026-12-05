@@ -499,8 +499,7 @@ fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<(Emptying, 
         }
         return None;
     };
-    let mb = format!("{:.1}", bytes as f64 / 1_048_576.0);
-    ui.label(i18n.t_args(question, &[("n", &n.to_string()), ("mb", &mb)]));
+    ui.label(i18n.t_args(question, &[("n", &n.to_string()), ("size", &crate::human::size(i18n, bytes))]));
     // On Empty: the thumbnails are made again (#311).
     let labels = [(i18n.t("opt-purge-yes"), true), (i18n.t("opt-purge-no"), true)];
     let answer = ui.horizontal(|ui| crate::confirm::buttons(ui, "options", &labels, 0)).inner;
@@ -909,6 +908,21 @@ mod tests {
             assert!(h.ctx.memory(|m| m.focused()).is_some(), "Close not highlighted");
             h.key(key);
             assert!(h.app.update_note.is_none(), "{key:?} did not close the window");
+        }
+    }
+
+    /// G1: the Empty questions say the size as every other size, in GB from 1 GB on (the copies
+    /// have 2 GB by default: "2048.0 MB" before, and with a point in Italian too).
+    #[test]
+    fn empty_questions_say_gb() {
+        for (lang, size) in [("en", "2.0 GB"), ("it", "2,0 GB")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let said = crate::human::size(&i18n, 2 << 30);
+            assert_eq!(said, size);
+            for question in ["opt-purge-confirm", "opt-copies-empty-confirm"] {
+                let text = i18n.t_args(question, &[("n", "3"), ("size", &said)]);
+                assert!(text.contains(&format!("({size})?")) && !text.contains("MB"), "{lang} {question}: {text}");
+            }
         }
     }
 }

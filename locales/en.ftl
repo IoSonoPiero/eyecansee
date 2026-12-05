@@ -578,7 +578,7 @@ device-mount-hint = Not mounted ({ $device }): click to mount and open it
 error-mount = Cannot open the disk.
     ({ $detail })
 opt-purge = Empty the thumbnail cache…
-opt-purge-confirm = Delete { $n } thumbnails ({ $mb } MB)?
+opt-purge-confirm = Delete { $n } thumbnails ({ $size })?
 
     Your images are not touched: thumbnails are created again when needed.
 opt-purge-yes = Empty
@@ -589,8 +589,8 @@ opt-unit-mb = MB
 opt-unit-gb = GB
 opt-copies-empty = Empty the copies…
 opt-copies-empty-confirm = { $n ->
-    [one] Delete 1 copy ({ $mb } MB)?
-   *[other] Delete { $n } copies ({ $mb } MB)?
+    [one] Delete 1 copy ({ $size })?
+   *[other] Delete { $n } copies ({ $size })?
 }
 
     The files on the phones and servers are not touched: they are downloaded again when opened.
