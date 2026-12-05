@@ -22,10 +22,15 @@ pub(crate) struct Proposal {
 
 /// An address typed on this computer: not a phone or a server (`mtp://`, `sftp://` and the
 /// others), not a phone, a camera or a share mounted by gvfs, not a share of the network on
-/// Windows (`\\server\share`), not between quotes (Windows' Copy as path, pasted whole).
+/// Windows (`\\server\share`), not between quotes (Windows' Copy as path, pasted whole). And a
+/// whole one, from the root (on Windows from a drive letter) or the home folder (`~/`): a path
+/// without a start ("Pictures/2024") would be read from the folder the program started in.
 fn on_this_computer(typed: &str, windows: bool) -> bool {
     let t = typed.trim_start();
-    !(t.contains("://") || t.contains("/gvfs/") || t.starts_with('"') || (windows && (t.starts_with(r"\\") || t.starts_with("//"))))
+    let whole = t.starts_with("~/")
+        || (windows && t.starts_with("~\\"))
+        || if windows { matches!(t.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic()) } else { t.starts_with('/') };
+    whole && !(t.contains("://") || t.contains("/gvfs/") || (windows && (t.starts_with(r"\\") || t.starts_with("//"))))
 }
 
 /// The folder typed into, as typed up to its last separator (included), and the start of the
@@ -286,6 +291,13 @@ mod tests {
         assert_eq!(propose("/home/anna/Pictures", &names(&f), false).unwrap(), Proposal { grey: "/".into(), text: "/home/anna/Pictures/".into() });
         assert_eq!(after_tab("~/Pi", &f, false).as_deref(), Some("~/Pictures/"));
         assert_eq!(after_tab("/P", &f, false).as_deref(), Some("/Pictures/"));
+        assert_eq!(after_tab(r"~\Pi", &f, true).as_deref(), Some(r"~\Pictures\"));
+        // Without a start: read from where the program started, not proposed.
+        assert_eq!(after_tab("anna/Pi", &f, false), None);
+        assert_eq!(after_tab(r"anna\Pi", &f, true), None);
+        assert_eq!(after_tab(r"\Users\Pi", &f, true), None);
+        assert_eq!(after_tab(r"C:Users\Pi", &f, true), None);
+        assert_eq!(after_tab("~anna/Pi", &f, false), None);
     }
 
     /// No proposal for phones, servers, gvfs mounts, shares of the network on Windows, quotes.
@@ -392,11 +404,22 @@ mod tests {
         // Hidden folders after the dot.
         type_over(&mut h, &format!("{base}.a"));
         until_grey(&mut h, "lps/");
-        // Enter opens what is typed: no folder "alph", the grid stays where it was.
+        // Enter opens what is typed: no folder "alph", the grid stays where it was; a whole name
+        // with only its separator in grey opens that folder.
         type_over(&mut h, &format!("{base}alph"));
         until_grey(&mut h, "a2/");
         h.key(crate::audit_family_1::enter());
         h.frame(Vec::new());
         assert!(!h.app.dir.contains("alpha"), "{:?}", h.app.dir);
+        type_over(&mut h, &format!("{base}Beta"));
+        let start = std::time::Instant::now();
+        // "/" alone is painted in the tree too: the proposal itself.
+        while !state(&h.ctx).lock().unwrap().shown.as_ref().is_some_and(|(_, p)| p.grey == "/") {
+            assert!(start.elapsed().as_secs() < 10, "the separator not proposed");
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        h.key(crate::audit_family_1::enter());
+        h.until(|app| app.dir.ends_with("complete/Beta/"), "Beta opened by Enter");
     }
 }
