@@ -240,6 +240,9 @@ mod tests {
         assert_eq!(subs[0].file.as_deref(), Some("film.srt"));
         assert_eq!(p.subtitle(), Some(subs[0].id), "on by itself");
         drop(p);
+        // The players closed before the test ends, as at exit (`wait_closed`): mpv's threads cut
+        // off by the end of the process crashed it now and then.
+        assert!(crate::mpv_player::wait_closed(Duration::from_secs(10)), "a player still closing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
