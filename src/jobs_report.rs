@@ -182,39 +182,37 @@ impl App {
         let t = |id| self.i18n.t(id);
         let (title, open_label, covered_hint, close_label, tip) = (t("jobs-report-title"), t("summary-open-folder"), t("summary-open-covered"), t("notice-close"), t("notice-copy"));
         let warning = r.parts.iter().any(|p| p.warning);
-        egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-            ui.set_max_width(460.0);
-            ui.set_min_width(320.0);
-            Head { title: &title, warning }.show(ui);
-            let max = ctx.content_rect().height() * 0.55;
-            use crate::confirm::FollowArea;
-            egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| {
-                for (i, p) in r.parts.iter().enumerate() {
-                    // A line between the parts, and each title in bold as the headings of the
-                    // lists (Piero, 24/11: `strong` only darkened it).
-                    if i > 0 {
-                        ui.add_space(6.0);
-                        ui.separator();
-                        ui.add_space(6.0);
+        // As every message window (`save_dialogs::message`).
+        let sign = Head { title: &title, warning }.sign();
+        crate::ask_look::modal(ctx, id, |ui| {
+            crate::ask_look::top(ui, sign, &title, "", false, &mut |ui| {
+                let max = ctx.content_rect().height() * 0.55;
+                use crate::confirm::FollowArea;
+                egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| {
+                    for (i, p) in r.parts.iter().enumerate() {
+                        // A line between the parts, and each title in bold as the headings of the
+                        // lists (Piero, 24/11: `strong` only darkened it).
+                        if i > 0 {
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(6.0);
+                        }
+                        notice_text(ui, &format!("**{}**", md(&p.title)));
+                        ui.add_space(2.0);
+                        notice_text(ui, &p.text);
+                        p.groups.iter().for_each(|g| group_ui(ui, g, None));
                     }
-                    notice_text(ui, &format!("**{}**", md(&p.title)));
-                    ui.add_space(2.0);
-                    notice_text(ui, &p.text);
-                    p.groups.iter().for_each(|g| group_ui(ui, g, None));
-                }
+                });
             });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let mut labels = vec![(close_label.clone(), true)];
-                if r.folder().is_some() {
-                    labels.push((open_label.clone(), !covered));
-                }
-                match crate::confirm::buttons_hint(ui, id, &labels, 0, &[None, Some(covered_hint.clone())]) {
-                    Some(0) => close = true,
-                    Some(_) => go = r.folder(),
-                    None => {}
-                }
-            });
+            let mut labels = vec![(close_label.clone(), true)];
+            if r.folder().is_some() {
+                labels.push((open_label.clone(), !covered));
+            }
+            match crate::ask_look::buttons(ui, id, &labels, 0, &[None, Some(covered_hint.clone())]) {
+                Some(0) => close = true,
+                Some(_) => go = r.folder(),
+                None => {}
+            }
             copy_button(ui, id, &tip, || r.copied());
         });
         if let Some(address) = go {

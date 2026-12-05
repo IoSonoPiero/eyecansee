@@ -41,7 +41,7 @@ fn choose_with<T>(
         crate::ask_look::top(ui, Some(ask.sign), &ask.title, &ask.text, true, extra);
         let mut labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
         labels.push((cancel, true));
-        if let Some(i) = crate::ask_look::row(ui, id, &labels, default, hints, ask.red.then_some(0), &mut |_| {}) {
+        if let Some(i) = crate::ask_look::row(ui, id, &labels, default, hints, ask.red.then_some(0)) {
             answer = Some(choices.into_iter().nth(i).map(|(_, _, c)| c));
         }
     });

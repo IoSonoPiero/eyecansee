@@ -333,7 +333,7 @@ impl App {
             if stalled {
                 crate::confirm::join(id, &ui.hyperlink_to(why, url));
             }
-            ui.horizontal(|ui| {
+            {
                 // Close highlighted; Save as… before it when it helps (#311); Open the folder
                 // after it, as at the end of Convert (#356).
                 let mut labels = Vec::new();
@@ -347,7 +347,7 @@ impl App {
                 }
                 let mut hints = vec![None; at + 1];
                 hints.push(Some(covered_hint));
-                if let Some(i) = crate::confirm::buttons_hint(ui, id, &labels, at, &hints) {
+                if let Some(i) = crate::ask_look::buttons(ui, id, &labels, at, &hints) {
                     if i < at
                         && let Some(a) = &save_as
                     {
@@ -359,7 +359,7 @@ impl App {
                     log!("notice: closed by its buttons");
                     close = true;
                 }
-            });
+            }
         });
         if let Some(address) = go {
             log!("notice: Open the folder {:?}", crate::address::without_password(&address));
@@ -423,8 +423,8 @@ impl Notice {
     }
 }
 
-/// The top of a message or confirmation window: its title, centred, under the warning triangle
-/// when `warning`.
+/// The top of a message window drawn by hand (the tip at startup, the phone's copy): its title at
+/// the left, in bold, after the warning triangle when `warning` (FD).
 #[derive(Clone, Copy)]
 pub(crate) struct Head<'a> {
     pub(crate) title: &'a str,
@@ -436,22 +436,28 @@ impl<'a> Head<'a> {
         Head { title, warning: false }
     }
 
+    /// Its sign at the left of the window (`ask_look`): the triangle on a warning, none otherwise.
+    pub(crate) fn sign(self) -> Option<crate::ask_look::Sign> {
+        self.warning.then_some(crate::ask_look::Sign::Warning)
+    }
+
     pub(crate) fn show(self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            if self.warning {
-                crate::theme::warning_icon(ui, 30.0);
-                ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            if let Some(sign) = self.sign() {
+                crate::ask_look::draw_sign(ui, sign);
+                ui.add_space(8.0);
             }
-            ui.heading(self.title);
+            crate::ask_look::heading(ui, self.title);
         });
         ui.add_space(6.0);
     }
 }
 
-/// A message window, as all of them look (issue #11): modal, 320 to 460 points wide, the title
-/// (`Head`), the text (`notice_text`), then what `below` adds (its buttons).
-/// At the right of the last row of buttons, a small Copy: the text without its Markdown (it could
-/// not be copied, Piero 20/11).
+/// A message window, as all of them look (issue #11; FD, 5/12: as the windows that ask,
+/// `ask_look`): modal at the one width, the triangle at the left on a warning, the title, the text
+/// (`notice_text`; its first paragraph in bold when an explanation follows, `message_lead`), then
+/// what `below` adds (its buttons, `ask_look::row`). At the left of the last row of buttons, a
+/// small Copy: the text without its Markdown (it could not be copied, Piero 20/11).
 /// `tip`: Copy's tooltip ("notice-copy").
 pub(crate) fn message(ctx: &egui::Context, id: &str, head: Head, text: &str, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
     message_copying(ctx, id, head, text, None, tip, below);
@@ -459,23 +465,26 @@ pub(crate) fn message(ctx: &egui::Context, id: &str, head: Head, text: &str, tip
 
 /// `message`, with Copy taking `whole` instead of the text, when it is given (a list cut short).
 pub(crate) fn message_copying(ctx: &egui::Context, id: &str, head: Head, text: &str, whole: Option<&str>, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
-    egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-        ui.set_max_width(460.0);
-        // A short message ("Images saved: 1.") made a box so small it went unnoticed.
-        ui.set_min_width(320.0);
-        head.show(ui);
-        notice_text(ui, text);
-        ui.add_space(8.0);
+    message_signed(ctx, id, (head.sign(), head.title), text, whole, tip, below);
+}
+
+/// `message_copying` with any sign (`None`: no sign), the question mark of a message that offers
+/// something (FFmpeg to download).
+pub(crate) fn message_signed(ctx: &egui::Context, id: &str, (sign, title): (Option<crate::ask_look::Sign>, &str), text: &str, whole: Option<&str>, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
+    crate::ask_look::modal(ctx, id, |ui| {
+        crate::ask_look::top(ui, sign, title, text, crate::ask_look::message_lead(text), &mut |_| {});
         below(ui);
         copy_button(ui, id, tip, || whole.map_or_else(|| plain(text), str::to_string));
     });
 }
 
-/// The small Copy at the right of the last row of a message window's buttons: puts `text()` on
-/// the clipboard. Tab reaches it after the buttons of the window `id` (#311, Piero 24/11).
+/// The small Copy at the left of the last row of a message window's buttons (they are at the
+/// right): puts `text()` on the clipboard. Tab reaches it after the buttons of the window `id`
+/// (#311, Piero 24/11): from the last one it goes round to it.
 pub(crate) fn copy_button(ui: &mut egui::Ui, id: &str, tip: &str, text: impl FnOnce() -> String) {
     let r = ui.min_rect();
-    let at = egui::Rect::from_min_max(egui::pos2(r.right() - 22.0, r.bottom() - 22.0), r.right_bottom());
+    let top = r.bottom() - (crate::ask_look::ROW + 22.0) / 2.0;
+    let at = egui::Rect::from_min_size(egui::pos2(r.left(), top), egui::vec2(22.0, 22.0));
     let copy = ui.put(at, crate::icons::small(ui, crate::icons::Line::Copy)).on_hover_text(tip);
     crate::confirm::join(id, &copy);
     if copy.clicked() {

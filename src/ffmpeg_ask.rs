@@ -8,7 +8,8 @@ use eframe::egui;
 
 use crate::App;
 use crate::engine::Status;
-use crate::save_dialogs::{Head, message};
+use crate::ask_look::Sign;
+use crate::save_dialogs::message_signed;
 
 /// The window open: what goes on once FFmpeg is there (the download: `App::downloads`).
 pub struct Ask {
@@ -62,16 +63,23 @@ impl App {
         let modal = "ffmpeg-ask";
         let mut close = crate::confirm::answer(ctx, &mut self.key_answer, modal) == Some(false);
         let (mut done, mut start) = (false, false);
-        message(ctx, modal, Head::new(&i18n.t("ffmpeg-ask-title")), &i18n.t_args(id, &[("size", &size)]), &i18n.t("notice-copy"), |ui| {
-            let mut rows = Vec::new();
-            if let Some(c) = component {
-                let (ended, button) = crate::batch_video::download_button(ui, download, i18n, c);
-                done = ended;
-                rows.extend(button);
-            }
-            ui.add_space(4.0);
-            rows.push(ui.button(i18n.t("notice-close")));
-            match crate::confirm::keys(ui, modal, &rows, 0) {
+        // It offers FFmpeg: the question mark (FD), its buttons at the right, Close the last.
+        let title = i18n.t("ffmpeg-ask-title");
+        message_signed(ctx, modal, (Some(Sign::Question), &title), &i18n.t_args(id, &[("size", &size)]), None, &i18n.t("notice-copy"), |ui| {
+            let rows = crate::ask_look::right(ui, |ui| {
+                let close = ui.add(crate::ask_look::plain_button(i18n.t("notice-close")));
+                let mut rows = Vec::new();
+                if let Some(c) = component {
+                    let (ended, button) = crate::batch_video::download_button(ui, download, i18n, c);
+                    done = ended;
+                    rows.extend(button);
+                }
+                rows.push(close);
+                rows
+            });
+            let pressed = crate::confirm::keys(ui, modal, &rows, 0);
+            crate::ask_look::ring(ui, &rows);
+            match pressed {
                 Some(i) if i + 1 == rows.len() => close = true,
                 Some(_) => start = true,
                 None => {}

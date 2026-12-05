@@ -13,7 +13,7 @@ use crate::audio_convert::SKIP_AUDIO;
 use crate::batch::{META_TOO_LARGE, SKIP_FORMAT, SKIP_INSIDE, SKIP_NOT_AUTOCAD, SKIP_SAME_SIZE, SKIP_TOO_LARGE, SKIP_VIDEO, SKIP_WOULD_LOSE};
 use crate::fault::NOT_OPENED;
 use crate::i18n::I18n;
-use crate::save_dialogs::{Head, copy_button, md, notice_text};
+use crate::save_dialogs::{copy_button, md, notice_text};
 use crate::confirm::FollowArea;
 
 /// What the work did, as it ends.
@@ -193,31 +193,26 @@ impl App {
         let covered = self.folder_covered();
         let (open_label, covered_hint, close_label) = (t("summary-open-folder"), t("summary-open-covered"), t("notice-close"));
         let tip = t("notice-copy");
-        egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-            // As every message window (`save_dialogs::message`).
-            ui.set_max_width(460.0);
-            ui.set_min_width(320.0);
-            Head::new(&s.title).show(ui);
-            notice_text(ui, &s.text);
-            if !s.groups.is_empty() {
-                ui.add_space(8.0);
-                // Hundreds of files left out: the window stays within the screen.
-                let max = ctx.content_rect().height() * 0.45;
-                egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| s.groups.iter().for_each(|g| group_ui(ui, g, None)));
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                // Close highlighted, then Open the folder when there is one (#311).
-                let mut labels = vec![(close_label.clone(), true)];
-                if s.open.is_some() {
-                    labels.push((open_label.clone(), !covered));
-                }
-                match crate::confirm::buttons_hint(ui, id, &labels, 0, &[None, Some(covered_hint.clone())]) {
-                    Some(0) => close = true,
-                    Some(_) => go = s.open.clone(),
-                    None => {}
+        // As every message window (`save_dialogs::message`).
+        crate::ask_look::modal(ctx, id, |ui| {
+            crate::ask_look::top(ui, None, &s.title, &s.text, crate::ask_look::message_lead(&s.text), &mut |ui| {
+                if !s.groups.is_empty() {
+                    ui.add_space(8.0);
+                    // Hundreds of files left out: the window stays within the screen.
+                    let max = ctx.content_rect().height() * 0.45;
+                    egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| s.groups.iter().for_each(|g| group_ui(ui, g, None)));
                 }
             });
+            // Close highlighted, then Open the folder when there is one (#311).
+            let mut labels = vec![(close_label.clone(), true)];
+            if s.open.is_some() {
+                labels.push((open_label.clone(), !covered));
+            }
+            match crate::ask_look::buttons(ui, id, &labels, 0, &[None, Some(covered_hint.clone())]) {
+                Some(0) => close = true,
+                Some(_) => go = s.open.clone(),
+                None => {}
+            }
             copy_button(ui, id, &tip, || s.copy.clone());
         });
         if let Some(address) = go {

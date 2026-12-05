@@ -18,6 +18,8 @@ const LEAD: f32 = 14.0;
 /// Inside a button, around its text; between two buttons; above the row.
 const PADDING: egui::Vec2 = egui::vec2(14.0, 5.0);
 const GAP: f32 = 10.0;
+/// The height of the buttons, and so of their row.
+pub(crate) const ROW: f32 = 28.0;
 const ABOVE_ROW: f32 = 18.0;
 /// The keyboard's ring: this far outside the button. Touching it, it would vanish into the blue of
 /// the filled button in the light theme, where the accent and the fill are one colour.
@@ -93,6 +95,14 @@ pub(crate) fn kinds(on: &[bool], default: usize, red: Option<usize>) -> Vec<Kind
 /// A text's first paragraph (the question, or what happened) and the rest, its explanation.
 pub(crate) fn lead(text: &str) -> (&str, &str) {
     text.split_once("\n\n").unwrap_or((text, ""))
+}
+
+/// A message's first paragraph is drawn in bold only when an explanation follows it, and it is one
+/// line of text, not an item of a list: a message of one sentence ("Images saved: 2.") all in bold
+/// would lose the bold of its names.
+pub(crate) fn message_lead(text: &str) -> bool {
+    let (first, rest) = lead(text);
+    !rest.trim().is_empty() && !first.contains('\n') && !first.starts_with("- ")
 }
 
 /// The modal of a window that asks or tells, `id` as `confirm` knows it, at the one width, with
@@ -176,38 +186,63 @@ fn button(ui: &egui::Ui, label: &str, kind: Kind) -> egui::Button<'static> {
 /// The row of buttons of the window `id`, at the right: `labels` with whether each can be used,
 /// `hints[i]` over button `i` when it is greyed out, `red` the one that deletes for good. Drawn as
 /// `kinds` says; the keys as `confirm::keys` takes them, `default` highlighted when the window
-/// opens. The index pressed, by the mouse or the keys. `left` draws at the left of the row (the
-/// small Copy of the messages).
-pub(crate) fn row(ui: &mut egui::Ui, id: &str, labels: &[(String, bool)], default: usize, hints: &[Option<String>], red: Option<usize>, left: &mut dyn FnMut(&mut egui::Ui)) -> Option<usize> {
+/// opens. The index pressed, by the mouse or the keys.
+pub(crate) fn row(ui: &mut egui::Ui, id: &str, labels: &[(String, bool)], default: usize, hints: &[Option<String>], red: Option<usize>) -> Option<usize> {
     let on: Vec<bool> = labels.iter().map(|(_, on)| *on).collect();
     let kinds = kinds(&on, default, red);
-    ui.add_space(ABOVE_ROW - ui.spacing().item_spacing.y);
-    let rows = ui
-        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().button_padding = PADDING;
-            ui.spacing_mut().item_spacing.x = GAP;
-            // Drawn from the right: the last first, then back in their order for the keys.
-            let mut rows: Vec<egui::Response> = labels
-                .iter()
-                .zip(&kinds)
-                .enumerate()
-                .rev()
-                .map(|(i, ((l, on), kind))| {
-                    let r = ui.add_enabled(*on, button(ui, l, *kind));
-                    match hints.get(i) {
-                        Some(Some(h)) => r.on_disabled_hover_text(h),
-                        _ => r,
-                    }
-                })
-                .collect();
-            rows.reverse();
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| left(ui));
-            rows
-        })
-        .inner;
+    let rows = right(ui, |ui| {
+        // Drawn from the right: the last first, then back in their order for the keys.
+        let mut rows: Vec<egui::Response> = labels
+            .iter()
+            .zip(&kinds)
+            .enumerate()
+            .rev()
+            .map(|(i, ((l, on), kind))| {
+                let r = ui.add_enabled(*on, button(ui, l, *kind).min_size(egui::vec2(0.0, ROW)));
+                match hints.get(i) {
+                    Some(Some(h)) => r.on_disabled_hover_text(h),
+                    _ => r,
+                }
+            })
+            .collect();
+        rows.reverse();
+        rows
+    });
     let pressed = crate::confirm::keys(ui, id, &rows, default);
     ring(ui, &rows);
     pressed
+}
+
+/// The place of a row of buttons, under the text: `add` draws them from the right (the last one
+/// first), as large and as far apart as those of `row`.
+pub(crate) fn right<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_space(ABOVE_ROW - ui.spacing().item_spacing.y);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        sized(ui);
+        add(ui)
+    })
+    .inner
+}
+
+/// The buttons of `ui` as large and as far apart as those of `row`.
+pub(crate) fn sized(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding = PADDING;
+    ui.spacing_mut().item_spacing.x = GAP;
+}
+
+/// The filled button of a row drawn by hand (`right`): the one the window opens on.
+pub(crate) fn full_button(ui: &egui::Ui, label: String) -> egui::Button<'static> {
+    button(ui, &label, Kind::Full).min_size(egui::vec2(0.0, ROW))
+}
+
+/// A plain button as those of `row`, for a row drawn by hand (`right`).
+pub(crate) fn plain_button(label: String) -> egui::Button<'static> {
+    egui::Button::new(label).min_size(egui::vec2(0.0, ROW))
+}
+
+/// `row` of a message: no red, nothing at its left but the small Copy, put there after it.
+pub(crate) fn buttons(ui: &mut egui::Ui, id: &str, labels: &[(String, bool)], default: usize, hints: &[Option<String>]) -> Option<usize> {
+    row(ui, id, labels, default, hints, None)
 }
 
 /// The ring around the button the keyboard is on (Tab moves it; the blue fill stays).
@@ -243,11 +278,15 @@ mod tests {
         assert_eq!(kinds(&[true, true], 0, Some(0)), [Red, Plain]);
     }
 
-    /// The first paragraph is the question.
+    /// The first paragraph is the question; a message gets it in bold only with an explanation.
     #[test]
     fn the_lead_is_the_first_paragraph() {
         assert_eq!(lead("Delete \"a.jpg\"?\n\n**Cannot be undone.**"), ("Delete \"a.jpg\"?", "**Cannot be undone.**"));
         assert_eq!(lead("Move \"a.jpg\" to the trash?"), ("Move \"a.jpg\" to the trash?", ""));
+        assert!(message_lead("**host** opened with an RSA key.\n\nIt works, but…"));
+        assert!(!message_lead("Images saved: **2**."), "one sentence: not all in bold");
+        assert!(!message_lead("One line\nand another\n\nthen more"), "a first paragraph of two lines");
+        assert!(!message_lead("- an item\n\nthen more"), "a list first");
     }
 
     /// Each window that asks has its sign and its red (FD): the triangle where something can be

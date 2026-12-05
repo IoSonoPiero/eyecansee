@@ -160,24 +160,21 @@ impl App {
         let (cancel, all_label, title) = (t("delete-no"), t("paste-all"), t("taken-title"));
         let id = "paste";
         let mut answer = crate::confirm::answer(ctx, &mut self.key_answer, id).and_then(|yes| (!yes).then_some(None));
-        egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-            ui.set_max_width(440.0);
-            ui.set_min_width(320.0);
-            crate::save_dialogs::Head::new(&title).show(ui);
-            crate::save_dialogs::notice_text(ui, &text);
-            if many {
-                crate::confirm::join(id, &ui.checkbox(&mut ask.all, all_label));
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                // Keep both highlighted: nothing is lost and the paste goes on (#311).
-                let mut labels: Vec<(String, bool)> = buttons.iter().map(|(l, _)| (l.clone(), true)).collect();
-                labels.push((cancel, true));
-                let keep = labels.len() - 2;
-                if let Some(i) = crate::confirm::buttons(ui, id, &labels, keep) {
-                    answer = Some(buttons.into_iter().nth(i).map(|(_, c)| c));
+        // As the name taken when restoring (FD): the triangle, Replace loses what is there.
+        crate::ask_look::modal(ctx, id, |ui| {
+            crate::ask_look::top(ui, Some(crate::ask_look::Sign::Warning), &title, &text, true, &mut |ui| {
+                if many {
+                    ui.add_space(6.0);
+                    crate::confirm::join(id, &ui.checkbox(&mut ask.all, all_label.as_str()));
                 }
             });
+            // Keep both highlighted: nothing is lost and the paste goes on (#311).
+            let mut labels: Vec<(String, bool)> = buttons.iter().map(|(l, _)| (l.clone(), true)).collect();
+            labels.push((cancel, true));
+            let keep = labels.len() - 2;
+            if let Some(i) = crate::ask_look::buttons(ui, id, &labels, keep, &[]) {
+                answer = Some(buttons.into_iter().nth(i).map(|(_, c)| c));
+            }
         });
         match answer {
             Some(Some(choice)) => {

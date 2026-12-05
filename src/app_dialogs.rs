@@ -155,7 +155,7 @@ impl App {
         let mut open = crate::confirm::answer(ctx, &mut self.key_answer, id) != Some(false);
         let tip = self.i18n.t("notice-copy");
         crate::save_dialogs::message(ctx, id, crate::save_dialogs::Head::new(&title), text, &tip, |ui| {
-            if crate::confirm::buttons(ui, id, &[(self.i18n.t("notice-close"), true)], 0).is_some() {
+            if crate::ask_look::buttons(ui, id, &[(self.i18n.t("notice-close"), true)], 0, &[]).is_some() {
                 open = false;
             }
         });

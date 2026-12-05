@@ -203,13 +203,11 @@ impl App {
         let choices = [(t("kept-retry"), self.loader.is_some(), Some(Choice::Retry)), (t("menu-save-copy"), true, Some(Choice::SaveAs)), (t("kept-open-folder"), true, Some(Choice::Folder)), (t("notice-close"), true, None)];
         let head = crate::save_dialogs::Head { title: &t("kept-title"), warning: true };
         crate::save_dialogs::message(ctx, "kept", head, &text, &t("notice-copy"), |ui| {
-            ui.horizontal(|ui| {
-                // Try again highlighted: it repeats a save already confirmed (#311).
-                let labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
-                if let Some(i) = crate::confirm::buttons(ui, "kept", &labels, 0) {
-                    answer = choices.into_iter().nth(i).map(|(_, _, c)| c);
-                }
-            });
+            // Try again highlighted: it repeats a save already confirmed (#311).
+            let labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
+            if let Some(i) = crate::ask_look::buttons(ui, "kept", &labels, 0, &[]) {
+                answer = choices.into_iter().nth(i).map(|(_, _, c)| c);
+            }
         });
         match answer {
             Some(Some(Choice::Retry)) => {

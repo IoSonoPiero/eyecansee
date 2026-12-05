@@ -242,7 +242,12 @@ impl App {
             let [close, next, back] = ui
                 .horizontal(|ui| {
                     ui.weak(&count);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| [&close, &next, &back].map(|label| ui.button(label.as_str()))).inner
+                    // The buttons as those of the windows that ask (FD): Close, where it opens, filled.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        crate::ask_look::sized(ui);
+                        [ui.add(crate::ask_look::full_button(ui, close.clone())), ui.add(crate::ask_look::plain_button(next.clone())), ui.add(crate::ask_look::plain_button(back.clone()))]
+                    })
+                    .inner
                 })
                 .inner;
             ui.add_space(4.0);
@@ -251,7 +256,9 @@ impl App {
             // the check box as they are on screen. A click ticks the box by itself, the keys here.
             let clicked = tick.clicked();
             let rows = [guide, back, next, close, tick];
-            match crate::confirm::keys(ui, "tip", &rows, 3) {
+            let pressed = crate::confirm::keys(ui, "tip", &rows, 3);
+            crate::ask_look::ring(ui, &rows[1..4]);
+            match pressed {
                 Some(0) => choice = Some(Choice::Guide),
                 Some(1) => choice = Some(Choice::Back),
                 Some(2) => choice = Some(Choice::Next),

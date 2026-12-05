@@ -151,26 +151,24 @@ impl App {
     fn where_to_look(&self, ctx: &egui::Context, w: &mut Window) -> Option<bool> {
         let t = |id| self.i18n.t(id);
         let mut answer = None;
-        egui::Modal::new(egui::Id::unique("dup-ask")).show(ctx, |ui| {
-            ui.set_max_width(440.0);
-            ui.set_min_width(320.0);
-            crate::save_dialogs::Head::new(&t("dup-ask-title")).show(ui);
-            let folder = crate::save_dialogs::md(&self.display(&w.dir));
-            crate::save_dialogs::notice_text(ui, &self.i18n.t_args("dup-ask", &[("folder", &folder)]));
-            ui.add_space(6.0);
-            // Tab reaches it with the buttons (#311).
-            crate::confirm::join("dup-ask", &ui.checkbox(&mut w.sub, t("dup-sub")));
-            if self.base.starts_with("mtp://") || source::in_gvfs(&self.base, &w.dir) {
-                ui.add_space(4.0);
-                ui.label(t("dup-phone"));
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                // Search highlighted: it only reads, and Cancel stops it (#311).
-                if let Some(i) = crate::confirm::buttons(ui, "dup-ask", &[(t("dup-search"), true), (t("delete-no"), true)], 0) {
-                    answer = Some(i == 0);
+        let folder = crate::save_dialogs::md(&self.display(&w.dir));
+        let text = self.i18n.t_args("dup-ask", &[("folder", &folder)]);
+        let phone = self.base.starts_with("mtp://") || source::in_gvfs(&self.base, &w.dir);
+        // As the windows that ask (FD): a plain question.
+        crate::ask_look::modal(ctx, "dup-ask", |ui| {
+            crate::ask_look::top(ui, Some(crate::ask_look::Sign::Question), &t("dup-ask-title"), &text, true, &mut |ui| {
+                ui.add_space(6.0);
+                // Tab reaches it with the buttons (#311).
+                crate::confirm::join("dup-ask", &ui.checkbox(&mut w.sub, t("dup-sub")));
+                if phone {
+                    ui.add_space(4.0);
+                    ui.label(t("dup-phone"));
                 }
             });
+            // Search highlighted: it only reads, and Cancel stops it (#311).
+            if let Some(i) = crate::ask_look::buttons(ui, "dup-ask", &[(t("dup-search"), true), (t("delete-no"), true)], 0, &[]) {
+                answer = Some(i == 0);
+            }
         });
         answer
     }
@@ -179,17 +177,17 @@ impl App {
     fn searching(&self, ctx: &egui::Context, p: &Progress) -> bool {
         let (found, examined, read) = (p.found.load(Ordering::Relaxed), p.examined.load(Ordering::Relaxed), p.read.load(Ordering::Relaxed));
         let mut open = true;
-        egui::Modal::new(egui::Id::unique("dup-progress")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            crate::save_dialogs::Head::new(&self.i18n.t("dup-ask-title")).show(ui);
-            ui.label(self.i18n.t("dup-searching"));
-            ui.add_space(6.0);
-            ui.add(egui::ProgressBar::new(examined as f32 / found.max(1) as f32).show_percentage());
-            let (n, m, size) = (examined.to_string(), found.to_string(), self.human_size(read));
-            ui.label(self.i18n.t_args("dup-progress", &[("n", &n), ("m", &m), ("size", &size)]));
-            ui.add_space(8.0);
+        let (n, m, size) = (examined.to_string(), found.to_string(), self.human_size(read));
+        // As the windows that ask (FD), without a sign: it only shows how far it is.
+        crate::ask_look::modal(ctx, "dup-progress", |ui| {
+            crate::ask_look::top(ui, None, &self.i18n.t("dup-ask-title"), "", false, &mut |ui| {
+                ui.label(self.i18n.t("dup-searching"));
+                ui.add_space(6.0);
+                ui.add(egui::ProgressBar::new(examined as f32 / found.max(1) as f32).show_percentage());
+                ui.label(self.i18n.t_args("dup-progress", &[("n", &n), ("m", &m), ("size", &size)]));
+            });
             // Cancel highlighted: Enter and Space press it (#311).
-            if crate::confirm::buttons(ui, "dup-progress", &[(self.i18n.t("delete-no"), true)], 0).is_some() {
+            if crate::ask_look::buttons(ui, "dup-progress", &[(self.i18n.t("delete-no"), true)], 0, &[]).is_some() {
                 open = false;
             }
         });
