@@ -91,6 +91,7 @@ video-stalled =
 error-unsupported = Unsupported protocol: **{ $detail }**
 error-no-host = The address has no server name: **{ $detail }**
 error-path = Cannot open **{ $detail }**
+error-address-missing = **{ $detail }** does not exist: check the address.
 error-source = Cannot open the folder: { $detail }
 error-detail = { $detail }
 error-login = The server refused the login: wrong user name or password.

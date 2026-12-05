@@ -442,4 +442,37 @@ mod tests {
             assert!(!texts.iter().any(|t| t.contains("**")), "{lang}: stars painted: {texts:?}");
         }
     }
+
+    /// NT (5/12): an address typed in the bar that is not there ("foto" where there are only
+    /// "foto10", "foto2" and "foto1.jpg") says that it does not exist and which, the address in
+    /// bold; it said "The file or folder is not there any more", as of a file gone meanwhile.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_address_not_there_is_said_with_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("error_bar::tests::an_address_not_there_is_said_with_it") {
+            return;
+        }
+        let dir = folder("address-not-there", &["foto1.jpg"]);
+        for d in ["foto10", "foto2"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        let typed = dir.join("foto").to_string_lossy().into_owned();
+        for (lang, said) in [("en", "/home/anna/foto does not exist"), ("it", "/home/anna/foto non esiste")] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            h.app.error = None;
+            h.app.open_source(&h.ctx.clone(), &typed);
+            h.frame(Vec::new());
+            let error = h.app.error.clone().unwrap_or_default();
+            assert_eq!(error, h.app.i18n.t_plain(crate::source::ADDRESS_MISSING, &[("detail", &typed)]), "{lang}");
+            assert!(error.starts_with(&typed), "{lang}: {error}");
+            // The address and "does not exist" in bold in the bar, as the start of the sentence.
+            let short = h.app.i18n.error(crate::source::ADDRESS_MISSING, "/home/anna/foto");
+            assert_eq!((bar_parts(&short).lead, bar_parts(&short).detail.len()), (said, 0), "{lang}");
+            let md = h.app.i18n.error_md(crate::source::ADDRESS_MISSING, "/home/anna/foto");
+            assert!(md.starts_with(&format!("**{}**", crate::save_dialogs::md("/home/anna/foto"))), "{lang}: {md}");
+            assert!(h.app.dir.ends_with("address-not-there/"), "{lang}: the folder open changed: {:?}", h.app.dir);
+        }
+    }
 }

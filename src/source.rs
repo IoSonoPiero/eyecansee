@@ -26,6 +26,9 @@ pub type Error = (&'static str, String);
 
 /// Id of the "not found" error, recognised by cache maintenance.
 pub const NOT_FOUND: &str = "error-not-found";
+/// A folder or file of this computer, typed in the address bar or given otherwise, that does not
+/// exist; with the address. Not a file gone meanwhile (`NOT_FOUND`, said as `fault::Kind::NotFound`).
+pub const ADDRESS_MISSING: &str = "error-address-missing";
 /// A local name that is not valid UTF-8 (`bad_name`).
 pub const BAD_NAME: &str = "error-bad-name";
 

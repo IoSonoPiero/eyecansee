@@ -262,8 +262,9 @@ fn context_path(text: &str) -> Option<String> {
 const WRAPPERS: [&str; 5] = ["error-detail", NOT_FOUND, "error-path", "error-permission", "error-exists"];
 
 /// Ids whose detail is a name or an address, part of the sentence: never put apart as a detail.
-const NAMED: [&str; 9] = [
+const NAMED: [&str; 10] = [
     "error-path",
+    source::ADDRESS_MISSING,
     NOT_FOUND,
     "error-exists",
     "error-paste-inside",

@@ -90,6 +90,7 @@ video-stalled =
 error-unsupported = Protocollo non supportato: **{ $detail }**
 error-no-host = Nell'indirizzo manca il nome del server: **{ $detail }**
 error-path = Impossibile aprire **{ $detail }**
+error-address-missing = **{ $detail }** non esiste: controlla l'indirizzo.
 error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.

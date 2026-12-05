@@ -8,7 +8,7 @@ use opendal::{Operator, services};
 use percent_encoding::percent_decode_str;
 use url::Url;
 
-use super::{BAD_NAME, Error, Source, Store};
+use super::{ADDRESS_MISSING, BAD_NAME, Error, Source, Store};
 use crate::decode::is_media;
 
 /// Is `path` (of a store at `root`) under a gvfs mount: `/run/user/<uid>/gvfs/`, or
@@ -163,8 +163,11 @@ pub fn open(arg: &str) -> Result<Source, Error> {
 
 fn local(path: &Path) -> Result<Source, Error> {
     let lossy = path.to_string_lossy();
-    let path = path.canonicalize().map_err(|e| match lossy.contains(char::REPLACEMENT_CHARACTER) && e.kind() == std::io::ErrorKind::NotFound {
-        true => (BAD_NAME, lossy.to_string()), // an argument whose name is not valid UTF-8 (`bad_name`)
+    let path = path.canonicalize().map_err(|e| match e.kind() == std::io::ErrorKind::NotFound {
+        true if lossy.contains(char::REPLACEMENT_CHARACTER) => (BAD_NAME, lossy.to_string()), // an argument whose name is not valid UTF-8 (`bad_name`)
+        // An address typed, given on the command line or chosen that is not there: said with the
+        // address, not as a file gone meanwhile (NT, 5/12).
+        true => (ADDRESS_MISSING, lossy.to_string()),
         false => ("error-path", format!("{}: {e}", path.display())),
     })?;
     // "/" on Linux, "\\?\C:\" on Windows.
