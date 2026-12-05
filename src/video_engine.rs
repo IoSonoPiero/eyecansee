@@ -111,13 +111,19 @@ impl App {
                 let ctx = ctx.clone();
                 self.downloads.video = Some(crate::component::start(c, move || ctx.request_repaint()));
             }
-            Click::Restart => match crate::update::restart() {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                Err(e) => {
-                    log!("restart: ERROR {e}");
-                    self.restart_error = Some(e);
-                }
-            },
+            Click::Restart => self.engine_restarted(ctx, crate::update::restart()),
+        }
+    }
+
+    /// After Restart: `Ok`, a new EyeCanSee is started, so this one closes from any page (`quit`:
+    /// over the viewer the close went back to the grid, EyeCanSee open, CQ2).
+    pub(crate) fn engine_restarted(&mut self, ctx: &egui::Context, r: Result<(), String>) {
+        match r {
+            Ok(()) => self.quit(ctx),
+            Err(e) => {
+                log!("restart: ERROR {e}");
+                self.restart_error = Some(e);
+            }
         }
     }
 
@@ -254,5 +260,20 @@ mod tests {
         }
         let it = crate::i18n::I18n::new("it").t_args("meta-video-engine", &[("size", "10 MB")]);
         assert!(it.contains("motore video") && it.contains("10 MB"), "{it}");
+    }
+
+    /// CQ2: Restart of the video engine over the viewer: the close went back to the grid, and
+    /// this EyeCanSee stayed open beside the one started. It closes.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq2_restart_closes_eyecansee_over_the_viewer() {
+        if crate::audit_family_1::own_folder("video_engine::tests::cq2_restart_closes_eyecansee_over_the_viewer") {
+            return;
+        }
+        let mut h = crate::window_close::tests::viewer("quit-restart-viewer");
+        let ctx = h.ctx.clone();
+        h.app.engine_restarted(&ctx, Ok(()));
+        assert!(h.close(), "the close of Restart held back over the viewer");
+        assert!(h.app.viewing.is_some(), "Restart closed the viewer");
     }
 }
