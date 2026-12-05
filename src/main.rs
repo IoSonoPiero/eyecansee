@@ -17,6 +17,7 @@ macro_rules! log {
 mod actions;
 mod addons_ui;
 mod address;
+mod address_complete;
 mod audio_convert;
 mod audio_job;
 mod app_dialogs;
