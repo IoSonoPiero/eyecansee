@@ -130,16 +130,11 @@ pub(super) fn ratio(new: u64, original: Option<u64>) -> Option<u64> {
     original.filter(|&s| s > 0).map(|s| new * 100 / s)
 }
 
-/// What the viewer did to the image (`w` × `h` on disk), said under the original; after a quarter
-/// turn also its size so, the size on the right (Piero, 5/12/2026: "3000 × 4000" on the left and
-/// "4000 × 3000" on the right looked wrong). None when the viewer did nothing.
-pub(super) fn under_original(i18n: &I18n, turn: Turn, (w, h): (u32, u32)) -> Option<String> {
-    let note = i18n.t_args("convert-turned", &[("turn", turn_note(turn)?)]);
-    if !turn.sideways() {
-        return Some(note);
-    }
-    let pixels = i18n.t_args("convert-pixels", &[("w", &h.to_string()), ("h", &w.to_string())]);
-    Some(i18n.t_args("convert-turned-size", &[("note", &note), ("pixels", &pixels)]))
+/// The original's size as the image above shows it, turned as in the viewer: the same numbers as
+/// the new file's on the right (decided in chat for Piero, 6/12/2026: "4000 × 3000" on both sides,
+/// not the size on disk too).
+pub(super) fn shown_size((w, h): (u32, u32), turn: Turn) -> (u32, u32) {
+    if turn.sideways() { (h, w) } else { (w, h) }
 }
 
 /// What the viewer did to the image, said under the original (`convert-turned`); none when nothing.
@@ -216,16 +211,15 @@ mod tests {
         }
     }
 
-    /// After a quarter turn the size so follows, as on the right; not after a half turn or a flip.
+    /// Under the original its size as shown: turned by a quarter turn, as on the right; the same
+    /// after a half turn or a flip.
     #[test]
-    fn size_under_the_original_after_a_quarter_turn() {
-        let (it, en) = (I18n::new("it"), I18n::new("en"));
+    fn original_size_as_shown() {
         let size = (3000, 4000);
-        assert_eq!(under_original(&it, Turn::default(), size), None);
-        assert_eq!(under_original(&it, Turn::default().then(Op::Cw), size).as_deref(), Some("ruotata di 90° in senso orario nel visore: 4000 × 3000 pixel"));
-        assert_eq!(under_original(&en, Turn::default().then(Op::Ccw), size).as_deref(), Some("rotated 90° counter-clockwise in the viewer: 4000 × 3000 pixels"));
-        assert_eq!(under_original(&it, Turn::default().then(Op::FlipH).then(Op::Cw), size).as_deref(), Some("riflessa orizzontalmente e ruotata di 90° in senso orario nel visore: 4000 × 3000 pixel"));
-        assert_eq!(under_original(&it, Turn::default().then(Op::Half), size).as_deref(), Some("ruotata di 180° nel visore"));
-        assert_eq!(under_original(&en, Turn::default().then(Op::FlipV), size).as_deref(), Some("flipped vertically in the viewer"));
+        assert_eq!(shown_size(size, Turn::default()), size);
+        assert_eq!(shown_size(size, Turn::default().then(Op::Cw)), (4000, 3000));
+        assert_eq!(shown_size(size, Turn::default().then(Op::FlipH).then(Op::Ccw)), (4000, 3000));
+        assert_eq!(shown_size(size, Turn::default().then(Op::Half)), size);
+        assert_eq!(shown_size(size, Turn::default().then(Op::FlipV)), size);
     }
 }

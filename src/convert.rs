@@ -477,7 +477,8 @@ impl crate::App {
         convert_images(ui, w, i18n, tex, half, pane);
         ui.add_space(4.0);
         let size_text = |(w, h): (u32, u32)| i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]);
-        let pixels = size_text((image.width(), image.height()));
+        // As the image above shows it: turned as in the viewer, the numbers of the right side.
+        let pixels = size_text(panes::shown_size((image.width(), image.height()), w.options.turn));
         // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
         let saved = size_text(saved_size((image.width(), image.height()), &w.options));
         let bottom = ui.horizontal_top(|ui| {
@@ -485,9 +486,9 @@ impl crate::App {
             ui.vertical(|ui| {
                 ui.set_width(half);
                 let ext = crate::source::name(&w.path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_uppercase());
-                // The file as it is on disk, and what the viewer did to it (the image above is shown so).
-                match (panes::under_original(i18n, w.options.turn, (image.width(), image.height())), w.frame) {
-                    (Some(turned), _) => ui.label(format!("{ext} · {pixels} · {turned}")),
+                // Its format and size as shown above, and what the viewer did to it.
+                match (panes::turn_note(w.options.turn), w.frame) {
+                    (Some(turn), _) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)]))),
                     (None, Some(at)) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &frame_clock(at))]))),
                     (None, None) => ui.label(format!("{ext} · {pixels}")),
                 };
