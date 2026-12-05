@@ -312,3 +312,42 @@ fn copy_in_another_program_drops_the_marks() {
     h.frame(vec![Event::PasteImage(std::sync::Arc::new(img))]);
     assert!(h.app.clip.is_none(), "an image on the clipboard");
 }
+
+/// Piero, 5/12: once everything is out of the copy (the ✕, Esc, the menu, or the last file taken
+/// out), the clipboard is emptied, so the file manager does not paste those files either; only if
+/// it still holds the copy, read as Ctrl+V reads it. Something else there stays, and the reading
+/// is no paste.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn clipboard_emptied_when_everything_is_out() {
+    if own_folder("clip_edit::tests::clipboard_emptied_when_everything_is_out") {
+        return;
+    }
+    let mut h = five("clip-emptied");
+    let asked = |h: &Harness| h.commands.contains(&egui::ViewportCommand::RequestPaste);
+    // Everything out: the clipboard asked for, and emptied since it still holds the copy.
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    let text = h.app.clip.as_ref().unwrap().text.clone();
+    run(&mut h, Act::TakeOutAll);
+    assert!(asked(&h), "the clipboard not read after taking everything out");
+    h.frame(vec![Event::Paste(text.clone())]);
+    assert_eq!(h.copied.as_deref(), Some(""), "the clipboard still holding the copy was not emptied");
+    assert!(h.app.paste_ask.is_none() && h.app.transfer.is_none(), "reading the clipboard pasted");
+    // Another program's copy there since: left as it is.
+    h.frame(vec![Event::Copy]);
+    run(&mut h, Act::TakeOutAll);
+    assert!(asked(&h));
+    h.frame(vec![Event::Paste("from another program".into())]);
+    h.frame(Vec::new());
+    assert_eq!(h.copied, None, "another program's copy was emptied");
+    // The last file taken out on its own: the same.
+    h.app.marked.clear();
+    h.frame(vec![Event::Copy]);
+    let text = h.app.clip.as_ref().unwrap().text.clone();
+    let a = path(&h, 0);
+    run(&mut h, Act::TakeOut(a));
+    assert!(h.app.clip.is_none() && asked(&h), "the last file out: the clipboard not read");
+    h.frame(vec![Event::Paste(text)]);
+    assert_eq!(h.copied.as_deref(), Some(""), "the last file out: the clipboard not emptied");
+}
