@@ -76,7 +76,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 webpki-roots = "1.0.11"
 # Master password of the saved servers (servers/vault.rs): Argon2id turns it into the key (the
 # encryption is ring's ChaCha20-Poly1305); zxcvbn rates how strong a new one is.
-argon2 = "0.5.3"
+argon2 = "0.6.0"
 zxcvbn = "3.1.1"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
