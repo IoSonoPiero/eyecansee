@@ -166,7 +166,7 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<cra
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
-    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) {
+    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) {
         return Some(Default::default());
     }
     if decode::is_played(path) {
@@ -269,6 +269,10 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     // from a phone or a server (#71).
     if crate::occt::needs_engine(&file.path) {
         return Err(crate::occt::MISSING.into());
+    }
+    // The same for a file only the additional formats open, before they are downloaded (#389).
+    if crate::magick_addon::needs(&file.path) {
+        return Err(crate::decode::MAGICK_MISSING.into());
     }
     let picture = !crate::model::is_model(&file.path) && !crate::cad::is_cad(&file.path);
     // Given back once the thumbnail is made and its bytes are gone.

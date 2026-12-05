@@ -35,9 +35,11 @@ mod svg_limit;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
 use svg_limit::svg_tree;
-pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta};
+pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta, present as magick_present};
 #[cfg(feature = "magick")]
 pub(crate) use magick::magick_init;
+#[cfg(test)]
+pub(crate) use magick::pretend_missing as pretend_magick_missing;
 
 // ponytail: 8192 is supported by any recent GPU; viewing larger photos at 100% needs tiling
 pub(crate) const MAX_SIDE: u32 = 8192;

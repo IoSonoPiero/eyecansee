@@ -396,6 +396,8 @@ impl App {
         ui.centered_and_justified(|ui| match self.full.get(&current) {
             Some(Ok(_)) => {}
             Some(Err(_)) if self.files().get(current).is_some_and(|f| crate::occt::needs_engine(&f.path)) => self.cad_engine_card(ui),
+            // Not read for want of the additional formats (#389): a card with their download.
+            Some(Err(e)) if e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some() => self.magick_card(ui),
             // Too large for the memory: a card with Open anyway (`view_memory`).
             Some(Err(e)) if let Some(need) = crate::view_memory::need_of(e) => self.big_picture_card(ui, current, need),
             // The message is in the bar (`viewer_error`): here only its start, grey, on one line.

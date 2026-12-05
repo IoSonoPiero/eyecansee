@@ -136,10 +136,15 @@ impl App {
             return video;
         }
         match self.full.get(&current)? {
-            Err(e) if !crate::occt::needs_engine(path) && crate::view_memory::need_of(e).is_none() => Some(self.i18n.cannot_load(crate::source::shown(path), e)),
+            Err(e) if !crate::occt::needs_engine(path) && !magick_card(e) && crate::view_memory::need_of(e).is_none() => Some(self.i18n.cannot_load(crate::source::shown(path), e)),
             _ => None,
         }
     }
+}
+
+/// The viewer shows a card with the download of the additional formats for this error (#389).
+fn magick_card(e: &str) -> bool {
+    e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some()
 }
 
 /// What the bar shows: the last error, otherwise the folder's or the viewer's (`lasting`) unless

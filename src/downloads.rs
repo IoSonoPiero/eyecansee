@@ -17,6 +17,11 @@ pub(crate) struct Downloads {
     pub(crate) cad: Slot,
     /// FFmpeg (`batch_video.rs`, `ffmpeg_ask.rs`).
     pub(crate) ffmpeg: Slot,
+    /// The additional formats, ImageMagick on Windows (`magick_addon.rs`, #389).
+    pub(crate) magick: Slot,
+    /// A Save just said the additional formats are missing (a PSD saved over itself): the menu
+    /// bar offers them until they arrive.
+    pub(crate) magick_wanted: bool,
 }
 
 impl Downloads {
@@ -27,6 +32,7 @@ impl Downloads {
             "libmpv" => Some(&mut self.video),
             "ffmpeg" => Some(&mut self.ffmpeg),
             "occt" => Some(&mut self.cad),
+            "magick" => Some(&mut self.magick),
             _ => None,
         }
     }
@@ -38,6 +44,7 @@ impl Downloads {
             "libmpv" => &self.video,
             "ffmpeg" => &self.ffmpeg,
             "occt" => &self.cad,
+            "magick" => &self.magick,
             _ => NONE,
         }
     }

@@ -116,6 +116,7 @@ mod listing;
 mod loader;
 mod log_options;
 mod logging;
+mod magick_addon;
 mod menu;
 mod messages;
 mod notice_list;

@@ -560,6 +560,8 @@ impl App {
             Err((crate::replace::TOO_LARGE, _)) => self.skipped_large.push(source::name(&path).to_string()),
             Err((id, detail)) => {
                 log!("save: ERROR {id} {detail}");
+                // A PSD saved over itself without the additional formats: the menu bar offers them.
+                self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 // With the image kept, its own window says what happened.
                 if !self.kept.iter().any(|k| k.path == path) {
                     self.error = Some(self.i18n.save_failed(&(id, detail)));

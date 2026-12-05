@@ -83,6 +83,7 @@ impl App {
                 }
                 self.engine_bar(ui);
                 self.cad_engine_bar(ui);
+                self.magick_bar(ui);
                 ((), (ui.min_rect().width() - version_width).max(0.0))
             });
         }));

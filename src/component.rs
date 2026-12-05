@@ -119,6 +119,11 @@ pub const OCCT: Option<Component> = Some(Component {
     shown: "1.1",
 });
 
+/// The additional formats: ImageMagick, on Windows only (`magick_win.rs`, #389); elsewhere it
+/// comes with the program.
+#[cfg(not(all(windows, feature = "magick")))]
+pub const MAGICK: Option<Component> = None;
+
 /// Where components go: the app's data folder (`%LOCALAPPDATA%\eyecansee\components` on Windows,
 /// `~/.local/share/eyecansee/components` on Linux, `~/.var/app/<id>/data/eyecansee/components` in
 /// the Flatpak, whose `XDG_DATA_HOME` main.rs points at the host's for the trash).
@@ -402,6 +407,7 @@ pub fn addons() -> Vec<Addon> {
         VIDEO.map(|c| addon(c, "addon-video", "addon-video-about", Icon::EngineVideo, Some(mpv))),
         FFMPEG.map(|c| addon(c, "addon-ffmpeg", "addon-ffmpeg-about", Icon::Convert, Some(ffmpeg))),
         OCCT.map(|c| addon(c, "addon-cad", "addon-cad-about", Icon::Model, None)),
+        MAGICK.map(|c| addon(c, "addon-magick", "addon-magick-about", Icon::Picture, None)),
     ]
     .into_iter()
     .flatten()
@@ -548,7 +554,8 @@ mod tests {
             assert!(a.component.size > 1_000_000, "{}", a.component.kind);
         }
         let kinds: Vec<_> = addons().iter().map(|a| a.component.kind).collect();
-        assert_eq!(kinds, ["libmpv", "ffmpeg", "occt"]);
+        let want: &[&str] = if cfg!(all(windows, feature = "magick")) { &["libmpv", "ffmpeg", "occt", "magick"] } else { &["libmpv", "ffmpeg", "occt"] };
+        assert_eq!(kinds, want);
     }
 
     #[test]
