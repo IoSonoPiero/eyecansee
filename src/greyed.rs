@@ -118,7 +118,7 @@ pub(crate) fn restore_ids(target: Option<bool>, here: bool) -> Option<(&'static 
 }
 
 impl App {
-    fn off(&self, id: Option<&str>) -> Option<String> {
+    pub(crate) fn off(&self, id: Option<&str>) -> Option<String> {
         id.map(|id| self.i18n.t(id))
     }
 
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(editor_id(2, 2, false, false), Some("rc-one-only"));
         assert_eq!(editor_id(1, 1, false, true), Some("edit-animated-off"));
         // Each reason said in both languages.
-        let ids = ["off-trash-clip", "off-trash-rename", "off-trash-change", "off-restore", "off-save-model", "off-save-drawing", "off-save-played", "off-save-as-played", "off-save-frame-wait", "tb-off-nothing", "tb-off-viewer", "off-empty", "tb-off-paste", "tb-off-paste-here", "rename-one-only", "off-top", "off-not-viewer", "off-no-show", "off-no-file", "tb-off-save", "tb-off-folder", "tb-off-no-folder", "tb-off-no-picture", "tb-off-one-picture", "off-video-no-rotation", "off-video-convert", "off-video-flip", "off-turn-kind", "off-flip-kind", "off-no-turned", "off-edit-video", "off-edit-picture", "rc-one-only", "edit-animated-off"];
+        let ids = ["off-clip-empty", "off-clip-none-chosen", "off-trash-clip", "off-trash-rename", "off-trash-change", "off-restore", "off-save-model", "off-save-drawing", "off-save-played", "off-save-as-played", "off-save-frame-wait", "tb-off-nothing", "tb-off-viewer", "off-empty", "tb-off-paste", "tb-off-paste-here", "rename-one-only", "off-top", "off-not-viewer", "off-no-show", "off-no-file", "tb-off-save", "tb-off-folder", "tb-off-no-folder", "tb-off-no-picture", "tb-off-one-picture", "off-video-no-rotation", "off-video-convert", "off-video-flip", "off-turn-kind", "off-flip-kind", "off-no-turned", "off-edit-video", "off-edit-picture", "rc-one-only", "edit-animated-off"];
         for code in ["en", "it"] {
             let i18n = crate::i18n::I18n::new(code);
             for id in ids {

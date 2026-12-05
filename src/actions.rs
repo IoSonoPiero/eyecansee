@@ -99,6 +99,12 @@ pub(crate) enum Act {
     Paste(Option<String>),
     /// Ctrl+V, with the clipboard still holding the copy: into a folder (`None` = the one open).
     PasteNow(Option<String>),
+    /// "Take this file out of the copy": only this item, even with others selected (#384).
+    TakeOut(String),
+    /// The selected items with the mark of the copy out of it (`None`: as `App::chosen`, #384).
+    TakeOutChosen(Option<String>),
+    /// Everything out of the copy: the ✕ of the status bar, Esc in the grid, the Edit menu (#384).
+    TakeOutAll,
     Quit,
     /// Install the downloaded update and start EyeCanSee again.
     Update,
@@ -177,6 +183,7 @@ impl Act {
             Act::Restore(_) | Act::UndoFiles => Line::Undo,
             Act::Cut(_) => Line::Cut,
             Act::Paste(_) => Line::Paste,
+            Act::TakeOut(_) | Act::TakeOutChosen(_) | Act::TakeOutAll => Line::Close,
             Act::Quit => Line::Quit,
             Act::Back => Line::Grid,
             Act::Up => Line::Up,
@@ -350,6 +357,9 @@ impl App {
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),
             Act::PasteNow(dir) => self.paste(dir),
+            Act::TakeOut(path) => self.take_out(ctx, &[path]),
+            Act::TakeOutChosen(path) => self.take_out_chosen(ctx, path),
+            Act::TakeOutAll => self.take_out_all(ctx),
             Act::Quit => {
                 log!("quit from the menu");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

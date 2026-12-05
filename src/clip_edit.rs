@@ -1,0 +1,213 @@
+//! Taking files out of a copy or a cut (#384): one file from its right-click menu, the selected
+//! ones, or everything (the ✕ of the status bar, Esc in the grid, the Edit menu). The files
+//! themselves are never touched; the system clipboard is written again with the files left, so
+//! Ctrl+V pastes exactly what the marks show. And a copy that the clipboard no longer holds
+//! (something copied in another program since) goes, marks and all, when the clipboard is read.
+
+use eframe::egui::{self, Key};
+
+use crate::App;
+use crate::transfer::{self, Clip};
+
+/// `clip` without the items `gone`: each path dropped with its line of `text` (`App::clip` writes
+/// one line per path). `None` when nothing is left. A name with a line break in it makes more lines
+/// than paths: then `line` writes the text again from the paths left.
+pub(crate) fn without(clip: &Clip, gone: &[String], line: impl Fn(&str) -> String) -> Option<Clip> {
+    let lines: Vec<&str> = clip.text.split('\n').collect();
+    let paired = lines.len() == clip.paths.len();
+    let mut paths = Vec::new();
+    let mut text = Vec::new();
+    for (i, p) in clip.paths.iter().enumerate() {
+        if gone.contains(p) {
+            continue;
+        }
+        paths.push(p.clone());
+        text.push(if paired { lines[i].to_string() } else { line(p) });
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    Some(Clip { paths, text: text.join("\n"), ..clip.clone() })
+}
+
+/// `path` of the place `base` is among the items of `clip` (it has the mark of the copy).
+pub(crate) fn holds(clip: Option<&Clip>, base: &str, path: &str) -> bool {
+    clip.is_some_and(|c| c.base == base && c.paths.iter().any(|p| p == path))
+}
+
+/// The right-click menu of `clicked`, an item of the grid of the place `base`, with `chosen` the
+/// items its actions work on (`App::chosen`): whether "Take this file out" is there (it has the
+/// mark), and the number for "Take the N selected out" (more than one of `chosen` with the mark,
+/// not the whole copy: the ✕ and Esc do that).
+pub(crate) fn menu_counts(clip: Option<&Clip>, base: &str, clicked: &str, chosen: &[String]) -> (bool, Option<usize>) {
+    let Some(c) = clip.filter(|c| c.base == base) else { return (false, None) };
+    let this = holds(clip, base, clicked);
+    let n = chosen.iter().filter(|p| holds(clip, base, p)).count();
+    (this, (this && n > 1 && n < c.paths.len()).then_some(n))
+}
+
+/// Why taking out of the copy is off (Fluent id): in the viewer, nothing copied, a paste or an undo
+/// of files under way (a drop leaves the copy there while it runs), or, for the selected ones
+/// (`chosen`: how many of them have the mark; `None` for everything), none of them in the copy.
+pub(crate) fn take_out_id(viewing: bool, copied: bool, busy: bool, chosen: Option<usize>) -> Option<&'static str> {
+    match () {
+        _ if viewing => Some("tb-off-viewer"),
+        _ if !copied => Some("off-clip-empty"),
+        _ if busy => Some("off-undo-busy"),
+        _ if chosen == Some(0) => Some("off-clip-none-chosen"),
+        _ => None,
+    }
+}
+
+/// The clipboard read by egui (Ctrl+V, or Paste chosen in a menu) no longer holds the copy of
+/// `copied`: some text that is not its lines, or an image (egui gives one only when there is no
+/// text). An empty clipboard gives no event, so it is not seen.
+pub(crate) fn stale(copied: &str, events: &[egui::Event]) -> bool {
+    events.iter().any(|e| match e {
+        egui::Event::Paste(text) => !transfer::on_clipboard(copied, text),
+        egui::Event::PasteImage(_) => true,
+        _ => false,
+    })
+}
+
+/// "yes" for a cut: the texts that say "out of the cut" (Fluent selector `$cut`).
+fn cut_arg(clip: Option<&Clip>) -> &'static str {
+    if clip.is_some_and(|c| c.cut) { "yes" } else { "no" }
+}
+
+impl App {
+    /// The item `path` of the grid has the mark of the copy.
+    pub(crate) fn clip_holds(&self, path: &str) -> bool {
+        holds(self.clip.as_ref(), &self.base, path)
+    }
+
+    fn take_out_busy(&self) -> bool {
+        self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files()
+    }
+
+    /// Edit > Take the selected out of the copy: why it is off.
+    pub(crate) fn take_out_chosen_off(&self) -> Option<String> {
+        let n = self.chosen_now().iter().filter(|p| self.clip_holds(p)).count();
+        self.off(take_out_id(self.viewing.is_some(), self.clip.is_some(), self.take_out_busy(), Some(n)))
+    }
+
+    /// The ✕, Esc, Edit > Take everything out of the copy: why it is off.
+    pub(crate) fn take_out_all_off(&self) -> Option<String> {
+        self.off(take_out_id(self.viewing.is_some(), self.clip.is_some(), self.take_out_busy(), None))
+    }
+
+    /// A text that says "copy" or "cut" as the copy is (`$cut`), with `args`.
+    pub(crate) fn clip_text(&self, id: &str, args: &[(&str, &str)]) -> String {
+        let mut all = vec![("cut", cut_arg(self.clip.as_ref()))];
+        all.extend_from_slice(args);
+        self.i18n.t_args(id, &all)
+    }
+
+    /// The items of the right-click menu of `clicked`, an item of the grid, after Cut and Copy:
+    /// "Take this file (folder) out of the copy", which takes out only that one even with the
+    /// others still selected, and "Take the N selected out of the copy" (`menu_counts`).
+    pub(crate) fn take_out_items(&self, path: Option<String>, clicked: &str) -> Vec<crate::browser::MenuItem> {
+        if self.take_out_all_off().is_some() {
+            return Vec::new();
+        }
+        let (this, n) = menu_counts(self.clip.as_ref(), &self.base, clicked, &self.chosen(path.clone()));
+        let mut items = Vec::new();
+        if this {
+            let id = if clicked.ends_with('/') { "menu-take-out-folder" } else { "menu-take-out-file" };
+            items.push(Some((self.clip_text(id, &[]), String::new(), crate::actions::Act::TakeOut(clicked.to_string()))));
+        }
+        if let Some(n) = n {
+            items.push(Some((self.clip_text("menu-take-out-n", &[("n", &n.to_string())]), String::new(), crate::actions::Act::TakeOutChosen(path))));
+        }
+        items
+    }
+
+    /// Takes `paths` out of the copy; the system clipboard gets the items left. With none left the
+    /// copy goes and the clipboard stays as it is (it may hold another program's copy by now).
+    pub(crate) fn take_out(&mut self, ctx: &egui::Context, paths: &[String]) {
+        if self.take_out_all_off().is_some() || paths.is_empty() {
+            return;
+        }
+        let Some(clip) = &self.clip else { return };
+        log!("take out of the {}: {} of {}", if clip.cut { "cut" } else { "copy" }, paths.len(), clip.paths.len());
+        let left = without(clip, paths, |p| self.display(p));
+        if let Some(left) = &left {
+            ctx.copy_text(left.text.clone());
+        }
+        self.clip = left;
+    }
+
+    /// The selected items with the mark (`None`: as Edit > Take the selected out of the copy).
+    pub(crate) fn take_out_chosen(&mut self, ctx: &egui::Context, path: Option<String>) {
+        let paths: Vec<String> = self.chosen(path).into_iter().filter(|p| self.clip_holds(p)).collect();
+        self.take_out(ctx, &paths);
+    }
+
+    /// Everything out of the copy (the ✕, Esc, the Edit menu): the status bar says how many for a
+    /// while. The clipboard stays as it is.
+    pub(crate) fn take_out_all(&mut self, ctx: &egui::Context) {
+        if self.take_out_all_off().is_some() {
+            return;
+        }
+        let Some(clip) = self.clip.take() else { return };
+        let n = clip.paths.len().to_string();
+        log!("take everything out of the {}: {n}", if clip.cut { "cut" } else { "copy" });
+        let cut = if clip.cut { "yes" } else { "no" };
+        self.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
+        self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+    }
+
+    /// Esc in the grid, after the box of the letters and the filter (`name_keys`) left it: the
+    /// third step, everything out of the copy. Only an Esc pressed on purpose: not a repeat of the
+    /// key held down, nor one still held from leaving full screen in the viewer (`viewer::esc_held`);
+    /// not while dragging (`drag_end` reads that Esc to give the drag up), nor under a window.
+    pub(crate) fn clip_esc(&mut self, ctx: &egui::Context) {
+        let held = crate::viewer::esc_held(ctx);
+        let pressed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())));
+        if !pressed || held || self.clip.is_none() || self.drag.now.is_some() || self.asking() || self.help.open || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        if self.take_out_all_off().is_none() {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            self.take_out_all(ctx);
+        }
+    }
+
+    /// Point 6 of #384: the clipboard, read by egui for a paste, holds something else now (copied
+    /// in another program): Ctrl+V would not paste these items, so the copy goes, and its marks.
+    /// Read only when egui reads it: nothing asks the clipboard over and over.
+    pub(crate) fn forget_stale_clip(&mut self, events: &[egui::Event]) {
+        if self.clip.as_ref().is_some_and(|c| stale(&c.text, events)) {
+            log!("the clipboard holds something else: the copy goes");
+            self.clip = None;
+        }
+    }
+
+    /// In the status bar: "N copied: Ctrl + V to paste", with where the copy comes from on hover,
+    /// and the ✕ that takes everything out (`Act::TakeOutAll`).
+    pub(crate) fn clip_status(&self, ui: &mut egui::Ui) -> Option<crate::actions::Act> {
+        use crate::icons;
+        let clip = self.clip.as_ref()?;
+        let (icon, id) = if clip.cut { (icons::Icon::Cut, "status-cut") } else { (icons::Icon::Copied, "status-copied") };
+        ui.add(icons::image(ui.ctx(), icon, 16.0));
+        let r = ui.label(self.i18n.t_args(id, &[("n", &clip.paths.len().to_string())]));
+        if let Some(from) = self.clip_from() {
+            r.on_hover_text(from);
+        }
+        let close = ui.add_enabled(self.take_out_all_off().is_none(), icons::small(ui, icons::Line::Close));
+        let clicked = close.on_hover_text(self.clip_text("menu-take-out-all", &[])).clicked();
+        ui.separator();
+        clicked.then_some(crate::actions::Act::TakeOutAll)
+    }
+
+    /// The tooltip of "N copied" in the status bar: where the copy comes from, and how to correct it.
+    pub(crate) fn clip_from(&self) -> Option<String> {
+        let clip = self.clip.as_ref()?;
+        let dir = crate::source::parent(clip.paths.first()?);
+        let shown = crate::address::without_password(&crate::navigation::shown(&clip.base, &dir));
+        Some(self.clip_text("status-clip-from", &[("dir", &shown)]))
+    }
+}
+
+#[cfg(test)]
+mod tests;

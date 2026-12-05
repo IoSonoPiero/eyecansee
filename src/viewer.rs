@@ -48,6 +48,15 @@ impl Among {
 // more Esc, never a close.
 static ESC_FROM_FULL: AtomicBool = AtomicBool::new(false);
 
+/// Outside the viewer (the grid's Esc, #384): the Esc that left full screen is still held down,
+/// its repeats coming as new presses; let go in this pass, it no longer is.
+pub(crate) fn esc_held(ctx: &egui::Context) -> bool {
+    if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: false, .. }))) {
+        ESC_FROM_FULL.store(false, Ordering::Relaxed);
+    }
+    ESC_FROM_FULL.load(Ordering::Relaxed)
+}
+
 impl App {
     /// Esc in the viewer, `close`: pressed in this pass (taken already).
     fn viewer_esc(&mut self, ctx: &egui::Context, close: bool) {

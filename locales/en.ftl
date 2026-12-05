@@ -203,6 +203,26 @@ menu-undo-copy = Undo copy
 menu-cut = Cut
 menu-paste = Paste
 menu-paste-into = Paste into this folder
+menu-take-out-file = { $cut ->
+    [yes] Take this file out of the cut
+   *[no] Take this file out of the copy
+}
+menu-take-out-folder = { $cut ->
+    [yes] Take this folder out of the cut
+   *[no] Take this folder out of the copy
+}
+menu-take-out-n = { $cut ->
+    [yes] Take the { $n } selected out of the cut
+   *[no] Take the { $n } selected out of the copy
+}
+menu-take-out-chosen = { $cut ->
+    [yes] Take the selected out of the cut
+   *[no] Take the selected out of the copy
+}
+menu-take-out-all = { $cut ->
+    [yes] Take everything out of the cut
+   *[no] Take everything out of the copy
+}
 key-copy = Ctrl + C
 key-cut = Ctrl + X
 key-paste = Ctrl + V
@@ -506,6 +526,14 @@ phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phon
 status-copied = { $n } copied: Ctrl + V to paste
 device-unplugged = Device unplugged: { $name }. The home folder is open now.
 status-cut = { $n } cut: Ctrl + V to move
+status-taken-out = { $cut ->
+    [yes] Taken out of the cut: { $n }
+   *[no] Taken out of the copy: { $n }
+}
+status-clip-from = { $cut ->
+    [yes] From: { $dir }. Right-click a file to take it out of the cut
+   *[no] From: { $dir }. Right-click a file to take it out of the copy
+}
 status-temp-copy = A temporary copy made by Windows, not the original: use Save as… to keep the changes.
 status-taken-from-gvfs = The phone is now open in EyeCanSee. To open it in the file manager, close EyeCanSee.
 status-through-mount = The phone is open through the file manager, which is slower ({ $detail })
@@ -2314,6 +2342,8 @@ off-save-frame-wait = The frame can be saved once the video has opened in the vi
 off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = Cannot undo: the last copy or move was with a phone or a server.
 off-undo-busy = Wait until the copy, move or undo under way ends.
+off-clip-empty = There is nothing in the copy.
+off-clip-none-chosen = None of the selected files is in the copy.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
 off-trash-rename = Items in the trash cannot be renamed: restore them first.
 off-trash-change = A file in the trash cannot be changed or saved: restore it first.

@@ -202,6 +202,26 @@ menu-undo-copy = Annulla la copia
 menu-cut = Taglia
 menu-paste = Incolla
 menu-paste-into = Incolla in questa cartella
+menu-take-out-file = { $cut ->
+    [yes] Togli questo file dal taglio
+   *[no] Togli questo file dalla copia
+}
+menu-take-out-folder = { $cut ->
+    [yes] Togli questa cartella dal taglio
+   *[no] Togli questa cartella dalla copia
+}
+menu-take-out-n = { $cut ->
+    [yes] Togli i { $n } selezionati dal taglio
+   *[no] Togli i { $n } selezionati dalla copia
+}
+menu-take-out-chosen = { $cut ->
+    [yes] Togli i selezionati dal taglio
+   *[no] Togli i selezionati dalla copia
+}
+menu-take-out-all = { $cut ->
+    [yes] Togli tutto dal taglio
+   *[no] Togli tutto dalla copia
+}
 key-copy = Ctrl + C
 key-cut = Ctrl + X
 key-paste = Ctrl + V
@@ -504,6 +524,14 @@ phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phon
 status-copied = { $n } copiati: Ctrl + V per incollare
 device-unplugged = Dispositivo scollegato: { $name }. Ora è aperta la cartella home.
 status-cut = { $n } tagliati: Ctrl + V per spostare
+status-taken-out = { $cut ->
+    [yes] Tolti dal taglio: { $n }
+   *[no] Tolti dalla copia: { $n }
+}
+status-clip-from = { $cut ->
+    [yes] Da: { $dir }. Clic destro su un file per toglierlo dal taglio
+   *[no] Da: { $dir }. Clic destro su un file per toglierlo dalla copia
+}
 status-temp-copy = Copia temporanea fatta da Windows, non l'originale: per tenere le modifiche usa Salva come…
 status-taken-from-gvfs = Il telefono ora è aperto in EyeCanSee. Per aprirlo nel file manager, chiudi EyeCanSee.
 status-through-mount = Il telefono è aperto tramite il file manager, che è più lento ({ $detail })
@@ -2327,6 +2355,8 @@ off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto
 off-undo-nothing = Nessuno spostamento o copia di file da annullare.
 off-undo-remote = Non si può annullare: l'ultima copia o spostamento era con un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
+off-clip-empty = Non c'è niente in copia.
+off-clip-none-chosen = Nessuno dei file selezionati è in copia.
 off-trash-clip = Gli elementi del cestino non si tagliano né si copiano: prima ripristinali.
 off-trash-rename = Gli elementi del cestino non si rinominano: prima ripristinali.
 off-trash-change = Un file del cestino non si modifica né si salva: prima ripristinalo.
