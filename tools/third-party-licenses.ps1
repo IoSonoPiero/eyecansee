@@ -2,9 +2,9 @@
 # THIRD-PARTY-LICENSES.txt file shipped with each release. Crates without a licence file are covered
 # by the standard texts from the SPDX License List, appended at the end.
 # Usage: .\tools\third-party-licenses.ps1 -Project . -Out THIRD-PARTY-LICENSES.txt [-Windows]
-# -Windows adds the C libraries of the Windows packages (libheif, libde265 and dav1d from vcpkg,
-# ImageMagick's NOTICE.txt, the Visual C++ runtime next to it), with VCPKG_ROOT and IMAGE_MAGICK_DIR
-# set: one place for the release zip (release.yml) and the test copy (test-copy\pack-windows.ps1),
+# -Windows adds the C libraries of the Windows packages (libheif, libde265 and dav1d from vcpkg),
+# with VCPKG_ROOT set (ImageMagick and its Visual C++ runtime: in the add-on since #389,
+# tools\magick-component.ps1): one place for the release zip (release.yml) and the test copy (test-copy\pack-windows.ps1),
 # which had the same twenty lines each (audit 7.14).
 param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows)
 Push-Location $Project
@@ -108,15 +108,9 @@ if ($Windows) {
         [void]$sb.AppendLine("`n$bar`n$p $ver (linked into eyecansee.exe, built with vcpkg)`nSource: $($sources[$p])`n$bar`n")
         [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$env:VCPKG_ROOT\installed\x64-windows-static\share\$p\copyright"))
     }
-    # ImageMagick: NOTICE.txt holds its licence and those of the libraries it brings. IM_VERSION is
-    # set on GitHub Actions (.github/actions/windows-deps); on a build machine it is read from magick.exe.
-    $im = $env:IM_VERSION
-    if (-not $im) { $im = ((& "$env:IMAGE_MAGICK_DIR\magick.exe" -version | Select-Object -First 1) -split '\s+')[2] }
-    [void]$sb.AppendLine("`n$bar`nImageMagick $im (DLLs and modules\ next to eyecansee.exe, official Windows build)`nSource: https://github.com/ImageMagick/ImageMagick`n$bar`n")
-    [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$env:IMAGE_MAGICK_DIR\NOTICE.txt"))
-    # The Microsoft Visual C++ runtime that ImageMagick's build brings next to it: redistributable files.
-    $msvc = (Get-ChildItem "$env:IMAGE_MAGICK_DIR\*.dll" | Where-Object { $_.Name -match '^(vcruntime|msvcp|vcomp|mfc|concrt)\d' } | ForEach-Object Name) -join ', '
-    [void]$sb.AppendLine("`n$bar`nMicrosoft Visual C++ runtime ($msvc, next to eyecansee.exe, from the ImageMagick Windows build)`nCopyright (c) Microsoft Corporation. Redistributable files of Microsoft Visual Studio, distributed under its licence terms: https://learn.microsoft.com/visualstudio/releases/2022/redistribution`n$bar`n")
+    # ImageMagick and the Microsoft C++ runtime that came with it are not in the package any more:
+    # the additional formats, downloaded on request, carry their own licences
+    # (tools\magick-component.ps1, #389).
 }
 [System.IO.File]::WriteAllText($Out, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
 "crates: $($pkgs.Count)"

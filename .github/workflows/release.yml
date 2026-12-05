@@ -77,10 +77,10 @@ jobs:
       - name: Zip
         run: |
           New-Item -ItemType Directory pkg | Out-Null
-          # The crates, and with -Windows the C libraries from vcpkg, ImageMagick and the C++ runtime.
+          # The crates, and with -Windows the C libraries from vcpkg. ImageMagick and the C++ runtime
+          # it needs are not in the package any more: an add-on downloaded on request (#389), with
+          # its licences (step "ImageMagick add-on").
           .\tools\third-party-licenses.ps1 -Project . -Out pkg\THIRD-PARTY-LICENSES.txt -Windows
-          Copy-Item "$env:IMAGE_MAGICK_DIR\*.dll", "$env:IMAGE_MAGICK_DIR\*.xml", "$env:IMAGE_MAGICK_DIR\sRGB.icc" pkg\
-          Copy-Item "$env:IMAGE_MAGICK_DIR\modules" pkg\ -Recurse
           Copy-Item target\dist\eyecansee.exe pkg\
           Copy-Item LICENSE pkg\LICENSE.txt
           # Deflate at its strongest with 7-Zip (on the runners): about 4 MB less than Compress-Archive,
@@ -92,7 +92,8 @@ jobs:
       - name: Startup test
         run: |
           Expand-Archive "EyeCanSee-$env:VER-windows-x64.zip" -DestinationPath test\app
-          if (-not (Test-Path test\app\modules\coders\IM_MOD_RL_dpx_.dll)) { "::error::ImageMagick coders missing from the zip"; exit 1 }
+          # Without ImageMagick next to it (#389): the exe must start all the same (delayed loading).
+          if (Get-ChildItem test\app -Recurse -Filter "CORE_RL_*.dll") { "::error::ImageMagick in the zip"; exit 1 }
           $env:APPDATA = "$PWD\test\roaming"; $env:LOCALAPPDATA = "$PWD\test\local"; $env:EYECANSEE_LOG = "1"
           $p = Start-Process -FilePath test\app\eyecansee.exe -ArgumentList $env:USERPROFILE -RedirectStandardError test\log.txt -PassThru
           Start-Sleep 8
@@ -114,10 +115,14 @@ jobs:
           $setup = "EyeCanSee-$env:VER-windows-x64-setup.exe"
           $dir = "$env:LOCALAPPDATA\Programs\EyeCanSee"
           $key = "HKCU:\Software\Classes\EyeCanSee.Image"
+          # As an installation up to 0.78.0 left ImageMagick next to the exe: the update removes it (#389).
+          New-Item -ItemType Directory -Force "$dir\modules\coders" | Out-Null
+          "x" > "$dir\modules\coders\IM_MOD_RL_dpx_.dll"; "x" > "$dir\CORE_RL_MagickWand_.dll"; "x" > "$dir\policy.xml"
           Start-Process -Wait -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART"
+          if ((Test-Path "$dir\modules") -or (Test-Path "$dir\policy.xml")) { "::error::the old ImageMagick files not removed"; exit 1 }
           if (-not (Test-Path "$dir\eyecansee.exe")) { "::error::eyecansee.exe not installed in $dir"; exit 1 }
           if (-not (Test-Path $key)) { "::error::$key not created"; exit 1 }
-          if (-not (Test-Path "$dir\modules\coders\IM_MOD_RL_dpx_.dll")) { "::error::ImageMagick coders not installed"; exit 1 }
+          if (Test-Path "$dir\CORE_RL_MagickWand_.dll") { "::error::ImageMagick installed next to the exe"; exit 1 }
           # Downloaded components go with the program; settings and thumbnails stay.
           $components = "$env:LOCALAPPDATA\EyeCanSee\components"
           $settings = "$env:APPDATA\EyeCanSee\settings.json"
@@ -152,6 +157,15 @@ jobs:
           if ($p) { $p | Stop-Process }
           Remove-AppxPackage $pkg.PackageFullName
           if (-not $p) { "::error::the packaged eyecansee.exe exited within 8 s"; exit 1 }
+      - name: ImageMagick add-on
+        # The archive of the additional formats (#389), the same ImageMagick the exe was linked to.
+        # Not in the GitHub release: uploaded by hand to the release "components", once its SHA-256
+        # and size are in src/component.rs (MAGICK) - only when ImageMagick's version changes.
+        run: .\tools\magick-component.ps1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: magick-component
+          path: target/magick-windows/magick-windows-x64-*.tar.gz
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           # Not in the GitHub release: it goes to the Microsoft Store, by hand.

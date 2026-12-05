@@ -21,11 +21,9 @@ if ($LASTEXITCODE -ne 0) { $commit = "$commit-dirty" }
 $pkg = "target\test-copy-pkg"
 if (Test-Path $pkg) { Remove-Item $pkg -Recurse -Force }
 New-Item -ItemType Directory $pkg | Out-Null
-# Licences as in the release zip (release.yml, "Zip"): crates, vcpkg C libraries, ImageMagick.
-# The same script and switch as the release zip: crates, vcpkg C libraries, ImageMagick, C++ runtime.
+# Licences as in the release zip (release.yml, "Zip"): crates and vcpkg C libraries. ImageMagick
+# is not in it any more: the additional formats, downloaded on request (#389).
 .\tools\third-party-licenses.ps1 -Project . -Out "$pkg\THIRD-PARTY-LICENSES.txt" -Windows
-Copy-Item "$env:IMAGE_MAGICK_DIR\*.dll", "$env:IMAGE_MAGICK_DIR\*.xml", "$env:IMAGE_MAGICK_DIR\sRGB.icc" $pkg
-Copy-Item "$env:IMAGE_MAGICK_DIR\modules" $pkg -Recurse
 Copy-Item target\prova\eyecansee.exe $pkg
 Copy-Item LICENSE "$pkg\LICENSE.txt"
 Copy-Item tools\test-copy\install-windows.ps1 $pkg

@@ -49,11 +49,30 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Pkg}\eyecansee.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Pkg}\LICENSE.txt"; DestDir: "{app}"
 Source: "{#Pkg}\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"
-; ImageMagick: its DLLs, configuration files and coders (modules\) next to the exe.
-Source: "{#Pkg}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Pkg}\*.xml"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Pkg}\sRGB.icc"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Pkg}\modules\*"; DestDir: "{app}\modules"; Flags: ignoreversion recursesubdirs
+
+[InstallDelete]
+; ImageMagick came next to the exe up to 0.78.0; from 0.79.0 it is an add-on downloaded on request
+; into the components' folder (#389). An update over an older installation removes what it left:
+; its libraries, coders (modules\), settings and the Microsoft runtime that came with it. Only
+; these names: nothing else of the folder.
+Type: filesandordirs; Name: "{app}\modules"
+Type: files; Name: "{app}\CORE_RL_*.dll"
+Type: files; Name: "{app}\mfc140u.dll"
+Type: files; Name: "{app}\msvcp140*.dll"
+Type: files; Name: "{app}\vcomp140.dll"
+Type: files; Name: "{app}\vcruntime140*.dll"
+Type: files; Name: "{app}\sRGB.icc"
+Type: files; Name: "{app}\colors.xml"
+Type: files; Name: "{app}\configure.xml"
+Type: files; Name: "{app}\delegates.xml"
+Type: files; Name: "{app}\english.xml"
+Type: files; Name: "{app}\locale.xml"
+Type: files; Name: "{app}\log.xml"
+Type: files; Name: "{app}\mime.xml"
+Type: files; Name: "{app}\policy.xml"
+Type: files; Name: "{app}\thresholds.xml"
+Type: files; Name: "{app}\type-ghostscript.xml"
+Type: files; Name: "{app}\type.xml"
 
 [Icons]
 Name: "{autoprograms}\EyeCanSee"; Filename: "{app}\eyecansee.exe"
