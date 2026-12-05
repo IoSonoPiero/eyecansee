@@ -11,6 +11,7 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 ### 0.79.0 (Monday 21 December 2026)
 
 - Save photos as HEIC, with the FFmpeg add-on that EyeCanSee downloads on request (no HEVC encoder in EyeCanSee's packages) ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
+- Windows: a smaller download, with ImageMagick downloaded on request as "Additional formats" only when a file needs it ([#389](https://github.com/IoSonoPiero/eyecansee/issues/389)).
 - Drag and drop to copy and move ([#362](https://github.com/IoSonoPiero/eyecansee/issues/362)).
 - Drag files from the grid to other applications, such as a file manager or a slicer: the files are copied, and only files on this computer can be dragged out ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
 - Video: subtitles, with a choice of the track ([#193](https://github.com/IoSonoPiero/eyecansee/issues/193)).
