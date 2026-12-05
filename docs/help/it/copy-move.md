@@ -72,6 +72,8 @@ Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs,
 
 **Annulla** nel riquadro ferma la copia. I file già copiati restano; il file in corso non resta scritto a metà. Quando si copia verso un telefono, Annulla aspetta la fine del file in corso, perché un telefono che riceve mezzo file smette di rispondere.
 
+Chiudere EyeCanSee (la ✕ della finestra) durante una copia o uno spostamento chiede prima, e la finestra dice cosa succede ai file. **Continua ad aspettare** (evidenziato, anche **Esc**) lascia andare avanti la copia, ed EyeCanSee resta aperto quando finisce. **Chiudi EyeCanSee** la annulla come **Annulla**, ed EyeCanSee si chiude appena si è fermata: verso un telefono, dopo la fine del file in corso. In uno spostamento gli originali non ancora cancellati restano dove erano.
+
 ## Annullare uno spostamento o una copia
 
 **Ctrl + Z** nella griglia, oppure **Modifica > Annulla lo spostamento** (**Annulla la copia** dopo una copia), annulla l'ultimo spostamento o l'ultima copia di file, fatti trascinando o con **Ctrl + C**, **Ctrl + X** e **Ctrl + V**.

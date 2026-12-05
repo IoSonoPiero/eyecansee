@@ -21,8 +21,8 @@ impl App {
         if ctx.input(|i| i.viewport().close_requested()) {
             log!("close requested (the window's ✕ or the system), editor open {}", self.editor.is_some());
         }
-        // Closing during a copy: it is cancelled, and the window closes once the file being copied
-        // is finished; asked first while a phone copies by itself (`quit_phone`).
+        // Closing during a copy asks first (`quit_phone`): cancelled, the window closes once the
+        // file being copied is finished; while a phone copies by itself, at once.
         self.close_during_copy(ctx);
         self.close_during_undo(ctx);
         // The editor closed after the ✕ with the option off: EyeCanSee now.

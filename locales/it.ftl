@@ -526,6 +526,22 @@ quit-phone-ask = Il telefono sta { $what ->
     }
 quit-phone-yes = Chiudi EyeCanSee
 quit-phone-no = Continua ad aspettare
+quit-copy-title = { $what ->
+        [move] Spostamento in corso
+       *[other] Copia in corso
+    }
+quit-copy-ask = { $what ->
+        [move] Uno spostamento è ancora in corso. Se chiudi adesso viene annullato: { $to ->
+                [phone] ciò che è già arrivato resta, un file che il telefono sta già ricevendo viene finito e resta, e gli originali non ancora cancellati restano dove erano.
+               *[other] ciò che è già arrivato resta, il file a metà viene tolto, e gli originali non ancora cancellati restano dove erano.
+            }
+       *[other] Una copia è ancora in corso. Se chiudi adesso viene annullata: { $to ->
+                [phone] i file già copiati restano, e un file che il telefono sta già ricevendo viene finito e resta, perché il telefono deve riceverlo intero.
+                [removed] i file già copiati restano; il telefono finisce il file in corso, poi EyeCanSee toglie quella copia.
+                [kept] i file già copiati restano; il telefono finisce il file in corso, che resta.
+               *[other] i file già copiati restano, quello a metà viene tolto.
+            }
+    }
 phone-left-removed = { $n ->
     [one] Copia annullata tolta dal telefono: **{ $name }**.
    *[other] **{ $n }** copie annullate tolte dal telefono.

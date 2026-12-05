@@ -1,17 +1,18 @@
-//! The window's ✕ while a copy runs. As always it cancels the copy and EyeCanSee closes once the
-//! file under way is finished (closed in the middle, a phone kept half an operation). But a phone
-//! that copies or moves a file by itself cannot be stopped, and the wait for it can last minutes,
-//! or never end when Windows loses the phone: the ✕ closed nothing then, and the program had to
-//! be closed by force (#354, prova W5 on Windows, 27/11). So while the phone works alone the ✕
-//! asks: "Close EyeCanSee" stops the wait (`mtp::leave`) and closes at once (Piero, 27/11; the
-//! phone finishes its file by itself); `AT_MOST` stays as the last resort.
+//! The window's ✕ while a copy runs. It asks first (CQ, 5/12): "Close EyeCanSee" cancels the copy,
+//! and EyeCanSee closes once the file under way is finished (closed in the middle, a phone kept half
+//! an operation, and a file on this computer stayed half written); "Keep waiting" leaves the copy
+//! going. A phone that copies or moves a file by itself cannot be stopped, and the wait for it can
+//! last minutes, or never end when Windows loses the phone: the ✕ closed nothing then, and the
+//! program had to be closed by force (#354, prova W5 on Windows, 27/11). So while the phone works
+//! alone the ✕ asks its own question: "Close EyeCanSee" stops the wait (`mtp::leave`) and closes at
+//! once (Piero, 27/11; the phone finishes its file by itself); `AT_MOST` stays as the last resort.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::{App, confirm, mtp};
+use crate::{App, confirm, mtp, transfer};
 
 /// The id of the question's modal.
 pub(crate) const ID: &str = "quit-phone";
@@ -23,22 +24,27 @@ const AT_MOST: Duration = Duration::from_secs(40);
 /// What the ✕ does while a copy runs.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Close {
-    /// The copy is cancelled, and EyeCanSee closes at its end.
+    /// The copy is cancelled already: EyeCanSee closes at its end.
     AtEnd,
-    /// The phone works alone: asked first.
+    /// The phone works alone: its question first.
     Ask,
-    /// Asked and answered already: the window closes now.
+    /// Any other copy: the question of the copy first (CQ).
+    AskCopy,
+    /// The phone's question answered already: the window closes now.
     Now,
 }
 
 /// The ✕ during a copy: `working`, a phone has been copying or moving a file by itself for some
 /// seconds (`mtp::working_long`: a small file is done before, and the copy stops at its end);
-/// `confirmed`, "Close EyeCanSee" was answered already.
-pub(crate) fn on_close(working: bool, confirmed: bool) -> Close {
-    match (confirmed, working) {
-        (true, _) => Close::Now,
-        (false, true) => Close::Ask,
-        (false, false) => Close::AtEnd,
+/// `confirmed`, "Close EyeCanSee" was answered already to the phone's question; `cancelled`, the
+/// copy is cancelled already (Cancel in its box, or "Close EyeCanSee" answered to the question of
+/// the copy), and nothing is left to ask.
+pub(crate) fn on_close(working: bool, confirmed: bool, cancelled: bool) -> Close {
+    match () {
+        _ if confirmed => Close::Now,
+        _ if working => Close::Ask,
+        _ if cancelled => Close::AtEnd,
+        _ => Close::AskCopy,
     }
 }
 
@@ -49,12 +55,45 @@ fn later(what: &str, stays: bool) -> &'static str {
     if what == "copy" && !stays { "removed" } else { "other" }
 }
 
-/// The question of the ✕ during a copy the phone makes alone, and its answer.
+/// What a cancel does to the file under way, for the question of the copy (`quit-copy-ask`), as
+/// the copy does it (`transfer::copy_file`): the window of a copy the phone makes inside one
+/// storage (`modal`) tells it as its Cancel does (`phone_copy_window`): "removed" when the phone
+/// ends it and EyeCanSee removes it, "kept" for one of the other storage (`stays`); a file going to
+/// a phone (`to_phone`), also a big one of that window through this computer (`through_pc`), is
+/// written whole and stays ("phone"); anywhere else ("other") it stops at once and what was
+/// written of it is removed (`replace::write_replacing`).
+fn cut_short(modal: bool, through_pc: bool, stays: bool, to_phone: bool) -> &'static str {
+    match () {
+        _ if modal && !through_pc && stays => "kept",
+        _ if modal && !through_pc => "removed",
+        _ if to_phone || modal => "phone",
+        _ => "other",
+    }
+}
+
+/// The question of the copy (`cut`: a move) under way, `p`, into the place `base`: title and text.
+fn copy_question(i18n: &crate::i18n::I18n, p: &transfer::Progress, cut: bool, base: &str) -> (String, String) {
+    let what = if cut { "move" } else { "copy" };
+    let through_pc = p.staging.lock().unwrap().is_some();
+    let to = cut_short(p.by_phone.modal(), through_pc, p.by_phone.stays(), base.starts_with("mtp://"));
+    (i18n.t_args("quit-copy-title", &[("what", what)]), i18n.t_args("quit-copy-ask", &[("what", what), ("to", to)]))
+}
+
+/// The question open at the ✕ during a copy.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Asked {
+    /// The phone works alone: what it is doing ("copy" or "move") and the file.
+    Phone(String, String),
+    /// Any other copy (CQ).
+    Copy,
+}
+
+/// The question of the ✕ during a copy, and its answer.
 #[derive(Default)]
 pub(crate) struct Quit {
-    /// The question is open: what the phone was doing ("copy" or "move") and the file.
-    pub asking: Option<(String, String)>,
-    /// "Close EyeCanSee" answered: when.
+    /// The question open.
+    pub asking: Option<Asked>,
+    /// "Close EyeCanSee" answered to the phone's question: when.
     pub confirmed: Option<Instant>,
 }
 
@@ -66,6 +105,14 @@ impl App {
             self.quit_phone = Quit::default();
             return;
         };
+        let working = mtp::working_long();
+        // The phone starts to work alone while the question of the copy is open: its question,
+        // whose answer leaves the wait (#354); the other one would wait for the phone.
+        if self.quit_phone.asking == Some(Asked::Copy)
+            && let Some((what, name)) = working.clone()
+        {
+            self.quit_phone.asking = Some(Asked::Phone(what, name));
+        }
         let asked = ctx.input(|i| i.viewport().close_requested());
         if !asked {
             if self.quit_phone.confirmed.is_some_and(|at| at.elapsed() >= AT_MOST) {
@@ -74,18 +121,23 @@ impl App {
             }
             return;
         }
-        let working = mtp::working_long();
-        match on_close(working.is_some(), self.quit_phone.confirmed.is_some()) {
+        let cancelled = p.cancel.load(Ordering::Relaxed) || self.quit_after_transfer;
+        match on_close(working.is_some(), self.quit_phone.confirmed.is_some(), cancelled) {
             Close::Now => log!("close during a copy: asked again after the answer, closing now"),
             Close::Ask => {
                 log!("close during a copy the phone makes alone: asking first");
-                self.quit_phone.asking = working;
+                self.quit_phone.asking = working.map(|(what, name)| Asked::Phone(what, name));
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            Close::AskCopy => {
+                log!("close during a copy: asking first");
+                self.quit_phone.asking = Some(Asked::Copy);
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
             // Closed in the middle, a phone kept half an operation and the next session got its
             // leftovers ("Transaction ID mismatch", until it was plugged in again).
             Close::AtEnd => {
-                log!("close during a copy: cancelling it first");
+                log!("close during a copy cancelled already: closing at its end");
                 p.cancel.store(true, Ordering::Relaxed);
                 self.quit_after_transfer = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -93,23 +145,42 @@ impl App {
         }
     }
 
-    /// The question of the ✕ while the phone works alone. "Close EyeCanSee": the copy is
-    /// cancelled, the wait for the phone left, and the program closes when the copy lets go.
-    /// "Keep waiting" (the one highlighted, and Esc): nothing changes.
+    /// The copy `p` cancelled, and EyeCanSee closed at its end (`on_pasted`).
+    fn quit_at_end(&mut self, p: &transfer::Progress) {
+        p.cancel.store(true, Ordering::Relaxed);
+        self.quit_after_transfer = true;
+    }
+
+    /// The question of the ✕ during a copy: the phone's while it works alone, the copy's otherwise.
+    /// "Close EyeCanSee": the copy is cancelled; while the phone works alone the wait for it is
+    /// left and the program closes at once, otherwise when the copy lets go. "Keep waiting" (the
+    /// one highlighted, and Esc): nothing changes.
     pub(crate) fn quit_phone_window(&mut self, ctx: &egui::Context) {
-        let (Some((p, ..)), Some((what, name))) = (&self.transfer, &self.quit_phone.asking) else { return };
-        let text = self.i18n.t_args("quit-phone-ask", &[("what", what), ("name", &crate::save_dialogs::md(name)), ("later", later(what, p.by_phone.stays()))]);
+        let (Some((p, cut, base, _)), Some(asked)) = (&self.transfer, &self.quit_phone.asking) else { return };
+        let phone = matches!(asked, Asked::Phone(..));
+        let question = match asked {
+            Asked::Phone(what, name) => {
+                let text = self.i18n.t_args("quit-phone-ask", &[("what", what), ("name", &crate::save_dialogs::md(name)), ("later", later(what, p.by_phone.stays()))]);
+                (self.i18n.t("quit-phone-title"), text)
+            }
+            Asked::Copy => copy_question(&self.i18n, p, *cut, base),
+        };
+        let p = p.clone();
         let (yes, no) = (self.i18n.t("quit-phone-yes"), self.i18n.t("quit-phone-no"));
         let answer = confirm::answer(ctx, &mut self.key_answer, ID);
-        match confirm::yes_no(ctx, ID, 460.0, (self.i18n.t("quit-phone-title"), text), yes, true, no, answer, true) {
-            Some(true) => {
+        match confirm::yes_no(ctx, ID, 460.0, question, yes, true, no, answer, true) {
+            Some(true) if phone => {
                 log!("close during a copy the phone makes alone: closing, the wait for the phone left");
-                p.cancel.store(true, Ordering::Relaxed);
+                self.quit_at_end(&p);
                 mtp::leave();
-                self.quit_after_transfer = true;
                 self.quit_phone = Quit { asking: None, confirmed: Some(Instant::now()) };
                 // At once, as the question says (Piero, 27/11: it went on copying up to `AT_MOST`).
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(true) => {
+                log!("close during a copy: cancelling it, closing at its end");
+                self.quit_at_end(&p);
+                self.quit_phone.asking = None;
             }
             Some(false) => self.quit_phone.asking = None,
             None => {}
@@ -145,10 +216,42 @@ mod tests {
 
     #[test]
     fn what_the_x_does_during_a_copy() {
-        assert_eq!(on_close(false, false), Close::AtEnd, "a copy as any other, or a small file the phone ends at once: cancelled, closed at its end");
-        assert_eq!(on_close(true, false), Close::Ask, "the phone works alone");
-        assert_eq!(on_close(true, true), Close::Now, "asked and answered already");
-        assert_eq!(on_close(false, true), Close::Now);
+        assert_eq!(on_close(false, false, false), Close::AskCopy, "a copy as any other, or a small file the phone ends at once: asked first (CQ)");
+        assert_eq!(on_close(false, false, true), Close::AtEnd, "cancelled already (Cancel, or Close EyeCanSee answered): closed at its end");
+        assert_eq!(on_close(true, false, false), Close::Ask, "the phone works alone");
+        assert_eq!(on_close(true, false, true), Close::Ask, "the phone works alone, the copy cancelled: the wait can still be left");
+        assert_eq!(on_close(true, true, true), Close::Now, "asked and answered already");
+        assert_eq!(on_close(false, true, true), Close::Now);
+    }
+
+    /// CQ: the question of the copy says what a cancel does to the file under way, as the copy
+    /// does it (`cut_short`), for a copy and a move, in both languages.
+    #[test]
+    fn cq_the_question_says_what_becomes_of_the_file_under_way() {
+        assert_eq!(cut_short(false, false, false, false), "other", "a disk, a USB stick, a server");
+        assert_eq!(cut_short(false, false, false, true), "phone", "to a phone");
+        assert_eq!(cut_short(true, false, false, true), "removed", "inside one storage of a phone");
+        assert_eq!(cut_short(true, false, true, true), "kept", "to the other storage, a small one");
+        assert_eq!(cut_short(true, true, false, true), "phone", "to the other storage through this computer");
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let ask = |what: &str, to: &str| i18n.t_args("quit-copy-ask", &[("what", what), ("to", to)]);
+            let say = |en: &str, it: &str| if lang == "it" { it.to_string() } else { en.to_string() };
+            let removed = say("the one cut short is removed", "quello a metà viene tolto");
+            let finished = say("is finished and stays", "viene finito e resta");
+            let originals = say("originals not yet deleted stay", "originali non ancora cancellati restano");
+            assert!(ask("copy", "other").contains(&removed), "{lang}: {}", ask("copy", "other"));
+            assert!(ask("copy", "phone").contains(&finished), "{lang}: {}", ask("copy", "phone"));
+            assert!(ask("copy", "removed").contains(&say("removes that copy", "toglie quella copia")), "{lang}");
+            assert!(ask("copy", "kept").contains(&say("which stays", "che resta")), "{lang}");
+            for to in ["other", "phone"] {
+                let moving = ask("move", to);
+                assert!(moving.contains(&originals) && moving.contains(&say("A move", "Uno spostamento")), "{lang} {to}: {moving}");
+                assert!(!ask("copy", to).contains(&originals), "{lang} {to}");
+            }
+            assert!(ask("move", "phone").contains(&finished) && !ask("move", "phone").contains(&removed), "{lang}");
+            assert_ne!(i18n.t_args("quit-copy-title", &[("what", "copy")]), i18n.t_args("quit-copy-title", &[("what", "move")]), "{lang}");
+        }
     }
 
     /// The app with a copy (`cut`: a move) between two folders of this computer under way.
@@ -182,6 +285,9 @@ mod tests {
         assert_eq!(state(&h, &p), (true, false, false), "the ✕ asks, and cancels nothing yet");
         h.frame(Vec::new());
         assert!(h.ctx.memory(|m| m.top_modal_layer()).is_some_and(crate::window_keys::modal(ID)), "the question is not on top");
+        // The keys of a window that asks in the Keys button, and the guide on copying.
+        assert!(h.app.asking(), "the question not counted as a window that asks");
+        assert_eq!(h.app.help_spot(&h.ctx), "help:copy-move");
         // Enter presses the button highlighted, Keep waiting; Esc the same. The ✕ again asks again.
         for key in [Key::Enter, Key::Escape] {
             h.key(key);
@@ -237,7 +343,7 @@ mod tests {
     /// closed by force. While the phone works alone the ✕ asks. "Keep waiting" (highlighted) and
     /// Esc change nothing; "Close EyeCanSee" cancels the copy, leaves the wait for the phone and
     /// closes at once, without waiting for the copy (a second ✕ too). With a copy as any other the
-    /// ✕ cancels and waits, as before.
+    /// ✕ asks the question of the copy (CQ).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_x_asks_while_the_phone_copies_alone() {
@@ -246,17 +352,21 @@ mod tests {
         }
         crate::mtp::stay();
         let (mut h, p) = pasting("quit-phone-other");
-        assert!(!h.close() && h.app.quit_phone.asking.is_none(), "no phone at work: no question, and the window stays");
-        assert!(p.cancel.load(Ordering::Relaxed) && h.app.quit_after_transfer, "the copy cancelled, closing at its end");
+        assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "no phone at work: the question of the copy (CQ), and the window stays");
+        assert!(!p.cancel.load(Ordering::Relaxed) && !h.app.quit_after_transfer, "the copy cancelled before the answer");
+        // The phone starts to work alone with that question open: its question takes the place.
+        let _working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
+        h.frame(Vec::new());
+        assert!(matches!(h.app.quit_phone.asking, Some(Asked::Phone(..))), "the question of the copy stayed with the phone at work");
+        drop(_working);
 
         let (mut h, p) = pasting("quit-phone");
-        // A file the phone has just been given (a photo is done in less): no question either.
+        // A file the phone has just been given (a photo is done in less): the question of the copy.
         let just = crate::mtp::copying_for_tests("Internal storage/DCIM/small.jpg", 0);
-        assert!(!h.close() && h.app.quit_phone.asking.is_none(), "a file just given to the phone: no question");
-        assert!(p.cancel.load(Ordering::Relaxed) && h.app.quit_after_transfer, "the copy cancelled, closing at its end");
+        assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "a file just given to the phone: the question of the copy");
+        assert!(!p.cancel.load(Ordering::Relaxed) && !h.app.quit_after_transfer, "the copy cancelled before the answer");
         drop(just);
-        p.cancel.store(false, Ordering::Relaxed);
-        h.app.quit_after_transfer = false;
+        h.key(Key::Escape);
         let _working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
         let state = |h: &Harness, p: &crate::transfer::Progress| (h.app.quit_phone.asking.is_some(), p.cancel.load(Ordering::Relaxed), crate::mtp::leaving(), h.app.quit_after_transfer);
         assert!(!h.close(), "the window closed with the phone at work");
