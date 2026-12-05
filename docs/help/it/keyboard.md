@@ -69,8 +69,8 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | → | Apre la cartella; se è già aperta, va alla prima sottocartella |
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
-| Tab | Cartella successiva; dall'ultima passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna alle cartelle), altrimenti alla griglia |
-| **Maiusc + Tab** | Cartella precedente; dalla prima passa all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro |
+| Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
+| **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza né l'uno né l'altro, all'ultimo elemento della griglia) |
 
 Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
 

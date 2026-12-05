@@ -69,8 +69,8 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | → | Expand the folder; if already expanded, go to its first subfolder |
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
-| Tab | Next folder; from the last one to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the folders), otherwise to the grid |
-| **Shift + Tab** | Previous folder; from the first one to the last device, or without devices to the last bookmark |
+| Tab | Leave the tree, whatever folder is selected: to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
+| **Shift + Tab** | Leave the tree, whatever folder is selected: to the last device, or without devices to the last bookmark (without either, to the last item of the grid) |
 
 In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
 

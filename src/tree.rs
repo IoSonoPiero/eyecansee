@@ -361,7 +361,8 @@ impl App {
             ui.spacing_mut().scroll = floating;
             ui.separator();
         }
-        // Tab goes through the folders of the open server too (under its name).
+        // The arrows go through the folders of the open server too (under its name), and Tab into
+        // the tree finds the open one among them (`tab_to_tree`).
         self.tree_split = self.tree_rows.len();
         let server_tree = self.server_block(ui);
         // With a device open the tree would be a duplicate: in its place, the way back home.

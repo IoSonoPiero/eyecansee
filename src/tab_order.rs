@@ -8,7 +8,8 @@ use crate::navigation::Go;
 use crate::tree::Focus;
 
 impl App {
-    /// The folders of the tree that Tab goes through, and where the open one is among them.
+    /// The folders of the tree (of the computer, or of the open device), and where the open one
+    /// is among them.
     fn tab_rows(&self) -> (Vec<String>, Option<usize>) {
         let rows = if self.tree_split < self.tree_rows.len() { self.tree_split } else { 0 };
         let rows: Vec<String> = self.tree_rows[rows..].iter().map(|(_, d)| d.clone()).collect();
@@ -43,11 +44,10 @@ impl App {
     }
 
     /// Tab: next image in the grid, then the bookmarks one by one (#351), then the devices, then
-    /// the folders of the computer (or of the open device) one by one, then the boxes of a work
+    /// the tree in one stop (#386: the arrows go from folder to folder), then the boxes of a work
     /// under way (`box_keys`), then the grid again from the first item. Shift+Tab (`back`) goes
     /// round the same way in reverse. Where it goes: `step`.
     pub(crate) fn tab(&mut self, ctx: &egui::Context, back: bool) {
-        let (rows, at) = self.tab_rows();
         let boxes = crate::box_keys::controls(ctx);
         let parts = Parts {
             items: self.items(),
@@ -56,8 +56,6 @@ impl App {
             bookmarks: self.settings.bookmarks.len(),
             devices: self.external().len(),
             boxes: !boxes.is_empty(),
-            rows: rows.len(),
-            at,
         };
         match step(self.focus, back, &parts) {
             Step::NextItem => self.go(Go::Next),
@@ -69,7 +67,6 @@ impl App {
                 self.scroll_to_device = true;
             }
             Step::Tree => self.tab_to_tree(back),
-            Step::Folder(i) => self.set_dir(rows[i].clone()),
             Step::FirstBox => crate::box_keys::focus(ctx, boxes[0]),
             Step::LastBox => {
                 if let Some(last) = boxes.last() {
@@ -92,9 +89,6 @@ struct Parts {
     devices: usize,
     /// A work under way shows its boxes (`box_keys`).
     boxes: bool,
-    /// The folders of the tree that Tab goes through, and the open one among them (`tab_rows`).
-    rows: usize,
-    at: Option<usize>,
 }
 
 /// Where Tab or Shift+Tab goes.
@@ -108,8 +102,6 @@ enum Step {
     Device(usize),
     /// Into the tree, on the folder open (`tab_to_tree`).
     Tree,
-    /// The folder of the tree in this place of `tab_rows`.
-    Folder(usize),
     FirstBox,
     LastBox,
 }
@@ -125,20 +117,15 @@ fn step(from: Focus, back: bool, p: &Parts) -> Step {
         (Focus::Grid | Focus::Bookmarks(_), false) => Step::Tree,
         (Focus::Devices(i), false) if i + 1 < ndev => Step::Device(i + 1),
         (Focus::Devices(_), false) => Step::Tree,
-        (Focus::Tree, false) => match p.at {
-            Some(at) if at + 1 < p.rows => Step::Folder(at + 1),
-            _ if p.boxes => Step::FirstBox,
-            _ => Step::Grid,
-        },
+        // The tree is one stop, whatever folder has the keys (#386).
+        (Focus::Tree, false) if p.boxes => Step::FirstBox,
+        (Focus::Tree, false) => Step::Grid,
         (Focus::Grid, true) if p.cursor && p.selected > 0 => Step::PrevItem,
         (Focus::Grid, true) if p.boxes => Step::LastBox,
         (Focus::Grid, true) => Step::Tree,
-        (Focus::Tree, true) => match p.at {
-            Some(at) if at > 0 => Step::Folder(at - 1),
-            _ if ndev > 0 => Step::Device(ndev - 1),
-            _ if nbm > 0 => Step::Bookmark(nbm - 1),
-            _ => Step::Grid,
-        },
+        (Focus::Tree, true) if ndev > 0 => Step::Device(ndev - 1),
+        (Focus::Tree, true) if nbm > 0 => Step::Bookmark(nbm - 1),
+        (Focus::Tree, true) => Step::Grid,
         (Focus::Devices(i), true) if i > 0 => Step::Device(i - 1),
         (Focus::Devices(_), true) if nbm > 0 => Step::Bookmark(nbm - 1),
         (Focus::Devices(_), true) => Step::Grid,
@@ -189,6 +176,88 @@ mod tests {
         assert_eq!(step(Focus::Bookmarks(0), true, &p), Step::Grid);
         // On a bookmark just removed: the last one left.
         assert_eq!(step(Focus::Bookmarks(5), true, &p), Step::Bookmark(1));
+    }
+
+    /// #386: the tree is one stop: Tab goes on to the grid (or the boxes of a work under way),
+    /// Shift+Tab back to the last device, the last bookmark or the grid.
+    #[test]
+    fn the_tree_in_one_stop() {
+        let p = parts();
+        assert_eq!(step(Focus::Tree, false, &p), Step::Grid);
+        assert_eq!(step(Focus::Tree, false, &Parts { boxes: true, ..p }), Step::FirstBox);
+        assert_eq!(step(Focus::Tree, true, &p), Step::Device(1));
+        assert_eq!(step(Focus::Tree, true, &Parts { boxes: true, ..p }), Step::Device(1));
+        assert_eq!(step(Focus::Tree, true, &Parts { devices: 0, ..p }), Step::Bookmark(1));
+        assert_eq!(step(Focus::Tree, true, &Parts { devices: 0, bookmarks: 0, ..p }), Step::Grid);
+    }
+
+    /// Tab goes once round the window and back to the grid, Shift+Tab the same way in reverse:
+    /// each bookmark and device once, the tree once.
+    #[test]
+    fn once_round_the_window() {
+        // From the last item of the grid going ahead, from the first going back.
+        let round = |back: bool| {
+            let p = Parts { selected: if back { 0 } else { 4 }, ..parts() };
+            let (mut at, mut seen) = (Focus::Grid, Vec::new());
+            loop {
+                at = match step(at, back, &p) {
+                    Step::Bookmark(i) => Focus::Bookmarks(i),
+                    Step::Device(i) => Focus::Devices(i),
+                    Step::Tree => Focus::Tree,
+                    Step::Grid => return seen,
+                    other => panic!("{other:?} going round"),
+                };
+                seen.push(at);
+                assert!(seen.len() <= 5, "round and round: {seen:?}");
+            }
+        };
+        let ahead = vec![Focus::Bookmarks(0), Focus::Bookmarks(1), Focus::Devices(0), Focus::Devices(1), Focus::Tree];
+        assert_eq!(round(false), ahead);
+        assert_eq!(round(true), ahead.into_iter().rev().collect::<Vec<_>>());
+    }
+
+    /// #386: in the app, with many folders in the tree and one in the middle open, Tab leaves
+    /// the tree for the grid in one press and Shift+Tab for the part before it; Tab or Shift+Tab
+    /// back into the tree finds the same folder open, as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn tab_leaves_the_tree_in_one_press() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Key, Modifiers};
+        if own_folder("tab_order::tests::tab_leaves_the_tree_in_one_press") {
+            return;
+        }
+        const N: usize = 60;
+        let root = folder("tab-tree", &["a.png"]);
+        for i in 0..N {
+            std::fs::create_dir(root.join(format!("d{i:02}"))).unwrap();
+            std::fs::write(root.join(format!("d{i:02}/x.png")), std::fs::read(root.join("a.png")).unwrap()).unwrap();
+        }
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        let middle = format!("{here}d30/");
+        h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > N, "the subfolders rows of the tree");
+        h.app.set_dir(middle.clone());
+        h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == middle) && app.items() > 0, "the middle folder open");
+        h.app.focus = Focus::Tree;
+        h.key(Key::Tab);
+        assert_eq!((h.app.focus, h.app.dir.as_str()), (Focus::Grid, middle.as_str()), "Tab in the tree");
+        assert!(h.app.cursor && h.app.selected == 0, "the first item of the grid");
+        // Back into the tree from the first item.
+        h.key_with(Key::Tab, Modifiers::SHIFT);
+        assert_eq!((h.app.focus, h.app.dir.as_str()), (Focus::Tree, middle.as_str()), "Shift+Tab from the first item");
+        let (ndev, nbm) = (h.app.external().len(), h.app.settings.bookmarks.len());
+        let before = match (ndev, nbm) {
+            (0, 0) => Focus::Grid,
+            (0, _) => Focus::Bookmarks(nbm - 1),
+            _ => Focus::Devices(ndev - 1),
+        };
+        h.key_with(Key::Tab, Modifiers::SHIFT);
+        assert_eq!((h.app.focus, h.app.dir.as_str()), (before, middle.as_str()), "Shift+Tab in the tree");
+        // Tab from there (in the grid, from its last item) goes into the tree, on the same folder.
+        (h.app.cursor, h.app.selected) = (true, h.app.items() - 1);
+        h.key(Key::Tab);
+        assert_eq!((h.app.focus, h.app.dir.as_str()), (Focus::Tree, middle.as_str()), "Tab into the tree");
     }
 
     /// The devices one by one, then the tree; backwards to the last bookmark (without, the grid).
