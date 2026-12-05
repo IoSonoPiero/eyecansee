@@ -1011,6 +1011,7 @@ convert-turned = { $turn ->
     [flip-h-cw] flipped horizontally and rotated 90° clockwise in the viewer
    *[flip-h-ccw] flipped horizontally and rotated 90° counter-clockwise in the viewer
 }
+convert-turned-size = { $note }: { $pixels }
 model-triangles = { $n } triangles
 model-node-again = A part of the model is shown only once: the file repeats it in a way glTF does not allow
 model-node-again-saved = { $name }: a part of the model was repeated in a way glTF does not allow; the new file has it only once

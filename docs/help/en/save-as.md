@@ -22,7 +22,7 @@ The page takes the whole window. On the left is the original, on the right the c
 
 The image on the right is the real file: every time you change an option, EyeCanSee makes the file again and shows it. While it works, the size says "Working out the size…" and **Save** waits, so the size you see is always the size of the file you will get.
 
-An image flipped or rotated in the viewer is shown that way on both sides, so that the two match; under the original its size on disk stays, with what the viewer did, for example "rotated 90° clockwise in the viewer".
+An image flipped or rotated in the viewer is shown that way on both sides, so that the two match; under the original its size on disk stays, with what the viewer did, for example "rotated 90° clockwise in the viewer". After a quarter turn the size so turned follows, the same as on the right: "3000 × 4000 pixels · rotated 90° clockwise in the viewer: 4000 × 3000 pixels".
 
 Tick **100%** to see the real pixels. Then drag either image to move both, so you compare the same spot.
 

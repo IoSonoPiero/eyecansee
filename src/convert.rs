@@ -486,8 +486,8 @@ impl crate::App {
                 ui.set_width(half);
                 let ext = crate::source::name(&w.path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_uppercase());
                 // The file as it is on disk, and what the viewer did to it (the image above is shown so).
-                match (panes::turn_note(w.options.turn), w.frame) {
-                    (Some(turn), _) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)]))),
+                match (panes::under_original(i18n, w.options.turn, (image.width(), image.height())), w.frame) {
+                    (Some(turned), _) => ui.label(format!("{ext} · {pixels} · {turned}")),
                     (None, Some(at)) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &frame_clock(at))]))),
                     (None, None) => ui.label(format!("{ext} · {pixels}")),
                 };

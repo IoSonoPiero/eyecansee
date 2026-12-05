@@ -1009,6 +1009,7 @@ convert-turned = { $turn ->
     [flip-h-cw] riflessa orizzontalmente e ruotata di 90° in senso orario nel visore
    *[flip-h-ccw] riflessa orizzontalmente e ruotata di 90° in senso antiorario nel visore
 }
+convert-turned-size = { $note }: { $pixels }
 model-triangles = { $n } triangoli
 model-node-again = Una parte del modello è mostrata una volta sola: il file la ripete in un modo che glTF non permette
 model-node-again-saved = { $name }: una parte del modello era ripetuta in un modo che glTF non permette; il file nuovo la contiene una volta sola

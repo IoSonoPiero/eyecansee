@@ -22,7 +22,7 @@ La pagina occupa tutta la finestra. A sinistra c'è l'originale, a destra l'imma
 
 L'immagine a destra è il file vero: ogni volta che cambi un'opzione, EyeCanSee rifà il file e lo mostra. Mentre lavora, il peso dice "Calcolo della dimensione in corso…" e **Salva** aspetta: così il peso che vedi è sempre quello del file che otterrai.
 
-Un'immagine riflessa o ruotata nel visore si vede così da tutte e due le parti, perché le due corrispondano; sotto l'originale resta il suo peso su disco, con quello che ha fatto il visore, per esempio "ruotata di 90° in senso orario nel visore".
+Un'immagine riflessa o ruotata nel visore si vede così da tutte e due le parti, perché le due corrispondano; sotto l'originale resta il suo peso su disco, con quello che ha fatto il visore, per esempio "ruotata di 90° in senso orario nel visore". Dopo un quarto di giro segue anche la misura così ruotata, la stessa della parte destra: "3000 × 4000 pixel · ruotata di 90° in senso orario nel visore: 4000 × 3000 pixel".
 
 Spunta **100%** per vedere i pixel veri. Poi trascina una delle due immagini per spostarle entrambe e confrontare lo stesso punto.
 
