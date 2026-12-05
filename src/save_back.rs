@@ -41,7 +41,7 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
             Some(side) => crate::meta_write::jpeg_with_sidecar(out, side),
             None => out,
         };
-        return Ok((out, false));
+        return Ok((with_samsung_tail(out, bytes), false));
     }
     let mut img = crate::decode::decode_full(bytes, name)?;
     turn.apply(&mut img);
@@ -105,7 +105,8 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
     let o = if format == Format::Jpeg { crate::encode::jpeg_quality::like(bytes, o) } else { o };
     // GIF too: its colours are chosen again (at most 256).
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !webp_lossless);
-    Ok((Original::with_meta_beside(image, bytes, name, sidecar).upside(turn).encode(&o)?, lossy))
+    let out = Original::with_meta_beside(image, bytes, name, sidecar).upside(turn).encode(&o)?;
+    Ok((if format == Format::Jpeg { with_samsung_tail(out, bytes) } else { out }, lossy))
 }
 
 /// Can the file be turned and written back over itself, losing at most a little quality? Its
@@ -131,10 +132,28 @@ pub fn can_turn_in_place(bytes: &[u8], name: &str) -> bool {
     }
 }
 
-/// A JPEG that ends at its EOI marker (zeros after it are padding) and has no MPF segment.
-/// libjpeg-turbo drops what follows EOI (tried: 27 bytes after it, gone after a turn).
+/// A JPEG that ends at its EOI marker (zeros after it are padding), or with Samsung's small
+/// trailer after it (`samsung_tail`), and has no MPF segment. libjpeg-turbo drops what follows
+/// EOI (tried: 27 bytes after it, gone after a turn): the trailer is put back.
 fn plain_jpeg(b: &[u8]) -> bool {
-    jpeg_end(b).is_some_and(|(end, mpf)| !mpf && b[end..].iter().all(|&x| x == 0))
+    jpeg_end(b).is_some_and(|(end, mpf)| !mpf && b[end..].iter().all(|&x| x == 0)) || samsung_tail(b).is_some()
+}
+
+/// The trailer Samsung's camera writes after a plain photo (SEF, ending in `SEFT`: the UTC time,
+/// the country, the capture mode), still true of the photo turned or encoded again (DC3: Save
+/// refused every such photo). Not a trailer with pictures or a video in it (portraits, Motion
+/// Photos): those are far larger.
+fn samsung_tail(b: &[u8]) -> Option<&[u8]> {
+    let (end, mpf) = jpeg_end(b)?;
+    let tail = &b[end..];
+    // ponytail: under 4 KB = metadata only (143 bytes on a Galaxy A54); parse the SEF directory if a small one ever carries a picture.
+    (!mpf && tail.ends_with(b"SEFT") && tail.len() < 4096).then_some(tail)
+}
+
+/// `out`, a JPEG made from `original`, with the Samsung trailer of `original` after it, if any.
+fn with_samsung_tail(mut out: Vec<u8>, original: &[u8]) -> Vec<u8> {
+    out.extend_from_slice(samsung_tail(original).unwrap_or_default());
+    out
 }
 
 /// Where the picture of a JPEG ends (just after its EOI marker), and whether it has an MPF
@@ -208,6 +227,9 @@ mod tests {
         let mut mpf = jpeg.clone();
         mpf.splice(2..2, [&[0xFF, 0xE2, 0, 10][..], b"MPF\0II*\0"].concat());
         assert!(!can_turn_in_place(&mpf, "a.jpg"));
+        // Samsung's small trailer (DC3) yes, a large one (pictures or a video in it) no.
+        assert!(can_turn_in_place(&[jpeg.as_slice(), SAMSUNG_TAIL].concat(), "a.jpg"));
+        assert!(!can_turn_in_place(&[jpeg.as_slice(), &[7; 5000], SAMSUNG_TAIL].concat(), "a.jpg"));
 
         let png = file(image::ImageFormat::Png);
         assert!(can_turn_in_place(&png, "a.png"));
@@ -250,6 +272,24 @@ mod tests {
             assert!(!lossy, "{name}");
             assert_eq!(image::guess_format(&out).unwrap(), image::ImageFormat::Jpeg, "{name}");
             assert_eq!(crate::decode::decode_full(&out, name).unwrap().width(), 16, "{name}");
+        }
+    }
+
+    /// Samsung's trailer of a plain photo, as a Galaxy A54 writes it (the end of its directory cut).
+    const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1744637969898\0\0\xa1\n\x08\0\0\0MCC_Data260SEFH\x2b\0\0\0SEFT";
+
+    /// A plain photo of a Samsung (DC3): turned and saved with its trailer after it, without
+    /// re-encoding (whole blocks) and encoded again (not whole blocks).
+    #[test]
+    fn samsung_photo_turned_with_its_trailer() {
+        let cw = crate::transform::Turn::default().then(crate::transform::Op::Cw);
+        for (h, lossless) in [(16, true), (30, false)] {
+            let file = [jpeg_of(32, h, turbojpeg::Subsamp::Sub2x2, false).as_slice(), SAMSUNG_TAIL].concat();
+            let (out, lossy) = super::turned_file(&file, "a.jpg", cw).unwrap();
+            assert_eq!(lossy, !lossless, "{h}");
+            assert!(out.ends_with(SAMSUNG_TAIL), "{h}");
+            assert_eq!(super::jpeg_end(&out).unwrap().0, out.len() - SAMSUNG_TAIL.len(), "{h}");
+            assert_eq!(crate::decode::decode_full(&out, "a.jpg").unwrap().width(), h as u32, "{h}");
         }
     }
 
