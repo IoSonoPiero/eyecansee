@@ -68,6 +68,9 @@ pub struct Window {
     /// The frame of a video with its subtitles on (#193): whether they are in it (the box With
     /// the subtitles); `None`: no subtitles shown, no box.
     subtitles: Option<bool>,
+    /// The frame asked again (the box of the subtitles): until it comes both images stay, marked
+    /// as being made, and Save waits (SL, Piero 5/12: no flash of an empty preview).
+    grabbing: bool,
     /// Opened from the editor with a cover box on the image: the metadata row says when the photo
     /// still records where it was taken (#359).
     pub(crate) covered: bool,
@@ -127,8 +130,15 @@ impl Window {
             frame: None,
             asked: ask(),
             subtitles: None,
+            grabbing: false,
             covered: false,
         }
+    }
+
+    /// The new file shown is the one Save writes: made with the options shown, from the picture
+    /// shown (not one being asked again).
+    fn result_ready(&self) -> bool {
+        matches!(self.result, Some(Ok(_))) && !self.busy && !self.grabbing && self.encoded_with == Some(self.options)
     }
 
     /// The picture read, for the tests.
@@ -172,7 +182,13 @@ impl crate::App {
         if let Err(e) = &r {
             log!("{}", failed_line("save as: read", &w.path, "", e));
         }
-        // A frame grabbed again (the box of the subtitles, #193): encoded again.
+        // A frame grabbed again (the box of the subtitles, #193): encoded again, the old images
+        // shown until the new ones are there; the place shown at 100% kept for the same size.
+        w.grabbing = false;
+        let before = match &w.original {
+            Some(Ok((o, ..))) => Some((o.image.width(), o.image.height())),
+            _ => None,
+        };
         if w.original.is_some() {
             w.encoded_with = None;
         }
@@ -188,7 +204,9 @@ impl crate::App {
             w.name = with_ext(&w.name, w.options.format);
         }
         w.original = Some(r.map(|(original, preview, size)| {
-            w.pan = egui::vec2(preview.image.size[0] as f32, preview.image.size[1] as f32) / 2.0;
+            if before != Some((original.image.width(), original.image.height())) {
+                w.pan = egui::vec2(preview.image.size[0] as f32, preview.image.size[1] as f32) / 2.0;
+            }
             // With its halves, made where it was read: shown fitted, smaller than its pixels (`mipmap`).
             (original, Picture::halved(ctx, "convert-original", preview), size)
         }));
@@ -314,7 +332,7 @@ impl crate::App {
         if w.subtitles != subtitles && let Some(with) = w.subtitles {
             self.frame_without_subtitles = !with;
             w.asked = ask();
-            self.convert_frame(&w.path.clone(), w.asked, with);
+            w.grabbing = self.convert_frame(&w.path.clone(), w.asked, with).is_some();
         }
         // Cancel does what Esc does: from the editor, back to the drawing (issue #106).
         if press == Some(Press::Cancel) {
@@ -415,10 +433,8 @@ impl crate::App {
         {
             w.generation += 1;
             w.busy = true;
-            // Another format: the old preview would pass for the new one while it is being made.
-            if w.encoded_with.map(|o| o.format) != Some(w.options.format) {
-                w.result = None;
-            }
+            // The old preview stays, under the sign of the work, until the new one is there: it
+            // went grey and came back at every change (SL, Piero 5/12). Save waits for it.
             w.encoded_with = Some(w.options);
             let (original, options, generation, tx, ctx2) = (original.clone(), w.options, w.generation, self.tx.clone(), ctx.clone());
             crate::logging::spawn_named("convert-preview", move || {
@@ -527,7 +543,7 @@ impl crate::App {
         match &w.result {
             // Options changed, new file not made yet: the old size would pass for the new one
             // (the user saw 100 KB, saved, and got 150).
-            Some(Ok(_)) if w.busy || w.encoded_with != Some(w.options) => {
+            Some(Ok(_)) if !w.result_ready() => {
                 ui.label(format!("{} · {pixels}", w.options.format.label()));
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -704,7 +720,7 @@ fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_nam
         wide += gap + spinner;
     }
     let layout = name_layout(ui.available_width(), (half - 200.0).clamp(160.0, NAME_MOST), text(&label, egui::TextStyle::Body), wide, gap);
-    let ready = matches!(w.result, Some(Ok(_))) && !w.busy && !saving && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
+    let ready = w.result_ready() && !saving && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
     let mut buttons = |ui: &mut egui::Ui| {
         if ui.add_enabled(ready, egui::Button::new(save.as_str())).clicked() {
             press = Some(Press::Save);
@@ -1016,6 +1032,51 @@ mod tests {
         let w = h.app.convert.as_ref().unwrap();
         assert_eq!(w.options.format, Format::Png, "the format chosen kept");
         assert_eq!(w.read().map(|o| o.image.width()), Some(8), "the new frame shown");
+    }
+
+    /// SL (Piero, 5/12): another format, or the frame of a video grabbed again (the box With the
+    /// subtitles), left the preview of the new file grey until it was made again, a flash at every
+    /// change. Both previews stay, frame after frame, until the new ones are there; meanwhile Save
+    /// waits (it would write the file of before).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn previews_stay_until_the_new_ones() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::previews_stay_until_the_new_ones") {
+            return;
+        }
+        let dir = folder("save-as-stays", &["a.jpg"]);
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        let ready = |app: &crate::App| app.convert.as_ref().is_some_and(Window::result_ready);
+        h.until(ready, "the picture encoded");
+        let shown = |app: &crate::App| app.convert.as_ref().is_some_and(|w| matches!(w.original, Some(Ok(_))) && matches!(w.result, Some(Ok((_, Some(_))))));
+        let kept_until_ready = |h: &mut Harness, what: &str| {
+            let start = std::time::Instant::now();
+            loop {
+                h.frame(Vec::new());
+                assert!(shown(&h.app), "{what}: a preview went away while the new one was made");
+                if ready(&h.app) {
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 10, "{what}: not made again in 10 s");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        h.app.convert.as_mut().unwrap().options.format = Format::Png;
+        kept_until_ready(&mut h, "another format");
+        // The box of the subtitles changed: the frame asked again, then it comes.
+        h.app.convert.as_mut().unwrap().grabbing = true;
+        h.frame(Vec::new());
+        assert!(shown(&h.app) && !ready(&h.app), "Save on before the frame asked came");
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(16, 12, image::Rgb([200, 10, 10])));
+        let halved = Halved::of(crate::decode::preview(&image));
+        h.app.convert_original(&h.ctx.clone(), Ok((Arc::new(Original::with_exif(image, None)), halved, 0)));
+        assert!(shown(&h.app) && !ready(&h.app), "the new frame came: the old preview of the new file went away, or Save on");
+        kept_until_ready(&mut h, "the frame grabbed again");
+        let w = h.app.convert.as_ref().unwrap();
+        assert_eq!((w.read().map(|o| o.image.width()), w.options.format), (Some(16), Format::Png), "the new frame not shown, or the format chosen lost");
     }
 
     /// Q8 (DS6): Save as into a folder of Windows with a name Windows cannot hold ("Beach 12:30",

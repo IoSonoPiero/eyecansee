@@ -31,13 +31,13 @@ pub(super) fn convert_images(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, tex
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         ui.vertical(|ui| {
-            title(ui, t("convert-original"), false);
+            title(ui, t("convert-original"), w.grabbing);
             // Turned and flipped as in the viewer, as the new image is: the same spot side by side.
             let r = preview(ui, pane, Some(tex), None, w.options.turn, w.actual, &mut w.pan);
             drag(&r, w.actual, &mut w.pan);
         });
         ui.vertical(|ui| {
-            title(ui, t("convert-result"), w.busy);
+            title(ui, t("convert-result"), w.busy || w.grabbing);
             let note = match &w.result {
                 _ if w.busy && result_tex.is_none() => Some(t("convert-working")),
                 Some(Ok((_, None))) => Some(t("convert-no-preview")),
