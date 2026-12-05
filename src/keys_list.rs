@@ -3,7 +3,8 @@
 
 use eframe::egui::{self, Align2, Color32, Rect, ScrollArea, Ui, pos2, vec2};
 
-use crate::App;
+use crate::keys_layout::{self, Group};
+use crate::{App, Focus};
 
 impl App {
     /// The Keys button of a status bar (viewer, grid). Blue on white (`icons::bar_text`).
@@ -14,8 +15,9 @@ impl App {
     /// The keys of the viewer, one a row, over its bottom right corner above the status bar
     /// (`bar_top`: where the bar begins; the error bar can lie under it, TK of 5/12): in place of
     /// a band whose letters got smaller to fit. `ids`: the Fluent ids of the lists, one after the
-    /// other (a tool of the editor, then the keys of every tool). A list taller than the room
-    /// scrolls (#331), so no key is cut.
+    /// other (a tool of the editor, then the keys of every tool). The grid's in groups with a
+    /// title, in two columns (Piero, 5/12); a list taller than the room in more columns, as many
+    /// as let every row be seen (`keys_layout`); only what fits in no way scrolls (#331).
     /// After the list of the screen, the keys of the windows open over it, while they are open
     /// (Piero, 29/11: the Keys list says what is being done). While typing in the address bar its
     /// Tab and Esc come first (#380): after the grid's long list they were out of sight.
@@ -27,42 +29,66 @@ impl App {
         let windows = window_keys(jobs, boxed, self.help.open, self.options, self.asking());
         let ids: Vec<&str> = typing.then_some("hint-address").into_iter().chain(ids.iter().copied()).chain(windows).collect();
         let ids = ids.as_slice();
-        let rows = self.keys_rows(ids);
+        let groups = self.keys_groups(ids);
+        let prefer = if groups.iter().filter(|g| g.title.is_some()).count() > 1 { 2 } else { 1 };
         // Only above the status bar, whatever lies under it. Placed from the bottom of the window,
         // with an error shown under the bar the list came down over the Keys button and took the
         // pointer from it: hidden, then shown again fading in, over and over (TK).
         let content = ctx.content_rect();
         let above = Rect::from_min_max(content.min, pos2(content.right(), bar_top.clamp(content.top(), content.bottom())));
         // The room for the rows: less the title, the frame and the margins.
-        let room = (above.height() - 90.0).max(120.0);
+        let room = vec2((above.width() - 60.0).max(200.0), (above.height() - 90.0).max(120.0));
         egui::Area::new(egui::Id::unique("viewer-keys")).order(egui::Order::Foreground).constrain_to(above).anchor(Align2::RIGHT_BOTTOM, vec2(-8.0, -8.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
+                let list = keys_layout::lay(ui, &groups, room, prefer);
                 ui.label(egui::RichText::new(self.i18n.t("keys-button")).strong().size(16.0));
-                ui.separator();
+                // As long as the list: egui's separator takes all the width the area had, and the
+                // area kept the width of a wider list shown before, past the window's left edge.
+                let (line, _) = ui.allocate_exact_size(vec2(list.size().x, 6.0), egui::Sense::hover());
+                ui.painter().hline(line.x_range(), line.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
                 // A row for each key, in alternating stripes, so a key stays with what it does. The
                 // dark theme's stripe was the popup's own grey, the light one too faint.
                 ui.visuals_mut().faint_bg_color = if ui.visuals().dark_mode { Color32::from_gray(60) } else { Color32::from_gray(228) };
                 // Its own scroll for each list: another one opens at its top. As tall as the list
                 // or the room: the area alone would keep the size of the list shown before (the
                 // first time egui's 400 points), and a longer one scrolled in it.
-                ScrollArea::vertical().id_salt(ids).max_height(room).min_scrolled_height(room).show(ui, |ui| {
-                    egui::Grid::new("viewer-keys-grid").num_columns(2).spacing([18.0, 6.0]).striped(true).show(ui, |ui| {
-                        for (keys, what) in &rows {
-                            ui.label(egui::RichText::new(keys).strong());
-                            ui.label(what);
-                            ui.end_row();
-                        }
-                    });
-                });
+                ScrollArea::vertical().id_salt(ids).max_height(room.y).min_scrolled_height(room.y).show(ui, |ui| keys_layout::draw(ui, &list));
             });
         });
     }
 
-    /// The rows of the keys window for the lists `ids`: the keys and what they do. The viewer's
-    /// double click as chosen in the Options (#349).
+    /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
+    /// only while it is open and those of the panel on the left only while it has the keyboard.
+    pub(crate) fn grid_key_lists(&self) -> Vec<&'static str> {
+        let left = matches!(self.focus, Focus::Tree | Focus::Bookmarks(_) | Focus::Devices(_));
+        grid_lists(left, self.names.jump.is_some())
+    }
+
+    /// The rows of the keys window for the lists `ids`, out of their groups: the keys and what
+    /// they do (the tests).
+    #[cfg(test)]
     pub(crate) fn keys_rows(&self, ids: &[&str]) -> Vec<(String, String)> {
+        ids.iter().flat_map(|id| self.list_rows(id)).collect()
+    }
+
+    /// The rows of the lists `ids` in groups: a list with a title (`group_title`) starts a group,
+    /// one without goes on with the group before (the first ones make a group without a title).
+    pub(crate) fn keys_groups(&self, ids: &[&str]) -> Vec<Group> {
+        let mut groups: Vec<Group> = Vec::new();
+        for id in ids {
+            let rows = self.list_rows(id);
+            match (group_title(id), groups.last_mut()) {
+                (None, Some(last)) => last.rows.extend(rows),
+                (title, _) => groups.push(Group { title: title.map(|t| self.i18n.t(t)), rows }),
+            }
+        }
+        groups
+    }
+
+    /// The rows of the list `id`, the double click as chosen in the Options (#349).
+    fn list_rows(&self, id: &str) -> Vec<(String, String)> {
         let double = self.i18n.t(double_keys(self.settings.double_click_full));
-        let text = ids.iter().map(|id| self.i18n.t_args(id, &[("double", &double)])).collect::<Vec<_>>().join(" | ");
+        let text = self.i18n.t_args(id, &[("double", &double)]);
         // Not while the file is still read (or could not be shown): nothing there to click (DC of 28/11).
         let clicks = self.viewing.is_none_or(|i| self.viewer_clickable(i));
         key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).map(|(k, w)| (k.to_string(), w.to_string())).collect()
@@ -102,6 +128,31 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
         _ if crate::decode::is_played(path) => "hint-video",
         _ if sphere => "hint-pano",
         _ => "hint-image",
+    }
+}
+
+/// The grid's lists of keys, in their groups (Piero, 5/12): `left`, the panel on the left has
+/// the keyboard (its arrows, Enter on a bookmark or a device); `letters`, the box of the letters
+/// is open (its arrows and Backspace). Dragging is in the guide only.
+fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
+    let mut ids = vec!["hint-grid-move"];
+    ids.extend(left.then_some("hint-grid-tree"));
+    ids.push("hint-grid-select");
+    ids.extend(letters.then_some("hint-grid-letters"));
+    ids.extend(["hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    ids
+}
+
+/// The Fluent id of the title of the group the list `id` starts (`keys_groups`); none for a list
+/// that goes on with the group before it.
+fn group_title(id: &str) -> Option<&'static str> {
+    match id {
+        "hint-grid-move" => Some("keys-group-move"),
+        "hint-grid-select" => Some("keys-group-select"),
+        "hint-grid-files" => Some("keys-group-files"),
+        "hint-grid-images" => Some("keys-group-images"),
+        "hint-grid-other" => Some("keys-group-other"),
+        _ => None,
     }
 }
 
@@ -157,7 +208,7 @@ mod tests {
                     assert!(!text.contains(key), "{lang} {id}: {key} in {text}");
                 }
             }
-            for id in ["hint-grid", "hint-dup", "hint-edit-common"] {
+            for id in super::grid_lists(true, true).into_iter().chain(["hint-dup", "hint-edit-common"]) {
                 assert!(!i18n.t(id).contains("F6"), "{lang} {id}");
             }
             for id in ["hint-cad", "hint-cad-layouts"] {
@@ -229,9 +280,9 @@ mod tests {
     }
 
     /// A list of keys taller than the window scrolls (#331): on a screen 600 points high a long
-    /// list (the grid's, with a job under way and the guide open: the viewer's are shorter since
-    /// 29/11) stays on it, title included, above the status bar, and uses the room there; on a
-    /// tall screen it is whole, also after a short list.
+    /// list (the grid's, every group, with a job under way and the guide open) stays on it, title
+    /// included, above the status bar, and uses the room there; on a tall screen it is whole, in
+    /// its two columns, also after a short list.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn keys_scroll_on_a_low_screen() {
@@ -250,19 +301,22 @@ mod tests {
             }
             h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))).expect("the keys window drawn")
         };
-        let long = ["hint-grid", "hint-jobs", "hint-help-open"];
+        let long: Vec<&str> = super::grid_lists(true, true).into_iter().chain(["hint-jobs", "hint-help-open"]).collect();
         let low = shown(600.0, &long);
         assert!(low.top() >= 0.0 && low.bottom() <= 600.0 - 30.0 && low.height() > 450.0, "{low:?}");
         shown(1000.0, &["hint-dup"]);
+        // In two columns there (TK): their groups side by side, the area as large as they are.
         let tall = shown(1000.0, &long);
-        assert!(tall.top() >= 0.0 && tall.height() > 600.0, "{tall:?}");
+        assert!(tall.top() >= 0.0 && tall.bottom() <= 1000.0 - 30.0 && tall.height() > 450.0 && tall.width() > 1000.0, "{tall:?}");
     }
 
     /// TK (Piero, 5/12): the pointer on the grid's Keys button, a file selected, an error shown at
     /// the bottom of the window under the status bar. The list stays above the status bar, never
     /// over the button (it took the pointer from it: hidden, then shown again fading in, over and
-    /// over), and stays shown frame after frame; in a tall window every row is seen at once, in a
-    /// low one it stays inside the window.
+    /// over), and stays shown frame after frame; where the room lets it every row is seen at once,
+    /// in its groups in two columns (Piero, 5/12: Moving and Selecting on the left, Files, Images
+    /// and Other on the right), in a low window it stays inside it. The keys of the panel on the
+    /// left only while it has the keyboard.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn keys_above_the_bar_with_an_error_under_it() {
@@ -278,9 +332,15 @@ mod tests {
         h.app.error = Some("Impossibile aprire **l'indirizzo**".into());
         let keys = egui::Id::unique("viewer-keys");
         let layer = egui::LayerId::new(egui::Order::Foreground, keys);
-        let rows = h.app.keys_rows(&["hint-grid"]);
+        let rows = h.app.keys_rows(&h.app.grid_key_lists());
+        assert!(!rows.iter().any(|(k, _)| k.contains("cartelle a sinistra")), "the keys of the panel on the left with the keyboard in the grid");
+        // Where `text` is drawn in the list ("File" is a menu too).
+        let at = |h: &Harness, text: &str| {
+            let list = h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys")))?;
+            h.painted.iter().find(|(t, r)| t == text && list.contains_rect(*r)).map(|(_, r)| r.left_top())
+        };
         // Piero's window, maximized on 2560 × 1440; smaller ones.
-        for (size, all_seen) in [((2560.0, 1337.0), true), ((1280.0, 800.0), false), ((900.0, 500.0), false)] {
+        for (size, all_seen) in [((2560.0, 1337.0), true), ((1280.0, 800.0), true), ((900.0, 500.0), false)] {
             h.size = egui::Vec2::from(size);
             for _ in 0..3 {
                 h.frame(Vec::new());
@@ -299,11 +359,48 @@ mod tests {
                 if all_seen {
                     let hidden: Vec<&String> = rows.iter().map(|(k, _)| k).filter(|k| !h.visible(k)).collect();
                     assert!(hidden.is_empty(), "{size:?}: rows out of sight {hidden:?} in {area:?}");
+                    let [moving, select, files, images, other] = ["Spostarsi", "Selezionare e cercare", "File", "Immagini", "Altro"].map(|t| at(&h, t).unwrap_or_else(|| panic!("{size:?}: the title {t} not drawn")));
+                    // The drawn letters, not their boxes: a pixel or two apart.
+                    let same = |a: egui::Pos2, b: egui::Pos2| (a.x - b.x).abs() < 3.0;
+                    assert!(same(moving, select) && same(files, images) && same(files, other) && moving.x + 100.0 < files.x, "{size:?}: the groups not in their columns: {:?}", [moving, select, files, images, other]);
+                    assert!(moving.y < select.y && files.y < images.y && images.y < other.y, "{size:?}: the groups not in their order");
                 }
             }
             // The pointer away: the list goes, and comes back whole the next time.
             h.frame(vec![egui::Event::PointerMoved(egui::pos2(size.0 / 2.0, size.1 / 2.0))]);
         }
+        // The keyboard in the panel on the left: its keys with those of moving.
+        h.size = egui::vec2(2560.0, 1337.0);
+        h.app.focus = crate::Focus::Tree;
+        h.frame(Vec::new());
+        let button = h.painted.iter().find(|(t, _)| t == "Tasti").map(|(_, r)| *r).unwrap();
+        for _ in 0..4 {
+            h.frame(vec![egui::Event::PointerMoved(button.center())]);
+        }
+        let tree = at(&h, "↓ ↑ → ← nelle cartelle a sinistra").unwrap_or_else(|| panic!("the keys of the panel on the left, focus {:?}", h.app.focus));
+        assert!((tree.x - at(&h, "Frecce").unwrap().x).abs() < 3.0 && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
+    }
+
+    /// The grid's lists (Piero, 5/12): five groups, each with its title in both languages; the
+    /// keys of the box of the letters and of the panel on the left only while in use, in the
+    /// groups of selecting and of moving; dragging only in the guide.
+    #[test]
+    fn grid_keys_in_groups() {
+        use crate::i18n::I18n;
+        assert_eq!(super::grid_lists(false, false), ["hint-grid-move", "hint-grid-select", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+        assert_eq!(super::grid_lists(true, true), ["hint-grid-move", "hint-grid-tree", "hint-grid-select", "hint-grid-letters", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+        for (lang, drag) in [("en", "Drag"), ("it", "Trascin")] {
+            let i18n = I18n::new(lang);
+            for id in super::grid_lists(true, true) {
+                let text = i18n.t(id);
+                assert!(!text.contains(drag) && !text.contains("hint-"), "{lang} {id}: {text}");
+                if let Some(title) = super::group_title(id) {
+                    assert_ne!(i18n.t(title), title, "{lang}: {title} not translated");
+                }
+            }
+        }
+        assert_eq!(super::group_title("hint-grid-tree"), None);
+        assert_eq!(super::group_title("hint-image"), None);
     }
 
     /// The double click in the key lists follows the Options (#349): every list of a viewer says

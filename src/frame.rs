@@ -199,7 +199,7 @@ impl App {
             self.keys_open = !self.keys_open;
         }
         if self.keys_open || status.inner.hovered() {
-            self.keys_window(ctx, &["hint-grid"], status.response.rect.top());
+            self.keys_window(ctx, &self.grid_key_lists(), status.response.rect.top());
         }
     }
 
