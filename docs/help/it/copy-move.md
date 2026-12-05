@@ -51,6 +51,7 @@ Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra 
 - Per lasciar perdere tutto: la ![Chiudi](icon://x) nella barra di stato, **Esc** nella griglia, o **Modifica > Togli tutto dalla copia**. Se la casella delle lettere o il filtro sono aperti, **Esc** chiude prima quelli.
 - Col puntatore sulla scritta della barra di stato vedi da quale cartella vengono i file. Un file si toglie da solo nella sua cartella, dove si vede il segno.
 - Togliere dalla copia non tocca i file: restano dove sono. I file rimasti vanno negli appunti al posto di quelli di prima, così **Ctrl + V** incolla proprio i file col segno.
+- Quando togli tutto, EyeCanSee svuota anche gli appunti, così nemmeno il gestore di file incolla quei file; se nel frattempo hai copiato altro in un altro programma, gli appunti restano com'erano.
 
 ## Quando un nome c'è già
 

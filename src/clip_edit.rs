@@ -1,7 +1,8 @@
 //! Taking files out of a copy or a cut (#384): one file from its right-click menu, the selected
 //! ones, or everything (the ✕ of the status bar, Esc in the grid, the Edit menu). The files
 //! themselves are never touched; the system clipboard is written again with the files left, so
-//! Ctrl+V pastes exactly what the marks show. And a copy that the clipboard no longer holds
+//! Ctrl+V pastes exactly what the marks show; with nothing left it is emptied, if it still holds
+//! the copy, so the file manager does not paste those files either. And a copy that the clipboard no longer holds
 //! (something copied in another program since) goes, marks and all, when the clipboard is read.
 
 use eframe::egui::{self, Key};
@@ -70,6 +71,38 @@ pub(crate) fn stale(copied: &str, events: &[egui::Event]) -> bool {
     })
 }
 
+/// Where the text of a copy taken out whole waits for the clipboard to be read (`ask_to_empty`).
+fn empty_id() -> egui::Id {
+    egui::Id::new("clip-edit-empty")
+}
+
+/// Once everything is out of the copy (Piero, 5/12): the file manager would still paste those
+/// files from the clipboard, and move them after a cut. The clipboard is read as Ctrl+V reads it
+/// (`RequestPaste`), and `empty_clipboard` empties it if it still holds the copy's `text`.
+fn ask_to_empty(ctx: &egui::Context, text: String) {
+    ctx.data_mut(|d| d.insert_temp(empty_id(), (text, std::time::Instant::now())));
+    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+}
+
+/// Before the frame (`raw_input_hook`): the clipboard read for `ask_to_empty` arrives as a paste,
+/// taken out of the events (it pastes nothing); if it holds the copy taken out (`on_clipboard`, as
+/// for Ctrl+V), it is emptied, otherwise (another program's copy since) it stays as it is. Nothing
+/// read within a second (an empty clipboard sends nothing): forgotten.
+pub(crate) fn empty_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    let Some((text, at)) = ctx.data(|d| d.get_temp::<(String, std::time::Instant)>(empty_id())) else { return };
+    let read = raw.events.iter().position(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+    if read.is_none() && at.elapsed() < std::time::Duration::from_secs(1) {
+        return;
+    }
+    ctx.data_mut(|d| d.remove::<(String, std::time::Instant)>(empty_id()));
+    if let Some(egui::Event::Paste(now)) = read.map(|i| raw.events.remove(i))
+        && transfer::on_clipboard(&text, &now)
+    {
+        log!("the copy taken out: the clipboard emptied");
+        ctx.copy_text(String::new());
+    }
+}
+
 /// "yes" for a cut: the texts that say "out of the cut" (Fluent selector `$cut`).
 fn cut_arg(clip: Option<&Clip>) -> &'static str {
     if clip.is_some_and(|c| c.cut) { "yes" } else { "no" }
@@ -123,7 +156,7 @@ impl App {
     }
 
     /// Takes `paths` out of the copy; the system clipboard gets the items left. With none left the
-    /// copy goes and the clipboard stays as it is (it may hold another program's copy by now).
+    /// copy goes and the clipboard is emptied if it still holds it (`ask_to_empty`).
     pub(crate) fn take_out(&mut self, ctx: &egui::Context, paths: &[String]) {
         if self.take_out_all_off().is_some() || paths.is_empty() {
             return;
@@ -131,8 +164,9 @@ impl App {
         let Some(clip) = &self.clip else { return };
         log!("take out of the {}: {} of {}", if clip.cut { "cut" } else { "copy" }, paths.len(), clip.paths.len());
         let left = without(clip, paths, |p| self.display(p));
-        if let Some(left) = &left {
-            ctx.copy_text(left.text.clone());
+        match &left {
+            Some(left) => ctx.copy_text(left.text.clone()),
+            None => ask_to_empty(ctx, clip.text.clone()),
         }
         self.clip = left;
     }
@@ -144,7 +178,7 @@ impl App {
     }
 
     /// Everything out of the copy (the ✕, Esc, the Edit menu): the status bar says how many for a
-    /// while. The clipboard stays as it is.
+    /// while. The clipboard is emptied if it still holds the copy (`ask_to_empty`).
     pub(crate) fn take_out_all(&mut self, ctx: &egui::Context) {
         if self.take_out_all_off().is_some() {
             return;
@@ -152,6 +186,7 @@ impl App {
         let Some(clip) = self.clip.take() else { return };
         let n = clip.paths.len().to_string();
         log!("take everything out of the {}: {n}", if clip.cut { "cut" } else { "copy" });
+        ask_to_empty(ctx, clip.text);
         let cut = if clip.cut { "yes" } else { "no" };
         self.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
         self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);

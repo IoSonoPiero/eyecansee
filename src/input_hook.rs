@@ -26,6 +26,8 @@ impl App {
         if self.paste_to.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(1)) {
             self.paste_to = None;
         }
+        // The clipboard read to empty it once everything is out of the copy: no paste (#384).
+        crate::clip_edit::empty_clipboard(ctx, raw_input);
         let paste_to = if raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) { self.paste_to.take().map(|(dir, _)| dir) } else { None };
         // The clipboard just read holds something else: the copy and its marks go (#384), wherever
         // the paste goes.

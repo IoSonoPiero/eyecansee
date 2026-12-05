@@ -51,6 +51,7 @@ On Linux with Wayland you can also drag files and folders out of the EyeCanSee w
 - To drop it all: the ![Close](icon://x) in the status bar, **Esc** in the grid, or **Edit > Take everything out of the copy**. If the box of the letters or the filter is open, **Esc** closes that first.
 - With the pointer on the text in the status bar you see which folder the files come from. A file is taken out on its own in its folder, where its badge shows.
 - Taking files out of the copy does not touch them: they stay where they are. The files left go on the clipboard in place of the ones before, so **Ctrl + V** pastes exactly the files with the badge.
+- When you take everything out, EyeCanSee also empties the clipboard, so the file manager does not paste those files either; if you have copied something else in another program meanwhile, the clipboard stays as it was.
 
 ## When a name is already there
 
