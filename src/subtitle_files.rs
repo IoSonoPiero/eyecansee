@@ -64,6 +64,19 @@ pub(crate) fn is_telemetry(head: &str) -> bool {
     head.contains("FrameCnt:") || (head.contains("[latitude") && head.contains("[longitude")) || (head.contains("HOME(") && head.contains("GPS("))
 }
 
+/// The largest subtitle file copied from a phone or a server for the player (#193): a film's are
+/// some 100 KB.
+pub(crate) const COPIED_MAX: u64 = 10 << 20;
+
+/// The subtitle files `files` beside a video on a phone or a server (`Store` paths, with what
+/// their names say), copied into temporary files the player opens (`mpv_tracks::add_beside`), in
+/// their order: not those larger than `max` nor a drone's telemetry; one that cannot be read is
+/// left out, in the log.
+pub(crate) async fn copies(op: &crate::source::Store, files: Vec<(String, Beside)>, max: u64) -> Vec<(std::path::PathBuf, Beside)> {
+    let _ = (op, files, max);
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +127,30 @@ mod tests {
         let film = "1\n00:00:01,000 --> 00:00:04,000\nThe drone took off at dawn.\n\n2\n00:00:05,000 --> 00:00:07,000\nFrameCnt is what they call it.\n";
         assert!(!is_telemetry(film), "subtitles that only mention a word");
         assert!(!is_telemetry(""));
+    }
+
+    #[test]
+    fn copies_of_the_files_of_a_phone_or_a_server() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-193-copies-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("DCIM")).unwrap();
+        let film = "1\n00:00:01,000 --> 00:00:04,000\nHello\n";
+        std::fs::write(dir.join("DCIM/film.srt"), film).unwrap();
+        std::fs::write(dir.join("DCIM/film.it.srt"), "1\n00:00:00,000 --> 00:00:00,033\nFrameCnt: 1, DiffTime: 33ms\n").unwrap();
+        std::fs::write(dir.join("DCIM/film.en.srt"), "x".repeat(2000)).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let beside = |name: &str| (format!("DCIM/{name}"), Beside { name: name.into(), lang: None, forced: false });
+        let files = vec![beside("film.srt"), beside("film.it.srt"), beside("film.en.srt"), beside("gone.srt")];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let got = rt.block_on(copies(&op, files, 1000));
+        let names: Vec<&str> = got.iter().map(|(_, b)| b.name.as_str()).collect();
+        assert_eq!(names, ["film.srt"], "the telemetry, the file too large and the one gone left out");
+        let (tmp, _) = &got[0];
+        assert_eq!(std::fs::read_to_string(tmp).unwrap(), film);
+        let name = tmp.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp"), "removed at the next start if left: {name}");
+        for (tmp, _) in got {
+            let _ = std::fs::remove_file(tmp);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
