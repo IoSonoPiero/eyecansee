@@ -73,6 +73,8 @@ impl App {
     pub(crate) fn item_menu(&self, path: Option<String>, open: Option<Act>) -> Vec<MenuItem> {
         let t = |id| self.i18n.t(id);
         let in_viewer = open.is_none();
+        // The grid's own Open (the tree's is `OpenDir`): its items have the marks of the copy (#384).
+        let in_grid = matches!(open, Some(Act::Open));
         let mut items = vec![match open {
             Some(a @ Act::Open) => Some((t("menu-open-selected"), t("key-enter"), a)),
             Some(a) => Some((t("menu-open-selected"), String::new(), a)),
@@ -101,7 +103,7 @@ impl App {
             items.push(None);
             items.push(Some((t("menu-delete-permanent"), t("key-delete"), Act::Delete(path, true))));
         } else if target.ends_with('/') {
-            items.extend(self.folder_items(path, &target));
+            items.extend(self.folder_items(path, &target, in_grid));
         } else {
             items.extend(self.file_items(path, in_viewer));
         }
@@ -119,7 +121,7 @@ impl App {
 
     /// After Open, in the order of the menu bar: Edit (cut, copy, paste), Tools, then rename
     /// and the deletions apart at the end, as in file managers.
-    fn folder_items(&self, path: Option<String>, target: &str) -> Vec<MenuItem> {
+    fn folder_items(&self, path: Option<String>, target: &str, in_grid: bool) -> Vec<MenuItem> {
         let t = |id| self.i18n.t(id);
         let mut items = Vec::new();
         // As in File: a new folder, made inside this one.
@@ -127,6 +129,9 @@ impl App {
             items.push(Some((t("menu-new-folder-in"), String::new(), Act::NewFolder(Some(target.to_string())))));
         }
         items.extend([None, Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))), Some((t("menu-copy"), t("key-copy"), Act::Copy(path.clone())))]);
+        if in_grid {
+            items.extend(self.take_out_items(path.clone(), target));
+        }
         // Not into one of the folders being copied: it would go inside itself.
         let copied = self.clip.as_ref().is_some_and(|c| c.base == self.base && c.paths.iter().any(|p| p == target));
         if !copied && self.can_paste(target) {
@@ -252,6 +257,10 @@ impl App {
         items.push(None);
         items.push(Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))));
         items.push(Some((t("menu-copy"), t("key-copy"), Act::Copy(path.clone()))));
+        // Only in the grid, where the marks of the copy are (#384).
+        if let Some(clicked) = path.as_deref().filter(|_| !in_viewer) {
+            items.extend(self.take_out_items(path.clone(), clicked));
+        }
         items.extend(self.rename_delete(path));
         if partial.get() {
             items.extend([None, Some((t("menu-partial"), String::new(), Act::Off(t("menu-partial-hint"))))]);
