@@ -1,5 +1,7 @@
 //! Menu bar, toolbar and status bar.
 
+pub(crate) mod keys;
+
 use std::cell::Cell;
 
 use eframe::egui::{self, Color32};
