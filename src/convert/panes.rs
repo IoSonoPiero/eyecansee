@@ -97,8 +97,11 @@ impl App {
             // (the user saw 100 KB, saved, and got 150).
             Some(Ok(_)) if !w.result_ready() => {
                 ui.label(format!("{} · {pixels}", w.options.format.label()));
-                ui.horizontal(|ui| {
-                    ui.spinner();
+                // In a row as tall as the size it stands for: a taller one (a row's own height,
+                // the spinner's) moved the previews at every change (SL2, Piero 5/12 evening).
+                let line = ui.text_style_height(&egui::TextStyle::Body);
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), line), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Spinner::new().size(line));
                     ui.label(i18n.t("convert-calculating"));
                 });
             }

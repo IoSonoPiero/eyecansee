@@ -517,8 +517,9 @@ impl crate::App {
                 for line in crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.0.notes) {
                     ui.label(crate::theme::alert(line));
                 }
-                // Metadata too large for a JPEG (#217), for the file made with the options shown.
-                if w.left_out.any() && !w.busy && w.encoded_with == Some(w.options) {
+                // Metadata too large for a JPEG (#217), for the file shown: kept, as its preview,
+                // while the next one is made (the line came and went, SL2).
+                if w.left_out.any() {
                     ui.label(crate::theme::alert(i18n.t_args("convert-meta-too-large", &[("parts", &w.left_out.parts(&i18n.t("list-and")))])));
                 }
                 // The folder and the name belong to the new image, so they sit on its side.
@@ -995,6 +996,58 @@ mod tests {
         let w = h.app.convert.as_ref().unwrap();
         assert_eq!(w.options.format, Format::Png, "the format chosen kept");
         assert_eq!(w.read().map(|o| o.image.width()), Some(8), "the new frame shown");
+    }
+
+    /// SL2 (Piero, 5/12 evening): while the new file was made again (the box With the subtitles,
+    /// another format or quality), the size of the new file gave way to a taller line with a
+    /// spinner, "Working out the size…", and the note of the metadata left out went: the part
+    /// under the images changed height, so the previews shrank and grew back, the page jumped.
+    /// The previews and the lines under them stay where they are, the note with them.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn previews_stay_in_place_while_made_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::previews_stay_in_place_while_made_again") {
+            return;
+        }
+        let mut h = Harness::new(&folder("save-as-in-place", &["a.jpg"]));
+        h.app.i18n = I18n::new("en");
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
+        h.keep_painted = true;
+        let note = "too large for a JPEG file";
+        // The previews (their grey ground) and the lines under them; the part under the images is
+        // measured a frame late, so a few frames each time.
+        let places = |h: &mut Harness| {
+            for _ in 0..4 {
+                h.frame(Vec::new());
+            }
+            let ground = |c: egui::Color32| c == egui::Color32::from_gray(24) || c == egui::Color32::from_gray(200);
+            let previews: Vec<egui::Rect> = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { ground(r.fill).then_some(r.rect) } else { None }).collect();
+            assert_eq!(previews.len(), 2, "the two previews not found");
+            let lines = h.painted.iter().filter(|(t, _)| t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (t.clone(), r.min.y));
+            (previews, lines.collect::<Vec<_>>())
+        };
+        fn w(h: &mut Harness) -> &mut Window {
+            h.app.convert.as_mut().unwrap()
+        }
+        let ready = places(&mut h);
+        // The frame of a video asked again: until it comes, the size is being worked out.
+        w(&mut h).grabbing = true;
+        let grabbing = places(&mut h);
+        assert!(h.visible("Working out the size…") && h.visible("Converting…"), "the working signs not shown");
+        assert_eq!(grabbing, ready, "the frame asked again moved the previews or the lines under them");
+        w(&mut h).grabbing = false;
+        assert_eq!(places(&mut h), ready, "back after the frame came");
+        // A file encoded again (another quality), with the note of the metadata left out: it stays.
+        w(&mut h).left_out = crate::encoders::LeftOut { exif: true, ..Default::default() };
+        let with_note = places(&mut h);
+        assert!(with_note.1.iter().any(|(t, _)| t.contains(note)), "the note of the metadata left out not shown");
+        w(&mut h).busy = true;
+        let encoding = places(&mut h);
+        assert!(h.visible("Working out the size…"), "the working sign not shown");
+        assert_eq!(encoding, with_note, "the new file encoded moved the previews, or the note went");
     }
 
     /// SL (Piero, 5/12): another format, or the frame of a video grabbed again (the box With the
