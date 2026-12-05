@@ -114,6 +114,8 @@ pub(crate) struct Harness {
     /// When on, the texts painted in the last frame, each with where it was drawn (`painted`).
     pub keep_painted: bool,
     pub painted: Vec<(String, egui::Rect)>,
+    /// The rectangle each text of `painted` was clipped to: outside it the text is not seen.
+    pub painted_clip: Vec<egui::Rect>,
 }
 
 impl Harness {
@@ -134,7 +136,7 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new() }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new() }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -166,8 +168,18 @@ impl Harness {
         out.textures_delta.clear();
         if self.keep_painted {
             self.painted.clear();
-            painted(out.shapes.iter().map(|c| &c.shape), &mut self.painted);
+            self.painted_clip.clear();
+            for c in &out.shapes {
+                painted(std::iter::once(&c.shape), &mut self.painted);
+                self.painted_clip.resize(self.painted.len(), c.clip_rect);
+            }
         }
+    }
+
+    /// `text` was painted in the last frame inside the rectangle it was clipped to: seen on screen,
+    /// not only drawn (#380: the grey drawn past the field's clip was never seen, AC of 5/12).
+    pub fn visible(&self, text: &str) -> bool {
+        self.painted.iter().zip(&self.painted_clip).any(|((t, r), clip)| t == text && clip.expand(0.5).contains_rect(*r))
     }
 
     /// One frame in which the window's ✕ is pressed: whether the app lets the window close (it

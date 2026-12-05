@@ -358,8 +358,10 @@ mod tests {
         let base = format!("{}/", dir.display());
         let mut h = Harness::new(&dir);
         h.keep_painted = true;
+        // Wide enough for the long folder of the test run: past the field's end the grey is cut.
+        h.size = egui::vec2(2560.0, 900.0);
         let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(address_id()));
-        let painted = |h: &Harness, grey: &str| h.painted.iter().any(|(t, _)| t == grey);
+        let painted = |h: &Harness, grey: &str| h.visible(grey);
         let until_grey = |h: &mut Harness, grey: &str| {
             let start = std::time::Instant::now();
             while !painted(h, grey) {
@@ -421,6 +423,61 @@ mod tests {
         }
         h.key(crate::audit_family_1::enter());
         h.until(|app| app.dir.ends_with("complete/Beta/"), "Beta opened by Enter");
+    }
+
+    /// #380 as a person types (AC, 5/12): the program started on a folder, its address in the
+    /// field; a click in the field, Ctrl + A, then one letter per frame with the keys the window
+    /// gives (key down, text, key up). The rest of the first folder in grey, seen: inside the
+    /// rectangle it is clipped to, not only drawn.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn typed_letter_by_letter() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("address_complete::tests::typed_letter_by_letter") {
+            return;
+        }
+        let dir = folder("complete-typed", &["foto1.jpg"]);
+        for d in ["foto2", "foto10", "Foto3", ".nascosta", "Zeta"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        // Wide enough for the long folder of the test run: past the field's end the grey is cut.
+        h.size = egui::vec2(2560.0, 900.0);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        // A click in the field.
+        let rect = h.ctx.read_response(address_id()).expect("the address field drawn").rect;
+        let at = rect.center();
+        h.frame(vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        ]);
+        h.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        h.frame(Vec::new());
+        assert!(h.ctx.memory(|m| m.has_focus(address_id())), "the click gave the field the keyboard");
+        h.key_with(Key::A, egui::Modifiers::COMMAND);
+        let typed = format!("{}/f", dir.display());
+        for c in typed.chars() {
+            let key = Key::from_name(&c.to_ascii_uppercase().to_string());
+            let mut events = Vec::new();
+            if let Some(key) = key {
+                events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+            events.push(egui::Event::Text(c.to_string()));
+            h.frame(events);
+            if let Some(key) = key {
+                h.frame(vec![egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }]);
+            }
+        }
+        assert_eq!(h.app.address, typed);
+        let start = std::time::Instant::now();
+        while !h.visible("oto2/") {
+            assert!(start.elapsed().as_secs() < 10, "no grey for {:?}: {:?}", h.app.address, state(&h.ctx).lock().unwrap().shown);
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// #380: the Keys button lists Tab and Esc of the address bar only while its field has the
