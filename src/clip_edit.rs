@@ -73,7 +73,7 @@ pub(crate) fn stale(copied: &str, events: &[egui::Event]) -> bool {
 
 /// Where the text of a copy taken out whole waits for the clipboard to be read (`ask_to_empty`).
 fn empty_id() -> egui::Id {
-    egui::Id::new("clip-edit-empty")
+    egui::Id::unique("clip-edit-empty")
 }
 
 /// Once everything is out of the copy (Piero, 5/12): the file manager would still paste those
