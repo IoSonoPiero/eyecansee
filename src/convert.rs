@@ -536,37 +536,6 @@ impl crate::App {
         }
         save
     }
-
-    /// Format and size of the new file, against the original's; its error if it failed.
-    fn result_info(&self, ui: &mut egui::Ui, w: &Window, pixels: &str, size: Option<u64>) {
-        let i18n = &self.i18n;
-        match &w.result {
-            // Options changed, new file not made yet: the old size would pass for the new one
-            // (the user saw 100 KB, saved, and got 150).
-            Some(Ok(_)) if !w.result_ready() => {
-                ui.label(format!("{} · {pixels}", w.options.format.label()));
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(i18n.t("convert-calculating"));
-                });
-            }
-            Some(Ok((bytes, _))) => {
-                ui.label(format!("{} · {pixels}", w.options.format.label()));
-                let on_disk = i18n.t_args("convert-file-size", &[("size", &self.human_size(bytes.len() as u64))]);
-                match ratio(bytes.len() as u64, size) {
-                    Some(percent) => ui.label(format!("{on_disk} ({})", i18n.t_args("convert-ratio", &[("percent", &percent.to_string())]))),
-                    None => ui.label(on_disk),
-                };
-            }
-            Some(Err(e)) => {
-                crate::error_bar::inline(ui, &crate::error_bar::with_detail(&i18n.t_args("convert-error", &[("detail", e)]), e));
-            }
-            None => {
-                ui.label(" ");
-                ui.label(" ");
-            }
-        }
-    }
 }
 
 /// What the viewer does after Save as… opened from it.
@@ -590,12 +559,6 @@ fn viewer_after(from_viewer: bool, saved: Option<&str>, here: bool, open_dir: &s
 fn frame_clock(at: f64) -> String {
     let ms = (at.max(0.0) * 1000.0).round() as u64;
     format!("{}.{:03}", crate::mpv::clock((ms / 1000) as f64), ms % 1000)
-}
-
-/// The new file's size in percent of the original's; none without an original file (a new image,
-/// issue #99).
-fn ratio(new: u64, original: Option<u64>) -> Option<u64> {
-    original.filter(|&s| s > 0).map(|s| new * 100 / s)
 }
 
 /// The format Save as… opens on: that of the last one, unless this image is larger than it can
@@ -975,9 +938,9 @@ mod tests {
     fn no_ratio_without_a_file() {
         assert!(Window::for_new_image("p/New image.png".into()).unsaved);
         assert!(!Window::new("p/beach.jpg".into()).unsaved);
-        assert_eq!(ratio(42_159, None), None);
-        assert_eq!(ratio(42_159, Some(0)), None);
-        assert_eq!(ratio(50, Some(200)), Some(25));
+        assert_eq!(panes::ratio(42_159, None), None);
+        assert_eq!(panes::ratio(42_159, Some(0)), None);
+        assert_eq!(panes::ratio(50, Some(200)), Some(25));
     }
 
     /// Audit 27/11 F.3: with the folder's listing gone (an address from outside on the same source

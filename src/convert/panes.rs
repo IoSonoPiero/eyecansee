@@ -1,9 +1,11 @@
 //! The two images of Save as…: the original and, decoded back, the file it will write; fitted, or
-//! both at 100% around the same point, moved together by dragging either.
+//! both at 100% around the same point, moved together by dragging either; under the new one, its
+//! format and size.
 
 use eframe::egui;
 
 use super::{GAP, Window};
+use crate::App;
 use crate::i18n::I18n;
 use crate::mipmap::Picture;
 use crate::paint::{paint_turned, paint_zoomed, turned_size};
@@ -84,6 +86,45 @@ fn drag(response: &egui::Response, actual: bool, pan: &mut egui::Vec2) {
     if actual && response.dragged() {
         *pan -= response.drag_delta() * response.ctx.pixels_per_point();
     }
+}
+
+impl App {
+    /// Format and size of the new file, against the original's; its error if it failed.
+    pub(super) fn result_info(&self, ui: &mut egui::Ui, w: &Window, pixels: &str, size: Option<u64>) {
+        let i18n = &self.i18n;
+        match &w.result {
+            // Options changed, new file not made yet: the old size would pass for the new one
+            // (the user saw 100 KB, saved, and got 150).
+            Some(Ok(_)) if !w.result_ready() => {
+                ui.label(format!("{} · {pixels}", w.options.format.label()));
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(i18n.t("convert-calculating"));
+                });
+            }
+            Some(Ok((bytes, _))) => {
+                ui.label(format!("{} · {pixels}", w.options.format.label()));
+                let on_disk = i18n.t_args("convert-file-size", &[("size", &self.human_size(bytes.len() as u64))]);
+                match ratio(bytes.len() as u64, size) {
+                    Some(percent) => ui.label(format!("{on_disk} ({})", i18n.t_args("convert-ratio", &[("percent", &percent.to_string())]))),
+                    None => ui.label(on_disk),
+                };
+            }
+            Some(Err(e)) => {
+                crate::error_bar::inline(ui, &crate::error_bar::with_detail(&i18n.t_args("convert-error", &[("detail", e)]), e));
+            }
+            None => {
+                ui.label(" ");
+                ui.label(" ");
+            }
+        }
+    }
+}
+
+/// The new file's size in percent of the original's; none without an original file (a new image,
+/// issue #99).
+pub(super) fn ratio(new: u64, original: Option<u64>) -> Option<u64> {
+    original.filter(|&s| s > 0).map(|s| new * 100 / s)
 }
 
 /// What the viewer did to the image, said under the original (`convert-turned`); none when nothing.
