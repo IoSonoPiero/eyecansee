@@ -185,6 +185,7 @@ mod pano;
 mod pano_view;
 mod presets;
 mod psd;
+mod quit_convert;
 mod quit_phone;
 mod render3d;
 mod render_gpu;
@@ -568,6 +569,8 @@ struct App {
     quit_after_transfer: bool,
     /// The ✕ while a phone copies by itself: its question, and its answer.
     quit_phone: quit_phone::Quit,
+    /// The ✕ during a conversion of videos or audio files: its question, and its answer (CC).
+    quit_convert: quit_convert::Quit,
     /// "Don't save" before quitting: the turned picture stays as shown until the window goes,
     /// and the ✕ that follows does not ask again (a frame of the picture not turned showed first).
     quit_dropped_turn: bool,

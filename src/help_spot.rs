@@ -42,6 +42,8 @@ impl App {
             // The phone copying by itself (#354): the page that says why it waits.
             (self.phone_copy_modal() || matches!(self.quit_phone.asking, Some(crate::quit_phone::Asked::Phone(..)))).then_some("help:phone"),
             (self.transfer.is_some() || pasting).then_some("help:copy-move"),
+            // The ✕ during a conversion (CC): the page that says what Cancel does.
+            self.quit_convert.asking.then_some("help:convert-video"),
             self.unlock.is_some().then_some("help:passwords"),
             self.bookmarks.configuring.then_some("help:bookmarks"),
             self.server_manager.is_some().then_some("help:server-manager"),

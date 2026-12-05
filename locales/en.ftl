@@ -546,6 +546,19 @@ quit-copy-ask = { $what ->
                *[other] the files already copied stay, the one cut short is removed.
             }
     }
+quit-convert-title = Close EyeCanSee?
+quit-convert-ask = **A conversion is still in progress.**
+
+    If you close now the conversion **is cancelled**:
+    - the files already converted **stay**
+    - the file cut short **is removed**
+quit-convert-ask-copy = **A copy is still in progress.**
+
+    If you close now the copy **is cancelled**:
+    - the files already copied **stay**
+    - the file cut short **is removed**
+quit-convert-no = Keep converting
+quit-convert-no-copy = Keep copying
 phone-left-removed = { $n ->
     [one] Cancelled copy removed from the phone: **{ $name }**.
    *[other] **{ $n }** cancelled copies removed from the phone.

@@ -131,6 +131,7 @@ impl App {
             touched_at: 0.0,
             quit_after_transfer: false,
             quit_phone: Default::default(),
+            quit_convert: Default::default(),
             quit_dropped_turn: false,
             quit_after_editor: None,
             quitting: None,

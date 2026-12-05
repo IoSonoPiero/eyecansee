@@ -36,6 +36,8 @@ Alcune dashcam tengono la traccia GPS in un file `gps.sqlite` sulla scheda, e i 
 
 Il riquadro in basso a destra mostra a che punto è; la barra avanza anche durante un video lungo. **Annulla** si ferma subito ed elimina il video fatto a metà. I video su un telefono o su un server vengono prima copiati in un file temporaneo su questo computer. Quando la destinazione è su un telefono o su un server, il video nuovo viene fatto in un file temporaneo su questo computer e mandato lì alla fine.
 
+Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora su video o file audio, prima chiede. **Continua la conversione** (per Copia senza audio e Copia con i metadati **Continua la copia**; evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: FFmpeg si ferma, il file fatto a metà viene eliminato, i file già finiti restano, ed EyeCanSee si chiude appena il lavoro si è fermato.
+
 ## Copia con i metadati
 
 **Strumenti > Copia con i metadati…** (anche nel clic destro) apre la stessa finestra sui video scelti. Qui la finestra si chiama **Copia con i metadati** e il suo pulsante è **Copia**. È già impostata su **Uguale all'originale**, nel contenitore degli originali (MKV per video di formati diversi), senza rotazione né riflessione. Di solito scegli solo dove mettere la copia. Il video viene riscritto in pochi secondi, con i suoi metadati dentro: per dashcam e droni, anche la posizione presa dai file accanto.

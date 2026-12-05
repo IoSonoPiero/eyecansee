@@ -36,6 +36,8 @@ Some dashcams keep the GPS track in a `gps.sqlite` file on the card, and DJI dro
 
 The box at the bottom right shows the progress; the bar moves during a long video too. **Cancel** stops at once and deletes the half-made video. Videos on a phone or a server are first copied into a temporary file on this computer. When the destination is on a phone or a server, the new video is made in a temporary file on this computer and sent there at the end.
 
+If you close EyeCanSee (the window's ✕) while it works on videos or audio files, it asks first. **Keep converting** (**Keep copying** for Copy without audio and Copy with the metadata; highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: FFmpeg stops, the half-made file is deleted, the files already finished stay, and EyeCanSee closes as soon as the work has stopped.
+
 ## Copy with the metadata
 
 **Tools > Copy with the metadata…** (also in the right-click menu) opens the same window on the chosen videos. Here the window is called **Copy with the metadata** and its button is **Copy**. It is already set to **Same as the original**, in the originals' own container (MKV for videos of different formats), with no rotation or flip. Usually you only choose where the copy goes. The video is rewritten in seconds, with its metadata inside: for dashcams and drones, also the position taken from the files beside it.

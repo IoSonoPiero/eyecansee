@@ -330,6 +330,11 @@ impl Window {
         self.progress.is_some()
     }
 
+    /// The work under way: its files and its progress (the ✕ during a conversion, `quit_convert`).
+    pub(crate) fn work(&self) -> Option<(&[String], &Arc<Progress>)> {
+        self.progress.as_ref().map(|p| (self.paths.as_slice(), p))
+    }
+
     /// The work under way, and it never ends (tests).
     #[cfg(test)]
     pub(crate) fn work_forever(&mut self) {
@@ -457,7 +462,7 @@ impl App {
     }
 
     /// The titles of the work of `w` (`titles`): of its window, or of Resize for a preset.
-    fn batch_titles(&self, w: &Window) -> (&'static str, &'static str, &'static str) {
+    pub(crate) fn batch_titles(&self, w: &Window) -> (&'static str, &'static str, &'static str) {
         match &self.batch_form {
             _ if w.preset => titles(None, false, Part::Resize),
             Some(form) => form.titles(),
@@ -647,6 +652,10 @@ impl App {
         let left_out_meta = std::mem::take(&mut *p.left_out_meta.lock().unwrap());
         for (_, detail) in &left_out_meta {
             log!("batch: saved without metadata too large for a JPEG: {detail}");
+        }
+        // Closing after "Close EyeCanSee" (`quit_convert`): no summary, as after a copy.
+        if self.quitting.is_some() {
+            return;
         }
         let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, left_out_meta: &left_out_meta, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
