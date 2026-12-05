@@ -138,11 +138,30 @@ fn file() -> Option<PathBuf> {
     #[cfg(test)]
     return TEST_FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     #[cfg(not(test))]
+    data_file()
+}
+
+/// The file of the copies left in the app's data folder.
+fn data_file() -> Option<PathBuf> {
     Some(crate::component::dir()?.parent()?.join(FILE_NAME))
 }
 
 #[cfg(test)]
 static TEST_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// For the tests: while raised, a copy given to the phone waits before its call, as a phone that
+/// copies a big file by itself (the virtual phone copies at once).
+#[cfg(test)]
+static HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `call` (a copy given to the phone), held while `HOLD` is raised in the tests.
+pub(super) async fn held<T>(call: impl std::future::Future<Output = T>) -> T {
+    #[cfg(test)]
+    while HOLD.load(Ordering::Relaxed) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    call.await
+}
 
 /// One reading or writing of the file at a time.
 static FILE: Mutex<()> = Mutex::new(());
@@ -401,3 +420,6 @@ impl Phone {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod closing;

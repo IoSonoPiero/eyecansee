@@ -42,23 +42,44 @@ pub(crate) fn own_folder(name: &str) -> bool {
 
 /// `own_folder`, with `vars` set in the child too (such as `EYECANSEE_LOG`, read once per process).
 pub(crate) fn own_folder_with(name: &str, vars: &[(&str, &std::ffi::OsStr)]) -> bool {
+    own_folder_phases(name, vars, &[""])
+}
+
+/// `own_folder_with`, the child started once for each of `phases` (`phase` tells it which), one
+/// after the other and all in the same folder: a program closed, then started again on its own
+/// settings and data. Every phase runs, also after one that failed (the last ones tidy up).
+pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], phases: &[&str]) -> bool {
     if std::env::var_os("AUDIT_ENV").is_some() {
         return false;
     }
     let run = std::env::temp_dir().join(format!("eyecansee-famiglia1-tools-{}-{}", std::process::id(), name.replace("::", "-")));
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child.args(["--exact", name, "--include-ignored", "--nocapture", "--test-threads=1"]).env("AUDIT_ENV", &run).env("EYECANSEE_MULTI", "1");
-    child.envs(vars.iter().copied());
-    for (var, sub) in RUN_VARS {
-        std::fs::create_dir_all(run.join(sub)).unwrap();
-        child.env(var, run.join(sub));
+    let mut failed = Vec::new();
+    for phase in phases {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", name, "--include-ignored", "--nocapture", "--test-threads=1"]).env("AUDIT_ENV", &run).env("AUDIT_PHASE", phase).env("EYECANSEE_MULTI", "1");
+        child.envs(vars.iter().copied());
+        for (var, sub) in RUN_VARS {
+            std::fs::create_dir_all(run.join(sub)).unwrap();
+            child.env(var, run.join(sub));
+        }
+        let out = child.output().unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        if phases.len() > 1 {
+            println!("--- {name}, phase {phase:?}:\n{text}");
+        }
+        // `--exact` with a wrong name runs nothing and passes.
+        if !(out.status.success() && text.contains("1 passed")) {
+            failed.push(format!("{name} in its own folder, phase {phase:?}:\n{text}"));
+        }
     }
-    let out = child.output().unwrap();
     let _ = std::fs::remove_dir_all(&run);
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    // `--exact` with a wrong name runs nothing and passes.
-    assert!(out.status.success() && text.contains("1 passed"), "{name} in its own folder:\n{text}");
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
     true
+}
+
+/// The phase of `own_folder_phases` this child runs ("" for `own_folder`).
+pub(crate) fn phase() -> String {
+    std::env::var("AUDIT_PHASE").unwrap_or_default()
 }
 
 /// A folder of this run with small images in it, `names` (PNG data, whatever the name says).

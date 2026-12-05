@@ -301,7 +301,7 @@ impl Phone {
         let flight = (to.id() == storage.id()).then(|| left::Flight::start(left::Left::new(&self.serial, format!("{dir}{}", source::name(path)), (path, size, date))));
         let began = std::time::Instant::now();
         let made = async {
-            match self.queued_kept("copy", path, self.marked(storage.copy_object(handle, folder, Some(to.id())))).await {
+            match self.queued_kept("copy", path, self.marked(left::held(storage.copy_object(handle, folder, Some(to.id()))))).await {
                 // Given up while the phone is still copying it (`still_at_it`).
                 (Err(e), turn) if still_at_it(&e, size, began.elapsed()) => {
                     // Given up by Windows: it may never show the copy (`unseen`).
