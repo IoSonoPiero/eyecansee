@@ -354,7 +354,7 @@ fn clipboard_emptied_when_everything_is_out() {
 
 /// XB (#384): the ✕ beside the copy in the status bar is seen. Its icon is white, as the texts of
 /// the bar: what is drawn last under it must be the bar's accent colour, not a light frame (it was
-/// white on the button's white frame, an empty white box, P3 of 5/12).
+/// white on the button's white frame, an empty white box, P3 of 5/12); with the pointer on it too.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn close_of_the_copy_seen() {
@@ -375,16 +375,26 @@ fn close_of_the_copy_seen() {
         _ => None,
     };
     let light = |c: egui::Color32| c.r() > 180 && c.g() > 180 && c.b() > 180;
-    for theme in [crate::settings::ThemeChoice::Light, crate::settings::ThemeChoice::Dark] {
-        // As Options > Theme sets it.
-        crate::theme::choose(&h.ctx, theme);
-        h.frame(Vec::new());
-        h.frame(Vec::new());
+    // Where the white ✕ is, and the colour painted last under it.
+    let seen = |h: &Harness| {
         let (at, icon) = h.shapes.iter().enumerate().find_map(|(i, s)| texture(s).filter(|(t, _)| *t == close.id).map(|(_, r)| (i, r))).expect("the ✕ of the copy drawn in white");
         let under = h.shapes[..at].iter().rev().find_map(|s| match s {
             egui::Shape::Rect(r) if r.brush.is_none() && r.fill.a() > 0 && r.rect.contains(icon.center()) => Some(r.fill),
             _ => None,
         });
+        (icon, under)
+    };
+    for theme in [crate::settings::ThemeChoice::Light, crate::settings::ThemeChoice::Dark] {
+        // As Options > Theme sets it.
+        crate::theme::choose(&h.ctx, theme);
+        h.frame(vec![Event::PointerGone]);
+        h.frame(Vec::new());
+        let (icon, under) = seen(&h);
         assert!(under.is_some_and(|c| !light(c)), "{theme:?}: the white ✕ drawn on {under:?}");
+        // The pointer on it: still seen.
+        h.frame(vec![Event::PointerMoved(icon.center())]);
+        h.frame(Vec::new());
+        let (_, under) = seen(&h);
+        assert!(under.is_some_and(|c| !light(c)), "{theme:?}, pointed at: the white ✕ drawn on {under:?}");
     }
 }
