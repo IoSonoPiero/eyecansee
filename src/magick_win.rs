@@ -21,10 +21,8 @@ fn folder() -> Option<PathBuf> {
     let has = |d: &PathBuf| d.join(MAIN[1]).is_file();
     let given = std::env::var_os("EYECANSEE_MAGICK").map(PathBuf::from).filter(has);
     let downloaded = || crate::component::MAGICK.and_then(|c| crate::component::path(&c)).and_then(|p| p.parent().map(Path::to_path_buf)).filter(has);
-    let found = given.or_else(downloaded);
-    #[cfg(test)]
-    let found = found.or_else(|| std::env::var_os("IMAGE_MAGICK_DIR").map(PathBuf::from).filter(has));
-    found
+    let linked = || std::env::var_os("IMAGE_MAGICK_DIR").filter(|_| cfg!(test)).map(PathBuf::from).filter(has);
+    given.or_else(downloaded).or_else(linked)
 }
 
 /// ImageMagick loaded, ready to be called: looked for on disk until found (the download may
