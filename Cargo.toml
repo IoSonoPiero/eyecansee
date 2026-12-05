@@ -60,8 +60,11 @@ resvg = "0.48.1"
 skrifa = "0.44.0"
 # SFTP servers on Linux and Windows (sftp.rs): one SSH connection per server, keys from the agent or
 # ~/.ssh, ~/.ssh/config and known_hosts read as ssh does. On ring, already built for the updates.
-russh = { version = "0.65.0", default-features = false, features = ["ring", "flate2", "rsa"] }
-russh-config = "0.58.0"
+# Since 0.66 the algorithms are features: these keep every one 0.65 offered (sftp/connect.rs,
+# offered_algorithms_kept) and the encrypted, ECDSA and RSA key files; not the new ML-KEM NIST-P
+# exchanges and ML-DSA keys.
+russh = { version = "0.66.0", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-config = "0.65.3"
 russh-sftp = "3.0.1"
 # Saved servers: the key file chosen in the system window (XDG portal on Linux, on zbus already built
 # for accessibility; the common dialog on Windows).
