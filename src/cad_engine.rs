@@ -8,35 +8,44 @@ use eframe::egui::{self, Color32};
 use crate::App;
 
 /// Where the download is.
-enum State {
+pub(crate) enum State {
     Missing,
     Downloading(u64),
     Failed(String),
 }
 
+/// Where the download in `slot` is. When it has just ended well, `slot` is emptied and the second
+/// value is true: the caller uses the engine straight away.
+pub(crate) fn download_state(slot: &mut crate::downloads::Slot, ctx: &egui::Context) -> (State, bool) {
+    let Some(d) = slot else { return (State::Missing, false) };
+    let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
+    let result = d.result.lock().unwrap().clone();
+    match result {
+        None => {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            (State::Downloading(done), false)
+        }
+        Some(Err(e)) => (State::Failed(e), false),
+        Some(Ok(())) => {
+            *slot = None;
+            ctx.request_repaint();
+            (State::Downloading(done), true)
+        }
+    }
+}
+
 impl App {
     fn cad_engine_state(&mut self, ctx: &egui::Context) -> State {
-        let Some(d) = &self.downloads.cad else { return State::Missing };
-        let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
-        let result = d.result.lock().unwrap().clone();
-        match result {
-            None => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(300));
-                State::Downloading(done)
-            }
-            Some(Err(e)) => State::Failed(e),
-            Some(Ok(())) => {
-                // There now: the thumbnails that failed without it are made again, only those.
-                // Redoing them all read every other file of the folder again (a phone, 2026-11-08).
-                self.downloads.cad = None;
-                let models = self.files().iter().filter(|f| crate::occt::is_occt(&f.path)).map(|f| f.path.clone()).collect();
-                self.on_forgotten(models);
-                // The viewer kept its failed load and showed the old error (#102): read again.
-                drop_missing(&mut self.full);
-                ctx.request_repaint();
-                State::Downloading(done)
-            }
+        let (state, ended) = download_state(&mut self.downloads.cad, ctx);
+        if ended {
+            // There now: the thumbnails that failed without it are made again, only those.
+            // Redoing them all read every other file of the folder again (a phone, 2026-11-08).
+            let models = self.files().iter().filter(|f| crate::occt::is_occt(&f.path)).map(|f| f.path.clone()).collect();
+            self.on_forgotten(models);
+            // The viewer kept its failed load and showed the old error (#102): read again.
+            drop_missing(&mut self.full, crate::occt::MISSING);
         }
+        state
     }
 
     fn cad_engine_download(&mut self, ctx: &egui::Context) {
@@ -49,6 +58,17 @@ impl App {
     pub(crate) fn cad_engine_card(&mut self, ui: &mut egui::Ui) {
         let Some(c) = crate::component::OCCT else { return };
         let state = self.cad_engine_state(ui.ctx());
+        let ask = crate::component::button_id(&c, "cad-engine-ask", "cad-engine-ask-update");
+        let button = crate::component::button_id(&c, "cad-engine-download", "cad-engine-update");
+        if self.offer_card(ui, &c, &state, ["cad-engine-title", ask, button]) {
+            self.cad_engine_download(ui.ctx());
+        }
+    }
+
+    /// A card in the middle of the viewer that offers the download of `c`: its title, why it is
+    /// asked (with its size), then the progress or the button; `texts` are the Fluent ids of the
+    /// three. True when the button is clicked.
+    pub(crate) fn offer_card(&self, ui: &mut egui::Ui, c: &crate::component::Component, state: &State, [title, ask, button]: [&str; 3]) -> bool {
         let t = |id: &str, args: &[(&str, &str)]| self.i18n.t_args(id, args);
         let (size, light) = (self.human_size(c.size), Color32::from_gray(230));
         let mut download = false;
@@ -58,34 +78,30 @@ impl App {
             card.show(ui, |ui| {
                 ui.set_max_width(460.0);
                 ui.vertical_centered(|ui| {
-                    let title = egui::FontId::new(20.0, egui::FontFamily::Name(crate::BOLD.into()));
-                    ui.label(egui::RichText::new(t("cad-engine-title", &[])).font(title).color(light));
+                    let font = egui::FontId::new(20.0, egui::FontFamily::Name(crate::BOLD.into()));
+                    ui.label(egui::RichText::new(t(title, &[])).font(font).color(light));
                     ui.add_space(10.0);
-                    let ask = crate::component::button_id(&c, "cad-engine-ask", "cad-engine-ask-update");
                     ui.add(egui::Label::new(egui::RichText::new(t(ask, &[("size", &size)])).color(light)).wrap());
-                    match &state {
+                    match state {
                         State::Downloading(done) => {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(t("video-component-progress", &[("done", &self.human_size(*done)), ("total", &size)])).color(light));
                             ui.add(egui::ProgressBar::new(*done as f32 / c.size as f32).desired_width(360.0));
                         }
                         State::Missing | State::Failed(_) => {
-                            if let State::Failed(e) = &state {
+                            if let State::Failed(e) = state {
                                 ui.add_space(6.0);
                                 crate::error_bar::inline_on_dark(ui, &t("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
                             }
                             ui.add_space(14.0);
-                            let id = crate::component::button_id(&c, "cad-engine-download", "cad-engine-update");
-                            let big = egui::Button::new(egui::RichText::new(t(id, &[])).size(15.0)).min_size(egui::vec2(220.0, 34.0));
+                            let big = egui::Button::new(egui::RichText::new(t(button, &[("size", &size)])).size(15.0)).min_size(egui::vec2(220.0, 34.0));
                             download = ui.add(big).clicked();
                         }
                     }
                 });
             });
         });
-        if download {
-            self.cad_engine_download(ui.ctx());
-        }
+        download
     }
 
     /// In the menu bar, as the video engine's: only while the open folder has STEP, IGES or BREP
@@ -101,27 +117,36 @@ impl App {
         if !wanted {
             return;
         }
+        let state = self.cad_engine_state(ui.ctx());
+        let ask = crate::component::button_id(&c, "cad-engine-ask", "cad-engine-ask-update");
+        let button = crate::component::button_id(&c, "cad-engine-button", "cad-engine-update-button");
+        if self.offer_bar(ui, &c, state, ask, button) {
+            self.cad_engine_download(ui.ctx());
+        }
+    }
+
+    /// The red button in the menu bar that offers the download of `c` (`button`, with its size;
+    /// `ask` when hovered), or its progress. True when clicked.
+    pub(crate) fn offer_bar(&self, ui: &mut egui::Ui, c: &crate::component::Component, state: State, ask: &str, button: &str) -> bool {
         let size = self.human_size(c.size);
-        match self.cad_engine_state(ui.ctx()) {
+        match state {
             State::Downloading(done) => {
                 let text = self.i18n.t_args("video-component-progress", &[("done", &self.human_size(done)), ("total", &size)]);
                 ui.add_enabled(false, egui::Button::new(text));
+                false
             }
             State::Missing | State::Failed(_) => {
-                let hover = self.i18n.t_args(crate::component::button_id(&c, "cad-engine-ask", "cad-engine-ask-update"), &[("size", &size)]);
-                let id = crate::component::button_id(&c, "cad-engine-button", "cad-engine-update-button");
-                if ui.add(crate::theme::alert_button(self.i18n.t_args(id, &[("size", &size)]))).on_hover_text(hover).clicked() {
-                    self.cad_engine_download(ui.ctx());
-                }
+                let hover = self.i18n.t_args(ask, &[("size", &size)]);
+                ui.add(crate::theme::alert_button(self.i18n.t_args(button, &[("size", &size)]))).on_hover_text(hover).clicked()
             }
         }
     }
 }
 
-/// The viewer's loads that failed only for want of the engine (`occt::MISSING`): dropped, so
-/// that the viewer asks for them again (`prefetch_full`).
-fn drop_missing<T>(full: &mut std::collections::HashMap<usize, Result<T, String>>) {
-    full.retain(|_, r| !matches!(r, Err(e) if e == crate::occt::MISSING));
+/// The viewer's loads that failed only for want of an engine (`missing`: `occt::MISSING`,
+/// `decode::MAGICK_MISSING`): dropped, so that the viewer asks for them again (`prefetch_full`).
+pub(crate) fn drop_missing<T>(full: &mut std::collections::HashMap<usize, Result<T, String>>, missing: &str) {
+    full.retain(|_, r| !matches!(r, Err(e) if e == missing));
 }
 
 #[cfg(test)]
@@ -131,7 +156,7 @@ mod tests {
     #[test]
     fn only_missing_engine_dropped() {
         let mut full = std::collections::HashMap::from([(0, Ok(())), (1, Err(crate::occt::MISSING.to_string())), (2, Err("broken file".to_string()))]);
-        drop_missing(&mut full);
+        drop_missing(&mut full, crate::occt::MISSING);
         let mut left: Vec<usize> = full.into_keys().collect();
         left.sort_unstable();
         assert_eq!(left, [0, 2]);
