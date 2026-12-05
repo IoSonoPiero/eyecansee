@@ -422,4 +422,31 @@ mod tests {
         h.key(crate::audit_family_1::enter());
         h.until(|app| app.dir.ends_with("complete/Beta/"), "Beta opened by Enter");
     }
+
+    /// #380: the Keys button lists Tab and Esc of the address bar only while its field has the
+    /// keyboard, as the keys of a window only while it is open (rule of 29/11).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn keys_only_while_typing() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("address_complete::tests::keys_only_while_typing") {
+            return;
+        }
+        let mut h = Harness::new(&folder("complete-keys", &["a.png"]));
+        h.keep_painted = true;
+        let text = h.app.i18n.t("hint-address");
+        let rows: Vec<String> = text.split('|').filter_map(|p| p.split_once(':')).map(|(_, what)| what.trim().to_string()).collect();
+        assert_eq!(rows.len(), 2, "{text}");
+        let listed = |h: &Harness| rows.iter().all(|what| h.painted.iter().any(|(t, _)| t == what));
+        h.app.keys_open = true;
+        h.frame(Vec::new());
+        assert!(!listed(&h), "the field without the keyboard: not listed");
+        h.ctx.memory_mut(|m| m.request_focus(address_id()));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(listed(&h), "the field with the keyboard: listed");
+        h.blur();
+        h.frame(Vec::new());
+        assert!(!listed(&h), "out of the field: gone");
+    }
 }
