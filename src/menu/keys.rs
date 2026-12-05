@@ -255,6 +255,98 @@ pub(crate) fn underlined(label: &str, letter: char) -> Option<usize> {
     first
 }
 
+/// The menus of the bar and their entries, as ids of `locales/*.ftl`: the bar itself first, then
+/// each menu by the id of its name. One slot per entry; the ids of a slot are the texts the entry
+/// can have (Save copy as / Save frame as), shown one at a time. With it the tests check the
+/// letters of the entries drawn only now and then (Restore, Undo move…), in every language.
+#[cfg(test)]
+pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
+    ("bar", &[&["menu-file"], &["menu-edit"], &["menu-image"], &["menu-view"], &["menu-bookmarks"], &["menu-tools"], &["menu-help"]]),
+    (
+        "menu-file",
+        &[
+            &["menu-open-location"],
+            &["menu-servers"],
+            &["menu-new-folder"],
+            &["menu-new-image"],
+            &["menu-open-clipboard"],
+            &["menu-save"],
+            &["menu-save-copy", "menu-save-frame"],
+            &["menu-export-3d"],
+            &["menu-export-drawings"],
+            &["menu-compare"],
+            &["menu-restore", "menu-restore-all"],
+            &["menu-rename"],
+            &["menu-delete"],
+            &["menu-delete-permanent"],
+            &["menu-quit"],
+        ],
+    ),
+    (
+        "menu-edit",
+        &[
+            &["menu-undo", "menu-undo-move", "menu-undo-copy"],
+            &["menu-cut"],
+            &["menu-copy"],
+            &["menu-paste"],
+            &["menu-take-out-chosen"],
+            &["menu-take-out-all"],
+            &["menu-restore", "menu-restore-all"],
+            &["menu-select-all"],
+        ],
+    ),
+    (
+        "menu-image",
+        &[&["tf-flip-h"], &["tf-flip-v"], &["tf-rotate-cw"], &["tf-rotate-ccw"], &["tf-rotate-180"], &["menu-edit-image"], &["menu-rotate-crop"]],
+    ),
+    (
+        "menu-view",
+        &[
+            &["menu-open-selected"],
+            &["menu-back-to-grid"],
+            &["menu-full-screen", "menu-leave-full-screen"],
+            &["menu-slideshow"],
+            &["menu-next"],
+            &["menu-prev"],
+            &["menu-first"],
+            &["menu-last"],
+            &["menu-parent"],
+            &["menu-refresh"],
+            &["menu-redo-thumbs"],
+            &["menu-redo-all-thumbs"],
+            &["sort-by"],
+            &["show-menu"],
+            &["menu-filter"],
+            &["menu-layers"],
+            &["menu-measure"],
+            &["menu-meta"],
+        ],
+    ),
+    ("sort-by", &[&["sort-name"], &["sort-date"], &["sort-size"], &["sort-type"], &["sort-desc"]]),
+    ("show-menu", &[&["show-all"], &["show-images"], &["show-videos"], &["show-audio"]]),
+    ("menu-meta", &[&["meta-file"], &["meta-camera"], &["meta-shot"], &["meta-image"], &["meta-gps"], &["meta-info"], &["meta-drawing"]]),
+    ("menu-bookmarks", &[&["bm-add-image", "bm-add-folder"], &["bm-configure"]]),
+    (
+        "menu-tools",
+        &[
+            &["menu-batch"],
+            &["menu-resize"],
+            &["menu-copy-meta"],
+            &["menu-strip-audio"],
+            &["menu-extract-audio"],
+            &["menu-duplicates"],
+            &["menu-desktop-icon"],
+            &["menu-options"],
+        ],
+    ),
+    ("menu-help", &[&["menu-manual"], &["menu-check-updates"], &["menu-about"]]),
+];
+
+/// The entries of `MENUS` that a menu draws only in some places: Restore in a trash, the desktop
+/// icon on Windows.
+#[cfg(test)]
+pub(crate) const NOW_AND_THEN: &[&str] = &["menu-restore", "menu-restore-all", "menu-desktop-icon"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +495,39 @@ mod tests {
         assert_eq!(underlined("Rinomina…", 'M'), Some(4), "otherwise the first place");
         assert_eq!(underlined("File", 'x'), None);
         assert_eq!(underlined("Èsci", 'è'), Some(0));
+    }
+
+    /// Two entries of the same menu never share a letter, in any language, the entries shown only
+    /// now and then too; every letter of the .ftl files is of an entry of `MENUS` and the other
+    /// way round.
+    #[test]
+    fn no_two_entries_of_a_menu_share_a_letter() {
+        for (lang, ftl) in [("en", include_str!("../../locales/en.ftl")), ("it", include_str!("../../locales/it.ftl"))] {
+            let letters: std::collections::HashMap<&str, char> = ftl
+                .lines()
+                .filter_map(|l| l.strip_prefix("letter-")?.split_once(" = "))
+                .map(|(id, c)| (id.trim(), c.trim().chars().next().unwrap().to_ascii_uppercase()))
+                .collect();
+            let ids: std::collections::HashSet<&str> = MENUS.iter().flat_map(|m| m.1.iter().flat_map(|s| s.iter().copied())).collect();
+            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id)).collect();
+            let mut extra: Vec<_> = letters.keys().filter(|id| !ids.contains(*id)).collect();
+            missing.sort();
+            extra.sort();
+            assert!(missing.is_empty() && extra.is_empty(), "{lang}: without a letter {missing:?}, not in MENUS {extra:?}");
+            for (menu, slots) in MENUS {
+                let mut seen: Vec<(char, &str)> = Vec::new();
+                for slot in *slots {
+                    let mut mine: Vec<char> = slot.iter().map(|id| letters[id]).collect();
+                    mine.sort_unstable();
+                    mine.dedup();
+                    for c in mine {
+                        if let Some((_, other)) = seen.iter().find(|s| s.0 == c) {
+                            panic!("{lang}, {menu}: {c} for {other} and {}", slot[0]);
+                        }
+                        seen.push((c, slot[0]));
+                    }
+                }
+            }
+        }
     }
 }

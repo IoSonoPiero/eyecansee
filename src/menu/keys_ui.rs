@@ -45,6 +45,9 @@ struct Drawn {
     pass: u64,
     buttons: Vec<(Id, Option<char>)>,
     entries: Vec<Noted>,
+    /// The texts drawn with `text` this pass, with their layer (for the tests).
+    #[cfg(test)]
+    texts: Vec<(Id, String)>,
 }
 
 fn bar_id() -> Id {
@@ -308,6 +311,8 @@ pub(crate) fn start(ctx: &egui::Context) {
             d.pass = pass;
             d.entries.clear();
             d.buttons.clear();
+            #[cfg(test)]
+            d.texts.clear();
         }
     });
 }
@@ -339,6 +344,11 @@ pub(crate) fn finish(ctx: &egui::Context) {
 pub(crate) fn text(ui: &Ui, label: String) -> (egui::WidgetText, Option<char>) {
     let (drawing, underline, letters) = with_drawn(ui.ctx(), |d| (d.drawing, d.underline, Arc::clone(&d.letters)));
     let letter = drawing.then(|| letter_of(&letters, &label)).flatten();
+    #[cfg(test)]
+    if drawing && !ui.is_sizing_pass() {
+        let text = (ui.layer_id().id, label.clone());
+        with_drawn(ui.ctx(), |d| d.texts.push(text));
+    }
     let at = letter.filter(|_| underline).and_then(|c| underlined(&label, c));
     let Some(at) = at else { return (label.into(), letter) };
     let end = at + label[at..].chars().next().map_or(0, char::len_utf8);
@@ -427,13 +437,22 @@ pub(crate) fn open_letters(ctx: &egui::Context) -> Vec<Option<char>> {
     entries.iter().map(|e| e.1.letter).collect()
 }
 
+/// The texts of the open menu (or of its open submenu) as drawn last (for the tests).
+#[cfg(test)]
+pub(crate) fn open_texts(ctx: &egui::Context) -> Vec<String> {
+    let bar = ctx.data(|d| d.get_temp::<Bar>(bar_id())).unwrap_or_default();
+    let open = bar.menus(&with_drawn(ctx, |d| d.entries.clone()));
+    let Some(layer) = open.sub.or(open.menu) else { return Vec::new() };
+    with_drawn(ctx, |d| d.texts.iter().filter(|t| t.0 == layer).map(|t| t.1.clone()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{self, Event, Key, Modifiers};
 
-    use super::{nav, open_letters};
+    use super::{nav, open_letters, open_texts};
     use crate::audit_family_1::{Harness, folder, own_folder};
-    use crate::menu::keys::Nav;
+    use crate::menu::keys::{MENUS, NOW_AND_THEN, Nav};
 
     fn alt(h: &mut Harness, down: bool) {
         h.frame(vec![Event::ModifiersChanged(if down { Modifiers::ALT } else { Modifiers::NONE })]);
@@ -604,16 +623,18 @@ mod tests {
                 h.frame(Vec::new());
                 let letters = open_letters(&h.ctx);
                 unique(&letters, &format!("{lang}, menu {menu}"));
+                in_its_menu(&h, MENUS[0].1[menu][0]);
                 if menu == 3 {
                     // View: its three submenus, each opened with its letter.
                     let subs = [("en", ['b', 'h', 'x']), ("it", ['d', 'r', 'q'])];
                     let (_, keys) = subs.iter().find(|s| s.0 == lang).unwrap();
-                    for c in keys {
+                    for (c, sub) in keys.iter().zip(["sort-by", "show-menu", "menu-meta"]) {
                         let key = Key::from_name(&c.to_ascii_uppercase().to_string()).unwrap();
                         h.key(key);
                         h.frame(Vec::new());
                         assert!(nav(&h.ctx).sub.is_some(), "{lang}: {c} opened no submenu");
                         unique(&open_letters(&h.ctx), &format!("{lang}, submenu {c}"));
+                        in_its_menu(&h, sub);
                         h.key(Key::Escape);
                     }
                 }
@@ -621,6 +642,21 @@ mod tests {
                 h.key(Key::Escape);
                 assert!(!nav(&h.ctx).on);
             }
+        }
+    }
+
+    /// The open menu, `menu` in `keys::MENUS`, draws only entries of its own there and all of them
+    /// but those shown now and then: so the table the letters are checked on is the menus' own.
+    #[track_caller]
+    fn in_its_menu(h: &Harness, menu: &str) {
+        let slots = MENUS.iter().find(|m| m.0 == menu).unwrap().1;
+        let texts: Vec<String> = open_texts(&h.ctx).iter().map(|t| t.strip_suffix(" *").unwrap_or(t).trim_start_matches("✔ ").to_owned()).collect();
+        let of = |id: &str| ["yes", "no"].map(|cut| h.app.i18n.t_args(id, &[("cut", cut)]));
+        for text in &texts {
+            assert!(slots.iter().flat_map(|s| s.iter()).any(|id| of(id).contains(text)), "{menu}: {text} is not in keys::MENUS");
+        }
+        for slot in slots.iter().filter(|s| !NOW_AND_THEN.contains(&s[0])) {
+            assert!(slot.iter().any(|id| of(id).iter().any(|t| texts.contains(t))), "{menu}: {} not drawn", slot[0]);
         }
     }
 
