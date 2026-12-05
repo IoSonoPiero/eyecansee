@@ -144,6 +144,15 @@ fn read(ctx: &egui::Context, shared: &Arc<Mutex<State>>, dir: PathBuf) {
     });
 }
 
+/// Where the grey can be seen: the field (`field`) less its margins. egui clips the field's text
+/// to `text`, a rectangle only as wide as the text when it is shorter than the field: the grey,
+/// after the text, fell all outside it and was never seen (AC, 5/12). The right margin is as wide
+/// as the left one.
+fn grey_clip(field: egui::Rect, text: egui::Rect) -> egui::Rect {
+    let right = (field.right() - (text.left() - field.left())).max(text.right());
+    egui::Rect::from_min_max(text.min, egui::pos2(right, text.max.y))
+}
+
 /// After the address field is drawn (`out`, with `text`): the proposal in grey after the cursor,
 /// when the field has the keyboard, the user changed it, the cursor is at its end without a
 /// selection, and Esc did not take it away. The folder typed into is read when it changes.
@@ -174,7 +183,7 @@ pub(crate) fn paint(ui: &egui::Ui, out: &egui::text_edit::TextEditOutput, text: 
     let origin = out.galley_pos - egui::vec2(out.galley.rect.left(), 0.0);
     let at = origin + out.galley.pos_from_cursor(CCursor::end_of_str(text)).min.to_vec2();
     let font = egui::FontSelection::Default.resolve(ui.style());
-    ui.painter_at(out.text_clip_rect).text(at, egui::Align2::LEFT_TOP, &p.grey, font, ui.visuals().weak_text_color());
+    ui.painter_at(grey_clip(out.response.response.rect, out.text_clip_rect)).text(at, egui::Align2::LEFT_TOP, &p.grey, font, ui.visuals().weak_text_color());
     s.shown = Some((text.to_string(), p));
 }
 
@@ -261,6 +270,16 @@ mod tests {
         assert_eq!(after_tab(r"D:\ǅ", &["ǆemal"], true).as_deref(), Some(r"D:\ǆemal\"));
         assert_eq!(after_tab(r"D:\ä", &["Äpfel"], true).as_deref(), Some(r"D:\Äpfel\"));
         assert_eq!(after_tab("/x/ä", &["Äpfel"], false), None);
+    }
+
+    /// The grey is seen up to the field's right margin, as wide as its left one, also where egui
+    /// clips the text to the text's own width (AC, 5/12); a text as long as the field: unchanged.
+    #[test]
+    fn grey_seen_to_the_field_end() {
+        let r = |x0, x1| egui::Rect::from_min_max(egui::pos2(x0, 33.0), egui::pos2(x1, 48.0));
+        let field = egui::Rect::from_min_max(egui::pos2(572.0, 31.0), egui::pos2(1192.0, 51.0));
+        assert_eq!(grey_clip(field, r(580.0, 936.0)), r(580.0, 1184.0));
+        assert_eq!(grey_clip(field, r(580.0, 1184.0)), r(580.0, 1184.0));
     }
 
     /// Hidden folders (a dot in front) only once the dot is typed.
