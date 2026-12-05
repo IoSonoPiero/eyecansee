@@ -614,7 +614,7 @@ mod tests {
             h.app.i18n = crate::i18n::I18n::new(lang);
             h.frame(Vec::new());
             h.frame(Vec::new());
-            for menu in 0..7 {
+            for (menu, name) in MENUS[0].1.iter().map(|s| s[0]).enumerate() {
                 h.key(Key::F10);
                 for _ in 0..menu {
                     h.key(Key::ArrowRight);
@@ -623,7 +623,7 @@ mod tests {
                 h.frame(Vec::new());
                 let letters = open_letters(&h.ctx);
                 unique(&letters, &format!("{lang}, menu {menu}"));
-                in_its_menu(&h, MENUS[0].1[menu][0]);
+                in_its_menu(&h, name);
                 if menu == 3 {
                     // View: its three submenus, each opened with its letter.
                     let subs = [("en", ['b', 'h', 'x']), ("it", ['d', 'r', 'q'])];
