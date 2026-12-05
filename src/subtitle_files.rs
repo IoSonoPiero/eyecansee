@@ -26,16 +26,42 @@ pub(crate) struct Beside {
 /// same name with a subtitle extension, or with words between ("film.it.srt"), the case of the
 /// letters aside. In the order of their names.
 pub(crate) fn beside<'a>(video: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<Beside> {
-    let _ = (video, names.into_iter().count());
-    Vec::new()
+    let Some((stem, _)) = video.rsplit_once('.') else { return Vec::new() };
+    let stem = stem.to_lowercase();
+    let mut found: Vec<Beside> = names.into_iter().filter_map(|name| of(&stem, name)).collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
+/// `name` as a subtitle file of the video whose name without its extension is `stem` (in small
+/// letters), if it is one.
+fn of(stem: &str, name: &str) -> Option<Beside> {
+    let (rest, ext) = name.rsplit_once('.')?;
+    if !EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+        return None;
+    }
+    let lower = rest.to_lowercase();
+    let words = if lower == stem { "" } else { lower.strip_prefix(stem)?.strip_prefix('.')? };
+    // The words in the original case, for the language ("pt-BR").
+    let words = &rest[rest.len() - words.len()..];
+    let parts: Vec<&str> = words.split('.').collect();
+    let lang = parts.iter().find(|p| is_code(p)).map(|p| p.to_string());
+    let forced = parts.iter().any(|p| p.eq_ignore_ascii_case("forced"));
+    Some(Beside { name: name.to_string(), lang, forced })
+}
+
+/// A word of a file's name that reads as a language code: two or three letters, a region after
+/// a hyphen or an underscore ("it", "eng", "pt-BR"); not "sdh", "cc" and the like.
+fn is_code(word: &str) -> bool {
+    let base = word.split(['-', '_']).next().unwrap_or_default();
+    (2..=3).contains(&base.len()) && base.chars().all(|c| c.is_ascii_alphabetic()) && !["sdh", "cc", "hi"].contains(&base.to_ascii_lowercase().as_str())
 }
 
 /// The start of a subtitle file, `head`, is a drone's telemetry, not subtitles: DJI's lines
 /// `FrameCnt: 1, DiffTime: 33ms` and `[latitude: 40.30] [longitude: 18.40]`, or the older
 /// `GPS(18.40,40.30,15) ... HOME(...)`.
 pub(crate) fn is_telemetry(head: &str) -> bool {
-    let _ = head;
-    false
+    head.contains("FrameCnt:") || (head.contains("[latitude") && head.contains("[longitude")) || (head.contains("HOME(") && head.contains("GPS("))
 }
 
 #[cfg(test)]

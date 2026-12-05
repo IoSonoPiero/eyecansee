@@ -62,15 +62,35 @@ const NAMED: [(&str, &[&str]); 12] = [
 /// The ISO 639-1 code of a language written `code` ("ita", "IT", "pt-BR"), for the languages
 /// EyeCanSee names; `None` for the others.
 pub(crate) fn named(code: &str) -> Option<&'static str> {
-    let _ = code;
-    None
+    let base = base(code);
+    NAMED.iter().find(|(two, three)| *two == base || three.contains(&base.as_str())).map(|(two, _)| *two)
+}
+
+/// `code` without its region or script ("pt-BR", "zh_Hant"), in small letters.
+fn base(code: &str) -> String {
+    code.trim().split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase()
 }
 
 /// Two languages written `a` and `b` are the same ("it" and "ita", "pt-BR" and "por"); unknown
 /// codes compare as written, without case and region.
 pub(crate) fn same_language(a: &str, b: &str) -> bool {
-    let _ = (a, b);
-    false
+    match (named(a), named(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => !base(a).is_empty() && base(a) == base(b),
+        _ => false,
+    }
+}
+
+/// The subtitle tracks among `tracks`.
+fn subtitles(tracks: &[Track]) -> impl Iterator<Item = &Track> + Clone {
+    tracks.iter().filter(|t| t.is(Kind::Sub))
+}
+
+/// The first of `subs` in language `lang`, a whole one before a forced one.
+fn in_language<'a>(subs: impl Iterator<Item = &'a Track> + Clone, lang: &str) -> Option<&'a Track> {
+    let mut them = subs.filter(|t| t.lang.as_deref().is_some_and(|l| same_language(l, lang)));
+    let first = them.clone().find(|t| !t.forced);
+    first.or_else(|| them.next())
 }
 
 /// The subtitle track on when the file opens, among `tracks`, with `remembered` and the language
@@ -79,31 +99,55 @@ pub(crate) fn same_language(a: &str, b: &str) -> bool {
 /// else a subtitle file beside the video (who put it there wants it). In a language, a whole track
 /// before a forced one. `None`: subtitles off.
 pub(crate) fn subtitle_at_open(tracks: &[Track], remembered: &Remembered, app: &str) -> Option<i64> {
-    let _ = (tracks, remembered, app);
-    None
+    if remembered.off {
+        return None;
+    }
+    chosen_on(tracks, remembered, app)
+}
+
+/// `subtitle_at_open` as if they were not turned off.
+fn chosen_on(tracks: &[Track], remembered: &Remembered, app: &str) -> Option<i64> {
+    let subs = subtitles(tracks);
+    let last = remembered.lang.as_deref().and_then(|l| in_language(subs.clone(), l));
+    let flagged = || subs.clone().find(|t| t.default && t.file.is_none()).or_else(|| subs.clone().find(|t| t.forced && t.file.is_none()));
+    let beside = || subs.clone().find(|t| t.file.is_some());
+    last.or_else(flagged).or_else(|| in_language(subs.clone(), app)).or_else(beside).map(|t| t.id)
 }
 
 /// The audio track to set when the file opens: one in the language chosen by hand last time
 /// (`remembered`), the file's default among them first; `None` leaves mpv's own (the default).
 pub(crate) fn audio_at_open(tracks: &[Track], remembered: Option<&str>) -> Option<i64> {
-    let _ = (tracks, remembered);
-    None
+    let lang = remembered?;
+    let them: Vec<&Track> = tracks.iter().filter(|t| t.is(Kind::Audio) && t.lang.as_deref().is_some_and(|l| same_language(l, lang))).collect();
+    them.iter().find(|t| t.default).or(them.first()).map(|t| t.id)
 }
 
 /// V (#193): from `on` (the subtitle track on, if any), the track to turn on, or `None` to turn
 /// them off. Off, they come back as when the file opens, as if not turned off; failing that, the
-/// first track. `Err(())` when the video has no subtitles.
+/// first whole track, else the first one. `Err(())` when the video has no subtitles.
 pub(crate) fn toggled(tracks: &[Track], on: Option<i64>, remembered: &Remembered, app: &str) -> Result<Option<i64>, ()> {
-    let _ = (tracks, on, remembered, app);
-    Err(())
+    let subs = subtitles(tracks);
+    let first = subs.clone().next().ok_or(())?;
+    if on.is_some() {
+        return Ok(None);
+    }
+    let whole = subs.clone().find(|t| !t.forced);
+    Ok(Some(chosen_on(tracks, remembered, app).unwrap_or(whole.unwrap_or(first).id)))
 }
 
 /// What is remembered once `chosen` (a subtitle track, or `None` for Off) is chosen in the menu or
 /// with V: off, the language stays for the next time they are on; on, the track's language, if it
 /// has one.
 pub(crate) fn remember(before: &Remembered, chosen: Option<&Track>) -> Remembered {
-    let _ = chosen;
-    before.clone()
+    match chosen {
+        None => Remembered { off: true, lang: before.lang.clone() },
+        Some(t) => Remembered { off: false, lang: t.lang.clone().filter(|l| known(l)).or_else(|| before.lang.clone()) },
+    }
+}
+
+/// A language written: not empty, not "und" (undetermined), "mul" (several), "zxx" (none).
+fn known(lang: &str) -> bool {
+    !matches!(base(lang).as_str(), "" | "und" | "mul" | "zxx" | "mis")
 }
 
 /// The language of a track, for its name in the menus.
@@ -128,8 +172,12 @@ pub(crate) enum Label {
 
 /// The name of `track`, the `number`th of its kind (from 1).
 pub(crate) fn label(track: &Track, number: usize) -> Label {
-    let _ = track;
-    Label::Track { language: None, title: None, forced: false, number }
+    if let Some(file) = &track.file {
+        return Label::File(file.clone());
+    }
+    let language = track.lang.as_deref().filter(|l| known(l)).map(|l| named(l).map_or_else(|| Language::Code(l.trim().to_string()), Language::Named));
+    let title = track.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    Label::Track { language, title, forced: track.forced, number }
 }
 
 #[cfg(test)]
