@@ -11,6 +11,21 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | Tab, **Maiusc + Tab** (con questa guida aperta) | Passano tra il campo di ricerca, l'indice e la pagina di questa guida; non arrivano alla griglia o al visore sotto |
 | F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia, una conversione o un'esportazione di modelli 3D (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano |
 
+## La barra dei menu
+
+| Tasto | Azione |
+|---|---|
+| Alt (premuto e lasciato da solo), F10 | Evidenzia il primo menu, **File**, senza aprirlo; di nuovo, esce dalla barra dei menu |
+| **Alt + una lettera** | Apre il menu che ha quella lettera sottolineata nel nome (**Alt + F** per **File**); le lettere sono sottolineate finché Alt è premuto o la barra dei menu ha la tastiera |
+| ←, → | Passano da un menu all'altro; in un menu aperto vanno al menu accanto. → su una voce con un sottomenu lo apre, ← lo chiude |
+| ↓, Invio, Spazio | Aprono il menu evidenziato, con la sua prima voce evidenziata |
+| ↑, ↓ | In un menu aperto: passano tra le voci, anche quelle grigie (compare il motivo, come passandoci sopra col puntatore) |
+| Invio, Spazio | Scelgono la voce evidenziata; una voce grigia non fa niente |
+| Una lettera | In un menu aperto: sceglie la voce con quella lettera sottolineata |
+| Esc | Un passo indietro: chiude il sottomenu, poi il menu; un secondo Esc esce dalla barra dei menu |
+
+Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altro: Esc non toglie i file dalla copia, le frecce non muovono la griglia. Alt tenuto premuto con un clic, la rotellina del mouse o un altro tasto mantiene il suo uso (il contagocce dell'editor, la sezione di un modello 3D, **Ctrl + Alt + I**). Con una finestra che chiede, le Opzioni, Nuova immagine o questa guida aperte, Alt e F10 non fanno niente; l'editor e lo schermo intero non hanno la barra dei menu. I segnalibri che hai aggiunto non hanno una lettera.
+
 ## Nella griglia e nel visore
 
 | Tasto | Azione |

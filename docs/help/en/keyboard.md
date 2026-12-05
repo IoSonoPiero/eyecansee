@@ -11,6 +11,21 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | Tab, **Shift + Tab** (this guide open) | Go through the search field, the contents and the page of this guide; they do not reach the grid or the viewer under it |
 | F6 | Move the keyboard to **Cancel** of a job under way: a copy, a conversion or an export of 3D models (with more than one, F6 again goes to the next); **Enter** or **Space** stops it |
 
+## The menu bar
+
+| Key | Action |
+|---|---|
+| Alt (pressed and let go alone), F10 | Light the first menu, **File**, without opening it; again, leave the menu bar |
+| **Alt + a letter** | Open the menu whose name has that letter underlined (**Alt + F** for **File**); the letters are underlined while Alt is held or the menu bar has the keyboard |
+| ←, → | Move between the menus; in an open menu, go to the menu beside it. → on an entry with a submenu opens it, ← closes it |
+| ↓, Enter, Space | Open the menu lit, with its first entry lit |
+| ↑, ↓ | In an open menu: move between its entries, the greyed-out ones too (their reason shows, as when pointing at them) |
+| Enter, Space | Choose the entry lit; a greyed-out one does nothing |
+| A letter | In an open menu: choose the entry with that letter underlined |
+| Esc | One step back: it closes the submenu, then the menu; a second Esc leaves the menu bar |
+
+While the menu bar has the keyboard, its keys reach nothing else: Esc does not take the files out of the copy, the arrows do not move the grid. Alt held with a click, the mouse wheel or another key keeps its own use (the editor's eyedropper, the section of a 3D model, **Ctrl + Alt + I**). With a window that asks, the Options, New image or this guide open, Alt and F10 do nothing; the editor and full screen have no menu bar. The bookmarks you added have no letter.
+
 ## In the grid and the viewer
 
 | Key | Action |
