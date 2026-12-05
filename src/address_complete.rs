@@ -120,16 +120,28 @@ struct State {
     dismissed: Option<String>,
     /// The proposal painted in the last frame, with the text it was made for: what Tab takes.
     shown: Option<(String, Proposal)>,
+    /// The text of the last frame, when its folder was still being read: no proposal yet, and Tab
+    /// waits for one in the field (TL, decided 5/12: a slow memory stick or server had the second
+    /// Tab leave the bar). Esc and Shift + Tab leave as always, so no time limit.
+    reading: Option<String>,
 }
 
 fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<State>>>(egui::Id::unique("address-completion")).clone())
 }
 
+/// Tests: folders whose reading waits until they are let go, as on a slow memory stick.
+#[cfg(test)]
+static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 /// The folder typed into, read in a thread of its own; the frame is drawn again when it is.
 fn read(ctx: &egui::Context, shared: &Arc<Mutex<State>>, dir: PathBuf) {
     let (ctx, shared) = (ctx.clone(), Arc::clone(shared));
     std::thread::spawn(move || {
+        #[cfg(test)]
+        while HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&dir) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let found = folders(&dir);
         let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((d, names)) = &mut s.dir
@@ -161,7 +173,7 @@ pub(crate) fn paint(ui: &egui::Ui, out: &egui::text_edit::TextEditOutput, text: 
         return;
     }
     s.edited |= out.response.response.changed();
-    s.shown = None;
+    (s.shown, s.reading) = (None, None);
     let end = CCursor::end_of_str(text).index;
     let at_end = out.cursor_range.is_some_and(|r| r.is_empty() && r.primary.index == end);
     if !s.edited || !at_end || s.dismissed.as_deref() == Some(text) {
@@ -171,10 +183,14 @@ pub(crate) fn paint(ui: &egui::Ui, out: &egui::text_edit::TextEditOutput, text: 
     let dir = PathBuf::from(crate::navigation::typed_address(parent));
     if s.dir.as_ref().is_none_or(|(d, _)| *d != dir) {
         s.dir = Some((dir.clone(), None));
+        s.reading = Some(text.to_string());
         read(ui.ctx(), &shared, dir);
         return;
     }
-    let Some((_, Some(names))) = &s.dir else { return };
+    let Some((_, Some(names))) = &s.dir else {
+        s.reading = Some(text.to_string());
+        return;
+    };
     let Some(p) = propose(text, names, cfg!(windows)) else { return };
     // Where the text ends on screen: as the field paints its galley, scrolled with it.
     let origin = out.galley_pos - egui::vec2(out.galley.rect.left(), 0.0);
@@ -187,14 +203,19 @@ pub(crate) fn paint(ui: &egui::Ui, out: &egui::text_edit::TextEditOutput, text: 
 /// Before the frame, with the address field on the keyboard and a proposal shown for its text:
 /// Tab takes it, the cursor at the end, the keyboard staying in the field; Esc takes it away, the
 /// text and the keyboard staying. Without a proposal both do what they did (Tab: the next
-/// control, #311; Esc: out of the field). A Tab after a letter typed in the same frame does
-/// nothing: the proposal was for the text before the letter.
+/// control, #311; Esc: out of the field), except Tab while the folder typed into is still being
+/// read: it does nothing, the keyboard stays (`State::reading`). A Tab after a letter typed in the
+/// same frame does nothing: the proposal was for the text before the letter.
 pub(crate) fn keys(ctx: &egui::Context, raw: &mut egui::RawInput, address: &mut String) {
     if !ctx.memory(|m| m.has_focus(address_id())) {
         return;
     }
     let shared = state(ctx);
     let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if s.reading.as_deref() == Some(address.as_str()) {
+        raw.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::Tab, modifiers, .. } if !modifiers.any()));
+        return;
+    }
     let Some(p) = s.shown.as_ref().filter(|(text, _)| text == address).map(|(_, p)| p.clone()) else { return };
     let (mut changed, mut tab, mut esc) = (false, false, false);
     raw.events.retain(|e| match e {
@@ -513,6 +534,76 @@ mod tests {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    /// TL (#380, decided 5/12): a folder slow to read (a memory stick, a server) is still being
+    /// read when the second Tab comes; Tab waits in the field for its proposal instead of leaving
+    /// the bar, then takes it. Shift + Tab leaves as always, also while the folder is read.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn tab_waits_for_a_slow_folder() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("address_complete::tests::tab_waits_for_a_slow_folder") {
+            return;
+        }
+        let dir = folder("complete-slow", &["a.png"]);
+        std::fs::create_dir_all(dir.join("slow/inside/deeper")).unwrap();
+        let (slow, inside) = (dir.join("slow"), dir.join("slow/inside"));
+        let hold = |d: &PathBuf, on: bool| {
+            let mut held = HELD.lock().unwrap();
+            held.retain(|h| h != d);
+            if on {
+                held.push(d.clone());
+            }
+        };
+        hold(&slow, true);
+        hold(&inside, true);
+        let base = format!("{}/", dir.display());
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        h.size = egui::vec2(2560.0, 900.0);
+        let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(address_id()));
+        let until_grey = |h: &mut Harness, grey: &str| {
+            let start = std::time::Instant::now();
+            while !h.visible(grey) {
+                assert!(start.elapsed().as_secs() < 10, "{grey:?} not shown: {:?}", h.app.address);
+                h.frame(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let wait = |h: &mut Harness| {
+            for _ in 0..5 {
+                h.frame(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        h.ctx.memory_mut(|m| m.request_focus(address_id()));
+        h.app.address.clear();
+        h.frame(Vec::new());
+        h.frame(vec![egui::Event::Text(format!("{base}sl"))]);
+        until_grey(&mut h, "ow/");
+        h.key(Key::Tab);
+        assert_eq!(h.app.address, format!("{base}slow/"));
+        // "slow" still being read: the second Tab stays in the field and changes nothing.
+        wait(&mut h);
+        h.key(Key::Tab);
+        h.frame(Vec::new());
+        assert!(focused(&h), "Tab while the folder is read left the field");
+        assert_eq!(h.app.address, format!("{base}slow/"));
+        // Read: its first folder in grey, and Tab takes it.
+        hold(&slow, false);
+        until_grey(&mut h, "inside/");
+        h.key(Key::Tab);
+        assert_eq!(h.app.address, format!("{base}slow/inside/"));
+        assert!(focused(&h), "Tab took the folder inside: the keyboard stays");
+        // "inside" still being read: Shift + Tab leaves all the same.
+        wait(&mut h);
+        h.key_with(Key::Tab, egui::Modifiers::SHIFT);
+        // The keyboard goes back to the control before in the next frame.
+        h.frame(Vec::new());
+        let left = !focused(&h);
+        hold(&inside, false);
+        assert!(left, "Shift + Tab stayed in the field while the folder was read");
     }
 
     /// #380: the Keys button lists Tab and Esc of the address bar only while its field has the
