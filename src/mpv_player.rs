@@ -416,6 +416,19 @@ impl Player {
         self.shared.change(|st| st.grab = Some(Box::new(done)));
     }
 
+    /// As `grab`, without the subtitles shown (Save frame, #193): hidden for the frame, shown
+    /// again once it is drawn.
+    pub fn grab_without_subtitles(&self, done: impl FnOnce(RgbaImage) + Send + 'static) {
+        // Hidden from this thread, waited for; shown again from the player's without waiting: a
+        // command that waits there could wait on the drawing itself.
+        let _ = self.mpv.command(&["set", "sub-visibility", "no"]);
+        let mpv = self.mpv.clone();
+        self.grab(move |image| {
+            let _ = mpv.command_async(&["set", "sub-visibility", "yes"]);
+            done(image);
+        });
+    }
+
     /// Play or pause; at the end, play from the start.
     pub fn toggle(&self) {
         if self.ended() {

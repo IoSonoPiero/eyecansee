@@ -209,8 +209,16 @@ mod tests {
         assert_eq!(tracks.iter().filter(|t| t.is(Kind::Sub)).count(), 2);
         assert_eq!(p.subtitle(), Some(id(&p, Kind::Sub, "ita")), "EyeCanSee's language");
         let with = grabbed(&p);
+        // Save frame without the subtitles (#193 S11): the frame as if they were off, and they stay on.
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.grab_without_subtitles(move |i| _ = tx.send(i));
+        let hidden = rx.recv_timeout(Duration::from_secs(10)).expect("a frame");
+        assert_eq!(p.subtitle(), Some(id(&p, Kind::Sub, "ita")), "still on");
+        let again = grabbed(&p);
+        assert!(with == again, "the subtitles shown again after the frame without them");
         p.set_subtitle(None);
         let without = grabbed(&p);
+        assert!(hidden == without, "the frame without the subtitles is the frame with them off");
         assert_eq!(p.subtitle(), None);
         let differ = with.pixels().zip(without.pixels()).filter(|(a, b)| a != b).count();
         println!("{differ} pixels differ with the subtitles");

@@ -971,6 +971,33 @@ mod tests {
         assert!(dir.join("a (2).jpg").is_file(), "the new file not beside it: {:?}", std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
     }
 
+    /// Save frame with the box of the subtitles changed (#193): the frame grabbed again replaces
+    /// the one shown and is encoded again, in the format chosen.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_frame_grabbed_again_is_encoded_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::a_frame_grabbed_again_is_encoded_again") {
+            return;
+        }
+        let dir = folder("save-as-again", &["a.jpg"]);
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        let encoded = |app: &crate::App| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy && w.encoded_with == Some(w.options));
+        h.until(encoded, "the picture encoded");
+        h.app.convert.as_mut().unwrap().options.format = Format::Png;
+        h.until(encoded, "encoded as PNG");
+        let generation = h.app.convert.as_ref().unwrap().generation;
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(8, 6, image::Rgb([200, 10, 10])));
+        let halved = Halved::of(crate::decode::preview(&image));
+        h.app.convert_original(&h.ctx.clone(), Ok((Arc::new(Original::with_exif(image, None)), halved, 0)));
+        h.until(|app: &crate::App| encoded(app) && app.convert.as_ref().unwrap().generation > generation, "the new frame encoded");
+        let w = h.app.convert.as_ref().unwrap();
+        assert_eq!(w.options.format, Format::Png, "the format chosen kept");
+        assert_eq!(w.read().map(|o| o.image.width()), Some(8), "the new frame shown");
+    }
+
     /// Q8 (DS6): Save as into a folder of Windows with a name Windows cannot hold ("Beach 12:30",
     /// the name of a file of a server) wrote into a hidden stream of an empty file "Beach 12".
     /// Not written: said in the page's bar, as Convert says it, and the page stays open to
