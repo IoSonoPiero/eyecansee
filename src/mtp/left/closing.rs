@@ -121,8 +121,9 @@ const LIVE: &str = "mtp::left::closing::c1b_close_eyecansee_live";
 /// in a first process the app copies `EYECANSEE_MTP_BIG` into the folder `EyeCanSee-c1` at the
 /// top of its storage (made by the test), the phone copying it by itself; after 2 s the ✕, Close
 /// EyeCanSee, the window closed and the process ended. The copy must be written down. A second
-/// process opens that folder, again every 10 s until the phone is done (10 minutes at most),
-/// until the copy goes, and the status bar says so; the original stays. At the end the copy, if
+/// process opens that folder, again every 10 s until the phone is done, until the copy goes, and
+/// the status bar says so (5 minutes at most: each process is a test run without `--ignored`, which
+/// the guardian of the tests stops after 10); the original stays. At the end the copy, if
 /// still there, and the folder are removed. A file the phone copies in more than 3 s (2 GB):
 /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/prova-2GB.mp4" cargo test --release c1b_close_eyecansee_live -- --ignored --nocapture`
 #[test]
@@ -156,7 +157,7 @@ fn c1b_close_eyecansee_live() {
         "reopen" => {
             let start = Instant::now();
             let mut said = None;
-            while said.is_none() && !records(&file, &serial).is_empty() && start.elapsed() < Duration::from_secs(600) {
+            while said.is_none() && !records(&file, &serial).is_empty() && start.elapsed() < Duration::from_secs(300) {
                 std::thread::sleep(Duration::from_secs(10));
                 let mut h = Harness::start(&format!("mtp://{serial}/{there}"));
                 let end = Instant::now() + Duration::from_secs(60);
