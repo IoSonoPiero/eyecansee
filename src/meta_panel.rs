@@ -424,13 +424,14 @@ impl App {
     }
 
     /// The keys of the viewer, one a row, over its bottom right corner above the status bar
-    /// (`bar`: its height): in place of a band whose letters got smaller to fit. `ids`: the
-    /// Fluent ids of the lists, one after the other (a tool of the editor, then the keys of every
-    /// tool). A list taller than the window scrolls (#331), so no key is cut.
+    /// (`bar_top`: where the bar begins; the error bar can lie under it, TK of 5/12): in place of
+    /// a band whose letters got smaller to fit. `ids`: the Fluent ids of the lists, one after the
+    /// other (a tool of the editor, then the keys of every tool). A list taller than the room
+    /// scrolls (#331), so no key is cut.
     /// After the list of the screen, the keys of the windows open over it, while they are open
     /// (Piero, 29/11: the Keys list says what is being done). While typing in the address bar its
     /// Tab and Esc come first (#380): after the grid's long list they were out of sight.
-    pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar: f32) {
+    pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar_top: f32) {
         let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
         // The box of the copies left to a phone has a control too (Close), not a job's.
         let boxed = self.phone_left_box.is_some();
@@ -439,9 +440,14 @@ impl App {
         let ids: Vec<&str> = typing.then_some("hint-address").into_iter().chain(ids.iter().copied()).chain(windows).collect();
         let ids = ids.as_slice();
         let rows = self.keys_rows(ids);
-        // The room above the status bar, less the title, the frame and a margin.
-        let room = (ctx.content_rect().height() - bar - 90.0).max(120.0);
-        egui::Area::new(egui::Id::unique("viewer-keys")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-8.0, -bar - 8.0)).show(ctx, |ui| {
+        // Only above the status bar, whatever lies under it. Placed from the bottom of the window,
+        // with an error shown under the bar the list came down over the Keys button and took the
+        // pointer from it: hidden, then shown again fading in, over and over (TK).
+        let content = ctx.content_rect();
+        let above = Rect::from_min_max(content.min, pos2(content.right(), bar_top.clamp(content.top(), content.bottom())));
+        // The room for the rows: less the title, the frame and the margins.
+        let room = (above.height() - 90.0).max(120.0);
+        egui::Area::new(egui::Id::unique("viewer-keys")).order(egui::Order::Foreground).constrain_to(above).anchor(Align2::RIGHT_BOTTOM, vec2(-8.0, -8.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.label(egui::RichText::new(self.i18n.t("keys-button")).strong().size(16.0));
                 ui.separator();
@@ -813,7 +819,7 @@ mod tests {
             for _ in 0..3 {
                 let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
                 // No painter: the textures are dropped as handled.
-                h.ctx.run_ui(raw, |ui| h.app.keys_window(ui.ctx(), ids, 30.0)).textures_delta.clear();
+                h.ctx.run_ui(raw, |ui| h.app.keys_window(ui.ctx(), ids, high - 30.0)).textures_delta.clear();
             }
             h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))).expect("the keys window drawn")
         };
@@ -823,6 +829,54 @@ mod tests {
         shown(1000.0, &["hint-dup"]);
         let tall = shown(1000.0, &long);
         assert!(tall.top() >= 0.0 && tall.height() > 600.0, "{tall:?}");
+    }
+
+    /// TK (Piero, 5/12): the pointer on the grid's Keys button, a file selected, an error shown at
+    /// the bottom of the window under the status bar. The list stays above the status bar, never
+    /// over the button (it took the pointer from it: hidden, then shown again fading in, over and
+    /// over), and stays shown frame after frame; in a tall window every row is seen at once, in a
+    /// low one it stays inside the window.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn keys_above_the_bar_with_an_error_under_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui;
+        if own_folder("meta_panel::tests::keys_above_the_bar_with_an_error_under_it") {
+            return;
+        }
+        let mut h = Harness::new(&folder("keys-error", &["foto1.jpg", "foto2.jpg"]));
+        h.app.i18n = crate::i18n::I18n::new("it");
+        h.keep_painted = true;
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+        h.app.error = Some("Impossibile aprire **l'indirizzo**".into());
+        let keys = egui::Id::unique("viewer-keys");
+        let layer = egui::LayerId::new(egui::Order::Foreground, keys);
+        let rows = h.app.keys_rows(&["hint-grid"]);
+        // Piero's window, maximized on 2560 × 1440; smaller ones.
+        for (size, all_seen) in [((2560.0, 1337.0), true), ((1280.0, 800.0), false), ((900.0, 500.0), false)] {
+            h.size = egui::Vec2::from(size);
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            let button = h.painted.iter().find(|(t, _)| t == "Tasti").map(|(_, r)| *r).expect("the Keys button drawn");
+            assert!(h.painted.iter().any(|(t, r)| t.starts_with("Impossibile") && r.top() > button.bottom()), "{size:?}: the error not under the status bar");
+            for i in 0..12 {
+                h.frame(vec![egui::Event::PointerMoved(button.center())]);
+                if i < 2 {
+                    continue;
+                }
+                let area = h.ctx.memory(|m| m.area_rect(keys)).expect("the keys window drawn");
+                assert!(h.ctx.memory(|m| m.areas().visible_last_frame(&layer)), "{size:?}, frame {i}: the list not shown");
+                assert!(area.bottom() < button.top() && area.top() >= 0.0 && area.right() <= size.0, "{size:?}, frame {i}: the list {area:?} not above the button {button:?}, inside the window");
+                assert!(h.visible("Frecce"), "{size:?}, frame {i}: the first row not seen");
+                if all_seen {
+                    let hidden: Vec<&String> = rows.iter().map(|(k, _)| k).filter(|k| !h.visible(k)).collect();
+                    assert!(hidden.is_empty(), "{size:?}: rows out of sight {hidden:?} in {area:?}");
+                }
+            }
+            // The pointer away: the list goes, and comes back whole the next time.
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(size.0 / 2.0, size.1 / 2.0))]);
+        }
     }
 
     /// The grid's tooltip on a file: full name, size, date, and the pixels only once known.
