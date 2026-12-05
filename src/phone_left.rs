@@ -49,3 +49,43 @@ impl App {
         self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// C1: what the status bar says, in both languages: the news first, the name of one copy,
+    /// how many for several; the removed ones before those cut short.
+    #[test]
+    fn c1_what_the_status_bar_says() {
+        let removed = |n: &str| Tidied::Removed(format!("Internal storage/DCIM/{n}.mp4"));
+        let cut = |n: &str| Tidied::CutShort(format!("Internal storage/DCIM/{n}.mp4"));
+        let en = I18n::new("en");
+        assert_eq!(note(&en, &[removed("a")]), "Cancelled copy removed from the phone: a.mp4.");
+        assert_eq!(note(&en, &[removed("a"), removed("b")]), "2 cancelled copies removed from the phone.");
+        assert_eq!(note(&en, &[cut("c"), removed("a")]), "Cancelled copy removed from the phone: a.mp4. Cancelled copy cut short, still on the phone: c.mp4.");
+        let it = I18n::new("it");
+        assert_eq!(note(&it, &[removed("a")]), "Copia annullata tolta dal telefono: a.mp4.");
+        assert_eq!(note(&it, &[cut("c"), cut("d")]), "2 copie annullate rimaste a metà sul telefono.");
+    }
+
+    /// C1: a copy left removed from the phone open goes from the grid, and the status bar says so.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn c1_a_copy_removed_goes_from_the_grid() {
+        if own_folder("phone_left::tests::c1_a_copy_removed_goes_from_the_grid") {
+            return;
+        }
+        let mut h = Harness::new(&folder("c1-grid", &["a.png", "b.png"]));
+        h.app.i18n = I18n::new("en");
+        let gone = h.app.files()[0].path.clone();
+        let base = h.app.base.clone();
+        h.app.tx.send(Msg::At(base, Box::new(Msg::Deleted(gone.clone(), source::Deletion::Permanent, Ok(()))))).unwrap();
+        h.app.tx.send(Msg::PhoneLeft(vec![Tidied::Removed(gone.clone())])).unwrap();
+        h.frame(Vec::new());
+        let files: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
+        assert!(!files.contains(&gone) && files.len() == 1, "{files:?}");
+        assert_eq!(h.app.status_note.as_deref(), Some(format!("Cancelled copy removed from the phone: {}.", source::name(&gone)).as_str()));
+    }
+}

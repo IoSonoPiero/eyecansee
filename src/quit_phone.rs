@@ -42,6 +42,13 @@ pub(crate) fn on_close(working: bool, confirmed: bool) -> Close {
     }
 }
 
+/// What becomes of the file under way after "Close EyeCanSee", for the question: a copy inside
+/// one storage, which Cancel removes, is removed the next time EyeCanSee opens the phone
+/// (`mtp::left`); a move, or a copy of the other storage (`stays`), stays.
+fn later(what: &str, stays: bool) -> &'static str {
+    if what == "copy" && !stays { "removed" } else { "other" }
+}
+
 /// The question of the ✕ during a copy the phone makes alone, and its answer.
 #[derive(Default)]
 pub(crate) struct Quit {
@@ -91,7 +98,7 @@ impl App {
     /// "Keep waiting" (the one highlighted, and Esc): nothing changes.
     pub(crate) fn quit_phone_window(&mut self, ctx: &egui::Context) {
         let (Some((p, ..)), Some((what, name))) = (&self.transfer, &self.quit_phone.asking) else { return };
-        let text = self.i18n.t_args("quit-phone-ask", &[("what", what), ("name", &crate::save_dialogs::md(name))]);
+        let text = self.i18n.t_args("quit-phone-ask", &[("what", what), ("name", &crate::save_dialogs::md(name)), ("later", later(what, p.by_phone.stays()))]);
         let (yes, no) = (self.i18n.t("quit-phone-yes"), self.i18n.t("quit-phone-no"));
         let answer = confirm::answer(ctx, &mut self.key_answer, ID);
         match confirm::yes_no(ctx, ID, 460.0, (self.i18n.t("quit-phone-title"), text), yes, true, no, answer, true) {
@@ -118,6 +125,23 @@ mod tests {
 
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// C1 (#354): the question says that a copy inside one storage is removed later, not for a
+    /// move or a copy to the other storage, which stay; in both languages.
+    #[test]
+    fn c1_the_question_says_what_becomes_of_the_file() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let ask = |what: &str, stays: bool| i18n.t_args("quit-phone-ask", &[("what", what), ("name", "a.mp4"), ("later", later(what, stays))]);
+            let (removed, stays) = (ask("copy", false), ask("copy", true));
+            let said = |text: &str| text.contains(["removes the copy", "toglie la copia"][usize::from(lang == "it")]);
+            assert!(said(&removed), "{lang}: {removed}");
+            for (what, kept) in [("copy", true), ("move", false), ("move", true)] {
+                assert!(!said(&ask(what, kept)), "{lang}: {what}, stays {kept}");
+            }
+            assert!(stays.contains(["may then stay", "può restare"][usize::from(lang == "it")]), "{lang}: {stays}");
+        }
+    }
 
     #[test]
     fn what_the_x_does_during_a_copy() {

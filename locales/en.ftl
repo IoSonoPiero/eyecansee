@@ -498,9 +498,20 @@ quit-phone-ask = The phone is { $what ->
        *[other] copying
     } **{ $name }** by itself and cannot be stopped. Close EyeCanSee now?
 
-    The phone may finish this file by itself: the copy may then stay on the phone.
+    The phone may finish this file by itself: { $later ->
+        [removed] EyeCanSee then removes the copy the next time it opens the phone.
+       *[other] the copy may then stay on the phone.
+    }
 quit-phone-yes = Close EyeCanSee
 quit-phone-no = Keep waiting
+phone-left-removed = { $n ->
+    [one] Cancelled copy removed from the phone: **{ $name }**.
+   *[other] **{ $n }** cancelled copies removed from the phone.
+}
+phone-left-cut-short = { $n ->
+    [one] Cancelled copy cut short, still on the phone: **{ $name }**.
+   *[other] **{ $n }** cancelled copies cut short, still on the phone.
+}
 status-phone-working = The phone is { $what ->
         [move] moving
        *[other] copying

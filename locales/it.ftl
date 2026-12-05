@@ -496,9 +496,20 @@ quit-phone-ask = Il telefono sta { $what ->
        *[other] copiando
     } **{ $name }** da solo e non si può fermare. Chiudere EyeCanSee adesso?
 
-    Il telefono può finire questo file da solo: in quel caso la copia può restare sul telefono.
+    Il telefono può finire questo file da solo: { $later ->
+        [removed] in quel caso EyeCanSee toglie la copia la prossima volta che apre il telefono.
+       *[other] in quel caso la copia può restare sul telefono.
+    }
 quit-phone-yes = Chiudi EyeCanSee
 quit-phone-no = Continua ad aspettare
+phone-left-removed = { $n ->
+    [one] Copia annullata tolta dal telefono: **{ $name }**.
+   *[other] **{ $n }** copie annullate tolte dal telefono.
+}
+phone-left-cut-short = { $n ->
+    [one] Copia annullata rimasta a metà sul telefono: **{ $name }**.
+   *[other] **{ $n }** copie annullate rimaste a metà sul telefono.
+}
 status-phone-working = Il telefono sta { $what ->
         [move] spostando
        *[other] copiando
