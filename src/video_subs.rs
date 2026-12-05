@@ -21,15 +21,43 @@ impl App {
         Choice { subtitles: self.remembered_subtitles(), audio: self.settings.audio_lang.clone(), app: self.i18n.code.to_string(), beside: self.subtitles_beside(path) }
     }
 
-    /// The subtitle files beside the video `path`, from its folder's listing (the files the grid
-    /// does not show), where mpv opens them: on this computer.
+    /// The subtitle files beside the video `path` on this computer, where mpv opens them.
     fn subtitles_beside(&self, path: &str) -> Vec<(PathBuf, Beside)> {
         let Some(loader) = &self.loader else { return Vec::new() };
+        let store = loader.store();
+        self.subtitle_files(path).into_iter().filter_map(|(p, b)| Some((store.local_file(&p)?, b))).collect()
+    }
+
+    /// The subtitle files beside the video `path`, from its folder's listing (the files the grid
+    /// does not show): their paths in the source, with what their names say.
+    fn subtitle_files(&self, path: &str) -> Vec<(String, Beside)> {
         let Some((dir, name)) = path.rsplit_once('/').map(|(d, n)| (&path[..=d.len()], n)) else { return Vec::new() };
         let Some(Ok(listing)) = self.listings.get(dir) else { return Vec::new() };
-        let store = loader.store();
         let found = crate::subtitle_files::beside(name, listing.unseen.iter().map(String::as_str));
-        found.into_iter().filter_map(|b| Some((store.local_file(&format!("{dir}{}", b.name))?, b))).collect()
+        found.into_iter().map(|b| (format!("{dir}{}", b.name), b)).collect()
+    }
+
+    /// The video `path` opened from a phone or a server: the subtitle files beside it copied to
+    /// this computer in the background, for the player (`on_subtitles`).
+    pub(crate) fn copy_subtitles(&self, path: &str) {
+        let Some(loader) = &self.loader else { return };
+        if loader.store().local_file(path).is_some() {
+            return;
+        }
+        let files = self.subtitle_files(path);
+        if !files.is_empty() {
+            loader.copy_subtitles(path.to_string(), files);
+        }
+    }
+
+    /// The subtitle files beside the video `path` copied (`copy_subtitles`): to its player, if it
+    /// is still the one open; otherwise removed.
+    pub(crate) fn on_subtitles(&mut self, path: String, copies: Vec<(PathBuf, Beside)>) {
+        let choice = Choice { beside: Vec::new(), ..self.track_choice(&path) };
+        match self.playing() {
+            Some((open, p)) if open == path => p.add_subtitles(copies, &choice),
+            _ => copies.into_iter().for_each(|(copy, _)| drop(std::fs::remove_file(copy))),
+        }
     }
 
     /// V (#193): subtitles off, or on as when the video opens (the first track when none would

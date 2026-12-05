@@ -70,6 +70,9 @@ pub enum Msg {
     Animated(String),
     /// The frames or pages of such an image, to play or turn in the viewer (`frames::read`).
     Frames(String, Arc<crate::frames::Sequence>),
+    /// The subtitle files beside a video on a phone or a server, copied for its player (#193):
+    /// the video's path, the copies with what their names say.
+    Subtitles(String, Vec<(std::path::PathBuf, crate::subtitle_files::Beside)>),
     /// The video of a Motion Photo read by the viewer (`motion::video_start`), to play it there.
     Motion(String, Arc<Vec<u8>>),
     /// The part of the sphere a 360° panorama read by the viewer covers (`pano::detect`, #188);

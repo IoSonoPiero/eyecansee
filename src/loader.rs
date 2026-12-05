@@ -334,6 +334,19 @@ impl Loader {
         });
     }
 
+    /// The subtitle files beside the video `path` on a phone or a server (#193), copied to this
+    /// computer for its player (`subtitle_files::copies`).
+    pub fn copy_subtitles(&self, path: String, files: Vec<(String, crate::subtitle_files::Beside)>) {
+        let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let copies = crate::subtitle_files::copies(&op, files, crate::subtitle_files::COPIED_MAX).await;
+            if !copies.is_empty() {
+                let _ = tx.send(Msg::Subtitles(path, copies));
+                ctx.request_repaint();
+            }
+        });
+    }
+
     /// Each model `path` read (with the files next to it) and written to `to` as `kind`, one after
     /// the other (a phone reads one file at a time, and a model can take much memory).
     /// Export as a 3D model, with how far it is and Cancel in `progress` (`model_export_job`, #312).

@@ -73,8 +73,37 @@ pub(crate) const COPIED_MAX: u64 = 10 << 20;
 /// their order: not those larger than `max` nor a drone's telemetry; one that cannot be read is
 /// left out, in the log.
 pub(crate) async fn copies(op: &crate::source::Store, files: Vec<(String, Beside)>, max: u64) -> Vec<(std::path::PathBuf, Beside)> {
-    let _ = (op, files, max);
-    Vec::new()
+    let mut copies = Vec::new();
+    for (path, beside) in files {
+        let bytes = match op.size(&path).await {
+            Ok(size) if size > max => {
+                log!("video: subtitles {:?} left out, {size} bytes", beside.name);
+                continue;
+            }
+            Ok(_) => op.read(&path).await,
+            Err(e) => Err(e),
+        };
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                log!("video: subtitles {:?} not read: {e:?}", beside.name);
+                continue;
+            }
+        };
+        let head = &bytes[..bytes.len().min(HEAD as usize)];
+        if is_telemetry(&String::from_utf8_lossy(head)) {
+            log!("video: {:?} is a drone's telemetry, not subtitles", beside.name);
+            continue;
+        }
+        // The prefix and the extension of the video copies: one left by a crash goes at the next
+        // start (`temp_file::remove_old_copies`).
+        let written = crate::temp_file::create(&crate::video_read::temp_prefix(), "tmp").and_then(|(tmp, mut f)| std::io::Write::write_all(&mut f, &bytes).map(|()| tmp));
+        match written {
+            Ok(tmp) => copies.push((tmp, beside)),
+            Err(e) => log!("video: subtitles {:?} not copied: {e}", beside.name),
+        }
+    }
+    copies
 }
 
 #[cfg(test)]

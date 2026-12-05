@@ -402,6 +402,7 @@ impl App {
                 let (input, copied) = loader.video_input(&path, size);
                 copying = copied.map(|c| (c, size));
                 let choice = self.track_choice(&path);
+                self.copy_subtitles(&path);
                 mpv::Player::open_with(input, self.settings.video_volume, self.settings.video_mute, at, choice, move || ctx.request_repaint())
                     .map_err(|e| self.i18n.cannot_load(crate::source::name(&path), &e))
             }

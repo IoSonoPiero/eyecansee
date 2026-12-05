@@ -162,7 +162,11 @@ mod tests {
     }
 
     fn opened(file: &Path, choice: Choice) -> Player {
-        let p = Player::open_with(Input::File(file.to_path_buf()), 0, true, None, choice, || {}).unwrap();
+        settled(Player::open_with(Input::File(file.to_path_buf()), 0, true, None, choice, || {}).unwrap())
+    }
+
+    /// `p` once its file is loaded and its first frame shown, paused.
+    fn settled(p: Player) -> Player {
         let t = Instant::now();
         while (p.tracks().is_empty() || p.video_size().is_none()) && t.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(20));
@@ -240,6 +244,25 @@ mod tests {
         assert_eq!(subs[0].file.as_deref(), Some("film.srt"));
         assert_eq!(p.subtitle(), Some(subs[0].id), "on by itself");
         drop(p);
+        // Copied from a phone or a server after the video opened, before it is loaded and after:
+        // on by itself, and the copies gone when the player closes.
+        for late in [false, true] {
+            let copy = srt(&dir, &format!("copy-{late}.tmp"), "COPIED COPIED");
+            let file = vec![(copy.clone(), Beside { name: "film.srt".into(), lang: None, forced: false })];
+            let p = if late { opened(&video, choice("it")) } else { Player::open_with(Input::File(video.clone()), 0, true, None, choice("it"), || {}).unwrap() };
+            p.add_subtitles(file, &choice("it"));
+            let p = if late { p } else { settled(p) };
+            let subs: Vec<_> = p.tracks().iter().filter(|t| t.is(Kind::Sub)).cloned().collect();
+            assert_eq!(subs.len(), 1, "late {late}: {subs:?}");
+            assert_eq!(subs[0].file.as_deref(), Some("film.srt"));
+            assert_eq!(p.subtitle(), Some(subs[0].id), "late {late}: on by itself");
+            let with = grabbed(&p);
+            p.set_subtitle(None);
+            assert!(with.pixels().zip(grabbed(&p).pixels()).any(|(a, b)| a != b), "late {late}: the copy's subtitles drawn");
+            drop(p);
+            assert!(crate::mpv_player::wait_closed(Duration::from_secs(10)), "a player still closing");
+            assert!(!copy.exists(), "late {late}: the copy removed");
+        }
         // The players closed before the test ends, as at exit (`wait_closed`): mpv's threads cut
         // off by the end of the process crashed it now and then.
         assert!(crate::mpv_player::wait_closed(Duration::from_secs(10)), "a player still closing");

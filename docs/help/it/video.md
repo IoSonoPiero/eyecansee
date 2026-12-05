@@ -22,7 +22,7 @@ Fai doppio clic su un video, oppure selezionalo e premi **Invio**: si apre nel v
 
 ## Sottotitoli e lingua dell'audio
 
-Un video con i sottotitoli li mostra sopra l'immagine: le tracce di sottotitoli del file (un MKV, un MP4) e i file di sottotitoli accanto al video su questo computer, con lo stesso nome, `.srt`, `.ass`, `.ssa` o `.vtt` (per esempio `film.srt` o `film.it.srt` accanto a `film.mkv`).
+Un video con i sottotitoli li mostra sopra l'immagine: le tracce di sottotitoli del file (un MKV, un MP4) e i file di sottotitoli accanto al video con lo stesso nome, sul computer, su un telefono o su un server: `.srt`, `.ass`, `.ssa` o `.vtt` (per esempio `film.srt` o `film.it.srt` accanto a `film.mkv`).
 
 - Quando il video si apre, i sottotitoli sono nella lingua che hai scelto l'ultima volta; se il file non ce l'ha, nella traccia che il file segna come predefinita o forzata; altrimenti in quella nella lingua di EyeCanSee; altrimenti in un file di sottotitoli accanto al video. Se li hai spenti, restano spenti.
 - ![Sottotitoli](icon://captions), nella barra dopo la barra del tempo, apre il menu con **Spenti** e le tracce, per lingua e titolo; mentre i sottotitoli sono spenti è barrato, ![Sottotitoli spenti](icon://captions-off). **V** li spegne e li riaccende, e la barra di stato dice quale traccia è accesa.

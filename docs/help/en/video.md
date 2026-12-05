@@ -22,7 +22,7 @@ Double-click a video, or select it and press **Enter**: it opens in the viewer, 
 
 ## Subtitles and the language of the audio
 
-A video with subtitles shows them over the picture: the subtitle tracks of the file (an MKV, an MP4), and the subtitle files beside the video on this computer with the same name, `.srt`, `.ass`, `.ssa` or `.vtt` (for example `film.srt` or `film.it.srt` beside `film.mkv`).
+A video with subtitles shows them over the picture: the subtitle tracks of the file (an MKV, an MP4), and the subtitle files beside the video with the same name, on the computer, a phone or a server: `.srt`, `.ass`, `.ssa` or `.vtt` (for example `film.srt` or `film.it.srt` beside `film.mkv`).
 
 - When the video opens, the subtitles are in the language you chose last time; if the file has none in it, the track the file marks as default or forced; otherwise the one in the language of EyeCanSee; otherwise a subtitle file beside the video. If you turned them off, they stay off.
 - ![Subtitles](icon://captions), in the bar after the timeline, opens the menu with **Off** and the tracks, by language and title; while the subtitles are off it is crossed out, ![Subtitles off](icon://captions-off). **V** turns them off and on again, and the status bar says which track is on.

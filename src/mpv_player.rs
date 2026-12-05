@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 use eframe::egui::ColorImage;
 use image::RgbaImage;
 
+use std::path::PathBuf;
+
 use crate::mpv_tracks::Choice;
+use crate::subtitle_files::Beside;
 use crate::video_tracks::Track;
 use crate::mpv::{END_FILE_REASON_ERROR, EVENT_END_FILE, EVENT_FILE_LOADED, EVENT_SHUTDOWN, FORMAT_DOUBLE, FORMAT_FLAG, FORMAT_INT64, Input, Mpv};
 
@@ -31,6 +34,11 @@ struct State {
     chapters: Arc<Vec<Chapter>>,
     /// The file's tracks, with the subtitle files beside it, read once it is loaded (#193).
     tracks: Arc<Vec<Track>>,
+    /// Subtitle files copied from a phone or a server, given before the file was loaded: added
+    /// once it is (`Player::add_subtitles`).
+    waiting: Vec<(PathBuf, Beside)>,
+    /// The temporary copies of those files, removed once the player is closed.
+    copies: Vec<PathBuf>,
     /// Who asked for the frame shown at the video's own size (`Player::grab`).
     grab: Option<Grab>,
     /// The frames drawn are kept with their time, for the frames back (`video_back`).
@@ -305,6 +313,28 @@ impl Player {
         self.shared.state.lock().unwrap().tracks.clone()
     }
 
+    /// Subtitle files beside the video on a phone or a server, copied to this computer after it
+    /// opened (#193): added as tracks, at once or when the file is loaded, and turned on as at
+    /// opening (`choice`) when none is on. The copies go when the player closes.
+    pub fn add_subtitles(&self, files: Vec<(PathBuf, Beside)>, choice: &Choice) {
+        {
+            let mut st = self.shared.state.lock().unwrap();
+            st.copies.extend(files.iter().map(|(p, _)| p.clone()));
+            if !st.loaded {
+                st.waiting.extend(files);
+                return;
+            }
+        }
+        crate::mpv_tracks::add_beside(&self.mpv, &files);
+        let mut all = choice.beside.clone();
+        all.extend(files);
+        let tracks = crate::mpv_tracks::read(&self.mpv, &all);
+        if self.subtitle().is_none() && let Some(id) = crate::video_tracks::subtitle_at_open(&tracks, &choice.subtitles, &choice.app) {
+            self.set_subtitle(Some(id));
+        }
+        self.shared.change(|st| st.tracks = Arc::new(tracks));
+    }
+
     /// The file's chapters (#374): none until it is loaded.
     pub fn chapters(&self) -> Arc<Vec<Chapter>> {
         self.shared.state.lock().unwrap().chapters.clone()
@@ -456,6 +486,9 @@ impl Drop for Player {
             }
             Player::log_stats(&mpv, &shared);
             drop(mpv);
+            for copy in std::mem::take(&mut shared.state.lock().unwrap().copies) {
+                let _ = std::fs::remove_file(copy);
+            }
         });
         let mut all = CLOSING.lock().unwrap();
         all.retain(|t| !t.is_finished());
@@ -592,9 +625,12 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
         log!("video: {} chapters", chapters.len());
     }
     shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
-    // The subtitle files beside the video, then the tracks chosen (#193), before the first frame.
-    crate::mpv_tracks::add_beside(mpv, &choice.beside);
-    let tracks = crate::mpv_tracks::read(mpv, &choice.beside);
+    // The subtitle files beside the video, those copied from a phone or a server meanwhile too,
+    // then the tracks chosen (#193), before the first frame.
+    let mut beside = choice.beside.clone();
+    beside.extend(std::mem::take(&mut shared.state.lock().unwrap().waiting));
+    crate::mpv_tracks::add_beside(mpv, &beside);
+    let tracks = crate::mpv_tracks::read(mpv, &beside);
     start_tracks(mpv, seek);
     crate::mpv_tracks::set_at_open(mpv, &tracks, choice);
     shared.change(|st| st.tracks = Arc::new(tracks));
