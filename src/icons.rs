@@ -436,8 +436,15 @@ pub fn menu_icon(ui: &egui::Ui, icon: Option<Line>) -> egui::Image<'static> {
 }
 
 /// A menu item: icon, name, shortcut on the right.
-pub fn menu_item(ui: &egui::Ui, icon: Option<Line>, label: String, keys: String) -> egui::Button<'static> {
-    egui::Button::image_and_text(menu_icon(ui, icon), label).shortcut_text(keys)
+/// In the menus of the bar, with its letter (#322: `menu::keys_ui`).
+pub fn menu_item(ui: &egui::Ui, icon: Option<Line>, label: String, keys: String) -> impl egui::Widget + 'static {
+    let (text, letter) = crate::menu::keys_ui::text(ui, label);
+    let button = egui::Button::image_and_text(menu_icon(ui, icon), text).shortcut_text(keys);
+    move |ui: &mut egui::Ui| {
+        let r = ui.add(button);
+        crate::menu::keys_ui::note(ui, &r, letter, false);
+        r
+    }
 }
 
 /// Side of the icon in a small button.

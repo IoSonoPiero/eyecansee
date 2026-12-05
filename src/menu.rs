@@ -1,6 +1,7 @@
 //! Menu bar, toolbar and status bar.
 
 pub(crate) mod keys;
+pub(crate) mod keys_ui;
 
 use std::cell::Cell;
 
@@ -45,18 +46,20 @@ impl App {
         // As in most programs: XnView MP (Edit, Tools with the settings), Explorer and Dolphin
         // (Rename and Delete in File); no Go menu, as image viewers; Bookmarks as the browsers.
         // On more rows in a narrow window (`bar_rows`): Help was cut at 400 px.
+        keys_ui::start(ui.ctx());
         egui::MenuBar::new().ui(ui, |ui| crate::bar_rows::rows(ui, |ui| {
-            skip_tab(ui.menu_button(self.i18n.t("menu-file"), |ui| self.file_menu(ui, &act)).response);
-            skip_tab(ui.menu_button(self.i18n.t("menu-edit"), |ui| self.edit_menu(ui, &act)).response);
-            skip_tab(ui.menu_button(self.i18n.t("menu-image"), |ui| self.image_menu(ui, &act)).response);
-            skip_tab(ui.menu_button(self.i18n.t("menu-view"), |ui| self.view_menu(ui, &act)).response);
-            skip_tab(ui.menu_button(self.i18n.t("menu-bookmarks"), |ui| {
+            let t = |id| self.i18n.t(id);
+            skip_tab(keys_ui::bar_menu(ui, t("menu-file"), |ui| self.file_menu(ui, &act)));
+            skip_tab(keys_ui::bar_menu(ui, t("menu-edit"), |ui| self.edit_menu(ui, &act)));
+            skip_tab(keys_ui::bar_menu(ui, t("menu-image"), |ui| self.image_menu(ui, &act)));
+            skip_tab(keys_ui::bar_menu(ui, t("menu-view"), |ui| self.view_menu(ui, &act)));
+            skip_tab(keys_ui::bar_menu(ui, t("menu-bookmarks"), |ui| {
                 if let Some(a) = self.bookmark_items(ui, true) {
                     act.set(Some(a));
                 }
-            }).response);
-            skip_tab(ui.menu_button(self.i18n.t("menu-tools"), |ui| self.tools_menu(ui, &act)).response);
-            skip_tab(ui.menu_button(self.i18n.t("menu-help"), |ui| self.help_menu(ui, &act)).response);
+            }));
+            skip_tab(keys_ui::bar_menu(ui, t("menu-tools"), |ui| self.tools_menu(ui, &act)));
+            skip_tab(keys_ui::bar_menu(ui, t("menu-help"), |ui| self.help_menu(ui, &act)));
             crate::bar_rows::right_end(ui, "menu", |ui| {
                 // Left out of the guide's pictures, which it would date.
                 #[cfg(feature = "shots")]
@@ -83,6 +86,7 @@ impl App {
                 ((), (ui.min_rect().width() - version_width).max(0.0))
             });
         }));
+        keys_ui::finish(ui.ctx());
         if let Some(a) = act.take() {
             self.run(ui.ctx(), a);
         }
@@ -190,16 +194,16 @@ impl App {
         entry(ui, act, self.redo_thumbs_off(), item(t("menu-redo-thumbs"), String::new()), Act::RedoThumbs(None));
         entry(ui, act, self.grid_off(), item(t("menu-redo-all-thumbs"), t("key-shift-f5")), Act::RedoAllThumbs);
         ui.separator();
-        ui.menu_button((icons::menu_icon(ui, None), t("sort-by")), |ui| {
+        keys_ui::sub_menu(ui, icons::menu_icon(ui, None), t("sort-by"), |ui| {
             for by in settings::SortBy::ALL {
-                pick(act, ui.radio(self.settings.sort_by == by, t(by.label())), Act::Sort(by));
+                pick(act, keys_ui::radio(ui, self.settings.sort_by == by, t(by.label())), Act::Sort(by));
             }
             ui.separator();
-            pick(act, ui.checkbox(&mut self.settings.sort_desc.clone(), t("sort-desc")), Act::SortDesc);
+            pick(act, keys_ui::check(ui, self.settings.sort_desc, t("sort-desc")), Act::SortDesc);
         });
-        ui.menu_button((icons::menu_icon(ui, None), t("show-menu")), |ui| {
+        keys_ui::sub_menu(ui, icons::menu_icon(ui, None), t("show-menu"), |ui| {
             for show in settings::Show::ALL {
-                pick(act, ui.radio(self.settings.show == show, t(show.label())), Act::Show(show));
+                pick(act, keys_ui::radio(ui, self.settings.show == show, t(show.label())), Act::Show(show));
             }
         });
         // #350: only the names that match, as Ctrl+I in Dolphin and Gwenview.
@@ -210,13 +214,13 @@ impl App {
         let tick = if self.model.measure.on && self.measure_off().is_none() { "✔ " } else { "" };
         entry(ui, act, self.measure_off(), item(format!("{tick}{}", t("menu-measure")), "M".into()), Act::Measure);
         ui.add_enabled_ui(!viewing, |ui| {
-            let r = ui.menu_button((icons::menu_icon(ui, None), t("menu-meta")), |ui| {
+            let r = keys_ui::sub_menu(ui, icons::menu_icon(ui, None), t("menu-meta"), |ui| {
                 for g in meta::Group::ALL {
                     let label = self.i18n.t(&format!("meta-{}", g.key()));
-                    pick(act, ui.checkbox(&mut self.meta_shown(g), label), Act::Meta(g));
+                    pick(act, keys_ui::check(ui, self.meta_shown(g), label), Act::Meta(g));
                 }
             });
-            r.response.on_disabled_hover_text(t("tb-off-viewer"));
+            keys_ui::greyed(r, t("tb-off-viewer"));
         });
     }
 
@@ -384,7 +388,7 @@ fn entry(ui: &mut egui::Ui, act: &Cell<Option<Act>>, off: Option<String>, (label
     let button = icons::menu_item(ui, a.icon(), label, keys);
     let r = ui.add_enabled(off.is_none(), button);
     pick(act, match off {
-        Some(why) => r.on_disabled_hover_text(why),
+        Some(why) => keys_ui::greyed(r, why),
         None => crate::browser::with_about(ui, r, &a),
     }, a);
 }

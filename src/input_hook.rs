@@ -34,6 +34,8 @@ impl App {
         self.forget_stale_clip(&raw_input.events);
         browser::menu_clicks(ctx, raw_input);
         box_keys::f6(ctx, raw_input);
+        // Alt, F10 and the keys of the bar of the menus while it has the keyboard (#322).
+        self.menu_keys(ctx, raw_input);
         if self.asking_keys(ctx, raw_input) || self.box_keys(ctx, raw_input) {
             return;
         }

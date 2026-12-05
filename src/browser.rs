@@ -43,14 +43,14 @@ pub(crate) fn context_menu(ui: &mut Ui, items: Vec<MenuItem>) -> Option<Act> {
     for item in items {
         match item {
             Some((label, _, Act::Submenu(sub))) => {
-                ui.menu_button((crate::icons::menu_icon(ui, None), label), |ui| {
+                crate::menu::keys_ui::sub_menu(ui, crate::icons::menu_icon(ui, None), label, |ui| {
                     if let Some(a) = context_menu(ui, sub) {
                         chosen = Some(a);
                     }
                 });
             }
             Some((label, keys, Act::Off(why))) => {
-                ui.add_enabled(false, crate::icons::menu_item(ui, None, label, keys)).on_disabled_hover_text(why);
+                crate::menu::keys_ui::greyed(ui.add_enabled(false, crate::icons::menu_item(ui, None, label, keys)), why);
             }
             Some((label, keys, act)) => {
                 let r = ui.add(crate::icons::menu_item(ui, act.icon(), label, keys));

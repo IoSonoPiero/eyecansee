@@ -56,6 +56,23 @@ impl I18n {
         Self { bundle: bundle(code, ftl), fallback: bundle(LANGS[0].0, LANGS[0].1), code }
     }
 
+    /// #322: the letters of the menus' entries (`letter-<id> = F`), each with the text of `<id>`
+    /// (both texts of the entries that say cut or copy, `$cut`).
+    pub fn menu_letters(&self) -> Vec<(String, char)> {
+        let ftl = LANGS.iter().find(|l| l.0 == self.code).map_or(LANGS[0].1, |l| l.1);
+        let mut letters = Vec::new();
+        for id in ftl.lines().filter_map(|l| l.split_once(" =").map(|(id, _)| id.trim())) {
+            let (Some(of), Some(c)) = (id.strip_prefix("letter-"), self.t(id).chars().next()) else { continue };
+            for cut in ["yes", "no"] {
+                let text = self.t_args(of, &[("cut", cut)]);
+                if !letters.contains(&(text.clone(), c)) {
+                    letters.push((text, c));
+                }
+            }
+        }
+        letters
+    }
+
     pub fn t(&self, id: &str) -> String {
         self.t_args(id, &[])
     }

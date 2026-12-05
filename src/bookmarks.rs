@@ -156,7 +156,7 @@ impl App {
             let have = self.here_kept();
             let add = t(if self.viewing.is_some() { "bm-add-image" } else { "bm-add-folder" });
             let r = ui.add_enabled(self.loader.is_some() && !have, icons::menu_item(ui, None, add, String::new()));
-            if r.on_disabled_hover_text(t(if have { "bm-already" } else { "tb-off-no-folder" })).clicked() {
+            if crate::menu::keys_ui::greyed(r, t(if have { "bm-already" } else { "tb-off-no-folder" })).clicked() {
                 chosen = Some(Act::AddBookmark(None));
             }
         }
