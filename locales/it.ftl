@@ -1125,6 +1125,7 @@ section-open = non riempito: il modello non è chiuso
 cad-model = Modello
 cad-units = unità
 keys-button = Tasti
+keys-group-now = Adesso
 keys-group-move = Spostarsi
 keys-group-select = Selezionare e cercare
 keys-group-files = File

@@ -1,6 +1,6 @@
 # Scorciatoie da tastiera
 
-Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo, e quelli di una finestra aperta sopra finché è aperta; questa pagina li ha tutti.
+Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo, e, in cima sotto **Adesso**, quelli di una finestra aperta sopra finché è aperta; questa pagina li ha tutti.
 
 ## Ovunque
 

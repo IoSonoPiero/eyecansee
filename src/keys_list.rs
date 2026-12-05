@@ -18,18 +18,14 @@ impl App {
     /// other (a tool of the editor, then the keys of every tool). The grid's in groups with a
     /// title, in two columns (Piero, 5/12); a list taller than the room in more columns, as many
     /// as let every row be seen (`keys_layout`); only what fits in no way scrolls (#331).
-    /// After the list of the screen, the keys of the windows open over it, while they are open
-    /// (Piero, 29/11: the Keys list says what is being done). While typing in the address bar its
-    /// Tab and Esc come first (#380): after the grid's long list they were out of sight.
+    /// First, in the group "Now", the keys of what is open over the screen, while it is open
+    /// (`now_keys`).
     pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar_top: f32) {
-        let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
-        // The box of the copies left to a phone has a control too (Close), not a job's.
-        let boxed = self.phone_left_box.is_some();
-        let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
-        let windows = window_keys(jobs, boxed, self.help.open, self.options, self.asking());
-        let ids: Vec<&str> = typing.then_some("hint-address").into_iter().chain(ids.iter().copied()).chain(windows).collect();
+        let now = self.now_keys(ctx);
+        let groups = self.shown_groups(&now, ids);
+        // Its own scroll for each list (below).
+        let ids: Vec<&str> = now.iter().chain(ids).copied().collect();
         let ids = ids.as_slice();
-        let groups = self.keys_groups(ids);
         let prefer = if groups.iter().filter(|g| g.title.is_some()).count() > 1 { 2 } else { 1 };
         // Only above the status bar, whatever lies under it. Placed from the bottom of the window,
         // with an error shown under the bar the list came down over the Keys button and took the
@@ -55,6 +51,25 @@ impl App {
                 ScrollArea::vertical().id_salt(ids).max_height(room.y).min_scrolled_height(room.y).show(ui, |ui| keys_layout::draw(ui, &list));
             });
         });
+    }
+
+    /// The lists of the keys of what is open over the screen, while it is open (Piero, 29/11: the
+    /// Keys list says what is being done): the address bar while typing in it (its Tab and Esc,
+    /// #380), a job under way in a corner (F6), the guide, the Options, a window that asks.
+    fn now_keys(&self, ctx: &egui::Context) -> Vec<&'static str> {
+        let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
+        // The box of the copies left to a phone has a control too (Close), not a job's.
+        let boxed = self.phone_left_box.is_some();
+        let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
+        typing.then_some("hint-address").into_iter().chain(window_keys(jobs, boxed, self.help.open, self.options, self.asking())).collect()
+    }
+
+    /// The groups of the keys window: first "Now" with the lists `now`, only when it has a key
+    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`).
+    pub(crate) fn shown_groups(&self, now: &[&str], ids: &[&str]) -> Vec<Group> {
+        let rows: Vec<(String, String)> = now.iter().flat_map(|id| self.list_rows(id)).collect();
+        let now = (!rows.is_empty()).then(|| Group { title: Some(self.i18n.t("keys-group-now")), rows });
+        now.into_iter().chain(self.keys_groups(ids)).collect()
     }
 
     /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
@@ -394,6 +409,46 @@ mod tests {
         assert!(h.app.names.jump.is_some(), "the box of the letters not open");
         let letters = at(&h, "↓ ↑ con la casella delle lettere aperta").expect("the keys of the box of the letters");
         assert!(letters.y > at(&h, "Selezionare e cercare").unwrap().y && at(&h, "↓ ↑ → ← nelle cartelle a sinistra").is_none(), "the keys of the box not in Selecting, or those of the panel still there");
+    }
+
+    /// Piero, 5/12 evening: the keys of what is open (the guide, the address bar while typing)
+    /// in the group "Now", first in the list; no "Now" while nothing is open.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn now_only_with_something_open() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui;
+        if own_folder("keys_list::tests::now_only_with_something_open") {
+            return;
+        }
+        let mut h = Harness::new(&folder("keys-now", &["a.png"]));
+        h.app.i18n = crate::i18n::I18n::new("it");
+        h.size = egui::vec2(2560.0, 1337.0);
+        (h.keep_painted, h.app.keys_open) = (true, true);
+        let at = |h: &Harness, text: &str| {
+            let list = h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys")))?;
+            h.painted.iter().find(|(t, r)| t == text && list.contains_rect(*r)).map(|(_, r)| r.left_top())
+        };
+        let frames = |h: &mut Harness| (0..3).for_each(|_| h.frame(Vec::new()));
+        frames(&mut h);
+        assert!(at(&h, "Spostarsi").is_some() && at(&h, "Adesso").is_none(), "nothing open: no Now");
+        let first = |h: &Harness, what: &str| {
+            let now = at(h, "Adesso").unwrap_or_else(|| panic!("{what}: no Now"));
+            let titles = ["Spostarsi", "Selezionare e cercare", "File", "Immagini", "Altro"].map(|t| at(h, t).unwrap());
+            assert!(titles.iter().all(|t| now.y < t.y || now.x < t.x - 100.0), "{what}: Now not first {now:?} {titles:?}");
+        };
+        h.app.help.open = true;
+        frames(&mut h);
+        first(&h, "the guide open");
+        assert!(at(&h, "chiude la guida").is_some(), "the guide's keys");
+        h.app.help.open = false;
+        h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+        frames(&mut h);
+        first(&h, "typing an address");
+        assert!(at(&h, "chiude la guida").is_none(), "the guide's keys, closed");
+        h.blur();
+        frames(&mut h);
+        assert!(at(&h, "Adesso").is_none(), "out of the field: no Now");
     }
 
     /// The long lists of the viewer and of the editor (TK), in both languages: in a low window

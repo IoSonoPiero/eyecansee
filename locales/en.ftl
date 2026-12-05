@@ -1115,6 +1115,7 @@ section-open = not filled: the model is not closed
 cad-model = Model
 cad-units = units
 keys-button = Keys
+keys-group-now = Now
 keys-group-move = Moving
 keys-group-select = Selecting and finding
 keys-group-files = Files

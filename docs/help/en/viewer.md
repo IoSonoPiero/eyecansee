@@ -64,7 +64,7 @@ A picture opens fitted to the window, and a small picture at its real size, not 
 
 At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a picture, the zoom with its buttons and slider (see Zooming, above).
 
-The **Keys** button on the right lists the keys of what you are looking at (a picture, a video, a 3D model or a CAD drawing), and those to move to another file and to leave; with a window open over it (a job under way, the guide, the Options), that window's keys too. The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
+The **Keys** button on the right lists the keys of what you are looking at (a picture, a video, a 3D model or a CAD drawing), and those to move to another file and to leave; with a window open over it (a job under way, the guide, the Options), that window's keys too, at the top under **Now**. The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
 
 ## The toolbar in the viewer
 
