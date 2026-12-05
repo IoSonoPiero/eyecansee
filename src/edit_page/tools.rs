@@ -215,7 +215,7 @@ impl App {
             && let Some(n) = w.too_big.as_ref().and_then(|r| r.try_recv().ok())
         {
             w.too_big = None;
-            w.note = Some((i18n.t_args("edit-copy-too-large", &[("size", &mib(n))]), ui.input(|i| i.time) + 12.0));
+            w.note = Some((copy_too_large(i18n, n), ui.input(|i| i.time) + 12.0));
         }
         ui.horizontal(|ui| {
             ui.label(crate::source::name(&w.path));
@@ -316,6 +316,11 @@ fn shown_zoom(scale: f32, ppp: f32) -> f32 {
 /// Bytes in MiB, one decimal.
 fn mib(bytes: usize) -> String {
     format!("{:.1}", bytes as f64 / 1_048_576.0)
+}
+
+/// The status bar's note for a copy of `bytes` too large for other programs (X11).
+fn copy_too_large(i18n: &I18n, bytes: usize) -> String {
+    i18n.t_args("edit-copy-too-large", &[("size", &mib(bytes))])
 }
 
 /// The hint of the status bar: the eyedropper's while picking, else the tool's.
