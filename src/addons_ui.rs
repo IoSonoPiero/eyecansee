@@ -57,6 +57,12 @@ pub(crate) fn started(dl: &Slot) -> bool {
     dl.is_some()
 }
 
+/// Something to download now: missing or older, and no download of it under way (a failed one
+/// can go again). Download on the first-start page is on only while a ticked card is like this.
+pub(crate) fn can_download(have: &Have, dl: &Slot) -> bool {
+    offers(have) && state(dl).idle()
+}
+
 /// Where a download of Download and close is (`first_start::ended`). A slot emptied counts as
 /// arrived: the video and CAD engines empty theirs only once theirs has arrived and is in use.
 pub(crate) fn download(dl: &Slot) -> crate::first_start::Download {
@@ -299,6 +305,20 @@ pub(crate) mod tests {
         assert_eq!(download(&slot), Download::Arrived);
         assert_eq!(download(&None), Download::Arrived);
         assert!(!started(&None));
+    }
+
+    /// Download of the first-start page (Piero, 5/12): off while the card downloads, on again
+    /// when its download failed, off when there is nothing to download.
+    #[test]
+    fn download_is_off_while_it_downloads() {
+        let d = std::sync::Arc::new(crate::component::Download::default());
+        let slot: Slot = Some(d.clone());
+        assert!(can_download(&Have::Missing, &None), "not started");
+        assert!(!can_download(&Have::Missing, &slot), "under way");
+        *d.result.lock().unwrap() = Some(Err("x".into()));
+        assert!(can_download(&Have::Missing, &slot), "failed: Download again");
+        assert!(can_download(&Have::Older, &None), "an update");
+        assert!(!can_download(&Have::Downloaded, &None), "already here");
     }
 
     pub(crate) fn frame(ctx: &egui::Context, events: Vec<egui::Event>, mut draw: impl FnMut(&mut egui::Ui)) {

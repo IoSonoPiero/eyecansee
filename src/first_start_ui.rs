@@ -336,7 +336,7 @@ impl App {
                     Page::Addons => addons(ui, &mut open.rows, downloads, i18n, paged),
                 }
             });
-            press = footer(ui, open, i18n);
+            press = footer(ui, open, download_on(&open.rows, downloads), i18n);
         });
         press
     }
@@ -502,6 +502,12 @@ struct Button {
     main: bool,
 }
 
+/// Download is on with a ticked card that can go now: off while it downloads, on again when a
+/// download failed (Piero, 5/12).
+fn download_on(rows: &[(Addon, Have, bool)], downloads: &Downloads) -> bool {
+    rows.iter().any(|r| r.2 && crate::addons_ui::can_download(&r.1, downloads.get(r.0.component.kind)))
+}
+
 /// The buttons of page `n` of `of`, from the left: Skip and Next, with Back between them on a
 /// page in the middle, or Back, Download and Done on the last page (Piero, 21/11: Skip there
 /// would be Done).
@@ -541,7 +547,7 @@ fn band(ui: &mut egui::Ui, row: impl FnOnce(&mut egui::Ui)) {
 /// Each page opens with its main button highlighted (#311): Enter and Space press the one
 /// highlighted, Tab and the arrows move as egui moves them, in the order they are drawn: the
 /// buttons from the left, as on screen, also to the choices of the page.
-fn footer(ui: &mut egui::Ui, open: &mut Open, i18n: &crate::i18n::I18n) -> Option<Press> {
+fn footer(ui: &mut egui::Ui, open: &mut Open, ready: bool, i18n: &crate::i18n::I18n) -> Option<Press> {
     let (n, of) = (open.page + 1, open.plan.pages.len());
     let mut press = None;
     band(ui, |ui| {
@@ -549,7 +555,7 @@ fn footer(ui: &mut egui::Ui, open: &mut Open, i18n: &crate::i18n::I18n) -> Optio
             dots(ui, n, of);
             ui.weak(i18n.t_args("first-start-count", &[("n", &n.to_string()), ("of", &of.to_string())]));
         }
-        let drawn = buttons(n, of, open.rows.iter().any(|r| r.2));
+        let drawn = buttons(n, of, ready);
         let make = |ui: &egui::Ui, b: &Button| {
             let text = i18n.t(b.text);
             let button = if b.main { crate::theme::main_button(ui, text) } else { egui::Button::new(text) };
@@ -752,6 +758,25 @@ mod tests {
         assert!(open.leave(&downloads), "its download has arrived");
         *download.result.lock().unwrap() = Some(Err("x".into()));
         assert!(open.leave(&downloads), "its download failed: the card stays ticked and Done closes (Piero, 22/11)");
+    }
+
+    /// Download is off while the ticked card downloads, and on again when its download failed
+    /// (Piero, 5/12: before, it stayed on until the add-ons had arrived).
+    #[test]
+    fn download_is_off_while_the_ticked_one_downloads() {
+        let mut rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
+        let Some(first) = rows.first_mut() else { return };
+        first.2 = true;
+        let kind = first.0.component.kind;
+        let mut downloads = Downloads::default();
+        assert!(download_on(&rows, &downloads), "ticked, not started");
+        let d = std::sync::Arc::new(crate::component::Download::default());
+        *downloads.slot(kind).expect("a slot for each add-on") = Some(d.clone());
+        assert!(!download_on(&rows, &downloads), "off while it downloads");
+        *d.result.lock().unwrap() = Some(Err("x".into()));
+        assert!(download_on(&rows, &downloads), "on again after a failure");
+        rows[0].1 = Have::Downloaded;
+        assert!(!download_on(&rows, &downloads), "off once it is here");
     }
 
     /// Skip and Next on the first page; Back, Download and Done on the last, without Back when
