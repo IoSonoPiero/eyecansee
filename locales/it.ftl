@@ -552,6 +552,10 @@ phone-left-cut-short = { $n ->
     [one] Copia annullata rimasta a metà sul telefono: **{ $name }**.
    *[other] **{ $n }** copie annullate rimaste a metà sul telefono.
 }
+phone-left-title = { $n ->
+    [one] Copia annullata sul telefono
+   *[other] Copie annullate sul telefono
+}
 status-phone-working = Il telefono sta { $what ->
         [move] spostando
        *[other] copiando

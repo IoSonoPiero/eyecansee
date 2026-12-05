@@ -274,6 +274,7 @@ impl App {
         self.paste_window(ctx);
         self.transfer_window(ctx);
         self.undo_files_window(ctx);
+        self.phone_left_window(ctx);
         self.quit_phone_window(ctx);
         self.export_window(ctx);
         self.rename_window(ctx);

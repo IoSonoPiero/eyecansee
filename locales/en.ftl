@@ -554,6 +554,10 @@ phone-left-cut-short = { $n ->
     [one] Cancelled copy cut short, still on the phone: **{ $name }**.
    *[other] **{ $n }** cancelled copies cut short, still on the phone.
 }
+phone-left-title = { $n ->
+    [one] Cancelled copy on the phone
+   *[other] Cancelled copies on the phone
+}
 status-phone-working = The phone is { $what ->
         [move] moving
        *[other] copying

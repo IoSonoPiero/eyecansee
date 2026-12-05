@@ -75,6 +75,7 @@ impl App {
             turn: Default::default(),
             turn_steps: Default::default(),
             files_undo: Default::default(),
+            phone_left_box: None,
             save_ready: None,
             save_big: None,
             ffmpeg_ask: None,
