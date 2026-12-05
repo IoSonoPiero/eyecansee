@@ -124,6 +124,23 @@ pub const OCCT: Option<Component> = Some(Component {
 #[cfg(not(all(windows, feature = "magick")))]
 pub const MAGICK: Option<Component> = None;
 
+/// ImageMagick 7.1.2-34 for Windows, the official build (`IM_VERSION` of
+/// `.github/actions/windows-deps`), with the Microsoft runtime it needs, all in one folder
+/// (`tools/magick-component.ps1`): MagickWand is the file looked for.
+/// PROVISIONAL (6/12/2026): the archive is not made yet; its SHA-256 and size are placeholders,
+/// so a download is refused (`download-sha-mismatch`) until they are written from the real file.
+#[cfg(all(windows, feature = "magick"))]
+pub const MAGICK: Option<Component> = Some(Component {
+    kind: "magick",
+    version: "7.1.2-34-1",
+    file: "CORE_RL_MagickWand_.dll",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-34-1.tar.gz",
+    archive: true,
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    size: 17_400_000,
+    shown: "1.0",
+});
+
 /// Where components go: the app's data folder (`%LOCALAPPDATA%\eyecansee\components` on Windows,
 /// `~/.local/share/eyecansee/components` on Linux, `~/.var/app/<id>/data/eyecansee/components` in
 /// the Flatpak, whose `XDG_DATA_HOME` main.rs points at the host's for the trash).
@@ -762,6 +779,41 @@ mod tests {
             let m = crate::occt::read(&std::fs::read(&f).unwrap(), &f).unwrap();
             println!("{f}: {} triangles", m.tris.len());
         }
+    }
+
+    /// As `component_live`, for the additional formats (ImageMagick, Windows, #389): downloaded,
+    /// checked, loaded from the add-on's folder (run alone, before anything loads ImageMagick from
+    /// elsewhere), a PNG turned into a MIFF and read back through its coders, and every file of
+    /// `EYECANSEE_MAGICK_FILES` (a folder: `notes/test-files/formati`) opened.
+    #[cfg(all(windows, feature = "magick"))]
+    #[test]
+    #[ignore = "downloads the real component"]
+    fn magick_component_live() {
+        let Some(c) = MAGICK else { return };
+        let done = AtomicU64::new(0);
+        install(&c, &done).unwrap();
+        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        assert!(crate::decode::magick_present(), "loaded from {:?}", path(&c));
+        crate::decode::magick_init().unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(8, 6).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let wand = magick_rust::MagickWand::new();
+        wand.read_image_blob(&png).unwrap();
+        let miff = wand.write_image_blob("miff").unwrap();
+        assert_eq!(crate::decode::decode_full(&miff, "a.miff").unwrap().width(), 8);
+        let Some(dir) = std::env::var_os("EYECANSEE_MAGICK_FILES") else { return };
+        let mut failed = Vec::new();
+        for f in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            let name = f.to_string_lossy().into_owned();
+            if crate::decode::is_magick(&name) {
+                let r = crate::decode::decode_full(&std::fs::read(&f).unwrap(), &name);
+                println!("{name}: {:?}", r.as_ref().map(|i| (i.width(), i.height())));
+                if r.is_err() {
+                    failed.push(name);
+                }
+            }
+        }
+        assert!(failed.is_empty(), "not opened: {failed:?}");
     }
 
     /// A components' folder of its own for one test, in the temporary folder: never the real one.

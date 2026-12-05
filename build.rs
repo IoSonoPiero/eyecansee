@@ -12,6 +12,7 @@ fn main() {
     if test_copy && std::env::var_os("GITHUB_ACTIONS").is_some() {
         panic!("the test copy (feature test-copy) is never built on GitHub Actions");
     }
+    delay_magick();
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
@@ -21,5 +22,19 @@ fn main() {
         res.set("FileDescription", if test_copy { "EyeCanSee prova" } else { "EyeCanSee" });
         res.set("ProductName", "EyeCanSee");
         res.compile().expect("Windows resources (icon)");
+    }
+}
+
+/// On Windows ImageMagick is an add-on downloaded when needed (#389): the program is linked to its
+/// two main libraries with delayed loading, so it starts without them; `magick_win` loads them
+/// from the add-on's folder before the first call. Decided by the target (MSVC), not by the
+/// system that builds.
+fn delay_magick() {
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") && std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
+    if windows && std::env::var_os("CARGO_FEATURE_MAGICK").is_some() {
+        for dll in ["CORE_RL_MagickWand_.dll", "CORE_RL_MagickCore_.dll"] {
+            println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+        }
+        println!("cargo:rustc-link-arg=delayimp.lib");
     }
 }

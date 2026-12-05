@@ -117,6 +117,8 @@ mod loader;
 mod log_options;
 mod logging;
 mod magick_addon;
+#[cfg(all(windows, feature = "magick"))]
+mod magick_win;
 mod menu;
 mod messages;
 mod notice_list;
