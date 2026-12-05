@@ -38,7 +38,7 @@ pub(crate) enum Close {
 /// seconds (`mtp::working_long`: a small file is done before, and the copy stops at its end);
 /// `confirmed`, "Close EyeCanSee" was answered already to the phone's question; `cancelled`, the
 /// copy is cancelled already (Cancel in its box, or "Close EyeCanSee" answered to the question of
-/// the copy), and nothing is left to ask.
+/// the copy: both set its `cancel`), and nothing is left to ask.
 pub(crate) fn on_close(working: bool, confirmed: bool, cancelled: bool) -> Close {
     match () {
         _ if confirmed => Close::Now,
@@ -121,7 +121,9 @@ impl App {
             }
             return;
         }
-        let cancelled = p.cancel.load(Ordering::Relaxed) || self.quit_after_transfer;
+        // The copy's own flag: `quit_after_transfer` can outlive a close that did not happen (the
+        // viewer takes the ✕ back to the grid), and would make the next copy cancelled unasked.
+        let cancelled = p.cancel.load(Ordering::Relaxed);
         match on_close(working.is_some(), self.quit_phone.confirmed.is_some(), cancelled) {
             Close::Now => log!("close during a copy: asked again after the answer, closing now"),
             Close::Ask => {
@@ -240,7 +242,12 @@ mod tests {
             let removed = say("the one cut short is removed", "quello a metà viene tolto");
             let finished = say("is finished and stays", "viene finito e resta");
             let originals = say("originals not yet deleted stay", "originali non ancora cancellati restano");
-            assert!(ask("copy", "other").contains(&removed), "{lang}: {}", ask("copy", "other"));
+            // Piero's words for a copy on this computer or a server (5/12), as they are.
+            let piero = say(
+                "A copy is still in progress. If you close now it is cancelled: the files already copied stay, the one cut short is removed.",
+                "Una copia è ancora in corso. Se chiudi adesso viene annullata: i file già copiati restano, quello a metà viene tolto.",
+            );
+            assert_eq!(ask("copy", "other"), piero, "{lang}");
             assert!(ask("copy", "phone").contains(&finished), "{lang}: {}", ask("copy", "phone"));
             assert!(ask("copy", "removed").contains(&say("removes that copy", "toglie quella copia")), "{lang}");
             assert!(ask("copy", "kept").contains(&say("which stays", "che resta")), "{lang}");
@@ -304,6 +311,13 @@ mod tests {
         assert!(!closes(&h) && !h.app.quit_after_transfer, "the program closed at the end of the copy after Keep waiting");
         h.frame(Vec::new());
         assert!(!closes(&h) && h.app.quit_phone.asking.is_none());
+        // A copy after a close that did not happen (the viewer took it back to the grid, the flag
+        // left on) asks too: it is not cancelled unasked.
+        let p = Arc::new(crate::transfer::Progress::default());
+        h.app.transfer = Some((p.clone(), false, h.app.base.clone(), h.app.dir.clone()));
+        h.app.quit_after_transfer = true;
+        assert!(!h.close() && h.app.quit_phone.asking.is_some(), "the next copy: no question");
+        h.key(Key::Escape);
 
         // A move: Close EyeCanSee, the other button, cancels it and closes at its end, not before
         // (closed in the middle, a file cut short would stay half written).
@@ -322,6 +336,7 @@ mod tests {
         h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
         h.frame(Vec::new());
         assert!(closes(&h), "not closed when the move let go");
+        assert!(h.close(), "the window held the close after the move let go");
     }
 
     /// The app with a paste the phone copies inside one storage, one file of 6 GB under way.
