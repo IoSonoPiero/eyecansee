@@ -35,7 +35,7 @@ Un video con i sottotitoli li mostra sopra l'immagine: le tracce di sottotitoli 
 
 ## Salvare un fotogramma come immagine
 
-**Ctrl + Maiusc + S**, ![Salva il fotogramma come…](icon://file-output) **Salva il fotogramma come…** nella barra strumenti, o la stessa voce nel menu File e nel menu del clic destro, mettono in pausa il video e aprono [Salva come](save-as.md) con il fotogramma mostrato, alle dimensioni del video e ruotato come lo vedi, con i sottotitoli se sono accesi. Lì scegli formato, opzioni e nome; il nome proposto è quello del video con il tempo del fotogramma (per esempio `clip 1m02s345.jpg`). Dopo il salvataggio il visore resta sul video, in pausa.
+**Ctrl + Maiusc + S**, ![Salva il fotogramma come…](icon://file-output) **Salva il fotogramma come…** nella barra strumenti, o la stessa voce nel menu File e nel menu del clic destro, mettono in pausa il video e aprono [Salva come](save-as.md) con il fotogramma mostrato, alle dimensioni del video e ruotato come lo vedi, con i sottotitoli se sono accesi: la casella **Con i sottotitoli** sotto i metadati li toglie, e la scelta resta fino alla chiusura di EyeCanSee. Lì scegli formato, opzioni e nome; il nome proposto è quello del video con il tempo del fotogramma (per esempio `clip 1m02s345.jpg`). Dopo il salvataggio il visore resta sul video, in pausa.
 
 Con **Metadati** su **Tutti** l'immagine tiene ciò che il video dice di sé: la fotocamera, la data e l'ora di quel fotogramma e il luogo (la traccia della dashcam in quel momento, la posizione scritta nel video o il punto di partenza di un drone). **Tutti tranne il luogo** lascia fuori il luogo.
 

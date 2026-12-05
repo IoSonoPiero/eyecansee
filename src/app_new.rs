@@ -145,6 +145,7 @@ impl App {
             update_note: None,
             convert: None,
             save_as_format: None,
+            frame_without_subtitles: false,
             editor: None,
             animated: Default::default(),
             frames: Default::default(),

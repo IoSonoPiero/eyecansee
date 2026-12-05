@@ -922,6 +922,7 @@ convert-error = Impossibile convertire: { $detail }
 convert-actual = 100% (trascina le immagini per spostarti)
 convert-pixels = { $w } × { $h } pixel
 convert-frame-at = fotogramma a { $time }
+save-frame-subtitles = Con i sottotitoli
 convert-turned = { $turn ->
     [cw] ruotata di 90° in senso orario nel visore
     [half] ruotata di 180° nel visore

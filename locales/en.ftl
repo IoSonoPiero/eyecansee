@@ -924,6 +924,7 @@ convert-error = Cannot convert: { $detail }
 convert-actual = 100% (drag the images to move around)
 convert-pixels = { $w } × { $h } pixels
 convert-frame-at = frame at { $time }
+save-frame-subtitles = With the subtitles
 convert-turned = { $turn ->
     [cw] rotated 90° clockwise in the viewer
     [half] rotated 180° in the viewer

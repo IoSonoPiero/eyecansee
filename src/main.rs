@@ -494,6 +494,8 @@ struct App {
     convert: Option<convert::Window>,
     /// The format of the last Save as…, proposed by the next one while the program is open.
     save_as_format: Option<encode::Format>,
+    /// Save frame without the subtitles shown, as chosen last (#193): until EyeCanSee closes.
+    frame_without_subtitles: bool,
     /// Rotate and crop, a page of its own.
     editor: Option<edit_page::Window>,
     /// Images found animated or with several pages, by the viewer or from their start (`edit_page::Animated`): the editor is off for them.

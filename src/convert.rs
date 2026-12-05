@@ -65,6 +65,9 @@ pub struct Window {
     frame: Option<f64>,
     /// The number of the picture this page asked for (`ask`): another is not its own (#200).
     pub(crate) asked: u64,
+    /// The frame of a video with its subtitles on (#193): whether they are in it (the box With
+    /// the subtitles); `None`: no subtitles shown, no box.
+    subtitles: Option<bool>,
     /// Opened from the editor with a cover box on the image: the metadata row says when the photo
     /// still records where it was taken (#359).
     pub(crate) covered: bool,
@@ -123,6 +126,7 @@ impl Window {
             from_viewer: false,
             frame: None,
             asked: ask(),
+            subtitles: None,
             covered: false,
         }
     }
@@ -140,7 +144,9 @@ impl crate::App {
         // A video in the viewer: its frame, paused (already turned as shown).
         let mut w = Window::new(path.clone());
         let frame = if crate::decode::is_played(&path) {
-            let Some(at) = self.convert_frame(&path, w.asked) else { return };
+            // With the subtitles on, with them or not as chosen last (#193).
+            w.subtitles = self.player_of(&path).and_then(|p| p.subtitle()).map(|_| !self.frame_without_subtitles);
+            let Some(at) = self.convert_frame(&path, w.asked, w.subtitles != Some(false)) else { return };
             Some(at)
         } else {
             None
@@ -165,6 +171,10 @@ impl crate::App {
         let Some(w) = &mut self.convert else { return };
         if let Err(e) = &r {
             log!("{}", failed_line("save as: read", &w.path, "", e));
+        }
+        // A frame grabbed again (the box of the subtitles, #193): encoded again.
+        if w.original.is_some() {
+            w.encoded_with = None;
         }
         // A JPEG: its own quality and subsampling proposed, 90 and 4:2:0 when they cannot be read.
         if let Some((q, chroma)) = r.as_ref().ok().and_then(|(o, ..)| o.jpeg) {
@@ -298,7 +308,14 @@ impl crate::App {
         let (dir, final_name) = self.convert_dest(&w);
         let mut open = page_header(ui, &self.i18n.t("convert-title"));
         let shown = crate::navigation::shown(w.dest_base(&self.base), &dir);
+        let subtitles = w.subtitles;
         let press = self.convert_body(ui, &mut w, &final_name, &shown);
+        // The box of the subtitles changed: the frame grabbed again, the choice kept (#193).
+        if w.subtitles != subtitles && let Some(with) = w.subtitles {
+            self.frame_without_subtitles = !with;
+            w.asked = ask();
+            self.convert_frame(&w.path.clone(), w.asked, with);
+        }
         // Cancel does what Esc does: from the editor, back to the drawing (issue #106).
         if press == Some(Press::Cancel) {
             open = false;
@@ -473,6 +490,9 @@ impl crate::App {
                 let image = &original.0.image;
                 format_options(ui, &mut w.options, image.color().has_alpha(), image.width().max(image.height()) > crate::encode::ICO_SIDE, i18n);
                 meta_options(ui, &mut w.options, (&original.0, w.covered), i18n);
+                if let Some(with) = &mut w.subtitles {
+                    ui.checkbox(with, t("save-frame-subtitles"));
+                }
                 // The other frames or pages are not in the new file (as Convert… says, leaving them out).
                 if w.place.is_none() && self.animated.contains(&w.path) {
                     ui.label(crate::theme::alert(t("convert-first-only")));
