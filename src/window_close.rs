@@ -148,6 +148,8 @@ impl App {
         }
         self.settings.save();
         crate::mtp::Phone::let_go_all();
+        // After "Close EyeCanSee": the copies the phone goes on with, to remove later (#354).
+        crate::mtp::at_exit();
         // The player first, so that mpv lets its files go before the copies are removed.
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));

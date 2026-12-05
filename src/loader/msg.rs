@@ -51,6 +51,9 @@ pub enum Msg {
     PasteCheck(u64, Result<(String, Vec<(String, String)>), source::Error>),
     /// End of a copy or move: source items that went away, outcome.
     Pasted(Vec<String>, Result<(), source::Error>),
+    /// Copies left to the phone after Cancel, removed or found cut short when the phone was
+    /// listed again (`phone_left::tidy`, #354).
+    PhoneLeft(Vec<crate::mtp::Tidied>),
     /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
     Update(Result<Option<crate::update::Ready>, String>),
     /// The picture of a page (Save in another format, the editor), with the number it was asked

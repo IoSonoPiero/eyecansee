@@ -12,7 +12,7 @@ const LOOK: std::time::Duration = std::time::Duration::from_secs(3);
 /// card of the Redmi took 16 MB/s). Long for a big file (1 h 47 min for 6 GB), and kept: a slow
 /// card must not be given up while it works, and the wait ends before that when the phone is
 /// unplugged (`gone`) or the user leaves it (`leave`), which it did not on Windows (#354).
-fn deadline(size: u64) -> std::time::Duration {
+pub(super) fn deadline(size: u64) -> std::time::Duration {
     std::time::Duration::from_secs(60 + size / (1 << 20))
 }
 
@@ -282,7 +282,8 @@ impl Phone {
 
     /// `CopyObject` of `path` into the folder `dir`. A handle equal to the original's means a copy
     /// not made (see `copy_inside`): it is never renamed or moved.
-    pub(super) async fn copy_object(&self, path: &str, dir: &str) -> Result<ObjectHandle, Error> {
+    /// `cancel`: Cancel of the paste; a copy left to the phone after it is written down (`left`).
+    pub(super) async fn copy_object(&self, path: &str, dir: &str, cancel: &AtomicBool) -> Result<ObjectHandle, Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
         // Into the storage of `dir`, which may not be the one of `path` (audit 2.7).
@@ -292,22 +293,27 @@ impl Phone {
         };
         // A copy is made by the phone also inside one storage: a big one takes longer than mtp-rs
         // waits there too (6 GB, about a minute). The events stop for a file that may (`Quiet`).
-        let size = self.size_of(path, (&storage, handle)).await?;
+        let (size, date) = self.size_and_date(path, (&storage, handle)).await?;
         let free = self.free_before(path, &to, size).await;
         let (quiet, _deaf) = (size >= LONG_COPY).then(|| (self.quiet(), turn::Deaf::start(&self.serial, path))).unzip();
         stay();
+        // Inside one storage, where Cancel removes the copy: written down if left to the phone.
+        let flight = (to.id() == storage.id()).then(|| left::Flight::start(left::Left::new(&self.serial, format!("{dir}{}", source::name(path)), (path, size, date))));
         let began = std::time::Instant::now();
-        let h = match self.queued_kept("copy", path, self.marked(storage.copy_object(handle, folder, Some(to.id())))).await {
-            // Given up while the phone is still copying it (`still_at_it`).
-            (Err(e), turn) if still_at_it(&e, size, began.elapsed()) => {
-                // Given up by Windows: it may never show the copy (`unseen`).
-                let free = free.filter(|_| matches!(e, mtp_rs::Error::InvalidData { .. }));
-                let h = self.finished_by_phone(("copy", began, turn), path, (&to, folder), (source::name(path), size, free), None).await.map_err(|e| kept_quiet(e, quiet))?;
-                self.own.mark(h);
-                h
+        let made = async {
+            match self.queued_kept("copy", path, self.marked(storage.copy_object(handle, folder, Some(to.id())))).await {
+                // Given up while the phone is still copying it (`still_at_it`).
+                (Err(e), turn) if still_at_it(&e, size, began.elapsed()) => {
+                    // Given up by Windows: it may never show the copy (`unseen`).
+                    let free = free.filter(|_| matches!(e, mtp_rs::Error::InvalidData { .. }));
+                    let h = self.finished_by_phone(("copy", began, turn), path, (&to, folder), (source::name(path), size, free), None).await.map_err(|e| kept_quiet(e, quiet))?;
+                    self.own.mark(h);
+                    Ok(h)
+                }
+                (r, _) => r.map_err(|e| copy_error(e, path)),
             }
-            (r, _) => r.map_err(|e| copy_error(e, path))?,
         };
+        let h = self.landed(made.await, flight, cancel.load(Ordering::Relaxed))?;
         log!("phone {}: copy {path} into {dir}: handle {} -> {}", self.serial, handle.0, h.0);
         if h == handle {
             return Err((NOT_MADE, path.to_string()));

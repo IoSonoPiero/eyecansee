@@ -101,6 +101,7 @@ impl App {
                     log!("thumbnail cache emptied");
                     self.refresh();
                 }
+                Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
             }

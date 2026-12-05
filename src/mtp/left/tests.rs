@@ -1,0 +1,203 @@
+use std::path::Path;
+
+use super::*;
+
+const NOW: u64 = 2_000_000_000;
+const MB: u64 = 1 << 20;
+
+fn left(copy: &str, size: u64, began: u64) -> Left {
+    Left { serial: "TEST".into(), copy: copy.into(), size, original: "S/DCIM/a.mp4".into(), date: "2026-11-24T10:30:05".into(), began }
+}
+
+fn there(size: u64) -> Seen {
+    Seen::There(size, "2026-11-24T10:30:05".into())
+}
+
+/// C1 (#354): a copy left to the phone is removed only when it is surely that copy, whole, with
+/// the original as it was. A copy smaller than the original may still be growing until the
+/// longest the phone can take, then it was cut short and stays. Anything else stays as it is.
+#[test]
+fn c1_what_becomes_of_a_copy_left() {
+    let l = left("S/Download/a.mp4", 100 * MB, NOW - 10);
+    let original = there(100 * MB);
+    let v = |copy: Seen, original: &Seen, now: u64| verdict(&l, &copy, original, now);
+    assert_eq!(v(there(100 * MB), &original, NOW), Verdict::Remove, "whole, the original as it was");
+    assert_eq!(v(there(MB), &original, NOW), Verdict::Keep, "smaller: the phone may still be copying");
+    let late = l.began + super::super::across::deadline(l.size).as_secs();
+    assert_eq!(v(there(MB), &original, late), Verdict::CutShort, "smaller after the longest the phone can take");
+    assert_eq!(v(there(101 * MB), &original, NOW), Verdict::Forget, "bigger: not that copy");
+    assert_eq!(v(Seen::Absent, &original, NOW), Verdict::Forget, "nothing there");
+    assert_eq!(v(Seen::Unread, &original, NOW), Verdict::Keep, "not read: the phone busy, or the card out");
+    // The original: never removed when the copy may be the only one, or the original changed.
+    assert_eq!(v(there(100 * MB), &Seen::Absent, NOW), Verdict::Forget, "the original gone");
+    assert_eq!(v(there(100 * MB), &there(99 * MB), NOW), Verdict::Forget, "the original of another size");
+    assert_eq!(v(there(100 * MB), &Seen::There(100 * MB, "2026-12-01T08:00:00".into()), NOW), Verdict::Forget, "the original changed since");
+    assert_eq!(v(there(MB), &Seen::Absent, late), Verdict::Forget, "cut short, the original gone: left and not said");
+    assert_eq!(v(there(100 * MB), &Seen::Unread, NOW), Verdict::Keep, "the original not read");
+    assert_eq!(v(there(100 * MB), &original, l.began + MAX_AGE + 1), Verdict::Forget, "too old");
+}
+
+/// C1: the ends of a copy after which the phone may still finish it: the wait for it left (Close
+/// EyeCanSee), over, lost by Windows, the copy not shown, the phone gone. Not a copy refused,
+/// cancelled and removed, or a full storage.
+#[test]
+fn c1_ends_the_phone_may_still_finish() {
+    let e = |id: &'static str| (id, "S/DCIM/a.mp4".to_string());
+    for id in [super::super::across::LEFT, "error-phone-timeout", unseen::LOST, unseen::UNSEEN, "error-phone-disconnected"] {
+        assert!(may_finish(&e(id)), "{id}");
+    }
+    for id in ["error-cancelled", "error-copy-not-made", "error-phone-full", "error-not-found", "error-detail"] {
+        assert!(!may_finish(&e(id)), "{id}");
+    }
+}
+
+/// A folder of its own for each test, under the temporary folder.
+fn folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("eyecansee-c1-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// C1: the copies left are written down whole, once each, and forgotten when this program puts
+/// something else at that name; the file goes with the last one.
+#[test]
+fn c1_copies_left_written_down() {
+    let dir = folder("store");
+    let file = dir.join("data").join(FILE_NAME);
+    let (a, b) = (left("S/Download/a.mp4", MB, NOW), left("S/Download/b.mp4", MB, NOW));
+    remember_in(&file, a.clone());
+    remember_in(&file, a.clone());
+    remember_in(&file, b.clone());
+    assert_eq!(read(&file), [a.clone(), b.clone()]);
+    taken_in(&file, "OTHER", "S/Download/a.mp4");
+    taken_in(&file, "TEST", "S/Download/a.mp4");
+    assert_eq!(read(&file), std::slice::from_ref(&b), "a copy of this program to the same name");
+    taken_in(&file, "TEST", "S/Download/b.mp4");
+    assert!(!file.exists(), "nothing left, no file");
+    let left: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().collect();
+    assert!(left.is_empty(), "nothing else in the folder: {left:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// C1: a copy under way that failed in a way the phone may still finish is written down only
+/// after Cancel, and the program closed with "Close EyeCanSee" writes down the copies under way.
+/// A copy that ended, or a close without that answer, writes nothing.
+#[test]
+fn c1_a_copy_under_way_written_down_only_after_cancel() {
+    let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = folder("flight");
+    let file = dir.join(FILE_NAME);
+    let mine = |f: &Path| read(f).into_iter().filter(|l| l.serial == "C1-FLIGHT").map(|l| l.copy).collect::<Vec<_>>();
+    let flight = |name: &str| Flight::start(Left { serial: "C1-FLIGHT".into(), ..left(&format!("S/DCIM/{name}"), MB, NOW) });
+    let left_wait = || Err::<(), Error>((super::super::across::LEFT, "S/DCIM/a.mp4".into()));
+    let _ = landed_in(Some(&file), left_wait(), Some(flight("not-cancelled.mp4")), false);
+    let _ = landed_in(Some(&file), Err::<(), Error>(("error-copy-not-made", String::new())), Some(flight("refused.mp4")), true);
+    let _ = landed_in(Some(&file), Ok::<(), Error>(()), Some(flight("made.mp4")), true);
+    assert_eq!(mine(&file), Vec::<String>::new());
+    assert_eq!(landed_in(Some(&file), left_wait(), Some(flight("left.mp4")), true), left_wait(), "the result as it was");
+    assert_eq!(mine(&file), ["S/DCIM/left.mp4"]);
+    // The program closes while the phone copies.
+    let under_way = flight("under-way.mp4");
+    at_exit_in(&file, false);
+    assert_eq!(mine(&file), ["S/DCIM/left.mp4"], "closed without Close EyeCanSee");
+    at_exit_in(&file, true);
+    assert_eq!(mine(&file), ["S/DCIM/left.mp4", "S/DCIM/under-way.mp4"], "Close EyeCanSee");
+    drop(under_way);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A phone made of folders of this computer (mtp-rs's virtual device) with these files.
+struct Virtual {
+    root: std::path::PathBuf,
+    serial: String,
+    location: u64,
+}
+
+impl Virtual {
+    fn new(name: &str, files: &[(&str, usize)]) -> Self {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+        let root = folder(name);
+        for (path, size) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, vec![b'v'; *size]).unwrap();
+            // One date for all: the phone gives it to the second.
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_764_000_000)).unwrap();
+        }
+        let serial = format!("eyecansee-test-{name}-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let location = register_virtual_device(&config).location_id;
+        Virtual { root, serial, location }
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.root.join("phone").join(path).exists()
+    }
+}
+
+impl Drop for Virtual {
+    fn drop(&mut self) {
+        mtp_rs::virtual_device::unregister_virtual_device(self.location);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// C1 (#354, Piero 27/11 night, choice 1): the phone finished by itself a copy the user had
+/// cancelled, or one under way when EyeCanSee was closed with "Close EyeCanSee". When EyeCanSee
+/// opens the phone again it removes that copy, and only that: whole, at the name it was written
+/// down with, and with its original as it was. A copy cut short stays and is said; one still
+/// growing, or on a storage not there, waits for the next time; any other file stays, the
+/// original always. On mtp-rs's virtual phone, made of folders of this computer.
+#[test]
+fn c1_copies_left_removed_when_the_phone_is_seen_again() {
+    let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let files = ["a", "b", "c", "d", "f"].map(|n| (format!("phone/Download/{n}.mp4"), 3000));
+    let mut all: Vec<(&str, usize)> = files.iter().map(|(p, s)| (p.as_str(), *s)).collect();
+    all.extend([("phone/DCIM/a.mp4", 3000), ("phone/DCIM/b.mp4", 1000), ("phone/DCIM/c.mp4", 1000), ("phone/DCIM/d.mp4", 3000), ("phone/DCIM/e.mp4", 3000), ("phone/DCIM/f.mp4", 4000)]);
+    all.extend([("phone/DCIM/z.mp4", 3000), ("phone/Pictures/p.mp4", 3000), ("phone/Pictures/.EyeCanSee-copy/p.mp4", 3000)]);
+    let phone_files = Virtual::new("c1-seen-again", &all);
+    let file = phone_files.root.join(FILE_NAME);
+    let phone = Phone::new(&phone_files.serial);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let date = match rt.block_on(phone.seen("Internal storage/Download/a.mp4")).0 {
+        Seen::There(3000, date) => date,
+        seen => panic!("the original as the phone shows it: {seen:?}"),
+    };
+    let now = now();
+    let record = |name: &str, size: u64, began: u64| Left {
+        serial: phone_files.serial.clone(),
+        copy: format!("Internal storage/DCIM/{name}.mp4"),
+        size,
+        original: format!("Internal storage/Download/{name}.mp4"),
+        date: date.clone(),
+        began,
+    };
+    // "a": under way when EyeCanSee was closed with Close EyeCanSee.
+    let a = Flight::start(record("a", 3000, now));
+    at_exit_in(&file, true);
+    drop(a);
+    let long_ago = now - super::super::across::deadline(3000).as_secs() - 1;
+    let gone = Left { original: "Internal storage/Download/e.mp4".into(), ..record("e", 3000, now) };
+    let changed = Left { date: "2001-01-01T00:00:00".into(), ..record("d", 3000, now) };
+    let card = Left { copy: "SD card/DCIM/h.mp4".into(), ..record("h", 3000, now) };
+    let hidden = Left { copy: "Internal storage/Pictures/.EyeCanSee-copy/p.mp4".into(), original: "Internal storage/Pictures/p.mp4".into(), ..record("p", 3000, now) };
+    let other = Left { serial: "ANOTHER-PHONE".into(), ..record("z", 3000, now) };
+    for l in [record("b", 3000, long_ago), record("c", 3000, now), changed, gone, record("f", 3000, now), record("g", 3000, now), card, hidden, other.clone()] {
+        remember_in(&file, l);
+    }
+    let (said, kept) = rt.block_on(phone.tidy_in(&file, now));
+    drop(phone);
+    drop(rt);
+    let removed = |n: &str| Tidied::Removed(format!("Internal storage/DCIM/{n}.mp4"));
+    assert_eq!(said, [removed("a"), Tidied::CutShort("Internal storage/DCIM/b.mp4".into())]);
+    assert!(kept, "a copy still growing, and one on a card not there");
+    let records: Vec<_> = read(&file).into_iter().filter(|l| [&phone_files.serial, &other.serial].contains(&&l.serial)).map(|l| l.copy).collect();
+    assert_eq!(records, ["Internal storage/DCIM/c.mp4", "SD card/DCIM/h.mp4", "Internal storage/DCIM/z.mp4"], "kept for the next time, and the other phone's");
+    let present: Vec<_> = ["a", "b", "c", "d", "e", "f", "z"].iter().filter(|n| phone_files.has(&format!("DCIM/{n}.mp4"))).copied().collect();
+    assert_eq!(present, ["b", "c", "d", "e", "f", "z"], "only the whole copy with its original as it was removed");
+    let originals: Vec<_> = ["a", "b", "c", "d", "f"].iter().filter(|n| phone_files.has(&format!("Download/{n}.mp4"))).copied().collect();
+    assert_eq!(originals, ["a", "b", "c", "d", "f"], "the originals stay");
+    assert!(!phone_files.has("Pictures/.EyeCanSee-copy") && phone_files.has("Pictures/p.mp4"), "the hidden folder of a copy goes, the original stays");
+}

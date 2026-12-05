@@ -110,11 +110,20 @@ impl Loader {
             async move { op.list(&dir).await }
         };
         let rt = self.rt.clone();
+        let phone = match &self.op {
+            Store::Mtp(phone) => Some(phone.clone()),
+            _ => None,
+        };
         self.rt.spawn(async move {
             // Separate task: a panic inside OpenDAL becomes an error shown, not an endless spinner.
             let r = rt.spawn(task).await.unwrap_or_else(|e| Err(("error-detail", e.to_string())));
-            let _ = tx.send(Msg::Listed(base, dir, r));
+            let listed = r.is_ok();
+            let _ = tx.send(Msg::Listed(base.clone(), dir, r));
             ctx.request_repaint();
+            // The phone answers: the copies left to it after Cancel (#354).
+            if let Some(phone) = phone.filter(|_| listed) {
+                crate::phone_left::tidy(&phone, &base, &tx, &ctx).await;
+            }
         });
     }
 

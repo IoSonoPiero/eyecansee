@@ -48,6 +48,7 @@ impl Phone {
     /// MTP moves keep the name; a move that fails gives the old name back (`moved_or_named_back`).
     /// The name must be free in both folders (`Store::delete`, `restore`).
     pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<(), Error> {
+        super::left::taken(&self.serial, &format!("{to_dir}{new_name}"));
         let renamed = Mutex::new(None::<(Arc<Storage>, mtp_rs::ObjectHandle)>);
         let moved = self.move_renamed(path, to_dir, new_name, &renamed).await;
         let item = renamed.lock().unwrap().take();

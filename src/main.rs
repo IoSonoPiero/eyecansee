@@ -179,6 +179,7 @@ mod new_image;
 mod greyed;
 mod paint;
 mod phone_copy_window;
+mod phone_left;
 mod pano;
 mod pano_view;
 mod presets;

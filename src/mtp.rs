@@ -29,6 +29,7 @@ mod aside;
 mod busy;
 mod cache;
 mod events;
+mod left;
 #[cfg(test)]
 mod probe;
 mod storages;
@@ -44,6 +45,7 @@ use busy::Waiting;
 pub(crate) use busy::{TESTS, copying_for_tests};
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
+pub use left::{Tidied, at_exit};
 
 /// Device storages with the name shown as a folder.
 type Storages = Vec<(String, Arc<Storage>)>;
@@ -77,6 +79,9 @@ pub struct Phone {
     /// A read inside a file was slow (Windows, #71): the phone or its driver has no partial reads,
     /// so WPD read the file from the start up to there. Its videos are then copied whole.
     ranges_slow: AtomicBool,
+    /// When its copies left after Cancel are looked at next (`left`): at its first listing, and
+    /// again while one is kept; `None`, not in this session.
+    tidy_at: Mutex<Option<std::time::Instant>>,
 }
 
 /// A read from this far into a file that takes longer than `RANGE_SLOW` means no partial reads.
@@ -187,6 +192,7 @@ impl Phone {
             turn: tokio::sync::Mutex::const_new(()),
             downloads: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
+            tidy_at: Mutex::new(Some(std::time::Instant::now())),
         }
     }
 
@@ -613,6 +619,7 @@ impl Phone {
     /// `cancel` set while the phone copied: it ends the file all the same, then the copy made is
     /// deleted where it is and the error is "cancelled" (`undo`, #354).
     pub async fn copy_inside(&self, path: &str, dest: &str, cancel: &AtomicBool) -> Result<(), Error> {
+        left::taken(&self.serial, dest);
         if self.taken(dest).await? {
             // `Store::recover`, at a listing meanwhile, would delete the new file next to its item.
             source::SAVING.lock().unwrap().insert(dest.to_string());
@@ -622,7 +629,7 @@ impl Phone {
         }
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {
-            let h = self.copy_object(path, &dir).await?;
+            let h = self.copy_object(path, &dir, cancel).await?;
             let place = async {
                 if source::name(dest) != source::name(path) {
                     self.queued("rename", dest, self.storage_of(path).await?.rename(h, source::name(dest))).await.map_err(error)?;
@@ -658,7 +665,7 @@ impl Phone {
         }
         self.create_dir(&tmp).await?;
         let copied = async {
-            let h = self.copy_object(path, &tmp).await?;
+            let h = self.copy_object(path, &tmp, cancel).await?;
             // The copy must be there under that handle before it is moved.
             let name = source::name(path);
             if !self.names(&tmp).await?.contains(name) || self.handles.lock().unwrap().get(&format!("{tmp}{name}")) != Some(&h) {
@@ -704,6 +711,7 @@ impl Phone {
     where
         S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
+        left::taken(&self.serial, path);
         if self.taken(path).await? {
             self.delete(path).await?;
         }
