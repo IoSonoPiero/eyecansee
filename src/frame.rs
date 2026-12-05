@@ -153,28 +153,7 @@ impl App {
                 }
                 None => {
                     self.video = None;
-                    let bar = egui::Frame::side_top_panel(ui.style()).fill(theme::solid(ui.visuals()));
-                    // The grid's keys too (issue #150): the button on the right, the rest of the bar
-                    // on its left.
-                    let mut bar_act = None;
-                    let status = egui::Panel::bottom("status").frame(bar).show(ui, |ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let button = self.keys_button(ui);
-                            bar_act = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.status_bar(ui)).inner;
-                            button
-                        })
-                        .inner
-                    });
-                    // The ✕ beside the copy (#384).
-                    if bar_act.is_some() {
-                        self.act = bar_act;
-                    }
-                    if status.inner.clicked() {
-                        self.keys_open = !self.keys_open;
-                    }
-                    if self.keys_open || status.inner.hovered() {
-                        self.keys_window(ctx, &["hint-grid"], status.response.rect.height());
-                    }
+                    self.grid_status(ui, ctx);
                     self.meta_bottom(ui, ctx);
                     egui::Panel::left("tree").resizable(true).default_size(240.0).show(ui, |ui| self.tree(ui));
                     let canvas = theme::canvas(ui.visuals());
@@ -188,6 +167,33 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// The status bar of the grid, with the Keys button on its right (issue #150) and the ✕ beside
+    /// the copy (#384).
+    fn grid_status(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let bar = egui::Frame::side_top_panel(ui.style()).fill(theme::solid(ui.visuals()));
+        // The grid's keys too (issue #150): the button on the right, the rest of the bar
+        // on its left.
+        let mut bar_act = None;
+        let status = egui::Panel::bottom("status").frame(bar).show(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = self.keys_button(ui);
+                bar_act = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.status_bar(ui)).inner;
+                button
+            })
+            .inner
+        });
+        // The ✕ beside the copy (#384).
+        if bar_act.is_some() {
+            self.act = bar_act;
+        }
+        if status.inner.clicked() {
+            self.keys_open = !self.keys_open;
+        }
+        if self.keys_open || status.inner.hovered() {
+            self.keys_window(ctx, &["hint-grid"], status.response.rect.height());
         }
     }
 
