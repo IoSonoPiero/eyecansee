@@ -1175,6 +1175,7 @@ hint-jobs = F6, poi Invio: annulla un lavoro (F6 di nuovo: il successivo)
 hint-help-open = F1, o Esc due volte: chiude la guida
 hint-options-open = Esc: chiude le Opzioni
 hint-asking = Invio: risponde alla finestra aperta | Esc: la chiude
+hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la proposta
 keys-double-grid = torna alla griglia
 keys-double-full = schermo intero, e di nuovo la finestra
 cad-engine-title = Motore CAD

@@ -431,9 +431,12 @@ impl App {
     /// Fluent ids of the lists, one after the other (a tool of the editor, then the keys of every
     /// tool). A list taller than the window scrolls (#331), so no key is cut.
     /// After the list of the screen, the keys of the windows open over it, while they are open
-    /// (Piero, 29/11: the Keys list says what is being done).
+    /// (Piero, 29/11: the Keys list says what is being done). While typing in the address bar its
+    /// Tab and Esc come first (#380): after the grid's long list they were out of sight.
     pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar: f32) {
-        let ids: Vec<&str> = ids.iter().copied().chain(window_keys(!crate::box_keys::controls(ctx).is_empty(), self.help.open, self.options, self.asking())).collect();
+        let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
+        let windows = window_keys(!crate::box_keys::controls(ctx).is_empty(), self.help.open, self.options, self.asking());
+        let ids: Vec<&str> = typing.then_some("hint-address").into_iter().chain(ids.iter().copied()).chain(windows).collect();
         let ids = ids.as_slice();
         let rows = self.keys_rows(ids);
         // The room above the status bar, less the title, the frame and a margin.

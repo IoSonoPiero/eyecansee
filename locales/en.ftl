@@ -1162,6 +1162,7 @@ hint-jobs = F6, then Enter: cancel a job (F6 again: the next one)
 hint-help-open = F1, or Esc twice: close the guide
 hint-options-open = Esc: close the Options
 hint-asking = Enter: answer the open window | Esc: close it
+hint-address = Tab: write the folder proposed in grey | Esc: take the proposal away
 keys-double-grid = back to the grid
 keys-double-full = full screen, and back to the window
 cad-engine-title = CAD engine
