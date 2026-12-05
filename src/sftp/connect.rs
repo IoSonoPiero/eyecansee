@@ -312,4 +312,74 @@ mod tests {
         assert_eq!(super::label(&t, &r("10.0.0.1", 2222)), "box (10.0.0.1:2222)");
         assert_eq!(super::label(&t, &r("box", 22)), "box");
     }
+
+    /// What the client offered with russh 0.65.4, read off the wire by `offered_algorithms_kept`.
+    const KEX: &[&str] = &[
+        "mlkem768x25519-sha256",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp384",
+        "ecdh-sha2-nistp521",
+        "diffie-hellman-group18-sha512",
+        "diffie-hellman-group17-sha512",
+        "diffie-hellman-group16-sha512",
+        "diffie-hellman-group15-sha512",
+        "diffie-hellman-group14-sha256",
+        "diffie-hellman-group-exchange-sha256",
+        "ext-info-c",
+        "kex-strict-c-v00@openssh.com",
+    ];
+    const KEY: &[&str] = &["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"];
+    const CIPHER: &[&str] = &["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes256-ctr", "aes192-ctr", "aes128-ctr"];
+    const MAC: &[&str] = &["hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512", "hmac-sha2-256"];
+    const COMPRESSION: &[&str] = &["none", "zlib", "zlib@openssh.com"];
+
+    /// The lists of the client's first message (KEXINIT) as a server reads them: key exchanges,
+    /// host keys, then ciphers, MACs and compression each way.
+    async fn offered(listener: tokio::net::TcpListener) -> Vec<Vec<String>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(b"SSH-2.0-Test\r\n").await.unwrap();
+        let mut banner = Vec::new();
+        while !banner.ends_with(b"\n") {
+            banner.push(s.read_u8().await.unwrap());
+        }
+        let mut packet = vec![0; s.read_u32().await.unwrap() as usize];
+        s.read_exact(&mut packet).await.unwrap();
+        let payload = &packet[1..packet.len() - packet[0] as usize];
+        assert_eq!(payload[0], 20, "not a KEXINIT");
+        let mut r = &payload[17..];
+        (0..8)
+            .map(|_| {
+                let n = u32::from_be_bytes(r[..4].try_into().unwrap()) as usize;
+                let list = std::str::from_utf8(&r[4..4 + n]).unwrap().split(',').map(String::from).collect();
+                r = &r[4 + n..];
+                list
+            })
+            .collect()
+    }
+
+    /// Every algorithm the client offered with russh 0.65 is offered still: russh 0.66 put them
+    /// behind features, and one left out would shut out the servers that speak only it. Read off
+    /// the wire, from `connect` itself; new ones may come.
+    #[test]
+    fn offered_algorithms_kept() {
+        let lists = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(offered(listener));
+            let t = super::Target { user: "me".into(), host: "127.0.0.1".into(), port: Some(port), password: None, key: None, saved: true };
+            // A folder that is not there: no config, known_hosts or keys of this computer.
+            let ssh = std::env::temp_dir().join("eyecansee-no-ssh-folder");
+            let _ = super::connect(&t, Some(&ssh)).await;
+            server.await.unwrap()
+        });
+        println!("{lists:?}");
+        let expected: [&[&str]; 8] = [KEX, KEY, CIPHER, CIPHER, MAC, MAC, COMPRESSION, COMPRESSION];
+        for (list, want) in lists.iter().zip(expected) {
+            let missing: Vec<_> = want.iter().filter(|w| !list.iter().any(|l| l == *w)).collect();
+            assert!(missing.is_empty(), "no longer offered: {missing:?}");
+        }
+    }
 }
