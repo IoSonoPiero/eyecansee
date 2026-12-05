@@ -219,7 +219,7 @@ impl App {
     }
 
     /// In the status bar: "N copied: Ctrl + V to paste", with where the copy comes from on hover,
-    /// and the ✕ that takes everything out (`Act::TakeOutAll`).
+    /// and the ✕ that takes everything out (`Act::TakeOutAll`), light as the Keys button.
     pub(crate) fn clip_status(&self, ui: &mut egui::Ui) -> Option<crate::actions::Act> {
         use crate::icons;
         let clip = self.clip.as_ref()?;
@@ -229,7 +229,7 @@ impl App {
         if let Some(from) = self.clip_from() {
             r.on_hover_text(from);
         }
-        let close = ui.add_enabled(self.take_out_all_off().is_none(), icons::on_bar(ui.ctx(), icons::Line::Close, icons::SMALL_ICON));
+        let close = ui.add_enabled(self.take_out_all_off().is_none(), icons::bar_icon(ui, icons::Line::Close, icons::SMALL_ICON));
         let clicked = close.on_hover_text(self.clip_text("menu-take-out-all", &[])).clicked();
         ui.separator();
         clicked.then_some(crate::actions::Act::TakeOutAll)

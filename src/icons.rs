@@ -471,6 +471,12 @@ pub fn bar_text(ui: &egui::Ui, text: String) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(text).color(crate::theme::solid(ui.visuals()))).fill(egui::Color32::WHITE)
 }
 
+/// A light button of a status bar with a line icon, as `bar_text`: white, the icon in the bar's
+/// blue. The ✕ of the copy (XB2 of 5/12: white without a frame, nobody saw it).
+pub fn bar_icon(ui: &egui::Ui, icon: Line, side: f32) -> egui::Button<'static> {
+    egui::Button::image(line_in(ui.ctx(), icon, side, crate::theme::solid(ui.visuals()))).fill(egui::Color32::WHITE)
+}
+
 /// A small button with a line icon, inside a row of text (close a box, fold a panel).
 pub fn small(ui: &egui::Ui, icon: Line) -> egui::Button<'static> {
     egui::Button::image(line(ui, icon, SMALL_ICON)).small()
