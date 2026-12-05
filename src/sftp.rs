@@ -754,6 +754,7 @@ mod tests {
     use bytes::Bytes;
 
     mod fake;
+    mod key_live;
     mod reads;
 
     /// The pieces a dropped connection did not confirm, sent again at their places over what got
