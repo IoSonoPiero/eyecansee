@@ -530,20 +530,57 @@ quit-phone-ask = The phone is { $what ->
     }
 quit-phone-yes = Close EyeCanSee
 quit-phone-no = Keep waiting
-quit-copy-title = { $what ->
-        [move] Move in progress
-       *[other] Copy in progress
-    }
+quit-copy-title = Close EyeCanSee?
 quit-copy-ask = { $what ->
-        [move] A move is still in progress. If you close now it is cancelled: { $to ->
-                [phone] what has already arrived stays, a file the phone is already receiving is finished and stays, and the originals not yet deleted stay where they were.
-               *[other] what has already arrived stays, the file cut short is removed, and the originals not yet deleted stay where they were.
+        [move] { $to ->
+                [phone]
+                    { "**" }A move is still in progress.**
+
+                    If you close now the move **is cancelled**:
+                    - what has already arrived **stays**
+                    - a file the phone is already receiving **is finished and stays**
+                    - the originals not yet deleted **stay where they were**
+
+                    EyeCanSee closes **as soon as the move has stopped**.
+               *[other]
+                    { "**" }A move is still in progress.**
+
+                    If you close now the move **is cancelled**:
+                    - what has already arrived **stays**
+                    - the file cut short **is removed**
+                    - the originals not yet deleted **stay where they were**
             }
-       *[other] A copy is still in progress. If you close now it is cancelled: { $to ->
-                [phone] the files already copied stay, and a file the phone is already receiving is finished and stays, because a phone must receive a file whole.
-                [removed] the files already copied stay; the phone finishes the file it is copying, then EyeCanSee removes that copy.
-                [kept] the files already copied stay; the phone finishes the file it is copying, which stays.
-               *[other] the files already copied stay, the one cut short is removed.
+       *[other] { $to ->
+                [phone]
+                    { "**" }A copy is still in progress.**
+
+                    If you close now the copy **is cancelled**:
+                    - the files already copied **stay**
+                    - a file the phone is already receiving **is finished and stays**: a phone must receive a file whole
+
+                    EyeCanSee closes **as soon as the copy has stopped**.
+                [removed]
+                    { "**" }A copy is still in progress.**
+
+                    If you close now the copy **is cancelled**:
+                    - the files already copied **stay**
+                    - the phone **finishes the file it is copying**, then EyeCanSee **removes that copy**
+
+                    EyeCanSee closes **as soon as the copy has stopped**.
+                [kept]
+                    { "**" }A copy is still in progress.**
+
+                    If you close now the copy **is cancelled**:
+                    - the files already copied **stay**
+                    - the phone **finishes the file it is copying**, which **stays**
+
+                    EyeCanSee closes **as soon as the copy has stopped**.
+               *[other]
+                    { "**" }A copy is still in progress.**
+
+                    If you close now the copy **is cancelled**:
+                    - the files already copied **stay**
+                    - the file cut short **is removed**
             }
     }
 quit-convert-title = Close EyeCanSee?
@@ -559,6 +596,11 @@ quit-convert-ask-copy = **A copy is still in progress.**
     - the file cut short **is removed**
 quit-convert-no = Keep converting
 quit-convert-no-copy = Keep copying
+quit-copy-yes = Close EyeCanSee
+quit-copy-no = { $what ->
+        [move] Keep moving
+       *[other] Keep copying
+    }
 phone-left-removed = { $n ->
     [one] Cancelled copy removed from the phone: **{ $name }**.
    *[other] **{ $n }** cancelled copies removed from the phone.

@@ -1,6 +1,6 @@
 //! The window's ✕ while a copy runs. It asks first (CQ, 5/12): "Close EyeCanSee" cancels the copy,
 //! and EyeCanSee closes once the file under way is finished (closed in the middle, a phone kept half
-//! an operation, and a file on this computer stayed half written); "Keep waiting" leaves the copy
+//! an operation, and a file on this computer stayed half written); "Keep copying" leaves the copy
 //! going. A phone that copies or moves a file by itself cannot be stopped, and the wait for it can
 //! last minutes, or never end when Windows loses the phone: the ✕ closed nothing then, and the
 //! program had to be closed by force (#354, prova W5 on Windows, 27/11). So while the phone works
@@ -71,12 +71,15 @@ fn cut_short(modal: bool, through_pc: bool, stays: bool, to_phone: bool) -> &'st
     }
 }
 
-/// The question of the copy (`cut`: a move) under way, `p`, into the place `base`: title and text.
-fn copy_question(i18n: &crate::i18n::I18n, p: &transfer::Progress, cut: bool, base: &str) -> (String, String) {
+/// The question of the copy (`cut`: a move) under way, `p`, into the place `base`: title and
+/// text, and its buttons ("Close EyeCanSee", "Keep copying" or "Keep moving": FD, 5/12, its own,
+/// no more those of the phone's question).
+fn copy_question(i18n: &crate::i18n::I18n, p: &transfer::Progress, cut: bool, base: &str) -> ((String, String), (String, String)) {
     let what = if cut { "move" } else { "copy" };
     let through_pc = p.staging.lock().unwrap().is_some();
     let to = cut_short(p.by_phone.modal(), through_pc, p.by_phone.stays(), base.starts_with("mtp://"));
-    (i18n.t_args("quit-copy-title", &[("what", what)]), i18n.t_args("quit-copy-ask", &[("what", what), ("to", to)]))
+    let question = (i18n.t("quit-copy-title"), i18n.t_args("quit-copy-ask", &[("what", what), ("to", to)]));
+    (question, (i18n.t("quit-copy-yes"), i18n.t_args("quit-copy-no", &[("what", what)])))
 }
 
 /// The question open at the ✕ during a copy.
@@ -148,10 +151,10 @@ impl App {
     }
 
     /// The question of the ✕ during a job (a copy, a conversion: CC), `question` its title and
-    /// text, with "Close EyeCanSee" and `no` ("Keep waiting"), the one highlighted (Enter, and Esc
-    /// too). `Some(true)`: Close EyeCanSee; `Some(false)`: the other; `None`: still open.
-    pub(crate) fn quit_question(&mut self, ctx: &egui::Context, question: (String, String), no: String) -> Option<bool> {
-        let yes = self.i18n.t("quit-phone-yes");
+    /// text, with `yes` ("Close EyeCanSee") and `no` ("Keep copying"), the one highlighted (Enter,
+    /// and Esc too), under the triangle (FD). `Some(true)`: Close EyeCanSee; `Some(false)`: the
+    /// other; `None`: still open.
+    pub(crate) fn quit_question(&mut self, ctx: &egui::Context, question: (String, String), (yes, no): (String, String)) -> Option<bool> {
         let answer = confirm::answer(ctx, &mut self.key_answer, ID);
         confirm::yes_no(ctx, ID, confirm::Ask::warning(question.0, question.1), yes, true, no, answer, true)
     }
@@ -164,21 +167,20 @@ impl App {
 
     /// The question of the ✕ during a copy: the phone's while it works alone, the copy's otherwise.
     /// "Close EyeCanSee": the copy is cancelled; while the phone works alone the wait for it is
-    /// left and the program closes at once, otherwise when the copy lets go. "Keep waiting" (the
-    /// one highlighted, and Esc): nothing changes.
+    /// left and the program closes at once, otherwise when the copy lets go. "Keep waiting" ("Keep
+    /// copying" in the copy's question; the one highlighted, and Esc): nothing changes.
     pub(crate) fn quit_phone_window(&mut self, ctx: &egui::Context) {
         let (Some((p, cut, base, _)), Some(asked)) = (&self.transfer, &self.quit_phone.asking) else { return };
         let phone = matches!(asked, Asked::Phone(..));
-        let question = match asked {
+        let (question, (yes, no)) = match asked {
             Asked::Phone(what, name) => {
                 let text = self.i18n.t_args("quit-phone-ask", &[("what", what), ("name", &crate::save_dialogs::md(name)), ("later", later(what, p.by_phone.stays()))]);
-                (self.i18n.t("quit-phone-title"), text)
+                ((self.i18n.t("quit-phone-title"), text), (self.i18n.t("quit-phone-yes"), self.i18n.t("quit-phone-no")))
             }
             Asked::Copy => copy_question(&self.i18n, p, *cut, base),
         };
         let p = p.clone();
-        let no = self.i18n.t("quit-phone-no");
-        match self.quit_question(ctx, question, no) {
+        match self.quit_question(ctx, question, (yes, no)) {
             Some(true) if phone => {
                 log!("close during a copy the phone makes alone: closing, the wait for the phone left");
                 self.quit_at_end(&p);
@@ -235,7 +237,9 @@ mod tests {
     }
 
     /// CQ: the question of the copy says what a cancel does to the file under way, as the copy
-    /// does it (`cut_short`), for a copy and a move, in both languages.
+    /// does it (`cut_short`), for a copy and a move, in both languages. FD (5/12): the six texts
+    /// Piero chose (`bozze/finestre-domanda-testi.md`), word for word, under "Close EyeCanSee?",
+    /// with "Keep copying" or "Keep moving", no more the phone's "Keep waiting".
     #[test]
     fn cq_the_question_says_what_becomes_of_the_file_under_way() {
         assert_eq!(cut_short(false, false, false, false), "other", "a disk, a USB stick, a server");
@@ -243,29 +247,36 @@ mod tests {
         assert_eq!(cut_short(true, false, false, true), "removed", "inside one storage of a phone");
         assert_eq!(cut_short(true, false, true, true), "kept", "to the other storage, a small one");
         assert_eq!(cut_short(true, true, false, true), "phone", "to the other storage through this computer");
+        let texts = [
+            ("en", "move", "phone", "**A move is still in progress.**\n\nIf you close now the move **is cancelled**:\n- what has already arrived **stays**\n- a file the phone is already receiving **is finished and stays**\n- the originals not yet deleted **stay where they were**\n\nEyeCanSee closes **as soon as the move has stopped**."),
+            ("en", "move", "other", "**A move is still in progress.**\n\nIf you close now the move **is cancelled**:\n- what has already arrived **stays**\n- the file cut short **is removed**\n- the originals not yet deleted **stay where they were**"),
+            ("en", "copy", "phone", "**A copy is still in progress.**\n\nIf you close now the copy **is cancelled**:\n- the files already copied **stay**\n- a file the phone is already receiving **is finished and stays**: a phone must receive a file whole\n\nEyeCanSee closes **as soon as the copy has stopped**."),
+            ("en", "copy", "removed", "**A copy is still in progress.**\n\nIf you close now the copy **is cancelled**:\n- the files already copied **stay**\n- the phone **finishes the file it is copying**, then EyeCanSee **removes that copy**\n\nEyeCanSee closes **as soon as the copy has stopped**."),
+            ("en", "copy", "kept", "**A copy is still in progress.**\n\nIf you close now the copy **is cancelled**:\n- the files already copied **stay**\n- the phone **finishes the file it is copying**, which **stays**\n\nEyeCanSee closes **as soon as the copy has stopped**."),
+            ("en", "copy", "other", "**A copy is still in progress.**\n\nIf you close now the copy **is cancelled**:\n- the files already copied **stay**\n- the file cut short **is removed**"),
+            ("it", "move", "phone", "**Uno spostamento è ancora in corso.**\n\nSe chiudi adesso lo spostamento **viene annullato**:\n- ciò che è già arrivato **resta**\n- un file che il telefono sta già ricevendo **viene finito e resta**\n- gli originali non ancora cancellati **restano dove erano**\n\nEyeCanSee si chiude **appena lo spostamento si è fermato**."),
+            ("it", "move", "other", "**Uno spostamento è ancora in corso.**\n\nSe chiudi adesso lo spostamento **viene annullato**:\n- ciò che è già arrivato **resta**\n- il file a metà **viene tolto**\n- gli originali non ancora cancellati **restano dove erano**"),
+            ("it", "copy", "phone", "**Una copia è ancora in corso.**\n\nSe chiudi adesso la copia **viene annullata**:\n- i file già copiati **restano**\n- un file che il telefono sta già ricevendo **viene finito e resta**: il telefono deve riceverlo intero\n\nEyeCanSee si chiude **appena la copia si è fermata**."),
+            ("it", "copy", "removed", "**Una copia è ancora in corso.**\n\nSe chiudi adesso la copia **viene annullata**:\n- i file già copiati **restano**\n- il telefono **finisce il file in corso**, poi EyeCanSee **toglie quella copia**\n\nEyeCanSee si chiude **appena la copia si è fermata**."),
+            ("it", "copy", "kept", "**Una copia è ancora in corso.**\n\nSe chiudi adesso la copia **viene annullata**:\n- i file già copiati **restano**\n- il telefono **finisce il file in corso**, che **resta**\n\nEyeCanSee si chiude **appena la copia si è fermata**."),
+            ("it", "copy", "other", "**Una copia è ancora in corso.**\n\nSe chiudi adesso la copia **viene annullata**:\n- i file già copiati **restano**\n- il file a metà **viene tolto**"),
+        ];
+        for (lang, what, to, text) in texts {
+            let i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(i18n.t_args("quit-copy-ask", &[("what", what), ("to", to)]), text, "{lang} {what} {to}");
+        }
+        // A move into one storage of a phone, or to its other one, is said as any other move.
         for lang in ["en", "it"] {
             let i18n = crate::i18n::I18n::new(lang);
             let ask = |what: &str, to: &str| i18n.t_args("quit-copy-ask", &[("what", what), ("to", to)]);
+            assert_eq!(ask("move", "removed"), ask("move", "other"), "{lang}");
+            assert_eq!(ask("move", "kept"), ask("move", "other"), "{lang}");
             let say = |en: &str, it: &str| if lang == "it" { it.to_string() } else { en.to_string() };
-            let removed = say("the one cut short is removed", "quello a metà viene tolto");
-            let finished = say("is finished and stays", "viene finito e resta");
-            let originals = say("originals not yet deleted stay", "originali non ancora cancellati restano");
-            // Piero's words for a copy on this computer or a server (5/12), as they are.
-            let piero = say(
-                "A copy is still in progress. If you close now it is cancelled: the files already copied stay, the one cut short is removed.",
-                "Una copia è ancora in corso. Se chiudi adesso viene annullata: i file già copiati restano, quello a metà viene tolto.",
-            );
-            assert_eq!(ask("copy", "other"), piero, "{lang}");
-            assert!(ask("copy", "phone").contains(&finished), "{lang}: {}", ask("copy", "phone"));
-            assert!(ask("copy", "removed").contains(&say("removes that copy", "toglie quella copia")), "{lang}");
-            assert!(ask("copy", "kept").contains(&say("which stays", "che resta")), "{lang}");
-            for to in ["other", "phone"] {
-                let moving = ask("move", to);
-                assert!(moving.contains(&originals) && moving.contains(&say("A move", "Uno spostamento")), "{lang} {to}: {moving}");
-                assert!(!ask("copy", to).contains(&originals), "{lang} {to}");
-            }
-            assert!(ask("move", "phone").contains(&finished) && !ask("move", "phone").contains(&removed), "{lang}");
-            assert_ne!(i18n.t_args("quit-copy-title", &[("what", "copy")]), i18n.t_args("quit-copy-title", &[("what", "move")]), "{lang}");
+            assert_eq!(i18n.t("quit-copy-title"), say("Close EyeCanSee?", "Chiudere EyeCanSee?"));
+            let no = |what: &str| i18n.t_args("quit-copy-no", &[("what", what)]);
+            assert_eq!((no("copy"), no("move")), (say("Keep copying", "Continua la copia"), say("Keep moving", "Continua lo spostamento")));
+            assert_eq!(i18n.t("quit-copy-yes"), i18n.t("quit-phone-yes"), "{lang}");
+            assert_eq!(i18n.t("quit-phone-no"), say("Keep waiting", "Continua ad aspettare"), "{lang}: the phone's question as it was");
         }
     }
 
@@ -283,7 +294,7 @@ mod tests {
 
     /// CQ (5/12): the ✕ during a copy that goes through this computer (a disk, a USB stick, a
     /// server, the two storages of a phone) cancelled it and closed at its end without a word. It
-    /// asks first, in the window of the phone's question with its buttons. "Keep waiting"
+    /// asks first (FD: "Close EyeCanSee?", with its own buttons). "Keep copying"
     /// (highlighted, and Esc): the copy goes on, and at its end the program stays. "Close
     /// EyeCanSee": cancelled, and closed once the copy lets go, as before.
     #[test]
@@ -303,7 +314,7 @@ mod tests {
         // The keys of a window that asks in the Keys button, and the guide on copying.
         assert!(h.app.asking(), "the question not counted as a window that asks");
         assert_eq!(h.app.help_spot(&h.ctx), "help:copy-move");
-        // Enter presses the button highlighted, Keep waiting; Esc the same. The ✕ again asks again.
+        // Enter presses the button highlighted, Keep copying; Esc the same. The ✕ again asks again.
         for key in [Key::Enter, Key::Escape] {
             h.key(key);
             h.frame(Vec::new());
@@ -316,7 +327,7 @@ mod tests {
         // The copy ends: the program stays open.
         h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Ok(()))).unwrap();
         h.until(|a| a.transfer.is_none(), "the copy ended");
-        assert!(!closes(&h) && !h.app.quit_after_transfer, "the program closed at the end of the copy after Keep waiting");
+        assert!(!closes(&h) && !h.app.quit_after_transfer, "the program closed at the end of the copy after Keep copying");
         h.frame(Vec::new());
         assert!(!closes(&h) && h.app.quit_phone.asking.is_none());
         // A copy after a close that did not happen (the viewer took it back to the grid, the flag
@@ -426,6 +437,38 @@ mod tests {
         assert!(!h.close() && h.app.viewing.is_some(), "the next ✕ closed EyeCanSee");
         assert!(matches!(h.app.after_turn, Some(crate::save_dialogs::After::Close)), "the next ✕ does not go back to the grid");
         h.key(Key::Escape);
+    }
+
+    /// FD (5/12): the question of the copy as Piero chose it, in the window drawn: "Close
+    /// EyeCanSee?" at the right of the triangle, the first sentence and the list, "Keep copying"
+    /// filled with blue at the right of "Close EyeCanSee", which is not; in a move "Keep moving".
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn fd_the_close_question_as_chosen() {
+        if own_folder("quit_phone::tests::fd_the_close_question_as_chosen") {
+            return;
+        }
+        crate::mtp::stay();
+        for (cut, name) in [(false, "fd-close-copy"), (true, "fd-close-move")] {
+            let (mut h, _p) = copying_here(name, cut);
+            assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "{name}: the ✕ did not ask");
+            h.keep_painted = true;
+            // Until the window has faded in: its colours whole.
+            for _ in 0..30 {
+                h.frame(Vec::new());
+            }
+            let what = if cut { "move" } else { "copy" };
+            let (title, yes, no) = (h.app.i18n.t("quit-copy-title"), h.app.i18n.t("quit-copy-yes"), h.app.i18n.t_args("quit-copy-no", &[("what", what)]));
+            assert!(crate::ask_look::tests::triangle_left_of(&h, &title), "{name}: no triangle at the left of {title:?}");
+            let lead = crate::save_dialogs::plain(crate::ask_look::lead(&h.app.i18n.t_args("quit-copy-ask", &[("what", what), ("to", "other")])).0);
+            assert!(h.visible(&lead), "{name}: {lead:?} not seen");
+            let blue = crate::theme::solid(&h.ctx.global_style().visuals);
+            let (close, keep) = (crate::ask_look::tests::frame_of(&h, &yes), crate::ask_look::tests::frame_of(&h, &no));
+            assert_eq!(keep.fill, blue, "{name}: {no:?} not filled");
+            assert_ne!(close.fill, blue, "{name}: {yes:?} filled");
+            assert!(close.rect.right() < keep.rect.left(), "{name}: the buttons out of their order");
+            h.key(Key::Escape);
+        }
     }
 
     /// The app with a paste the phone copies inside one storage, one file of 6 GB under way.

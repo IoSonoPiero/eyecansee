@@ -72,7 +72,7 @@ On Linux, in a folder opened through the file manager's connection (gvfs, for ex
 
 **Cancel** in the box stops the copy. The files already copied stay; the file being copied is not left half-written. When copying to a phone, Cancel waits for the end of the file being copied, because a phone that receives half a file stops answering.
 
-Closing EyeCanSee (the window's ✕) during a copy or a move asks first, and the window says what happens to the files. **Keep waiting** (highlighted, also **Esc**) lets the copy go on, and EyeCanSee stays open when it ends. **Close EyeCanSee** cancels it as **Cancel** does, and EyeCanSee closes as soon as it has stopped: when copying to a phone, after the end of the file being copied. In a move, the originals not deleted yet stay where they were.
+Closing EyeCanSee (the window's ✕) during a copy or a move asks first (**Close EyeCanSee?**), and the window says what happens to the files. **Keep copying** (**Keep moving** in a move; highlighted, also **Esc**) lets the copy go on, and EyeCanSee stays open when it ends. **Close EyeCanSee** cancels it as **Cancel** does, and EyeCanSee closes as soon as it has stopped: when copying to a phone, after the end of the file being copied. In a move, the originals not deleted yet stay where they were.
 
 ## Undoing a move or a copy
 

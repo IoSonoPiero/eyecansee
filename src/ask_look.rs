@@ -256,7 +256,7 @@ pub(crate) fn ring(ui: &egui::Ui, rows: &[egui::Response]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The filled button is the one the window opens on, also when that one is greyed out (the
@@ -298,5 +298,55 @@ mod tests {
         assert_eq!(ask(Ask::warning(String::new(), String::new())), (Sign::Warning, false));
         assert_eq!(ask(Ask::signed(true, String::new(), String::new()).red()), (Sign::Warning, true));
         assert_eq!(ask(Ask::signed(false, String::new(), String::new())), (Sign::Question, false));
+    }
+
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// The frame of the button whose label is `label`, painted in the last frame (`keep_painted`):
+    /// the smallest rectangle drawn around its text.
+    pub(crate) fn frame_of(h: &Harness, label: &str) -> egui::epaint::RectShape {
+        let text = h.painted.iter().find(|(t, _)| t == label).map(|(_, r)| *r).unwrap_or_else(|| panic!("{label:?} not painted: {:?}", h.painted));
+        let frames = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(b) = s { Some(b.clone()) } else { None });
+        frames.filter(|b| b.rect.contains_rect(text) && b.rect.width() < 300.0).min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).unwrap_or_else(|| panic!("no frame around {label:?}"))
+    }
+
+    /// The warning triangle painted at the left of `title`, on its row.
+    pub(crate) fn triangle_left_of(h: &Harness, title: &str) -> bool {
+        let t = h.painted.iter().find(|(s, _)| s == title).map(|(_, r)| *r).unwrap_or_else(|| panic!("{title:?} not painted"));
+        h.shapes.iter().any(|s| matches!(s, egui::Shape::Path(p) if p.points.len() == 3 && p.fill == egui::Color32::from_rgb(0xFF, 0xD5, 0x4F) && p.visual_bounding_rect().right() < t.left() && p.visual_bounding_rect().top() < t.bottom()))
+    }
+
+    /// FD: Delete for good (Shift + Delete) as Piero chose it: the triangle at the left of the
+    /// title, Delete in red and not filled, Cancel filled with blue, at the right of Delete, the
+    /// window opening on it (Enter cancels, the file stays).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn delete_for_good_red_and_opening_on_cancel() {
+        if own_folder("ask_look::tests::delete_for_good_red_and_opening_on_cancel") {
+            return;
+        }
+        let dir = folder("fd-delete", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.ask_delete(Some(a.clone()), true);
+        h.keep_painted = true;
+        // Until the window has faded in: its colours whole.
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let t = |id: &str| h.app.i18n.t(id);
+        let (title, delete, cancel) = (t("delete-title-permanent"), t("delete-yes"), t("delete-no"));
+        assert!(triangle_left_of(&h, &title), "no triangle at the left of {title:?}");
+        let v = h.ctx.global_style().visuals.clone();
+        let (red, blue) = (crate::theme::danger(&v), crate::theme::solid(&v));
+        let (d, c) = (frame_of(&h, &delete), frame_of(&h, &cancel));
+        assert_eq!(d.stroke.color, red, "Delete's edge not red");
+        assert_ne!(d.fill, blue, "Delete filled");
+        assert_eq!(c.fill, blue, "Cancel not filled");
+        assert!(d.rect.right() < c.rect.left(), "Delete not at the left of Cancel");
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert!(h.app.delete_confirm.is_none(), "Enter did not answer");
+        assert!(dir.join("a.png").exists(), "Enter deleted the file");
     }
 }

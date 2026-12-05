@@ -528,20 +528,57 @@ quit-phone-ask = Il telefono sta { $what ->
     }
 quit-phone-yes = Chiudi EyeCanSee
 quit-phone-no = Continua ad aspettare
-quit-copy-title = { $what ->
-        [move] Spostamento in corso
-       *[other] Copia in corso
-    }
+quit-copy-title = Chiudere EyeCanSee?
 quit-copy-ask = { $what ->
-        [move] Uno spostamento è ancora in corso. Se chiudi adesso viene annullato: { $to ->
-                [phone] ciò che è già arrivato resta, un file che il telefono sta già ricevendo viene finito e resta, e gli originali non ancora cancellati restano dove erano.
-               *[other] ciò che è già arrivato resta, il file a metà viene tolto, e gli originali non ancora cancellati restano dove erano.
+        [move] { $to ->
+                [phone]
+                    { "**" }Uno spostamento è ancora in corso.**
+
+                    Se chiudi adesso lo spostamento **viene annullato**:
+                    - ciò che è già arrivato **resta**
+                    - un file che il telefono sta già ricevendo **viene finito e resta**
+                    - gli originali non ancora cancellati **restano dove erano**
+
+                    EyeCanSee si chiude **appena lo spostamento si è fermato**.
+               *[other]
+                    { "**" }Uno spostamento è ancora in corso.**
+
+                    Se chiudi adesso lo spostamento **viene annullato**:
+                    - ciò che è già arrivato **resta**
+                    - il file a metà **viene tolto**
+                    - gli originali non ancora cancellati **restano dove erano**
             }
-       *[other] Una copia è ancora in corso. Se chiudi adesso viene annullata: { $to ->
-                [phone] i file già copiati restano, e un file che il telefono sta già ricevendo viene finito e resta, perché il telefono deve riceverlo intero.
-                [removed] i file già copiati restano; il telefono finisce il file in corso, poi EyeCanSee toglie quella copia.
-                [kept] i file già copiati restano; il telefono finisce il file in corso, che resta.
-               *[other] i file già copiati restano, quello a metà viene tolto.
+       *[other] { $to ->
+                [phone]
+                    { "**" }Una copia è ancora in corso.**
+
+                    Se chiudi adesso la copia **viene annullata**:
+                    - i file già copiati **restano**
+                    - un file che il telefono sta già ricevendo **viene finito e resta**: il telefono deve riceverlo intero
+
+                    EyeCanSee si chiude **appena la copia si è fermata**.
+                [removed]
+                    { "**" }Una copia è ancora in corso.**
+
+                    Se chiudi adesso la copia **viene annullata**:
+                    - i file già copiati **restano**
+                    - il telefono **finisce il file in corso**, poi EyeCanSee **toglie quella copia**
+
+                    EyeCanSee si chiude **appena la copia si è fermata**.
+                [kept]
+                    { "**" }Una copia è ancora in corso.**
+
+                    Se chiudi adesso la copia **viene annullata**:
+                    - i file già copiati **restano**
+                    - il telefono **finisce il file in corso**, che **resta**
+
+                    EyeCanSee si chiude **appena la copia si è fermata**.
+               *[other]
+                    { "**" }Una copia è ancora in corso.**
+
+                    Se chiudi adesso la copia **viene annullata**:
+                    - i file già copiati **restano**
+                    - il file a metà **viene tolto**
             }
     }
 quit-convert-title = Chiudere EyeCanSee?
@@ -557,6 +594,11 @@ quit-convert-ask-copy = **Una copia è ancora in corso.**
     - il file a metà **viene tolto**
 quit-convert-no = Continua la conversione
 quit-convert-no-copy = Continua la copia
+quit-copy-yes = Chiudi EyeCanSee
+quit-copy-no = { $what ->
+        [move] Continua lo spostamento
+       *[other] Continua la copia
+    }
 phone-left-removed = { $n ->
     [one] Copia annullata tolta dal telefono: **{ $name }**.
    *[other] **{ $n }** copie annullate tolte dal telefono.

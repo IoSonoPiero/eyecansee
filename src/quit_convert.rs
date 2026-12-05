@@ -81,7 +81,7 @@ impl App {
         let Some((_, p)) = w.work() else { return };
         let (p, (ask, no)) = (p.clone(), texts(self.batch_titles(w).0));
         let question = (self.i18n.t("quit-convert-title"), self.i18n.t(ask));
-        match self.quit_question(ctx, question, self.i18n.t(no)) {
+        match self.quit_question(ctx, question, (self.i18n.t("quit-copy-yes"), self.i18n.t(no))) {
             Some(true) => {
                 log!("close during a conversion: cancelling it, closing at its end");
                 p.cancel.store(true, Ordering::Relaxed);
