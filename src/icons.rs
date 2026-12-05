@@ -458,6 +458,13 @@ pub fn menu_item(ui: &egui::Ui, icon: Option<Line>, label: String, keys: String)
 /// Side of the icon in a small button.
 pub const SMALL_ICON: f32 = 13.0;
 
+/// A button of a status bar, on its accent colour with the texts in white: the line icon in white
+/// without a frame, as the zoom's − and +. `small` there drew it in the bar's white on the
+/// button's white frame: an empty white box (the ✕ of the copy, XB of 5/12).
+pub fn on_bar(ctx: &egui::Context, icon: Line, side: f32) -> egui::Button<'static> {
+    egui::Button::image(line_in(ctx, icon, side, egui::Color32::WHITE)).frame(false)
+}
+
 /// A small button with a line icon, inside a row of text (close a box, fold a panel).
 pub fn small(ui: &egui::Ui, icon: Line) -> egui::Button<'static> {
     egui::Button::image(line(ui, icon, SMALL_ICON)).small()

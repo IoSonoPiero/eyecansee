@@ -36,7 +36,7 @@ impl App {
 /// at the right of a status bar drawn from the right, beside Keys.
 pub(crate) fn group(ui: &mut egui::Ui, i18n: &I18n, salt: &str, shown: f32, range: [f32; 2]) -> Option<Ask> {
     let ctx = ui.ctx().clone();
-    let white = |icon| egui::Button::image(crate::icons::line_in(&ctx, icon, 16.0, egui::Color32::WHITE)).frame(false);
+    let white = |icon| crate::icons::on_bar(&ctx, icon, 16.0);
     let hint = |id: &str, key: &str| format!("{} ({key})", i18n.t(id));
     let zoom_in = ui.add(white(crate::icons::Line::ZoomIn)).on_hover_text(hint("edit-zoom-in", "+")).clicked();
     let asked = controls(ui, i18n, salt, shown, range).map(Ask::To);
