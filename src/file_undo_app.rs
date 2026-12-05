@@ -172,7 +172,7 @@ impl App {
             log!("undo: {left:?} left as it is: {why:?}");
         }
         if self.files_undo.quit {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.quit(ctx);
             return;
         }
         // Stopped by Cancel: the rest can still be undone.
@@ -362,6 +362,28 @@ mod tests {
             assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), png);
             assert!(std::fs::read_dir(&trash).unwrap().flatten().all(|e| std::fs::read(e.path()).unwrap() != b"there before"), "still in the trash");
         }
+    }
+
+    /// CQ2: the ✕ during an undo cancels it and closes EyeCanSee once it stopped; with the viewer
+    /// open (on "The window's ✕ goes back to the grid", as at first) that close went back to the
+    /// grid, EyeCanSee open. It closes EyeCanSee.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq2_the_end_of_an_undo_closes_eyecansee_over_the_viewer() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::cq2_the_end_of_an_undo_closes_eyecansee_over_the_viewer") {
+            return;
+        }
+        let mut h = crate::window_close::tests::viewer("quit-undo-viewer");
+        let Last::Local(rec) = record(true) else { unreachable!() };
+        let u = Arc::new(Undoing { total: 1, ..Default::default() });
+        h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
+        assert!(!h.close(), "the window closed during the undo");
+        assert!(u.cancel.load(Ordering::Relaxed) && h.app.files_undo.quit, "the ✕ did not cancel the undo");
+        let _ = u.report.set(Report::default());
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
+        assert!(h.close(), "the close at the end of the undo held back over the viewer");
+        assert!(h.app.viewing.is_some(), "the close at the end of the undo closed the viewer");
     }
 
     /// What was left as it was, under a heading for each reason, the folder in bold; in both

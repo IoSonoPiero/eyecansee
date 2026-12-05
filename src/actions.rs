@@ -362,7 +362,7 @@ impl App {
             Act::TakeOutAll => self.take_out_all(ctx),
             Act::Quit => {
                 log!("quit from the menu");
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.quit(ctx);
             }
             Act::Update => self.install_update(ctx),
             Act::Open => self.open_selected(),
@@ -402,18 +402,23 @@ impl App {
         let r = if ready.in_store() { update::open_store().map(|()| false) } else { update::apply(ready).map(|()| true) };
         #[cfg(not(windows))]
         let r = update::apply(ready).map(|()| true);
+        self.update_started(ctx, r);
+    }
+
+    /// After the red button: `Ok(true)`, the helper waits for EyeCanSee to exit to install the
+    /// new version (`update::apply`), so EyeCanSee closes from any page (`quit`: over the viewer
+    /// the close went back to the grid, and the update waited, CQ2); `Ok(false)`, the Store's page
+    /// opened.
+    pub(crate) fn update_started(&mut self, ctx: &egui::Context, r: Result<bool, String>) {
         match r {
-            Ok(close) => {
-                if close {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
+            Ok(true) => self.quit(ctx),
+            Ok(false) => {}
             Err(e) => {
                 log!("update: ERROR {e}");
                 self.error = Some(self.i18n.t_args("update-failed", &[("detail", &self.i18n.told(&e))]));
                 // Refused and removed (changed since it arrived): no button for a file that is
                 // gone, and the update looked for again, to be downloaded anew (S8 of 28/11).
-                if !ready.still_there() {
+                if !self.update.as_ref().is_some_and(update::Ready::still_there) {
                     self.update = None;
                     if update::again_after_refusal() {
                         self.check_updates(ctx);

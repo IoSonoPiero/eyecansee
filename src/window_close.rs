@@ -194,8 +194,49 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// The viewer open on a.png, "The window's ✕ goes back to the grid" on, as at first.
+    pub(crate) fn viewer(name: &str) -> Harness {
+        let mut h = Harness::new(&folder(name, &["a.png"]));
+        assert!(h.app.settings.close_to_grid, "the ✕ goes back to the grid, as at first");
+        h.app.activate(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        h
+    }
+
+    /// CQ2: File > Quit from the viewer went back to the grid, EyeCanSee open: the close it sends
+    /// came back as a ✕, which there goes one step back. It closes EyeCanSee.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq2_quit_from_the_menu_closes_eyecansee_over_the_viewer() {
+        if own_folder("window_close::tests::cq2_quit_from_the_menu_closes_eyecansee_over_the_viewer") {
+            return;
+        }
+        let mut h = viewer("quit-menu-viewer");
+        h.app.act = Some(crate::actions::Act::Quit);
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&egui::ViewportCommand::Close), "File > Quit sent no close");
+        assert!(h.close(), "the close of File > Quit held back over the viewer");
+        assert!(h.app.viewing.is_some(), "File > Quit closed the viewer");
+    }
+
+    /// CQ2: the red button of the update over the viewer: the helper waits for EyeCanSee to exit
+    /// (`update::apply`), and the close went back to the grid, so the update waited. It closes.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq2_the_update_closes_eyecansee_over_the_viewer() {
+        if own_folder("window_close::tests::cq2_the_update_closes_eyecansee_over_the_viewer") {
+            return;
+        }
+        let mut h = viewer("quit-update-viewer");
+        let ctx = h.ctx.clone();
+        h.app.update_started(&ctx, Ok(true));
+        assert!(h.close(), "the close for the update held back over the viewer");
+        assert!(h.app.viewing.is_some(), "the close for the update closed the viewer");
+    }
 
     /// Every page with the option on and off, with and without changes not saved.
     #[test]
