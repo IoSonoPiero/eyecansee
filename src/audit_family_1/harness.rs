@@ -84,6 +84,16 @@ fn painted<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<(Str
     }
 }
 
+/// `shapes` with the groups (`Shape::Vec`) opened, in the order painted.
+fn flat<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<egui::Shape>) {
+    for s in shapes {
+        match s {
+            egui::Shape::Vec(v) => flat(v.iter(), out),
+            s => out.push(s.clone()),
+        }
+    }
+}
+
 /// The longest wait for the video player (`Harness::until_within`): under load it took more than
 /// the 10 s of `until` to open a video or to find it broken (three suites at once, 4/12).
 pub(crate) const PLAYER_SECS: u64 = 30;
@@ -116,6 +126,8 @@ pub(crate) struct Harness {
     pub painted: Vec<(String, egui::Rect)>,
     /// The rectangle each text of `painted` was clipped to: outside it the text is not seen.
     pub painted_clip: Vec<egui::Rect>,
+    /// With `keep_painted`, every shape of the last frame, in the order painted, groups opened.
+    pub shapes: Vec<egui::Shape>,
 }
 
 impl Harness {
@@ -136,7 +148,7 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new() }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new() }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -169,6 +181,8 @@ impl Harness {
         if self.keep_painted {
             self.painted.clear();
             self.painted_clip.clear();
+            self.shapes.clear();
+            flat(out.shapes.iter().map(|c| &c.shape), &mut self.shapes);
             for c in &out.shapes {
                 painted(std::iter::once(&c.shape), &mut self.painted);
                 self.painted_clip.resize(self.painted.len(), c.clip_rect);
