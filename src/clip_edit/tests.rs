@@ -398,3 +398,63 @@ fn close_of_the_copy_seen() {
         assert_eq!(under, Some(egui::Color32::WHITE), "{theme:?}, pointed at: the blue ✕ drawn on {under:?}");
     }
 }
+
+/// TS (#384): Ctrl + Shift + C in the grid takes the selected items with the mark out of the copy,
+/// as Edit > Take the selected out of the copy, and the clipboard gets the items left; with none
+/// of them in the copy it does nothing. It is no copy itself, nor a letter for the box of the
+/// letters; Ctrl + C alone still copies. In the viewer it leaves the copy as it is. The key shown
+/// beside the items of the Edit menu and of the right click.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_shift_c_takes_the_selected_out() {
+    if own_folder("clip_edit::tests::ctrl_shift_c_takes_the_selected_out") {
+        return;
+    }
+    let mut h = five("clip-ctrl-shift-c");
+    let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    let keys = h.app.i18n.t("key-take-out-chosen");
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    assert_eq!(copied(&h).len(), 5);
+    // b.png and c.png selected, with the cursor on a.png.
+    h.app.marked.clear();
+    for i in [1, 2] {
+        let p = path(&h, i);
+        h.app.marked.insert(p);
+    }
+    let menu = h.app.item_menu(Some(path(&h, 1)), Some(Act::Open)).into_iter().flatten().find(|(_, _, a)| matches!(a, Act::TakeOutChosen(_)));
+    assert!(menu.is_some_and(|(_, k, _)| k == keys), "the key beside Take the 2 selected out");
+    h.key_with(Key::C, ctrl_shift);
+    assert_eq!(copied(&h), [path(&h, 0), path(&h, 3), path(&h, 4)]);
+    let text = h.copied.clone().expect("the clipboard written again");
+    assert_eq!(text.lines().count(), 3);
+    assert!(!text.contains("b.png") && !text.contains("c.png"), "{text}");
+    assert!(h.app.names.jump.is_none(), "the C taken as a letter");
+    assert_eq!(h.app.marked.len(), 2, "the selection stays as it was");
+    // None of the selected in the copy any more: nothing happens.
+    assert_eq!(h.app.take_out_chosen_off(), Some(h.app.i18n.t("off-clip-none-chosen")));
+    h.key_with(Key::C, ctrl_shift);
+    assert_eq!(copied(&h).len(), 3);
+    assert!(h.copied.is_none(), "the clipboard written with nothing taken out");
+    // Ctrl + C alone comes as a copy: it copies the selected, and the C key with Ctrl alone
+    // takes nothing out.
+    h.frame(vec![Event::Copy]);
+    assert_eq!(copied(&h), [path(&h, 1), path(&h, 2)]);
+    h.key_with(Key::C, Modifiers::COMMAND);
+    assert_eq!(copied(&h).len(), 2, "Ctrl + C without Shift took out");
+    // A cut stays a cut.
+    h.app.select_all();
+    h.frame(vec![Event::Cut]);
+    h.app.marked.clear();
+    let e = path(&h, 4);
+    h.app.marked.insert(e.clone());
+    h.key_with(Key::C, ctrl_shift);
+    assert!(h.app.clip.as_ref().is_some_and(|c| c.cut && c.paths.len() == 4 && !c.paths.contains(&e)), "the cut after Ctrl + Shift + C");
+    // In the viewer: the copy as it was.
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0), "a.png shown");
+    h.key_with(Key::C, ctrl_shift);
+    assert_eq!(copied(&h).len(), 5, "Ctrl + Shift + C in the viewer");
+}

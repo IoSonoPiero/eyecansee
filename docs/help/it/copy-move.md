@@ -47,7 +47,7 @@ Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra 
 ## Correggere la copia
 
 - Hai copiato un file per sbaglio: clic destro su quel file, **Togli questo file dalla copia** (**dal taglio** se l'hai tagliato; su una cartella **Togli questa cartella dalla copia**). Toglie solo quello, anche se gli altri sono ancora selezionati. Gli altri restano pronti da incollare.
-- Per toglierne più insieme: selezionali (clic sul primo, **Ctrl + clic** sugli altri), clic destro su uno di loro, **Togli i 5 selezionati dalla copia** (la voce dice quanti sono). C'è anche **Modifica > Togli i selezionati dalla copia**.
+- Per toglierne più insieme: selezionali (clic sul primo, **Ctrl + clic** sugli altri), clic destro su uno di loro, **Togli i 5 selezionati dalla copia** (la voce dice quanti sono). C'è anche **Modifica > Togli i selezionati dalla copia**, oppure **Ctrl + Maiusc + C** nella griglia: toglie i file selezionati che hanno il segno, e non fa niente se nessuno lo ha.
 - Per lasciar perdere tutto: la ![Chiudi](icon://x) nella barra di stato, **Esc** nella griglia, o **Modifica > Togli tutto dalla copia**. Se la casella delle lettere o il filtro sono aperti, **Esc** chiude prima quelli.
 - Col puntatore sulla scritta della barra di stato vedi da quale cartella vengono i file. Un file si toglie da solo nella sua cartella, dove si vede il segno.
 - Togliere dalla copia non tocca i file: restano dove sono. I file rimasti vanno negli appunti al posto di quelli di prima, così **Ctrl + V** incolla proprio i file col segno.

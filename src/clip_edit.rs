@@ -1,5 +1,5 @@
 //! Taking files out of a copy or a cut (#384): one file from its right-click menu, the selected
-//! ones, or everything (the ✕ of the status bar, Esc in the grid, the Edit menu). The files
+//! ones (also Ctrl + Shift + C), or everything (the ✕ of the status bar, Esc in the grid, the Edit menu). The files
 //! themselves are never touched; the system clipboard is written again with the files left, so
 //! Ctrl+V pastes exactly what the marks show; with nothing left it is emptied, if it still holds
 //! the copy, so the file manager does not paste those files either. And a copy that the clipboard no longer holds
@@ -150,7 +150,8 @@ impl App {
             items.push(Some((self.clip_text(id, &[]), String::new(), crate::actions::Act::TakeOut(clicked.to_string()))));
         }
         if let Some(n) = n {
-            items.push(Some((self.clip_text("menu-take-out-n", &[("n", &n.to_string())]), String::new(), crate::actions::Act::TakeOutChosen(path))));
+            let keys = self.i18n.t("key-take-out-chosen");
+            items.push(Some((self.clip_text("menu-take-out-n", &[("n", &n.to_string())]), keys, crate::actions::Act::TakeOutChosen(path))));
         }
         items
     }
@@ -205,6 +206,20 @@ impl App {
         if self.take_out_all_off().is_none() {
             ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
             self.take_out_all(ctx);
+        }
+    }
+
+    /// Ctrl + Shift + C in the grid: the selected items with the mark out of the copy, as Edit >
+    /// Take the selected out of the copy (decided on 5/12); none of them with the mark, nothing.
+    /// Never a copy: egui-winit makes `Event::Copy` of Ctrl + C alone, so this comes as the C key.
+    /// Not under a window, the guide, a menu or while dragging, as Esc (`clip_esc`).
+    pub(crate) fn take_out_key(&mut self, ctx: &egui::Context) {
+        if self.asking() || self.help.open || self.drag.now.is_some() || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::C)) && self.take_out_chosen_off().is_none() {
+            log!("Ctrl+Shift+C: the selected out of the copy");
+            self.take_out_chosen(ctx, None);
         }
     }
 

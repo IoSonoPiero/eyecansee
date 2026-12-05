@@ -22,6 +22,7 @@ impl App {
         self.name_keys(ctx);
         // The third Esc: after the box of the letters and the filter, the copy (#384).
         self.clip_esc(ctx);
+        self.take_out_key(ctx);
         self.undo_files_key(ctx);
         let total = n + up;
         let pos = match (self.cursor, self.up_selected) {

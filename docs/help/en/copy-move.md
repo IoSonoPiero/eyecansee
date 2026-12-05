@@ -47,7 +47,7 @@ On Linux with Wayland you can also drag files and folders out of the EyeCanSee w
 ## Correcting the copy
 
 - You copied a file by mistake: right-click that file, **Take this file out of the copy** (**out of the cut** if you cut it; on a folder **Take this folder out of the copy**). It takes out only that one, even if the others are still selected. The others stay ready to paste.
-- To take out several at once: select them (click the first, **Ctrl + click** the others), right-click one of them, **Take the 5 selected out of the copy** (the item says how many). There is also **Edit > Take the selected out of the copy**.
+- To take out several at once: select them (click the first, **Ctrl + click** the others), right-click one of them, **Take the 5 selected out of the copy** (the item says how many). There is also **Edit > Take the selected out of the copy**, or **Ctrl + Shift + C** in the grid: it takes out the selected files that have the badge, and does nothing when none of them has it.
 - To drop it all: the ![Close](icon://x) in the status bar, **Esc** in the grid, or **Edit > Take everything out of the copy**. If the box of the letters or the filter is open, **Esc** closes that first.
 - With the pointer on the text in the status bar you see which folder the files come from. A file is taken out on its own in its folder, where its badge shows.
 - Taking files out of the copy does not touch them: they stay where they are. The files left go on the clipboard in place of the ones before, so **Ctrl + V** pastes exactly the files with the badge.
