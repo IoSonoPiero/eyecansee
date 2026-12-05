@@ -207,6 +207,7 @@ mod sftp;
 mod single;
 mod slideshow;
 mod source;
+mod subtitle_files;
 mod theme;
 #[cfg(any(target_os = "linux", windows))]
 mod system_theme;
@@ -244,6 +245,7 @@ mod video_turn;
 mod video_full;
 mod video_frame;
 mod video_read;
+mod video_tracks;
 mod viewer;
 mod watch;
 mod window_close;
