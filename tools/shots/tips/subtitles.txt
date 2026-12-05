@@ -1,0 +1,11 @@
+# Tip "Subtitles and languages": the video with subtitles of Documents/Film in the viewer of a small
+# window, its subtitle in the language of the pictures, the Subtitles button's menu open; words in it.
+open /home/demo/Documents/Film
+set window_start "remember"
+set window_size [800, 540]
+width 640
+2 open Bees, with subtitles.mkv
+5 move 400 300 0.3
+6 click 460 513
+7 shot subtitles 0 65 800 450
+7.5 end

@@ -138,6 +138,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + S** | Salva la rotazione del video |
 | ↑, ↓ (o la rotellina sul video) | Alza, abbassa il volume |
 | M | Toglie e rimette l'audio |
+| V | Spegne e riaccende i sottotitoli |
 | **Ctrl + Maiusc + S** | Mette in pausa e salva come immagine il fotogramma mostrato (vedi [Riprodurre i video](video.md)) |
 | →, Pag↓ | Elemento successivo |
 | ←, Backspace, Pag↑ | Elemento precedente |

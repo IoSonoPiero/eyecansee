@@ -20,9 +20,20 @@ Fai doppio clic su un video, oppure selezionalo e premi **Invio**: si apre nel v
 - **.** e **,** vanno avanti e indietro di un fotogramma, e mettono in pausa il video lì. Tornare indietro richiede più tempo, anche un secondo su un video grande: intanto la barra di stato dice **Preparo il fotogramma precedente…**, e ogni pressione viene tenuta, un fotogramma dopo l'altro.
 - Alla fine resta l'ultimo fotogramma; se lo fai ripartire, il video riparte dall'inizio.
 
+## Sottotitoli e lingua dell'audio
+
+Un video con i sottotitoli li mostra sopra l'immagine: le tracce di sottotitoli del file (un MKV, un MP4) e i file di sottotitoli accanto al video su questo computer, con lo stesso nome, `.srt`, `.ass`, `.ssa` o `.vtt` (per esempio `film.srt` o `film.it.srt` accanto a `film.mkv`).
+
+- Quando il video si apre, i sottotitoli sono nella lingua che hai scelto l'ultima volta; se il file non ce l'ha, nella traccia che il file segna come predefinita o forzata; altrimenti in quella nella lingua di EyeCanSee; altrimenti in un file di sottotitoli accanto al video. Se li hai spenti, restano spenti.
+- ![Sottotitoli](icon://captions), nella barra dopo la barra del tempo, apre il menu con **Spenti** e le tracce, per lingua e titolo; mentre i sottotitoli sono spenti è barrato, ![Sottotitoli spenti](icon://captions-off). **V** li spegne e li riaccende, e la barra di stato dice quale traccia è accesa.
+- Un file con l'audio in due lingue o più ha accanto ![Traccia audio](icon://audio-lines), il cui menu sceglie la lingua.
+- Le scelte restano per i video successivi e per il prossimo avvio di EyeCanSee.
+- I pulsanti ci sono solo quando servono: Sottotitoli per un video con i sottotitoli, Traccia audio con due tracce audio o più. I file audio non hanno il pulsante Sottotitoli.
+- I file `.SRT` dei droni DJI contengono la posizione e le impostazioni di ogni fotogramma, non sottotitoli: non vengono proposti (EyeCanSee li legge per i [dati del file](metadata.md)).
+
 ## Salvare un fotogramma come immagine
 
-**Ctrl + Maiusc + S**, ![Salva il fotogramma come…](icon://file-output) **Salva il fotogramma come…** nella barra strumenti, o la stessa voce nel menu File e nel menu del clic destro, mettono in pausa il video e aprono [Salva come](save-as.md) con il fotogramma mostrato, alle dimensioni del video e ruotato come lo vedi. Lì scegli formato, opzioni e nome; il nome proposto è quello del video con il tempo del fotogramma (per esempio `clip 1m02s345.jpg`). Dopo il salvataggio il visore resta sul video, in pausa.
+**Ctrl + Maiusc + S**, ![Salva il fotogramma come…](icon://file-output) **Salva il fotogramma come…** nella barra strumenti, o la stessa voce nel menu File e nel menu del clic destro, mettono in pausa il video e aprono [Salva come](save-as.md) con il fotogramma mostrato, alle dimensioni del video e ruotato come lo vedi, con i sottotitoli se sono accesi. Lì scegli formato, opzioni e nome; il nome proposto è quello del video con il tempo del fotogramma (per esempio `clip 1m02s345.jpg`). Dopo il salvataggio il visore resta sul video, in pausa.
 
 Con **Metadati** su **Tutti** l'immagine tiene ciò che il video dice di sé: la fotocamera, la data e l'ora di quel fotogramma e il luogo (la traccia della dashcam in quel momento, la posizione scritta nel video o il punto di partenza di un drone). **Tutti tranne il luogo** lascia fuori il luogo.
 

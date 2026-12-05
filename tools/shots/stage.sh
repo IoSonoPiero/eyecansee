@@ -53,6 +53,17 @@ for i in 0 1 2 3 4 5; do
     printf '[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\ntitle=Part %d\n' $((i * 16700)) $(((i + 1) * 16700)) $((i + 1)) >> "$WORK/chapters.txt"
 done
 ffmpeg -loglevel error -y -i "$P/Bees on flowers.webm" -i "$WORK/chapters.txt" -map 0 -map_metadata 1 -map_chapters 1 -c copy "$D/Documents/Lesson/Bees, in chapters.mkv"
+# A video with subtitles in Italian and English and its audio in two languages, for the subtitles
+# and the audio tracks (#193): Bees on flowers (copied, not encoded again), with two silent audio
+# tracks (the scenes play no sound), alone in a folder no other scene opens.
+mkdir -p "$D/Documents/Film"
+printf '1\n00:00:00,500 --> 00:01:40,000\nBees at work among the flowers\n' > "$WORK/bees.en.srt"
+printf '1\n00:00:00,500 --> 00:01:40,000\nApi al lavoro tra i fiori\n' > "$WORK/bees.it.srt"
+ffmpeg -loglevel error -y -i "$P/Bees on flowers.webm" -i "$WORK/bees.it.srt" -i "$WORK/bees.en.srt" \
+    -f lavfi -t 101 -i anullsrc=r=48000:cl=stereo -f lavfi -t 101 -i anullsrc=r=48000:cl=stereo \
+    -map 0:v -map 3:a -map 4:a -map 1 -map 2 -c:v copy -c:a aac -c:s srt -shortest \
+    -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=ita -metadata:s:s:1 language=eng \
+    -disposition:s:0 0 -disposition:s:1 0 "$D/Documents/Film/Bees, with subtitles.mkv"
 # The folder of the FTP server of the scenes with `ftp-server` (tools/shots.sh): the 13 photos.
 mkdir -p "$WORK/ftp/Photos"
 cp "$P"/*.jpg "$WORK/ftp/Photos/"

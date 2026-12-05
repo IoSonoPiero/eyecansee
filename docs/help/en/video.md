@@ -20,9 +20,20 @@ Double-click a video, or select it and press **Enter**: it opens in the viewer, 
 - **.** and **,** go one frame forward and back, and pause the video there. Going back takes longer, a second or so on a large video: meanwhile the status bar says **Preparing the previous frame…**, and each press is kept, one frame after the other.
 - At the end the last frame stays; playing again starts from the beginning.
 
+## Subtitles and the language of the audio
+
+A video with subtitles shows them over the picture: the subtitle tracks of the file (an MKV, an MP4), and the subtitle files beside the video on this computer with the same name, `.srt`, `.ass`, `.ssa` or `.vtt` (for example `film.srt` or `film.it.srt` beside `film.mkv`).
+
+- When the video opens, the subtitles are in the language you chose last time; if the file has none in it, the track the file marks as default or forced; otherwise the one in the language of EyeCanSee; otherwise a subtitle file beside the video. If you turned them off, they stay off.
+- ![Subtitles](icon://captions), in the bar after the timeline, opens the menu with **Off** and the tracks, by language and title; while the subtitles are off it is crossed out, ![Subtitles off](icon://captions-off). **V** turns them off and on again, and the status bar says which track is on.
+- A file with the audio in two languages or more has ![Audio track](icon://audio-lines) beside it, whose menu chooses the language.
+- The choices are kept for the next videos and the next time EyeCanSee starts.
+- The buttons are there only when they serve: Subtitles for a video with subtitles, Audio track for two audio tracks or more. Audio files have no Subtitles button.
+- The `.SRT` files of DJI drones hold the position and the settings of every frame, not subtitles: they are not offered (EyeCanSee reads them for the [details](metadata.md)).
+
 ## Saving a frame as a picture
 
-**Ctrl + Shift + S**, ![Save frame as…](icon://file-output) **Save frame as…** in the toolbar, or the same item in the File menu and in the right-click menu, pause the video and open [Save as](save-as.md) with the frame shown, at the video's own size and turned as you see it. Choose the format, the options and the name there; the name proposed is the video's with the time of the frame (for example `clip 1m02s345.jpg`). Once saved, the viewer stays on the video, paused.
+**Ctrl + Shift + S**, ![Save frame as…](icon://file-output) **Save frame as…** in the toolbar, or the same item in the File menu and in the right-click menu, pause the video and open [Save as](save-as.md) with the frame shown, at the video's own size and turned as you see it, with the subtitles when they are on. Choose the format, the options and the name there; the name proposed is the video's with the time of the frame (for example `clip 1m02s345.jpg`). Once saved, the viewer stays on the video, paused.
 
 With **Metadata** on **All**, the picture keeps what the video says about itself: the camera, the date and time of that frame, and the place (a dashcam's track at that moment, the video's own position, or a drone's starting point). **All but the place** leaves the place out.
 

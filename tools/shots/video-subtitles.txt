@@ -1,0 +1,10 @@
+# Subtitles and the language of the audio (#193): the video with subtitles in Italian and English
+# and two audio tracks of Documents/Film in the viewer, its subtitle in the language of the pictures,
+# the Subtitles button's menu open; words in it.
+open /home/demo/Documents/Film
+width 1000
+2 open Bees, with subtitles.mkv
+5 move 600 500 0.3
+6 click 760 773
+7 shot
+7.5 end
