@@ -53,6 +53,16 @@ pub(crate) fn undo_label(last: &Last) -> &'static str {
     }
 }
 
+impl Files {
+    /// The close at the end of an undo held back (Cancel to the question about a turned image):
+    /// the next undo does not close EyeCanSee at its end. One under way keeps it.
+    pub(crate) fn stay_open(&mut self) {
+        if self.running.is_none() {
+            self.quit = false;
+        }
+    }
+}
+
 impl App {
     pub(crate) fn undoing_files(&self) -> bool {
         self.files_undo.running.is_some()
@@ -384,6 +394,29 @@ mod tests {
         assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
         assert!(h.close(), "the close at the end of the undo held back over the viewer");
         assert!(h.app.viewing.is_some(), "the close at the end of the undo closed the viewer");
+    }
+
+    /// CQ2: the close at the end of an undo held back by Cancel to the question about a turned
+    /// image: EyeCanSee stays open, and the next undo no longer closes it at its end.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq2_cancel_before_closing_after_an_undo_keeps_eyecansee_open() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::cq2_cancel_before_closing_after_an_undo_keeps_eyecansee_open") {
+            return;
+        }
+        let mut h = crate::audit_family_1::turned_middle("quit-undo-turned");
+        let Last::Local(rec) = record(true) else { unreachable!() };
+        let u = Arc::new(Undoing { total: 1, ..Default::default() });
+        h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
+        assert!(!h.close() && h.app.files_undo.quit, "the ✕ during the undo");
+        let _ = u.report.set(Report::default());
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
+        assert!(!h.close() && matches!(h.app.after_turn, Some(crate::save_dialogs::After::Quit)), "not asked about the turned image");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.after_turn.is_none() && h.app.viewing.is_some(), "Cancel: the viewer left");
+        assert!(!h.app.files_undo.quit, "after Cancel the next undo would close EyeCanSee at its end");
     }
 
     /// What was left as it was, under a heading for each reason, the folder in bold; in both

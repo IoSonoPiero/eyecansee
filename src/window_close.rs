@@ -143,6 +143,7 @@ impl App {
             if self.transfer.is_none() {
                 self.quit_after_transfer = false;
             }
+            self.files_undo.stay_open();
         }
         crate::theme::set_quitting(ctx, self.quitting.is_some());
     }
