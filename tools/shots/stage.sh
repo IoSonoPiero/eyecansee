@@ -67,8 +67,17 @@ ffmpeg -loglevel error -y -i "$P/Bees on flowers.webm" -i "$WORK/bees.it.srt" -i
 # The folder of the FTP server of the scenes with `ftp-server` (tools/shots.sh): the 13 photos.
 mkdir -p "$WORK/ftp/Photos"
 cp "$P"/*.jpg "$WORK/ftp/Photos/"
+# The made-up phone of the scenes with `virtual-phone` (src/shots.rs): the usual folders of a
+# phone, ten photos of the camera with a phone's names, a video in Download.
+F=$WORK/phone
+mkdir -p "$F/DCIM/Camera" "$F/Documents" "$F/Download" "$F/Movies" "$F/Music" "$F/Pictures"
+n=10
+for f in Denali "Grand Canyon" Iceberg "Lake Sherburne" Moth Orchid "Quebec City" Sunset Wilderness "Apple blossoms"; do
+    cp "$P/$f.jpg" "$F/DCIM/Camera/IMG_20250714_1830$n.jpg"; n=$((n + 3))
+done
+cp "$P/Bees on flowers.webm" "$F/Download/"
 # One date for all, as if copied from the camera after a holiday (the copies a day later).
-find "$D" "$WORK/disks" "$WORK/ftp" -type f -exec touch -d "2025-07-14 18:30" {} +
+find "$D" "$WORK/disks" "$WORK/ftp" "$F" -type f -exec touch -d "2025-07-14 18:30" {} +
 find "$D/Pictures/Phone backup" -type f -exec touch -d "2025-07-15 09:12" {} +
 # Nine photos and three videos (site/video-convert), dated one minute apart in this order, so that
 # sorted by date the videos come in the last columns of the grid, beside Convert.

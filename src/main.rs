@@ -657,6 +657,8 @@ fn main() -> eframe::Result {
     // Each start marked, also in a log file shared with an earlier instance.
     log!("EyeCanSee {} started, process {}", version(), std::process::id());
     let arg = std::env::args_os().nth(1).map(|a| argument::argument(&a.to_string_lossy()));
+    #[cfg(feature = "shots")]
+    shots::virtual_phone();
     // Flatpak points XDG_DATA_HOME into the sandbox: files would go to a trash no file manager sees.
     let flatpak_id = std::env::var("FLATPAK_ID").ok();
     if let (Some(_), Some(home)) = (&flatpak_id, std::env::var_os("HOME")) {

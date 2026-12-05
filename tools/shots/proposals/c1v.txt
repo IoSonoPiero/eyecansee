@@ -1,0 +1,14 @@
+# The warning of a copy left to the phone and removed when the phone is opened again (#354, C1V):
+# the grid of the made-up phone (`virtual-phone`, stage.sh), then what EyeCanSee says once it
+# removed the copy, as after a real one (`phone-left`). Not a picture of the guide: the two
+# proposals shown to Piero, taken with EYECANSEE_SHOTS_TO set to another folder.
+en: virtual-phone Internal shared storage
+it: virtual-phone Memoria condivisa interna
+en: open mtp://ABCD1234EFGH/Internal shared storage/DCIM/Camera/
+it: open mtp://ABCD1234EFGH/Memoria condivisa interna/DCIM/Camera/
+en: 4 phone-left removed Internal shared storage/DCIM/Camera/VID_20250714_183512.mp4
+it: 4 phone-left removed Memoria condivisa interna/DCIM/Camera/VID_20250714_183512.mp4
+# The pointer away from the grid: over a photo its tooltip would cover the picture.
+2 move 700 68
+6 shot c1v
+6.5 end

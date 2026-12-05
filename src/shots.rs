@@ -36,6 +36,9 @@ enum Step {
     Act(String),
     /// A file made during the scene gets the made-up date of the others (`stage.sh`).
     Date(String),
+    /// What EyeCanSee did with a copy left to the phone (`phone_left`), said as after a real one:
+    /// removed (`true`) or cut short, at this path of the phone.
+    PhoneLeft(bool, String),
     /// Picture name and the part taken, in points (`None` = the whole window).
     Shot(String, Option<Rect>, Option<u32>),
     End,
@@ -115,7 +118,7 @@ fn parse(text: &str, name: &str) -> Vec<(f64, Step)> {
 /// (`ctrl`, `shift`, `ctrl+shift`), `type <text>`, `move <x> <y> [seconds]`, `down`, `up`,
 /// `click <x> <y>`, `dclick <x> <y>`, `rclick <x> <y>` (the right button), `drag <x> <y> <x2> <y2> [seconds]`, `mods <mods>`,
 /// `wheel <points>`, `select|open|mark <end of a name>`, `act <action>` (`action`),
-/// `shot [name] [x y w h]`, `end`.
+/// `phone-left removed|cut <path of the phone>`, `shot [name] [x y w h]`, `end`.
 fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name: &str, width: Option<u32>) {
     let arg = rest.split_once(char::is_whitespace).map_or("", |(_, r)| r.trim()).to_string();
     let at = |i: usize| pos2(num(w, i), num(w, i + 1));
@@ -150,6 +153,10 @@ fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name
         "mark" => push(0.0, Step::Mark(arg)),
         "act" => push(0.0, Step::Act(arg)),
         "date" => push(0.0, Step::Date(arg)),
+        "phone-left" => {
+            let (kind, path) = arg.split_once(char::is_whitespace).unwrap_or_else(|| panic!("shots: phone-left removed|cut <path>: {arg:?}"));
+            push(0.0, Step::PhoneLeft(kind == "removed", path.trim().to_string()));
+        }
         "shot" => {
             let named = w.get(1).is_some_and(|s| s.parse::<f32>().is_err());
             let (pic, k) = if named { (w[1].to_string(), 2) } else { (name.to_string(), 1) };
@@ -275,6 +282,10 @@ impl crate::App {
             Step::Act(name) => self.act = Some(act(&name)),
             // The folder's address has no leading slash on Linux.
             Step::Date(name) => fake_date(&std::path::Path::new("/").join(&self.dir).join(name)),
+            Step::PhoneLeft(removed, path) => {
+                let t = if removed { crate::mtp::Tidied::Removed(path) } else { crate::mtp::Tidied::CutShort(path) };
+                let _ = self.tx.send(crate::loader::Msg::PhoneLeft(vec![t]));
+            }
             Step::Shot(name, part, width) => shot(ctx, run, name, part, width),
             Step::End => run.end = true,
         }
@@ -335,6 +346,23 @@ fn save(img: &egui::ColorImage, ppp: f32, part: Option<Rect>, width: Option<u32>
     Ok((small.width(), small.height(), webp.len()))
 }
 
+/// A phone made of folders of this computer (mtp-rs's virtual device), for a scene with the line
+/// `virtual-phone <name of its storage>`: no real phone is needed, nor taken from the desktop.
+/// Its storage is the folder `phone` beside the pictures' (`stage.sh`), its serial number the
+/// made-up one of the pictures (`made_up_serial`). Called before the window opens.
+pub(crate) fn virtual_phone() {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+    let Some(scene) = std::env::var_os("EYECANSEE_SHOTS_SCENE") else { return };
+    let text = std::fs::read_to_string(scene).unwrap_or_default();
+    let Some(storage) = text.lines().find_map(|l| l.strip_prefix("virtual-phone ")) else { return };
+    let out = std::path::PathBuf::from(std::env::var_os("EYECANSEE_SHOTS_OUT").unwrap_or_default());
+    let backing_dir = out.parent().unwrap_or(&out).join("phone");
+    let storage = VirtualStorageConfig { description: storage.trim().into(), capacity: 128 << 30, backing_dir, read_only: false };
+    let config = VirtualDeviceConfig { manufacturer: "Android".into(), model: "Phone".into(), serial: "ABCD1234EFGH".into(), storages: vec![storage], ..Default::default() };
+    let device = register_virtual_device(&config);
+    log!("shots: virtual phone {:?}", device.serial_number);
+}
+
 /// The folders of a real phone that a scene may show, from its line `phone-folders <name>…`
 /// (the other folders of the user's phone stay out of the pictures). No line: all of them.
 pub(crate) fn phone_folders(dirs: &mut Vec<String>) {
@@ -385,6 +413,16 @@ mod tests {
         assert!(matches!(&steps[3].1, Step::Key(Key::E, m) if m.command));
         assert!(matches!(&steps[6].1, Step::Shot(n, None, Some(1000)) if n == "grid"));
         assert!(matches!(&steps[7].1, Step::Shot(n, Some(r), _) if n == "part" && r.width() == 30.0));
+    }
+
+    /// C1V: a copy left to the phone, said as after a real one: removed or cut short, its path
+    /// with spaces kept whole.
+    #[test]
+    fn scene_phone_left() {
+        let steps = parse("virtual-phone Internal shared storage\n4 phone-left removed Internal shared storage/DCIM/a b.mp4\n5 phone-left cut X/c.mp4", "c1v");
+        assert_eq!(steps.len(), 2);
+        assert!(matches!(&steps[0].1, Step::PhoneLeft(true, p) if p == "Internal shared storage/DCIM/a b.mp4"));
+        assert!(matches!(&steps[1].1, Step::PhoneLeft(false, p) if p == "X/c.mp4"));
     }
 
     #[test]

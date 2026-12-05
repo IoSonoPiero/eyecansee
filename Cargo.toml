@@ -16,7 +16,8 @@ default = ["heif", "magick"]
 heif = ["dep:libheif-rs"]
 magick = ["dep:magick_rust"]
 # The pictures of the illustrated guide, taken by the app itself (src/shots.rs, tools/shots.sh).
-shots = []
+# With mtp-rs's virtual phone, made of folders of this computer, for the scenes of a phone.
+shots = ["mtp-rs/virtual-device"]
 # The private test copy: red icon, its own folders, no updates (src/test_copy.rs). Never in a
 # public package: build.rs refuses it on GitHub Actions.
 test-copy = []
