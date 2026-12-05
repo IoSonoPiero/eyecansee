@@ -167,6 +167,7 @@ mod mpv;
 mod mpv_load;
 mod mpv_player;
 mod mpv_stream;
+mod mpv_tracks;
 mod mtp;
 mod name_find;
 mod name_match;

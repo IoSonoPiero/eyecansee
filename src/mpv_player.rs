@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use eframe::egui::ColorImage;
 use image::RgbaImage;
 
+use crate::mpv_tracks::Choice;
+use crate::video_tracks::Track;
 use crate::mpv::{END_FILE_REASON_ERROR, EVENT_END_FILE, EVENT_FILE_LOADED, EVENT_SHUTDOWN, FORMAT_DOUBLE, FORMAT_FLAG, FORMAT_INT64, Input, Mpv};
 
 #[derive(Default)]
@@ -27,6 +29,8 @@ struct State {
     video_track: bool,
     /// The file's chapters, read once it is loaded (#374).
     chapters: Arc<Vec<Chapter>>,
+    /// The file's tracks, with the subtitle files beside it, read once it is loaded (#193).
+    tracks: Arc<Vec<Track>>,
     /// Who asked for the frame shown at the video's own size (`Player::grab`).
     grab: Option<Grab>,
     /// The frames drawn are kept with their time, for the frames back (`video_back`).
@@ -198,12 +202,18 @@ impl Player {
 
     /// As `open`, from `at` (the place of the video before Save, #211).
     pub fn open_at(input: Input, volume: u32, mute: bool, at: Option<Place>, repaint: impl Fn() + Send + 'static) -> Result<Player, String> {
+        Player::open_with(input, volume, mute, at, Choice::default(), repaint)
+    }
+
+    /// As `open_at`, its tracks chosen from `choice` (#193).
+    pub fn open_with(input: Input, volume: u32, mute: bool, at: Option<Place>, choice: Choice, repaint: impl Fn() + Send + 'static) -> Result<Player, String> {
         let shared = Arc::new(Shared::default());
         let s = shared.clone();
         // keep-open: at the end the last frame stays, as in a player.
         // audio-client-name: the name in the system's volume control.
-        // sub-auto: no subtitle files from beside the video; a DJI drone's .SRT (telemetry of
-        // every frame) covered half of the picture (2026-10-27).
+        // sub-auto: no subtitle files from beside the video by mpv's own rule; a DJI drone's .SRT
+        // (telemetry of every frame) covered half of the picture (2026-10-27). Those that are
+        // subtitles are added by name (`mpv_tracks::add_beside`, #193).
         let volume = volume.min(100).to_string();
         let mute = if mute { "yes" } else { "no" };
         let (start, seek) = start_options(at);
@@ -215,7 +225,7 @@ impl Player {
         mpv.load(input)?;
         let mpv = Arc::new(mpv);
         let (m, s) = (mpv.clone(), shared.clone());
-        let thread = crate::logging::spawn_named("mpv-draw", move || draw_loop(&m, &s, seek, repaint));
+        let thread = crate::logging::spawn_named("mpv-draw", move || draw_loop(&m, &s, seek, &choice, repaint));
         Ok(Player { mpv, shared, thread: Some(thread) })
     }
 
@@ -288,6 +298,11 @@ impl Player {
 
     pub fn duration(&self) -> f64 {
         self.mpv.property("duration", FORMAT_DOUBLE).unwrap_or(0.0)
+    }
+
+    /// The file's tracks, with the subtitle files beside it (#193): none until it is loaded.
+    pub fn tracks(&self) -> Arc<Vec<Track>> {
+        self.shared.state.lock().unwrap().tracks.clone()
     }
 
     /// The file's chapters (#374): none until it is loaded.
@@ -565,7 +580,7 @@ fn wait_loaded(mpv: &Mpv, shared: &Shared, repaint: &impl Fn()) -> bool {
     }
 }
 
-fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, repaint: impl Fn()) {
+fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice, repaint: impl Fn()) {
     // The rotation is known once the file is loaded; a filter turns every frame from then on,
     // set before any track plays (`start_tracks`). `dwidth`/`dheight` follow the filter.
     if !wait_loaded(mpv, shared, &repaint) {
@@ -577,7 +592,12 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, repaint: imp
         log!("video: {} chapters", chapters.len());
     }
     shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
+    // The subtitle files beside the video, then the tracks chosen (#193), before the first frame.
+    crate::mpv_tracks::add_beside(mpv, &choice.beside);
+    let tracks = crate::mpv_tracks::read(mpv, &choice.beside);
     start_tracks(mpv, seek);
+    crate::mpv_tracks::set_at_open(mpv, &tracks, choice);
+    shared.change(|st| st.tracks = Arc::new(tracks));
     loop {
         let (size, grab) = {
             let mut st = shared.state.lock().unwrap();
