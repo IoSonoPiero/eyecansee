@@ -147,6 +147,15 @@ impl App {
         }
     }
 
+    /// The question of the ✕ during a job (a copy, a conversion: CC), `question` its title and
+    /// text, with "Close EyeCanSee" and `no` ("Keep waiting"), the one highlighted (Enter, and Esc
+    /// too). `Some(true)`: Close EyeCanSee; `Some(false)`: the other; `None`: still open.
+    pub(crate) fn quit_question(&mut self, ctx: &egui::Context, question: (String, String), no: String) -> Option<bool> {
+        let yes = self.i18n.t("quit-phone-yes");
+        let answer = confirm::answer(ctx, &mut self.key_answer, ID);
+        confirm::yes_no(ctx, ID, 460.0, question, yes, true, no, answer, true)
+    }
+
     /// The copy `p` cancelled, and EyeCanSee closed at its end (`on_pasted`).
     fn quit_at_end(&mut self, p: &transfer::Progress) {
         p.cancel.store(true, Ordering::Relaxed);
@@ -168,9 +177,8 @@ impl App {
             Asked::Copy => copy_question(&self.i18n, p, *cut, base),
         };
         let p = p.clone();
-        let (yes, no) = (self.i18n.t("quit-phone-yes"), self.i18n.t("quit-phone-no"));
-        let answer = confirm::answer(ctx, &mut self.key_answer, ID);
-        match confirm::yes_no(ctx, ID, 460.0, question, yes, true, no, answer, true) {
+        let no = self.i18n.t("quit-phone-no");
+        match self.quit_question(ctx, question, no) {
             Some(true) if phone => {
                 log!("close during a copy the phone makes alone: closing, the wait for the phone left");
                 self.quit_at_end(&p);
