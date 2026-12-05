@@ -44,6 +44,11 @@ impl Question {
         }
     }
 
+    /// An FTPS certificate that is not the one confirmed before: the warning's sign (FD).
+    pub(crate) fn changed(&self) -> bool {
+        matches!(self, Question::Cert(crate::ftp::Unknown { old: Some(_), .. }))
+    }
+
     /// The window's question, of the Fluent id `id` with `args`; for a changed FTPS certificate,
     /// its own, with the fingerprint confirmed before (`old`).
     pub(crate) fn ask(&self, i18n: &crate::i18n::I18n, id: &str, args: &[(&str, &str)]) -> String {
@@ -89,6 +94,8 @@ mod tests {
             let (title, ask) = (changed.title(&i18n, "cert-title"), changed.ask(&i18n, "cert-ask", &args));
             assert_ne!(title, i18n.t("cert-title"), "{lang}: a changed certificate titled as a new server");
             assert!(ask.contains("AA:01") && ask.contains("CC:03") && ask != i18n.t_args("cert-ask", &args), "{lang}: {ask}");
+            // FD: the triangle on the changed certificate only.
+            assert!(changed.changed() && !first.changed(), "{lang}");
         }
     }
 }

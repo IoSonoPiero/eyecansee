@@ -1,0 +1,263 @@
+//! The look of the windows that ask something, and of the message windows (FD, 5/12: Fable's
+//! proposal 2, "Icon and filled button", chosen by Piero). A sign at the left (the yellow triangle
+//! where something can be lost, a blue question mark for the plain questions), at its right the
+//! title in bold, the first paragraph in bold with the explanation under it; larger buttons at the
+//! right, the one the window opens on (Enter) filled with blue, red only on the button that
+//! deletes for good; one width for all. The keys are those of `confirm`: this file only draws.
+
+use eframe::egui;
+
+/// The width of the content, the same for every window (the window adds its margins).
+pub(crate) const WIDTH: f32 = 420.0;
+/// The sign's side, and the room between it and the text.
+const SIGN: f32 = 38.0;
+const SIGN_GAP: f32 = 16.0;
+/// The title's size, and the first paragraph's (the text is at the size of the program's text).
+const TITLE: f32 = 17.0;
+const LEAD: f32 = 14.0;
+/// Inside a button, around its text; between two buttons; above the row.
+const PADDING: egui::Vec2 = egui::vec2(14.0, 5.0);
+const GAP: f32 = 10.0;
+const ABOVE_ROW: f32 = 18.0;
+/// The keyboard's ring: this far outside the button. Touching it, it would vanish into the blue of
+/// the filled button in the light theme, where the accent and the fill are one colour.
+const RING_GAP: f32 = 3.0;
+
+/// The sign at the left of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sign {
+    /// A blue question mark: a plain question.
+    Question,
+    /// The yellow triangle: something can be lost, or something went wrong.
+    Warning,
+}
+
+/// What a question shows: its title, its text (`**bold**`, paragraphs and lists as in the message
+/// windows; the first paragraph is the question, drawn in bold), its sign, and whether its first
+/// choice deletes for good (`red`).
+pub(crate) struct Ask {
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) sign: Sign,
+    pub(crate) red: bool,
+}
+
+impl Ask {
+    /// A plain question: the blue question mark.
+    pub(crate) fn question(title: String, text: String) -> Self {
+        Ask { title, text, sign: Sign::Question, red: false }
+    }
+
+    /// A question where something can be lost: the yellow triangle.
+    pub(crate) fn warning(title: String, text: String) -> Self {
+        Ask { sign: Sign::Warning, ..Ask::question(title, text) }
+    }
+
+    /// The triangle when `warning`, the question mark otherwise.
+    pub(crate) fn signed(warning: bool, title: String, text: String) -> Self {
+        if warning { Ask::warning(title, text) } else { Ask::question(title, text) }
+    }
+
+    /// Its first choice deletes for good: drawn in red.
+    pub(crate) fn red(self) -> Self {
+        Ask { red: true, ..self }
+    }
+}
+
+/// How a button of a row is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The one the window opens on, which Enter presses: filled with blue.
+    Full,
+    /// The one that deletes for good: red text and edge. Never filled, also if the window opened
+    /// on it.
+    Red,
+    Plain,
+}
+
+/// How each button of a row is drawn: `on`, which can be used; `default`, the one the window opens
+/// on (the first usable from there, as `confirm::step` takes it: Delete greyed while folders are
+/// read opens on Cancel); `red`, the one that deletes for good. The blue stays where the window
+/// opened: the keyboard moves the ring, not the fill.
+pub(crate) fn kinds(on: &[bool], default: usize, red: Option<usize>) -> Vec<Kind> {
+    let full = crate::confirm::step(on, default, None, None).map(|(i, _)| i);
+    (0..on.len())
+        .map(|i| match () {
+            _ if Some(i) == red => Kind::Red,
+            _ if Some(i) == full => Kind::Full,
+            _ => Kind::Plain,
+        })
+        .collect()
+}
+
+/// A text's first paragraph (the question, or what happened) and the rest, its explanation.
+pub(crate) fn lead(text: &str) -> (&str, &str) {
+    text.split_once("\n\n").unwrap_or((text, ""))
+}
+
+/// The modal of a window that asks or tells, `id` as `confirm` knows it, at the one width, with
+/// more room inside than egui's.
+pub(crate) fn modal<R>(ctx: &egui::Context, id: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin { left: 20, right: 20, top: 20, bottom: 16 });
+    egui::Modal::new(egui::Id::unique(id))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(WIDTH);
+            content(ui)
+        })
+        .inner
+}
+
+/// The top of a window: `sign` at the left (none: the text from the left edge), and at its right
+/// the title, the text (its first paragraph in bold when `bold_lead`), then what `extra` draws (a
+/// list, a check box).
+pub(crate) fn top(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str, bold_lead: bool, extra: &mut dyn FnMut(&mut egui::Ui)) {
+    ui.horizontal_top(|ui| {
+        if let Some(sign) = sign {
+            draw_sign(ui, sign);
+            ui.add_space(SIGN_GAP - ui.spacing().item_spacing.x);
+        }
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            heading(ui, title);
+            ui.add_space(8.0);
+            let (first, rest) = if bold_lead { lead(text) } else { ("", text) };
+            if !first.is_empty() {
+                let font = egui::FontId::new(LEAD, egui::FontFamily::Name(crate::BOLD.into()));
+                let strong = ui.visuals().strong_text_color();
+                ui.add(egui::Label::new(egui::RichText::new(crate::save_dialogs::plain(first)).font(font).color(strong)).wrap());
+                if !rest.is_empty() {
+                    ui.add_space(4.0);
+                }
+            }
+            if !rest.is_empty() {
+                crate::save_dialogs::notice_text(ui, rest);
+            }
+            extra(ui);
+        });
+    });
+}
+
+/// A window's title, at the left, large and bold.
+pub(crate) fn heading(ui: &mut egui::Ui, title: &str) {
+    let font = egui::FontId::new(TITLE, egui::FontFamily::Name(crate::BOLD.into()));
+    let strong = ui.visuals().strong_text_color();
+    ui.add(egui::Label::new(egui::RichText::new(title).font(font).color(strong)).wrap());
+}
+
+/// The sign: the warning triangle as everywhere in the program, or a question mark in a ring of
+/// the accent colour.
+pub(crate) fn draw_sign(ui: &mut egui::Ui, sign: Sign) {
+    if sign == Sign::Warning {
+        crate::theme::warning_icon(ui, SIGN);
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(SIGN, SIGN), egui::Sense::hover());
+    let accent = crate::theme::accent(ui.visuals());
+    let p = ui.painter();
+    p.circle_stroke(rect.center(), SIGN * 0.4, egui::Stroke::new(3.0, accent));
+    let font = egui::FontId::new(SIGN * 0.55, egui::FontFamily::Name(crate::BOLD.into()));
+    p.text(rect.center() + egui::vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, "?", font, accent);
+}
+
+/// A button of a row, drawn as `kind` says.
+fn button(ui: &egui::Ui, label: &str, kind: Kind) -> egui::Button<'static> {
+    let bold = egui::FontFamily::Name(crate::BOLD.into());
+    match kind {
+        Kind::Full => egui::Button::new(egui::RichText::new(label).family(bold).color(egui::Color32::WHITE)).fill(crate::theme::solid(ui.visuals())),
+        Kind::Red => {
+            let red = crate::theme::danger(ui.visuals());
+            egui::Button::new(egui::RichText::new(label).color(red)).stroke(egui::Stroke::new(1.0, red))
+        }
+        Kind::Plain => egui::Button::new(label.to_string()),
+    }
+}
+
+/// The row of buttons of the window `id`, at the right: `labels` with whether each can be used,
+/// `hints[i]` over button `i` when it is greyed out, `red` the one that deletes for good. Drawn as
+/// `kinds` says; the keys as `confirm::keys` takes them, `default` highlighted when the window
+/// opens. The index pressed, by the mouse or the keys. `left` draws at the left of the row (the
+/// small Copy of the messages).
+pub(crate) fn row(ui: &mut egui::Ui, id: &str, labels: &[(String, bool)], default: usize, hints: &[Option<String>], red: Option<usize>, left: &mut dyn FnMut(&mut egui::Ui)) -> Option<usize> {
+    let on: Vec<bool> = labels.iter().map(|(_, on)| *on).collect();
+    let kinds = kinds(&on, default, red);
+    ui.add_space(ABOVE_ROW - ui.spacing().item_spacing.y);
+    let rows = ui
+        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().button_padding = PADDING;
+            ui.spacing_mut().item_spacing.x = GAP;
+            // Drawn from the right: the last first, then back in their order for the keys.
+            let mut rows: Vec<egui::Response> = labels
+                .iter()
+                .zip(&kinds)
+                .enumerate()
+                .rev()
+                .map(|(i, ((l, on), kind))| {
+                    let r = ui.add_enabled(*on, button(ui, l, *kind));
+                    match hints.get(i) {
+                        Some(Some(h)) => r.on_disabled_hover_text(h),
+                        _ => r,
+                    }
+                })
+                .collect();
+            rows.reverse();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| left(ui));
+            rows
+        })
+        .inner;
+    let pressed = crate::confirm::keys(ui, id, &rows, default);
+    ring(ui, &rows);
+    pressed
+}
+
+/// The ring around the button the keyboard is on (Tab moves it; the blue fill stays).
+pub(crate) fn ring(ui: &egui::Ui, rows: &[egui::Response]) {
+    let accent = crate::theme::accent(ui.visuals());
+    let radius = ui.visuals().widgets.inactive.corner_radius;
+    for r in rows.iter().filter(|r| r.has_focus()) {
+        let radius = egui::CornerRadius::from(f32::from(radius.nw) + RING_GAP);
+        ui.painter().rect_stroke(r.rect.expand(RING_GAP), radius, egui::Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The filled button is the one the window opens on, also when that one is greyed out (the
+    /// next usable); red only where asked, never filled; the others plain.
+    #[test]
+    fn which_button_is_filled_and_which_red() {
+        use Kind::{Full, Plain, Red};
+        // "Close EyeCanSee" | "Keep copying", opening on the second.
+        assert_eq!(kinds(&[true, true], 1, None), [Plain, Full]);
+        // "Move to the trash" | "Cancel", opening on the first.
+        assert_eq!(kinds(&[true, true], 0, None), [Full, Plain]);
+        // "Delete" (for good) | "Cancel", opening on Cancel.
+        assert_eq!(kinds(&[true, true], 1, Some(0)), [Red, Full]);
+        // Delete greyed while folders are read: Cancel filled, as the window opens on it.
+        assert_eq!(kinds(&[false, true], 0, Some(0)), [Red, Full]);
+        // "Save" greyed in Unsaved changes: Save as… filled.
+        assert_eq!(kinds(&[false, true, true, true], 0, None), [Plain, Full, Plain, Plain]);
+        // A red one the window opened on stays red, not filled: Enter is not invited to delete.
+        assert_eq!(kinds(&[true, true], 0, Some(0)), [Red, Plain]);
+    }
+
+    /// The first paragraph is the question.
+    #[test]
+    fn the_lead_is_the_first_paragraph() {
+        assert_eq!(lead("Delete \"a.jpg\"?\n\n**Cannot be undone.**"), ("Delete \"a.jpg\"?", "**Cannot be undone.**"));
+        assert_eq!(lead("Move \"a.jpg\" to the trash?"), ("Move \"a.jpg\" to the trash?", ""));
+    }
+
+    /// Each window that asks has its sign and its red (FD): the triangle where something can be
+    /// lost, the question mark for the plain questions; red only on deleting for good.
+    #[test]
+    fn signs_of_the_questions() {
+        let ask = |a: Ask| (a.sign, a.red);
+        assert_eq!(ask(Ask::question(String::new(), String::new())), (Sign::Question, false));
+        assert_eq!(ask(Ask::warning(String::new(), String::new())), (Sign::Warning, false));
+        assert_eq!(ask(Ask::signed(true, String::new(), String::new()).red()), (Sign::Warning, true));
+        assert_eq!(ask(Ask::signed(false, String::new(), String::new())), (Sign::Question, false));
+    }
+}

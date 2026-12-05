@@ -1450,6 +1450,7 @@ edit-save-copy = Save copy
 edit-update-copy = Update copy
 edit-update-hint = Writes the copy saved before again, from the original with all the changes; if it is gone or another program changed it, a new copy is made.
 edit-update-confirm = **{ $copy }** is written again with the changes.
+
     The original stays as it is.
 edit-overwrite-again = **{ $name }**, already overwritten, is written again with the changes, from the original as it was opened.
     The original is already in the trash: what was written before is replaced.
@@ -1718,6 +1719,7 @@ edit-overwrite-short = Overwrite…
 edit-overwrite-hint = Writes the edited image over the original, after asking; the original goes to the trash, also when deleting for good is chosen in the Options.
 edit-overwrite-yes = Overwrite
 edit-save-confirm = A copy of **{ $name }** is saved next to it as **{ $copy }**.
+
     The original stays as it is.
 edit-loss-lossy = The copy is **encoded again** and may lose a little quality.
 edit-loss-8bit = The copy has **8 bits per colour**, the original more: the original stays as it is, for what needs them.
@@ -1895,12 +1897,15 @@ batch-skipped = { $n ->
    *[other] **{ $n } images** are left out: their format cannot be saved back (HEIC, RAW…).
 }
 batch-none = None of these **{ $n } images** can be saved back: their format cannot be written (HEIC, RAW…).
+
     Open them one at a time and use **Save as…**.
 # A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
 batch-busy = { $n ->
     [one] A save of **{ $name }** is still in progress.
+
         Try again as soon as that save ends.
    *[other] A save of these **{ $n } images** is still in progress.
+
         Try again as soon as that save ends.
 }
 batch-save-as-hint = **Save as…** saves it already rotated to a new file, in the format you choose.
@@ -2079,6 +2084,7 @@ srv-save-failed = The servers could not be saved: { $detail }
 srv-locked = the saved servers are locked: unlock them with the master password
 srv-read-back = the file written, read back, is not the same
 kiod-ask = KDE is holding the phone through its kiod service, the one Dolphin uses for phones.
+
     To open it, EyeCanSee has to close that service.
     KDE restarts it by itself, but it **forgets the passwords of network folders** (Samba, SFTP…) opened in Dolphin, and will ask for them again next time.
 

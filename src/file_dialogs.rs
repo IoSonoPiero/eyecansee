@@ -400,7 +400,11 @@ impl App {
         // Cancel highlighted when the deletion cannot be undone, and for folders (#311).
         let safe = folders || how == source::Deletion::Permanent || source::is_trash(&paths[0]);
         let title = self.i18n.t(if source::is_trash(&paths[0]) && paths.len() == 1 { "delete-title-empty" } else if how == source::Deletion::Permanent { "delete-title-permanent" } else { "delete-title-trash" });
-        match confirm::yes_no(ctx, "delete", 420.0, (title, text), yes, !reading, no, keys, safe) {
+        // Deleting for good: the triangle, and Delete in red (FD); to a trash, a plain question.
+        let permanent = how == source::Deletion::Permanent;
+        let ask = confirm::Ask::signed(permanent, title, text);
+        let ask = if permanent { ask.red() } else { ask };
+        match confirm::yes_no(ctx, "delete", ask, yes, !reading, no, keys, safe) {
             Some(true) => {
                 self.stop_delete_check();
                 if let Some(loader) = &self.loader {
@@ -562,7 +566,7 @@ impl App {
         let buttons = vec![(first.0, true, first.1), (t("restore-keep-both"), true, source::Conflict::KeepBoth)];
         let cancel = t("delete-no");
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "restore").and_then(|yes| (!yes).then_some(None));
-        match confirm::choose(ctx, "restore", 420.0, (t("taken-title"), text), buttons, cancel, keys, 1) {
+        match confirm::choose(ctx, "restore", confirm::Ask::warning(t("taken-title"), text), buttons, cancel, keys, 1) {
             Some(Some(conflict)) => {
                 if let Some(loader) = &self.loader {
                     self.restore_busy = true;

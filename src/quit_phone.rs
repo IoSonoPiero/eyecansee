@@ -153,7 +153,7 @@ impl App {
     pub(crate) fn quit_question(&mut self, ctx: &egui::Context, question: (String, String), no: String) -> Option<bool> {
         let yes = self.i18n.t("quit-phone-yes");
         let answer = confirm::answer(ctx, &mut self.key_answer, ID);
-        confirm::yes_no(ctx, ID, 460.0, question, yes, true, no, answer, true)
+        confirm::yes_no(ctx, ID, confirm::Ask::warning(question.0, question.1), yes, true, no, answer, true)
     }
 
     /// The copy `p` cancelled, and EyeCanSee closed at its end (`on_pasted`).

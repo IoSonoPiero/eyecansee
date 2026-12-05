@@ -220,6 +220,12 @@ pub fn faint(v: &Visuals) -> Color32 {
     if v.dark_mode { rgb(170, 176, 184) } else { rgb(75, 83, 93) }
 }
 
+/// The button that deletes for good, in a window that asks (FD): its text and its edge, on the
+/// window's background (about 6:1 in both themes).
+pub fn danger(v: &Visuals) -> Color32 {
+    if v.dark_mode { rgb(255, 107, 107) } else { rgb(198, 40, 40) }
+}
+
 /// The warning triangle: yellow with a dark edge and "!", the same in both themes, as road signs.
 pub fn warning_icon(ui: &mut egui::Ui, size: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
@@ -466,6 +472,15 @@ mod tests {
         assert_eq!(fonts, [true, false, true, false]);
         assert!(job.sections.iter().all(|s| s.format.color == ALERT_TEXT && s.format.background == ALERT_YELLOW));
         assert!(job.sections.iter().all(|s| s.format.font_id.size == job.sections[0].format.font_id.size));
+    }
+
+    /// FD: the red of the button that deletes for good, on the window, in both themes.
+    #[test]
+    fn danger_contrast() {
+        for v in [light(), dark()] {
+            let ratio = contrast(danger(&v), v.window_fill);
+            assert!(ratio >= 4.5, "dark {}: {ratio}", v.dark_mode);
+        }
     }
 
     /// Well above 4.5:1, so the thin letters' blended edges stay readable.

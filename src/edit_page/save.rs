@@ -344,7 +344,7 @@ impl App {
             }
         };
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "edit-save");
-        let answer = confirm::yes_no_with(ctx, "edit-save", 460.0, (title, text), (yes, no), keys, &mut extra);
+        let answer = confirm::yes_no_with(ctx, "edit-save", confirm::Ask::question(title, text), (yes, no), keys, &mut extra);
         if keep != p.keep {
             match p.keeping(keep, source::name(&w.path)) {
                 Ok(again) => {
@@ -495,7 +495,7 @@ impl App {
         let hints = [off.map(|id| i18n.t(id))];
         // Esc: back to the page; Enter does nothing here (no choice is safe to guess).
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "rotate-leave").filter(|yes| !yes).map(|_| None);
-        let answer = confirm::choose_hint(ctx, "rotate-leave", 440.0, (i18n.t("leave-title"), text), (choices, &hints), i18n.t("delete-no"), keys, 0)?;
+        let answer = confirm::choose_hint(ctx, "rotate-leave", confirm::Ask::warning(i18n.t("leave-title"), text), (choices, &hints), i18n.t("delete-no"), keys, 0)?;
         w.leaving = false;
         answer
     }

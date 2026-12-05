@@ -8,95 +8,56 @@
 use eframe::egui;
 
 use crate::App;
+pub(crate) use crate::ask_look::Ask;
 
-/// A modal with `text`: its title, centred, then its text (`**bold**` and paragraphs, as in message windows),
+/// A modal that asks (`ask`: title, text, sign, red; drawn as `ask_look` says, at the one width),
 /// one button per choice (greyed out when its flag is false) and `cancel`, highlighted at first on
 /// `default` (an index of `choices`; `choices.len()` is `cancel`).
 /// `Some(Some(choice))` for a choice, `Some(None)` for cancel; otherwise `answer` (Esc),
 /// `None` while the window stays open.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn choose<T>(
-    ctx: &egui::Context,
-    id: &str,
-    width: f32,
-    text: (String, String),
-    choices: Vec<(String, bool, T)>,
-    cancel: String,
-    answer: Option<Option<T>>,
-    default: usize,
-) -> Option<Option<T>> {
-    choose_with(ctx, id, width, text, (choices, &[]), cancel, answer, (default, &mut |_| {}))
+pub(crate) fn choose<T>(ctx: &egui::Context, id: &str, ask: Ask, choices: Vec<(String, bool, T)>, cancel: String, answer: Option<Option<T>>, default: usize) -> Option<Option<T>> {
+    choose_with(ctx, id, ask, (choices, &[]), cancel, answer, (default, &mut |_| {}))
 }
 
 /// The choices of a question (label, usable, answer), and over a greyed one why it is greyed.
 type Choices<'a, T> = (Vec<(String, bool, T)>, &'a [Option<String>]);
 
 /// `choose` with, over a choice greyed out, why it cannot be used (`hints`, by choice).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn choose_hint<T>(
-    ctx: &egui::Context,
-    id: &str,
-    width: f32,
-    text: (String, String),
-    choices: Choices<T>,
-    cancel: String,
-    answer: Option<Option<T>>,
-    default: usize,
-) -> Option<Option<T>> {
-    choose_with(ctx, id, width, text, choices, cancel, answer, (default, &mut |_| {}))
+pub(crate) fn choose_hint<T>(ctx: &egui::Context, id: &str, ask: Ask, choices: Choices<T>, cancel: String, answer: Option<Option<T>>, default: usize) -> Option<Option<T>> {
+    choose_with(ctx, id, ask, choices, cancel, answer, (default, &mut |_| {}))
 }
 
-/// `choose`, with what `extra` draws between the text and the buttons.
-#[allow(clippy::too_many_arguments)]
+/// `choose`, with what `extra` draws under the text, before the buttons.
 fn choose_with<T>(
     ctx: &egui::Context,
     id: &str,
-    width: f32,
-    (title, text): (String, String),
+    ask: Ask,
     (choices, hints): Choices<T>,
     cancel: String,
     mut answer: Option<Option<T>>,
     (default, extra): (usize, &mut dyn FnMut(&mut egui::Ui)),
 ) -> Option<Option<T>> {
-    // As every message window (`save_dialogs::message`), at its own width.
-    egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-        ui.set_max_width(width);
-        ui.set_min_width(320.0_f32.min(width));
-        crate::save_dialogs::Head::new(&title).show(ui);
-        crate::save_dialogs::notice_text(ui, &text);
-        ui.add_space(8.0);
-        extra(ui);
-        ui.horizontal(|ui| {
-            let mut labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
-            labels.push((cancel, true));
-            if let Some(i) = buttons_hint(ui, id, &labels, default, hints) {
-                answer = Some(choices.into_iter().nth(i).map(|(_, _, c)| c));
-            }
-        });
+    crate::ask_look::modal(ctx, id, |ui| {
+        crate::ask_look::top(ui, Some(ask.sign), &ask.title, &ask.text, true, extra);
+        let mut labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
+        labels.push((cancel, true));
+        if let Some(i) = crate::ask_look::row(ui, id, &labels, default, hints, ask.red.then_some(0), &mut |_| {}) {
+            answer = Some(choices.into_iter().nth(i).map(|(_, _, c)| c));
+        }
     });
     answer
 }
 
-/// `yes_no` with what `extra` draws between the text and the buttons (a choice for the yes).
-pub(crate) fn yes_no_with(ctx: &egui::Context, id: &str, width: f32, text: (String, String), (yes, no): (String, String), answer: Option<bool>, extra: &mut dyn FnMut(&mut egui::Ui)) -> Option<bool> {
-    choose_with(ctx, id, width, text, (vec![(yes, true, ())], &[]), no, answer.map(|yes| yes.then_some(())), (0, extra)).map(|a| a.is_some())
+/// `yes_no` with what `extra` draws under the text (a choice for the yes).
+pub(crate) fn yes_no_with(ctx: &egui::Context, id: &str, ask: Ask, (yes, no): (String, String), answer: Option<bool>, extra: &mut dyn FnMut(&mut egui::Ui)) -> Option<bool> {
+    choose_with(ctx, id, ask, (vec![(yes, true, ())], &[]), no, answer.map(|yes| yes.then_some(())), (0, extra)).map(|a| a.is_some())
 }
 
 /// `choose` with one choice: `Some(true)` yes, `Some(false)` no, `None` still open. `safe`: the
 /// window opens on `no`, for a yes that cannot be undone (deleting for good, folders…).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn yes_no(
-    ctx: &egui::Context,
-    id: &str,
-    width: f32,
-    text: (String, String),
-    yes: String,
-    yes_enabled: bool,
-    no: String,
-    answer: Option<bool>,
-    safe: bool,
-) -> Option<bool> {
-    choose(ctx, id, width, text, vec![(yes, yes_enabled, ())], no, answer.map(|yes| yes.then_some(())), usize::from(safe)).map(|a| a.is_some())
+pub(crate) fn yes_no(ctx: &egui::Context, id: &str, ask: Ask, yes: String, yes_enabled: bool, no: String, answer: Option<bool>, safe: bool) -> Option<bool> {
+    choose(ctx, id, ask, vec![(yes, yes_enabled, ())], no, answer.map(|yes| yes.then_some(())), usize::from(safe)).map(|a| a.is_some())
 }
 
 /// A key that moves between the buttons of the window on top or presses one (#311).

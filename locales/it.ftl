@@ -1463,6 +1463,7 @@ edit-save-copy = Salva copia
 edit-update-copy = Aggiorna copia
 edit-update-hint = Riscrive la copia salvata prima, dall'originale con tutte le modifiche; se non c'è più o un altro programma l'ha cambiata, ne fa una nuova.
 edit-update-confirm = **{ $copy }** viene riscritta con le modifiche.
+
     L'originale resta com'è.
 edit-overwrite-again = **{ $name }**, già sovrascritto, viene riscritto con le modifiche, partendo dall'originale com'era all'apertura.
     L'originale è già nel cestino: ciò che era stato scritto prima viene sostituito.
@@ -1731,6 +1732,7 @@ edit-overwrite-short = Sovrascrivi…
 edit-overwrite-hint = Scrive l'immagine modificata sopra l'originale, dopo aver chiesto; l'originale va nel cestino, anche quando nelle Opzioni è scelta l'eliminazione definitiva.
 edit-overwrite-yes = Sovrascrivi
 edit-save-confirm = Una copia di **{ $name }** viene salvata accanto all'originale come **{ $copy }**.
+
     L'originale resta com'è.
 edit-loss-lossy = La copia viene **ricodificata** e può perdere un po' di qualità.
 edit-loss-8bit = La copia ha **8 bit per colore**, l'originale di più: l'originale resta com'è, per ciò che li richiede.
@@ -1908,12 +1910,15 @@ batch-skipped = { $n ->
    *[other] **{ $n } immagini** vengono escluse: il loro formato non si può risalvare (HEIC, RAW…).
 }
 batch-none = Nessuna di queste **{ $n } immagini** si può risalvare: il loro formato non si può scrivere (HEIC, RAW…).
+
     Aprile una alla volta e usa **Salva come…**.
 # A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
 batch-busy = { $n ->
     [one] Un salvataggio di **{ $name }** è ancora in corso.
+
         Riprova appena quel salvataggio finisce.
    *[other] Il salvataggio di queste **{ $n } immagini** è ancora in corso.
+
         Riprova appena quel salvataggio finisce.
 }
 batch-save-as-hint = Con **Salva come…** la salvi già ruotata in un file nuovo, nel formato che scegli.
@@ -2092,6 +2097,7 @@ srv-save-failed = Impossibile salvare i server: { $detail }
 srv-locked = i server salvati sono bloccati: sbloccali con la password principale
 srv-read-back = il file scritto, riletto, non è uguale
 kiod-ask = KDE tiene il telefono con il suo servizio kiod, quello che Dolphin usa per i telefoni.
+
     Per aprirlo, EyeCanSee deve chiudere quel servizio.
     KDE lo riavvia da solo, ma **dimentica le password delle cartelle di rete** (Samba, SFTP…) aperte in Dolphin e le chiederà di nuovo al prossimo accesso.
 

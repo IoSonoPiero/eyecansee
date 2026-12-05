@@ -55,6 +55,7 @@ mod cad_units;
 mod cad_view;
 mod component;
 mod downloads;
+mod ask_look;
 mod confirm;
 mod convert;
 #[cfg(debug_assertions)]
