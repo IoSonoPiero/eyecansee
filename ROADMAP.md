@@ -10,7 +10,6 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 
 ### 0.79.0 (Monday 21 December 2026)
 
-- Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - Drag and drop to copy and move ([#362](https://github.com/IoSonoPiero/eyecansee/issues/362)).
 - Drag files from the grid to other applications, such as a file manager or a slicer: the files are copied, and only files on this computer can be dragged out ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
 - Video: subtitles, with a choice of the track ([#193](https://github.com/IoSonoPiero/eyecansee/issues/193)).
@@ -20,7 +19,6 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 - Bookmarks in the left panel, as well as in the menu and the toolbar ([#351](https://github.com/IoSonoPiero/eyecansee/issues/351)).
 - Menus: the menu bar opened from the keyboard (Alt, F10, Alt + letter), as in other desktop apps ([#322](https://github.com/IoSonoPiero/eyecansee/issues/322)).
 - Windows: EyeCanSee in Default apps with all its formats, a button to open that page, and "Open with EyeCanSee" in the right-click menu ([#325](https://github.com/IoSonoPiero/eyecansee/issues/325)).
-- New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
 - Undo the last move or copy of files between folders on this computer's disks, with Ctrl+Z or the Edit menu ([#377](https://github.com/IoSonoPiero/eyecansee/issues/377)).
 - Take single files out of a copy or a cut, or drop the copy altogether, without selecting the others again ([#384](https://github.com/IoSonoPiero/eyecansee/issues/384)).
 - Address bar: the rest of a folder name being typed, shown in grey; Tab completes it ([#380](https://github.com/IoSonoPiero/eyecansee/issues/380)).
@@ -28,7 +26,8 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 
 ### 0.80.0 (Monday 4 January 2027)
 
-- No features assigned yet.
+- Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
+- New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
 
 ## Known limitations
 
