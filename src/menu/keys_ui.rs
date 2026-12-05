@@ -140,8 +140,10 @@ impl Bar {
                 }
                 true
             }
-            E::Key { pressed, .. } => {
-                if *pressed {
+            E::Key { key, pressed, .. } => {
+                // Alt itself comes as a key too (on Windows after its `ModifiersChanged`): only
+                // another key makes it Alt + something.
+                if *pressed && !is_modifier(*key) {
                     self.alt.see(Seen::Other);
                 }
                 !free || self.key(e, drawn, taken)
@@ -245,6 +247,12 @@ fn letter(key: egui::Key) -> Option<char> {
         (Some(c), None) if c.is_ascii_alphabetic() => Some(c),
         _ => None,
     }
+}
+
+/// Shift, Ctrl, Alt or the Windows key, which egui also sends as keys.
+fn is_modifier(key: egui::Key) -> bool {
+    use egui::Key as K;
+    matches!(key, K::ShiftLeft | K::ShiftRight | K::ControlLeft | K::ControlRight | K::AltLeft | K::AltRight | K::SuperLeft | K::SuperRight)
 }
 
 impl App {
@@ -454,8 +462,11 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::menu::keys::{MENUS, NOW_AND_THEN, Nav};
 
+    /// Alt down or up as winit gives it on Windows: the modifiers first, then Alt as a key.
     fn alt(h: &mut Harness, down: bool) {
-        h.frame(vec![Event::ModifiersChanged(if down { Modifiers::ALT } else { Modifiers::NONE })]);
+        let mods = if down { Modifiers::ALT } else { Modifiers::NONE };
+        let key = Event::Key { key: Key::AltLeft, physical_key: Some(Key::AltLeft), pressed: down, repeat: false, modifiers: mods };
+        h.frame(vec![Event::ModifiersChanged(mods), key]);
     }
 
     /// Alt pressed and let go alone.
