@@ -181,6 +181,14 @@ pub struct Player {
 /// streams unless asked; 150 MB is a few minutes of a phone's video.
 const BACK_CACHE: [(&str, &str); 3] = [("cache", "yes"), ("demuxer-seekable-cache", "yes"), ("demuxer-max-back-bytes", "150MiB")];
 
+/// A subtitle line under way when another track is chosen, or V turns them on again, shows at once
+/// (SB, #193): at a change of track mpv reads the file again from only 10 s before, so a line begun
+/// earlier came only with the next one. With the index of an MKV or a WebM, which has the lines'
+/// durations, it finds those under way up to 120 s back; nothing more is read when the video
+/// opens, and a phone or a server reads no more than before (`demuxer-mkv-subtitle-preroll-secs`
+/// would). MP4 has no such gap.
+const LINES_UNDER_WAY: (&str, &str) = ("demuxer-mkv-subtitle-preroll-secs-index", "120");
+
 /// On Linux mpv 0.41's own list for `auto-copy-safe` without its first, `vulkan-copy` (its log,
 /// 29/11/2026): H.264 and HEVC videos started Vulkan at every open, for nothing on an NVIDIA card
 /// (then `nvdec-copy`), and two players starting it at once could crash the system's Vulkan
@@ -228,6 +236,7 @@ impl Player {
         // track-auto-selection=no: no track until the rotation is set (`start_tracks`, #173).
         let mut options = vec![("hwdec", hwdec()), ("track-auto-selection", "no"), ("keep-open", "yes"), ("audio-client-name", "EyeCanSee"), ("sub-auto", "no"), ("volume", volume.as_str()), ("mute", mute)];
         options.extend(BACK_CACHE);
+        options.push(LINES_UNDER_WAY);
         options.extend(start.iter().map(|(k, v)| (*k, v.as_str())));
         let mut mpv = Mpv::new(&options, move || s.change(|st| st.dirty = true))?;
         mpv.load(input)?;

@@ -161,6 +161,69 @@ mod tests {
         out
     }
 
+    /// SB (#193), live: another subtitle track chosen 30 s into a line begun at 0.5 s, then V off
+    /// and on again at 45 s: the line under way shows at once, not only the next one at 50 s (at
+    /// 8 s it did all the same: mpv reads the file again from 10 s before). Needs libmpv and
+    /// FFmpeg: `cargo test line_under_way_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs libmpv and FFmpeg"]
+    fn line_under_way_live() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-sb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lines = |name: &str, first: &str, second: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("1\n00:00:00,500 --> 00:00:50,000\n{first}\n\n2\n00:00:50,000 --> 00:01:10,000\n{second}\n")).unwrap();
+            path
+        };
+        let (it, en) = (lines("it.srt", "PRIMA RIGA", "SECONDA RIGA"), lines("en.srt", "FIRST LINE", "SECOND LINE"));
+        let file = dir.join("long.mkv");
+        let done = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=70:s=160x120:r=10", "-i"])
+            .arg(&it)
+            .arg("-i")
+            .arg(&en)
+            .args(["-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-g", "10", "-c:s", "srt", "-metadata:s:s:0", "language=ita", "-metadata:s:s:1", "language=eng"])
+            .args(["-disposition:s:0", "0", "-disposition:s:1", "0"])
+            .arg(&file)
+            .status()
+            .expect("ffmpeg");
+        assert!(done.success(), "ffmpeg made no MKV");
+        // A key frame every second, as a camera's: with few of them mpv's read from 10 s before
+        // started at 0 s, and the line came all the same.
+        let p = opened(&file, Choice { app: "it".into(), ..Default::default() });
+        let at = |p: &Player, time: f64| {
+            p.seek(time, true);
+            let t = Instant::now();
+            while (p.seeking() || (p.position() - time).abs() > 0.2) && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // The text shown within a second, as Piero sees it after a choice.
+        let shown = |p: &Player, text: &str| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(1) {
+                if p.mpv.string("sub-text").is_some_and(|s| s.contains(text)) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            println!("sub-text after a second: {:?}", p.mpv.string("sub-text"));
+            false
+        };
+        at(&p, 30.0);
+        let english = id(&p, Kind::Sub, "eng");
+        p.set_subtitle(Some(english));
+        assert!(shown(&p, "FIRST LINE"), "English chosen at 30 s: the line under way not shown");
+        at(&p, 45.0);
+        p.set_subtitle(None);
+        std::thread::sleep(Duration::from_millis(300));
+        p.set_subtitle(Some(english));
+        assert!(shown(&p, "FIRST LINE"), "V off and on at 45 s: the line under way not shown");
+        drop(p);
+        crate::mpv::wait_closed(Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn opened(file: &Path, choice: Choice) -> Player {
         settled(Player::open_with(Input::File(file.to_path_buf()), 0, true, None, choice, || {}).unwrap())
     }
