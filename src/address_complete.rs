@@ -84,10 +84,25 @@ pub(crate) fn folders(dir: &Path) -> Vec<String> {
             Ok(t) => t.is_dir(),
             Err(_) => false,
         })
+        .filter(|e| !hidden_on_windows(e))
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
     names.sort_by(|a, b| crate::source::natural(a, b));
     names
+}
+
+/// On Windows a folder with the "hidden" attribute, which the grid leaves out as File Explorer
+/// does (`source::local`): never proposed, dot or not.
+#[cfg(windows)]
+fn hidden_on_windows(e: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    e.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+}
+
+#[cfg(not(windows))]
+fn hidden_on_windows(_: &std::fs::DirEntry) -> bool {
+    false
 }
 
 /// What the address field's completion keeps between frames, in egui's memory while the field
