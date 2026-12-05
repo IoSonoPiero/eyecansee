@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 
 use eframe::egui;
 
-use crate::human::{human_time, size_gb};
+use crate::human::human_time;
 use crate::transfer::{Bar, Data, Leave, Note};
 use crate::{App, theme, transfer};
 
@@ -81,7 +81,7 @@ impl App {
     fn phone_copy_shown(&self, p: &transfer::Progress) -> Shown {
         let seen = Self::phone_copy_seen(p);
         let v = transfer::view(&seen);
-        let (t, size) = (|id: &str| self.i18n.t(id), |b: u64| size_gb(&self.i18n, b));
+        let (t, size) = (|id: &str| self.i18n.t(id), |b: u64| crate::human::size(&self.i18n, b));
         let detail = match v.file {
             // The items found in the folders, once there are some.
             None if v.counting.is_some_and(|found| found > 0) => self.i18n.t_args("transfer-looking", &[("n", &v.counting.unwrap_or(0).to_string())]),

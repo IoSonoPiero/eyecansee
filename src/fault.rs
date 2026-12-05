@@ -62,7 +62,7 @@ fn with_name(id: &str) -> bool {
 /// (`error_md`), the name in bold and kept as it is; otherwise plain (`I18n::t_plain`).
 fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> {
     let (name, bytes) = detail.split_once('\u{1}').filter(|_| id == LONGER_THAN_SAID || id == OVER_HALF_MEMORY)?;
-    let size = bytes.parse().map_or_else(|_| bytes.to_string(), |n| crate::human::size_gb(i18n, n));
+    let size = bytes.parse().map_or_else(|_| bytes.to_string(), |n| crate::human::size(i18n, n));
     Some(match bold {
         true => i18n.t_args(id, &[("name", &md(name)), ("size", &size)]),
         false => i18n.t_plain(id, &[("name", name), ("size", &size)]),
@@ -304,7 +304,7 @@ impl I18n {
         let Some(&(_, key)) = TOLD.iter().find(|(k, _)| *k == id) else { return e.to_string() };
         match key {
             "" => self.t(id),
-            "size" => self.t_args(id, &[(key, &value.parse().map_or_else(|_| value.to_string(), |n| crate::human::size_gb(self, n)))]),
+            "size" => self.t_args(id, &[(key, &value.parse().map_or_else(|_| value.to_string(), |n| crate::human::size(self, n)))]),
             _ => self.t_args(id, &[(key, value)]),
         }
     }
