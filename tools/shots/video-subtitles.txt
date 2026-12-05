@@ -5,6 +5,6 @@ open /home/demo/Documents/Film
 width 1000
 2 open Bees, with subtitles.mkv
 5 move 600 500 0.3
-6 click 760 773
+6 click 811 746
 7 shot
 7.5 end
