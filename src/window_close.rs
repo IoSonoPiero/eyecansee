@@ -110,7 +110,41 @@ impl App {
         } else {
             Page::Grid
         };
-        on_close(self.settings.close_to_grid, page, changes)
+        on_close(self.step_back(), page, changes)
+    }
+
+    /// The ✕ goes one step at a time: chosen in the Options, and not while EyeCanSee closes itself.
+    pub(crate) fn step_back(&self) -> bool {
+        self.settings.close_to_grid && self.quitting.is_none()
+    }
+
+    /// EyeCanSee closes itself: at the end of a copy after "Close EyeCanSee" (CQ), after the
+    /// editor or a turned image it waited for. egui gives the close back as a ✕ in the next frame,
+    /// and that ✕ went one step back: over the viewer to the grid, EyeCanSee open (CQ2, Piero's
+    /// test of 5/12). Marked, it closes EyeCanSee from any page, as the ✕ with the option off,
+    /// still asking first about changes not saved.
+    pub(crate) fn quit(&mut self, ctx: &egui::Context) {
+        self.quitting = Some(ctx.cumulative_frame_nr());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Every frame, first (`asked`: the ✕ in this frame): the close of `quit` held back (Cancel to
+    /// the question about the changes, the editor busy) drops the mark, so the next ✕ goes one
+    /// step back again, and the next copy does not close EyeCanSee at its end. Kept in the frame
+    /// of `quit` (egui may draw a frame twice, and the close comes in the next one), and while
+    /// the close waits for a question, a save or the editor. The pages over the window read it
+    /// (`theme::page_title`).
+    pub(crate) fn quit_held_back(&mut self, ctx: &egui::Context, asked: bool) {
+        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.quit_after_editor.is_some();
+        let later = self.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
+        if later && !asked && !waiting {
+            log!("close: held back, EyeCanSee stays open");
+            self.quitting = None;
+            if self.transfer.is_none() {
+                self.quit_after_transfer = false;
+            }
+        }
+        crate::theme::set_quitting(ctx, self.quitting.is_some());
     }
 
     /// The ✕ clicked over the editor with the option off (`quit_after_editor`): EyeCanSee closes
@@ -126,7 +160,7 @@ impl App {
                     self.turn = Default::default();
                 }
                 log!("close: editor closed, now EyeCanSee (asked {asked})");
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.quit(ctx);
             }
             Some(w) if !w.on_the_way_out() => {
                 log!("close: the editor stays open, EyeCanSee too");

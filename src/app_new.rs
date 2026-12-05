@@ -131,6 +131,7 @@ impl App {
             quit_phone: Default::default(),
             quit_dropped_turn: false,
             quit_after_editor: None,
+            quitting: None,
             deleting: Default::default(),
             about_icon: None,
             settings,

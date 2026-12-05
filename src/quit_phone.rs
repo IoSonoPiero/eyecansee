@@ -117,7 +117,7 @@ impl App {
         if !asked {
             if self.quit_phone.confirmed.is_some_and(|at| at.elapsed() >= AT_MOST) {
                 log!("close during a copy: the copy has not let go in {} s, closing now", AT_MOST.as_secs());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.quit(ctx);
             }
             return;
         }
@@ -177,7 +177,7 @@ impl App {
                 mtp::leave();
                 self.quit_phone = Quit { asking: None, confirmed: Some(Instant::now()) };
                 // At once, as the question says (Piero, 27/11: it went on copying up to `AT_MOST`).
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.quit(ctx);
             }
             Some(true) => {
                 log!("close during a copy: cancelling it, closing at its end");
@@ -337,6 +337,87 @@ mod tests {
         h.frame(Vec::new());
         assert!(closes(&h), "not closed when the move let go");
         assert!(h.close(), "the window held the close after the move let go");
+    }
+
+    /// A copy between two folders of this computer under way in `h`, as `copying_here`.
+    fn copy_under(h: &mut Harness) -> Arc<crate::transfer::Progress> {
+        let p = Arc::new(crate::transfer::Progress::default());
+        p.files_total.store(3, Ordering::Relaxed);
+        p.total.store(3 << 30, Ordering::Relaxed);
+        let _ = p.started.set(Instant::now());
+        h.app.transfer = Some((p.clone(), false, h.app.base.clone(), format!("{}dest/", h.app.dir)));
+        h.frame(Vec::new());
+        p
+    }
+
+    /// The ✕ during the copy, "Close EyeCanSee", and the copy lets go: EyeCanSee sends its close.
+    fn close_at_the_end(h: &mut Harness, what: &str) {
+        let p = copy_under(h);
+        assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "{what}: the ✕ did not ask");
+        h.frame(Vec::new());
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(p.cancel.load(Ordering::Relaxed) && h.app.quit_after_transfer, "{what}: Close EyeCanSee not answered");
+        h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
+        h.until(|a| a.transfer.is_none(), "the copy let go");
+        assert!(h.commands.contains(&ViewportCommand::Close), "{what}: no close at the end of the copy");
+    }
+
+    /// CQ2 (Piero's test of 5/12, `Moth.jpg` open in the viewer, a copy from the phone): "Close
+    /// EyeCanSee" cancelled the copy, and at its end the close went back to the grid, EyeCanSee
+    /// open: the close the program sends comes back as a ✕, which over the viewer goes one step
+    /// back ("The window's ✕ goes back to the grid", on at first). It closes EyeCanSee, over the
+    /// viewer, the editor and "Save in another format"; a turned image not saved is still asked
+    /// about first, and Cancel there keeps EyeCanSee open: the next ✕ goes back one step again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn cq2_close_eyecansee_closes_it_over_the_viewer() {
+        if own_folder("quit_phone::tests::cq2_close_eyecansee_closes_it_over_the_viewer") {
+            return;
+        }
+        crate::mtp::stay();
+        let mut h = Harness::new(&folder("quit-copy-viewer", &["a.png"]));
+        assert!(h.app.settings.close_to_grid, "the ✕ goes back to the grid, as at first");
+        h.app.activate(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        close_at_the_end(&mut h, "the viewer");
+        assert!(h.close(), "the close at the end of the copy held back over the viewer");
+        assert!(h.app.viewing.is_some(), "the close at the end of the copy closed the viewer");
+
+        // Over the editor: the editor closes, then EyeCanSee.
+        let mut h = Harness::new(&folder("quit-copy-editor", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        h.app.open_editor(Some(a), crate::edit_page::Tool::Select);
+        h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
+        h.frame(Vec::new());
+        h.app.quit(&h.ctx);
+        assert!(!h.close() && h.app.editor.is_none(), "the editor did not close");
+        h.until(|a| a.quit_after_editor.is_none(), "the editor closed");
+        assert!(h.commands.contains(&ViewportCommand::Close), "EyeCanSee not closed after the editor");
+        assert!(h.close(), "the close after the editor held back");
+
+        // Over "Save in another format", from the viewer: the window closes with the page.
+        let mut h = Harness::new(&folder("quit-copy-convert", &["a.png"]));
+        h.app.activate(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        h.app.act = Some(crate::actions::Act::Convert(None));
+        h.frame(Vec::new());
+        assert!(h.app.convert.is_some(), "Save in another format not open");
+        h.app.quit(&h.ctx);
+        assert!(h.close(), "the close held back by Save in another format");
+
+        // A turned image not saved: asked first; Cancel, and EyeCanSee stays as it was.
+        let mut h = crate::audit_family_1::turned_middle("quit-copy-turned");
+        close_at_the_end(&mut h, "a turned image");
+        assert!(!h.close(), "closed without asking about the turned image");
+        assert!(matches!(h.app.after_turn, Some(crate::save_dialogs::After::Quit)), "not asked before closing EyeCanSee");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.after_turn.is_none() && h.app.quitting.is_none() && !h.app.quit_after_transfer, "Cancel: still closing");
+        assert!(!h.close() && h.app.viewing.is_some(), "the next ✕ closed EyeCanSee");
+        assert!(matches!(h.app.after_turn, Some(crate::save_dialogs::After::Close)), "the next ✕ does not go back to the grid");
+        h.key(Key::Escape);
     }
 
     /// The app with a paste the phone copies inside one storage, one file of 6 GB under way.

@@ -629,7 +629,7 @@ impl App {
             // With "goes back to the grid" off EyeCanSee closes too, once the page has
             // (`quit_after_editor`), after the question below if something is not saved.
             use crate::window_close::{Page, Step, on_close};
-            let close = on_close(self.settings.close_to_grid, Page::Editor, w.changed());
+            let close = on_close(self.step_back(), Page::Editor, w.changed());
             if close.step == Step::Quit {
                 self.quit_after_editor = Some(close.ask);
             }

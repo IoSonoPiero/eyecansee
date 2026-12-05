@@ -390,7 +390,7 @@ impl App {
 
     fn on_pasted(&mut self, ctx: &egui::Context, gone: Vec<String>, r: Result<(), source::Error>) {
         if self.quit_after_transfer {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.quit(ctx);
         }
         let Some((p, cut, base, dir)) = self.transfer.take() else { return };
         log!(

@@ -77,11 +77,24 @@ pub fn title(ui: &mut egui::Ui, text: impl Into<egui::RichText>) {
 
 /// The title of a page covering the window, centered, cut with "…" when too long. `true` when
 /// the window's ✕ is clicked: it closes the page, not the app. The page had a ✕ of its own,
-/// unseen and then a double ✕ under the window's.
+/// unseen and then a double ✕ under the window's. Not when EyeCanSee closes itself (CQ2): the
+/// window closes with the page.
 pub fn page_title(ui: &mut egui::Ui, text: &str) -> bool {
-    let close = close_asked(ui);
+    let close = !quitting(ui.ctx()) && close_asked(ui);
     ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(text).heading()).truncate()));
     close
+}
+
+/// Where `set_quitting` keeps it for the frame.
+const QUITTING: &str = "eyecansee-quitting";
+
+/// EyeCanSee closes itself in this frame (`App::quit`), for the pages that take the ✕.
+pub fn set_quitting(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(QUITTING), on));
+}
+
+fn quitting(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::unique(QUITTING))).unwrap_or(false)
 }
 
 /// The window's ✕ was clicked while a page covers it: `true`, and the window stays open (the page

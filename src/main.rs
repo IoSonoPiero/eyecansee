@@ -569,6 +569,10 @@ struct App {
     /// The window's ✕ over the editor with "goes back to the grid" off: EyeCanSee closes once the
     /// editor has (`window_close`); `Some(true)`: the editor asked about its changes.
     quit_after_editor: Option<bool>,
+    /// EyeCanSee closes itself (`App::quit`), from this frame on: the close that egui gives back
+    /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
+    /// the close is held back.
+    quitting: Option<u64>,
     /// Rename in progress: name being written, path, first frame (focus and selection to set).
     rename: Option<(String, String, bool)>,
     /// New folder: name, the folder it goes in, first frame (the name gets selected).

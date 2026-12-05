@@ -60,7 +60,7 @@ impl App {
             After::Go(to) => self.go(to),
             After::Close => self.close_viewer(),
             After::Up => self.go_up(),
-            After::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            After::Quit => self.quit(ctx),
             After::Bookmark(i) => self.open_bookmark(ctx, i),
             After::Open(address) => self.open_source(ctx, &address),
             After::Outside(address) => self.open_outside(ctx, &address),
