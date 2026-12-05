@@ -59,15 +59,12 @@ fn covers(name: &str, typed: &str, caseless: bool) -> Option<usize> {
 }
 
 /// The proposal for `typed`, among `folders` (the folders of the one typed into, in the grid's
-/// order): the first that starts with what follows the last separator. None with nothing typed
-/// after it (the bar shows the open folder, or Tab just took a name: Tab leaves the bar as
-/// before), hidden folders only once the dot is typed. Tab writes the folder's own name, with its
-/// capitals (on Windows `c:\us` becomes `c:\Users\`), then the separator typed last.
+/// order): the first that starts with what follows the last separator; right after it, the first
+/// of all (Piero, 5/12: Tab then takes it, and leaves the bar only where nothing is proposed).
+/// Hidden folders only once the dot is typed. Tab writes the folder's own name, with its capitals
+/// (on Windows `c:\us` becomes `c:\Users\`), then the separator typed last.
 pub(crate) fn propose(typed: &str, folders: &[String], windows: bool) -> Option<Proposal> {
     let (parent, start) = split(typed, windows)?;
-    if start.is_empty() {
-        return None;
-    }
     let hidden = start.starts_with('.');
     let (name, at) = folders.iter().filter(|f| hidden || !f.starts_with('.')).find_map(|f| covers(f, start, windows).map(|at| (f, at)))?;
     let sep = &parent[parent.len() - 1..];
@@ -293,7 +290,7 @@ mod tests {
     }
 
     /// The separator typed last goes after the name; on Linux `\` is a letter of a name. Nothing
-    /// typed after the separator: no proposal, so Tab leaves the bar as before. A whole name
+    /// typed after the separator: the first folder, not a hidden one (Piero, 5/12). A whole name
     /// typed: only its separator in grey.
     #[test]
     fn separators() {
@@ -304,9 +301,13 @@ mod tests {
         assert_eq!(split(r"C:\Users\an", true), Some((r"C:\Users\", "an")));
         assert_eq!(split("C:", true), None);
         assert_eq!(split("Pictures", false), None);
-        assert_eq!(after_tab("/", &f, false), None);
-        assert_eq!(after_tab("/home/anna/", &f, false), None);
-        assert_eq!(after_tab(r"C:\", &f, true), None);
+        assert_eq!(after_tab("/", &f, false).as_deref(), Some("/Pictures/"));
+        assert_eq!(propose("/home/anna/", &names(&f), false).unwrap(), Proposal { grey: "Pictures/".into(), text: "/home/anna/Pictures/".into() });
+        assert_eq!(after_tab(r"C:\", &f, true).as_deref(), Some(r"C:\Pictures\"));
+        assert_eq!(after_tab("C:/Users/", &f, true).as_deref(), Some("C:/Users/Pictures/"));
+        assert_eq!(after_tab("/home/anna/", &[".cache", "photo2", "photo10"], false).as_deref(), Some("/home/anna/photo2/"), "the first in the grid's order, never a hidden one");
+        assert_eq!(after_tab("/home/anna/", &[".cache"], false), None);
+        assert_eq!(after_tab("/home/anna/", &[], false), None);
         assert_eq!(propose("/home/anna/Pictures", &names(&f), false).unwrap(), Proposal { grey: "/".into(), text: "/home/anna/Pictures/".into() });
         assert_eq!(after_tab("~/Pi", &f, false).as_deref(), Some("~/Pictures/"));
         assert_eq!(after_tab("/P", &f, false).as_deref(), Some("/Pictures/"));
@@ -359,10 +360,11 @@ mod tests {
     }
 
     /// #380 through the app, with the keys as the window gives them: the folder shown is not
-    /// completed; typed, the first folder in the grid's order in grey once the folder is read; Tab
-    /// takes it with the keyboard staying and the cursor at the end; without a proposal Tab leaves
-    /// the field as before; Esc takes the proposal away and keeps text and keyboard; Enter opens
-    /// what is typed, not the proposal; a hidden folder after the dot.
+    /// completed; typed, the first folder in the grid's order in grey once the folder is read, also
+    /// right after a separator (Piero, 5/12); Tab takes it with the keyboard staying and the cursor
+    /// at the end, and again the first folder inside it; without a proposal Tab leaves the field as
+    /// before; Esc takes the proposal away and keeps text and keyboard, a second Esc leaves the
+    /// field; Enter opens what is typed, not the proposal; a hidden folder after the dot.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn in_the_address_bar() {
@@ -371,7 +373,7 @@ mod tests {
             return;
         }
         let dir = folder("complete", &["alpine.png"]);
-        for d in ["alpha10", "alpha2", ".alps", "Beta"] {
+        for d in ["alpha10", "alpha2/sub", ".alps", "Beta"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
         let base = format!("{}/", dir.display());
@@ -402,18 +404,29 @@ mod tests {
         }
         assert!(focused(&h) && h.app.address.starts_with(&base[..base.len() - 1]), "{:?}", h.app.address);
         assert!(state(&h.ctx).lock().unwrap().shown.is_none(), "nothing proposed for the folder shown");
+        // Right after the separator: the first folder, not the hidden one.
+        type_over(&mut h, &base);
+        until_grey(&mut h, "alpha2/");
         type_over(&mut h, &format!("{base}al"));
         until_grey(&mut h, "pha2/");
         h.key(Key::Tab);
         assert_eq!(h.app.address, format!("{base}alpha2/"));
         assert!(focused(&h), "Tab took the proposal: the keyboard stays");
-        h.frame(vec![egui::Event::Text("x".into())]);
-        assert_eq!(h.app.address, format!("{base}alpha2/x"), "a letter after Tab goes at the end");
-        // Nothing after the separator: Tab leaves the field as before (#311).
-        h.key(Key::Backspace);
-        h.frame(Vec::new());
+        // At once the first folder inside it: Tab takes that too, and stays in the field.
+        until_grey(&mut h, "sub/");
         h.key(Key::Tab);
-        assert_eq!(h.app.address, format!("{base}alpha2/"));
+        assert_eq!(h.app.address, format!("{base}alpha2/sub/"));
+        assert!(focused(&h), "Tab took the folder inside: the keyboard stays");
+        h.frame(vec![egui::Event::Text("x".into())]);
+        assert_eq!(h.app.address, format!("{base}alpha2/sub/x"), "a letter after Tab goes at the end");
+        // Nothing to propose in an empty folder: Tab leaves the field as before (#311).
+        h.key(Key::Backspace);
+        for _ in 0..5 {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        h.key(Key::Tab);
+        assert_eq!(h.app.address, format!("{base}alpha2/sub/"));
         assert!(!focused(&h), "without a proposal Tab moves on");
         // Esc: the proposal goes, the text and the keyboard stay; then Tab moves on.
         type_over(&mut h, &format!("{base}B"));
@@ -422,6 +435,9 @@ mod tests {
         h.frame(Vec::new());
         assert!(focused(&h) && h.app.address == format!("{base}B"), "{:?}", h.app.address);
         assert!(!painted(&h, "eta/"));
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(!focused(&h) && h.app.address == format!("{base}B"), "the second Esc leaves the field: {:?}", h.app.address);
         // Hidden folders after the dot.
         type_over(&mut h, &format!("{base}.a"));
         until_grey(&mut h, "lps/");
