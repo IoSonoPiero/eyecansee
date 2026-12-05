@@ -48,6 +48,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
+| Esc | Chiude la casella delle lettere, poi il filtro, poi toglie tutto dalla copia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
 | **Ctrl + Maiusc + N** | Nuova cartella |

@@ -48,6 +48,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
+| Esc | Closes the box of the letters, then the filter, then takes everything out of the copy (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | **Ctrl + Z** | Undo the last move or copy of files (see [Copying and moving](copy-move.md)) |
 | F2 | Rename (see [Renaming and new folders](rename.md)) |
 | **Ctrl + Shift + N** | New folder |
