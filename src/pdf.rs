@@ -307,6 +307,9 @@ mod tests {
         let _engine = pretend_engine();
         assert_eq!(file.pages(), Ok(2));
         assert_eq!(file.page(1, 100).unwrap_err(), "pdf-fake-page\u{1}1");
+        let missing = format!("{}\u{1}", crate::pdf_engine::MISSING);
+        assert_eq!(crate::i18n::I18n::new("en").load_error(&missing), "The PDF engine is missing.");
+        assert_eq!(crate::i18n::I18n::new("it").load_error(&missing), "Manca il motore PDF.");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

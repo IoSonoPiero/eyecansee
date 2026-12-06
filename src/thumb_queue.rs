@@ -274,17 +274,18 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     if crate::magick_addon::needs(&file.path) {
         return Err(crate::decode::MAGICK_MISSING.into());
     }
-    // A PDF: its first page, drawn by the engine from its file (#396).
-    #[cfg(feature = "pdf")]
-    if decode::is_pdf(&file.path) {
-        return crate::loader::pdf_thumbnail(op, base, file).await;
-    }
     let picture = !crate::model::is_model(&file.path) && !crate::cad::is_cad(&file.path);
     // Given back once the thumbnail is made and its bytes are gone.
     let budget = reading(base);
     let _reading = budget.reserve(file.size).await;
     if !wanted() {
         return Err(NOT_WANTED.into());
+    }
+    // A PDF: its first page, drawn by the engine from its file, or from a copy of a phone's or a
+    // server's within the same budget (#396).
+    #[cfg(feature = "pdf")]
+    if decode::is_pdf(&file.path) {
+        return crate::loader::pdf_thumbnail(op, base, file).await;
     }
     let read = async { if picture { read_picture(op, &file, thumb_memory::budget()).await } else { op.read(&file.path).await.map_err(|(_, detail)| not_tried(detail)) } };
     let bytes = unless_unwanted(op, read, &wanted).await?;
