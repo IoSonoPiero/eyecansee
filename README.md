@@ -253,7 +253,7 @@ cd eyecansee
 $env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
 $env:IMAGE_MAGICK_DIR = "$env:USERPROFILE\ImageMagick"
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
-$env:Path += ";$env:IMAGE_MAGICK_DIR"   # the ImageMagick DLLs, for the exe in target\release
+$env:EYECANSEE_MAGICK = $env:IMAGE_MAGICK_DIR   # where the exe in target\release loads ImageMagick from
 cargo build --release --no-default-features --features heif,magick
 .\target\release\eyecansee.exe $env:USERPROFILE\Pictures
 ```
