@@ -313,8 +313,10 @@ impl Player {
         self.mpv.property("time-pos", FORMAT_DOUBLE).unwrap_or(0.0)
     }
 
+    /// The length in seconds; 0 while not known, and for a length said infinite: an MKV's
+    /// Duration is a float, which mpv gives as it is (audit 6/12 V.1).
     pub fn duration(&self) -> f64 {
-        self.mpv.property("duration", FORMAT_DOUBLE).unwrap_or(0.0)
+        self.mpv.property("duration", FORMAT_DOUBLE).filter(|d: &f64| d.is_finite()).unwrap_or(0.0)
     }
 
     /// The file's tracks, with the subtitle files beside it (#193): none until it is loaded.
@@ -913,6 +915,51 @@ mod tests {
         if std::env::var("EYECANSEE_CHAPTERS").is_err() {
             let _ = std::fs::remove_dir_all(file.parent().unwrap());
         }
+    }
+
+    /// Audit 6/12 V.1: an MKV whose Duration (a float) says infinite is a video whose length is not
+    /// known, 0 as while loading: mpv gives `inf` as it is, which closed the app in the bar's end
+    /// time and is no range for the timeline. One saying 1e27 s keeps it, a number. Skipped without
+    /// libmpv (the CI) or ffmpeg.
+    #[test]
+    fn length_said_infinite_is_not_known() {
+        let ffmpeg = std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status();
+        if !crate::mpv::available() || !ffmpeg.is_ok_and(|s| s.success()) {
+            println!("skipped: no libmpv or no ffmpeg");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-v1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mkv = dir.join("plain.mkv");
+        let video = concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4");
+        let done = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-y", "-i", video, "-c", "copy"]).arg(&mkv).status().expect("ffmpeg");
+        assert!(done.success(), "ffmpeg made no MKV");
+        let plain = std::fs::read(&mkv).unwrap();
+        // The Duration element: its ID, a size of 8, the float in milliseconds (the usual scale).
+        let at = plain.windows(3).position(|w| w == [0x44, 0x89, 0x88]).expect("a Duration of 8 bytes") + 3;
+        let said = |ms: f64, name: &str| {
+            let mut data = plain.clone();
+            data[at..at + 8].copy_from_slice(&ms.to_be_bytes());
+            let file = dir.join(name);
+            std::fs::write(&file, data).unwrap();
+            let p = Player::open(Input::File(file), 0, true, || {}).unwrap();
+            let t = Instant::now();
+            let mut raw = None;
+            while raw.is_none() && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+                raw = p.mpv.property::<f64>("duration", FORMAT_DOUBLE);
+            }
+            let r = (raw, p.duration());
+            drop(p);
+            r
+        };
+        let infinite = said(f64::INFINITY, "infinite.mkv");
+        let huge = said(1e30, "huge.mkv");
+        assert!(wait_closed(Duration::from_secs(10)), "the players still closing");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("infinite {infinite:?}, huge {huge:?}");
+        assert_eq!(infinite, (Some(f64::INFINITY), 0.0), "mpv's length and the player's");
+        assert_eq!(huge, (Some(1e27), 1e27));
     }
 
     /// An MKV of the site's video with `n` chapters, made with ffmpeg in the temporary folder.

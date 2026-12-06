@@ -520,6 +520,23 @@ mod tests {
         (timeline, right)
     }
 
+    /// Audit 6/12 V.1: a length past any clock, infinite or not a number draws the bar, times and
+    /// widths, without "Ends at" and without a panic (the end time panicked in every frame).
+    #[test]
+    fn a_length_past_any_clock_draws_the_bar() {
+        use jiff::civil::time;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        let i18n = crate::i18n::I18n::new("en");
+        for length in [1e27, 1e300, f64::MAX, f64::INFINITY, f64::NAN] {
+            for left in [false, true] {
+                assert!(crate::video_times::ends_at(time(19, 0, 0, 0), 42.0, length, 0.5).is_none());
+                let (timeline, right) = drawn(&ctx, &i18n, (42.0, length), left, 0.5, time(19, 0, 0, 0));
+                assert!(timeline.width() >= crate::video_times::TIMELINE_MIN && right > 0.0, "length {length}, time left {left}");
+            }
+        }
+    }
+
     /// #374: the timeline stays where it is and as long, and the buttons after it in their place,
     /// whatever the bar writes: the total or the time left (T), every speed (the speed written
     /// beside the gear or not), the time past 10:00, the end time at any minute; in English and

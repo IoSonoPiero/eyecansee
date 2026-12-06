@@ -48,12 +48,16 @@ fn left_at(pos: f64, length: f64, speed: f64) -> f64 {
     (length - pos).max(0.0) / speed.max(0.01)
 }
 
-/// The clock time the video ends at, from `now`, at `speed`; `None` while its length is not known.
+/// The clock time the video ends at, from `now`, at `speed`; `None` while its length is not known,
+/// and when the time left cannot be a duration: a length, position or speed not a number or
+/// infinite, or a time left past jiff's bounds (a file can declare a length of 1e27 s, or an
+/// infinite one, and mpv says it as it is: audit 6/12 V.1, a panic before).
 pub(crate) fn ends_at(now: jiff::civil::Time, pos: f64, length: f64, speed: f64) -> Option<jiff::civil::Time> {
-    if length <= 0.0 {
+    if length <= 0.0 || ![pos, length, speed].iter().all(|v| v.is_finite()) {
         return None;
     }
-    Some(now.wrapping_add(jiff::SignedDuration::from_secs_f64(left_at(pos, length, speed))))
+    let left = jiff::SignedDuration::try_from_secs_f64(left_at(pos, length, speed)).ok()?;
+    Some(now.wrapping_add(left))
 }
 
 /// One step slower (`up` false) or faster in `SPEEDS` from `now` (the nearest of the list, for a
@@ -261,6 +265,35 @@ mod tests {
         assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 3600.0, 2.0), Some(time(19, 25, 0, 0)));
         assert_eq!(ends_at(time(19, 0, 0, 0), 0.0, 600.0, 0.5), Some(time(19, 20, 0, 0)));
         assert_eq!(ends_at(time(23, 50, 0, 0), 0.0, 3600.0, 1.5), Some(time(0, 30, 0, 0)));
+    }
+
+    /// Audit 6/12 V.1: a length declared by the file enormous, infinite or not a number (an MKV's
+    /// Duration is a float, mpv gives `inf` and 1e27 as they are), or a position or speed so, has
+    /// no end time: no "Ends at", where before jiff panicked and the app closed as the video opened.
+    #[test]
+    fn no_end_time_for_lengths_past_any_clock() {
+        let now = time(19, 0, 0, 0);
+        for length in [f64::MAX, 1e300, 1e27, f64::INFINITY, f64::NAN, f64::NEG_INFINITY] {
+            for speed in [1.0, 2.0, 0.5] {
+                assert_eq!(ends_at(now, 0.0, length, speed), None, "length {length} at {speed}×");
+            }
+        }
+        // The time left past jiff's bounds only at a slow speed: 6e18 s is in, at 0.5× 1.2e19 not.
+        assert!(ends_at(now, 0.0, 6e18, 1.0).is_some());
+        assert_eq!(ends_at(now, 0.0, 6e18, 0.5), None);
+        // A position or a speed not a number or infinite.
+        for pos in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(ends_at(now, pos, 600.0, 1.0), None, "position {pos}");
+        }
+        for speed in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(ends_at(now, 0.0, 600.0, speed), None, "speed {speed}");
+        }
+        // A position far past the end: it ends now. A speed of zero or below counts as the
+        // slowest of `left_at` (0.01×, as the time written), mpv's least.
+        assert_eq!(ends_at(now, -f64::MAX, 600.0, 1.0), None);
+        assert_eq!(ends_at(now, 1e300, 600.0, 1.0), Some(now));
+        assert_eq!(ends_at(now, 0.0, 60.0, 0.0), Some(time(20, 40, 0, 0)));
+        assert_eq!(ends_at(now, 0.0, 60.0, -1.0), Some(time(20, 40, 0, 0)));
     }
 
     /// #374: the speed one step at a time, stopping at both ends of the list; written in the

@@ -44,7 +44,8 @@ pub(crate) fn frame_meta(tags: &[(&str, String)], at: f64, track: Option<Place>,
     let taken = tag(&["creation_time", "date_recorded"])
         .and_then(|t| crate::meta::first(&t).parse::<jiff::Timestamp>().ok())
         .filter(|t| t.as_second() > 0)
-        .and_then(|t| t.checked_add(jiff::SignedDuration::from_secs_f64(at.max(0.0))).ok())
+        // A position past jiff's bounds, or infinite, leaves no date (audit 6/12 V.1: a panic before).
+        .and_then(|t| t.checked_add(jiff::SignedDuration::try_from_secs_f64(at.max(0.0)).ok()?).ok())
         .map(|t| t.to_zoned(tz.clone()));
     let located = tag(&["location", "com.apple.quicktime.location.ISO6709"]).and_then(|l| crate::meta::iso6709(&l));
     FrameMeta {
@@ -179,6 +180,23 @@ mod tests {
         assert_eq!(frame_meta(&tags, 0.0, Some((40.0, 18.0, Some(12.0))), None, &tz).place, Some((40.0, 18.0, Some(12.0))));
         assert_eq!(frame_meta(&[], 0.0, None, Some((1.0, 2.0)), &tz).place, Some((1.0, 2.0, None)));
         assert_eq!(frame_meta(&[], 5.0, None, None, &tz), FrameMeta::default());
+    }
+
+    /// Audit 6/12 V.1: a position of the frame infinite or past any date leaves the frame without
+    /// a date, the rest as it is; before, jiff panicked while saving the frame. Not a number counts
+    /// as the start, as below zero.
+    #[test]
+    fn no_date_for_a_position_past_any_clock() {
+        let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
+        let tags = vec![("creation_time", "2026-06-14T08:30:00Z".to_string()), ("make", "Acme".into())];
+        for at in [f64::INFINITY, f64::MAX, 1e300, 1e19] {
+            let m = frame_meta(&tags, at, None, None, &tz);
+            assert_eq!((m.taken, m.make.as_deref()), (None, Some("Acme")), "at {at}");
+        }
+        // Within jiff's durations but past its dates: no date either, as before.
+        assert_eq!(frame_meta(&tags, 1e18, None, None, &tz).taken, None);
+        let start = |at| frame_meta(&tags, at, None, None, &tz).taken.map(|t| t.strftime("%H:%M:%S").to_string());
+        assert_eq!((start(f64::NAN), start(-5.0)), (Some("10:30:00".into()), Some("10:30:00".into())));
     }
 
     /// Read back by the metadata panel: camera, date, place and altitude, south and west negative.
