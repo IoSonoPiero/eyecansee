@@ -55,11 +55,21 @@ async fn restore_item(op: &Store, base: &str, path: String, conflict: source::Co
 
 /// A trash folder left empty goes, so its strip does not say there is something to restore.
 /// A trash folder left with nothing in it (Android's trashed files of its folder count) goes.
+/// Only if still empty when it goes (`remove_empty_dir`), never deleted whole: the listing of its
+/// folder takes seconds on a phone, and a file put in the trash meanwhile went with it (audit
+/// 6/12, F.2). One that arrived keeps it, without a word.
 async fn drop_empty_trash(op: &Store, base: &str, trash: String, tx: &Sender<Msg>) {
     if op.names(&trash).await.is_ok_and(|n| n.is_empty()) && android_trashed_files(op, &trash).await.is_empty() {
-        let how = source::Deletion::Permanent;
-        let r = op.delete(&trash, how).await;
-        let _ = tx.send(at(base, Msg::Deleted(trash, how, r)));
+        #[cfg(test)]
+        source::removing();
+        let r = op.remove_empty_dir(&trash).await;
+        if let Err(e) = &r
+            && op.names(&trash).await.is_ok_and(|n| !n.is_empty())
+        {
+            log!("trash {trash:?} kept, something arrived in it: {e:?}");
+            return;
+        }
+        let _ = tx.send(at(base, Msg::Deleted(trash, source::Deletion::Permanent, r)));
     }
 }
 
@@ -110,6 +120,28 @@ mod tests {
             m => panic!("not a message of its source: {}", m.is_ok()),
         };
         assert!(!p.join(TRASH_DIR).exists() && matches!(deleted, Msg::Deleted(t, _, Ok(())) if t == trash));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 6/12, F.2: a trash found empty was then deleted whole, after a listing of its folder
+    /// that on a phone takes seconds: a file put in it meanwhile (another deletion, the original
+    /// of a Save) went for good with it. Now the trash goes only if it is still empty, and stays
+    /// without a word if not.
+    #[test]
+    fn f2_a_file_that_arrives_in_an_emptied_trash_stays() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-f2-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trash = dir.join("p").join(TRASH_DIR);
+        std::fs::create_dir_all(&trash).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let arrived = trash.join("b.jpg");
+        let put = arrived.clone();
+        source::REMOVING.with(|h| *h.borrow_mut() = Some(Box::new(move || std::fs::write(put, b"deleted meanwhile").unwrap())));
+        rt.block_on(drop_empty_trash(&op, "test://", format!("p/{TRASH_DIR}/"), &tx));
+        assert_eq!(std::fs::read(&arrived).ok().as_deref(), Some(&b"deleted meanwhile"[..]), "the file put in the trash stays");
+        assert!(rx.try_recv().is_err(), "nothing said: the trash simply stays");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

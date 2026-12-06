@@ -418,6 +418,8 @@ impl Store {
 
     /// Moves an item into the trash folder of its folder, named `own`, or "own (2)"… if taken.
     pub async fn to_trash_folder(&self, path: &str, own: &str) -> Result<(), Error> {
+        // A phone's trash found empty and going waits for this one (`remove_empty_dir`, F.2).
+        let _trash = match self { Store::Mtp(phone) => Some(phone.trash_turn.lock().await), _ => None };
         let dir = parent(path);
         let trash = format!("{dir}{TRASH_DIR}/");
         let mut taken = self.trash_names(&trash).await?;

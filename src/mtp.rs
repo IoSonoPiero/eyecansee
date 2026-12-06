@@ -76,6 +76,9 @@ pub struct Phone {
     /// from the start, each window slower than the last (POCO X7 Pro, 2026-10-28: 1.2 s to 3.7 s
     /// per 4 MB). Listings still pass between two windows of the same download.
     downloads: tokio::sync::Mutex<()>,
+    /// Held by each move into a trash folder of the phone and by the removal of an empty folder,
+    /// from its check to `DeleteObject`, which takes a folder whole (audit 6/12, F.2).
+    pub(crate) trash_turn: tokio::sync::Mutex<()>,
     /// A read inside a file was slow (Windows, #71): the phone or its driver has no partial reads,
     /// so WPD read the file from the start up to there. Its videos are then copied whole.
     ranges_slow: AtomicBool,
@@ -200,6 +203,7 @@ impl Phone {
             added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
             downloads: tokio::sync::Mutex::const_new(()),
+            trash_turn: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
             tidy_at: Mutex::new(Some(std::time::Instant::now())),
         }
@@ -1289,5 +1293,50 @@ mod tests {
         assert!(written, "the late photo was written before the folder went (race lost: run again)");
         assert_eq!(found, [true, false, false, true, true, true], "late.jpg and hidden.jpg on the phone, a.jpg and b.jpg moved, a.jpg and c.jpg copied");
         assert_eq!(left, ["Internal storage/X/late.jpg"], "named at the end");
+    }
+
+    /// Audit 6/12, F.2: a phone deletes a folder whole, so an emptied trash is looked into and
+    /// then deleted; a photo deleted in between went with it. The move into the trash now waits
+    /// for the removal, then finds the trash gone and makes it again. On mtp-rs's virtual phone.
+    #[test]
+    fn f2_a_photo_deleted_while_a_phones_empty_trash_goes_stays() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::source::{Deletion, Store, TRASH_DIR};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-f2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("X").join(TRASH_DIR)).unwrap();
+        std::fs::write(root.join("X/b.jpg"), b"deleted meanwhile").unwrap();
+        let serial = format!("eyecansee-test-f2-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let trash = format!("Internal storage/X/{TRASH_DIR}/");
+        assert!(rt.block_on(op.names(&trash)).unwrap().is_empty(), "the phone open, its trash empty");
+        // Between the check and the deletion, b.jpg deleted from another thread, given the time
+        // to end: without the lock it ends in the trash about to go.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let other = op.clone();
+        crate::source::REMOVING.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                std::thread::spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                    let _ = done_tx.send(rt.block_on(other.delete("Internal storage/X/b.jpg", Deletion::TrashFolder)));
+                });
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }))
+        });
+        let removed = rt.block_on(op.remove_empty_dir(&trash));
+        let deleted = done_rx.recv_timeout(std::time::Duration::from_secs(30));
+        drop(op);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        let kept = std::fs::read(root.join("X").join(TRASH_DIR).join("b.jpg")).ok();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(removed.is_ok(), "the empty trash went: {removed:?}");
+        assert!(matches!(deleted, Ok(Ok(()))), "b.jpg deleted: {deleted:?}");
+        assert_eq!(kept.as_deref(), Some(&b"deleted meanwhile"[..]), "b.jpg in the trash, not gone with it");
     }
 }

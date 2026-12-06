@@ -64,6 +64,9 @@ thread_local! {
     /// Questions "is this a folder?" (`Store::is_dir`) on this thread: on a phone, asked of a
     /// file, each is a listing of its folder (`Phone::locate`).
     pub static DIRS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Run once just before an empty folder is removed (`drop_empty_trash`, `remove_empty_dir`
+    /// on a phone): something arriving in it after the check (audit 6/12, F.2).
+    pub static REMOVING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     /// Bytes `Store::read` and `Store::read_range` gave on this thread: a picture too large for the
     /// memory is told from its start, not read whole (#177).
     pub static BYTES_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -73,6 +76,14 @@ thread_local! {
     /// The largest piece of a file held at once on this thread: a read (`Store::read`,
     /// `Store::read_range`) or a chunk of `Store::send_chunks`.
     pub static LARGEST_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// What a test set in `REMOVING`, run now.
+#[cfg(test)]
+pub fn removing() {
+    if let Some(arrive) = REMOVING.with(|h| h.borrow_mut().take()) {
+        arrive();
+    }
 }
 
 /// A piece held in memory, for `LARGEST_READ`.
@@ -492,8 +503,10 @@ impl Store {
     }
 
     /// Removes the folder `dir` if it is empty, never what it holds: a move deletes only what it
-    /// copied (#194). A phone deletes a folder whole: there it is looked into just before, and a
-    /// file that arrives in between goes with it [Unverified: not seen].
+    /// copied (#194), an emptied trash goes (audit 6/12, F.2). A phone deletes a folder whole:
+    /// there it is looked into just before, under the lock every move into a trash of the phone
+    /// takes (`to_trash_folder`), so nothing deleted meanwhile goes with it; a file that arrives
+    /// in between by another way (a paste, the phone itself) still would [Unverified: not seen].
     pub async fn remove_empty_dir(&self, dir: &str) -> Result<(), Error> {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" => {
@@ -507,8 +520,15 @@ impl Store {
                 .map_err(|e| ("error-detail", e.to_string()))
             }
             Store::Dal(op) => op.delete(dir).await.map_err(dal_error),
-            Store::Mtp(phone) if phone.names(dir).await?.is_empty() => phone.delete(dir).await,
-            Store::Mtp(_) => Err(("error-detail", format!("{dir}: not empty"))),
+            Store::Mtp(phone) => {
+                let _trash = phone.trash_turn.lock().await;
+                if !phone.names(dir).await?.is_empty() {
+                    return Err(("error-detail", format!("{dir}: not empty")));
+                }
+                #[cfg(test)]
+                removing();
+                phone.delete(dir).await
+            }
             Store::Sftp(server) => server.remove_dir(dir).await,
             Store::Ftp(server) => server.remove_dir(dir).await,
         }
