@@ -339,6 +339,9 @@ pub(crate) fn finish(ctx: &egui::Context) {
     });
     if close {
         egui::Popup::close_all(ctx);
+        // The Enter that pressed the entry is the entry's: egui does not take it, and with the
+        // keyboard let go the grid, the left panel and New image read it too (A1, audit of 6/12).
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         ctx.memory_mut(|m| {
             if let Some(id) = m.focused() {
                 m.surrender_focus(id);
@@ -513,6 +516,77 @@ mod tests {
         h.frame(Vec::new());
         assert!(h.app.options, "Enter on Options opened them");
         assert!(!open(&h) && !nav(&h.ctx).on, "the menu closed, the bar let go");
+    }
+
+    /// Alt alone, → five times to Tools, ↓, ↑ to Options, Enter: Options chosen from the keyboard.
+    fn options_from_the_keys(h: &mut Harness) {
+        alt_alone(h);
+        for _ in 0..5 {
+            h.key(Key::ArrowRight);
+        }
+        h.key(Key::ArrowDown);
+        h.frame(Vec::new());
+        h.key(Key::ArrowUp);
+        h.frame(Vec::new());
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+    }
+
+    /// A1 (audit of 6/12): the Enter that chooses an entry reaches nothing else. With a file
+    /// highlighted in the grid, Options opens and the file does not open in the viewer.
+    #[test]
+    fn enter_on_an_entry_leaves_the_file_of_the_grid() {
+        if own_folder("menu::keys_ui::tests::enter_on_an_entry_leaves_the_file_of_the_grid") {
+            return;
+        }
+        let mut h = Harness::new(&folder("menu-keys-enter-grid", &["a.png", "b.png"]));
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+        h.frame(Vec::new());
+        options_from_the_keys(&mut h);
+        assert!(h.app.options, "Enter on Options opened them");
+        assert_eq!(h.app.viewing, None, "the Enter also opened the file highlighted in the grid");
+    }
+
+    /// A1: with the keyboard on a bookmark, the Enter that chooses an entry does not open it.
+    #[test]
+    fn enter_on_an_entry_leaves_the_bookmark() {
+        if own_folder("menu::keys_ui::tests::enter_on_an_entry_leaves_the_bookmark") {
+            return;
+        }
+        let dir = folder("menu-keys-enter-bookmark", &["a.png"]);
+        std::fs::create_dir_all(dir.join("far")).unwrap();
+        let mut h = Harness::new(&dir);
+        let here = h.app.dir.clone();
+        let far = format!("{}/far/", dir.display());
+        h.app.settings.bookmarks = vec![crate::bookmarks::Bookmark { name: "Faraway".into(), address: far }];
+        h.app.focus = crate::Focus::Bookmarks(0);
+        h.frame(Vec::new());
+        options_from_the_keys(&mut h);
+        assert!(h.app.options, "Enter on Options opened them");
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.dir, here, "the Enter also opened the bookmark");
+    }
+
+    /// A1: New image chosen with its letter shows its window, and does not make the picture at once.
+    #[test]
+    fn new_image_from_the_keys_shows_its_window() {
+        if own_folder("menu::keys_ui::tests::new_image_from_the_keys_shows_its_window") {
+            return;
+        }
+        let mut h = Harness::new(&folder("menu-keys-new-image", &["a.png"]));
+        h.app.i18n = crate::i18n::I18n::new("en");
+        h.frame(Vec::new());
+        alt_letter(&mut h, Key::F, "f");
+        h.frame(Vec::new());
+        assert!(open(&h), "File open");
+        h.key(Key::I);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.editor.is_none(), "the Enter made the picture at once");
+        assert!(h.app.new_image.is_some(), "the window of New image is not open");
     }
 
     /// Alt + F opens File (its text "f" reaches nothing); F10 lights File, a second F10 lets go.
