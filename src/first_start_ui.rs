@@ -465,15 +465,19 @@ fn addons(ui: &mut egui::Ui, rows: &mut [(Addon, Have, bool)], downloads: &crate
     });
     ui.add_space(18.0);
     let later = egui::Label::new(egui::RichText::new(i18n.t("first-start-addons-later")).weak()).wrap();
+    // Rows past the room (four on Windows after the welcome page, #389) are reached by
+    // scrolling, with a bar that shows it without the pointer over it, as in Options.
     let mut list = |ui: &mut egui::Ui| {
-        egui::ScrollArea::vertical().max_height(ui.available_height().min(BODY)).auto_shrink([false, true]).show_follow(ui, |ui| {
-            for (i, (a, have, ticked)) in rows.iter_mut().enumerate() {
-                if i > 0 {
-                    ui.add_space(8.0);
+        crate::theme::solid_bars(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(ui.available_height().min(BODY)).auto_shrink([false, true]).show_follow(ui, |ui| {
+                for (i, (a, have, ticked)) in rows.iter_mut().enumerate() {
+                    if i > 0 {
+                        ui.add_space(8.0);
+                    }
+                    let slot = downloads.get(a.component.kind);
+                    crate::addons_ui::row(ui, (a, have), slot, i18n, crate::addons_ui::Control::Tick(ticked));
                 }
-                let slot = downloads.get(a.component.kind);
-                crate::addons_ui::row(ui, (a, have), slot, i18n, crate::addons_ui::Control::Tick(ticked));
-            }
+            })
         });
     };
     if paged {
@@ -794,6 +798,55 @@ mod tests {
         assert_eq!(named(&buttons(3, 3, true)), [("back", true, false), ("download", true, true), ("done", true, false)]);
         for (n, of, ticked) in [(1, 2, false), (2, 2, false), (2, 2, true), (1, 1, true), (2, 3, false), (3, 3, false)] {
             assert_eq!(buttons(n, of, ticked).iter().filter(|b| b.main).count(), 1);
+        }
+    }
+
+    /// #389: on Windows the add-ons page after the welcome page can offer four cards, more than
+    /// its room (in a window of 1200 × 835 points the list went 14 points past it and the first
+    /// card's name was cut): the list has a bar seen with the pointer away, and the wheel brings
+    /// the first card's name and the last card's line inside it, in both languages.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn every_card_can_be_reached() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("first_start_ui::tests::every_card_can_be_reached") {
+            return;
+        }
+        let mut h = Harness::new(&folder("first-start-four", &["a.png"]));
+        h.size = egui::vec2(1200.0, 835.0);
+        h.keep_painted = true;
+        let addons = crate::component::addons_with(Some(crate::component::MAGICK_WINDOWS));
+        assert_eq!(addons.len(), 4, "the four add-ons of Windows");
+        let (first, last) = (addons[0], addons[3]);
+        let wheel = |dy: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let rows: Vec<_> = addons.iter().map(|a| (*a, Have::Missing, false)).collect();
+            let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
+            h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            let i18n = &h.app.i18n;
+            let (name, line) = (format!("{} {}", i18n.t(first.name), first.component.shown), i18n.t(last.about));
+            // Where the list is: the clip of its cards' texts.
+            let list = h.painted.iter().zip(&h.painted_clip).find(|((t, _), _)| *t == name).map(|(_, c)| *c).expect("the first card is not drawn");
+            let bar = h.shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill.a() > 0 && r.rect.width() <= 12.0 && r.rect.height() >= 12.0 && list.expand(1.0).contains_rect(r.rect)));
+            let over = list.center();
+            h.frame(vec![egui::Event::PointerMoved(over)]);
+            let mut seen = Vec::new();
+            for (dy, text) in [(3000.0, &name), (-3000.0, &line)] {
+                h.frame(vec![wheel(dy)]);
+                // egui scrolls in steps over a few frames.
+                for _ in 0..20 {
+                    h.frame(Vec::new());
+                }
+                seen.push(h.visible(text));
+            }
+            assert_eq!(seen, [true, true], "{lang}: the first card's name ({name:?}) at the top, the last card's line ({line:?}) at the bottom");
+            assert!(bar, "{lang}: the cards go past the list's room and no scroll bar shows it");
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
         }
     }
 
