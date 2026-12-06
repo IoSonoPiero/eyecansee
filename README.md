@@ -145,13 +145,13 @@ As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyec
 
 #### Flatpak
 
-Any distribution, Fedora Atomic included. EyeCanSee has its own Flatpak repository, signed by the developer (key `11F7D1A7D8D356D2FDE8AC47D54E92F7B64C427D`); it is not on Flathub. Open [eyecansee.flatpakref](https://flatpak.montinaro.info/eyecansee.flatpakref) with your software center, or in a terminal:
+Any distribution, Fedora Atomic included. EyeCanSee has its own Flatpak repository, signed by the developer (key `11F7D1A7D8D356D2FDE8AC47D54E92F7B64C427D`); it is not on Flathub. Open [eyecansee.flatpakref](https://flatpak.eyecansee.app/eyecansee.flatpakref) with your software center, or in a terminal:
 
 ```bash
-flatpak install https://flatpak.montinaro.info/eyecansee.flatpakref
+flatpak install https://flatpak.eyecansee.app/eyecansee.flatpakref
 ```
 
-The runtime it needs comes from Flathub, added for you if it is missing. Updates come with `flatpak update` or your software center. Flatpak not set up yet? Follow [the guide for your distribution](https://flathub.org/setup) first. More on the [Flatpak page](https://flatpak.montinaro.info/).
+The runtime it needs comes from Flathub, added for you if it is missing. Updates come with `flatpak update` or your software center. Flatpak not set up yet? Follow [the guide for your distribution](https://flathub.org/setup) first. More on the [Flatpak page](https://flatpak.eyecansee.app/).
 
 Tried on Fedora Workstation, Fedora Silverblue, Fedora KDE, Linux Mint and Kubuntu 24.04; not yet on Ubuntu with GNOME and its App Center.
 

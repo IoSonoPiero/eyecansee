@@ -51,4 +51,4 @@ Decided, not started yet. The order of the list means nothing.
 
 - Blender .blend files: their layout changes with every Blender version. Export the model from Blender to glTF, FBX or OBJ, which EyeCanSee opens ([#352](https://github.com/IoSonoPiero/eyecansee/issues/352)).
 - AI upscaling (Real-ESRGAN and similar): the models are large and their licenses vary. It could come back as an optional download if there is demand.
-- Flathub: the Flatpak comes from EyeCanSee's own repository, signed by the developer (https://flatpak.montinaro.info). Publishing it on Flathub may be considered later.
+- Flathub: the Flatpak comes from EyeCanSee's own repository, signed by the developer (https://flatpak.eyecansee.app). Publishing it on Flathub may be considered later.

@@ -23,7 +23,7 @@ The website (eyecansee.app) counts its visits with [Umami](https://umami.is) 3.4
 
 The requests to umami.montinaro.info go through Cloudflare, which sees the IP address of each request.
 
-The website and the Flatpak repository (flatpak.montinaro.info) are served by GitHub Pages: GitHub receives the IP address of whoever opens them or installs and updates the Flatpak, under [its own privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). The Fedora package comes from Fedora COPR, under [Fedora's](https://docs.fedoraproject.org/en-US/legal/privacy/).
+The website and the Flatpak repository (flatpak.eyecansee.app) are served by GitHub Pages: GitHub receives the IP address of whoever opens them or installs and updates the Flatpak, under [its own privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). The Fedora package comes from Fedora COPR, under [Fedora's](https://docs.fedoraproject.org/en-US/legal/privacy/).
 
 The app itself sends no data about you or about how you use it.
 
