@@ -446,11 +446,21 @@ pub fn hint_width(ui: &egui::Ui, hint: &str) -> f32 {
 /// `area` with `add` as its contents and solid scroll bars: they take room of their own beside the
 /// rows and are seen as soon as there is more to scroll. egui's floating bar is drawn over the rows
 /// and only under the pointer: it hid the last device of the panel, and nothing showed that more
-/// was there.
+/// was there. The handle has the grey of the grid's bar (`grid_bar::bar_style`): the buttons' grey
+/// was hardly seen on the bar's white (Piero, 6/12). egui paints the bar with the colours of `ui`
+/// and the contents with a copy of them taken as the area begins: the contents get the colours of
+/// before back, so the controls inside stay as everywhere else.
 pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let floating = std::mem::replace(&mut ui.spacing_mut().scroll, egui::style::ScrollStyle::solid());
-    let r = area.show(ui, add).inner;
-    ui.spacing_mut().scroll = floating;
+    let before = ui.style().clone();
+    crate::grid_bar::bar_style(ui, egui::style::ScrollStyle::solid());
+    let widgets = before.visuals.widgets.clone();
+    let r = area
+        .show(ui, |ui| {
+            ui.visuals_mut().widgets = widgets;
+            add(ui)
+        })
+        .inner;
+    ui.set_style(before);
     r
 }
 
@@ -491,6 +501,58 @@ mod tests {
         for v in [light(), dark()] {
             let ratio = contrast(danger(&v), v.window_fill);
             assert!(ratio >= 4.5, "dark {}: {ratio}", v.dark_mode);
+        }
+    }
+
+    /// A list with `solid_bars` drawn in `v`, a radio button above it and one inside: every shape
+    /// of the third frame (the bar is there from the second), flattened.
+    fn solid_list(v: &Visuals) -> Vec<egui::Shape> {
+        let ctx = egui::Context::default();
+        let theme = if v.dark_mode { Theme::Dark } else { Theme::Light };
+        ctx.set_visuals_of(theme, v.clone());
+        ctx.set_theme(theme);
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0))), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = ui.radio(false, "outside");
+                solid_bars(ui, egui::ScrollArea::vertical().max_height(80.0), |ui| {
+                    let _ = ui.radio(false, "inside");
+                    for i in 0..30 {
+                        ui.label(format!("row {i}"));
+                    }
+                });
+            });
+            fn flat(s: &egui::Shape, out: &mut Vec<egui::Shape>) {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, out)),
+                    s => out.push(s.clone()),
+                }
+            }
+            // No painter: the textures are dropped as handled.
+            out.textures_delta.clear();
+            shapes.clear();
+            out.shapes.iter().for_each(|c| flat(&c.shape, &mut shapes));
+        }
+        shapes
+    }
+
+    /// The solid bar's handle at rest is seen: at least 3:1 on the bar's own background, in both
+    /// themes (Piero, 6/12: 1.3:1 in the light theme, the buttons' grey on white); the controls
+    /// inside the list keep the colours they have outside it.
+    #[test]
+    fn solid_bar_handle_seen_controls_kept() {
+        for v in [light(), dark()] {
+            let shapes = solid_list(&v);
+            let rects: Vec<&egui::epaint::RectShape> = shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { Some(r) } else { None }).collect();
+            let [.., track, handle] = rects[..] else { panic!("dark {}: no scroll bar painted", v.dark_mode) };
+            assert!(track.rect.contains_rect(handle.rect) && handle.rect.height() < track.rect.height(), "dark {}: not a bar, {track:?} {handle:?}", v.dark_mode);
+            let ratio = contrast(handle.fill, track.fill);
+            assert!(ratio >= 3.0, "dark {}: the handle {:?} on {:?} is {ratio:.2}:1", v.dark_mode, handle.fill, track.fill);
+            let radios: Vec<Color32> = shapes.iter().filter_map(|s| if let egui::Shape::Circle(c) = s { Some(c.fill) } else { None }).collect();
+            assert_eq!(radios.len(), 2, "dark {}: the two radio buttons", v.dark_mode);
+            assert_eq!(radios[1], radios[0], "dark {}: the radio button inside the list is not as the one outside", v.dark_mode);
+            assert_eq!(radios[0], v.widgets.inactive.bg_fill, "dark {}", v.dark_mode);
         }
     }
 
