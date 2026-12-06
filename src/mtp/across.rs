@@ -166,8 +166,12 @@ impl Quiet<'_> {
     /// The events stay off: the phone was left at work (the wait for it left, or over), and with
     /// them waited for the calls that come next would never get the session back (see `Quiet`).
     /// They start again when the phone is opened anew.
-    fn stay(self) {
+    pub(super) fn stay(self) {
         log!("phone {}: left at work, its events stay off", self.0.serial);
+        // What the phone made in the silence is in no folder read whole; from now on a folder
+        // holds only for a short while (`whole.rs`, #422).
+        self.0.complete.lock().unwrap().clear();
+        self.0.untold.store(true, std::sync::atomic::Ordering::Relaxed);
         std::mem::forget(self);
     }
 }
@@ -175,8 +179,11 @@ impl Quiet<'_> {
 impl Drop for Quiet<'_> {
     fn drop(&mut self) {
         let phone = self.0;
+        // Nothing was told in the silence: what the phone made then is in no folder read whole,
+        // each is read again at its next use (#422).
+        phone.complete.lock().unwrap().clear();
         if let Some((device, _)) = phone.open.get() {
-            let watch = events::Watch { serial: phone.serial.clone(), device: device.clone(), handles: phone.handles.clone(), complete: phone.complete.clone(), own: phone.own.clone(), added: phone.added.clone() };
+            let watch = events::Watch { serial: phone.serial.clone(), device: device.clone(), handles: phone.handles.clone(), complete: phone.complete.clone(), own: phone.own.clone(), added: phone.added.clone(), untold: phone.untold.clone() };
             *phone._events.lock().unwrap() = Some(events::start(watch));
         }
     }

@@ -43,8 +43,7 @@ impl Phone {
         if dir == source::parent(path) {
             return Ok(true);
         }
-        self.settle();
-        if !self.complete.lock().unwrap().contains(dir) {
+        if !self.whole(dir) {
             self.names(dir).await?;
         }
         Ok(super::cache::same_name(&self.handles.lock().unwrap(), dir, source::name(path)))

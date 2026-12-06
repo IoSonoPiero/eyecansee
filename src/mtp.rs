@@ -37,6 +37,7 @@ pub(crate) mod turn;
 mod undo;
 mod unseen;
 mod wait;
+mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
 pub use across::{leave, leaving, stay, windows_gave_up};
@@ -64,6 +65,11 @@ pub struct Phone {
     /// a copy checks there whether a name is taken, without listing the folder again for each file
     /// (70 files were 70 ever longer listings).
     complete: Arc<Mutex<HashSet<String>>>,
+    /// When each folder of `complete` was read, and how long its listing took (`whole.rs`).
+    read_at: Mutex<HashMap<String, (std::time::Instant, std::time::Duration)>>,
+    /// The phone tells no changes now (`whole.rs`): it announces no events, its events task ended,
+    /// or they stay off (`Quiet::stay`).
+    untold: Arc<AtomicBool>,
     /// Objects added on the phone, told by their events, not known yet as ours (`events::settle`).
     added: events::Added,
     /// One request at a time, in order of arrival. mtp-rs serialises too, but its lock lets the
@@ -200,6 +206,8 @@ impl Phone {
             own: Arc::default(),
             _events: Mutex::new(None),
             complete: Arc::default(),
+            read_at: Mutex::default(),
+            untold: Arc::default(),
             added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
             downloads: tokio::sync::Mutex::const_new(()),
@@ -264,7 +272,7 @@ impl Phone {
                 if storages.is_empty() {
                     return Err(("error-no-storage", self.serial.clone()));
                 }
-                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone() };
+                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone(), untold: self.untold.clone() };
                 *self._events.lock().unwrap() = Some(events::start(watch));
                 Ok::<_, Error>((device, storages))
             })
@@ -380,9 +388,10 @@ impl Phone {
     }
 
     /// The whole new file `new` (a hidden name next to it) takes the place of `path`: `path` is
-    /// deleted first, as MTP would keep two files with the same name. If that fails the new file
-    /// goes and `path` stays; if the rename fails, the new file waits under its hidden name and
-    /// takes the free name when the folder is read again (`Store::recover`).
+    /// deleted first, as MTP has no replace (Android refuses a name taken; other devices
+    /// [Unverified]). If that fails the new file goes and `path` stays; if the rename fails, the
+    /// new file waits under its hidden name and takes the free name when the folder is read again
+    /// (`Store::recover`).
     pub async fn put_in_place(&self, new: &str, path: &str) -> Result<(), Error> {
         match self.delete(path).await {
             Err(e) if e.0 != NOT_FOUND => {
@@ -410,10 +419,11 @@ impl Phone {
         }
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
+        let t = std::time::Instant::now();
         let objects = self.queued("names", dir, storage.list_objects(handle)).await.map_err(error)?;
         let mut handles = self.handles.lock().unwrap();
         cache::forget_children(&mut handles, dir);
-        self.complete.lock().unwrap().insert(dir.to_string());
+        self.read_whole(dir, t.elapsed());
         Ok(objects
             .into_iter()
             .map(|o| {
@@ -472,8 +482,9 @@ impl Phone {
         Ok(())
     }
 
-    /// Never onto a name already in the folder (MTP would keep both): `error-exists`. The folder
-    /// is listed for it only the first time (`taken`).
+    /// Never onto a name already in the folder (MTP has no replace: Android refuses it, other
+    /// devices [Unverified]): `error-exists`. The folder is listed for it only the first time
+    /// (`taken`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
@@ -518,9 +529,10 @@ impl Phone {
         *p.current.lock().unwrap() = dir.to_string();
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
+        let t = std::time::Instant::now();
         let objects = self.queued("walk", dir, storage.list_objects(handle)).await.map_err(error)?;
         p.found.fetch_add(objects.len(), Ordering::Relaxed);
-        self.complete.lock().unwrap().insert(dir.to_string());
+        self.read_whole(dir, t.elapsed());
         let mut found = Vec::new();
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
@@ -543,17 +555,19 @@ impl Phone {
     /// Is there an item at `path`? Lists its folder only the first time.
     async fn taken(&self, path: &str) -> Result<bool, Error> {
         let dir = source::parent(path);
-        self.settle();
-        if !self.complete.lock().unwrap().contains(&dir) {
+        if !self.whole(&dir) {
             self.names(&dir).await?;
         }
         Ok(self.handles.lock().unwrap().contains_key(path))
     }
 
     /// Nothing at `path`, a name a paste saw free; an item that took it meanwhile is never
-    /// replaced: "already exists", as on this computer (Q42, `transfer::claim`).
+    /// replaced: "already exists", as on this computer (Q42, `transfer::claim`). Also one with
+    /// other capitals, which Android takes for the same file [Inference from its sources] (#422);
+    /// not in `taken`, where a rename that changes only the capitals must go on.
     pub async fn still_free(&self, path: &str) -> Result<(), Error> {
-        match self.taken(path).await? {
+        let taken = self.taken(path).await? || cache::same_name(&self.handles.lock().unwrap(), &source::parent(path), source::name(path));
+        match taken {
             true => Err(("error-exists", source::name(path).to_string())),
             false => Ok(()),
         }
@@ -572,7 +586,7 @@ impl Phone {
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
         let h = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await.map_err(error)?;
         self.handles.lock().unwrap().insert(dir.to_string(), h);
-        self.complete.lock().unwrap().insert(dir.to_string());
+        self.read_whole(dir, std::time::Duration::ZERO);
         Ok(())
     }
 
@@ -722,9 +736,10 @@ impl Phone {
         r
     }
 
-    /// Writes a file of `size` bytes from a stream, replacing one with the same name (MTP would
-    /// keep both). A partial file left by an error is deleted. `modified`: the date the phone gives
-    /// the file (a copy keeps its original's, DT), which MTP takes only with it; `None`: today.
+    /// Writes a file of `size` bytes from a stream, replacing one with the same name, deleted
+    /// first (MTP has no replace: Android refuses the name, other devices [Unverified]). A partial
+    /// file left by an error is deleted. `modified`: the date the phone gives the file (a copy
+    /// keeps its original's, DT), which MTP takes only with it; `None`: today.
     pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
     where
         S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,

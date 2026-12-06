@@ -43,3 +43,41 @@ fn q42_a_name_taken_meanwhile_on_a_phone_is_not_written_over() {
     assert_eq!(from_pc, kept, "from this computer");
     assert_eq!(inside, kept, "inside the phone");
 }
+
+/// #422 (audit 6/12, 2.12): a name taken meanwhile with other capitals ("X.JPG" where the paste
+/// saw "x.jpg" free) was still free for the check, which compared names as they are: Android
+/// takes them for one file and writes over it [Inference from its sources]. Here on mtp-rs's
+/// virtual phone over a folder of Linux, which keeps both: the outcome is what counts.
+#[test]
+fn i422_a_name_taken_with_other_capitals_on_a_phone_is_not_free() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = std::env::temp_dir().join(format!("eyecansee-i422-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for d in ["phone/Pictures", "phone/DCIM", "pc"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    std::fs::write(root.join("phone/Pictures/X.JPG"), "theirs").unwrap();
+    std::fs::write(root.join("phone/Pictures/Y.JPG"), "theirs").unwrap();
+    std::fs::write(root.join("phone/DCIM/a.jpg"), "ours").unwrap();
+    std::fs::write(root.join("pc/a.jpg"), "ours").unwrap();
+    let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(root.join("pc").to_str().unwrap())).unwrap());
+    let serial = format!("eyecansee-test-i422-{}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+    let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    let device = register_virtual_device(&config);
+    let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let outcome = |r: Result<(), Fail>| match r {
+        Ok(()) => Ok(()),
+        Err(Fail::Stop(e) | Fail::Source(e)) => Err(e),
+    };
+    let p = Progress::default();
+    let from_pc = outcome(rt.block_on(copy_file(&pc, "a.jpg", (&phone, "Internal storage/Pictures/x.jpg", Some(false)), 4, &p)));
+    let inside = outcome(rt.block_on(copy_file(&phone, "Internal storage/DCIM/a.jpg", (&phone, "Internal storage/Pictures/y.jpg", Some(false)), 4, &p)));
+    let made = ["x.jpg", "y.jpg"].map(|n| root.join("phone/Pictures").join(n).exists());
+    drop((phone, rt));
+    unregister_virtual_device(device.location_id);
+    std::fs::remove_dir_all(&root).unwrap();
+    let kept = |n: &str| Err(("error-exists", n.to_string()));
+    assert_eq!((from_pc, inside, made), (kept("x.jpg"), kept("y.jpg"), [false, false]), "(from this computer, inside the phone, made)");
+}
