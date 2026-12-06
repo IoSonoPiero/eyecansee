@@ -1424,7 +1424,7 @@ mod tests {
         assert!(seen[..first_undone].iter().all(|d| d.as_slice() == [turned]), "before it, not drawn turned: {seen:?}");
         assert!(seen[first_undone..].iter().all(|d| d.as_slice() == [before]), "drawn turned again: {seen:?}");
         let names = |d: &str| std::fs::read_dir(format!("{}{d}", h.app.base)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
-        assert_eq!(names(&other), [name.clone()], "beside the original: {:?}", names(&h.app.dir));
+        assert_eq!(names(&other), std::slice::from_ref(&name), "beside the original: {:?}", names(&h.app.dir));
         h.close();
         assert!(h.app.after_turn.is_none(), "closing asked about the original");
     }
