@@ -153,7 +153,7 @@ impl App {
             }
             Engine::SystemOnly => None,
             Engine::Downloading(done) => {
-                let text = t("video-component-progress", &[("done", &self.human_size(*done)), ("total", &self.human_size(c.size))]);
+                let text = crate::addons_ui::progress_text(&self.i18n, *done, c.size);
                 ui.add_enabled(false, egui::Button::new(text));
                 None
             }
@@ -207,8 +207,7 @@ impl App {
                             }
                         }
                         Engine::Downloading(done) => {
-                            let (d, total) = (self.human_size(*done), self.human_size(c.size));
-                            wrap(ui, egui::RichText::new(t("video-component-progress", &[("done", &d), ("total", &total)])).color(light));
+                            wrap(ui, egui::RichText::new(crate::addons_ui::progress_text(&self.i18n, *done, c.size)).color(light));
                             ui.add_space(10.0);
                             ui.add(egui::ProgressBar::new(*done as f32 / c.size as f32).desired_width(360.0));
                         }

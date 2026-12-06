@@ -312,7 +312,9 @@ pub(crate) fn download_button(ui: &mut egui::Ui, download: &Slot, i18n: &I18n, c
     let state = download.as_ref().map(|d| (d.done.load(Ordering::Relaxed), d.result.lock().unwrap().clone()));
     match state {
         Some((done, None)) => {
-            ui.add(egui::ProgressBar::new(done as f32 / c.size as f32).show_percentage());
+            // As every add-on's download (CU4): "Downloading: x of y" over a plain bar.
+            ui.label(crate::addons_ui::progress_text(i18n, done, c.size));
+            ui.add(egui::ProgressBar::new(done as f32 / c.size as f32));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
             (false, None)
         }
@@ -345,5 +347,33 @@ mod tests {
             }
             assert!(!need_text(&i18n, &Status::SystemOnly, &c).contains("MB"), "{lang}");
         }
+    }
+
+    /// CU4 (6/12): FFmpeg's download shows its progress as every add-on's does, "Downloading: x
+    /// of y", not a bar with a percentage.
+    #[test]
+    fn ffmpeg_progress_as_every_add_on() {
+        let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 2 * 1024 * 1024, shown: "1" };
+        let d = std::sync::Arc::new(crate::component::Download::default());
+        d.done.store(1024 * 1024, Ordering::Relaxed);
+        let slot: Slot = Some(d);
+        let (ctx, _) = crate::addons_ui::tests::headless();
+        let i18n = I18n::new("en");
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            download_button(ui, &slot, &i18n, c);
+        });
+        out.textures_delta.clear();
+        fn texts(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                _ => {}
+            }
+        }
+        let mut said = Vec::new();
+        out.shapes.iter().for_each(|c| texts(&c.shape, &mut said));
+        assert!(said.iter().any(|t| t == &crate::addons_ui::progress_text(&i18n, 1024 * 1024, 2 * 1024 * 1024)), "{said:?}");
+        assert!(!said.iter().any(|t| t.contains('%')), "{said:?}");
     }
 }

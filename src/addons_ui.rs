@@ -203,6 +203,11 @@ pub(crate) fn check(painter: &egui::Painter, rect: egui::Rect, colour: egui::Col
     painter.line(vec![at(0.27, 0.52), at(0.43, 0.68), at(0.73, 0.34)], egui::Stroke::new(2.0, colour));
 }
 
+/// How far a download of an add-on is, the same form everywhere (CU4): "Downloading: x of y".
+pub(crate) fn progress_text(i18n: &I18n, done: u64, total: u64) -> String {
+    i18n.t_args("video-component-progress", &[("done", &crate::human::size(i18n, done)), ("total", &crate::human::size(i18n, total))])
+}
+
 /// A download of an add-on that failed, the same sentence everywhere (CU5): the cards, the
 /// viewer, Convert, FFmpeg needed.
 pub(crate) fn failed_text(i18n: &I18n, e: &str) -> String {
@@ -214,7 +219,7 @@ fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: 
     let text = match (state, have) {
         (State::Running(done), _) => {
             // The bar and how far it is on one line: the row as tall as one that is here.
-            let text = i18n.t_args("video-component-progress", &[("done", &crate::human::size(i18n, *done)), ("total", &crate::human::size(i18n, total))]);
+            let text = progress_text(i18n, *done, total);
             let line = egui::vec2(ui.available_width(), ui.text_style_height(&egui::TextStyle::Body));
             ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(text);
