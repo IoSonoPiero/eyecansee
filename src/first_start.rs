@@ -127,19 +127,36 @@ pub(crate) fn waits(page: Page, desktop: &Desktop) -> Option<&'static str> {
     (page == Page::Desktop && *desktop == Desktop::Ask).then_some("desktop-icon-choose")
 }
 
-/// How the window closed, for the tip of the day: with Done (or Download and close, once its
-/// downloads have arrived), or another way (Skip, Esc, Close without downloading).
+/// How the window closed, for the tip of the day: from the last page with its Skip or Done (or
+/// Download and close, once its downloads have arrived), or another way (Skip on a page before
+/// the last, Esc, Close without downloading).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum How {
     Done,
     Other,
 }
 
+/// How the button that closes page `n` of `of` closes the window: Done on the last page,
+/// whether it is called Skip or Done there (`close_text`, SF, Piero 6/12: Skip with nothing
+/// ticked counts as Done); Other on a page before it, where it is Skip.
+pub(crate) fn how(n: usize, of: usize) -> How {
+    if n == of { How::Done } else { How::Other }
+}
+
+/// The text of the button that closes the add-ons page (SF, Piero 6/12, after W1): Skip until
+/// Download (or Download and close) has been pressed in this window, Done after it, also while
+/// it downloads, once it has arrived or failed; Done too when no card has anything to download.
+/// `pressed` is remembered by the window: it is not read from the downloads, as the video and
+/// CAD engines empty their place once theirs has arrived.
+pub(crate) fn close_text(pressed: bool, offers: bool) -> &'static str {
+    if pressed || !offers { "first-start-done" } else { "first-start-skip" }
+}
+
 /// The window closed: remembered as `closed` does, and the tip to show at once, marked as seen
 /// today, so the next day brings the one after it. Only on the first start (the welcome page),
-/// only with Done and only with the tips on in the Options (Piero, 22/11, over the decision of
-/// 21/11 that kept the first tip for the next day): closed another way, the tip comes the next
-/// day from the first, as `at_start` set.
+/// only closed from the last page (`How::Done`: its Skip or Done) and only with the tips on in
+/// the Options (Piero, 22/11, over the decision of 21/11 that kept the first tip for the next
+/// day): closed another way, the tip comes the next day from the first, as `at_start` set.
 pub(crate) fn closed_with_tip(s: &mut Settings, plan: &Plan, how: How, today: u64) -> Option<usize> {
     closed(s, plan);
     let i = (how == How::Done && s.tips && plan.pages.contains(&Page::Welcome)).then(|| s.tip_next % crate::tips::TIPS.len())?;
@@ -160,7 +177,8 @@ pub(crate) struct Card {
 
 /// The ticked cards left behind when the add-ons page closes: ticked, with something to download
 /// and no download started. With any of them, Done, Skip and Esc ask before closing, from either page (Piero, 22/11: who
-/// ticks add-ons and closes without pressing Download must be told).
+/// ticks add-ons and closes without pressing Download must be told). The button's text, Skip
+/// or Done (`close_text`), does not change this.
 pub(crate) fn waiting(cards: &[Card]) -> Vec<&'static str> {
     cards.iter().filter(|c| c.ticked && c.offers && !c.started).map(|c| c.kind).collect()
 }
@@ -528,6 +546,34 @@ mod tests {
 
         let mut s = Settings { tips: false, ..Settings::default() };
         assert_eq!(start(&mut s, DAY, How::Done, false), (true, None), "h: tips off in the Options");
+    }
+
+    /// SF (Piero, 6/12): the button that closes the add-ons page, for each case of Fable's table.
+    /// Skip while Download has not been pressed and there is something to download, ticked or
+    /// not; Done once it has been pressed (under way, arrived, failed: the window remembers it),
+    /// and Done when there is nothing to download.
+    #[test]
+    fn skip_until_download_is_pressed() {
+        assert_eq!(close_text(false, true), "first-start-skip", "something to download, nothing ticked or ticks not downloaded");
+        assert_eq!(close_text(true, true), "first-start-done", "Download pressed: under way, or one failed");
+        assert_eq!(close_text(true, false), "first-start-done", "Download pressed and all arrived");
+        assert_eq!(close_text(false, false), "first-start-done", "nothing to download: all with the green mark");
+    }
+
+    /// SF (Piero, 6/12): Skip on the last page closes as Done, so on the first start the first tip
+    /// comes at once; Skip on the first page, and on one in the middle (Windows), closes another
+    /// way and the tips start the next day, as before.
+    #[test]
+    fn skip_on_the_last_page_brings_the_tip_at_once() {
+        assert_eq!((how(2, 2), how(1, 1), how(4, 4)), (How::Done, How::Done, How::Done), "the last page");
+        assert_eq!((how(1, 2), how(1, 4), how(2, 3), how(3, 4)), (How::Other, How::Other, How::Other, How::Other), "a page before it");
+        let mut s = Settings::default();
+        assert_eq!(start(&mut s, DAY, how(2, 2), false), (true, Some(0)), "Skip on the last page: the first tip now");
+        let mut s = Settings::default();
+        assert_eq!(start(&mut s, DAY, how(1, 2), false), (true, None), "Skip on the first page: no tip today");
+        assert_eq!(start(&mut s, DAY + 1, How::Other, false), (false, Some(0)), "the first tip the next day");
+        let mut s = Settings::default();
+        assert_eq!(start(&mut s, DAY, how(2, 3), false), (true, None), "Skip on a page in the middle: no tip today");
     }
 
     /// The add-ons page alone, for a new add-on of a later version: Done brings no tip, the day

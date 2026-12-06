@@ -48,7 +48,7 @@ In a drop-down list (a format, a size, a unit) **Space** or **Enter** opens it w
 
 In the tip at startup, → and ← show the next and the previous tip. **Close** is highlighted when it opens. **Tab** and **Shift + Tab** move between **Read more in the guide**, **Back**, **Next**, **Close** and **Don't show at startup**, in their order on screen. **Enter** or **Space** presses the highlighted one, and **Esc** closes the tip. The other keys do nothing, except **F1**, which opens this guide (see [Getting started](start.md)).
 
-In the first-start window, each page opens with its main button highlighted: **Next**, then **Done**, or **Download** when an add-on is ticked. On the desktop icon page, **Next** pressed before **Yes** or **No** only asks you to choose, and after the answer **Next** is highlighted again. **Enter** or **Space** presses the highlighted button. **Tab**, **Shift + Tab** and the arrows move between the buttons, in their order on screen, and also reach the choices on the page. **Esc** closes the window. When it asks before closing, **Download and close** is highlighted and **Esc** goes **Back**.
+In the first-start window, each page opens with its main button highlighted: **Next**, then **Skip** (**Done** after a download), or **Download** when an add-on is ticked. On the desktop icon page, **Next** pressed before **Yes** or **No** only asks you to choose, and after the answer **Next** is highlighted again. **Enter** or **Space** presses the highlighted button. **Tab**, **Shift + Tab** and the arrows move between the buttons, in their order on screen, and also reach the choices on the page. **Esc** closes the window. When it asks before closing, **Download and close** is highlighted and **Esc** goes **Back**.
 
 ## In the grid
 

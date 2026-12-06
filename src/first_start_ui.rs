@@ -1,7 +1,7 @@
 //! The first-start window (#212), drawn: the welcome page (logo, language, colors) and the
-//! add-ons page, with "1 of 2", Back, Next and Skip; on the last page Download and Done (Piero,
-//! 21/11). On Windows the desktop icon page (#210, `first_start_desktop.rs`) is between them:
-//! "1 of 3". Closing the add-ons page with cards ticked and not downloaded asks first (Piero,
+//! add-ons page, with "1 of 2", Back, Next and Skip; on the last page Download and Skip, which is
+//! Done once Download has been pressed (Piero, 21/11 and 6/12). On Windows the desktop icon page
+//! (#210, `first_start_desktop.rs`) is between them: "1 of 3". Closing the add-ons page with cards ticked and not downloaded asks first (Piero,
 //! 22/11). Which pages it shows, what closing it remembers and when it asks: `first_start.rs`.
 
 use eframe::egui;
@@ -54,6 +54,9 @@ pub(crate) struct Open {
     shown: Option<usize>,
     /// Next was pressed on a page waiting for its answer: the page says to give one (D9).
     reminded: bool,
+    /// Download, or Download and close, was pressed: the button that closes is Done from then on
+    /// (`first_start::close_text`), also after a download has arrived and emptied its place.
+    pressed: bool,
 }
 
 /// What a button at the bottom does.
@@ -81,7 +84,7 @@ impl Open {
             Some("failed") => Desktop::Failed("debug".into()),
             _ => Desktop::Ask,
         };
-        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false }
+        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false }
     }
 
     /// The question on closing is open: Enter and Esc are its own (`App::asking`).
@@ -96,6 +99,19 @@ impl Open {
             Card { kind, ticked: *ticked, offers: crate::addons_ui::offers(have), started: crate::addons_ui::started(downloads.get(kind)) }
         };
         crate::first_start::waiting(&self.rows.iter().map(card).collect::<Vec<_>>())
+    }
+
+    /// Download (`kinds` `None`: the cards ticked) or Download and close (`kinds`: those its
+    /// question named): the add-ons to start. The window remembers it was pressed.
+    fn download(&mut self, kinds: Option<&[&'static str]>) -> Vec<crate::component::Component> {
+        self.pressed = true;
+        self.rows.iter().filter(|r| kinds.map_or(r.2, |k| k.contains(&r.0.component.kind))).map(|r| r.0.component).collect()
+    }
+
+    /// The text of the button that closes the last page: Skip, or Done after Download or with
+    /// nothing to download (`first_start::close_text`).
+    fn close_text(&self) -> &'static str {
+        crate::first_start::close_text(self.pressed, self.rows.iter().any(|r| crate::addons_ui::offers(&r.1)))
     }
 
     /// Done, Skip or Esc: true when the window closes now. With ticked cards not downloaded it
@@ -205,9 +221,9 @@ impl App {
             // The window stays, on the add-ons page with their bars, and closes once they arrive.
             After::Downloading(kinds) => {
                 open.page = open.plan.pages.iter().position(|p| *p == Page::Addons).unwrap_or(open.page);
-                for (a, ..) in open.rows.iter().filter(|r| kinds.contains(&r.0.component.kind)) {
-                    if self.downloads.start(a.component, ctx) {
-                        log!("first start: downloading {} before closing", a.component.kind);
+                for c in open.download(Some(&kinds)) {
+                    if self.downloads.start(c, ctx) {
+                        log!("first start: downloading {} before closing", c.kind);
                     }
                 }
                 open.closing = Some(kinds);
@@ -248,10 +264,11 @@ impl App {
             Some(Press::Back) => self.first_start_turn(-1),
             Some(Press::Next) => self.first_start_next(),
             Some(Press::Download) => self.first_start_download(ctx),
-            // Done is the Close of the last page; Skip that of the others.
+            // Skip or Done: as Done on the last page, whatever it is called there (SF).
             Some(Press::Close) => {
-                let last = self.first_start.as_ref().is_some_and(|open| open.page + 1 == open.plan.pages.len());
-                self.first_start_leave(if last { crate::first_start::How::Done } else { crate::first_start::How::Other });
+                if let Some(how) = self.first_start.as_ref().map(|open| crate::first_start::how(open.page + 1, open.plan.pages.len())) {
+                    self.first_start_leave(how);
+                }
             }
             None => {}
         }
@@ -283,9 +300,9 @@ impl App {
     fn first_start_download(&mut self, ctx: &egui::Context) {
         let Some(open) = &mut self.first_start else { return };
         // The ticks stay: a download that fails leaves its card ticked, for Download again.
-        for (a, ..) in open.rows.iter().filter(|r| r.2) {
-            if self.downloads.start(a.component, ctx) {
-                log!("first start: downloading {}", a.component.kind);
+        for c in open.download(None) {
+            if self.downloads.start(c, ctx) {
+                log!("first start: downloading {}", c.kind);
             }
         }
     }
@@ -513,13 +530,14 @@ fn download_on(rows: &[(Addon, Have, bool)], downloads: &Downloads) -> bool {
 }
 
 /// The buttons of page `n` of `of`, from the left: Skip and Next, with Back between them on a
-/// page in the middle, or Back, Download and Done on the last page (Piero, 21/11: Skip there
-/// would be Done).
-/// The main one is Next, then Done; with an add-on ticked it is Download (a choice of the
-/// redesign, not yet seen by Piero), and Done then asks before leaving the ticks behind
-/// (`Open::leave`). Next stays on also on a page that waits for an answer: there it says to give
-/// one (`App::first_start_next`).
-fn buttons(n: usize, of: usize, ticked: bool) -> Vec<Button> {
+/// page in the middle, or Back, Download and `close` on the last page: Skip, or Done once
+/// Download has been pressed (`Open::close_text`, Piero 6/12, after Piero, 21/11, had one button
+/// there, Done).
+/// The main one is Next, then the one that closes; with an add-on ticked it is Download (a
+/// choice of the redesign, not yet seen by Piero), and Skip then asks before leaving the ticks
+/// behind (`Open::leave`). Next stays on also on a page that waits for an answer: there it says
+/// to give one (`App::first_start_next`).
+fn buttons(n: usize, of: usize, ticked: bool, close: &'static str) -> Vec<Button> {
     let button = |text, press, enabled, main| Button { text, press, enabled, main };
     let mut all = Vec::new();
     if n < of {
@@ -532,7 +550,7 @@ fn buttons(n: usize, of: usize, ticked: bool) -> Vec<Button> {
         all.push(button("first-start-next", Press::Next, true, true));
     } else {
         all.push(button("first-start-download", Press::Download, ticked, ticked));
-        all.push(button("first-start-done", Press::Close, true, !ticked));
+        all.push(button(close, Press::Close, true, !ticked));
     }
     all
 }
@@ -559,7 +577,7 @@ fn footer(ui: &mut egui::Ui, open: &mut Open, ready: bool, i18n: &crate::i18n::I
             dots(ui, n, of);
             ui.weak(i18n.t_args("first-start-count", &[("n", &n.to_string()), ("of", &of.to_string())]));
         }
-        let drawn = buttons(n, of, ready);
+        let drawn = buttons(n, of, ready, open.close_text());
         let make = |ui: &egui::Ui, b: &Button| {
             let text = i18n.t(b.text);
             let button = if b.main { crate::theme::main_button(ui, text) } else { egui::Button::new(text) };
@@ -740,7 +758,7 @@ mod tests {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let Some(kind) = rows.first().map(|r| r.0.component.kind) else { return };
         let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-        let mut open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false };
+        let mut open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false };
         let mut downloads = Downloads::default();
         assert!(open.leave(&downloads), "nothing ticked");
         open.rows[0].2 = true;
@@ -783,22 +801,106 @@ mod tests {
         assert!(!download_on(&rows, &downloads), "off once it is here");
     }
 
-    /// Skip and Next on the first page; Back, Download and Done on the last, without Back when
-    /// it is the only one; Skip, Back and Next on one in the middle. One button is the main one:
-    /// Download once an add-on is ticked.
+    /// Skip and Next on the first page; Back, Download and Skip or Done on the last, without Back
+    /// when it is the only one; Skip, Back and Next on one in the middle. One button is the main
+    /// one: Download once an add-on is ticked, otherwise the one that closes (SF, Piero 6/12: Skip
+    /// until Download has been pressed, Done after it or with nothing to download).
     #[test]
     fn buttons_of_each_page() {
-        assert_eq!(named(&buttons(1, 2, false)), [("skip", true, false), ("next", true, true)]);
-        assert_eq!(named(&buttons(2, 2, false)), [("back", true, false), ("download", false, false), ("done", true, true)]);
-        assert_eq!(named(&buttons(2, 2, true)), [("back", true, false), ("download", true, true), ("done", true, false)]);
-        assert_eq!(named(&buttons(1, 1, false)), [("download", false, false), ("done", true, true)]);
+        let (skip, done) = ("first-start-skip", "first-start-done");
+        assert_eq!(named(&buttons(1, 2, false, skip)), [("skip", true, false), ("next", true, true)]);
+        // The last page, for each case of Fable's table.
+        assert_eq!(named(&buttons(2, 2, false, skip)), [("back", true, false), ("download", false, false), ("skip", true, true)], "nothing ticked");
+        assert_eq!(named(&buttons(2, 2, true, skip)), [("back", true, false), ("download", true, true), ("skip", true, false)], "ticked, Download not pressed");
+        assert_eq!(named(&buttons(2, 2, false, done)), [("back", true, false), ("download", false, false), ("done", true, true)], "downloading, arrived, or nothing to download");
+        assert_eq!(named(&buttons(2, 2, true, done)), [("back", true, false), ("download", true, true), ("done", true, false)], "one failed: Download again");
+        // The add-ons page alone (a new add-on of a later version): the same rule.
+        assert_eq!(named(&buttons(1, 1, false, skip)), [("download", false, false), ("skip", true, true)]);
+        assert_eq!(named(&buttons(1, 1, false, done)), [("download", false, false), ("done", true, true)]);
         // Three pages (Windows, the desktop icon in the middle): Skip, Back and Next there.
-        assert_eq!(named(&buttons(1, 3, false)), [("skip", true, false), ("next", true, true)]);
-        assert_eq!(named(&buttons(2, 3, true)), [("skip", true, false), ("back", true, false), ("next", true, true)]);
-        assert_eq!(named(&buttons(3, 3, true)), [("back", true, false), ("download", true, true), ("done", true, false)]);
+        assert_eq!(named(&buttons(1, 3, false, skip)), [("skip", true, false), ("next", true, true)]);
+        assert_eq!(named(&buttons(2, 3, true, done)), [("skip", true, false), ("back", true, false), ("next", true, true)], "Skip on a page before the last, whatever the last says");
+        assert_eq!(named(&buttons(3, 3, true, skip)), [("back", true, false), ("download", true, true), ("skip", true, false)]);
         for (n, of, ticked) in [(1, 2, false), (2, 2, false), (2, 2, true), (1, 1, true), (2, 3, false), (3, 3, false)] {
-            assert_eq!(buttons(n, of, ticked).iter().filter(|b| b.main).count(), 1);
+            for close in [skip, done] {
+                assert_eq!(buttons(n, of, ticked, close).iter().filter(|b| b.main).count(), 1);
+            }
         }
+    }
+
+    /// SF (Piero, 6/12): the window remembers that Download, or Download and close, was pressed,
+    /// so the button is Done from then on, also once the download has emptied its place (the
+    /// video and CAD engines) and with the card still ticked after a failure; before it, Skip,
+    /// ticked or not; with nothing to download, Done.
+    #[test]
+    fn done_once_download_is_pressed() {
+        let rows = || -> Vec<_> { crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect() };
+        let Some(kind) = rows().first().map(|r| r.0.component.kind) else { return };
+        let window = |rows: Vec<(Addon, Have, bool)>| {
+            let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
+            Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false }
+        };
+        let mut open = window(rows());
+        assert_eq!(open.close_text(), "first-start-skip", "nothing ticked");
+        open.rows[0].2 = true;
+        assert_eq!(open.close_text(), "first-start-skip", "ticked, Download not pressed");
+        let started: Vec<_> = open.download(None).iter().map(|c| c.kind).collect();
+        assert_eq!(started, [kind], "Download starts the ticked card");
+        assert_eq!(open.close_text(), "first-start-done", "Download pressed, no download in its place any more");
+        open.rows[0].1 = Have::Downloaded;
+        assert_eq!(open.close_text(), "first-start-done", "arrived");
+        open.rows[0].1 = Have::Missing;
+        assert_eq!(open.close_text(), "first-start-done", "failed: the card stays ticked");
+        // Download and close: the add-ons its question named.
+        let mut open = window(rows());
+        let started: Vec<_> = open.download(Some(&[kind])).iter().map(|c| c.kind).collect();
+        assert_eq!((started, open.close_text()), (vec![kind], "first-start-done"));
+        // Nothing to download: every card with the green mark.
+        let mut here = rows();
+        for r in &mut here {
+            r.1 = Have::Downloaded;
+        }
+        assert_eq!(window(here).close_text(), "first-start-done");
+    }
+
+    /// SF (Piero, 6/12): on the last page of the first start, with nothing ticked, the button is
+    /// Skip, highlighted: Enter closes the window and the first tip shows at once, as Done did.
+    /// Skip on the first page closes it too, without the tip (it comes the next day).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn skip_on_the_last_page_shows_the_tip() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("first_start_ui::tests::skip_on_the_last_page_shows_the_tip") {
+            return;
+        }
+        let mut h = Harness::new(&folder("first-start-skip", &["a.png"]));
+        if crate::component::addons().is_empty() {
+            return;
+        }
+        h.keep_painted = true;
+        h.app.i18n = crate::i18n::I18n::new("en");
+        let open = |h: &mut Harness, page| {
+            h.app.tip = None;
+            h.app.settings.tips = true;
+            h.app.settings.welcome_seen = false;
+            h.app.settings.tips_day = None;
+            h.app.settings.tip_next = 0;
+            let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
+            let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
+            h.app.first_start = Some(Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false });
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+        };
+        open(&mut h, 1);
+        assert!(h.visible("Skip") && !h.visible("Done"), "the last page says Skip before Download");
+        h.key(egui::Key::Enter);
+        assert!(h.app.first_start.is_none(), "Enter on Skip, highlighted, closes the window");
+        assert!(h.app.tip.is_some(), "Skip on the last page shows the first tip at once");
+        open(&mut h, 0);
+        h.key_with(egui::Key::Tab, egui::Modifiers::SHIFT);
+        h.key(egui::Key::Enter);
+        assert!(h.app.first_start.is_none(), "Shift+Tab from Next goes to Skip, Enter presses it");
+        assert!(h.app.tip.is_none(), "Skip on the first page: the tips start the next day");
     }
 
     /// #389: on Windows the add-ons page after the welcome page can offer four cards, more than
@@ -823,7 +925,7 @@ mod tests {
             h.app.i18n = crate::i18n::I18n::new(lang);
             let rows: Vec<_> = addons.iter().map(|a| (*a, Have::Missing, false)).collect();
             let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-            h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+            h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false });
             h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
             for _ in 0..3 {
                 h.frame(Vec::new());
@@ -869,7 +971,7 @@ mod tests {
             let mut rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
             rows[0].2 = true;
             let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-            let open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false };
+            let open = Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false };
             h.app.first_start = Some(open);
             h.frame(Vec::new());
             h.key(egui::Key::Escape);
@@ -903,7 +1005,7 @@ mod tests {
         assert!(h.app.downloads.get(kind).is_some(), "Enter on Download and close, highlighted, did not download");
     }
 
-    /// #311: each page opens with its main button highlighted (Next, then Done or Download), which
+    /// #311: each page opens with its main button highlighted (Next, then Skip or Download), which
     /// Enter and Space press, once even when the key is held down; the keys never reach the grid
     /// under the window, also those of the grid (before, with nothing highlighted, Enter opened the
     /// picture behind the window and the arrows moved the selection).
@@ -917,7 +1019,7 @@ mod tests {
         let mut h = Harness::new(&folder("first-start-pages/inner", &["a.png", "b.png", "c.png"]));
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
         let grid = |a: &crate::App| (a.selected, a.cursor, a.up_selected, a.marked.len(), a.dir.clone(), a.viewing, a.delete_confirm.is_some(), a.rename.is_some());
@@ -950,19 +1052,19 @@ mod tests {
             assert_eq!(grid(&h.app), before, "{key:?} reached the grid");
         }
         assert_eq!(page(&h), Some(1), "a key of the grid turned the page");
-        // The last page, nothing ticked: Done highlighted, Space presses it.
+        // The last page, nothing ticked: Skip highlighted, Space presses it.
         h.frame(Vec::new());
-        // Tab from Done, the last, goes round to the first card (egui gives it at the next frame),
-        // Shift+Tab from there back to Done.
+        // Tab from Skip, the last, goes round to the first card (egui gives it at the next frame),
+        // Shift+Tab from there back to Skip.
         let focused = |h: &Harness| h.ctx.memory(egui::Memory::focused).and_then(|id| h.ctx.read_response(id)).map(|r| r.rect);
         let done = focused(&h);
         h.key_with(egui::Key::Tab, egui::Modifiers::NONE);
         h.frame(Vec::new());
-        assert!(focused(&h).zip(done).is_some_and(|(card, done)| card.bottom() < done.top()), "Tab from Done goes to the first card");
+        assert!(focused(&h).zip(done).is_some_and(|(card, done)| card.bottom() < done.top()), "Tab from Skip goes to the first card");
         h.key_with(egui::Key::Tab, egui::Modifiers::SHIFT);
         h.key(egui::Key::Space);
         h.frame(Vec::new());
-        assert_eq!(page(&h), None, "Space on Done closes the window");
+        assert_eq!(page(&h), None, "Space on Skip closes the window");
         assert_eq!(grid(&h.app), before, "Space reached the grid");
         // The choices of the page stay where Tab reaches them: Shift+Tab from Next goes to Skip,
         // then to the last colours, Space takes them.
@@ -970,7 +1072,7 @@ mod tests {
         h.app.settings.theme = ThemeChoice::System;
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
-        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 0, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
         h.key_with(egui::Key::Tab, egui::Modifiers::SHIFT);
@@ -986,7 +1088,7 @@ mod tests {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         h.frame(Vec::new());
-        h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 1, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
     }
@@ -997,7 +1099,7 @@ mod tests {
         let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
         let plan = Plan { pages: vec![Page::Welcome, Page::Desktop, Page::Default, Page::Addons], addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() };
         h.frame(Vec::new());
-        h.app.first_start = Some(Open { plan, page: 2, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::No, default: crate::first_start_default::State::Ask, shown: None, reminded: false });
+        h.app.first_start = Some(Open { plan, page: 2, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::No, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
     }

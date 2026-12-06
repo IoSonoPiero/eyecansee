@@ -43,7 +43,7 @@ The field at the top left searches every page, and you can type in it as soon as
 
 ## Tips at startup
 
-The first time EyeCanSee starts each day, a window shows a tip: one thing EyeCanSee can do, with a picture or the steps to follow. The very first time, the first tip appears as soon as you close the first-start window with **Done**. If you close it with **Skip** or **Esc**, the tips start the next day.
+The first time EyeCanSee starts each day, a window shows a tip: one thing EyeCanSee can do, with a picture or the steps to follow. The very first time, the first tip appears as soon as you close the first-start window from its last page, with **Skip**, **Done** or **Download and close**. If you close it earlier, with **Skip** on the first page or with **Esc**, or with **Close without downloading**, the tips start the next day.
 
 ![Tips at startup](../img/tips.webp)
 

@@ -43,7 +43,7 @@ Il campo in alto a sinistra cerca in tutte le pagine, e ci puoi scrivere appena 
 
 ## Suggerimenti all'avvio
 
-Al primo avvio del giorno una finestra mostra un suggerimento: una cosa che EyeCanSee sa fare, con un'immagine o i passi da seguire. La primissima volta il primo suggerimento arriva appena chiudi con **Fine** la finestra del primo avvio. Se la chiudi con **Salta** o **Esc**, i suggerimenti cominciano il giorno dopo.
+Al primo avvio del giorno una finestra mostra un suggerimento: una cosa che EyeCanSee sa fare, con un'immagine o i passi da seguire. La primissima volta il primo suggerimento arriva appena chiudi la finestra del primo avvio dall'ultima pagina, con **Salta**, **Fine** o **Scarica e chiudi**. Se la chiudi prima, con **Salta** nella prima pagina o con **Esc**, oppure con **Chiudi senza scaricare**, i suggerimenti cominciano il giorno dopo.
 
 ![Suggerimenti all'avvio](../img/tips.webp)
 
