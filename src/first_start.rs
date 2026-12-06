@@ -127,6 +127,48 @@ pub(crate) fn waits(page: Page, desktop: &Desktop) -> Option<&'static str> {
     (page == Page::Desktop && *desktop == Desktop::Ask).then_some("desktop-icon-choose")
 }
 
+/// Why the add-ons page shown alone (after the first start) opened (CU2): new add-ons of this
+/// version, newer versions of add-ons downloaded, or both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Why {
+    New,
+    Update,
+    Both,
+}
+
+impl Why {
+    /// Its value for the `what` of the page's sentence (`first-start-addons-why`).
+    pub(crate) fn what(self) -> &'static str {
+        match self {
+            Why::New => "new",
+            Why::Update => "update",
+            Why::Both => "both",
+        }
+    }
+}
+
+/// Why the page opened alone, from the plan of this start (not from the cards, whose updates
+/// become "downloaded" once they arrive): `None` on the first start, whose page says what the
+/// add-ons are. An add-on of the plan is an update when its key (`<kind>-<version>`) is among
+/// `updates`.
+pub(crate) fn why(plan: &Plan) -> Option<Why> {
+    if plan.pages.contains(&Page::Welcome) {
+        return None;
+    }
+    let update = |kind: &str| plan.updates.iter().any(|u| u.strip_prefix(kind).is_some_and(|v| v.starts_with('-')));
+    Some(match plan.addons.iter().filter(|k| update(k)).count() {
+        0 => Why::New,
+        n if n == plan.addons.len() => Why::Update,
+        _ => Why::Both,
+    })
+}
+
+/// The text of the button that downloads the ticked cards (CU1): Update when the page offers
+/// only newer versions of add-ons downloaded, Download otherwise, as in Options.
+pub(crate) fn download_text(plan: &Plan) -> &'static str {
+    if why(plan) == Some(Why::Update) { "addon-update" } else { "first-start-download" }
+}
+
 /// How the window closed, for the tip of the day: from the last page with its Skip or Done (or
 /// Download and close, once its downloads have arrived), or another way (Skip on a page before
 /// the last, Esc, Close without downloading).
@@ -637,5 +679,43 @@ mod tests {
         assert_eq!(at_start(&mut s, ALL, true, DAY), None);
         assert_eq!((s.welcome_seen, s.addons_offered.len(), s.tips_day), (false, 0, None));
         assert!(at_start(&mut s, ALL, false, DAY).is_some());
+    }
+
+    /// CU1 and CU2 (6/12): the page shown alone says why it opened and, with only updates, its
+    /// button is Update; on the first start neither (the page says what the add-ons are).
+    #[test]
+    fn the_page_alone_says_why() {
+        let plan = |pages: Vec<Page>, addons: &[&'static str], updates: &[&str]| Plan { pages, addons: addons.to_vec(), updates: updates.iter().map(|u| u.to_string()).collect() };
+        let alone = |addons, updates| plan(vec![Page::Addons], addons, updates);
+        let first = plan(vec![Page::Welcome, Page::Addons], &["libmpv", "ffmpeg"], &[]);
+        assert_eq!((why(&first), download_text(&first)), (None, "first-start-download"));
+        let new = alone(&["pdf"], &[]);
+        assert_eq!((why(&new), download_text(&new)), (Some(Why::New), "first-start-download"));
+        let update = alone(&["libmpv", "occt"], &["libmpv-0.42.0-3", "occt-8.0.3-1"]);
+        assert_eq!((why(&update), download_text(&update)), (Some(Why::Update), "addon-update"));
+        let both = alone(&["libmpv", "pdf"], &["libmpv-0.42.0-3"]);
+        assert_eq!((why(&both), download_text(&both)), (Some(Why::Both), "first-start-download"));
+        // A key of another add-on that starts the same does not count.
+        assert_eq!(why(&alone(&["lib"], &["libmpv-1"])), Some(Why::New));
+    }
+
+    /// CU2 (6/12): the sentence of the page alone, in both languages, for each reason, with one
+    /// card and with more: never the first start's ("These parts…", "The others…").
+    #[test]
+    fn the_sentences_of_the_page_alone() {
+        let first = |lang| [crate::i18n::I18n::new(lang).t("first-start-addons-text"), crate::i18n::I18n::new(lang).t("first-start-addons-later")];
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let mut seen = std::collections::HashSet::new();
+            for what in [Why::New, Why::Update, Why::Both] {
+                for n in ["1", "2"] {
+                    let text = i18n.t_args("first-start-addons-why", &[("what", what.what()), ("n", n)]);
+                    assert!(!text.is_empty() && text != "first-start-addons-why" && !first(lang).contains(&text), "{lang} {what:?} {n}: {text}");
+                    assert!(seen.insert(text.clone()) || what == Why::Both, "{lang} {what:?} {n}: the same as another: {text}");
+                }
+            }
+            let later = i18n.t("first-start-addons-alone-later");
+            assert!(later != "first-start-addons-alone-later" && !first(lang).contains(&later), "{lang}");
+        }
     }
 }

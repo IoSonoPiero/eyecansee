@@ -350,7 +350,7 @@ impl App {
                         }
                     }
                     Page::Default => crate::first_start_default::page(ui, logo, &mut open.default, i18n),
-                    Page::Addons => addons(ui, &mut open.rows, downloads, i18n, paged),
+                    Page::Addons => addons(ui, &mut open.rows, downloads, i18n, (paged, crate::first_start::why(&open.plan))),
                 }
             });
             press = footer(ui, open, download_on(&open.rows, downloads), i18n);
@@ -471,17 +471,27 @@ fn theme_sample(painter: &egui::Painter, rect: egui::Rect, dark: bool) {
     painter.rect_stroke(rect, r, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
 }
 
+/// The sentence under the title and the last lines of the add-ons page: on the first start what
+/// the add-ons are; shown alone, why it opened, for `n` cards (CU2).
+fn addons_texts(i18n: &crate::i18n::I18n, why: Option<crate::first_start::Why>, n: usize) -> (String, String) {
+    match why {
+        Some(why) => (i18n.t_args("first-start-addons-why", &[("what", why.what()), ("n", &n.to_string())]), i18n.t("first-start-addons-alone-later")),
+        None => (i18n.t("first-start-addons-text"), i18n.t("first-start-addons-later")),
+    }
+}
+
 /// The add-ons, one card each, with a box to tick; `paged`: after the welcome page, as tall as
-/// that one, the last lines at the bottom.
-fn addons(ui: &mut egui::Ui, rows: &mut [(Addon, Have, bool)], downloads: &crate::downloads::Downloads, i18n: &crate::i18n::I18n, paged: bool) {
+/// that one, the last lines at the bottom; `why`: why the page shown alone opened.
+fn addons(ui: &mut egui::Ui, rows: &mut [(Addon, Have, bool)], downloads: &crate::downloads::Downloads, i18n: &crate::i18n::I18n, (paged, why): (bool, Option<crate::first_start::Why>)) {
+    let (text, later) = addons_texts(i18n, why, rows.len());
     ui.vertical_centered(|ui| {
         ui.add_space(24.0);
         ui.label(title(i18n.t("first-start-addons")));
         ui.add_space(6.0);
-        ui.add(egui::Label::new(i18n.t("first-start-addons-text")).wrap());
+        ui.add(egui::Label::new(text).wrap());
     });
     ui.add_space(18.0);
-    let later = egui::Label::new(egui::RichText::new(i18n.t("first-start-addons-later")).weak()).wrap();
+    let later = egui::Label::new(egui::RichText::new(later).weak()).wrap();
     // Rows past the room (four on Windows after the welcome page, #389) are reached by
     // scrolling, with a bar that shows it without the pointer over it, as in Options.
     let mut list = |ui: &mut egui::Ui| {
@@ -578,8 +588,10 @@ fn footer(ui: &mut egui::Ui, open: &mut Open, ready: bool, i18n: &crate::i18n::I
             ui.weak(i18n.t_args("first-start-count", &[("n", &n.to_string()), ("of", &of.to_string())]));
         }
         let drawn = buttons(n, of, ready, open.close_text());
+        // Update in place of Download when the page offers only updates (CU1).
+        let download = crate::first_start::download_text(&open.plan);
         let make = |ui: &egui::Ui, b: &Button| {
-            let text = i18n.t(b.text);
+            let text = i18n.t(if b.press == Press::Download { download } else { b.text });
             let button = if b.main { crate::theme::main_button(ui, text) } else { egui::Button::new(text) };
             button.min_size(BUTTON)
         };

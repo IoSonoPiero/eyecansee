@@ -1363,6 +1363,23 @@ first-start-addons-text = Queste parti sono grandi e non servono a tutti.
     Spunta quelle che vuoi scaricare adesso.
 first-start-addons-later = Le altre vengono proposte la prima volta che servono.
     Sono sempre in Strumenti > Opzioni… > Componenti aggiuntivi.
+first-start-addons-why = { $what ->
+    [update] { $n ->
+        [one] Questa versione di EyeCanSee usa una versione nuova di un componente che hai scaricato.
+            Spuntalo se vuoi aggiornarlo adesso.
+       *[other] Questa versione di EyeCanSee usa versioni nuove di { $n } componenti che hai scaricato.
+            Spunta quelli che vuoi aggiornare adesso.
+    }
+    [both] Questa versione di EyeCanSee porta componenti aggiuntivi nuovi e versioni nuove di quelli che hai scaricato.
+        Spunta quelli che vuoi scaricare adesso.
+   *[new] { $n ->
+        [one] Questa versione di EyeCanSee porta un componente aggiuntivo nuovo.
+            Spuntalo se vuoi scaricarlo adesso.
+       *[other] Questa versione di EyeCanSee porta { $n } componenti aggiuntivi nuovi.
+            Spunta quelli che vuoi scaricare adesso.
+    }
+}
+first-start-addons-alone-later = Tutti i componenti aggiuntivi sono sempre in Strumenti > Opzioni… > Componenti aggiuntivi.
 first-start-count = { $n } di { $of }
 first-start-back = Indietro
 first-start-next = Avanti

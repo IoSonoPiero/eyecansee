@@ -1350,6 +1350,23 @@ first-start-addons-text = These parts are large and not everybody needs them.
     Tick the ones you want to download now.
 first-start-addons-later = The others are offered the first time they are needed.
     They are always in Tools > Options… > Add-ons.
+first-start-addons-why = { $what ->
+    [update] { $n ->
+        [one] This version of EyeCanSee uses a newer version of an add-on you downloaded.
+            Tick it if you want to update it now.
+       *[other] This version of EyeCanSee uses newer versions of { $n } add-ons you downloaded.
+            Tick the ones you want to update now.
+    }
+    [both] This version of EyeCanSee brings new add-ons and newer versions of add-ons you downloaded.
+        Tick the ones you want to download now.
+   *[new] { $n ->
+        [one] This version of EyeCanSee brings a new add-on.
+            Tick it if you want to download it now.
+       *[other] This version of EyeCanSee brings { $n } new add-ons.
+            Tick the ones you want to download now.
+    }
+}
+first-start-addons-alone-later = All the add-ons are always in Tools > Options… > Add-ons.
 first-start-count = { $n } of { $of }
 first-start-back = Back
 first-start-next = Next
