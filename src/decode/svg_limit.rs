@@ -14,12 +14,14 @@ pub(super) const SVG_MAX_DEPTH: usize = 128;
 /// beyond `SVG_MAX_DEPTH`, with the error usvg gives for groups too deep. An SVG embedded in it (an
 /// image, by a data address) is read while the file around it is: their levels count together,
 /// and one that would go beyond is left out, as usvg leaves out one it cannot read. Pictures named
-/// by a path are left out, as `own_pictures` does.
-pub(super) fn svg_tree(bytes: &[u8], options: usvg::Options<'static>) -> std::result::Result<usvg::Tree, usvg::Error> {
+/// by a path are left out, as `own_pictures` does, whatever `options` says; the pictures inside
+/// are read by `options`'s resolver (a drawing's, kept once: `cad_svg::options`).
+pub(super) fn svg_tree(bytes: &[u8], mut options: usvg::Options<'static>) -> std::result::Result<usvg::Tree, usvg::Error> {
     let text = svg_text(bytes)?;
     let (doc, depth) = svg_document(&text)?;
     let _levels = SvgLevels::take(depth).ok_or(usvg::roxmltree::Error::NodesLimitReached)?;
-    let usvg::ImageHrefResolver { resolve_data: data, resolve_string } = own_pictures();
+    let data = std::mem::take(&mut options.image_href_resolver).resolve_data;
+    let resolve_string = own_pictures().resolve_string;
     // `None`: not an SVG, left to usvg. An empty `Some`: an SVG too deep here.
     let levels = |bytes: &[u8]| svg_text(bytes).ok().and_then(|t| svg_document(&t).ok().map(|(_, depth)| SvgLevels::take(depth)));
     let resolver = usvg::ImageHrefResolver {

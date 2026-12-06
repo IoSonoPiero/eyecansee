@@ -63,8 +63,8 @@ pub enum Item {
     Line { pts: Vec<P>, color: [u8; 3], fill: Option<f32>, stroke: Stroke },
     Text { at: P, height: f64, angle: f64, text: String, color: [u8; 3], anchor: (Anchor, Baseline) },
     /// A picture attached to the drawing: its corners (bottom-left, bottom-right, top-right,
-    /// top-left) and the PNG in base64.
-    Image { corners: [P; 4], png: String },
+    /// top-left) and the PNG in base64, shared by every place of the picture (audit M.1).
+    Image { corners: [P; 4], png: std::sync::Arc<str> },
 }
 
 /// How a line is drawn: its dashes in drawing units (positive dash, negative gap, zero dot;

@@ -53,6 +53,12 @@ thread_local! {
     pub(crate) static WRITTEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pictures of a drawing's SVG given to the tree as the copy it already had (audit M.1).
+    pub(crate) static SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Drawing {
     /// Box around what is shown, or the frame kept while layers are turned on and off.
     pub(crate) fn bounds(&self) -> Option<[f64; 4]> {
@@ -100,6 +106,7 @@ impl Drawing {
         let rgb = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
         let [br, bg, bb] = BACKGROUND;
         let mut out = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{pw}" height="{ph}" viewBox="0 0 {pw} {ph}"><rect width="100%" height="100%" fill="#{br:02x}{bg:02x}{bb:02x}"/><g fill="none" stroke-width="{stroke}" stroke-linejoin="round" stroke-linecap="round" font-family="sans-serif">"##);
+        let mut pictures = std::collections::HashMap::new();
         for item in self.shown_items() {
             if part.is_some_and(|r| !reaches(item, &px, s, stroke, r)) {
                 continue;
@@ -130,10 +137,7 @@ impl Drawing {
                         }
                     }
                 }
-                Item::Image { corners, png } => {
-                    let [a, b, c, d, e, f] = crate::cad_image::matrix(corners.map(px));
-                    let _ = write!(out, r#"<image width="1" height="1" preserveAspectRatio="none" transform="matrix({a:.3} {b:.3} {c:.3} {d:.3} {e:.3} {f:.3})" href="data:image/png;base64,{png}"/>"#);
-                }
+                Item::Image { corners, png } => image(&mut out, &mut pictures, crate::cad_image::matrix(corners.map(px)), png),
                 Item::Text { at, height, angle, text, color, anchor } => {
                     let (x, y) = px(*at);
                     let size = height * s;
@@ -163,6 +167,44 @@ impl Drawing {
         out.push_str("</g></svg>");
         Ok(out)
     }
+}
+
+/// A picture at `matrix`: written once, the first time (`pictures`, by its shared PNG), and
+/// placed with `<use>` (audit M.1: 500 places of a 1 MB picture made an SVG of 700 MB).
+fn image(out: &mut String, pictures: &mut std::collections::HashMap<*const u8, usize>, [a, b, c, d, e, f]: [f64; 6], png: &str) {
+    let next = pictures.len();
+    let id = *pictures.entry(png.as_ptr()).or_insert_with(|| {
+        let _ = write!(out, r#"<defs><image id="picture-{next}" width="1" height="1" preserveAspectRatio="none" href="data:image/png;base64,{png}"/></defs>"#);
+        next
+    });
+    let _ = write!(out, r##"<use href="#picture-{id}" transform="matrix({a:.3} {b:.3} {c:.3} {d:.3} {e:.3} {f:.3})"/>"##);
+}
+
+/// As `decode::usvg_options`, for a drawing's SVG: a picture placed with `<use>` many times,
+/// decoded from base64 by usvg for every place, is kept once in the tree (audit M.1). Its
+/// resolver stays the one of `usvg_options` (`own_pictures`: no file opened), the copies shared.
+pub(crate) fn options() -> resvg::usvg::Options<'static> {
+    let mut options = crate::decode::usvg_options();
+    let own = std::mem::take(&mut options.image_href_resolver);
+    let (default, resolve_string) = (own.resolve_data, own.resolve_string);
+    let kept = std::sync::Mutex::new(Vec::<std::sync::Arc<Vec<u8>>>::new());
+    let resolve_data = Box::new(move |mime: &str, data: std::sync::Arc<Vec<u8>>, o: &resvg::usvg::Options| {
+        let mut kept = kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let data = match kept.iter().find(|k| **k == data) {
+            Some(k) => {
+                #[cfg(test)]
+                SHARED.with(|n| n.set(n.get() + 1));
+                k.clone()
+            }
+            None => {
+                kept.push(data.clone());
+                data
+            }
+        };
+        drop(kept);
+        default(mime, data, o)
+    });
+    resvg::usvg::Options { image_href_resolver: resvg::usvg::ImageHrefResolver { resolve_data, resolve_string }, ..options }
 }
 
 /// Whether `item` may touch the part `[x, y, w, h]` of the picture: its box in the picture's
@@ -271,6 +313,48 @@ mod tests {
     }
 
     /// A grid of `n` × `n` short lines, 10 units apart.
+    /// Audit M.1: a picture written once in the SVG and placed with `<use>` is drawn at every
+    /// place, and kept once in the tree that draws it.
+    #[test]
+    fn a_shared_picture_is_drawn_at_every_place_and_kept_once() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let png: std::sync::Arc<str> = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png).into();
+        let at = |x: f64| Item::Image { corners: [[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]], png: png.clone() };
+        let d = Drawing { items: vec![at(0.0), at(40.0), at(90.0)], ..Default::default() };
+        let svg = d.svg(500, 1.0).unwrap();
+        assert_eq!(svg.matches("base64,").count(), 1);
+        let tree = usvg::Tree::from_data(svg.as_bytes(), &super::options()).unwrap();
+        fn pictures(g: &usvg::Group, out: &mut Vec<std::sync::Arc<Vec<u8>>>) {
+            for n in g.children() {
+                match n {
+                    usvg::Node::Group(g) => pictures(g, out),
+                    usvg::Node::Image(i) => match i.kind() {
+                        usvg::ImageKind::PNG(data) => out.push(data.clone()),
+                        other => panic!("{other:?}"),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        let mut kept = Vec::new();
+        pictures(tree.root(), &mut kept);
+        assert_eq!(kept.len(), 3);
+        assert!(kept.iter().all(|k| std::sync::Arc::ptr_eq(k, &kept[0])), "copies of the picture in the tree");
+        // Red in the middle of every place, the background between them.
+        let place = d.placement(500).unwrap();
+        super::SHARED.with(|n| n.set(0));
+        let img = crate::decode::cad_render(&d, 500, None).unwrap();
+        assert_eq!(super::SHARED.with(std::cell::Cell::get), 2, "places drawn with the picture kept once");
+        let red = |x: f64| {
+            let [u, v] = place.uv([x, 5.0]);
+            let p = img.get_pixel((u * f64::from(img.width())) as u32, (v * f64::from(img.height())) as u32);
+            p[0] > 200 && p[1] < 50
+        };
+        assert!(red(5.0) && red(45.0) && red(95.0), "a place without its picture");
+        assert!(!red(25.0) && !red(70.0));
+    }
+
     fn grid(n: usize) -> Drawing {
         let line = |x: f64, y: f64| Item::Line { pts: vec![[x, y], [x + 5.0, y + 5.0]], color: [200; 3], fill: None, stroke: Stroke::default() };
         let items = (0..n * n).map(|i| line((i % n) as f64 * 10.0, (i / n) as f64 * 10.0)).collect();

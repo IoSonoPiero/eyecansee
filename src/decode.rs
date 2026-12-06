@@ -524,7 +524,7 @@ fn heif(bytes: &[u8]) -> Result<DynamicImage> {
 }
 
 fn svg(bytes: &[u8]) -> Result<DynamicImage> {
-    svg_sized(bytes, SVG_SIDE)
+    svg_sized(bytes, SVG_SIDE, usvg_options())
 }
 
 /// A CAD drawing (`cad`) as a picture whose long side is `side`.
@@ -537,11 +537,11 @@ pub fn cad_picture(bytes: &[u8], name: &str, side: u32) -> std::result::Result<D
 /// texts as sharp as the screen, at any zoom.
 pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], [u32; 2])>) -> std::result::Result<RgbaImage, String> {
     let Some(([x, y, w, h], [ow, oh])) = region else {
-        let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32).map_err(|e| e.to_string())?;
+        let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| e.to_string())?;
         return Ok(img.into_rgba8());
     };
     let (sx, sy) = (ow as f32 / w.max(f32::MIN_POSITIVE), oh as f32 / h.max(f32::MIN_POSITIVE));
-    let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &usvg_options()).map_err(|e| e.to_string())?;
+    let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| e.to_string())?;
     let mut pixmap = tiny_skia::Pixmap::new(ow.max(1), oh.max(1)).ok_or("CAD: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, -x * sx, -y * sy), &mut pixmap.as_mut());
     Ok(pixmap_rgba(&pixmap))
@@ -555,8 +555,8 @@ fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), data.collect()).unwrap_or_default()
 }
 
-fn svg_sized(bytes: &[u8], side: f32) -> Result<DynamicImage> {
-    let tree = svg_tree(bytes, usvg_options())?;
+fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<DynamicImage> {
+    let tree = svg_tree(bytes, options)?;
     let size = tree.size();
     let scale = side / size.width().max(size.height());
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);

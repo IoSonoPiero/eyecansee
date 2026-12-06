@@ -19,20 +19,25 @@ pub(crate) fn none(_: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// The pictures of a drawing made so far, by their definition: one placed several times (a logo
-/// in a block) is read, decoded and made PNG once (audit 6.13).
-pub(crate) type Pictures = std::collections::HashMap<acadrust::types::Handle, Option<String>>;
+/// The pictures of a drawing made so far, by the file their definition names: one placed several
+/// times (a logo in a block, or several definitions of one file) is read, decoded and made PNG
+/// once (audit 6.13), and every place shares it instead of a copy (audit M.1).
+pub(crate) type Pictures = std::collections::HashMap<String, Option<std::sync::Arc<str>>>;
 
 /// The picture of `r` as a base64 PNG, if its file is found and can be read; once for each
-/// definition (`seen`).
-pub(crate) fn picture(doc: &CadDocument, r: &RasterImage, sibling: Sibling, seen: &mut Pictures) -> Option<String> {
-    let handle = r.definition_handle?;
-    seen.entry(handle).or_insert_with(|| made(doc, handle, sibling)).clone()
+/// file (`seen`).
+pub(crate) fn picture(doc: &CadDocument, r: &RasterImage, sibling: Sibling, seen: &mut Pictures) -> Option<std::sync::Arc<str>> {
+    let ObjectType::ImageDefinition(def) = doc.objects.get(&r.definition_handle?)? else { return None };
+    let name = def.file_name.trim();
+    if let Some(p) = seen.get(name) {
+        return p.clone();
+    }
+    let p = made(name, sibling).map(std::sync::Arc::from);
+    seen.insert(name.to_string(), p.clone());
+    p
 }
 
-fn made(doc: &CadDocument, handle: acadrust::types::Handle, sibling: Sibling) -> Option<String> {
-    let ObjectType::ImageDefinition(def) = doc.objects.get(&handle)? else { return None };
-    let name = def.file_name.trim();
+fn made(name: &str, sibling: Sibling) -> Option<String> {
     let bare = name.rsplit(['/', '\\']).next()?;
     let relative = !(name.starts_with(['/', '\\']) || name.contains(':'));
     let bytes = relative.then(|| sibling(name)).flatten().or_else(|| sibling(bare))?;
@@ -85,6 +90,42 @@ mod tests {
         let d = crate::cad::read_with(&dxf, "a.dxf", &next).unwrap();
         assert_eq!(d.items.iter().filter(|i| matches!(i, crate::cad::Item::Image { .. })).count(), 3);
         assert_eq!(asked.get(), 1, "reads of a picture placed three times");
+    }
+
+    /// Audit M.1: a picture placed many times was copied whole (its PNG in base64, up to
+    /// 2048 × 2048) into every place and written again into the SVG for every place: 500 places
+    /// of a 1 MB picture took 1.9 GB. Two definitions of the same file, placed 30 times: one copy
+    /// of the picture in the drawing and one in its SVG.
+    #[test]
+    fn a_picture_placed_many_times_is_kept_once() {
+        use acadrust::entities::{EntityType, RasterImage};
+        use acadrust::objects::{ImageDefinition, ObjectType};
+        let mut doc = acadrust::CadDocument::new();
+        let defs: Vec<_> = (0..2)
+            .map(|_| {
+                let h = doc.allocate_handle();
+                let mut def = ImageDefinition::new("logo.png");
+                def.handle = h;
+                doc.objects.insert(h, ObjectType::ImageDefinition(def));
+                h
+            })
+            .collect();
+        for i in 0..30 {
+            let mut r = RasterImage::new("logo.png", acadrust::types::Vector3::new(f64::from(i) * 20.0, 0.0, 0.0), 10.0, 10.0);
+            r.definition_handle = Some(defs[i as usize % 2]);
+            doc.add_entity(EntityType::RasterImage(r)).unwrap();
+        }
+        let dxf = acadrust::DxfWriter::new(&doc).write_to_vec().unwrap();
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let next = |n: &str| (n == "logo.png").then(|| png.clone());
+        let d = crate::cad::read_with(&dxf, "a.dxf", &next).unwrap();
+        let mut kept: Vec<*const u8> = d.items.iter().filter_map(|i| if let crate::cad::Item::Image { png, .. } = i { Some(png.as_ptr()) } else { None }).collect();
+        assert_eq!(kept.len(), 30);
+        kept.sort_unstable();
+        kept.dedup();
+        assert_eq!(kept.len(), 1, "copies of the picture in the drawing");
+        assert_eq!(d.svg(256, 1.0).unwrap().matches("base64,").count(), 1, "copies of the picture in the SVG");
     }
 
     #[test]
