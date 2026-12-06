@@ -230,6 +230,9 @@ pub struct Ready {
     /// is installed (`before_install`). Empty for the Store.
     name: String,
     minisig: String,
+    /// Its SHA-256 in hex, as the download matched it: the helper that installs it checks it once
+    /// more, just before (audit 6/12 S.8b). Empty for the Store.
+    sha: String,
 }
 
 /// Automatic looks for an update after one was refused before it was installed (S8): at most one
@@ -307,7 +310,7 @@ pub(crate) fn agent_with(stall: Duration) -> ureq::Agent {
 pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     #[cfg(windows)]
     if let Kind::Store = kind {
-        return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new() }));
+        return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new(), sha: String::new() }));
     }
     let agent = agent();
     let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| e.to_string())?;
@@ -355,7 +358,8 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
-    Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig }))
+    // Only hex digits: the file's SHA-256 matched it (`download`).
+    Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig, sha: sha.to_string() }))
 }
 
 /// Whether the Microsoft Store has an update of this package. The Store does not say which version:
@@ -563,33 +567,52 @@ pub fn apply(ready: &Ready) -> Result<(), String> {
             unsafe {
                 libc::close_range(3, u32::MAX, libc::CLOSE_RANGE_CLOEXEC as i32);
             }
-            std::process::Command::new("sh")
-                .args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; mv -f "$2" "$3" && exec "$3""#, "sh"])
-                .arg(pid.to_string())
-                .arg(&ready.file)
-                .arg(path)
-                .spawn()
-                .map(drop)
-                .map_err(|e| e.to_string())
+            appimage_helper(pid, &ready.file, path, &ready.sha).spawn().map(drop).map_err(|e| e.to_string())
         }
-        Kind::Installer { all_users } => {
-            let mode = if *all_users { "/ALLUSERS" } else { "/CURRENTUSER" };
-            powershell(&format!(
-                "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-                 Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','{mode}'; \
-                 Remove-Item -LiteralPath {setup}; Start-Process -FilePath {exe}",
-                setup = quote(&ready.file),
-                exe = quote(&exe),
-            ))
-        }
+        Kind::Installer { all_users } => powershell(&installer_script(pid, &ready.file, &ready.sha, *all_users, &exe)),
         Kind::Zip => {
             let dir = exe.parent().ok_or_else(|| said("update-no-folder", ""))?;
-            powershell(&zip_script(pid, &ready.file, &ready.file.with_extension("unpacked"), dir, &exe))
+            powershell(&zip_script(pid, &ready.file, &ready.sha, &ready.file.with_extension("unpacked"), dir, &exe))
         }
         // `Act::Update` opens the Store page instead (`in_store`).
         #[cfg(windows)]
         Kind::Store => Err(said("update-store-own", "")),
     }
+}
+
+/// The helper that puts the new AppImage `file` in place of `appimage` once the process `pid` has
+/// exited, and starts it. Its SHA-256 is checked once more just before (audit 6/12 S.8b): one
+/// that is no longer `sha` is removed, and the AppImage already there starts again.
+fn appimage_helper(pid: u32, file: &Path, appimage: &Path, sha: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args([
+        "-c",
+        r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; if [ "$(sha256sum < "$2" | cut -d ' ' -f 1)" = "$4" ]; then mv -f "$2" "$3" && exec "$3"; else rm -f "$2"; exec "$3"; fi"#,
+        "sh",
+    ]);
+    cmd.arg(pid.to_string()).arg(file).arg(appimage).arg(sha);
+    cmd
+}
+
+/// The PowerShell `if` that is true when the SHA-256 of `file` is still `sha` (`-eq` ignores the
+/// case of the hex digits; a file gone has no hash).
+fn hash_is(file: &Path, sha: &str) -> String {
+    format!("((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq '{sha}')", quote(file))
+}
+
+/// The PowerShell script that runs the installer `setup` once the process `pid` has exited, then
+/// removes it and starts `exe`. The installer runs only if its SHA-256 is still `sha` (audit 6/12
+/// S.8b): otherwise it is only removed, and the version already installed starts again.
+fn installer_script(pid: u32, setup: &Path, sha: &str, all_users: bool, exe: &Path) -> String {
+    let mode = if all_users { "/ALLUSERS" } else { "/CURRENTUSER" };
+    format!(
+        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','{mode}' }}; \
+         Remove-Item -LiteralPath {setup}; Start-Process -FilePath {exe}",
+        same = hash_is(setup, sha),
+        setup = quote(setup),
+        exe = quote(exe),
+    )
 }
 
 /// The PowerShell script that puts the zip's files in `dir`, once the process `pid` has exited,
@@ -598,10 +621,12 @@ pub fn apply(ready: &Ready) -> Result<(), String> {
 /// error the old one goes back, and EyeCanSee starts again in any case. Every path is taken
 /// literally (in `-Path` a `[` or `]` is a wildcard: nothing copied, and no error), and the old
 /// exe is removed only once the new one is there: otherwise the `catch` puts it back (audit C.1).
-fn zip_script(pid: u32, zip: &Path, unpacked: &Path, dir: &Path, exe: &Path) -> String {
+/// The zip is unpacked only if its SHA-256 is still `sha` (audit 6/12 S.8b).
+fn zip_script(pid: u32, zip: &Path, sha: &str, unpacked: &Path, dir: &Path, exe: &Path) -> String {
     format!(
         "$ErrorActionPreference = 'Stop'; Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         try {{ Expand-Archive -LiteralPath {zip} -DestinationPath {unpacked} -Force; \
+         try {{ if (-not {same}) {{ throw 'the update is not the file that was checked' }}; \
+         Expand-Archive -LiteralPath {zip} -DestinationPath {unpacked} -Force; \
          Move-Item -LiteralPath {exe} -Destination {old} -Force; \
          Get-ChildItem -LiteralPath {unpacked} -Force | Copy-Item -Destination {dir} -Recurse -Force; \
          if (-not (Test-Path -LiteralPath {exe} -PathType Leaf)) {{ throw 'eyecansee.exe not in the update' }}; \
@@ -609,6 +634,7 @@ fn zip_script(pid: u32, zip: &Path, unpacked: &Path, dir: &Path, exe: &Path) -> 
          Remove-Item -LiteralPath {old} -ErrorAction SilentlyContinue }} \
          catch {{ if (-not (Test-Path -LiteralPath {exe})) {{ Move-Item -LiteralPath {old} -Destination {exe} }} }} \
          finally {{ Start-Process -FilePath {exe} }}",
+        same = hash_is(zip, sha),
         zip = quote(zip),
         unpacked = quote(unpacked),
         dir = quote(dir),
@@ -808,7 +834,7 @@ pub(crate) mod tests {
     fn zip_script_keeps_an_exe_in_the_folder() {
         let (zip, unpacked) = (Path::new(r"D:\Temp [x]\EyeCanSee.zip"), Path::new(r"D:\Temp [x]\EyeCanSee.unpacked"));
         let (dir, exe) = (Path::new(r"C:\Apps\EyeCanSee [1]"), Path::new(r"C:\Apps\EyeCanSee [1]\eyecansee.exe"));
-        let s = zip_script(7, zip, unpacked, dir, exe);
+        let s = zip_script(7, zip, "ab12", unpacked, dir, exe);
         assert!(!s.contains(" -Path ") && !s.contains("Join-Path"), "{s}");
         let (body, catch) = s.split_once("catch").unwrap();
         let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("not in the try: {what}\n{s}"));
@@ -818,6 +844,54 @@ pub(crate) mod tests {
         let remove = at(&format!("Remove-Item -LiteralPath {old}"));
         assert!(copy < check && check < remove, "{s}");
         assert!(catch.contains(&format!("Move-Item -LiteralPath {old} -Destination {}", quote(exe))), "{s}");
+    }
+
+    /// Audit 6/12 S.8b: the installer runs, and the zip is unpacked, only if the file's SHA-256 is
+    /// still the one checked; the installer is removed and the installed version starts in any case.
+    #[test]
+    fn s8b_scripts_check_the_file_again() {
+        let (setup, exe) = (Path::new(r"C:\Temp\EyeCanSee-9.9.9-setup.exe"), Path::new(r"C:\Apps\EyeCanSee\eyecansee.exe"));
+        let s = installer_script(7, setup, "ab12", true, exe);
+        let same = format!("if ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12') {{ Start-Process -Wait -FilePath {} ", quote(setup), quote(setup));
+        let at = |what: &str| s.find(what).unwrap_or_else(|| panic!("not in the script: {what}\n{s}"));
+        assert!(at("Wait-Process") < at(&same) && at(&same) < at(&format!("}}; Remove-Item -LiteralPath {}", quote(setup))), "{s}");
+        assert!(s.ends_with(&format!("Start-Process -FilePath {}", quote(exe))) && s.contains("'/ALLUSERS' }"), "{s}");
+        let zip = Path::new(r"C:\Temp\EyeCanSee.zip");
+        let z = zip_script(7, zip, "ab12", &zip.with_extension("unpacked"), Path::new(r"C:\Apps\EyeCanSee"), exe);
+        let check = z.find(&format!("try {{ if (-not ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12')) {{ throw", quote(zip)));
+        assert!(check.is_some_and(|c| c < z.find("Expand-Archive").unwrap()), "{z}");
+    }
+
+    /// Audit 6/12 S.8b with `sh` itself: the new AppImage takes the place of the old one and starts
+    /// only with the SHA-256 checked; a file changed since is removed and the old one starts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn s8b_appimage_helper_checks_the_file_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = scratch("s8b");
+        let run = |name: &str, change: bool| -> (String, bool) {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (new, app, ran) = (dir.join("EyeCanSee.AppImage.new"), dir.join("EyeCanSee.AppImage"), dir.join("ran"));
+            for (path, which) in [(&new, "new"), (&app, "old")] {
+                std::fs::write(path, format!("#!/bin/sh\necho {which} > '{}'\n", ran.display())).unwrap();
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let sha = sha256_of(&mut std::fs::File::open(&new).unwrap()).unwrap();
+            if change {
+                std::fs::write(&new, "#!/bin/sh\necho changed\n").unwrap();
+            }
+            // An exited process for the wait.
+            let mut gone = std::process::Command::new("true").spawn().unwrap();
+            gone.wait().unwrap();
+            let status = appimage_helper(gone.id(), &new, &app, &sha).status().unwrap();
+            assert!(status.success(), "{name}: {status}");
+            (std::fs::read_to_string(&ran).unwrap_or_default().trim().to_string(), new.exists())
+        };
+        let (same, changed) = (run("same", false), run("changed", true));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(same, ("new".to_string(), false), "the file as it was checked: in place and started");
+        assert_eq!(changed, ("old".to_string(), false), "a file changed since: removed, the old AppImage started");
     }
 
     /// Audit C.1 with PowerShell itself, in folders with `[` and `]`: an update with the exe
@@ -850,7 +924,9 @@ pub(crate) mod tests {
             // An exited process for `Wait-Process`, and the script without its last start.
             let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
             gone.wait().unwrap();
-            let script = zip_script(gone.id(), &zip, &zip.with_extension("unpacked"), &dir, &exe).replace(&format!("Start-Process -FilePath {}", quote(&exe)), "");
+            let sha = sha256_of(&mut std::fs::File::open(&zip).unwrap()).unwrap();
+            let sha = if name == "changed" { "0".repeat(64) } else { sha };
+            let script = zip_script(gone.id(), &zip, &sha, &zip.with_extension("unpacked"), &dir, &exe).replace(&format!("Start-Process -FilePath {}", quote(&exe)), "");
             let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().unwrap();
             assert!(out.status.success(), "{script}\n{}", String::from_utf8_lossy(&out.stderr));
             let modules = dir.join(r"modules\coders\m.dll").is_file() && !dir.join(r"modules\modules").exists();
@@ -858,9 +934,11 @@ pub(crate) mod tests {
         };
         let with_exe = run("with", &["eyecansee.exe", "x.dll", r"modules\coders\m.dll"]);
         let without = run("without", &["x.dll"]);
+        let changed = run("changed", &["eyecansee.exe", "x.dll"]);
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(with_exe, (Some("new".to_string()), true, true), "the update with its exe, modules merged");
         assert_eq!(without.0.as_deref(), Some("old"), "an update without the exe keeps the old one");
+        assert_eq!((changed.0.as_deref(), changed.1), (Some("old"), false), "audit 6/12 S.8b: a zip changed since it was checked is not unpacked");
     }
 
     /// Audit C.2: `APPIMAGE` names this copy only when its executable runs from inside the
@@ -926,7 +1004,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
     pub(crate) fn refused_ready(dir: &std::path::Path) -> Ready {
         let file = dir.join(NAME);
         std::fs::write(&file, b"another program").unwrap();
-        Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file, name: NAME.into(), minisig: SIGNED_A.into() }
+        Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file, name: NAME.into(), minisig: SIGNED_A.into(), sha: String::new() }
     }
 
     /// The file waits in a folder other programs can write to, maybe for hours: it is checked
@@ -938,7 +1016,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(NAME);
         std::fs::write(&file, FILE).unwrap();
-        let ready = Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file: file.clone(), name: NAME.into(), minisig: SIGNED_A.into() };
+        let ready = Ready { version: "9.9.9".into(), kind: Kind::AppImage(dir.join("EyeCanSee.AppImage")), file: file.clone(), name: NAME.into(), minisig: SIGNED_A.into(), sha: String::new() };
         let as_it_came = before_install(&ready, &[KEY_A]);
         std::fs::write(&file, b"another program").unwrap();
         let changed = before_install(&ready, &[KEY_A]);
@@ -986,7 +1064,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let bad = open_uri("ms-settings:a&b").unwrap_err();
         assert_eq!(bad, "default-app-bad-address\u{1}ms-settings:a&b");
         assert_eq!(error_detail(&it, &bad), "L'indirizzo non si può aprire: ms-settings:a&b");
-        let store = Ready { version: "9.9.9".into(), kind: Kind::Store, file: PathBuf::new(), name: String::new(), minisig: String::new() };
+        let store = Ready { version: "9.9.9".into(), kind: Kind::Store, file: PathBuf::new(), name: String::new(), minisig: String::new(), sha: String::new() };
         let own = apply(&store).unwrap_err();
         assert_eq!(own, "update-store-own\u{1}");
         assert_eq!(error_detail(&it, &own), "il Microsoft Store installa da sé i suoi aggiornamenti");
