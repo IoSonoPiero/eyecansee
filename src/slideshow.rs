@@ -576,7 +576,7 @@ mod tests {
     fn broken_video_skipped_as_a_picture() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if own_folder("slideshow::tests::broken_video_skipped_as_a_picture") {

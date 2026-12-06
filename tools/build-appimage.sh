@@ -104,8 +104,18 @@ if [[ "${2:-}" == "--check" ]]; then
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
-    cargo test --locked "${FEATURES[@]}"
-    exit
+    # The tests that skip themselves because a tool is missing (libmpv, FFmpeg) are written to
+    # this file and printed at the end: without --nocapture their "skipped" is hidden and they
+    # count as passed (audit P.2, src/test_skip.rs).
+    export EYECANSEE_SKIPPED=$CARGO_TARGET_DIR/skipped.txt
+    rm -f "$EYECANSEE_SKIPPED"
+    r=0
+    cargo test --locked "${FEATURES[@]}" || r=$?
+    if [[ -s $EYECANSEE_SKIPPED ]]; then
+        echo "::warning::$(wc -l <"$EYECANSEE_SKIPPED") tests skipped, a tool missing: listed below"
+        sort "$EYECANSEE_SKIPPED"
+    fi
+    exit $r
 fi
 # Profile `dist` (Cargo.toml): smaller executable, slower build (fat LTO on one core).
 PROFILE=dist

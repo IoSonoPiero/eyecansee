@@ -235,6 +235,8 @@ mod temp_file;
 #[cfg(test)]
 mod test_alloc;
 #[cfg(test)]
+mod test_skip;
+#[cfg(test)]
 mod test_wait;
 #[cfg(test)]
 mod read_live;

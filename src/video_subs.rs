@@ -234,7 +234,7 @@ mod tests {
     fn v_said_and_gone_with_the_viewer() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, enter, folder, own_folder};
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if own_folder("video_subs::tests::v_said_and_gone_with_the_viewer") {
@@ -252,7 +252,7 @@ mod tests {
             .is_ok_and(|s| s.success());
         std::fs::remove_file(&srt).unwrap();
         if !made {
-            println!("skipped: no ffmpeg");
+            crate::test_skip::skip("no ffmpeg");
             return;
         }
         let mut h = Harness::new(&dir);

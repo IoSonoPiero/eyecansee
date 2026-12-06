@@ -629,7 +629,7 @@ pub(crate) mod tests {
     #[test]
     fn stream_plays_and_jumps() {
         if !available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let good = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
@@ -664,7 +664,7 @@ pub(crate) mod tests {
     #[test]
     fn broken_videos_say_why() {
         if !available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let open = |input| Player::open(input, 0, true, || {}).unwrap();
@@ -698,7 +698,7 @@ pub(crate) mod tests {
     #[test]
     fn a_picture_without_a_decoder_says_so() {
         if !available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-v2-{}", std::process::id()));
@@ -717,7 +717,7 @@ pub(crate) mod tests {
         let (silent, sound) = (made("silent.mkv", false), made("sound.mkv", true));
         let _ = std::fs::remove_dir_all(&dir);
         let (Some(silent), Some(sound)) = (silent, sound) else {
-            println!("skipped: no ffmpeg");
+            crate::test_skip::skip("no ffmpeg");
             return;
         };
         let open = |input| Player::open(input, 0, true, || {}).unwrap();
@@ -774,7 +774,7 @@ pub(crate) mod tests {
     fn sound_without_an_output_says_why() {
         const CHILD: &str = "EYECANSEE_TEST_NO_SOUND";
         if !available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if std::env::var_os(CHILD).is_none() {
@@ -968,7 +968,7 @@ mod info_tests {
     #[test]
     fn audit_4_6_playlist_reference() {
         if !super::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

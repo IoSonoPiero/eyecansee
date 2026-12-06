@@ -638,7 +638,7 @@ mod tests {
     fn saved_video_stays_where_it_was() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if own_folder("video::tests::saved_video_stays_where_it_was") {
@@ -681,7 +681,7 @@ mod tests {
     fn broken_video_said_in_the_viewer() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if own_folder("video::tests::broken_video_said_in_the_viewer") {
@@ -765,7 +765,7 @@ mod tests {
     fn dc9_m_during_the_frames_back_is_kept() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if own_folder("video::tests::dc9_m_during_the_frames_back_is_kept") {
@@ -778,7 +778,7 @@ mod tests {
             .status()
             .is_ok_and(|s| s.success());
         if !made {
-            println!("skipped: no ffmpeg");
+            crate::test_skip::skip("no ffmpeg");
             return;
         }
         let mut h = Harness::new(&dir);
@@ -808,7 +808,7 @@ mod tests {
     fn saved_video_never_shows_the_turn_undone() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, enter, folder, own_folder};
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         if own_folder("video::tests::saved_video_never_shows_the_turn_undone") {

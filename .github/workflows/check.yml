@@ -104,7 +104,16 @@ jobs:
         run: |
           $env:Path = "$env:IMAGE_MAGICK_DIR;$env:Path"
           $env:APPDATA = "$env:RUNNER_TEMP\roaming"; $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
+          # The tests skipped because a tool is missing (libmpv, FFmpeg), listed at the end (audit P.2).
+          $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
           cargo test --locked --no-default-features --features heif,magick
+          $r = $LASTEXITCODE
+          if (Test-Path $env:EYECANSEE_SKIPPED) {
+            $skipped = Get-Content $env:EYECANSEE_SKIPPED | Sort-Object
+            Write-Output "::warning::$($skipped.Count) tests skipped, a tool missing: listed below"
+            $skipped
+          }
+          exit $r
 
   # Known vulnerabilities, licences, banned crates and sources of the crates (deny.toml).
   deny:

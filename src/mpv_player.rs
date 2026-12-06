@@ -892,7 +892,7 @@ mod tests {
     #[test]
     fn player_opened_at_a_place() {
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let file = || Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into());
@@ -945,7 +945,7 @@ mod tests {
     #[test]
     fn turned_from_the_first_frame() {
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let original = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
@@ -1022,7 +1022,7 @@ mod tests {
     fn length_said_infinite_is_not_known() {
         let ffmpeg = std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status();
         if !crate::mpv::available() || !ffmpeg.is_ok_and(|s| s.success()) {
-            println!("skipped: no libmpv or no ffmpeg");
+            crate::test_skip::skip("no libmpv or no ffmpeg");
             return;
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-v1-{}", std::process::id()));
@@ -1192,7 +1192,7 @@ mod tests {
     #[test]
     fn closed_while_a_read_waits() {
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let stuck = Stuck::new(10_000_000, Duration::from_secs(30));
@@ -1286,7 +1286,7 @@ mod tests {
     #[test]
     fn vulkan_is_not_among_the_decoders_tried() {
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let log = std::env::temp_dir().join(format!("eyecansee-r22-{}.log", std::process::id()));
