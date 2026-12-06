@@ -77,8 +77,21 @@ pub(super) fn parse(line: &str, mlsd: bool) -> Option<Item> {
 
 /// The items of a listing's text, "." and ".." left out.
 pub(super) fn items(text: &str, mlsd: bool) -> Vec<Item> {
+    read(text, mlsd).0
+}
+
+/// `items`, and whether a line was not understood ("total 12", which LIST of `ls -l` starts
+/// with, is no item, and is understood).
+fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool) {
+    let mut unread = false;
     let lines = text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty());
-    lines.filter_map(|l| parse(l, mlsd)).filter(|f| f.name != "." && f.name != "..").collect()
+    let found = lines.filter_map(|l| {
+        let f = parse(l, mlsd);
+        unread |= f.is_none() && !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok());
+        f
+    });
+    let found = found.filter(|f| f.name != "." && f.name != "..").collect();
+    (found, unread)
 }
 
 /// Whether a listing of MLSD may hold a link seen as a file: a file small enough to be one; with
@@ -89,12 +102,20 @@ pub(super) fn may_hide_links(items: &[Item], folders: bool) -> bool {
 }
 
 /// The items of MLSD that the LIST of the same folder (`list`) says are links, marked so, files
-/// and folders. An item LIST does not show (or a LIST not understood) stays as MLSD gave it.
-pub(super) fn mark_links(items: &mut [Item], list: &str) {
-    let links: Vec<String> = self::items(list, false).into_iter().filter(|f| f.link).map(|f| f.name).collect();
-    for f in items.iter_mut().filter(|f| !f.link && links.contains(&f.name)) {
-        log!("ftp: {:?} is a link (LIST), MLSD said a {}", f.name, if f.dir { "folder" } else { "file" });
-        f.link = true;
+/// and folders. An item LIST does not show stays as MLSD gave it, but with `folders` (going down
+/// the folders, `may_hide_links`) and a line of LIST not understood: then a folder of MLSD that
+/// LIST does not show may be the link that line was, and is marked a link, not gone down (audit
+/// 6/12 T.2: the deletion went down it and deleted what is in the folder it leads to). Only
+/// then: a LIST without "-a" may leave out the hidden folders, real ones.
+pub(super) fn mark_links(items: &mut [Item], list: &str, folders: bool) {
+    let (listed, unread) = read(list, false);
+    let unsure = |f: &Item| folders && unread && f.dir && !listed.iter().any(|l| l.name == f.name);
+    let link = |f: &Item| listed.iter().any(|l| l.link && l.name == f.name) || unsure(f);
+    for f in items.iter_mut().filter(|f| !f.link) {
+        if link(f) {
+            log!("ftp: {:?} taken for a link (LIST), MLSD said a {}", f.name, if f.dir { "folder" } else { "file" });
+            f.link = true;
+        }
     }
 }
 
@@ -130,7 +151,7 @@ mod tests {
         let mut found = items(MLSD, true);
         assert!(found.iter().all(|f| !f.link && !f.dir), "MLSD alone does not tell it: {found:?}");
         assert!(may_hide_links(&found, false));
-        mark_links(&mut found, LIST);
+        mark_links(&mut found, LIST, false);
         let links: Vec<&str> = found.iter().filter(|f| f.link).map(|f| f.name.as_str()).collect();
         assert_eq!(links, ["self"]);
         assert_eq!(found.len(), 3);
@@ -150,9 +171,29 @@ mod tests {
     fn link_to_a_folder_hidden_in_mlsd() {
         let mut found = items("modify=20261203100000;perm=elcmdf;type=dir;unique=803g6; link\r\nmodify=20261203100000;perm=elcmdf;type=dir;unique=803g3; sub\r\n", true);
         assert!(!may_hide_links(&found, false) && may_hide_links(&found, true));
-        mark_links(&mut found, "lrwxrwxrwx   1 me       users           7 Dec 03 10:00 link -> /target\r\ndrwxr-xr-x   2 me       users        4096 Dec 03 10:00 sub\r\n");
+        mark_links(&mut found, "lrwxrwxrwx   1 me       users           7 Dec 03 10:00 link -> /target\r\ndrwxr-xr-x   2 me       users        4096 Dec 03 10:00 sub\r\n", true);
         let marked: Vec<(&str, bool, bool)> = found.iter().map(|f| (f.name.as_str(), f.dir, f.link)).collect();
         assert_eq!(marked, [("link", true, true), ("sub", true, false)]);
+    }
+
+    /// Audit 6/12 T.2: going down the folders, a LIST with a line not understood (the link's,
+    /// with a date in another form): a folder of MLSD it does not show is taken for a link; one
+    /// it shows is not, nor a file. "total" is understood; with every line read, a folder LIST
+    /// leaves out (a hidden one, LIST without "-a") stays a folder; reading a folder does not
+    /// take it for a link either.
+    #[test]
+    fn folder_left_out_of_a_list_not_understood() {
+        let mlsd = "modify=20261203100000;perm=elcmdf;type=dir;unique=803g6; link\r\nmodify=20261203100000;perm=elcmdf;type=dir;unique=803g3; sub\r\nmodify=20261203100000;perm=elcmdf;type=dir;unique=803g4; .hidden\r\nmodify=20261203100000;perm=radfw;size=10;type=file;unique=803g5; a.jpg\r\n";
+        let sub = "drwxr-xr-x   2 me       users        4096 Dec 03 10:00 sub\r\n";
+        let unread = format!("total 12\r\n{sub}lrwxrwxrwx   1 me       users           7 2026-12-03 10:00 link -> /target\r\n");
+        let links = |list: &str, folders: bool| {
+            let mut found = items(mlsd, true);
+            mark_links(&mut found, list, folders);
+            found.into_iter().filter(|f| f.link).map(|f| f.name).collect::<Vec<_>>()
+        };
+        assert_eq!(links(&unread, true), ["link", ".hidden"]);
+        assert!(links(&unread, false).is_empty());
+        assert!(links(&format!("total 12\r\n{sub}"), true).is_empty());
     }
 
     /// Audit 27/11 DS7 (Q2): ProFTPD ("OS.unix=symlink", "OS.unix=slink:<where>") and Pure-FTPd

@@ -380,7 +380,8 @@ impl Server {
     /// `entries` for going down the folders (`walk`, `delete_but`): a folder of MLSD may be a
     /// link too (pyftpdlib, ProFTPD with `ShowSymlinks off`, Pure-FTPd with `-b` follow it), so
     /// one LIST tells the links among the folders as well (audit 27/11 DS7: the deletion went
-    /// down such a link and deleted what is in the folder it leads to).
+    /// down such a link and deleted what is in the folder it leads to). If that LIST fails, so
+    /// does this (audit 6/12 T.2); `entries` goes on with MLSD.
     async fn entries_below(&self, dir: &str) -> Result<Vec<Item>, Error> {
         self.entries_for(dir, true).await
     }
@@ -400,8 +401,15 @@ impl Server {
         let mut items = listing::items(&text, mlsd);
         if mlsd && listing::may_hide_links(&items, folders) {
             match with!(self, dir, |c| self.listing(&mut c.s, "LIST", dir).await) {
-                Ok(list) => listing::mark_links(&mut items, &list),
-                Err(e) => log!("ftp: LIST of {dir:?} for the links failed: {e:?}"),
+                Ok(list) => listing::mark_links(&mut items, &list, folders),
+                Err(e) => {
+                    log!("ftp: LIST of {dir:?} for the links failed: {e:?}");
+                    // Going down the folders, one could be a link: never gone down unknown (audit
+                    // 6/12 T.2, a deletion emptied the folder it leads to).
+                    if folders {
+                        return Err(e);
+                    }
+                }
             }
         }
         Ok(items)
@@ -1017,6 +1025,53 @@ pub(crate) mod tests {
                 assert_eq!(walked, [(format!("{dir}/a.jpg"), 10)], "{dir}");
                 assert_eq!(*p.links_skipped.lock().unwrap(), [format!("{dir}/link")], "{dir}");
             }
+        });
+    }
+
+    /// Audit 6/12 T.2: the LIST that tells which folders of MLSD are links refused ("425"). The
+    /// deletion went on with MLSD, went down `link` and deleted what is in the folder it leads
+    /// to. Now the deletion and `walk` stop with the error, before anything is deleted; reading
+    /// the folder still goes on with MLSD (SFTPGo, where the links hide among the files).
+    /// Server: `tests/fake.rs` (`/list-refused/`, `link` → `/target/`).
+    #[test]
+    fn t2_list_refused_stops_the_deletion_and_the_walk() {
+        let (target, seen) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            let r = server.delete("list-refused/").await;
+            println!("delete of list-refused/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
+            assert!(!seen.deleted("target", "precious.jpg"), "the file where the link leads was deleted");
+            assert_eq!(r.as_ref().map_err(|e| e.0), Err("error-detail"), "{r:?}");
+            assert!(!seen.deleted("list-refused", "a.jpg") && !seen.deleted("list-refused", "link"), "deleted before the error");
+            let p = crate::transfer::Progress::default();
+            let walked = server.walk("list-refused/", &p).await;
+            assert_eq!(walked.as_ref().map_err(|e| e.0), Err("error-detail"), "{walked:?}");
+            let mut names: Vec<String> = server.entries("list-refused/").await.unwrap().into_iter().map(|f| f.name).collect();
+            names.sort();
+            assert_eq!(names, ["a.jpg", "link"]);
+        });
+    }
+
+    /// Audit 6/12 T.2: the same LIST with the line of the link in a form no client reads. A folder
+    /// of MLSD that the LIST does not show counts as a link: the deletion takes the link away
+    /// (DELE), not what it leads to; `walk` leaves it out and says it (#183); `sub`, which the
+    /// LIST shows, is gone down as before.
+    /// Server: `tests/fake.rs` (`/list-unread/`, `link` → `/target/`).
+    #[test]
+    fn t2_list_not_understood_does_not_go_down_the_link() {
+        let (target, seen) = fake::start();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let server = super::Server::shared(target);
+            let p = crate::transfer::Progress::default();
+            let walked = server.walk("list-unread/", &p).await.unwrap();
+            let paths: Vec<&str> = walked.iter().map(|(path, _)| path.as_str()).collect();
+            assert_eq!(paths, ["list-unread/sub/", "list-unread/sub/b.jpg"]);
+            assert_eq!(*p.links_skipped.lock().unwrap(), ["list-unread/link"]);
+            let r = server.delete("list-unread/").await;
+            println!("delete of list-unread/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
+            assert!(!seen.deleted("target", "precious.jpg"), "the file where the link leads was deleted");
+            assert_eq!(r, Ok(()));
+            assert!(seen.deleted("list-unread/sub", "b.jpg") && seen.deleted("list-unread", "link") && seen.deleted("", "list-unread"));
         });
     }
 

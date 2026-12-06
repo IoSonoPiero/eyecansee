@@ -24,6 +24,10 @@
 //! - for a link to a folder as each server writes it in MLSD (audit 27/11 DS7): `/target/` with
 //!   `precious.jpg`, and one folder per server (`DIALECTS`), each with `link`, a link to
 //!   `/target/`; `/pyftpdlib/` holds `sub/b.jpg` and the link, the others `a.jpg` and the link.
+//! - for the LIST that tells those links when it goes wrong (audit 6/12 T.2), two more folders of
+//!   `DIALECTS` as pyftpdlib lists them: `/list-refused/` (`a.jpg` and `link`), whose LIST is
+//!   refused ("425"), and `/list-unread/` (`sub/b.jpg` and `link`), whose LIST writes the line of
+//!   the link with a date no client reads (`ls --time-style=long-iso`);
 //!
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented";
@@ -74,7 +78,14 @@ const DIALECTS: &[(&str, &str)] = &[
     ("proftpd", "OS.unix=symlink"),
     ("proftpd-slink", "OS.unix=slink:/target"),
     ("pure-ftpd", "OS.unix=slink:"),
+    (REFUSED, "dir"),
+    (UNREAD, "dir"),
 ];
+
+/// A folder of `DIALECTS` whose LIST is refused, and one whose LIST has a line no client reads:
+/// the line of its link (audit 6/12 T.2).
+const REFUSED: &str = "list-refused";
+const UNREAD: &str = "list-unread";
 
 enum Kind {
     Dir,
@@ -147,6 +158,13 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "pure-ftpd", Kind::Dir),
     ("pure-ftpd", "a.jpg", Kind::File(PHOTO)),
     ("pure-ftpd", "link", Kind::Link("target")),
+    ("", REFUSED, Kind::Dir),
+    (REFUSED, "a.jpg", Kind::File(PHOTO)),
+    (REFUSED, "link", Kind::Link("target")),
+    ("", UNREAD, Kind::Dir),
+    (UNREAD, "sub", Kind::Dir),
+    ("list-unread/sub", "b.jpg", Kind::File(PHOTO)),
+    (UNREAD, "link", Kind::Link("target")),
 ];
 
 /// An item as `ITEMS` has it: its real folder and its name.
@@ -248,15 +266,17 @@ impl Seen {
         Some((self.folder(parent)?, name))
     }
 
-    /// The lines of LIST for a folder; in `GO` as SFTPGo writes them.
+    /// The lines of LIST for a folder; in `GO` as SFTPGo writes them; in `UNREAD` a link with a
+    /// date in another form.
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
-        let go = dir == GO;
+        let (go, unread) = (dir == GO, dir == UNREAD);
         let lines = self.children(&dir).into_iter().map(|(name, kind)| match kind {
             Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
             Kind::File(c) => format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", c.len()),
             Kind::Broken(size) => format!("-rw-r--r--    1 me       users {size:>11} Oct 30 09:10 {name}\r\n"),
             Kind::Link(_) | Kind::FileLink(..) if go => format!("Lrwxrwxrwx 1 ftp ftp {:>12} Nov 21 08:25 {name}\r\n", link_size(kind)),
+            Kind::Link(to) if unread => format!("lrwxrwxrwx    1 me       users           1 2026-10-30 09:10 {name} -> /{to}\r\n"),
             Kind::Link(to) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{to}\r\n"),
             Kind::FileLink(d, n) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{d}/{n}\r\n"),
         });
@@ -395,14 +415,21 @@ fn link_size(kind: &Kind) -> usize {
 type Sender = fn(&mut dyn FnMut(&str) -> std::io::Result<()>, TcpListener) -> std::io::Result<()>;
 
 /// The transfers sent by a function of their own: the RETR of `/slow/a.png` and of the files of
-/// `/long/`, the LIST of `/endless/`.
+/// `/long/`, the LIST of `/endless/` and of `REFUSED`.
 fn special(command: &str, path: &str) -> Option<Sender> {
     match (command.to_ascii_uppercase().as_str(), path.trim_matches('/')) {
         ("RETR", "slow/a.png") => Some(slowly),
         ("RETR", p) if p.starts_with("long/") => Some(flood),
         ("LIST", "endless") => Some(endless),
+        ("LIST", REFUSED) => Some(refused),
         _ => None,
     }
+}
+
+/// The LIST of `REFUSED`: no data connection (audit 6/12 T.2).
+fn refused(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    drop(listener);
+    say("425 no data connection")
 }
 
 /// `/long/declared.png`: a file whose SIZE is `DECLARED`, and whose RETR sends `FLOOD` bytes. The
