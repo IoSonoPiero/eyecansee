@@ -2546,7 +2546,7 @@ ffmpeg-ask-title = Serve FFmpeg
 turn-video-need-ffmpeg = Un video ruotato lo salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi il salvataggio prosegue.
 heic-need-ffmpeg = Una foto in HEIC la salva FFmpeg, che EyeCanSee qui non ha ancora.
-    Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi il salvataggio prosegue.
+    Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi premi di nuovo **Salva** o **Converti**.
 batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema.
     Installalo, oppure cambia la scelta in Strumenti > Opzioni… > Video.
 batch-video-not-ready = Scegli come convertire i video.

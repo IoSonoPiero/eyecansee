@@ -176,6 +176,20 @@ mod tests {
         }
     }
 
+    /// Audit 6/12 C.3 (#388): after the download HEIC is chosen but nothing is saved yet
+    /// (`choose_heic`): the question says to press Save or Convert again, with the names of the
+    /// buttons of Save as and of Convert, where it said that saving goes on by itself.
+    #[test]
+    fn heic_question_says_to_press_save_again() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let again = message(&i18n, "heic-need-ffmpeg", None).lines().nth(1).unwrap_or_default().to_string();
+            for button in ["convert-save", "batch-start"] {
+                assert!(again.contains(&format!("**{}**", i18n.t(button))), "{lang} {button}: {again}");
+            }
+        }
+    }
+
     /// MB2: the question says the size of FFmpeg as the Options and the first-start window do
     /// (`human::size`). Before, whole megabytes of a million bytes: "67 MB" here and "64.2 MB"
     /// in the Options for the same download (winvm, 6/12/2026).

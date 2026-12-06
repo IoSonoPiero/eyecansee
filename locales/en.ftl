@@ -2533,7 +2533,7 @@ ffmpeg-ask-title = FFmpeg needed
 turn-video-need-ffmpeg = Saving a rotated video needs FFmpeg, which EyeCanSee does not have here yet.
     It is downloaded once ({ $size }) into the app's data folder; then saving continues.
 heic-need-ffmpeg = Saving a photo as HEIC needs FFmpeg, which EyeCanSee does not have here yet.
-    It is downloaded once ({ $size }) into the app's data folder; then saving continues.
+    It is downloaded once ({ $size }) into the app's data folder; then press **Save** or **Convert** again.
 batch-video-system-only = FFmpeg is not on this computer, and the Options say to use the system's only.
     Install it, or change the choice under Tools > Options… > Video.
 batch-video-not-ready = Choose how to convert the videos.
