@@ -2682,10 +2682,10 @@ pano-sphere-hint = Shows the panorama from the inside: drag to look around (P).
 tip-pano-title = 360° panoramas
 tip-pano-text =
     A 360° panorama, from a drone or a 360° camera, opens in the viewer seen from the inside: drag to look around, zoom with the wheel or **+** and **−**.
-tip-filter-title = Find a file by its name
-tip-filter-text = Type in the grid to go to the first name that starts like that, **↓** and **↑** for the next ones. **Ctrl + I** shows only the files whose name contains what you type, or matches a pattern such as `*.jpg`; **Esc** shows everything again.
 
     { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
+tip-filter-title = Find a file by its name
+tip-filter-text = Type in the grid to go to the first name that starts like that, **↓** and **↑** for the next ones. **Ctrl + I** shows only the files whose name contains what you type, or matches a pattern such as `*.jpg`; **Esc** shows everything again.
 tip-drag-title = Drag files onto a folder
 tip-drag-text = Drag the selected files onto a folder in the grid or in the side panel, also on a disk, a phone or a server: on the same device they are moved, on another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
 tip-player-title = Speed and chapters

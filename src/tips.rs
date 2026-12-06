@@ -437,6 +437,40 @@ mod tests {
         }
     }
 
+    /// Audit 6/12 G.1 (#394): the two messages of the filter tip were put in the middle of the
+    /// text of the panoramas, so its last paragraph, on **P** and **Flat picture**, went with
+    /// the filter. The panoramas say it, the filter does not, in every language.
+    #[test]
+    fn the_flat_picture_said_by_the_panoramas_only() {
+        for (lang, _) in crate::i18n::languages() {
+            let i18n = crate::i18n::I18n::new(lang);
+            let flat = i18n.t("pano-flat");
+            assert!(i18n.t("tip-pano-text").contains(&format!("**{flat}**")), "{lang}: tip-pano-text without {flat}");
+            assert!(!i18n.t("tip-filter-text").contains(&flat), "{lang}: tip-filter-text with {flat}");
+        }
+    }
+
+    /// G.1 for every tip: a text of more than one paragraph starts on the line after its id, as
+    /// they all do. One that starts on the line of its id and then goes on is a message put in
+    /// the middle of another, which took the rest of that one.
+    #[test]
+    fn no_tip_text_takes_the_rest_of_another() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+        for (lang, _) in crate::i18n::languages() {
+            let source = std::fs::read_to_string(dir.join(format!("{lang}.ftl"))).unwrap();
+            let lines: Vec<&str> = source.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let Some((id, value)) = line.split_once(" = ") else { continue };
+                if !(id.starts_with("tip-") && id.ends_with("-text")) || value.is_empty() {
+                    continue;
+                }
+                let next = lines.get(i + 1).copied().unwrap_or("");
+                let goes_on = next.is_empty() && lines.get(i + 2).is_some_and(|l| l.starts_with(' '));
+                assert!(!next.starts_with(' ') && !goes_on, "{lang}.ftl:{}: {id} goes on in the lines after it", i + 1);
+            }
+        }
+    }
+
     /// The names of the pictures of a language.
     fn names(lang: &str) -> Vec<&'static str> {
         let mut names: Vec<_> = PICTURES.iter().filter(|p| p.0 == lang).map(|p| p.1).collect();

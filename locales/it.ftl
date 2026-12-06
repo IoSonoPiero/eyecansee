@@ -2695,10 +2695,10 @@ pano-sphere-hint = Mostra il panorama da dentro: trascina per guardarti intorno 
 tip-pano-title = Panorami a 360°
 tip-pano-text =
     Un panorama a 360°, da un drone o da una fotocamera a 360°, si apre nel visore visto da dentro: trascina per guardarti intorno, ingrandisci con la rotellina o con **+** e **−**.
-tip-filter-title = Trovare un file dal nome
-tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia così, **↓** e **↑** per i successivi. **Ctrl + I** mostra solo i file il cui nome contiene ciò che scrivi, o corrisponde a uno schema come `*.jpg`; **Esc** mostra di nuovo tutto.
 
     { "**" }P**, o **Foto piatta** in basso a sinistra, lo mostra piatto; di nuovo **P** e torna la vista a 360°.
+tip-filter-title = Trovare un file dal nome
+tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia così, **↓** e **↑** per i successivi. **Ctrl + I** mostra solo i file il cui nome contiene ciò che scrivi, o corrisponde a uno schema come `*.jpg`; **Esc** mostra di nuovo tutto.
 tip-drag-title = Trascina i file su una cartella
 tip-drag-text = Trascina i file selezionati su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostati, su un altro vengono copiati. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.
 tip-player-title = Velocità e capitoli
