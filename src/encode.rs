@@ -1,6 +1,6 @@
 //! Encoding an image again in another format, without the interface: every option each encoder
 //! offers is there: libjpeg-turbo for JPEG, `image` for PNG, GIF, BMP and QOI, libwebp for WebP,
-//! ravif for AVIF, `tiff` for TIFF, `image` for ICO, TGA, PNM, OpenEXR, Radiance HDR and Farbfeld. Writing back over the original: `save_back`.
+//! ravif for AVIF, FFmpeg and libheif for HEIC (`heic_write`), `tiff` for TIFF, `image` for ICO, TGA, PNM, OpenEXR, Radiance HDR and Farbfeld. Writing back over the original: `save_back`.
 
 
 pub mod density;
@@ -18,14 +18,17 @@ use crate::encoders;
 use crate::meta_strip::Keep;
 use crate::transform::Turn;
 
-/// Output formats, all with encoders in the program. No HEIC (patents) and no JPEG XL (no
-/// encoder yet).
+/// Output formats, all with encoders in the program but HEIC, whose HEVC encoder is FFmpeg's
+/// (patents, `heic_write`). No JPEG XL (no encoder yet).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
     Jpeg,
     Png,
     Webp,
     Avif,
+    /// Not in `ALL` yet: the list shows it once it is greyed without FFmpeg (#388).
+    #[allow(dead_code, reason = "wired to Save as and Convert in the next commit (#388)")]
+    Heic,
     Tiff,
     Bmp,
     Gif,
@@ -65,6 +68,7 @@ impl Format {
             Format::Png => "png",
             Format::Webp => "webp",
             Format::Avif => "avif",
+            Format::Heic => "heic",
             Format::Tiff => "tif",
             Format::Bmp => "bmp",
             Format::Gif => "gif",
@@ -84,6 +88,7 @@ impl Format {
             Format::Png => "PNG",
             Format::Webp => "WebP",
             Format::Avif => "AVIF",
+            Format::Heic => "HEIC",
             Format::Tiff => "TIFF",
             Format::Bmp => "BMP",
             Format::Gif => "GIF",
@@ -97,10 +102,15 @@ impl Format {
         }
     }
 
-    /// Can keep the metadata (the others drop it): EXIF, colour profile and XMP in all five, IPTC
-    /// in JPEG, PNG and TIFF (in WebP and AVIF its fields go into the XMP).
+    /// Can keep the metadata (the others drop it): EXIF, colour profile and XMP in all six, IPTC
+    /// in JPEG, PNG and TIFF (in WebP, AVIF and HEIC its fields go into the XMP).
     pub fn holds_meta(self) -> bool {
-        matches!(self, Format::Jpeg | Format::Png | Format::Webp | Format::Avif | Format::Tiff)
+        matches!(self, Format::Jpeg | Format::Png | Format::Webp | Format::Avif | Format::Heic | Format::Tiff)
+    }
+
+    /// No place for IPTC, nor for a density outside the EXIF.
+    fn iptc_in_xmp(self) -> bool {
+        matches!(self, Format::Webp | Format::Avif | Format::Heic)
     }
 
     /// Of the metadata, keeps only the pixel density (with a unit), in its header: BMP. The
@@ -191,6 +201,10 @@ pub struct Options {
     pub avif_ten_bit: bool,
     /// RGB instead of YCbCr inside the file: larger, for graphics.
     pub avif_rgb: bool,
+    /// 0-100, as libheif's own encoders take it (x265's CRF (100 − quality) / 2).
+    pub heic_quality: u8,
+    /// 10 bits, when FFmpeg's encoder has them (`heic_write::Ready::ten_bit`).
+    pub heic_ten_bit: bool,
     pub tiff: TiffCompression,
     pub tiff_predictor: bool,
     /// GIF colour reduction: 1 fast … 30 best.
@@ -224,6 +238,8 @@ impl Default for Options {
             avif_speed: 6,
             avif_ten_bit: false,
             avif_rgb: false,
+            heic_quality: 50,
+            heic_ten_bit: false,
             tiff: TiffCompression::Lzw,
             tiff_predictor: true,
             gif_quality: 21,
@@ -438,7 +454,7 @@ impl Original {
         }
         let density = self.density.map(|d| if sideways { d.swapped() } else { d });
         if let Some(d) = density {
-            let with = density::set_exif(exif.clone(), d, matches!(format, Format::Webp | Format::Avif));
+            let with = density::set_exif(exif.clone(), d, format.iptc_in_xmp());
             // A JPEG's EXIF that its new directory makes too large (#217): first without the
             // thumbnail's bytes at its end, which the directory would follow (`meta::without_tail`).
             exif = match with {
@@ -448,8 +464,8 @@ impl Original {
         }
         let irb = self.irb.as_deref().and_then(crate::meta_write::fit_irb);
         let irb = if no_place { irb.and_then(|i| crate::meta_write::irb_without_place(&i)) } else { irb };
-        // WebP and AVIF have no place for IPTC: its fields go into the XMP.
-        let iim = if matches!(format, Format::Webp | Format::Avif) { irb.as_deref().and_then(crate::meta_write::iim) } else { None };
+        // WebP, AVIF and HEIC have no place for IPTC: its fields go into the XMP.
+        let iim = if format.iptc_in_xmp() { irb.as_deref().and_then(crate::meta_write::iim) } else { None };
         // The extended XMP of a JPEG joins the main packet, fitted and without the place as it; a
         // JPEG written splits it again when it is too large for one segment (`xmp_ext::split`).
         let ext = crate::meta_write::xmp_ext_packet(&self.xmp_ext);
@@ -496,6 +512,7 @@ impl Original {
             Format::Jpeg => return encoders::jpeg(&img, o, &b),
             Format::Webp => return encoders::webp(&img, o, &b),
             Format::Avif => return encoders::avif(&img, o, &b),
+            Format::Heic => return crate::heic_write::encode(&img, o, &b),
             Format::Tiff => encoders::tiff(&img, o, &b, &mut out).map_err(|e| e.to_string())?,
             Format::Png => {
                 let level = if o.png_level == 0 { png::CompressionType::Uncompressed } else { png::CompressionType::Level(o.png_level) };
@@ -554,7 +571,7 @@ pub(crate) fn profile_fits(icc: &[u8], grey: bool) -> bool {
 pub const ICO_SIDE: u32 = 256;
 
 /// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
-/// only PNG and TIFF take 16 bits; floating point (EXR, HDR) becomes 8 bits.
+/// only PNG and TIFF take 16 bits (and HEIC, for its 10); floating point (EXR, HDR) becomes 8 bits.
 /// The picture itself when its pixels are already those (audit 3.11: a copy of a large picture
 /// for nothing), otherwise the pixels made.
 fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {
@@ -585,6 +602,7 @@ fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {
             Cow::Owned(ImageRgb8(ImageRgba8(rgba).to_rgb8()))
         }
         Format::Png | Format::Tiff if deep || matches!(img, ImageLuma8(_)) => Cow::Borrowed(img),
+        Format::Heic if deep => Cow::Borrowed(img),
         Format::Png if matches!(img, ImageLumaA8(_) | ImageLumaA16(_)) => Cow::Borrowed(img),
         _ if alpha && format != Format::Jpeg => made(matches!(img, ImageRgba8(_)), &|| ImageRgba8(img.to_rgba8())),
         _ => made(matches!(img, ImageRgb8(_)), &|| ImageRgb8(img.to_rgb8())),
@@ -639,6 +657,12 @@ pub(crate) mod tests {
             enc.write_image::<tiff::encoder::colortype::RGB8>(img.width(), img.height(), img.to_rgb8().as_raw()).unwrap();
         }
         pages
+    }
+
+    /// An original with these metadata, as read from a file: the EXIF orientation set back to
+    /// upright, the pixels being upright (the HEIC tests).
+    pub(crate) fn original_with(image: DynamicImage, exif: Option<Vec<u8>>, icc: Option<Vec<u8>>, xmp: Option<Vec<u8>>, irb: Option<Vec<u8>>) -> Original {
+        Original::upright(image, exif, icc, xmp, irb)
     }
 
     fn read_meta(bytes: &[u8]) -> (Option<Vec<u8>>, Option<Vec<u8>>) {

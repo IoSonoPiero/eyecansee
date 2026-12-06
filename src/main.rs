@@ -100,6 +100,9 @@ mod gpu_start;
 mod grid;
 mod grid_bar;
 mod grid_keys;
+#[cfg(feature = "heif")]
+mod heic_plugin;
+mod heic_write;
 mod help;
 mod help_search;
 mod host_question;

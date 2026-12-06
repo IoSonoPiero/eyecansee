@@ -2192,6 +2192,7 @@ dependencies = [
  "kamadak-exif",
  "libc",
  "libheif-rs",
+ "libheif-sys",
  "libloading",
  "magick_rust",
  "md5",

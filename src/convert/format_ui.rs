@@ -54,6 +54,10 @@ pub(crate) fn format_options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, bi
             ui.checkbox(&mut o.avif_ten_bit, t("convert-ten-bit"));
             ui.checkbox(&mut o.avif_rgb, t("convert-avif-rgb"));
         }
+        Format::Heic => {
+            quality(ui, &mut o.heic_quality, t("convert-quality"));
+            ui.add_enabled(crate::heic_write::ready().is_some_and(|r| r.ten_bit), egui::Checkbox::new(&mut o.heic_ten_bit, t("convert-ten-bit")));
+        }
         Format::Tiff => tiff_options(ui, o, i18n),
         Format::Gif => {
             whole(ui, &mut o.gif_quality, 1..=30, t("convert-gif-quality"));

@@ -433,8 +433,14 @@ pub fn parse_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-fn downloaded() -> Option<PathBuf> {
+/// The downloaded component, when it is there.
+pub(crate) fn downloaded() -> Option<PathBuf> {
     crate::component::FFMPEG.as_ref().and_then(crate::component::path).filter(|p| p.is_file())
+}
+
+/// The system's `ffmpeg`, whatever it can do (HEIC needs an encoder, not the phones' decoders).
+pub(crate) fn system_path() -> Option<PathBuf> {
+    system().map(|s| s.path.clone())
 }
 
 /// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).
@@ -589,7 +595,7 @@ pub fn download_better(downloading: bool) -> bool {
 
 /// The longest wait for the probe of one encoder: a driver that hangs would keep the list
 /// "checking" (#274).
-const PROBE_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const PROBE_LIMIT: Duration = Duration::from_secs(10);
 
 /// Ten black frames through `encoder`, written nowhere, within `PROBE_LIMIT`.
 fn try_encoder(program: &Path, encoder: &str) -> bool {
@@ -737,7 +743,7 @@ fn lossy_lines(r: impl std::io::Read) -> impl Iterator<Item = String> {
 }
 
 /// Waits for `child`, asking `stop` every 100 ms; when it says so the child is killed.
-fn wait_or_stop(child: &mut Child, stop: impl Fn() -> bool) -> std::io::Result<ExitStatus> {
+pub(crate) fn wait_or_stop(child: &mut Child, stop: impl Fn() -> bool) -> std::io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -970,6 +976,9 @@ mod tests {
             }
         }
         copy_matrix(p, &dir, &mut runs, &mut failed);
+        // Saving photos as HEIC: their own options (`heic_plugin::args`), same rule.
+        #[cfg(feature = "heif")]
+        crate::heic_write::live::heic_matrix(&p.program, &mut runs, &mut failed);
         std::fs::remove_dir_all(&dir).unwrap();
         println!("{runs} runs, {} failed", failed.len());
         assert!(failed.is_empty(), "{}", failed.join("\n"));
