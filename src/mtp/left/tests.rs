@@ -6,7 +6,7 @@ const NOW: u64 = 2_000_000_000;
 const MB: u64 = 1 << 20;
 
 fn left(copy: &str, size: u64, began: u64) -> Left {
-    Left { serial: "TEST".into(), copy: copy.into(), size, original: "S/DCIM/a.mp4".into(), date: "2026-11-24T10:30:05".into(), began }
+    Left { serial: "TEST".into(), copy: copy.into(), size, original: "S/DCIM/a.mp4".into(), date: "2026-11-24T10:30:05".into(), began, lost: false }
 }
 
 fn there(size: u64) -> Seen {
@@ -173,6 +173,7 @@ fn c1_copies_left_removed_when_the_phone_is_seen_again() {
         original: format!("Internal storage/Download/{name}.mp4"),
         date: date.clone(),
         began,
+        lost: false,
     };
     // "a": under way when EyeCanSee was closed with Close EyeCanSee.
     let a = Flight::start(record("a", 3000, now));
@@ -200,6 +201,61 @@ fn c1_copies_left_removed_when_the_phone_is_seen_again() {
     let originals: Vec<_> = ["a", "b", "c", "d", "f"].iter().filter(|n| phone_files.has(&format!("Download/{n}.mp4"))).copied().collect();
     assert_eq!(originals, ["a", "b", "c", "d", "f"], "the originals stay");
     assert!(!phone_files.has("Pictures/.EyeCanSee-copy") && phone_files.has("Pictures/p.mp4"), "the hidden folder of a copy goes, the original stays");
+}
+
+/// T.1 (audit 6/12, Windows): a cancelled copy Windows lost (`LOST`, `UNSEEN`) is in none of
+/// Windows's listings until the phone is plugged in again (prova W5). Nothing at its name then is
+/// no proof it is gone: its record stays, and once the phone shows it whole it is removed. A copy
+/// left otherwise (the wait left, over, the phone gone) is shown by the phone's own listing:
+/// nothing there, the record goes, as before.
+#[test]
+fn t1_a_copy_windows_lost_stays_written_down_until_it_is_shown() {
+    let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = folder("t1-lost");
+    let file = dir.join(FILE_NAME);
+    let original = there(100 * MB);
+    for id in [unseen::LOST, unseen::UNSEEN, super::super::across::LEFT, "error-phone-timeout", "error-phone-disconnected"] {
+        let flight = Flight::start(Left { serial: "T1-LOST".into(), ..left("S/Download/a.mp4", 100 * MB, NOW - 60) });
+        let _ = landed_in(Some(&file), Err::<(), Error>((id, "S/DCIM/a.mp4".into())), Some(flight), true);
+        let written: Vec<Left> = read(&file).into_iter().filter(|l| l.serial == "T1-LOST").collect();
+        assert_eq!(written.len(), 1, "{id}: written down");
+        let l = &written[0];
+        let lost = [unseen::LOST, unseen::UNSEEN].contains(&id);
+        let absent = if lost { Verdict::Keep } else { Verdict::Forget };
+        assert_eq!(verdict(l, &Seen::Absent, &original, NOW), absent, "{id}: nothing in the listing");
+        assert_eq!(verdict(l, &there(100 * MB), &original, NOW), Verdict::Remove, "{id}: shown whole");
+        assert_eq!(verdict(l, &Seen::Absent, &original, l.began + MAX_AGE + 1), Verdict::Forget, "{id}: too old");
+        taken_in(&file, "T1-LOST", "S/Download/a.mp4");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// T.1 on mtp-rs's virtual phone: the copy Windows lost, not in the listing of the session where
+/// it was lost (the phone opened again after 30 s, or its folder left and opened again), stays
+/// written down; in a new session, with the phone showing it whole, it is removed and said.
+#[test]
+fn t1_a_copy_windows_lost_removed_once_shown() {
+    let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let phone_files = Virtual::new("t1-lost", &[("phone/Download/a.mp4", 3000), ("phone/DCIM/b.mp4", 1000)]);
+    let file = phone_files.root.join(FILE_NAME);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let date = match rt.block_on(Phone::new(&phone_files.serial).seen("Internal storage/Download/a.mp4")).0 {
+        Seen::There(3000, date) => date,
+        seen => panic!("the original as the phone shows it: {seen:?}"),
+    };
+    let copy = "Internal storage/DCIM/a.mp4";
+    let flight = Flight::start(Left::new(&phone_files.serial, copy.into(), ("Internal storage/Download/a.mp4", 3000, date)));
+    let _ = landed_in(Some(&file), Err::<(), Error>((unseen::LOST, "Internal storage/Download/a.mp4".into())), Some(flight), true);
+    let (said, kept) = rt.block_on(Phone::new(&phone_files.serial).tidy_in(&file, now()));
+    assert!(said.is_empty(), "nothing done: {said:?}");
+    assert!(kept, "the copy Windows does not show stays written down");
+    // Plugged in again: the phone shows the copy, whole.
+    std::fs::copy(phone_files.root.join("phone/Download/a.mp4"), phone_files.root.join("phone/DCIM/a.mp4")).unwrap();
+    let (said, kept) = rt.block_on(Phone::new(&phone_files.serial).tidy_in(&file, now()));
+    drop(rt);
+    assert_eq!(said, [Tidied::Removed(copy.into())]);
+    assert!(!kept, "nothing left to look at");
+    assert!(!phone_files.has("DCIM/a.mp4") && phone_files.has("Download/a.mp4"), "the copy removed, the original stays");
 }
 
 /// C1 on a real phone: a big copy inside its internal storage, made by the phone, cancelled and

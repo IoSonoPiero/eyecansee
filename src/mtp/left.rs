@@ -19,7 +19,8 @@
 //!   `MAX_AGE`.
 //!
 //! A place that cannot be read (the phone busy, its memory card out) keeps the record for the
-//! next time; only a reading that works without the file forgets it.
+//! next time; only a reading that works without the file forgets it, never for a copy Windows
+//! lost (`Left::lost`), which its listings show only once the phone is plugged in again.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -55,11 +56,15 @@ pub(super) struct Left {
     pub date: String,
     /// When the copy started, in Unix seconds.
     pub began: u64,
+    /// Windows lost it (`unseen::LOST`, `UNSEEN`): its listings do not show it until the phone is
+    /// plugged in again (prova W5), so nothing at its name is no proof it is gone (audit 6/12, T.1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
 }
 
 impl Left {
     pub(super) fn new(serial: &str, copy: String, (original, size, date): (&str, u64, String)) -> Self {
-        Left { serial: serial.to_string(), copy, size, original: original.to_string(), date, began: now() }
+        Left { serial: serial.to_string(), copy, size, original: original.to_string(), date, began: now(), lost: false }
     }
 }
 
@@ -95,6 +100,7 @@ pub(super) fn verdict(l: &Left, copy: &Seen, original: &Seen, now: u64) -> Verdi
     }
     let size = match copy {
         Seen::Unread => return Verdict::Keep,
+        Seen::Absent if l.lost => return Verdict::Keep,
         Seen::Absent => return Verdict::Forget,
         Seen::There(size, _) if *size > l.size => return Verdict::Forget,
         Seen::There(size, _) => *size,
@@ -269,7 +275,7 @@ fn landed_in<T>(file: Option<&Path>, r: Result<T, Error>, flight: Option<Flight>
         && may_finish(e)
         && let Some(l) = flight.land()
     {
-        remember_in(file, l);
+        remember_in(file, Left { lost: [unseen::LOST, unseen::UNSEEN].contains(&e.0), ..l });
     }
     r
 }
