@@ -1,0 +1,207 @@
+//! PDFs in the viewer (#396): the first page comes as a picture (`Loader::load_full`), the
+//! others are drawn when turned to, one at a time, in the same texture. Page Down and Page Up
+//! turn them, as the pages of a TIFF (`frames_view`), and past the last or before the first go to
+//! the next or previous file; a small bar over the page has the arrows and "Page 3 / 12". The
+//! logic is in `pdf.rs`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use eframe::egui::{self, Color32, Key, Modifiers};
+
+use crate::App;
+use crate::icons::Line;
+use crate::pdf::{Doc, Got, Place, Turn};
+
+#[derive(Default)]
+pub(crate) struct State {
+    /// The PDFs read for the viewer (and around it), by path, with the page shown of each.
+    docs: HashMap<String, (Arc<Doc>, Place)>,
+}
+
+impl State {
+    /// Only those of `paths` (the viewer's neighbours): the copies of the others go.
+    pub(crate) fn keep_only(&mut self, paths: &[&String]) {
+        self.docs.retain(|p, _| paths.contains(&p));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.docs.clear();
+    }
+}
+
+impl App {
+    /// The path of the file open in the viewer, when it is a PDF read with its pages.
+    fn pdf_open(&self) -> Option<String> {
+        let path = &self.files().get(self.viewing?)?.path;
+        self.pdf.docs.contains_key(path).then(|| path.clone())
+    }
+
+    pub(crate) fn on_pdf(&mut self, ctx: &egui::Context, got: Got) {
+        match got {
+            // Read again (another time in the viewer): from the first page, which `Loaded` brings.
+            Got::Doc(path, doc) => {
+                self.pdf.docs.insert(path, (doc, Place::default()));
+            }
+            Got::Page { path, page, image } => self.pdf_page_arrived(ctx, &path, page, image),
+        }
+    }
+
+    /// A page drawn: in the texture of its file when it is still the one asked last, fitted to
+    /// the window, as another page of a TIFF. One that could not be drawn is said in the bar.
+    fn pdf_page_arrived(&mut self, ctx: &egui::Context, path: &str, page: u32, image: Result<egui::ColorImage, String>) {
+        let Some((_, place)) = self.pdf.docs.get_mut(path) else { return };
+        if !place.arrived(page, image.as_ref().map(|_| ()).map_err(Clone::clone)) {
+            return;
+        }
+        match image {
+            Ok(image) => {
+                let index = self.files().iter().position(|f| f.path == path);
+                if let Some(Ok(tex)) = index.and_then(|i| self.full.get_mut(&i)) {
+                    tex.set(ctx, Arc::new(image));
+                }
+                if index.is_some() && index == self.viewing {
+                    self.zoom = None;
+                }
+            }
+            Err(e) => log!("page {page} of {path:?}: {e}"),
+        }
+        ctx.request_repaint();
+    }
+
+    /// Turns the page of the PDF open (`down`: Page Down); false past the first or the last.
+    fn pdf_turn(&mut self, down: bool) -> bool {
+        let Some(path) = self.pdf_open() else { return false };
+        let Some((doc, place)) = self.pdf.docs.get_mut(&path) else { return false };
+        match place.turn(doc.pages, down) {
+            Some(Turn::Draw(page)) => {
+                let doc = doc.clone();
+                if let Some(loader) = &self.loader {
+                    loader.pdf_page(path, doc, page);
+                }
+                true
+            }
+            Some(Turn::Back) => true,
+            None => false,
+        }
+    }
+
+    /// Page Down and Page Up on a PDF of several pages: its pages, taken from the input so that
+    /// `viewer_keys` does not see them, only while there is a page to go to.
+    pub(crate) fn pdf_keys(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.pdf_open() else { return };
+        let Some((doc, place)) = self.pdf.docs.get(&path) else { return };
+        let (going, pages) = (place.going(), doc.pages);
+        let down = ctx.input_mut(|i| match () {
+            _ if going + 1 < pages && i.consume_key(Modifiers::NONE, Key::PageDown) => Some(true),
+            _ if going > 0 && i.consume_key(Modifiers::NONE, Key::PageUp) => Some(false),
+            _ => None,
+        });
+        if let Some(down) = down {
+            self.pdf_turn(down);
+            ctx.request_repaint();
+        }
+    }
+
+    /// The page of the PDF open, for the status bar and the bar over it: the page the viewer is
+    /// going to (from 1) and how many there are; none for a PDF of one page.
+    pub(crate) fn pdf_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
+        let (doc, place) = self.pdf.docs.get(path).filter(|_| self.pdf_open().as_deref() == Some(path))?;
+        (doc.pages > 1).then_some(("frames-page", (place.going() as usize + 1, doc.pages as usize)))
+    }
+
+    /// The bar over the bottom of the open PDF, as the one of a TIFF's pages: the arrows, the page,
+    /// while it is drawn a spinner, and why a page could not be drawn.
+    pub(crate) fn pdf_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(path) = self.pdf_open() else { return };
+        let Some((id, (n, pages))) = self.pdf_status(&path) else { return };
+        let Some((_, place)) = self.pdf.docs.get(&path) else { return };
+        let (drawing, failed) = (place.wanted.is_some(), place.failed.as_ref().map(|e| self.i18n.load_error(e)));
+        let light = Color32::from_gray(225);
+        let area = egui::Area::new(egui::Id::unique("pdf-bar")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 12.0));
+        let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).corner_radius(6.0).inner_margin(6.0);
+        let i18n = &self.i18n;
+        let turn = area
+            .show(ui.ctx(), |ui| {
+                frame
+                    .show(ui, |ui| {
+                        crate::theme::on_dark(ui);
+                        ui.horizontal(|ui| {
+                            let button = |ui: &mut egui::Ui, icon, tip: &str, on: bool| ui.add_enabled(on, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, light)).fill(Color32::TRANSPARENT)).on_hover_text(i18n.t(tip)).clicked();
+                            let back = button(ui, Line::Back, "frames-page-prev", n > 1);
+                            crate::frames_view::counter(ui, i18n, id, (n, pages), |s| egui::RichText::new(s).color(light).monospace());
+                            let on = button(ui, Line::Forward, "frames-page-next", n < pages);
+                            if drawing {
+                                ui.add(egui::Spinner::new().color(light));
+                            }
+                            if let Some(e) = &failed {
+                                ui.label(egui::RichText::new(e).color(light));
+                            }
+                            if back { Some(false) } else { on.then_some(true) }
+                        })
+                        .inner
+                    })
+                    .inner
+            })
+            .inner;
+        if let Some(down) = turn {
+            self.pdf_turn(down);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::Key;
+
+    use crate::App;
+    use crate::audit_family_1::{Harness, folder, own_folder_with};
+    use crate::pdf::fake;
+
+    /// Where the viewer is in `path`: the page shown, the one being drawn, whether one failed.
+    fn place(a: &App, path: &str) -> Option<(u32, Option<u32>, bool)> {
+        a.pdf.docs.iter().find(|(p, _)| p.ends_with(path)).map(|(_, (_, p))| (p.at, p.wanted, p.failed.is_some()))
+    }
+
+    /// #396: with the engine a PDF is in the grid with its thumbnail, and opens in the viewer on
+    /// its first page; Page Down and Page Up turn its pages, a page that cannot be drawn is said,
+    /// past the last page Page Down goes to the next file and Page Up comes back. Out of the
+    /// slideshow, of Save as… and of the editor.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_pdf_in_the_grid_and_its_pages_in_the_viewer() {
+        if own_folder_with("pdf_view::tests::a_pdf_in_the_grid_and_its_pages_in_the_viewer", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-396", &["a.png", "c.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, Some(2))).unwrap();
+        let mut h = Harness::new(&dir);
+        let names: Vec<String> = h.app.files().iter().map(|f| f.path.rsplit('/').next().unwrap().to_string()).collect();
+        assert_eq!(names, ["a.png", "b.pdf", "c.png"]);
+        h.until(|a| matches!(a.thumbs.get(&1), Some(Ok(_))), "the PDF's thumbnail");
+        let b = h.app.files()[1].path.clone();
+        assert!(!crate::slideshow::in_show(&b), "a PDF in the slideshow");
+        assert_eq!(crate::selection::kind(&b), crate::selection::Kind::Document);
+
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && place(a, "b.pdf").is_some(), "the PDF shown");
+        assert_eq!(h.app.pdf_status(&b), Some(("frames-page", (1, 3))));
+        assert!(h.app.save_as_off().is_some() && h.app.edit_off(None).is_some(), "Save as… or the editor on a PDF");
+        assert!(h.app.turn_fits(crate::transform::Op::Cw).is_none(), "Ctrl + R on a PDF");
+        assert_eq!(h.app.keys_hint(1), Some("hint-pdf"));
+
+        h.key(Key::PageDown);
+        h.until(|a| place(a, "b.pdf") == Some((1, None, false)), "page 2 drawn");
+        assert_eq!(h.app.pdf_status(&b), Some(("frames-page", (2, 3))));
+        h.key(Key::PageDown);
+        h.until(|a| place(a, "b.pdf") == Some((2, None, true)), "page 3 said not drawn");
+        h.key(Key::PageDown);
+        h.until(|a| a.viewing == Some(2), "past the last page: the next file");
+        h.key(Key::PageUp);
+        h.until(|a| a.viewing == Some(1), "back to the PDF");
+        h.key(Key::PageUp);
+        h.until(|a| place(a, "b.pdf") == Some((1, None, false)), "page 2 again");
+        assert_eq!(h.app.viewing, Some(1));
+    }
+}

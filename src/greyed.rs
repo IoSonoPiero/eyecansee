@@ -70,6 +70,8 @@ pub(crate) fn save_as_id(shown: Option<Kind>, saved: usize, frame: bool) -> Opti
         Some(Kind::Video) if frame => None,
         Some(Kind::Video) => Some("off-save-frame-wait"),
         Some(Kind::Audio) => Some("off-save-as-played"),
+        // A PDF: not yet (#396).
+        Some(Kind::Document) => Some("off-no-kind"),
         Some(_) => None,
         None if saved == 1 => None,
         None => Some("tb-off-one-picture"),

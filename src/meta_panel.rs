@@ -258,6 +258,16 @@ impl App {
         });
     }
 
+    /// The frame or page shown of the open file, for the status bar: an animation's, a TIFF's or
+    /// a PDF's (#396).
+    fn place_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
+        #[cfg(feature = "pdf")]
+        if let Some(place) = self.pdf_status(path) {
+            return Some(place);
+        }
+        self.frames_status(path)
+    }
+
     /// Status bar of the viewer, like the grid's: name, position, pixels, size on disk, date
     /// taken (or modified, without EXIF or with the metadata boxes closed).
     /// The Keys button (`keys_window`), on a CAD drawing with layers the Layers button, and while
@@ -311,7 +321,7 @@ impl App {
                 ui.separator();
                 ui.label(self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]));
                 zoom_on = true;
-                if let Some((id, place)) = self.frames_status(&f.path) {
+                if let Some((id, place)) = self.place_status(&f.path) {
                     ui.separator();
                     crate::frames_view::counter(ui, &self.i18n, id, place, egui::RichText::new);
                 }

@@ -19,7 +19,12 @@ use crate::video_read::{slow_video, video_input_copied, video_meta, video_still,
 use trash_folders::{drop_left_trash, trash_contents};
 
 mod msg;
+#[cfg(feature = "pdf")]
+mod pdf_load;
 mod trash_folders;
+
+#[cfg(feature = "pdf")]
+pub(crate) use pdf_load::thumbnail as pdf_thumbnail;
 
 pub(crate) use msg::replaced;
 pub use msg::Msg;
@@ -534,6 +539,9 @@ impl Loader {
             // No EXIF in videos, and they are not read whole.
             let meta = if decode::is_played(&path) {
                 video_meta(&op, &path).await
+            } else if decode::is_pdf(&path) {
+                // Not a photo: its details are not looked for in it (#396).
+                Ok(None)
             } else {
                 let sidecar = crate::sidecar::read(&op, &path).await;
                 match crate::meta_read::read(&op, &path, file.size).await {
@@ -562,48 +570,54 @@ impl Loader {
                 return;
             }
             // A video is not read whole: libmpv opens it.
-            let image = if decode::is_played(&path) {
-                let _place = if slow_video(&op, &path) { SLOW.acquire().await.ok() } else { None };
-                match op.size(&path).await {
-                    Ok(size) => video_still(&op, &path, size, 0).await.map(decode::to_color_image),
-                    Err(e) => Err(with_id(e)),
+            let image = match () {
+                _ if decode::is_played(&path) => {
+                    let _place = if slow_video(&op, &path) { SLOW.acquire().await.ok() } else { None };
+                    match op.size(&path).await {
+                        Ok(size) => video_still(&op, &path, size, 0).await.map(decode::to_color_image),
+                        Err(e) => Err(with_id(e)),
+                    }
                 }
-            } else {
-                let (tx, ctx) = (tx.clone(), ctx.clone());
-                let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
-                match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || {
-                        if crate::cad::is_cad(&path) {
-                            let drawing = Arc::new(crate::cad::read_with(&bytes, &path, &sibling)?);
-                            let image = decode::cad_render(&drawing, decode::CAD_SIDE, None)?;
-                            let _ = tx.send(Msg::Drawing { generation, index, drawing });
+                // A PDF is drawn by the engine, from its file (#396).
+                #[cfg(feature = "pdf")]
+                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &path, &tx, &ctx).await,
+                _ => {
+                    let (tx, ctx) = (tx.clone(), ctx.clone());
+                    let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
+                    match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || {
+                            if crate::cad::is_cad(&path) {
+                                let drawing = Arc::new(crate::cad::read_with(&bytes, &path, &sibling)?);
+                                let image = decode::cad_render(&drawing, decode::CAD_SIDE, None)?;
+                                let _ = tx.send(Msg::Drawing { generation, index, drawing });
+                                ctx.request_repaint();
+                                return Ok(decode::to_color_image(image::DynamicImage::ImageRgba8(image)));
+                            }
+                            if !crate::model::is_model(&path) {
+                                if crate::edit::save::animated(&bytes, &path) {
+                                    let _ = tx.send(Msg::Animated(path.clone()));
+                                    frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());
+                                }
+                                if let Some(start) = crate::motion::video_start(&bytes) {
+                                    let _ = tx.send(Msg::Motion(path.clone(), Arc::new(bytes[start..].to_vec())));
+                                }
+                                // Also when it is none: a file written again without its tags (a panorama
+                                // saved upside down) loses the one read before (audit 27/11 V.3).
+                                let _ = tx.send(Msg::Pano(path.clone(), crate::pano::detect(&bytes)));
+                                return decode::decode(&bytes, &path);
+                            }
+                            let mesh = Arc::new(crate::occt::from_file(local, || crate::model::parse_with(&bytes, &path, &sibling))?);
+                            // Shown only until the viewer's graphics card takes over (and in the slideshow):
+                            // small, so that preparing the neighbours does not take every core while turning.
+                            let image = crate::render3d::render(&mesh, &Default::default(), 960, 720, 2);
+                            let _ = tx.send(Msg::Mesh { generation, index, mesh });
                             ctx.request_repaint();
-                            return Ok(decode::to_color_image(image::DynamicImage::ImageRgba8(image)));
-                        }
-                        if !crate::model::is_model(&path) {
-                            if crate::edit::save::animated(&bytes, &path) {
-                                let _ = tx.send(Msg::Animated(path.clone()));
-                                frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());
-                            }
-                            if let Some(start) = crate::motion::video_start(&bytes) {
-                                let _ = tx.send(Msg::Motion(path.clone(), Arc::new(bytes[start..].to_vec())));
-                            }
-                            // Also when it is none: a file written again without its tags (a panorama
-                            // saved upside down) loses the one read before (audit 27/11 V.3).
-                            let _ = tx.send(Msg::Pano(path.clone(), crate::pano::detect(&bytes)));
-                            return decode::decode(&bytes, &path);
-                        }
-                        let mesh = Arc::new(crate::occt::from_file(local, || crate::model::parse_with(&bytes, &path, &sibling))?);
-                        // Shown only until the viewer's graphics card takes over (and in the slideshow):
-                        // small, so that preparing the neighbours does not take every core while turning.
-                        let image = crate::render3d::render(&mesh, &Default::default(), 960, 720, 2);
-                        let _ = tx.send(Msg::Mesh { generation, index, mesh });
-                        ctx.request_repaint();
-                        Ok(decode::to_color_image(image::DynamicImage::ImageRgba8(image)))
-                    })
-                    .await
-                    .unwrap_or_else(|e| Err(e.to_string())),
-                    Err(e) => Err(e.message(with_id)),
+                            Ok(decode::to_color_image(image::DynamicImage::ImageRgba8(image)))
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string())),
+                        Err(e) => Err(e.message(with_id)),
+                    }
                 }
             };
             // Its halved copies made here, not on the window's thread (`mipmap`).

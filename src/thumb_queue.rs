@@ -166,7 +166,7 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<cra
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
-    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) {
+    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) {
         return Some(Default::default());
     }
     if decode::is_played(path) {
@@ -273,6 +273,11 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     // The same for a file only the additional formats open, before they are downloaded (#389).
     if crate::magick_addon::needs(&file.path) {
         return Err(crate::decode::MAGICK_MISSING.into());
+    }
+    // A PDF: its first page, drawn by the engine from its file (#396).
+    #[cfg(feature = "pdf")]
+    if decode::is_pdf(&file.path) {
+        return crate::loader::pdf_thumbnail(op, base, file).await;
     }
     let picture = !crate::model::is_model(&file.path) && !crate::cad::is_cad(&file.path);
     // Given back once the thumbnail is made and its bytes are gone.

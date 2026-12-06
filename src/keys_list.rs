@@ -150,6 +150,8 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
         // No turns, no frames and no saves on a sound (#331).
         _ if crate::decode::is_audio(path) => "hint-audio",
         _ if crate::decode::is_played(path) => "hint-video",
+        // Its pages, no turns, edits or saves yet (#396).
+        _ if crate::decode::is_pdf(path) => "hint-pdf",
         _ if sphere => "hint-pano",
         _ => "hint-image",
     }
@@ -203,6 +205,7 @@ fn screen_title(id: &str) -> Option<&'static str> {
         "hint-audio" => "keys-screen-audio",
         "hint-model" => "keys-screen-model",
         "hint-cad" | "hint-cad-layouts" => "keys-screen-cad",
+        "hint-pdf" => "keys-screen-pdf",
         "hint-dup" => "keys-screen-dup",
         _ if id.starts_with("hint-measure-") => "keys-screen-measure",
         _ if id.starts_with("hint-edit-") => "keys-screen-editor",

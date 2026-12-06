@@ -1,0 +1,69 @@
+//! PDFs read in the background (#396): the first page for a thumbnail and for the viewer, the
+//! other pages when the viewer turns to them. The engine blocks: called on blocking threads.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use eframe::egui::{ColorImage, Context};
+
+use super::{Loader, Msg, THUMB_SIDE, with_id};
+use crate::pdf::{Doc, Got, OnDisk, PAGE_SIDE, picture};
+use crate::source::{File, Store};
+
+/// What the engine is given of the PDF at `path`: the file of this computer where it is (not
+/// through gvfs, `occt::local`), otherwise its bytes, to copy (`for_engine`).
+async fn read(op: &Store, path: &str) -> Result<Result<PathBuf, Vec<u8>>, crate::source::Error> {
+    match crate::occt::local(op, path) {
+        Some(local) => Ok(Ok(local)),
+        None => op.read(path).await.map(Err),
+    }
+}
+
+/// The PDF as the engine reads it, from `read`: on a blocking thread (a copy is written).
+fn for_engine(read: Result<PathBuf, Vec<u8>>) -> Result<OnDisk, String> {
+    match read {
+        Ok(local) => Ok(OnDisk::local(local)),
+        Err(bytes) => OnDisk::copy(&bytes),
+    }
+}
+
+/// The first page of the PDF at `path` for the viewer; the PDF itself, with its pages and its
+/// copy kept while it is open, goes to the viewer before it (`Got::Doc`).
+pub(super) async fn first_page(op: &Store, path: &str, tx: &Sender<Msg>, ctx: &Context) -> Result<ColorImage, String> {
+    let read = read(op, path).await.map_err(with_id)?;
+    let (tx, ctx, path) = (tx.clone(), ctx.clone(), path.to_string());
+    tokio::task::spawn_blocking(move || {
+        let (first, doc) = for_engine(read)?.opened()?;
+        let _ = tx.send(Msg::Pdf(Got::Doc(path, Arc::new(doc))));
+        ctx.request_repaint();
+        Ok(first)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
+}
+
+/// The thumbnail of a PDF, its first page, saved in the cache as the others are.
+pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<ColorImage, String> {
+    let read = read(op, &file.path).await.map_err(|(_, detail)| format!("{}{detail}", crate::thumb_queue::NOT_TRIED))?;
+    let base = base.to_string();
+    tokio::task::spawn_blocking(move || {
+        let img = image::DynamicImage::ImageRgba8(for_engine(read)?.page(0, THUMB_SIDE)?);
+        crate::thumbcache::save(&base, &file, &img);
+        Ok(crate::decode::to_color_image(img))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
+}
+
+impl Loader {
+    /// Page `page` of the PDF `doc` open in the viewer at `path`, sent as `Got::Page`.
+    pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn_blocking(move || {
+            let image = doc.file.page(page, PAGE_SIDE).map(picture);
+            let _ = tx.send(Msg::Pdf(Got::Page { path, page, image }));
+            ctx.request_repaint();
+        });
+    }
+}

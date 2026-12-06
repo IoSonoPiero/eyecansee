@@ -154,6 +154,8 @@ impl App {
             editor: None,
             animated: Default::default(),
             frames: Default::default(),
+            #[cfg(feature = "pdf")]
+            pdf: Default::default(),
             motion: Default::default(),
             pano: Default::default(),
             duplicates: None,

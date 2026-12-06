@@ -70,6 +70,9 @@ pub enum Msg {
     Animated(String),
     /// The frames or pages of such an image, to play or turn in the viewer (`frames::read`).
     Frames(String, Arc<crate::frames::Sequence>),
+    /// A PDF read for the viewer, or one of its pages (#396).
+    #[cfg(feature = "pdf")]
+    Pdf(crate::pdf::Got),
     /// The subtitle files beside a video on a phone or a server, copied for its player (#193):
     /// the video's path, the copies with what their names say.
     Subtitles(String, Vec<(std::path::PathBuf, crate::subtitle_files::Beside)>),

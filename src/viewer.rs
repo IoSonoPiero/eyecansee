@@ -136,6 +136,9 @@ impl App {
         self.measure_keys(ctx);
         // Space on an animation, Page Up and Down on pages: theirs, taken before the keys below.
         self.frames_keys(ctx);
+        // Page Up and Down on a PDF of several pages: its pages (#396).
+        #[cfg(feature = "pdf")]
+        self.pdf_keys(ctx);
         // Space on a Motion Photo plays its video, which then has the keys of a video.
         self.motion_keys(ctx);
         // P on a 360° panorama: the flat picture, and back.
@@ -275,6 +278,8 @@ impl App {
         }
         self.full.clear();
         self.frames.read.clear();
+        #[cfg(feature = "pdf")]
+        self.pdf.clear();
         self.motion.read.clear();
         self.pano.read.clear();
         self.model.meshes.clear();
@@ -352,6 +357,8 @@ impl App {
         self.model.cad.drawings.retain(|p, _| paths.contains(&p));
         self.model.cad.keep_only(&paths);
         self.frames.read.retain(|p, _| paths.contains(&p));
+        #[cfg(feature = "pdf")]
+        self.pdf.keep_only(&paths);
         self.motion.read.retain(|p, _| paths.contains(&p));
         self.pano.read.retain(|p, _| paths.contains(&p));
     }
@@ -391,6 +398,8 @@ impl App {
                 self.zoom_view(ui, &response, &tex, current, held);
             }
             self.frames_bar(ui, rect);
+            #[cfg(feature = "pdf")]
+            self.pdf_bar(ui, rect);
             self.motion_bar(ui, rect);
             self.pano_bar(ui, rect);
             // While measuring a double click closes an area; not while the drawing is read (again).

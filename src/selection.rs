@@ -124,6 +124,9 @@ pub(crate) enum Kind {
     Audio,
     Model,
     Drawing,
+    /// A PDF (`decode::is_pdf`, #396): only seen for now, with its thumbnail; no entry works on it
+    /// yet (no slideshow, turn, edit, convert or Save as…).
+    Document,
     /// Chosen together with files: no entry for files works on it, it is left out as the other
     /// kinds are ("*", and named in the message at the end).
     Folder,
@@ -140,6 +143,8 @@ pub(crate) fn kind(path: &str) -> Kind {
         Kind::Model
     } else if crate::cad::is_cad(path) {
         Kind::Drawing
+    } else if crate::decode::is_pdf(path) {
+        Kind::Document
     } else {
         Kind::Picture
     }
@@ -150,7 +155,7 @@ pub(crate) const PLAYED: &[Kind] = &[Kind::Picture, Kind::Video];
 /// Convert…: audio files too (#120).
 pub(crate) const CONVERTED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio];
 /// Every kind has a thumbnail: an audio file its cover (or the note).
-pub(crate) const THUMBED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio, Kind::Model, Kind::Drawing];
+pub(crate) const THUMBED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio, Kind::Model, Kind::Drawing, Kind::Document];
 
 /// Copy with the metadata…: videos only, a picture already keeps its metadata in its own file.
 pub(crate) const META_COPIED: &[Kind] = &[Kind::Video];

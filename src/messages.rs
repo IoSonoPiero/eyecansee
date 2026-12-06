@@ -101,6 +101,8 @@ impl App {
                 Msg::Frames(path, seq) => {
                     self.frames.read.insert(path, seq);
                 }
+                #[cfg(feature = "pdf")]
+                Msg::Pdf(got) => self.on_pdf(ctx, got),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
                 Msg::Motion(path, video) => {
                     self.motion.read.insert(path, video);

@@ -31,12 +31,23 @@ pub(crate) fn new_private(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Whether `name`, in the temporary folder, is one of the app's temporary files: the copies of
-/// videos (`video_read`) and of CAD models (`occt`), FFmpeg's files (`ffmpeg_files::temp`, also
+/// videos (`video_read`), of CAD models (`occt`) and of PDFs (`pdf`), FFmpeg's files (`ffmpeg_files::temp`, also
 /// for a turned video) and the clip of the card's probe (`ffmpeg::try_card`). The test copy has
 /// its own names.
 fn old(name: &str) -> bool {
     let ffmpeg = ["in", "out", "turn", "card"].iter().any(|what| name.starts_with(&format!("{}-{what}-", crate::test_copy::NAME)));
-    ffmpeg || (name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp")) || name.starts_with(&crate::occt::temp_prefix())
+    ffmpeg || (name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp")) || name.starts_with(&crate::occt::temp_prefix()) || pdf_copy(name)
+}
+
+/// A copy of a PDF for its engine (`pdf::OnDisk`, #396).
+fn pdf_copy(name: &str) -> bool {
+    #[cfg(feature = "pdf")]
+    return name.starts_with(&crate::pdf::temp_prefix());
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = name;
+        false
+    }
 }
 
 /// At start (after `single::start`, so no other copy of the app is using them): the copies a
@@ -104,6 +115,14 @@ mod tests {
         let (gone, kept) = (old.iter().all(|f| !f.exists()), others.iter().all(|f| f.exists()));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(gone && kept);
+    }
+
+    /// A copy of a PDF for its engine left by a run closed by force goes at start too (#396).
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn old_pdf_copies_removed() {
+        assert!(old(&format!("{}123-00ff.pdf", crate::pdf::temp_prefix())));
+        assert!(!old("pdf-123-00ff.pdf") && !old("contract.pdf"));
     }
 
     /// #190 (audit 4.15 b): FFmpeg's temporary files (the copy of an original, a new file, a
