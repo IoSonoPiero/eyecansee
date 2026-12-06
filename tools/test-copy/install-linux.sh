@@ -46,7 +46,8 @@ RUN
         "$(cat VERSION)" "$(git branch --show-current)" "$commit" "$(date '+%Y-%m-%d %H:%M %Z')" > "$DIR/BUILD.txt"
     # The types of the published app, so that "Open with" offers the test copy (Piero, 23/11/2026);
     # not folders, which stay with the file manager. It becomes the default only when chosen.
-    # StartupWMClass = app id (test_copy::NAME).
+    # StartupWMClass = app id (test_copy::NAME). StartupNotify: without it GLib hands no Wayland
+    # activation token and the window opened from the dock can stay behind (6/12/2026).
     mime=$(grep '^MimeType=' assets/eyecansee.desktop | sed 's|inode/directory;||')
     mkdir -p "$(dirname "$DESKTOP")"
     cat > "$DESKTOP" <<DESK
@@ -57,6 +58,7 @@ Comment=Private test copy of EyeCanSee
 Exec=$DIR/avvia.sh %f
 Icon=$DIR/eyecansee-prova.png
 StartupWMClass=eyecansee-prova
+StartupNotify=true
 Categories=Graphics;Viewer;
 $mime
 Terminal=false

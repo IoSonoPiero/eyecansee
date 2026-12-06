@@ -48,6 +48,23 @@ mod tests {
         assert_eq!(svg.contains("#1d3557"), !cfg!(feature = "test-copy"));
     }
 
+    /// Every launcher we write asks for startup notification: without `StartupNotify=true` GLib
+    /// hands no Wayland activation token, and a window opened from the GNOME dock can stay behind
+    /// the others (6/12/2026, the test copy's launcher had lost the line).
+    #[test]
+    fn launchers_ask_for_startup_notification() {
+        let launchers = [
+            ("assets/eyecansee.desktop", include_str!("../assets/eyecansee.desktop")),
+            ("tools/test-copy/install-linux.sh", include_str!("../tools/test-copy/install-linux.sh")),
+        ];
+        for (file, text) in launchers {
+            let entries = text.matches("[Desktop Entry]").count();
+            assert!(entries > 0, "{file}: no desktop entry");
+            let notify = text.lines().filter(|l| l.trim() == "StartupNotify=true").count();
+            assert_eq!(notify, entries, "{file}: a desktop entry without StartupNotify=true");
+        }
+    }
+
     /// The test copy never updates itself; the published one still finds how it was installed.
     #[test]
     #[cfg(feature = "test-copy")]
