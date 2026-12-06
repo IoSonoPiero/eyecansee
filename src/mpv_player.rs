@@ -1186,15 +1186,16 @@ mod tests {
         assert!(differ.is_empty(), "other tracks chosen: {differ:?}");
     }
 
-    /// #276: a video closed while its stream waits 5 s on a slow phone or server: the window's
-    /// thread is back at once, and the read is let go at once too. Skipped without libmpv (the CI).
+    /// #276: a video closed while its stream waits 30 s on a slow phone or server: the window's
+    /// thread is back at once, and the read is let go at once too; the bounds are wide (audit P.3,
+    /// a busy machine), the wait far past them. Skipped without libmpv (the CI).
     #[test]
     fn closed_while_a_read_waits() {
         if !crate::mpv::available() {
             println!("skipped: no libmpv");
             return;
         }
-        let stuck = Stuck::new(10_000_000, Duration::from_secs(5));
+        let stuck = Stuck::new(10_000_000, Duration::from_secs(30));
         let player = Player::open(Input::Stream(stuck.clone()), 0, true, || {}).unwrap();
         let t = Instant::now();
         while stuck.reads.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(5) {
@@ -1209,10 +1210,10 @@ mod tests {
         }
         let read = stuck.returned.lock().unwrap().map(|r| r.duration_since(t));
         println!("closed in {closed:?}, the read returned {read:?} after the close");
-        assert!(closed < Duration::from_millis(300), "the window waited {closed:?}");
-        assert!(read.is_some_and(|r| r < Duration::from_millis(500)), "the read was let go after {read:?}");
+        assert!(closed < Duration::from_secs(3), "the window waited {closed:?}");
+        assert!(read.is_some_and(|r| r < Duration::from_secs(5)), "the read was let go after {read:?}");
         let t = Instant::now();
-        assert!(wait_closed(Duration::from_secs(2)), "mpv not destroyed after {:?}", t.elapsed());
+        assert!(wait_closed(Duration::from_secs(10)), "mpv not destroyed after {:?}", t.elapsed());
     }
 
     /// What the viewer has, with no time limit, from a stream whose first read never returns,

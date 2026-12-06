@@ -681,7 +681,8 @@ pub(super) mod tests {
     /// Audit V.7 (27/11): a thumbnail no longer wanted (another folder opened) was read to its
     /// end: a big file of a server held the thumbnails back for minutes. A disk's or a server's
     /// read is left as soon as the thumbnail is no longer wanted (a phone's never: a read let go
-    /// half way leaves it answering nothing, V.1). The test server sends this file in 4 s.
+    /// half way leaves it answering nothing, V.1). The test server sends this file in 32 s: a wide
+    /// bound still tells (audit P.3, a busy machine).
     #[test]
     fn a_read_no_longer_wanted_is_left() {
         use std::time::{Duration, Instant};
@@ -692,7 +693,7 @@ pub(super) mod tests {
         let start = Instant::now();
         let r = rt.block_on(generate(&op, "test-v7-slow://", file, || start.elapsed() < Duration::from_millis(300)));
         let took = start.elapsed();
-        assert!(took < Duration::from_secs(2), "read on for {took:?} after the thumbnail was no longer wanted: {r:?}");
+        assert!(took < Duration::from_secs(10), "read on for {took:?} after the thumbnail was no longer wanted: {r:?}");
         assert_eq!(r.err().as_deref(), Some(NOT_WANTED));
     }
 }

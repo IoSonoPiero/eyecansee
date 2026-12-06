@@ -12,7 +12,7 @@
 //! - `/cut/`: `a.jpg`, `b.jpg`, which the server stops sending before its end, and `c.jpg`.
 //! - `/shared/`: `a.jpg` and `.a.jpg.eyecansee-new`, the new version of it another computer is
 //!   sending (audit 2.29 (h)), dated as LIST dates it: the server's clock, in its own time zone.
-//! - `/slow/a.png`, a file of 1 MiB that the server sends in 4 s (audit 27/11 V.7), read by RETR only;
+//! - `/slow/a.png`, a file of 1 MiB that the server sends in 32 s (audit 27/11 V.7), read by RETR only;
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
@@ -466,13 +466,14 @@ fn endless(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListen
     say("226 sent")
 }
 
-/// The RETR of `/slow/a.png`: 1 MiB, 64 KiB every quarter of a second, or until the client goes.
+/// The RETR of `/slow/a.png`: 1 MiB, 64 KiB every 2 s, or until the client goes: far longer than
+/// a test waits for a read let go (audit P.3).
 fn slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
     say("150 here it comes")?;
     let (mut to, _) = listener.accept()?;
     for _ in 0..16 {
         to.write_all(&[0u8; 64 << 10])?;
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
     drop(to);
     say("226 sent")

@@ -263,6 +263,12 @@ fn unit(kind: u16) -> Option<usize> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the parts `subtract` looked at on this thread, to count its work (audit P.3).
+    pub(super) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `from` without what is in `out`. `out` is joined first, so each range of `from` looks only at
 /// the parts it meets (one against each took hours, audit E.4).
 pub(crate) fn subtract(from: &[Range<usize>], out: &[Range<usize>]) -> Vec<Range<usize>> {
@@ -272,6 +278,8 @@ pub(crate) fn subtract(from: &[Range<usize>], out: &[Range<usize>]) -> Vec<Range
         let mut start = r.start;
         let first = cut.partition_point(|c| c.end <= r.start);
         for c in cut[first..].iter().take_while(|c| c.start < r.end) {
+            #[cfg(test)]
+            STEPS.with(|n| n.set(n.get() + 1));
             if c.start > start {
                 result.push(start..c.start);
             }

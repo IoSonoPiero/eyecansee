@@ -113,8 +113,16 @@ fn chained(s: &Sparse, mut at: usize) -> Option<Vec<u8>> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the bytes `crc` went through on this thread, to count its work (audit P.3).
+    pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// CRC-32 of a chunk (PNG specification, annex D).
 pub(super) fn crc(bytes: &[u8]) -> u32 {
+    #[cfg(test)]
+    HASHED.with(|n| n.set(n.get() + bytes.len()));
     const TABLE: [u32; 256] = {
         let mut t = [0u32; 256];
         let mut n = 0;

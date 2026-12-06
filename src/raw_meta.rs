@@ -595,9 +595,12 @@ mod tests {
         }
         // 50 records, each a sub-heap that is the heap itself: 50^8 without a limit.
         let looped = heap(&[], &[(0x300a, 2 + 10 * 50 + 4, 0); 50]);
-        let started = std::time::Instant::now();
-        assert_eq!(ciff_orientation(&ciff(&looped)), None);
-        assert!(started.elapsed().as_secs() < 1);
+        // On a thread, with a wide limit (audit P.3: 1 s was tight on a busy machine); without
+        // the limit it would never end.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let file = ciff(&looped);
+        std::thread::spawn(move || tx.send(ciff_orientation(&file)));
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(None), "the heap holding itself still read");
         // Offsets past the end, a table past the end.
         let mut far = crw(90);
         let n = far.len();

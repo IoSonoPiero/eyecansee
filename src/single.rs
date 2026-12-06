@@ -887,7 +887,7 @@ mod tests {
             let conns: Vec<_> = fake.incoming().take(1).flatten().collect();
             for conn in &conns {
                 assert!(super::read_address(conn).is_some());
-                for _ in 0..25 {
+                for _ in 0..150 {
                     super::say(conn, super::WAIT);
                     std::thread::sleep(Duration::from_millis(200));
                 }
@@ -899,7 +899,8 @@ mod tests {
         let start = Instant::now();
         assert!(matches!(super::start_within(&socket, "/w", None, times), Start::NextTo));
         let took = start.elapsed();
-        assert!(took >= Duration::from_secs(1) && took < Duration::from_millis(2500), "{took:?}");
+        // The copy says `wait` for 30 s: a wide bound still tells (audit P.3, a busy machine).
+        assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(10), "{took:?}");
     }
 
     /// A copy of 0.77.0 or before reads the address and closes without a word: handed over, as
@@ -970,7 +971,9 @@ mod tests {
         let mut answer = String::new();
         std::io::BufReader::new(&old).read_line(&mut answer).unwrap();
         assert_eq!(answer, "ok\n");
-        assert!(start.elapsed() < super::NEXT + Duration::from_secs(1), "{:?}", start.elapsed());
+        // Before `READ`, the wait of a connection that sends nothing: the token's own, `NEXT`, is
+        // far shorter (audit P.3: `NEXT` + 1 s was tight on a busy machine).
+        assert!(start.elapsed() < super::READ, "{:?}", start.elapsed());
     }
 
     /// #368: a line of the token that is not one leaves the address alone, without a token.

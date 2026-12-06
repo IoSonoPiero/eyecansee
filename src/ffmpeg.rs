@@ -1117,7 +1117,7 @@ mod tests {
         assert_eq!(stopped("echo 'Conversion failed!' >&2; exit 1"), "Conversion failed!");
     }
 
-    /// #274: Cancel stops an FFmpeg that prints nothing, within a fraction of a second.
+    /// #274: Cancel stops an FFmpeg that prints nothing, at once.
     #[cfg(unix)]
     #[test]
     fn cancel_while_silent() {
@@ -1127,14 +1127,16 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 cancel.store(true, Ordering::Relaxed);
             });
-            fake_run("exec sleep 4", &cancel)
+            fake_run("exec sleep 40", &cancel)
         });
         assert_eq!(r, Err("cancelled".into()));
-        assert!(took < std::time::Duration::from_secs(1), "stopped after {took:?}");
+        // Wide (audit P.3): without Cancel it would take the 40 s of the fake.
+        assert!(took < std::time::Duration::from_secs(10), "stopped after {took:?}");
     }
 
     /// #274: the probe of an encoder that does not answer ends after its limit. The fake FFmpeg
-    /// would end well, after 14 s: without the limit the encoder would work.
+    /// would end well, after 40 s: without the limit the encoder would work. The upper bound is
+    /// wide (audit P.3: a busy machine), the fake far past it.
     #[cfg(unix)]
     #[test]
     fn probe_limit() {
@@ -1142,7 +1144,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-probe-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("ffmpeg");
-        std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = ready ] && exit 0\nexec sleep 14\n").unwrap();
+        std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = ready ] && exit 0\nexec sleep 40\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         // A program just written may be "busy" a moment, while other tests start processes.
         for _ in 0..100 {
@@ -1155,11 +1157,11 @@ mod tests {
         let works = try_encoder(&fake, "libx264");
         let took = t.elapsed();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(!works && took >= std::time::Duration::from_secs(10) && took < std::time::Duration::from_secs(12), "{works} after {took:?}");
+        assert!(!works && took >= std::time::Duration::from_secs(10) && took < std::time::Duration::from_secs(25), "{works} after {took:?}");
     }
 
     /// Audit V.6 (#274): the probe of the card has the same limit. The fake FFmpeg would end well,
-    /// after 14 s: without the limit the card would work.
+    /// after 40 s: without the limit the card would work.
     #[cfg(unix)]
     #[test]
     fn card_probe_limit() {
@@ -1167,7 +1169,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-card-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("ffmpeg");
-        std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = ready ] && exit 0\nexec sleep 14\n").unwrap();
+        std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = ready ] && exit 0\nexec sleep 40\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         for _ in 0..100 {
             if Command::new(&fake).arg("ready").status().is_ok() {
@@ -1179,7 +1181,7 @@ mod tests {
         let works = try_card(&fake, "h264_vaapi");
         let took = t.elapsed();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(!works && took >= std::time::Duration::from_secs(10) && took < std::time::Duration::from_secs(12), "{works} after {took:?}");
+        assert!(!works && took >= std::time::Duration::from_secs(10) && took < std::time::Duration::from_secs(25), "{works} after {took:?}");
     }
 
     /// #275: a length of zero ("Duration: 00:00:00.00") gives no progress that is not a number.

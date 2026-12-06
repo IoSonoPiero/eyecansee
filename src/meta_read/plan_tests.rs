@@ -134,12 +134,14 @@ fn tiff_strips_of_many_directories_bounded() {
 fn subtract_many_from_many_at_once() {
     let from: Vec<Range<usize>> = (0..100_000).map(|i| i * 100..i * 100 + 50).collect();
     let out: Vec<Range<usize>> = (0..10_000).map(|i| i * 1000 + 40..i * 1000 + 60).collect();
-    let start = std::time::Instant::now();
+    super::tiff::STEPS.with(|n| n.set(0));
     let left = super::tiff::subtract(&from, &out);
-    let took = start.elapsed();
+    let steps = super::tiff::STEPS.with(std::cell::Cell::get);
     assert_eq!(left.len(), 100_000);
     assert_eq!((left[0].clone(), left[10].clone()), (0..40, 1000..1040));
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    // The work counted, not the time (audit P.3): each part looks at the few that cross it, not
+    // at all those before it (5 * 10^8).
+    assert!(steps < 4 * (from.len() + out.len()), "{steps} parts looked at");
 }
 
 /// A PNG whose end holds thousands of pixel chunk headers that all lead to the same large chunk,
@@ -168,10 +170,12 @@ fn png_many_false_last_pixels_at_once() {
     let mut s = Sparse::new(len, 0);
     s.fill(0, &start);
     s.fill(tail_at, &[tail, iend].concat());
-    let begin = std::time::Instant::now();
+    super::png::HASHED.with(|n| n.set(0));
     let plan = planner("a.png").unwrap()(&s);
-    let took = begin.elapsed();
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}: {:?}", std::mem::discriminant(&plan));
+    let hashed = super::png::HASHED.with(std::cell::Cell::get);
+    // The work counted, not the time (audit P.3): the large chunk checked by a few tries at most
+    // (64 of 100 KB), not by each of the 4000 headers (400 MB).
+    assert!(hashed < 16 << 20, "{} MB checked: {:?}", hashed >> 20, std::mem::discriminant(&plan));
 }
 
 /// A RAF: the JPEG preview after its segments; in Fujifilm's TIFF, the sensor data but its start.
