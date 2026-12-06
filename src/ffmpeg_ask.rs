@@ -43,6 +43,12 @@ fn text_of(status: &Status) -> (&'static str, bool) {
     }
 }
 
+/// What the window says: `id` with the size of the download, where one is offered.
+fn message(i18n: &crate::i18n::I18n, id: &str, component: Option<crate::component::Component>) -> String {
+    let size = component.map_or(String::new(), |c| crate::component::megabytes(&c, i18n));
+    i18n.t_args(id, &[("size", &size)])
+}
+
 impl App {
     /// No FFmpeg that can save a turned video: true, and the window that offers it opens.
     /// `then` goes on once FFmpeg is there: left to the user to repeat, nothing seemed to have
@@ -104,14 +110,13 @@ impl App {
         let (id, offered) = if heic { ("heic-need-ffmpeg", true) } else { text_of(&crate::ffmpeg::status()) };
         let component = crate::component::FFMPEG.filter(|_| offered);
         let i18n = &self.i18n;
-        let size = component.map_or(String::new(), |c| crate::component::megabytes(&c, i18n));
         // Esc arrives as `answer` (`raw_input_hook`); Enter and Space press the highlighted button.
         let modal = "ffmpeg-ask";
         let mut close = crate::confirm::answer(ctx, &mut self.key_answer, modal) == Some(false);
         let (mut done, mut start) = (false, false);
         // It offers FFmpeg: the question mark (FD), its buttons at the right, Close the last.
         let title = i18n.t("ffmpeg-ask-title");
-        message_signed(ctx, modal, (Some(Sign::Question), &title), &i18n.t_args(id, &[("size", &size)]), None, &i18n.t("notice-copy"), |ui| {
+        message_signed(ctx, modal, (Some(Sign::Question), &title), &message(i18n, id, component), None, &i18n.t("notice-copy"), |ui| {
             let rows = crate::ask_look::right(ui, |ui| {
                 let close = ui.add(crate::ask_look::plain_button(i18n.t("notice-close")));
                 let mut rows = Vec::new();

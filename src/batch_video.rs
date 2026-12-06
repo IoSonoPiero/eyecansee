@@ -228,26 +228,35 @@ fn container_codec_rows(ui: &mut egui::Ui, v: &mut VideoForm, probe: &crate::ffm
     ui.weak(t(v.codec.hint()));
 }
 
+/// What the Convert window says where no FFmpeg can be used here, by what `ffmpeg::status`
+/// says, with the size of the download.
+fn need_text(i18n: &I18n, status: &crate::engine::Status, c: &crate::component::Component) -> String {
+    use crate::engine::Status;
+    let size = crate::component::megabytes(c, i18n);
+    match status {
+        Status::SystemOnly => i18n.t("batch-video-system-only"),
+        Status::TooOld { found, required } => i18n.t_args("batch-video-old-ffmpeg", &[("found", found), ("required", required), ("size", &size)]),
+        Status::Lacks { found, missing } => i18n.t_args("batch-video-lacks-ffmpeg", &[("found", found), ("missing", missing), ("size", &size)]),
+        _ => i18n.t_args("batch-video-need-ffmpeg", &[("size", &size)]),
+    }
+}
+
+/// What it says where the downloaded FFmpeg would do better than the system's.
+fn better_text(i18n: &I18n, c: &crate::component::Component) -> String {
+    i18n.t_args("batch-video-better-ffmpeg", &[("size", &crate::component::megabytes(c, i18n))])
+}
+
 /// No usable FFmpeg on this computer (none, too old, or without the phones' decoders): what it is, its size and the button;
 /// then the progress. With "the system's only" in the Options, just the reason.
 fn ffmpeg_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
     let Some(c) = crate::component::FFMPEG else { return };
-    let size = crate::component::megabytes(&c, i18n);
-    match crate::ffmpeg::status() {
-        crate::engine::Status::SystemOnly => {
-            crate::error_bar::hint(ui, &i18n.t("batch-video-system-only"));
-            return;
-        }
-        crate::engine::Status::TooOld { found, required } => {
-            ui.label(i18n.t_args("batch-video-old-ffmpeg", &[("found", &found), ("required", required), ("size", &size)]));
-        }
-        crate::engine::Status::Lacks { found, missing } => {
-            ui.label(i18n.t_args("batch-video-lacks-ffmpeg", &[("found", &found), ("missing", &missing), ("size", &size)]));
-        }
-        _ => {
-            ui.label(i18n.t_args("batch-video-need-ffmpeg", &[("size", &size)]));
-        }
+    let status = crate::ffmpeg::status();
+    let text = need_text(i18n, &status, &c);
+    if status == crate::engine::Status::SystemOnly {
+        crate::error_bar::hint(ui, &text);
+        return;
     }
+    ui.label(text);
     // Done: `ffmpeg::program` finds it at the next frame.
     if download_row(ui, dl, i18n, c) {
         ui.ctx().request_repaint();
@@ -258,7 +267,7 @@ fn ffmpeg_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
 /// resizing on the card ("Automatic", `ffmpeg::download_better`): said, with the button.
 fn better_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
     let Some(c) = crate::component::FFMPEG else { return };
-    ui.label(i18n.t_args("batch-video-better-ffmpeg", &[("size", &crate::component::megabytes(&c, i18n))]));
+    ui.label(better_text(i18n, &c));
     if download_row(ui, dl, i18n, c) {
         ui.label(i18n.t("opt-engine-restart"));
     }
