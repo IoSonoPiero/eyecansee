@@ -54,25 +54,26 @@ Source: "{#Pkg}\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"
 ; ImageMagick came next to the exe up to 0.78.0; from 0.79.0 it is an add-on downloaded on request
 ; into the components' folder (#389). An update over an older installation removes what it left:
 ; its libraries, coders (modules\), settings and the Microsoft runtime that came with it. Only
-; these names: nothing else of the folder.
-Type: filesandordirs; Name: "{app}\modules"
-Type: files; Name: "{app}\CORE_RL_*.dll"
-Type: files; Name: "{app}\mfc140u.dll"
-Type: files; Name: "{app}\msvcp140*.dll"
-Type: files; Name: "{app}\vcomp140.dll"
-Type: files; Name: "{app}\vcruntime140*.dll"
-Type: files; Name: "{app}\sRGB.icc"
-Type: files; Name: "{app}\colors.xml"
-Type: files; Name: "{app}\configure.xml"
-Type: files; Name: "{app}\delegates.xml"
-Type: files; Name: "{app}\english.xml"
-Type: files; Name: "{app}\locale.xml"
-Type: files; Name: "{app}\log.xml"
-Type: files; Name: "{app}\mime.xml"
-Type: files; Name: "{app}\policy.xml"
-Type: files; Name: "{app}\thresholds.xml"
-Type: files; Name: "{app}\type-ghostscript.xml"
-Type: files; Name: "{app}\type.xml"
+; these names: nothing else of the folder. Only where EyeCanSee's exe already is (OwnFolder, audit
+; 6/12 C.7): chosen by mistake, a folder of other programs keeps its modules\ and its runtime.
+Type: filesandordirs; Name: "{app}\modules"; Check: OwnFolder
+Type: files; Name: "{app}\CORE_RL_*.dll"; Check: OwnFolder
+Type: files; Name: "{app}\mfc140u.dll"; Check: OwnFolder
+Type: files; Name: "{app}\msvcp140*.dll"; Check: OwnFolder
+Type: files; Name: "{app}\vcomp140.dll"; Check: OwnFolder
+Type: files; Name: "{app}\vcruntime140*.dll"; Check: OwnFolder
+Type: files; Name: "{app}\sRGB.icc"; Check: OwnFolder
+Type: files; Name: "{app}\colors.xml"; Check: OwnFolder
+Type: files; Name: "{app}\configure.xml"; Check: OwnFolder
+Type: files; Name: "{app}\delegates.xml"; Check: OwnFolder
+Type: files; Name: "{app}\english.xml"; Check: OwnFolder
+Type: files; Name: "{app}\locale.xml"; Check: OwnFolder
+Type: files; Name: "{app}\log.xml"; Check: OwnFolder
+Type: files; Name: "{app}\mime.xml"; Check: OwnFolder
+Type: files; Name: "{app}\policy.xml"; Check: OwnFolder
+Type: files; Name: "{app}\thresholds.xml"; Check: OwnFolder
+Type: files; Name: "{app}\type-ghostscript.xml"; Check: OwnFolder
+Type: files; Name: "{app}\type.xml"; Check: OwnFolder
 
 [Icons]
 Name: "{autoprograms}\EyeCanSee"; Filename: "{app}\eyecansee.exe"
@@ -846,6 +847,13 @@ Type: filesandordirs; Name: "{localappdata}\EyeCanSee\components"
 Filename: "{app}\eyecansee.exe"; Description: "{cm:LaunchProgram,EyeCanSee}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// [InstallDelete] only in a folder that holds EyeCanSee already (an update, or 0.78.0's zip
+// unpacked there), checked before the new exe arrives (audit 6/12 C.7).
+function OwnFolder: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\eyecansee.exe'));
+end;
+
 // #210: the desktop icons made by Tools > Create desktop icon ("EyeCanSee", "EyeCanSee (2)"...)
 // go with the program when they start the eyecansee.exe being removed. [UninstallDelete] deletes
 // by name only, so the target of each shortcut is read first: one to another copy stays.

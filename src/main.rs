@@ -276,6 +276,8 @@ mod zoom_bar;
 #[cfg(test)]
 mod help_check;
 #[cfg(test)]
+mod installer_check;
+#[cfg(test)]
 mod audit_family_1;
 #[cfg(test)]
 mod audit_servers;
