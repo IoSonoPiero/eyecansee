@@ -124,22 +124,25 @@ pub const OCCT: Option<Component> = Some(Component {
 #[cfg(not(all(windows, feature = "magick")))]
 pub const MAGICK: Option<Component> = None;
 
+#[cfg(all(windows, feature = "magick"))]
+pub const MAGICK: Option<Component> = Some(MAGICK_WINDOWS);
+
 /// ImageMagick 7.1.2-34 for Windows, the official build (`IM_VERSION` of
 /// `.github/actions/windows-deps`), with the Microsoft runtime it needs, all in one folder
-/// (`tools/magick-component.ps1`): MagickWand is the file looked for.
-/// PROVISIONAL (6/12/2026): the archive is not made yet; its SHA-256 and size are placeholders,
-/// so a download is refused (`download-sha-mismatch`) until they are written from the real file.
-#[cfg(all(windows, feature = "magick"))]
-pub const MAGICK: Option<Component> = Some(Component {
+/// (`tools/magick-component.ps1`): MagickWand is the file looked for. Published in the release
+/// "components" on 6/12/2026. Also in the tests elsewhere: its download is checked on Linux too
+/// (`magick_component_unpacked_live`).
+#[cfg(any(test, all(windows, feature = "magick")))]
+const MAGICK_WINDOWS: Component = Component {
     kind: "magick",
     version: "7.1.2-34-1",
     file: "CORE_RL_MagickWand_.dll",
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-34-1.tar.gz",
     archive: true,
-    sha256: "0000000000000000000000000000000000000000000000000000000000000000",
-    size: 17_400_000,
+    sha256: "6bd7ec0b0d1a548a98e798c3186250936e3e70369a7d1e835d29d5df5d7fedc6",
+    size: 17_483_313,
     shown: "1.0",
-});
+};
 
 /// Where components go: the app's data folder (`%LOCALAPPDATA%\eyecansee\components` on Windows,
 /// `~/.local/share/eyecansee/components` on Linux, `~/.var/app/<id>/data/eyecansee/components` in
@@ -785,6 +788,26 @@ mod tests {
     /// checked, loaded from the add-on's folder (run alone, before anything loads ImageMagick from
     /// elsewhere), a PNG turned into a MIFF and read back through its coders, and every file of
     /// `EYECANSEE_MAGICK_FILES` (a folder: `notes/test-files/formati`) opened.
+    /// The additional formats as published, on any system: downloaded into a temporary folder,
+    /// size and SHA-256 checked (`fetch`), unpacked (`untar`), with the libraries and the coders
+    /// of PSD, XCF and DPX there. Loading them is `magick_component_live`, on Windows.
+    #[test]
+    #[ignore = "downloads the real component"]
+    fn magick_component_unpacked_live() {
+        let c = MAGICK_WINDOWS;
+        let (dir, done) = (scratch("magick-live"), AtomicU64::new(0));
+        install_in(&c, &dir, &crate::update::agent(), &done).unwrap();
+        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        let into = dir.join(folder(&c));
+        let count = std::fs::read_dir(&into).unwrap().count();
+        println!("{count} files in {into:?}");
+        for f in ["CORE_RL_MagickWand_.dll", "CORE_RL_MagickCore_.dll", "IM_MOD_RL_xcf_.dll", "IM_MOD_RL_psd_.dll", "IM_MOD_RL_dpx_.dll"] {
+            assert!(into.join(f).is_file(), "{f} missing");
+        }
+        assert!(!into.join("mfc140u.dll").exists(), "made without mfc140u.dll");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(all(windows, feature = "magick"))]
     #[test]
     #[ignore = "downloads the real component"]

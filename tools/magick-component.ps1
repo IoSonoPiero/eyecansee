@@ -4,12 +4,11 @@
 # (modules\coders) and filters (modules\filters) go next to the libraries, where magick_win points
 # ImageMagick. Packed as the release "components" wants it, with its SHA-256 and size printed for
 # src\component.rs (MAGICK). Nothing is uploaded.
-# Use: powershell -NoProfile -ExecutionPolicy Bypass -File tools\magick-component.ps1 [-Build 1] [-NoMfc]
+# Use: powershell -NoProfile -ExecutionPolicy Bypass -File tools\magick-component.ps1 [-Build 1]
 #   -Build: the number after ImageMagick's version (a new archive of the same version: 2, 3...).
-#   -NoMfc: without mfc140u.dll, which nothing of the 0.77.0 zip imported (to try in winvm first).
 # Needs IMAGE_MAGICK_DIR (an ImageMagick installed with /TASKS=install_devel).
 # Output: target\magick-windows\magick-windows-x64-<version>-<build>.tar.gz
-param([string]$Build = "1", [switch]$NoMfc)
+param([string]$Build = "1")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Im = $env:IMAGE_MAGICK_DIR
@@ -23,7 +22,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 
 # What the zip carried next to eyecansee.exe up to 0.78.0 (release.yml), flat.
 $files = @(Get-ChildItem "$Im\*.dll", "$Im\*.xml", "$Im\sRGB.icc" -File) + @(Get-ChildItem "$Im\modules" -Recurse -File -Filter *.dll)
-if ($NoMfc) { $files = $files | Where-Object { $_.Name -notlike 'mfc*' } }
+# Without mfc140u.dll: no library of ImageMagick imports it (checked in winvm, 6/12/2026).
+$files = $files | Where-Object { $_.Name -notlike 'mfc*' }
 $seen = @{}
 foreach ($f in $files) {
     $key = $f.Name.ToLowerInvariant()
