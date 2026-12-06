@@ -1,14 +1,12 @@
 # Roadmap
 
-This page lists only what is decided: the features assigned to a version, with the version and its release date. Dates can move, and a feature moves with its version when it does.
+This page lists what is being worked on and what is decided. It has no dates and promises no version: we do not know when each feature will be ready. What each version brings is in its [release notes](https://github.com/IoSonoPiero/eyecansee/releases).
 
-Everything else is an open idea or request, without a date: an [open issue with the enhancement label](https://github.com/IoSonoPiero/eyecansee/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc), here sorted by votes. Vote for the ones you want with a 👍 reaction, or open an issue to ask for something new.
+Everything else is an open idea or request: an [open issue with the enhancement label](https://github.com/IoSonoPiero/eyecansee/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc), here sorted by votes. Vote for the ones you want with a 👍 reaction, or open an issue to ask for something new.
 
-## Next versions
+## In progress
 
-All versions and their progress: [milestones](https://github.com/IoSonoPiero/eyecansee/milestones).
-
-### 0.79.0 (Monday 21 December 2026)
+Being finished and tested:
 
 - Save photos as HEIC, with the FFmpeg add-on that EyeCanSee downloads on request (no HEVC encoder in EyeCanSee's packages) ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
 - Windows: a smaller download, with ImageMagick downloaded on request as "Additional formats" only when a file needs it ([#389](https://github.com/IoSonoPiero/eyecansee/issues/389)).
@@ -25,11 +23,15 @@ All versions and their progress: [milestones](https://github.com/IoSonoPiero/eye
 - Take single files out of a copy or a cut, or drop the copy altogether, without selecting the others again ([#384](https://github.com/IoSonoPiero/eyecansee/issues/384)).
 - Address bar: the rest of a folder name being typed, shown in grey; Tab completes it ([#380](https://github.com/IoSonoPiero/eyecansee/issues/380)).
 - Folder tree: Tab and Shift + Tab leave it in one press, the arrows move inside it ([#386](https://github.com/IoSonoPiero/eyecansee/issues/386)).
+- Yellow labels and status lines: only the names in bold, the values in regular weight ([#383](https://github.com/IoSonoPiero/eyecansee/issues/383)).
 
-### 0.80.0 (Monday 4 January 2027)
+## Planned
+
+Decided, not started yet. The order of the list means nothing.
 
 - Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
+- See PDF files in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)).
 
 ## Known limitations
 
