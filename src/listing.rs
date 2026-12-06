@@ -826,4 +826,39 @@ mod tests {
         assert_eq!(arrival(Some(&kept), &l, Some("p/b.jpg")), Arrival::Swap);
         assert_eq!(arrival(Some(&kept), &l, Some("p/new/")), Arrival::Keep);
     }
+
+    /// RF: the photo in the viewer changed on the disk (written over by another program, or by a
+    /// Save whose file was read before the folder) and its folder read again: the picture shown
+    /// stays until the new one is read, never "Loading" in its place.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_photo_read_again_is_never_loading() {
+        use crate::audit_family_1::{own_folder, turned_photo};
+        if own_folder("listing::tests::a_photo_read_again_is_never_loading") {
+            return;
+        }
+        let (mut h, before, _) = turned_photo("read-again", "a.png", crate::transform::Op::Cw);
+        // Back as it is on disk, then the file changes: taller, another size on disk.
+        h.app.turn = Default::default();
+        h.frame(Vec::new());
+        assert_eq!(h.large_pictures(), [before]);
+        let file = format!("{}{}", h.app.base, h.app.files()[0].path);
+        image::DynamicImage::new_rgb8(300, 400).save_with_format(&file, image::ImageFormat::Png).unwrap();
+        h.app.relist(h.app.dir.clone());
+        let start = std::time::Instant::now();
+        let mut frames = 0;
+        loop {
+            h.frame(Vec::new());
+            let drawn = h.large_pictures();
+            assert_eq!(drawn.len(), 1, "frame {frames}: \"Loading\" in place of the photo");
+            if drawn[0].0 != before.0 {
+                assert!(!drawn[0].1, "the new picture not tall: {drawn:?}");
+                break;
+            }
+            frames += 1;
+            assert!(start.elapsed().as_secs() < 10, "the new picture never drawn");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        println!("{frames} frames with the picture before");
+    }
 }
