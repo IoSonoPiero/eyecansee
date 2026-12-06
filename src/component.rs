@@ -179,7 +179,51 @@ pub fn path(c: &Component) -> Option<PathBuf> {
 /// Downloads, checks and unpacks `c`; `done` counts the bytes downloaded. Nothing is left in place
 /// of the file unless it is complete and its SHA-256 matches.
 pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
-    install_in(c, &dir().ok_or_else(|| said("download-no-data-folder", ""))?, &crate::update::agent(), done)
+    let dir = dir().ok_or_else(|| said("download-no-data-folder", ""))?;
+    // Counted before the download is said to have ended: what is asked then looks again.
+    install_in(c, &dir, &crate::update::agent(), done).inspect(|()| {
+        INSTALLED.fetch_add(1, Ordering::SeqCst);
+    })
+}
+
+/// Components installed since the start (`install`): an add-on missing from the disk is looked
+/// for again only after one more (`Presence`).
+static INSTALLED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether an add-on is on the disk, asked of the disk as little as possible (audit 6/12 C.10:
+/// the menu bar asked at every frame while it was missing): once there it stays there; missing,
+/// it is looked for again only after a component is installed (`INSTALLED`).
+pub(crate) struct Presence {
+    found: std::sync::atomic::AtomicBool,
+    missing_at: AtomicU64,
+}
+
+impl Presence {
+    pub(crate) const fn new() -> Self {
+        Presence { found: std::sync::atomic::AtomicBool::new(false), missing_at: AtomicU64::new(u64::MAX) }
+    }
+
+    /// There, by `look` when it must be looked for.
+    pub(crate) fn get(&self, look: impl FnOnce() -> bool) -> bool {
+        self.get_at(INSTALLED.load(Ordering::SeqCst), look)
+    }
+
+    /// `get` with `installed` components so far.
+    fn get_at(&self, installed: u64, look: impl FnOnce() -> bool) -> bool {
+        if self.found.load(Ordering::Relaxed) {
+            return true;
+        }
+        if self.missing_at.load(Ordering::Relaxed) == installed {
+            return false;
+        }
+        let found = look();
+        if found {
+            self.found.store(true, Ordering::Relaxed);
+        } else {
+            self.missing_at.store(installed, Ordering::Relaxed);
+        }
+        found
+    }
 }
 
 /// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
@@ -613,6 +657,26 @@ mod tests {
     }
 
     use super::*;
+
+    /// Audit 6/12 C.10: an add-on missing from the disk is looked for once, then again only after
+    /// a component is installed; once there it is never looked for again.
+    #[test]
+    fn presence_asks_the_disk_as_little_as_possible() {
+        let p = Presence::new();
+        let looked = std::cell::Cell::new(0);
+        let look = |there: bool| {
+            looked.set(looked.get() + 1);
+            there
+        };
+        assert!(!p.get_at(0, || look(false)));
+        assert!(!p.get_at(0, || look(false)));
+        assert_eq!(looked.get(), 1, "missing: looked for once, not at every frame");
+        assert!(!p.get_at(1, || look(false)));
+        assert_eq!(looked.get(), 2, "looked for again after an install");
+        assert!(p.get_at(2, || look(true)));
+        assert!(p.get_at(2, || look(false)) && p.get_at(3, || look(false)));
+        assert_eq!(looked.get(), 3, "there: never looked for again");
+    }
 
     /// The Store copy has a folder of its own, which the installer's uninstaller does not delete.
     #[test]

@@ -55,7 +55,7 @@ fn runs(mut a: &str, mut b: &str) -> Ordering {
 
 #[cfg(test)]
 thread_local! {
-    /// Files whose kind `Listing::played` looked at on this thread (audit 1.9: every file of the
+    /// Files whose kind `Listing::kinds` looked at on this thread (audit 1.9: every file of the
     /// folder at every pass of the status bar).
     pub static KINDS_LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -77,10 +77,22 @@ pub struct Listing {
     /// in the app what View > Show leaves out (`App::on_listed`). For the check before deleting a
     /// folder, and the names taken by Save as… (`App::convert_free`).
     pub unseen: Vec<String>,
-    /// `played`, worked out once: the status bar asked it of every file at every pass (audit
-    /// 1.9). A listing made anew starts without it; one whose `files` change in place is given
-    /// `OnceLock::new()` (`App::renamed`).
-    pub played: std::sync::OnceLock<(usize, usize)>,
+    /// `kinds`, worked out once: the status bar asked it of every file at every pass (audit 1.9),
+    /// the menu bar's buttons of the add-ons at every frame (audit 6/12 P.1). A listing made anew
+    /// starts without it; one whose `files` change in place is given `OnceLock::new()`
+    /// (`App::renamed`).
+    pub kinds: std::sync::OnceLock<Kinds>,
+}
+
+/// What the files of a listing are, as their names say (`Listing::kinds`).
+#[derive(Clone, Copy, Default)]
+pub struct Kinds {
+    pub videos: usize,
+    pub audio: usize,
+    /// A file only the additional formats open (`decode::is_magick`).
+    pub magick: bool,
+    /// A STEP, IGES or BREP file, opened by the CAD engine (`occt::occt_name`).
+    pub occt: bool,
 }
 
 #[derive(Clone)]
@@ -122,15 +134,21 @@ impl Listing {
         }
     }
 
-    /// How many of the files are videos, and how many audio files (the status bar), counted once.
-    pub fn played(&self) -> (usize, usize) {
-        *self.played.get_or_init(|| {
+    /// What the files are, looked at once (`kinds`).
+    pub fn kinds(&self) -> Kinds {
+        *self.kinds.get_or_init(|| {
             #[cfg(test)]
             KINDS_LOOKED.with(|n| n.set(n.get() + self.files.len()));
-            let videos = self.files.iter().filter(|f| crate::decode::is_video(&f.path)).count();
-            let audio = self.files.iter().filter(|f| crate::decode::is_audio(&f.path)).count();
-            (videos, audio)
+            let count = |kind: fn(&str) -> bool| self.files.iter().filter(|f| kind(&f.path)).count();
+            let any = |kind: fn(&str) -> bool| self.files.iter().any(|f| kind(&f.path));
+            Kinds { videos: count(crate::decode::is_video), audio: count(crate::decode::is_audio), magick: any(crate::decode::is_magick), occt: any(crate::occt::occt_name) }
         })
+    }
+
+    /// How many of the files are videos, and how many audio files (the status bar), counted once.
+    pub fn played(&self) -> (usize, usize) {
+        let k = self.kinds();
+        (k.videos, k.audio)
     }
 
     /// Folders and files by name (`natural`). Also takes the trash folder out of `dirs`, into

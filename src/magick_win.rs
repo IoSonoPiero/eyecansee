@@ -25,16 +25,11 @@ fn folder() -> Option<PathBuf> {
     given.or_else(downloaded).or_else(linked)
 }
 
-/// The add-on is on the disk (or given by `EYECANSEE_MAGICK`): looked for until found, then
-/// remembered. Nothing is loaded (`load`).
+/// The add-on is on the disk (or given by `EYECANSEE_MAGICK`): once found, remembered; missing,
+/// looked for again only after a download (`component::Presence`). Nothing is loaded (`load`).
 pub(crate) fn found() -> bool {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static FOUND: AtomicBool = AtomicBool::new(false);
-    FOUND.load(Ordering::Relaxed) || {
-        let found = folder().is_some();
-        FOUND.store(found, Ordering::Relaxed);
-        found
-    }
+    static THERE: crate::component::Presence = crate::component::Presence::new();
+    THERE.get(|| folder().is_some())
 }
 
 /// ImageMagick loaded, ready to be called: once, when the first file needs it (`magick_init`),

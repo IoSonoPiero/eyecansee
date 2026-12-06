@@ -137,8 +137,9 @@ impl App {
         if self.downloads.cad.is_some() {
             self.cad_engine_state(ui.ctx());
         }
-        let wanted = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.files.iter().any(|f| crate::occt::needs_engine(&f.path)));
-        if !wanted {
+        // The folder's files looked at once, not at every frame (audit 6/12 P.1).
+        let cad = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.kinds().occt);
+        if !cad || crate::occt::available() {
             return;
         }
         let state = self.cad_engine_state(ui.ctx());

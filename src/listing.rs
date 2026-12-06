@@ -74,7 +74,7 @@ impl App {
                 leftovers: Vec::new(),
                 trashed: l.trashed.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 unseen: l.unseen.clone(),
-                played: Default::default(),
+                kinds: Default::default(),
             };
             self.filter_removed(&dir, &gone);
             self.swap_listing(&dir, new);
@@ -150,7 +150,7 @@ impl App {
         {
             f.path = new.to_string();
             // Maybe into another kind (a.jpg to a.mp4): counted again.
-            l.played = Default::default();
+            l.kinds = Default::default();
             // The thumbnails asked by the new name.
             if let Some(loader) = &self.loader {
                 loader.forget_thumb_files();

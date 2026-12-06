@@ -135,7 +135,7 @@ pub(crate) fn jump_to<S: AsRef<str>>(names: &[S], text: &str, selected: Option<u
 /// only if `FILTER_FOLDERS`); an empty text lets everything through.
 pub(crate) fn filtered(full: &Listing, text: &str) -> Listing {
     let mut l = full.clone();
-    l.played = Default::default();
+    l.kinds = Default::default();
     if text.is_empty() {
         return l;
     }

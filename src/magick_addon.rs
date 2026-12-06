@@ -25,9 +25,18 @@ pub(crate) fn offered() -> Option<Component> {
     crate::component::MAGICK
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Calls of `needs` on this thread (audit 6/12 P.1: the menu bar asked it of every file of the
+    /// folder at every frame).
+    pub static NEEDS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A file of a format only ImageMagick opens (`decode::is_magick`), while it is offered and not
 /// there: its thumbnail is not read for nothing, whole, from a phone or a server.
 pub(crate) fn needs(name: &str) -> bool {
+    #[cfg(test)]
+    NEEDS_ASKED.with(|n| n.set(n.get() + 1));
     crate::decode::is_magick(name) && offered().is_some() && !crate::decode::magick_present()
 }
 
@@ -133,7 +142,8 @@ impl App {
         if crate::decode::magick_present() {
             return;
         }
-        let folder = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.files.iter().any(|f| needs(&f.path)));
+        // The folder's files looked at once, not at every frame (audit 6/12 P.1).
+        let folder = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.kinds().magick);
         let viewer = self.viewing.and_then(|i| self.full.get(&i)).and_then(|r| r.as_ref().err()).map(String::as_str);
         if !wanted(folder, viewer, self.downloads.magick_wanted) {
             return;
@@ -237,6 +247,102 @@ mod tests {
         assert!(!may_help("a.stl", "broken") && !may_help("a.dxf", "broken") && !may_help("a.mp4", "broken"));
         // Not read at all: gone, refused, a server lost.
         assert!(!may_help("a.jpg", "error-not-found\u{1}a.jpg") && !may_help("a.jpg", "error-detail\u{1}connection reset"));
+    }
+
+    /// Audit 6/12 P.1: the menu bar's buttons of the additional formats and of the CAD engine
+    /// look at the folder's files once, not at every frame (300 files here; with 20,000 on Windows
+    /// it was about 4 ms a frame).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn bar_looks_at_the_folder_once() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("magick_addon::tests::bar_looks_at_the_folder_once") {
+            return;
+        }
+        const N: usize = 300;
+        let names: Vec<String> = (0..N).map(|i| format!("p{i:03}.png")).collect();
+        let mut h = Harness::new(&folder("bar-once", &names.iter().map(String::as_str).collect::<Vec<_>>()));
+        let _missing = crate::decode::pretend_magick_missing();
+        h.until(|app| app.files().len() == N && app.listing_pending.is_empty(), "the folder listed");
+        h.frame(Vec::new());
+        NEEDS_ASKED.with(|n| n.set(0));
+        crate::occt::NEEDS_ASKED.with(|n| n.set(0));
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let asked = (NEEDS_ASKED.with(std::cell::Cell::get), crate::occt::NEEDS_ASKED.with(std::cell::Cell::get));
+        assert_eq!(asked, (0, 0), "files of a folder of {N} asked in three frames (additional formats, CAD engine)");
+    }
+
+    /// Audit 6/12 P.1, the cost: the question of the menu bar's two buttons (additional formats,
+    /// CAD engine) on a folder of 20,000 JPEG files, the worst case (no file ends the search), as
+    /// before (every file asked at every frame) and now (looked at once, then kept with the
+    /// listing). Only printed: `cargo test --release bar_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measure of time, printed with --nocapture"]
+    fn bar_cost() {
+        use crate::source::{File, Listing};
+        use std::time::Instant;
+        const FILES: usize = 20_000;
+        const CALLS: u32 = 200;
+        let _missing = crate::decode::pretend_magick_missing();
+        let mut l = Listing::default();
+        l.files.extend((0..FILES).map(|i| File { path: format!("/photos/photo {i:05}.jpg"), size: 1, modified: String::new() }));
+        let per_call = |ask: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            for _ in 0..CALLS {
+                std::hint::black_box(ask());
+            }
+            t.elapsed() / CALLS
+        };
+        let before = per_call(&|| l.files.iter().any(|f| needs(&f.path)) | l.files.iter().any(|f| crate::occt::needs_engine(&f.path)));
+        let t = Instant::now();
+        let first = l.kinds();
+        let once = t.elapsed();
+        let after = per_call(&|| l.kinds().magick | (l.kinds().occt && !crate::occt::available()));
+        println!("{FILES} files: before {before:?} a frame; now {once:?} once per listing, then {after:?} a frame");
+        assert!(!first.magick && !first.occt);
+    }
+
+    /// The bar's buttons in the same cases as before they were worked out once: a folder with a
+    /// file only the additional formats open, or a STEP, shows them; one without, not; another
+    /// folder, or a file renamed into such a kind, is looked at again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn bar_shown_as_before() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("magick_addon::tests::bar_shown_as_before") {
+            return;
+        }
+        let rare = folder("bar-cases/rare", &["a.png", "b.xcf", "c.step"]);
+        let plain = folder("bar-cases/plain", &["a.png", "b.png"]);
+        let mut h = Harness::new(&rare);
+        h.app.i18n = crate::i18n::I18n::new("en");
+        let _missing = crate::decode::pretend_magick_missing();
+        h.keep_painted = true;
+        let shown = |h: &mut Harness| {
+            h.frame(Vec::new());
+            let has = |p: &str| h.painted.iter().any(|(t, _)| t.starts_with(p));
+            (has("Download the additional formats ("), has("Download the CAD engine ("))
+        };
+        assert_eq!(shown(&mut h), (true, true), "a folder with an XCF and a STEP");
+        let rare_dir = h.app.dir.clone();
+        let plain_dir = rare_dir.replace("/rare/", "/plain/");
+        h.app.set_dir(plain_dir.clone());
+        h.until(|app| app.dir == plain_dir && app.files().len() == 2 && app.listing_pending.is_empty(), "the plain folder listed");
+        assert_eq!(shown(&mut h), (false, false), "a folder of PNG files");
+        // Renamed as F2 does: on the disk, then in the listing, which is read again.
+        let rename = |h: &mut Harness, old: &str, new: &str| {
+            std::fs::rename(plain.join(old), plain.join(new)).unwrap();
+            h.app.renamed(&format!("{plain_dir}{old}"), &format!("{plain_dir}{new}"));
+            h.until(|app| app.listing_pending.is_empty(), "the folder read again");
+            shown(h)
+        };
+        assert_eq!(rename(&mut h, "a.png", "a.xcf"), (true, false), "a PNG renamed into an XCF");
+        assert_eq!(rename(&mut h, "b.png", "b.stp"), (true, true), "and another into a STEP");
+        h.app.set_dir(rare_dir.clone());
+        h.until(|app| app.dir == rare_dir && app.files().len() == 3 && app.listing_pending.is_empty(), "back in the first folder");
+        assert_eq!(shown(&mut h), (true, true), "back in the first folder");
     }
 
     /// Where ImageMagick comes with the program (Linux) nothing is offered and no file waits for

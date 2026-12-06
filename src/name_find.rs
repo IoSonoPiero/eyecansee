@@ -161,7 +161,7 @@ impl App {
         if let Some(full) = &mut f.full {
             full.dirs.retain(|d| !gone.contains(d.as_str()));
             full.files.retain(|x| !gone.contains(x.path.as_str()));
-            full.played = Default::default();
+            full.kinds = Default::default();
         }
     }
 
@@ -170,7 +170,7 @@ impl App {
         let Some(full) = self.names.filter.as_mut().and_then(|f| f.full.as_mut()) else { return };
         if let Some(file) = full.files.iter_mut().find(|f| f.path == old) {
             file.path = new.to_string();
-            full.played = Default::default();
+            full.kinds = Default::default();
         }
     }
 

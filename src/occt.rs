@@ -20,12 +20,21 @@ pub fn is_occt(name: &str) -> bool {
     occt_name(name) && (crate::component::OCCT.is_some() || available())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Calls of `needs_engine` on this thread (audit 6/12 P.1: the menu bar asked it of every file
+    /// of the folder at every frame).
+    pub static NEEDS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A STEP, IGES or BREP file that needs the engine, still to be downloaded.
 pub fn needs_engine(name: &str) -> bool {
+    #[cfg(test)]
+    NEEDS_ASKED.with(|n| n.set(n.get() + 1));
     occt_name(name) && crate::component::OCCT.is_some() && !available()
 }
 
-fn occt_name(name: &str) -> bool {
+pub(crate) fn occt_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| OCCT.contains(&e.to_lowercase().as_str()))
 }
 
@@ -56,16 +65,12 @@ fn library() -> Option<PathBuf> {
 /// The error without the engine: the grid shows the model's sign waiting for the download.
 pub const MISSING: &str = "the CAD engine is missing";
 
-/// The engine is there (downloaded, or given by `EYECANSEE_OCCT`): looked for on disk until found
-/// (only for STEP, IGES and BREP files), then remembered.
+/// The engine is there (downloaded, or given by `EYECANSEE_OCCT`): looked for on disk only for
+/// STEP, IGES and BREP files; once found, remembered; missing, looked for again only after a
+/// download (`component::Presence`).
 pub fn available() -> bool {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static FOUND: AtomicBool = AtomicBool::new(false);
-    FOUND.load(Ordering::Relaxed) || {
-        let found = library().is_some();
-        FOUND.store(found, Ordering::Relaxed);
-        found
-    }
+    static THERE: crate::component::Presence = crate::component::Presence::new();
+    THERE.get(|| library().is_some())
 }
 
 /// Loaded once found; until then looked for again (the download may arrive meanwhile).
