@@ -330,12 +330,20 @@ impl Player {
     }
 
     /// Subtitle files beside the video on a phone or a server, copied to this computer after it
-    /// opened (#193): added as tracks, at once or when the file is loaded, and turned on as at
-    /// opening (`choice`) when none is on. The copies go when the player closes.
-    pub fn add_subtitles(&self, files: Vec<(PathBuf, Beside)>, choice: &Choice) {
+    /// opened (#193): added as tracks, at once or once the tracks are chosen, and turned on as at
+    /// opening (`choice`) when none is on; a file already added, not again. The copies go when the
+    /// player closes.
+    pub fn add_subtitles(&self, mut files: Vec<(PathBuf, Beside)>, choice: &Choice) {
         {
             let mut st = self.shared.state.lock().unwrap();
             st.copies.extend(files.iter().map(|(p, _)| p.clone()));
+            // The same file copied again (the video opened again before the first copy came,
+            // audit 6/12 V.3): added once, the copy left to go with the others.
+            let st = &mut *st;
+            files.retain(|(_, b)| !st.beside.iter().chain(&st.waiting).any(|(_, had)| had.name == b.name));
+            if files.is_empty() {
+                return;
+            }
             if !st.tracks_ready {
                 st.waiting.extend(files);
                 return;
@@ -799,6 +807,37 @@ mod tests {
         assert_eq!(subs.len(), 1, "the copy in the menu: {subs:?}");
         assert_eq!(subs[0].file.as_deref(), Some("film.srt"));
         assert_eq!(on, Some(subs[0].id), "the copy on by itself");
+    }
+
+    /// Audit 6/12 V.3 (#193): a video of a phone opened again before the copy of its subtitles
+    /// came: the copies of both openings reach the player, before its tracks are chosen and after.
+    /// The file is in the menu once, not once for each copy; all the copies go when it closes.
+    /// Skipped without libmpv (the CI).
+    #[test]
+    fn subtitles_copied_twice_are_there_once() {
+        if !crate::mpv::available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-v3-subs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copies = [0, 1, 2].map(|n| dir.join(format!("copy-{n}.tmp")));
+        let choice = Choice { app: "it".into(), ..Default::default() };
+        let (p, go) = held(&choice);
+        p.add_subtitles(copied(&copies[0]), &choice);
+        p.add_subtitles(copied(&copies[1]), &choice);
+        go.send(()).unwrap();
+        let before = subtitles_of(&p).0;
+        p.add_subtitles(copied(&copies[2]), &choice);
+        let (after, on) = subtitles_of(&p);
+        drop(p);
+        assert!(wait_closed(Duration::from_secs(10)), "a player still closing");
+        let left: Vec<_> = copies.iter().filter(|c| c.exists()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(before.len(), 1, "two copies before the tracks were chosen: {before:?}");
+        assert_eq!(after.len(), 1, "one more after: {after:?}");
+        assert_eq!(on, Some(after[0].id));
+        assert!(left.is_empty(), "copies left: {left:?}");
     }
 
     /// #211: the options that open a video where it was: the time and pause; at the end, the end
