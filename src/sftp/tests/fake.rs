@@ -13,7 +13,10 @@
 //! - the files given to `start`, in "/": a name, the size the server declares for it and its
 //!   real content, which may be much shorter. Two kinds of names change how the server reads
 //!   them (audit 2.31): `short-…`, answered at most `SHORT` bytes a read, as servers may; and
-//!   `drop-<n>-…`, whose first `n` reads or deletions end the connection instead of answering.
+//!   `drop-<n>-…`, whose first `n` reads or deletions end the connection instead of answering;
+//! - as a hostile server could (audit 6/12 T.3): `/endless/`, a folder whose listing never ends,
+//!   and files of `start` without an end (`endless-…`, every read answered in full) or whose size
+//!   the server does not tell (declared `NO_SIZE`).
 //!
 //! The client finds the server's key in a `known_hosts` of its own, in a temporary folder that
 //! takes the place of `~/.ssh` (`Server::with_ssh_dir`): `~/.ssh` is never read nor written, and
@@ -37,6 +40,11 @@ const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
 /// The most bytes a read of a file named `short-…` answers.
 pub const SHORT: usize = 1000;
+/// The size declared for a file of `start` whose size the server does not tell.
+pub const NO_SIZE: u64 = u64::MAX;
+/// Items in each answer of the listing of `/endless/`, and the length of their names.
+const ENDLESS_ITEMS: usize = 500;
+const ENDLESS_NAME: usize = 60;
 
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
 /// "/"), name, item (a link holds the real path of its folder).
@@ -54,6 +62,7 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("", "album", Item::Dir),
     ("album", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
+    ("", "endless", Item::Dir),
 ];
 
 pub struct World {
@@ -147,7 +156,7 @@ impl World {
 
     fn attrs(&self, path: &str) -> Result<FileAttributes, StatusCode> {
         Ok(match self.at(path)?.1 {
-            Item::File(declared, _) => attrs(0o100_644, declared),
+            Item::File(declared, _) => file_attrs(declared),
             _ => attrs(0o040_755, 4096),
         })
     }
@@ -172,6 +181,11 @@ fn attrs(mode: u32, size: u64) -> FileAttributes {
     FileAttributes { size: Some(size), uid: None, user: None, gid: None, group: None, permissions: Some(mode), atime: Some(1_700_000_000), mtime: Some(1_700_000_000) }
 }
 
+/// A file's attributes, without a size when it is declared `NO_SIZE`.
+fn file_attrs(declared: u64) -> FileAttributes {
+    FileAttributes { size: (declared != NO_SIZE).then_some(declared), ..attrs(0o100_644, declared) }
+}
+
 fn ok(id: u32) -> Status {
     Status { id, status_code: StatusCode::Ok, error_message: "Ok".into(), language_tag: "en-US".into() }
 }
@@ -181,6 +195,8 @@ struct Sftp {
     world: Arc<World>,
     unread: HashMap<String, String>,
     opened: u32,
+    /// Items of `/endless/` listed so far.
+    endless: usize,
     ssh: russh::server::Handle,
 }
 
@@ -231,11 +247,17 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
+        if self.unread.get(&handle).is_some_and(|real| real == "/endless") {
+            let first = self.endless;
+            self.endless += ENDLESS_ITEMS;
+            let files = (first..self.endless).map(|i| File::new(format!("{i:0ENDLESS_NAME$}.jpg"), file_attrs(1)));
+            return Ok(Name { id, files: files.collect() });
+        }
         let Some(real) = self.unread.remove(&handle) else { return Err(StatusCode::Eof) };
         let items = self.world.items(real.trim_start_matches('/'));
         let files = items.into_iter().map(|(name, item)| match item {
             Item::Dir => File::new(name, attrs(0o040_755, 4096)),
-            Item::File(declared, _) => File::new(name, attrs(0o100_644, declared)),
+            Item::File(declared, _) => File::new(name, file_attrs(declared)),
             Item::Link(_) => File::new(name, attrs(0o120_777, 1)),
         });
         Ok(Name { id, files: files.collect() })
@@ -273,6 +295,9 @@ impl russh_sftp::server::Handler for Sftp {
         let (real, Item::File(_, content)) = self.world.at(&handle)? else { return Err(StatusCode::Failure) };
         if self.world.drop_now(&real) {
             self.hang_up().await;
+        }
+        if real.starts_with("/endless-") {
+            return Ok(Data { id, data: vec![b'x'; len as usize] });
         }
         let most = if real.starts_with("/short-") { SHORT } else { len as usize };
         let from = usize::try_from(offset).unwrap_or(usize::MAX).min(content.len());
@@ -319,7 +344,7 @@ impl russh::server::Handler for Ssh {
         match self.channels.remove(&id) {
             Some(channel) if name == "sftp" => {
                 session.channel_success(id)?;
-                let sftp = Sftp { world: self.world.clone(), unread: HashMap::new(), opened: 0, ssh: session.handle() };
+                let sftp = Sftp { world: self.world.clone(), unread: HashMap::new(), opened: 0, endless: 0, ssh: session.handle() };
                 russh_sftp::server::run(channel.into_stream(), sftp).await;
             }
             _ => session.channel_failure(id)?,

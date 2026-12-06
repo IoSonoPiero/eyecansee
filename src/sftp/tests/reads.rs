@@ -79,3 +79,35 @@ fn a_request_goes_again_on_a_new_connection() {
         assert_eq!(made(), 8, "two tries for a deletion");
     });
 }
+
+/// Audit 6/12 T.3: a folder whose listing never ends was read until the memory ran out (FTP
+/// stopped it already, `LISTING_MAX`). Now it stops past `LISTING_MAX`, with FTP's error.
+#[test]
+fn an_endless_listing_is_stopped() {
+    rt().block_on(async {
+        let (server, _world) = fake::start(&[]).await;
+        let r = tokio::time::timeout(std::time::Duration::from_secs(120), server.names("endless/")).await;
+        let said = r.expect("the listing read without an end").map(|names| names.len());
+        assert_eq!(said, Err(("error-ftp-listing-too-big", "endless/".to_string())));
+        // The connection is still good.
+        assert!(server.names("loop/").await.is_ok_and(|n| n.contains("a.jpg")));
+    });
+}
+
+/// Audit 6/12 T.3: a file whose size the server does not tell was read whole to its end, and a
+/// file without an end filled the memory. Now no further than half of it, as FTP; a file without
+/// a size that ends is read whole, and one with a size stops there, even when more comes.
+#[test]
+fn a_file_without_a_size_stops_at_half_the_memory() {
+    let data = pattern(3 * PIECE + 5);
+    let ram = 4 * PIECE as u64;
+    let files: [(&str, u64, &[u8]); 3] = [("endless-unsized.bin", fake::NO_SIZE, b"x"), ("unsized.bin", fake::NO_SIZE, &data[..PIECE]), ("endless-sized.bin", data.len() as u64, b"x")];
+    rt().block_on(async {
+        let (server, _world) = fake::start(&files).await;
+        let r = tokio::time::timeout(std::time::Duration::from_secs(120), server.read_within("endless-unsized.bin", ram)).await;
+        let said = r.expect("the file read without an end").map(|d| d.len());
+        assert_eq!(said, Err((crate::fault::OVER_HALF_MEMORY, format!("endless-unsized.bin\u{1}{}", ram / 2))));
+        assert!(server.read_within("unsized.bin", ram).await.is_ok_and(|d| d == data[..PIECE]), "a file without a size that ends");
+        assert_eq!(server.read_within("endless-sized.bin", ram).await.map(|d| d.len()), Ok(data.len()), "no further than the size");
+    });
+}

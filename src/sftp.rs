@@ -225,7 +225,7 @@ impl Server {
 
     /// Everything in a folder but "." and "..", with its attributes.
     async fn entries(&self, dir: &str) -> Result<Vec<(String, FileAttributes)>, Error> {
-        retry!(self, dir, READ_TRIES, |c| read_dir(c, dir).await)
+        retry!(self, dir, READ_TRIES, |c| read_dir(c, dir).await)?
     }
 
     /// Is this entry a folder? A symlink is followed.
@@ -284,7 +284,13 @@ impl Server {
     /// A whole file. The reads below go again on a new connection when one dropped
     /// (`READ_TRIES`): reading the same bytes again changes nothing (#75).
     pub async fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
-        retry!(self, path, READ_TRIES, |c| read_whole(c, path).await)
+        self.read_within(path, crate::thumb_memory::ram()).await
+    }
+
+    /// `read` on a computer with `ram` bytes of memory: up to the size the server gives, or
+    /// without one up to half of `ram`, as FTP (`ftp::read_limit`).
+    async fn read_within(&self, path: &str, ram: u64) -> Result<Vec<u8>, Error> {
+        retry!(self, path, READ_TRIES, |c| read_whole(c, path, ram).await)?
     }
 
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
@@ -579,14 +585,26 @@ async fn posix_rename(c: &Conn, from: &str, to: &str) -> Result<(), SftpError> {
     }
 }
 
-/// Everything in a folder but "." and "..", with its attributes.
-async fn read_dir(c: &Conn, dir: &str) -> Result<Vec<(String, FileAttributes)>, SftpError> {
+/// What an item counts toward `ftp::LISTING_MAX`, besides its name: about a line of FTP's LIST.
+const ITEM_BYTES: usize = 70;
+
+/// Everything in a folder but "." and "..", with its attributes. A hostile server could list a
+/// folder without an end (audit 6/12 T.3): past `ftp::LISTING_MAX` (its names, and `ITEM_BYTES`
+/// for each item) the reading stops, with the error of FTP.
+async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttributes)>, Error>, SftpError> {
     let handle = c.ask(c.raw.opendir(abs(dir))).await?.handle;
-    let mut all = Vec::new();
+    let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
         match c.ask(c.raw.readdir(handle.as_str())).await {
-            Ok(name) => all.extend(name.files.into_iter().filter(|f| f.filename != "." && f.filename != "..").map(|f| (f.filename, f.attrs))),
-            Err(e) if is_eof(&e) => break Ok(all),
+            Ok(name) => {
+                bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
+                if bytes as u64 > crate::ftp::LISTING_MAX {
+                    log!("sftp: the listing of {dir:?} is over {} bytes: not read further", crate::ftp::LISTING_MAX);
+                    break Ok(Err(("error-ftp-listing-too-big", dir.to_string())));
+                }
+                all.extend(name.files.into_iter().filter(|f| f.filename != "." && f.filename != "..").map(|f| (f.filename, f.attrs)));
+            }
+            Err(e) if is_eof(&e) => break Ok(Ok(all)),
             Err(e) => break Err(e),
         }
     };
@@ -602,21 +620,26 @@ async fn open_file(c: &Arc<Conn>, path: &str, flags: OpenFlags) -> Result<Opened
     Ok(Opened { conn: c.clone(), handle })
 }
 
-/// A whole file, on the connection `c`.
-async fn read_whole(c: &Arc<Conn>, path: &str) -> Result<Vec<u8>, SftpError> {
+/// A whole file, on the connection `c`: up to the size the server gives (`read_at` stops there).
+/// Without a size (rare servers), one piece at a time until the end, but no further than half of
+/// the memory `ram`, the line past which EyeCanSee reads no file whole: a hostile server could
+/// send a file without an end (audit 6/12 T.3; FTP stops there too, `ftp::read_limit`).
+async fn read_whole(c: &Arc<Conn>, path: &str, ram: u64) -> Result<Result<Vec<u8>, Error>, SftpError> {
     let f = open_file(c, path, OpenFlags::READ).await?;
-    match c.ask(c.raw.fstat(f.handle.as_str())).await?.attrs.size {
-        Some(size) => read_at(&f, 0, size).await,
-        // ponytail: size unknown (rare servers): one piece at a time until the end
-        None => {
-            let mut data = Vec::new();
-            loop {
-                let part = read_piece(c, &f.handle, data.len() as u64, c.read_len).await?;
-                if part.is_empty() {
-                    return Ok(data);
-                }
-                data.extend(part);
-            }
+    if let Some(size) = c.ask(c.raw.fstat(f.handle.as_str())).await?.attrs.size {
+        return read_at(&f, 0, size).await.map(Ok);
+    }
+    let limit = ram / 2;
+    let mut data = Vec::new();
+    loop {
+        let part = read_piece(c, &f.handle, data.len() as u64, c.read_len).await?;
+        if part.is_empty() {
+            return Ok(Ok(data));
+        }
+        data.extend(part);
+        if data.len() as u64 > limit {
+            log!("sftp: {path:?} {} ({limit} bytes): not read further", crate::fault::OVER_HALF_MEMORY);
+            return Ok(Err((crate::fault::OVER_HALF_MEMORY, format!("{}\u{1}{limit}", crate::source::name(path)))));
         }
     }
 }

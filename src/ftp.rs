@@ -156,7 +156,7 @@ fn error(e: FtpError, path: &str, label: &str) -> Error {
 
 /// The most a folder's listing may hold: a hostile server could send one without an end, and it
 /// was read whole (audit 27/11 S.10). A line of LIST is about 70 bytes: some 900,000 items.
-const LISTING_MAX: u64 = 64 << 20;
+pub(crate) const LISTING_MAX: u64 = 64 << 20;
 
 /// The most a file read whole may bring (`Server::read`): the size the server gave plus a margin
 /// of 1/16 of it, at least 1 MiB, for a file that grew a little between SIZE and RETR. Without a
