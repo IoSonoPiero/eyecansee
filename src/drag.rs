@@ -111,12 +111,24 @@ pub(crate) fn edge_scroll(ui: &Ui, at: Pos2) {
     ui.ctx().request_repaint();
 }
 
+/// Why nothing can be dropped now (Fluent id): an undo of files under way (its box at the
+/// bottom right) says so, not "a copy" (audit 6/12, F.5); a copy, a paste asked or a window
+/// asking (`other`) says a copy.
+pub(crate) fn busy_id(undoing: bool, other: bool) -> Option<&'static str> {
+    match () {
+        _ if undoing => Some("drag-busy-undo"),
+        _ if other => Some("drag-busy"),
+        _ => None,
+    }
+}
+
 /// What the drop over a target would do, or why it would not.
 enum Plan {
     /// The items, where they go, copied (`true`) or moved.
     Drop(Box<(transfer::Clip, transfer::Dest, bool)>),
-    /// A copy, or a paste asked, under way: one at a time.
-    Busy,
+    /// A copy, a paste asked or an undo of files under way: one at a time. The Fluent id of
+    /// why (`busy_id`).
+    Busy(&'static str),
     Refused,
 }
 
@@ -238,9 +250,9 @@ impl App {
                 ctx.set_cursor_icon(if *copy { CursorIcon::Copy } else { CursorIcon::Grabbing });
                 Some(self.i18n.t_args(if *copy { "drag-copy" } else { "drag-move" }, &[("dir", &crate::save_dialogs::md(&t.label))]))
             }
-            (Some(Plan::Busy), _) => {
+            (Some(Plan::Busy(id)), _) => {
                 ctx.set_cursor_icon(CursorIcon::NoDrop);
-                Some(self.i18n.t("drag-busy"))
+                Some(self.i18n.t(id))
             }
             (Some(Plan::Refused), _) => {
                 ctx.set_cursor_icon(CursorIcon::NoDrop);
@@ -273,8 +285,8 @@ impl App {
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
     fn plan(&mut self, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
-        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.asking() {
-            return Plan::Busy;
+        if let Some(id) = busy_id(self.undoing_files(), self.transfer.is_some() || self.paste_ask.is_some() || self.asking()) {
+            return Plan::Busy(id);
         }
         let Some(to) = self.dest(d, &t.to) else { return Plan::Refused };
         // A phone opened through the file manager (gvfs): its root lists its storages.
@@ -332,7 +344,7 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{To, copies, refused};
+    use super::{To, busy_id, copies, refused};
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
 
@@ -464,6 +476,18 @@ pub(crate) mod tests {
         assert!(copies(false, false, false));
         assert!(copies(true, false, true) && copies(true, false, false));
         assert!(!copies(false, true, true) && !copies(false, true, false));
+    }
+
+    /// Audit 6/12, F.5: dragging during an undo of files said "A copy is under way", with no copy
+    /// anywhere; it says an undo now. A copy, a paste asked or a window asking still say a copy.
+    #[test]
+    fn f5_dragging_during_an_undo_says_an_undo() {
+        assert_eq!(busy_id(true, false), Some("drag-busy-undo"));
+        assert_eq!(busy_id(false, true), Some("drag-busy"));
+        assert_eq!(busy_id(false, false), None);
+        for ftl in [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")] {
+            assert!(ftl.lines().any(|l| l.starts_with("drag-busy-undo = ")), "the text of the undo in both languages");
+        }
     }
 
     /// #362: no drop into a trash, onto a phone's storages, into a folder dragged or inside it,

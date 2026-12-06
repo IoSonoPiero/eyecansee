@@ -23,7 +23,7 @@ Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su 
 - Se tieni il trascinamento per un momento su una cartella chiusa dell'albero, si apre, così puoi raggiungere una cartella al suo interno. Vicino al bordo in alto o in basso la griglia e l'albero scorrono da soli.
 - **Esc**, oppure lasciare in un altro punto, annulla il trascinamento.
 - Poi va come con **Ctrl + V**: le stesse domande quando un nome c'è già, lo stesso riquadro in basso a destra, lo stesso messaggio alla fine. Quello che hai copiato o tagliato con **Ctrl + C** o **Ctrl + X** resta pronto da incollare.
-- Una cartella non accetta elementi mentre c'è un'altra copia in corso: aspetta che finisca. Non si può lasciare niente su un cestino, sul nome di un telefono (l'elenco delle sue memorie) o su una cartella che si sta trascinando.
+- Una cartella non accetta elementi mentre c'è un'altra copia, o un annullamento (**Ctrl + Z**), in corso: aspetta che finisca. Non si può lasciare niente su un cestino, sul nome di un telefono (l'elenco delle sue memorie) o su una cartella che si sta trascinando.
 
 ## Trascinare verso altri programmi
 

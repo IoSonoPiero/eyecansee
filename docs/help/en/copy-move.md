@@ -23,7 +23,7 @@ You can also drag the selected files and folders with the mouse and let go of th
 - Hold the drag on a closed folder of the tree for a moment and it opens, so you can reach a folder inside it. Near the top or bottom edge the grid and the tree scroll by themselves.
 - **Esc**, or letting go anywhere else, cancels the drag.
 - Then it goes as with **Ctrl + V**: the same questions when a name is already there, the same box at the bottom right, the same message at the end. What you copied or cut with **Ctrl + C** or **Ctrl + X** stays ready to paste.
-- A folder cannot take items while another copy is under way: wait for it to end. Nothing can be dropped on a trash, on a phone's own name (the list of its storage areas), or on a folder being dragged.
+- A folder cannot take items while another copy, or an undo (**Ctrl + Z**), is under way: wait for it to end. Nothing can be dropped on a trash, on a phone's own name (the list of its storage areas), or on a folder being dragged.
 
 ## Dragging to other programs
 

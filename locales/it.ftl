@@ -276,6 +276,7 @@ drag-items = { $n ->
 drag-move = Sposta in **{ $dir }**
 drag-copy = Copia in **{ $dir }**
 drag-busy = **C'è una copia in corso**: aspetta che finisca, poi trascina di nuovo.
+drag-busy-undo = **C'è un annullamento in corso**: aspetta che finisca, poi trascina di nuovo.
 drag-out-local = In altri programmi si trascinano **solo i file del computer**: **copiali prima sul computer**.
 transfer-why-pc = Perché passa dal computer?
 # Il titolo della sezione della pagina phone.md della guida che apre `transfer-why-pc`: le stesse parole.
