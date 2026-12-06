@@ -1442,6 +1442,9 @@ convert-effort = Sforzo
 convert-alpha-quality = Qualità della trasparenza
 convert-ten-bit = 10 bit per canale
 convert-heic-needs-ffmpeg = HEIC (serve FFmpeg)
+convert-heic-system-only = L'FFmpeg di sistema non sa salvare in HEIC. In Strumenti > Opzioni… > Video si può scegliere quello scaricato da EyeCanSee.
+error-heic-too-large = Questa immagine è troppo grande per HEIC (al massimo circa 142 milioni di pixel).
+error-heic-no-ffmpeg = Nessun FFmpeg su questo computer sa salvare in HEIC.
 convert-avif-rgb = RGB dentro il file (per la grafica, più grande)
 convert-compression = Compressione
 convert-deflate-fast = Deflate, veloce
@@ -2067,7 +2070,7 @@ save-psd-flatten = **Questo PSD verrà appiattito**: livelli, testi, effetti e m
     Per tenerli usa **Salva come…** o modificalo con Photoshop.
 batch-psd-flatten = I PSD con più livelli, testi o effetti vengono **appiattiti**: resta solo l'immagine come si vede.
 save-format = Le modifiche non si possono salvare sopra **{ $name }**.
-    EyeCanSee non sa scrivere questo formato (HEIC, RAW…).
+    Salva non riscrive i file in questo formato (HEIC, RAW…).
 save-as-hint = Con **Salva come…** la salvi in un file nuovo, nel formato che scegli.
     L'originale resta com'è.
 notice-close = Chiudi
@@ -2672,7 +2675,7 @@ tip-slideshow-text =
     { "**" }Spazio** mette in pausa, le frecce passano subito alla successiva o alla precedente, **Esc** finisce. Il tempo e il passaggio tra le foto sono in **Strumenti > Opzioni… > Carosello**.
 tip-addons-title = Componenti aggiuntivi
 tip-addons-text =
-    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video, il motore CAD.
+    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD.
 
     Ognuna dice a cosa serve, quanto pesa e se è già su questo computer; **Scarica** o **Aggiorna** la prende.
 pano-flat = Foto piatta

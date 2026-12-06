@@ -84,7 +84,7 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 32] = [
+pub(crate) const TOLD: [(&str, &str); 34] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-too-large", "size"),
@@ -117,6 +117,8 @@ pub(crate) const TOLD: [(&str, &str); 32] = [
     (crate::mpv::NOT_STARTED, ""),
     (crate::mpv::NOT_LOADED, ""),
     (crate::ffmpeg::SILENT, "code"),
+    (crate::heic_write::TOO_LARGE, ""),
+    (crate::heic_write::NO_FFMPEG, ""),
 ];
 
 /// The error `id` of `TOLD`, with its value, as it travels.

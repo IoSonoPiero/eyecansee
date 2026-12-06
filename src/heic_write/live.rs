@@ -3,7 +3,7 @@
 //! that FFmpeg has: odd sides, colours read back by EyeCanSee and by FFmpeg itself, metadata,
 //! 10 bits, transparency, the smallest pictures.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
 
@@ -176,32 +176,40 @@ pub(crate) fn heic_matrix(program: &Path, runs: &mut usize, failed: &mut Vec<Str
     }
 }
 
-/// `EYECANSEE_HEIC_FILES` (paths separated by `|`): each opened as the program opens it, saved as
-/// HEIC as Save as… does (10 bits from a 16-bit picture, when FFmpeg has them) and read back: its
-/// size, how close, what metadata the original and the HEIC have.
+/// `EYECANSEE_HEIC_FILES`: files (paths separated by `|`) or a folder of HEIC files. Each opened as
+/// the program opens it, saved as HEIC as Save as… does (10 bits from a 16-bit picture, when
+/// FFmpeg has them) and read back: its size, how close, what metadata the HEIC has. With
+/// `EYECANSEE_HEIC_OUT`, each HEIC is written in that folder.
 #[test]
 #[ignore = "needs FFmpeg and files: EYECANSEE_HEIC_FILES"]
 fn heic_files_live() {
-    let ready = found();
     let Ok(files) = std::env::var("EYECANSEE_HEIC_FILES") else { return };
-    for path in files.split('|') {
-        let bytes = std::fs::read(path).unwrap();
-        let name = Path::new(path).file_name().unwrap().to_string_lossy().to_string();
+    let ready = found();
+    let paths: Vec<PathBuf> = match std::fs::read_dir(&files) {
+        Ok(dir) => {
+            let mut p: Vec<PathBuf> = dir.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))).collect();
+            p.sort();
+            p
+        }
+        Err(_) => files.split('|').map(PathBuf::from).collect(),
+    };
+    let out = std::env::var_os("EYECANSEE_HEIC_OUT").map(PathBuf::from);
+    for path in paths {
+        let bytes = std::fs::read(&path).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
         let img = crate::decode::decode_full(&bytes, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
         let deep = matches!(img, DynamicImage::ImageRgb16(_) | DynamicImage::ImageRgba16(_));
         let original = Original::with_meta_of(img, &bytes, &name);
-        let t = std::time::Instant::now();
         let heic = saved(&original, Options { heic_ten_bit: deep && ready.ten_bit, ..Options::default() }, &ready).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let took = t.elapsed();
         let back = crate::decode::decode_full(&heic, "x.heic").unwrap();
         assert_eq!(back.dimensions(), original.image.dimensions(), "{name}");
         let p = psnr(back.to_rgb8().as_raw(), original.image.to_rgb8().as_raw());
-        let has = |b: &[u8]| {
-            let x = crate::meta_write::read(b, None);
-            let exif = crate::meta::exif_chunk(b);
-            let gps = exif.as_deref().is_some_and(crate::meta_strip::exif_has_position);
-            format!("EXIF {:?} GPS {gps}, XMP {:?}, ICC {:?}", exif.map(|e| e.len()), x.xmp.map(|x| x.len()), x.icc.map(|i| i.len()))
-        };
-        println!("{name}: {:?} {}, {} → {} bytes, {} bits, in {took:?}, PSNR {p:.1} dB\n  original: {}\n  HEIC:     {}", original.image.dimensions(), if deep { "16 bits" } else { "8 bits" }, bytes.len(), heic.len(), luma_bits(&heic).unwrap_or(0), has(&bytes), has(&heic));
+        let x = crate::meta_write::read(&heic, None);
+        let exif = crate::meta::exif_chunk(&heic);
+        println!("{name}: {:?} {}, {} → {} bytes, {} bits, PSNR {p:.1} dB", original.image.dimensions(), if deep { "16 bits" } else { "8 bits" }, bytes.len(), heic.len(), luma_bits(&heic).unwrap_or(0));
+        println!("  written: EXIF {:?} GPS {}, XMP {:?}, ICC {:?}", exif.as_ref().map(Vec::len), exif.as_deref().is_some_and(crate::meta_strip::exif_has_position), x.xmp.as_ref().map(Vec::len), x.icc.as_ref().map(Vec::len));
+        if let Some(dir) = &out {
+            std::fs::write(dir.join(path.with_extension("heic").file_name().unwrap()), &heic).unwrap();
+        }
     }
 }

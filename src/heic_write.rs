@@ -40,6 +40,10 @@ pub enum State {
     Unavailable,
 }
 
+/// The errors of `encode` (`fault::TOLD`): a picture larger than HEVC holds, no FFmpeg that writes HEIC.
+pub(crate) const TOO_LARGE: &str = "error-heic-too-large";
+pub(crate) const NO_FFMPEG: &str = "error-heic-no-ffmpeg";
+
 /// The largest picture HEVC holds (Level 7.2, 16384 × 8704 samples): x265 refuses more, and up to
 /// 3.5 broke on pictures of about 700 megapixels (libheif's `encoder_x265.cc`, GHSA-2c3g-p585-8rpq).
 #[cfg(feature = "heif")]
@@ -116,6 +120,12 @@ fn decide(choice: EngineChoice, candidates: &[PathBuf], probed: Option<bool>, do
     }
 }
 
+/// Why HEIC cannot be chosen, said when the pointer is on it: only when the user chose the
+/// system's FFmpeg and it cannot write HEVC, so the one EyeCanSee downloads is the way out.
+pub(crate) fn why_off(state: State, choice: EngineChoice) -> Option<&'static str> {
+    (state == State::Unavailable && choice == EngineChoice::System).then_some("convert-heic-system-only")
+}
+
 /// Tries the FFmpegs there are now in the background, unless they were tried already or are
 /// being tried; `done` when ready. Called again after FFmpeg is downloaded.
 pub fn start_probe(done: impl Fn() + Send + 'static) {
@@ -174,7 +184,7 @@ pub(crate) fn encode(img: &image::DynamicImage, o: &crate::encode::Options, b: &
     let r = tests::GIVEN.with(|g| g.borrow().clone()).map(Arc::new).or_else(ready);
     #[cfg(not(test))]
     let r = ready();
-    let r = r.ok_or("HEIC: no FFmpeg with an HEVC encoder")?;
+    let r = r.ok_or_else(|| crate::fault::said(NO_FFMPEG, ""))?;
     encode_with(img, o.heic_quality, o.heic_ten_bit && r.ten_bit, b, &r, &Arc::default(), None)
 }
 
@@ -184,7 +194,8 @@ pub(crate) fn encode(img: &image::DynamicImage, o: &crate::encode::Options, b: &
 pub(crate) fn encode_with(img: &image::DynamicImage, quality: u8, ten_bit: bool, b: &crate::encode::Blocks, r: &Ready, stop: &Arc<AtomicBool>, limit: Option<std::time::Duration>) -> Result<Vec<u8>, String> {
     use libheif_rs::{ColorProfileRaw, EncoderQuality, HeifContext};
     if !fits(r.encoder, img.width(), img.height()) {
-        return Err(format!("HEIC: {} × {} > {MAX_SAMPLES}", img.width(), img.height()));
+        log!("heic: {} × {} > {MAX_SAMPLES}", img.width(), img.height());
+        return Err(crate::fault::said(TOO_LARGE, ""));
     }
     let lib = library().ok_or("libheif: the encoder was refused")?;
     let mut picture = picture(img, ten_bit)?;

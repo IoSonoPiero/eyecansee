@@ -115,7 +115,8 @@ Seen from above (the model space, and the layouts with **L**) and shown as a pic
 
 - JPEG and Radiance HDR have no transparency: transparent parts are laid on white. Arithmetic coding makes smaller files and lossless JPEG makes exact copies, but many programs cannot open either of them.
 - After a turn, **Save** writes back over the original only JPEG (also named `.jfif` or `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF and QOI, and PSD files (see [Rotating and flipping](rotate.md)): an ICO holds several sizes, OpenEXR and HDR more than what is shown.
-- HEIC is written by FFmpeg, the system's or the one EyeCanSee downloads once: the program has no HEVC encoder of its own, because of the patents (see [Save as](save-as.md)). The new file has only the picture shown: the depth map, the HDR part and the other images inside a phone's HEIC are left out.
+- HEIC is written by FFmpeg, the system's or the one EyeCanSee downloads once: the program has no HEVC encoder of its own, because of the patents (see [Save as](save-as.md)).
+- A photo saved from a 10-bit or HDR HEIC (such as an iPhone HDR photo) becomes an 8-bit photo without HDR and loses the auxiliary images, such as the HDR gain map and the depth map ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
 - EyeCanSee does not write JPEG XL (no encoder in the program yet).
 
 ## Metadata in saved images

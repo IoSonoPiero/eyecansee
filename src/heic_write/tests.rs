@@ -38,6 +38,29 @@ fn states() {
     assert_eq!(decide(SystemIfRecent, &[], None, false, false), State::Unavailable);
 }
 
+/// The reason under the pointer only for "the system's only" with a system FFmpeg without HEVC:
+/// not while it is tried, nor when the download is offered or the choice is another.
+#[test]
+fn why_off_only_for_the_system_choice() {
+    assert_eq!(why_off(State::Unavailable, EngineChoice::System), Some("convert-heic-system-only"));
+    for s in [State::Ready, State::Checking, State::Download] {
+        assert_eq!(why_off(s, EngineChoice::System), None, "{s:?}");
+    }
+    for c in [EngineChoice::Downloaded, EngineChoice::SystemIfRecent] {
+        assert_eq!(why_off(State::Unavailable, c), None, "{c:?}");
+    }
+}
+
+/// No FFmpeg found that writes HEIC: an error said in the user's language, not in English.
+#[test]
+fn without_ffmpeg_said() {
+    let img = image::DynamicImage::new_rgb8(4, 4);
+    let e = encode(&img, &crate::encode::Options::default(), &crate::encode::Blocks::default()).unwrap_err();
+    assert_eq!(e, crate::fault::said(NO_FFMPEG, ""));
+    let it = crate::i18n::I18n::new("it");
+    assert_eq!(it.told(&e), "Nessun FFmpeg su questo computer sa salvare in HEIC.");
+}
+
 #[cfg(feature = "heif")]
 pub(crate) mod with_libheif {
     use super::*;

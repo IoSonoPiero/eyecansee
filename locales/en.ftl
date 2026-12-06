@@ -1429,6 +1429,9 @@ convert-effort = Effort
 convert-alpha-quality = Transparency quality
 convert-ten-bit = 10 bits per channel
 convert-heic-needs-ffmpeg = HEIC (needs FFmpeg)
+convert-heic-system-only = The system FFmpeg cannot save as HEIC. Under Tools > Options… > Video you can choose the one EyeCanSee downloads.
+error-heic-too-large = This picture is too large for HEIC (at most about 142 million pixels).
+error-heic-no-ffmpeg = No FFmpeg on this computer can save as HEIC.
 convert-avif-rgb = RGB inside the file (for graphics, larger)
 convert-compression = Compression
 convert-deflate-fast = Deflate, fast
@@ -2054,7 +2057,7 @@ save-psd-flatten = **This PSD will be flattened**: layers, text, effects and mas
     To keep them use **Save as…** or edit it in Photoshop.
 batch-psd-flatten = PSD files with several layers, text or effects are **flattened**: only the image as it looks remains.
 save-format = The changes cannot be saved over **{ $name }**.
-    EyeCanSee cannot write this format (HEIC, RAW…).
+    Save does not write over files in this format (HEIC, RAW…).
 save-as-hint = **Save as…** saves it to a new file, in the format you choose.
     The original stays as it is.
 notice-close = Close
@@ -2659,7 +2662,7 @@ tip-slideshow-text =
     { "**" }Space** pauses, the arrows move at once, **Esc** ends it. The time and the passage between pictures are in **Tools > Options… > Slideshow**.
 tip-addons-title = Add-ons
 tip-addons-text =
-    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos, the CAD engine.
+    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine.
 
     Each one says what it is for, its size and whether it is already on this computer; **Download** or **Update** gets it.
 pano-flat = Flat picture

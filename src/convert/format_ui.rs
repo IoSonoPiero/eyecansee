@@ -39,7 +39,11 @@ pub(crate) fn format_entry<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, val
         Some(_) => egui::RichText::new(i18n.t("convert-heic-needs-ffmpeg")).weak().into(),
     };
     let on = state.is_none_or(|s| matches!(s, State::Ready | State::Download));
-    ui.add_enabled_ui(on, |ui| crate::confirm::choice(ui, current, value, text)).inner
+    let r = ui.add_enabled_ui(on, |ui| crate::confirm::choice(ui, current, value, text)).inner;
+    match state.and_then(|s| crate::heic_write::why_off(s, crate::engine::choice())) {
+        Some(id) => r.on_disabled_hover_text(i18n.t(id)),
+        None => r,
+    }
 }
 
 /// A slider of whole numbers with its name, its marks and its value.

@@ -1015,6 +1015,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// HEIC is written by Save as… and Convert only (#388): Save never writes a HEIC over itself,
+    /// whatever FFmpeg can do; it says so ("save-format") and offers Save as….
+    #[test]
+    fn heic_not_saved_back() {
+        for name in ["a.heic", "a.HEIC", "a.heif", "a.hif"] {
+            assert_eq!(Format::of_file(name), None, "{name}");
+            assert!(!saves_back(name), "{name}");
+        }
+    }
+
     /// A TIFF (not a RAW file) with the make and model of a camera rawler knows keeps its own
     /// colour profile and XMP when saved (#215): it is not taken for a RAW file by its content.
     #[test]

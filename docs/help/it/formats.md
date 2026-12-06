@@ -115,7 +115,8 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 
 - JPEG e Radiance HDR non hanno la trasparenza: le parti trasparenti vengono appoggiate sul bianco. La codifica aritmetica dà file più piccoli e il JPEG senza perdita copie identiche, ma molti programmi non sanno aprire né gli uni né le altre.
 - Dopo una rotazione, **Salva** riscrive sopra l'originale solo JPEG (anche con estensione `.jfif` o `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF e QOI, e i file PSD (vedi [Ruotare e riflettere](rotate.md)): un ICO contiene più dimensioni, OpenEXR e HDR più di quello che si vede.
-- Le HEIC le scrive FFmpeg, quello del sistema o quello che EyeCanSee scarica una volta sola: il programma non ha un suo codificatore HEVC, per i brevetti (vedi [Salva come](save-as.md)). Il file nuovo ha solo l'immagine mostrata: la mappa di profondità, la parte HDR e le altre immagini dentro la HEIC di un telefono restano fuori.
+- Le HEIC le scrive FFmpeg, quello del sistema o quello che EyeCanSee scarica una volta sola: il programma non ha un suo codificatore HEVC, per i brevetti (vedi [Salva come](save-as.md)).
+- Una foto salvata da una HEIC a 10 bit o HDR (come le foto HDR dell'iPhone) diventa una foto a 8 bit senza HDR e perde le immagini ausiliarie, come la mappa di guadagno HDR e la mappa di profondità.
 - EyeCanSee non scrive JPEG XL (nel programma non c'è ancora un codificatore).
 
 ## Metadati nelle immagini salvate

@@ -114,7 +114,7 @@ impl App {
                 };
             }
             Some(Err(e)) => {
-                crate::error_bar::inline(ui, &crate::error_bar::with_detail(&i18n.t_args("convert-error", &[("detail", e)]), e));
+                crate::error_bar::inline(ui, &i18n.told_in("convert-error", e));
             }
             None => {
                 ui.label(" ");
