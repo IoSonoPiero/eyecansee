@@ -287,6 +287,7 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
         let _ = std::fs::remove_dir_all(&target);
         std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
         remove_old(dir, c);
+        mend(c.kind);
         Ok(())
     });
     let _ = std::fs::remove_file(&gz);
@@ -551,6 +552,30 @@ pub enum Have {
     SystemOnly,
 }
 
+/// The add-ons downloaded that did not load in this run (audit 6/12 C.6: the additional formats
+/// on Windows, a library removed by an antivirus): taken as missing, so that their download is
+/// offered again, until they are downloaded again (`install`).
+static BROKEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// The add-on `kind`, downloaded, did not load: missing until it is downloaded again.
+#[cfg_attr(not(any(test, all(windows, feature = "magick"))), expect(dead_code, reason = "only the additional formats of Windows load their folder"))]
+pub(crate) fn broke(kind: &'static str) {
+    let mut broken = BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !broken.contains(&kind) {
+        broken.push(kind);
+    }
+}
+
+/// `broke` said so in this run, and it was not downloaded again since.
+pub(crate) fn broken(kind: &str) -> bool {
+    BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&kind)
+}
+
+/// Downloaded again: tried anew.
+fn mend(kind: &str) {
+    BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|k| *k != kind);
+}
+
 /// Where `a` is: downloaded, on the system, or missing.
 pub fn have(a: &Addon) -> Have {
     let status = a.system.map(|f| f());
@@ -562,7 +587,8 @@ pub fn have(a: &Addon) -> Have {
 
 fn have_in(dir: &Path, c: &Component, status: Option<crate::engine::Status>) -> Have {
     use crate::engine::{Source, Status};
-    if dir.join(folder(c)).join(c.file).is_file() {
+    // One that did not load is offered again, as missing (C.6).
+    if dir.join(folder(c)).join(c.file).is_file() && !broken(c.kind) {
         return Have::Downloaded;
     }
     match status {
@@ -753,6 +779,26 @@ mod tests {
         assert_eq!(on_disk(&c), Some(p.clone()), "asked again after an install");
         std::fs::remove_file(&p).unwrap();
         assert_eq!(on_disk(&c), Some(p), "there: remembered");
+    }
+
+    /// Audit 6/12 C.6: an add-on downloaded that did not load (`broke`) is missing, so its
+    /// download is offered again (Options, the first-start window, the cards), until it is
+    /// downloaded again.
+    #[test]
+    fn one_that_did_not_load_is_offered_again() {
+        let dir = scratch("broken");
+        // Served once each: the download, and the one again.
+        let serve = || served("broken-c6", "lib.bin", false, gzip(|gz| gz.write_all(&[1; 100]).unwrap()), usize::MAX, std::time::Duration::ZERO);
+        let c = serve();
+        install_in(&c, &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
+        broke(c.kind);
+        assert!(broken(c.kind));
+        assert_eq!(have_in(&dir, &c, None), Have::Missing, "offered again");
+        install_in(&serve(), &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        assert!(!broken(c.kind), "downloaded again: tried anew");
+        assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The Store copy has a folder of its own, which the installer's uninstaller does not delete.

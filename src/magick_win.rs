@@ -8,6 +8,8 @@
 //! PSB and DPX opened once the add-on was downloaded, and every library of ImageMagick, its coders
 //! and the Microsoft runtime came from the add-on's folder, none from the ImageMagick installed in
 //! the VM.
+//! C.6 (6/12 evening, written on Linux, [Unverified] on Windows): a folder that does not load
+//! is let go and offered for download again.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -27,40 +29,60 @@ fn folder() -> Option<PathBuf> {
     given.or_else(downloaded).or_else(linked)
 }
 
-/// The add-on is on the disk (or given by `EYECANSEE_MAGICK`): once found, remembered; missing,
-/// looked for again only after a download (`component::Presence`). Nothing is loaded (`load`).
+/// A folder that did not load (audit 6/12 C.6): the add-on counts as missing, and its download
+/// is offered again, until it is downloaded again (`component::broken`).
+fn broken() -> bool {
+    crate::component::MAGICK.is_some_and(|c| crate::component::broken(c.kind))
+}
+
+/// The add-on is on the disk (or given by `EYECANSEE_MAGICK`) and did not fail to load: once
+/// found, remembered; missing, looked for again only after a download (`component::Presence`).
+/// Nothing is loaded (`load`).
 pub(crate) fn found() -> bool {
     static THERE: crate::component::Presence = crate::component::Presence::new();
-    THERE.get(|| folder().is_some())
+    THERE.get(|| folder().is_some()) && !broken()
 }
 
 /// ImageMagick loaded, ready to be called: once, when the first file needs it (`magick_init`),
-/// never at start. A folder that does not load is said once in the log, and its error is given
-/// again, without trying again, until the program starts anew.
+/// never at start. A folder that does not load is said in the log, its libraries are let go (so
+/// a new download can replace them), and it counts as missing (`MAGICK_MISSING`): the files
+/// offer the download again, which tries anew once it arrives (C.6; before, the error stayed
+/// until the program started anew, and nothing offered the download).
 pub(crate) fn load() -> Result<(), String> {
-    static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
+    static LOADED: OnceLock<()> = OnceLock::new();
     static ONE: Mutex<()> = Mutex::new(());
-    if let Some(r) = LOADED.get() {
-        return r.clone();
+    if LOADED.get().is_some() {
+        return Ok(());
     }
     // Two thumbnails asking at once load it once.
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(r) = LOADED.get() {
-        return r.clone();
+    if LOADED.get().is_some() {
+        return Ok(());
     }
-    let Some(dir) = folder() else { return Err(crate::decode::MAGICK_MISSING.into()) };
-    let r = open(&dir);
-    match &r {
-        Ok(()) => log!("ImageMagick: loaded from {}", dir.display()),
-        Err(e) => log!("ImageMagick: ERROR {e}"),
+    let missing = || -> Result<(), String> { Err(crate::decode::MAGICK_MISSING.into()) };
+    let Some(dir) = folder().filter(|_| !broken()) else { return missing() };
+    match open(&dir) {
+        Ok(()) => {
+            log!("ImageMagick: loaded from {}", dir.display());
+            LOADED.get_or_init(|| ());
+            Ok(())
+        }
+        Err(e) => {
+            log!("ImageMagick: ERROR {e}; offered for download again");
+            if let Some(c) = crate::component::MAGICK {
+                crate::component::broke(c.kind);
+            }
+            missing()
+        }
     }
-    LOADED.get_or_init(|| r).clone()
 }
 
 /// Loads every library of ImageMagick in `dir` by its full path, the two main ones last, and
 /// points ImageMagick at its coders and settings there. A library already loaded is the one
 /// Windows gives to whoever asks for its name later: the delayed loading of the program's
 /// imports and the coders' own imports find these, not a copy elsewhere.
+/// Kept only once all of them loaded: on an error they are let go, so that their files are not
+/// held and a new download can replace the folder.
 fn open(dir: &Path) -> Result<(), String> {
     let mut libs: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -69,30 +91,32 @@ fn open(dir: &Path) -> Result<(), String> {
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("CORE_RL_") && n.ends_with(".dll") && !MAIN.contains(&n)))
         .collect();
     libs.sort();
+    let mut held = Vec::new();
     for p in &libs {
-        if let Err(e) = keep_loaded(p) {
+        match hold(p) {
+            Ok(lib) => held.push(lib),
             // A delegate library that does not load only matters to its coders: said, not fatal.
-            log!("ImageMagick: {e}");
+            Err(e) => log!("ImageMagick: {e}"),
         }
     }
     for name in MAIN {
-        keep_loaded(&dir.join(name))?;
+        // On an error `held` is dropped: every library loaded so far is let go.
+        held.push(hold(&dir.join(name))?);
     }
     coders_in(dir);
+    // Never unloaded: the program keeps calling into them.
+    held.into_iter().for_each(std::mem::forget);
     Ok(())
 }
 
-/// `path` loaded for good, its own imports looked for beside it first
-/// (`LOAD_WITH_ALTERED_SEARCH_PATH`), not beside the exe, where an older EyeCanSee updated by the
-/// zip may have left its own.
-fn keep_loaded(path: &Path) -> Result<(), String> {
+/// `path` loaded, its own imports looked for beside it first (`LOAD_WITH_ALTERED_SEARCH_PATH`),
+/// not beside the exe, where an older EyeCanSee updated by the zip may have left its own.
+fn hold(path: &Path) -> Result<libloading::os::windows::Library, String> {
     use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
     // SAFETY: ImageMagick's libraries, checked by SHA-256 when downloaded (or given on purpose by
-    // `EYECANSEE_MAGICK`); loading them runs only their start-up code. Never unloaded: the
-    // program keeps calling into them.
-    let lib = unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map_err(|e| format!("{}: {e}", path.display()))?;
-    std::mem::forget(lib);
-    Ok(())
+    // `EYECANSEE_MAGICK`); loading them runs only their start-up code, and nothing of them is
+    // called before all are loaded (`open`).
+    unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// ImageMagick's own places, set before it starts (`magick_init`): without them it looks for its
