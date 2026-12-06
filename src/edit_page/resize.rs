@@ -37,7 +37,7 @@ impl Window {
         }
         let (Some(full), Some(Ok(_))) = (self.full.clone(), &self.original) else { return };
         self.aside.resampling = Some(scale);
-        self.aside(ctx, "edit-resample", move || {
+        self.aside(ctx, "edit-resample", super::work::Job::Resample(scale), move || {
             let start = std::time::Instant::now();
             let photo = match scale {
                 Some(s) => Arc::new(resize::resample(&full, s)),

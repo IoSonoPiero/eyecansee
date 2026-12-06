@@ -27,10 +27,21 @@ pub(super) enum Done {
     Pasted(Option<Pixels>),
 }
 
+/// What a job aside is for: what its loss puts back (audit 6/12 E.3).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Job {
+    /// The photo resampled to this size (`follow_size`).
+    Resample(Option<Scale>),
+    /// The part chosen copied (`copy_part`).
+    Part,
+    /// An image of another program pasted.
+    Paste,
+}
+
 /// The work under way.
 #[derive(Default)]
 pub(super) struct Aside {
-    jobs: Vec<Receiver<Done>>,
+    jobs: Vec<(Job, Receiver<Done>)>,
     /// The size the photo is being resampled to.
     pub resampling: Option<Option<Scale>>,
     /// A part is being copied (`copy_part`): a Paste meanwhile waits for it (`paste_after`), or it
@@ -40,8 +51,8 @@ pub(super) struct Aside {
 }
 
 impl Window {
-    /// `job` done in a thread of its own; its result taken by `arrived`.
-    pub(super) fn aside(&mut self, ctx: &egui::Context, name: &str, job: impl FnOnce() -> Done + Send + 'static) {
+    /// `job` (a `kind` of work) done in a thread of its own; its result taken by `arrived`.
+    pub(super) fn aside(&mut self, ctx: &egui::Context, name: &str, kind: Job, job: impl FnOnce() -> Done + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         crate::logging::spawn_named(name, move || {
@@ -49,7 +60,7 @@ impl Window {
                 ctx.request_repaint();
             }
         });
-        self.aside.jobs.push(rx);
+        self.aside.jobs.push((kind, rx));
     }
 
     /// The jobs under way (tests).
@@ -77,27 +88,21 @@ impl Window {
     }
 
     /// The results arrived since the last frame: the photo shown, the others returned. A job
-    /// that stopped without one (a fault) is dropped with what waited for it.
+    /// that stopped without one (a fault) is dropped with what waited for it (`lost`).
     pub(super) fn arrived(&mut self, ctx: &egui::Context) -> Vec<Done> {
-        let mut done = Vec::new();
-        let mut lost = false;
-        self.aside.jobs.retain(|rx| match rx.try_recv() {
+        let (mut done, mut lost) = (Vec::new(), Vec::new());
+        self.aside.jobs.retain(|(kind, rx)| match rx.try_recv() {
             Ok(d) => {
                 done.push(d);
                 false
             }
             Err(TryRecvError::Empty) => true,
             Err(TryRecvError::Disconnected) => {
-                lost = true;
+                lost.push(*kind);
                 false
             }
         });
-        if lost {
-            log!("edit: a work aside stopped without its result");
-            if self.aside.jobs.is_empty() {
-                self.aside = Aside::default();
-            }
-        }
+        lost.into_iter().for_each(|kind| self.lost(kind));
         done.into_iter()
             .filter_map(|d| match d {
                 Done::Photo(scale, photo, preview, halves) => {
@@ -107,6 +112,22 @@ impl Window {
                 d => Some(d),
             })
             .collect()
+    }
+
+    /// A job of `kind` stopped without its result: what its result would have put back, put back
+    /// now, unless another job of the same kind still runs. Until 6/12/2026 only when no other
+    /// work was under way: a copy lost during a resampling left every Paste of the page silent,
+    /// waiting for it (audit 6/12 E.3).
+    fn lost(&mut self, kind: Job) {
+        log!("edit: a work aside ({kind:?}) stopped without its result");
+        if self.aside.jobs.iter().any(|(k, _)| *k == kind) {
+            return;
+        }
+        match kind {
+            Job::Resample(scale) if self.aside.resampling == Some(scale) => self.aside.resampling = None,
+            Job::Part => (self.aside.copying_part, self.aside.paste_after) = (false, false),
+            Job::Resample(_) | Job::Paste => {}
+        }
     }
 }
 
@@ -140,7 +161,7 @@ mod tests {
         let ctx = h.ctx.clone();
         let w = h.app.editor.as_mut().unwrap();
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        w.aside(&ctx, "test-work", move || {
+        w.aside(&ctx, "test-work", super::Job::Paste, move || {
             let _ = rx.recv();
             super::Done::Pasted(None)
         });
@@ -155,5 +176,44 @@ mod tests {
         said.push(w.working_text());
         drop(tx);
         assert_eq!(said, [Some("edit-working-paste"), Some("edit-working-resize"), Some("edit-working-copy"), Some("status-preparing")]);
+    }
+
+    /// A copy of a part and a resampling that stopped without their result (a fault in their
+    /// thread) while another work aside still runs: Paste pastes again, and the photo is
+    /// resampled again. Paste waited for ever for the lost copy, and said nothing (audit 6/12 E.3).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_lost_work_leaves_paste_working() {
+        use super::Job;
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::work::tests::a_lost_work_leaves_paste_working") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("work-lost"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        let ctx = h.ctx.clone();
+        let w = h.app.editor.as_mut().unwrap();
+        // Another work aside, still running.
+        let (held, wait) = std::sync::mpsc::channel::<()>();
+        w.aside(&ctx, "test-held", Job::Paste, move || {
+            let _ = wait.recv();
+            super::Done::Pasted(None)
+        });
+        // A copy and a resampling whose threads stopped without a result, a Paste waiting.
+        (w.aside.copying_part, w.aside.paste_after, w.aside.resampling) = (true, true, Some(None));
+        for kind in [Job::Part, Job::Resample(None)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            drop(tx);
+            w.aside.jobs.push((kind, rx));
+        }
+        assert!(w.arrived(&ctx).is_empty());
+        assert_eq!((w.jobs_under_way(), w.aside.copying_part, w.aside.paste_after, w.aside.resampling), (1, false, false, None));
+        // Paste pastes the part copied before.
+        let area = crate::edit::doc::Area { centre: crate::edit::doc::Pt::new(0.0, 0.0), w: 30.0, h: 20.0, rot: 0.0 };
+        w.clip = Some((area, crate::edit::doc::Pixels::new(image::RgbaImage::new(30, 20))));
+        h.app.edit_paste(&ctx, None);
+        drop(held);
+        let objects = h.app.editor.as_ref().unwrap().doc.objects.len();
+        assert_eq!(objects, 1, "nothing pasted");
     }
 }

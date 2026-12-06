@@ -73,7 +73,7 @@ impl App {
         let (area, mut doc) = (w.doc.on_pixels(area, w.upright()), w.doc.clone());
         let size = watch_size(w);
         w.aside.copying_part = true;
-        w.aside(ctx, "edit-copy-part", move || {
+        w.aside(ctx, "edit-copy-part", super::work::Job::Part, move || {
             use crate::edit::doc::{Pixels, Preview};
             // The photo at the document's size, also while it is resampled (`follow_size`), and
             // the previews of the filters and highlighters that waited for it, as the page makes them.
@@ -156,7 +156,7 @@ impl App {
                 }
                 // Its pixels made aside (audit 5.14: up to 200 megapixels), and the PNG that draws
                 // them, which the first frame drawing it made (audit 5.12); the patch once they come.
-                w.aside(ctx, "edit-paste", move || {
+                w.aside(ctx, "edit-paste", super::work::Job::Paste, move || {
                     let pixels = patch_pixels(&img);
                     pixels.as_ref().map(crate::edit::doc::Pixels::png_base64);
                     super::work::Done::Pasted(pixels)
