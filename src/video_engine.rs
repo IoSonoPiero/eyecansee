@@ -201,8 +201,9 @@ impl App {
                                 crate::error_bar::inline_on_dark(ui, &crate::addons_ui::failed_text(&self.i18n, e));
                             }
                             ui.add_space(14.0);
-                            let id = crate::component::VIDEO.as_ref().map_or("video-component-download", |c| crate::component::button_id(c, "video-component-download", "video-component-update"));
-                            if ui.add(big(t(id, &[]))).clicked() {
+                            // With its size, as every button that downloads (CU3).
+                            let id = crate::component::button_id(&c, "video-component-button", "video-component-update-button");
+                            if ui.add(big(t(id, &[("size", &self.human_size(c.size))]))).clicked() {
                                 click = Some(Click::Download);
                             }
                         }

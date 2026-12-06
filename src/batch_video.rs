@@ -296,6 +296,12 @@ fn better_download(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) {
     ui.add_space(4.0);
 }
 
+/// The text of the button that downloads FFmpeg (`id`: Download or Update), with its size as
+/// every button that downloads an add-on has it (CU3).
+fn button_text(i18n: &I18n, c: &crate::component::Component, id: &str) -> String {
+    i18n.t_args(id, &[("size", &crate::human::size(i18n, c.size))])
+}
+
 /// The progress of the download, or its button (with the error of the last try): true once done.
 pub(crate) fn download_row(ui: &mut egui::Ui, download: &mut Slot, i18n: &I18n, c: crate::component::Component) -> bool {
     let (done, button) = download_button(ui, download, i18n, c);
@@ -323,7 +329,7 @@ pub(crate) fn download_button(ui: &mut egui::Ui, download: &Slot, i18n: &I18n, c
             if let Some((_, Some(Err(e)))) = failed {
                 crate::error_bar::inline(ui, &crate::addons_ui::failed_text(i18n, &e));
             }
-            (false, Some(ui.button(i18n.t(crate::component::button_id(&c, "batch-video-download", "batch-video-update")))))
+            (false, Some(ui.button(button_text(i18n, &c, crate::component::button_id(&c, "batch-video-download", "batch-video-update")))))
         }
     }
 }
