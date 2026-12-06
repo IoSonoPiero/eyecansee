@@ -325,11 +325,17 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         // As "Save" writes them, at the original's quality (which would refuse a phone JPEG: it
         // writes over the original).
         None if Format::of_file(name) == Some(Format::Jpeg) => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
-        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|_| (SKIP_INSIDE, name.to_string())),
+        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
     let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).alone().turned(job.turn);
     Ok((out, original.encode(&options).map_err(failed)?, original.left_out(&options)))
+}
+
+/// Why a picture turned in its own format was not written: what it holds would be lost, or, for a
+/// PSD, ImageMagick that writes it is missing (#389), said as the viewer says it.
+fn inside_or_missing(name: &str, e: &str) -> (&'static str, String) {
+    if e == crate::decode::MAGICK_MISSING { crate::fault::not_opened(name, e) } else { (SKIP_INSIDE, name.to_string()) }
 }
 
 /// A CAD drawing as `drawn` says; its pictures read through `sibling`.
@@ -840,6 +846,15 @@ mod tests {
     }
 
     use super::*;
+
+    /// A PSD turned in its own format without ImageMagick to write it (#389): said as missing, not
+    /// as a picture that would lose what it holds.
+    #[test]
+    fn psd_turned_without_magick_says_missing() {
+        let m = crate::decode::MAGICK_MISSING;
+        assert_eq!(inside_or_missing("a.psd", m), crate::fault::not_opened("a.psd", m));
+        assert_eq!(inside_or_missing("b.png", "animated"), (SKIP_INSIDE, "b.png".to_string()));
+    }
 
     #[test]
     fn sizes() {

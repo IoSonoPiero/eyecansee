@@ -440,6 +440,9 @@ impl I18n {
         if BRIEF.contains(&id) {
             return Some(self.t_args(&format!("{id}-brief"), &[("detail", detail)]));
         }
+        if detail == crate::decode::MAGICK_MISSING {
+            return Some(self.t("magick-missing-brief"));
+        }
         if id == NAME_NOT_HERE {
             return Some(self.t("fault-bad-name-brief"));
         }
@@ -473,7 +476,7 @@ impl I18n {
             let text = self.t_args(id, &[("name", &md(name))]);
             return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
         }
-        let special = detail.contains('\u{1}') || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
+        let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
         if special {
             return md(&self.error(id, detail));
         }
@@ -707,6 +710,9 @@ mod tests {
         assert!(save.contains("Mancano i formati aggiuntivi.") && !save.contains(m), "{save}");
         let (sentence, apart) = I18n::new("en").not_opened("a.xcf", m);
         assert!(sentence.contains("The additional formats are missing.") && apart.is_none(), "{sentence}");
+        // In a message window (Markdown) and in its list, as a few words.
+        assert_eq!(I18n::new("en").error_md("error-detail", m), md("The additional formats are missing."));
+        assert_eq!(I18n::new("en").brief("error-detail", m).as_deref(), Some("the additional formats are missing"));
     }
 
     /// The message of a replace refused for want of room for the second copy (#90), in both
