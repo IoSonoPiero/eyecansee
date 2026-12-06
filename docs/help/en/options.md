@@ -54,7 +54,7 @@ See [Slideshow](slideshow.md).
 - **Always the system's, whatever its version**: nothing is downloaded.
 - **Always the downloaded one**.
 
-The tab also shows which ones are in use now, with their versions. A change applies the next time EyeCanSee starts. See [Add-on components](components.md).
+The tab also shows which ones are in use now, with their versions. A change applies the next time EyeCanSee starts. See [Add-ons](components.md).
 
 ## Editor
 
@@ -95,4 +95,4 @@ Two more environment variables help when the graphics card draws badly, from the
 
 ## Add-ons
 
-The parts of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), a newer version available, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the component as soon as it arrives. See [Add-on components](components.md).
+The parts of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), a newer version available, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).

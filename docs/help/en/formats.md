@@ -46,7 +46,7 @@ What EyeCanSee opens, and what it can save. Everything here works the same on Li
 | PGX, WPG, VIFF, VICAR | pgx, wpg, viff, vicar | ImageMagick |
 | XWD (only with the Fedora package, not in the AppImage, the Flatpak or on Windows) | xwd | ImageMagick |
 
-Photos are turned upright using their EXIF orientation. The extension is only a hint: a file with the wrong one (for example an iPhone HEIC photo renamed to `.jpg`) is recognised from its content. A file the reader of its format cannot read is tried once more with ImageMagick, which also opens the PSD files the built-in reader does not handle. On Windows ImageMagick is the **Additional formats** component, downloaded the first time a file needs it (see [Add-on components](components.md)). What the viewer does not do yet (AVIF sequences, Photoshop layers, HDR) is in [Known limits](limits.md).
+Photos are turned upright using their EXIF orientation. The extension is only a hint: a file with the wrong one (for example an iPhone HEIC photo renamed to `.jpg`) is recognised from its content. A file the reader of its format cannot read is tried once more with ImageMagick, which also opens the PSD files the built-in reader does not handle. On Windows ImageMagick is the **Additional formats** add-on, downloaded the first time a file needs it (see [Add-ons](components.md)). What the viewer does not do yet (AVIF sequences, Photoshop layers, HDR) is in [Known limits](limits.md).
 
 ### Camera RAW
 
@@ -79,7 +79,7 @@ Shown in the grid as a picture and in the viewer in 3D, drawn by the graphics ca
 | AMF (also zipped, constellations, colours) | amf | `roxmltree` |
 | VRML 97 and X3D (XML and classic, also gzipped; inlined files next to it; line and point sets, texts) | wrl, wrz, x3d, x3dv, x3dz, x3dvz | EyeCanSee, `roxmltree` |
 
-STEP, IGES and BREP need the CAD engine, an add-on downloaded once (7.5 MB on Windows, 10.7 MB on Linux): see [Add-on components](components.md).
+STEP, IGES and BREP need the CAD engine, an add-on downloaded once (7.5 MB on Windows, 10.7 MB on Linux): see [Add-ons](components.md).
 
 ### CAD drawings
 

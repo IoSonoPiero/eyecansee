@@ -64,7 +64,7 @@
 
 - [Options](options.md)
 - [Updates](updates.md)
-- [Add-on components](components.md)
+- [Add-ons](components.md)
 
 ## Reference
 

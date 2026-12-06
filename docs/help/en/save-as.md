@@ -56,7 +56,7 @@ If you opened the page from the viewer, the viewer then shows the new file, alre
 - For a JPEG original, its own quality and colour detail are proposed, read from the file; otherwise quality 90 and colour detail Quarter (4:2:0).
 - Under the options a line says when the new file keeps exactly the same pixels ("Lossless").
 - Arithmetic coding and Lossless JPEG make smaller or exact files, but many programs cannot open them.
-- HEIC is written by FFmpeg, with its HEVC encoder (x265, or kvazaar, which writes only 8 bits): EyeCanSee has none of its own, because of the HEVC patents. When no FFmpeg on this computer can write it, the list shows **HEIC (needs FFmpeg)**, greyed: choosing it opens **FFmpeg needed**, where **Download FFmpeg** downloads it once (see [Add-on components](components.md)); once it is there, HEIC is chosen. With **Always the system's, whatever its version** in **Tools > Options… > Video**, and a system FFmpeg that cannot write HEVC, it cannot be chosen; pointing at it says why. **10 bits per channel** is greyed when that FFmpeg writes only 8.
+- HEIC is written by FFmpeg, with its HEVC encoder (x265, or kvazaar, which writes only 8 bits): EyeCanSee has none of its own, because of the HEVC patents. When no FFmpeg on this computer can write it, the list shows **HEIC (needs FFmpeg)**, greyed: choosing it opens **FFmpeg needed**, where **Download FFmpeg** downloads it once (see [Add-ons](components.md)); once it is there, HEIC is chosen. With **Always the system's, whatever its version** in **Tools > Options… > Video**, and a system FFmpeg that cannot write HEVC, it cannot be chosen; pointing at it says why. **10 bits per channel** is greyed when that FFmpeg writes only 8.
 
 ## Metadata
 

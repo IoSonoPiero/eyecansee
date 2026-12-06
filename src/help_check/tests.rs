@@ -259,3 +259,18 @@ fn issue_links_kept() {
     assert_eq!(check_same_issues("it/a.md", en, it), ["it/a.md:3: links to the issues [], the English page to [\"388\"]"]);
     assert!(check_same_issues("it/a.md", en, en).is_empty());
 }
+
+/// CU6 (6/12): the English guide calls them add-ons, as the program does (Options > Add-ons,
+/// the first-start window), never "components"; only the folder names (`components`,
+/// `components-store`), the page's file name in links and 3MF's own word stay.
+#[test]
+fn english_guide_says_add_ons() {
+    for &(lang, id, text) in crate::help::PAGES {
+        if lang != "en" {
+            continue;
+        }
+        let kept = ["components.md", "`components`", "`components-store`", "/components`", "\\components`", "3MF (components"];
+        let rest = kept.iter().fold(text.to_string(), |t, k| t.replace(k, ""));
+        assert!(!rest.to_lowercase().contains("component"), "{id}.md still says component");
+    }
+}
