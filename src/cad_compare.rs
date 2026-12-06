@@ -61,7 +61,10 @@ pub fn compare(first: &Drawing, second: &Drawing, names: [String; 3]) -> Drawing
     for item in second.shown_items() {
         *left.entry(key(item, step)).or_insert(0) += 1;
     }
-    let mut d = Drawing { unit: first.unit.or(second.unit), ..Default::default() };
+    // Its points as the two drawings', for the grid of Measure (audit M.3), and their pictures
+    // left out (M.5).
+    let (points, pictures_left_out) = (first.points + second.points, first.pictures_left_out || second.pictures_left_out);
+    let mut d = Drawing { unit: first.unit.or(second.unit), points, pictures_left_out, ..Default::default() };
     d.layers = names.into_iter().zip(COLORS).map(|(name, color)| Layer { name, color, shown: true }).collect();
     d.sets = vec![Vec::new(), vec![0], vec![1], vec![2]];
     let mut put = |item: &Item, which: u32| {
@@ -164,6 +167,18 @@ mod tests {
         assert_eq!(changes(&compare(&a, &near, names())), vec![[10.0, 0.0, 10.1, 10.0]]);
         // The same drawing: no change.
         assert!(changes(&compare(&a, &a, names())).is_empty());
+    }
+
+    /// Audits M.3 and M.5: the comparison counted no points, so the grid of Measure was made on
+    /// the window's thread whatever its size, and it lost the note of pictures left out.
+    #[test]
+    fn m3_m5_points_and_pictures_kept() {
+        let a = dxf(&[[0.0, 0.0, 10.0, 0.0], [10.0, 0.0, 10.0, 10.0]]);
+        let mut b = dxf(&[[0.0, 0.0, 5.0, 5.0]]);
+        b.pictures_left_out = true;
+        let d = compare(&a, &b, names());
+        assert!(a.points > 0 && d.points == a.points + b.points, "{} + {} → {}", a.points, b.points, d.points);
+        assert!(d.pictures_left_out);
     }
 
     #[test]
