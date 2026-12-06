@@ -113,20 +113,8 @@ impl App {
                 ui.add_space((ui.available_height() / 2.0 - 40.0).max(0.0));
                 ui.add(egui::Label::new(crate::error_bar::short_text(ui, &error).size(18.0)).truncate().selectable(false));
                 ui.add_space(14.0);
-                let size = self.human_size(c.size);
-                match &state {
-                    State::Downloading(done) => {
-                        ui.label(self.i18n.t_args("video-component-progress", &[("done", &self.human_size(*done)), ("total", &size)]));
-                    }
-                    State::Missing | State::Failed(_) => {
-                        if let State::Failed(e) = &state {
-                            crate::error_bar::inline_on_dark(ui, &self.i18n.t_args("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
-                            ui.add_space(6.0);
-                        }
-                        let id = crate::component::button_id(&c, "magick-button", "magick-update-button");
-                        download = ui.button(self.i18n.t_args(id, &[("size", &size)])).clicked();
-                    }
-                }
+                let id = crate::component::button_id(&c, "magick-button", "magick-update-button");
+                download = self.offer_tail(ui, &c, &state, id, false);
             });
         });
         if download {

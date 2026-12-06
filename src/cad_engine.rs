@@ -82,26 +82,50 @@ impl App {
                     ui.label(egui::RichText::new(t(title, &[])).font(font).color(light));
                     ui.add_space(10.0);
                     ui.add(egui::Label::new(egui::RichText::new(t(ask, &[("size", &size)])).color(light)).wrap());
-                    match state {
-                        State::Downloading(done) => {
-                            ui.add_space(10.0);
-                            ui.label(egui::RichText::new(t("video-component-progress", &[("done", &self.human_size(*done)), ("total", &size)])).color(light));
-                            ui.add(egui::ProgressBar::new(*done as f32 / c.size as f32).desired_width(360.0));
-                        }
-                        State::Missing | State::Failed(_) => {
-                            if let State::Failed(e) = state {
-                                ui.add_space(6.0);
-                                crate::error_bar::inline_on_dark(ui, &t("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
-                            }
-                            ui.add_space(14.0);
-                            let big = egui::Button::new(egui::RichText::new(t(button, &[("size", &size)])).size(15.0)).min_size(egui::vec2(220.0, 34.0));
-                            download = ui.add(big).clicked();
-                        }
-                    }
+                    download = self.offer_tail(ui, c, state, button, true);
                 });
             });
         });
         download
+    }
+
+    /// Under an offer of component `c`: the progress of its download, or the error of the last
+    /// try and the button that starts it (`button`, with the size); true when it is clicked. In
+    /// the card (`card`) larger, with a bar; under a picture's error (`magick_try`) plainer.
+    pub(crate) fn offer_tail(&self, ui: &mut egui::Ui, c: &crate::component::Component, state: &State, button: &str, card: bool) -> bool {
+        let t = |id: &str, args: &[(&str, &str)]| self.i18n.t_args(id, args);
+        let (size, light) = (self.human_size(c.size), Color32::from_gray(230));
+        match state {
+            State::Downloading(done) => {
+                let text = t("video-component-progress", &[("done", &self.human_size(*done)), ("total", &size)]);
+                if card {
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(text).color(light));
+                    ui.add(egui::ProgressBar::new(*done as f32 / c.size as f32).desired_width(360.0));
+                } else {
+                    ui.label(text);
+                }
+                false
+            }
+            State::Missing | State::Failed(_) => {
+                if let State::Failed(e) = state {
+                    if card {
+                        ui.add_space(6.0);
+                    }
+                    crate::error_bar::inline_on_dark(ui, &t("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
+                    if !card {
+                        ui.add_space(6.0);
+                    }
+                }
+                let text = t(button, &[("size", &size)]);
+                if card {
+                    ui.add_space(14.0);
+                    ui.add(egui::Button::new(egui::RichText::new(text).size(15.0)).min_size(egui::vec2(220.0, 34.0))).clicked()
+                } else {
+                    ui.button(text).clicked()
+                }
+            }
+        }
     }
 
     /// In the menu bar, as the video engine's: only while the open folder has STEP, IGES or BREP
