@@ -1,9 +1,11 @@
 //! The desktop icon on Windows (#210), the system's part: the desktop folders, the shortcuts on
 //! them read and written through the shell's COM objects (`IShellLinkW`, `IPersistFile`), and the
 //! AppUserModelID of the Store package. The rules are in `desktop_icon.rs`.
-//! [Unverified] Not run yet: to be tried in a Windows VM, with the `#[ignore]` test below, before
-//! it reaches `main`; above all the Store shortcut (`SHParseDisplayName` + `SetIDList`) and how an
-//! icon dragged from Start reads back.
+//! Tried in the Windows VM on 22/11/2026 (the `#[ignore]` test below, the zip, the installer and a
+//! signed Store package, whose shortcut is the shell item of the app, `SHParseDisplayName` +
+//! `SetIDList`, read back as this copy's) and on 6/12/2026 with the Store package. Not tried: the
+//! icon of the test copy (only by the test) and the public desktop of an installation for all
+//! users.
 
 use std::path::{Path, PathBuf};
 

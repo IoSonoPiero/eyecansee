@@ -857,7 +857,8 @@ end;
 // #210: the desktop icons made by Tools > Create desktop icon ("EyeCanSee", "EyeCanSee (2)"...)
 // go with the program when they start the eyecansee.exe being removed. [UninstallDelete] deletes
 // by name only, so the target of each shortcut is read first: one to another copy stays.
-// [Unverified] Not built or run yet: to be tried in the Windows VM.
+// Tried in the Windows VM on 22/11/2026, installed for the current user: the icon made by the
+// menu went, one to another program stayed. Not tried: the public desktop (all users).
 procedure RemoveOwnIcons(Dir: String);
 var
   Find: TFindRec;

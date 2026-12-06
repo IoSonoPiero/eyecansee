@@ -4,8 +4,10 @@
 //! from the downloaded component (`component::MAGICK`), when the first file needs them, before
 //! the first call into ImageMagick, which only `decode::magick_init` makes. A call made
 //! without them would close the program (the delayed loading's exception), never an error.
-//! [Unverified] on Windows when written (6/12/2026, written on Linux): the order of the checks in
-//! winvm is in the agent's report.
+//! Tried in the Windows VM on 6/12/2026 with the zip, the installer and the Store package: XCF,
+//! PSB and DPX opened once the add-on was downloaded, and every library of ImageMagick, its coders
+//! and the Microsoft runtime came from the add-on's folder, none from the ImageMagick installed in
+//! the VM.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
