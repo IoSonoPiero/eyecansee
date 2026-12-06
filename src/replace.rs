@@ -48,12 +48,13 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
 pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
-    write_replacing(op, path, size, chunks, existed, None).await.map(drop)
+    write_replacing(op, path, size, chunks, existed, None, None).await.map(drop)
 }
 
 /// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
-/// and where it went is returned; `None` deletes it for good, as `write_file`.
-pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>) -> Result<Option<crate::replaced::Away>, source::Error> {
+/// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
+/// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
+pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
     // A name the caller saw free: an item that took it meanwhile stays (Q42).
     let new = existed == Some(false);
     let existed = match existed {
@@ -61,7 +62,7 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
         None => op.exists(path).await,
     };
     if !existed || !op.can_rename() || op.gvfs(path) {
-        return op.write_chunks_as(path, size, chunks, new).await.map(|()| None);
+        return op.write_chunks_as(path, size, chunks, new, modified).await.map(|()| None);
     }
     if let Some(file) = op.local_file(path) {
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
@@ -69,7 +70,7 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
     }
     source::SAVING.lock().unwrap().insert(path.to_string());
     let (new, old) = (source::save_names(path).0, source::aside_name(path));
-    let r = match op.write_chunks(&new, size, chunks).await {
+    let r = match op.write_chunks_as(&new, size, chunks, false, modified).await {
         Ok(()) => put_in_place(op, &new, path, &old).await,
         Err(e) => Err(e),
     };

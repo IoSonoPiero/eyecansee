@@ -607,13 +607,14 @@ impl Store {
     /// On this computer and on servers the bytes are counted (`sized`); a phone is told the size
     /// before the upload begins.
     pub async fn write_chunks(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
-        self.write_chunks_as(path, size, chunks, false).await
+        self.write_chunks_as(path, size, chunks, false, None).await
     }
 
     /// `write_chunks`; `new`: under a name the caller saw free (a paste, `replace::write_replacing`),
     /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
     /// computer, where `transfer::claim` takes the name first. On phones, SFTP and FTP servers.
-    pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
+    /// `modified`: the date a phone gives the file (`Phone::upload`); elsewhere not used.
+    pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool, modified: Option<std::time::SystemTime>) -> Result<(), Error> {
         crate::open_copy::forget(self, path);
         let counted = |chunks| sized(name(path), size, chunks);
         match self {
@@ -634,7 +635,7 @@ impl Store {
                     phone.still_free(path).await?;
                 }
                 let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
-                phone.upload(path, size, Box::pin(stream)).await
+                phone.upload(path, size, modified, Box::pin(stream)).await
             }
         }
     }

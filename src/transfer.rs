@@ -12,6 +12,8 @@ use crate::thumbcache;
 
 mod by_phone;
 #[cfg(test)]
+mod dated_phone;
+#[cfg(test)]
 mod free_taken;
 mod names;
 mod originals;
@@ -741,7 +743,9 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     }
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
-    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away)).await;
+    // A phone takes the date only with the file, never after it (`keep_date`).
+    let dated = if to_phone { local_date(from, src).await } else { None };
+    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)).await;
     let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
     if read.is_ok() && write.is_ok() {
         keep_date(from, src, to, dest).await;
@@ -765,6 +769,13 @@ async fn keep_date(from: &Store, src: &str, to: &Store, dest: &str) {
     if let Ok(Err(e)) = set {
         log!("paste: {dest:?} keeps the date of its copy: {e}");
     }
+}
+
+/// The modification date of `src` of `from` when it is on this computer's disks (`keep_date`),
+/// for its copy on a phone (DT).
+async fn local_date(from: &Store, src: &str) -> Option<std::time::SystemTime> {
+    let a = from.local_file(src).filter(|_| !from.gvfs(src))?;
+    tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified())).await.ok()?.ok()
 }
 
 /// What a copy of chunks came to, from its reading end and its writing end.

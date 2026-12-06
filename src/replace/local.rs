@@ -428,7 +428,7 @@ mod tests {
         let (path, attr) = (c(file.to_str().unwrap()), c("user.eyecansee"));
         // SAFETY: C strings and buffers of the length given.
         let xattrs = unsafe { libc::setxattr(path.as_ptr(), attr.as_ptr(), b"kept".as_ptr().cast(), 4, 0) } == 0;
-        let away = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder))).unwrap();
+        let away = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
         assert!(away.is_some(), "sent to the trash");
         assert_eq!(std::fs::read(dir.join(crate::source::TRASH_DIR).join("a.jpg")).unwrap(), b"old");
         assert_eq!((std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().mode() & 0o7777), (b"new".to_vec(), 0o640));
@@ -463,7 +463,7 @@ mod tests {
         let own = super::super::like::security(&file).unwrap();
         std::fs::write(dir.join("fresh.jpg"), b"x").unwrap();
         assert_ne!(super::super::like::security(&dir.join("fresh.jpg")), Some(own.clone()), "the folder's ACL would pass for kept");
-        let away = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder))).unwrap();
+        let away = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
         assert!(away.is_some(), "sent to the trash");
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(std::fs::read(dir.join(crate::source::TRASH_DIR).join("a.jpg")).unwrap(), b"old");

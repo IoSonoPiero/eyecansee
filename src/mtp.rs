@@ -112,6 +112,15 @@ fn phone_modified(m: mtp_rs::DateTime) -> String {
     civil.map(|c| c.to_string()).unwrap_or_default()
 }
 
+/// `t` as the date of a file sent to a phone: in UTC ("Z"), which Android reads as such whatever
+/// its zone (Redmi Note 9 Pro, internal storage and SD card, 6/12/2026). `None`, so the file goes
+/// without a date (today's), for one MTP cannot write (before year 0 or after 9999), which would
+/// fail the whole upload.
+fn wire_date(t: std::time::SystemTime) -> Option<mtp_rs::DateTime> {
+    let secs = jiff::Timestamp::try_from(t).ok()?.as_second();
+    mtp_rs::DateTime::from_unix_seconds(secs, mtp_rs::UtcOffset::UTC)
+}
+
 /// Whether `e` says the phone is gone: the cable pulled, the phone locked or switched off "File
 /// transfer". Windows (WPD) says it with ERROR_OPERATION_ABORTED when the phone goes away during
 /// a transfer, then with 0x802a0002 (shut down already) at every call on that session; mtp-rs
@@ -707,8 +716,9 @@ impl Phone {
     }
 
     /// Writes a file of `size` bytes from a stream, replacing one with the same name (MTP would
-    /// keep both). A partial file left by an error is deleted.
-    pub async fn upload<S>(&self, path: &str, size: u64, data: S) -> Result<(), Error>
+    /// keep both). A partial file left by an error is deleted. `modified`: the date the phone gives
+    /// the file (a copy keeps its original's, DT), which MTP takes only with it; `None`: today.
+    pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
     where
         S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
@@ -721,7 +731,9 @@ impl Phone {
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
         // Marked as soon as it exists: its ObjectAdded event may come at once.
         let upload = async {
-            let r = storage.upload(parent, NewObjectInfo::file(source::name(path), size), data).await;
+            let mut info = NewObjectInfo::file(source::name(path), size);
+            info.modified = modified.and_then(wire_date);
+            let r = storage.upload(parent, info, data).await;
             if let Some(h) = r.as_ref().ok().copied().or(r.as_ref().err().and_then(|e| e.partial)) {
                 self.own.mark(h);
             }
@@ -940,7 +952,7 @@ mod tests {
             phone.create_dir(&format!("{dir}sub/")).await.unwrap();
             let src = format!("{dir}a.jpg");
             let data: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
-            phone.upload(&src, data.len() as u64, futures_util::stream::iter([Ok(Bytes::from(data.clone()))])).await.unwrap();
+            phone.upload(&src, data.len() as u64, None, futures_util::stream::iter([Ok(Bytes::from(data.clone()))])).await.unwrap();
             let before = objects(&phone, &dir).await;
             println!("before: {before:?}");
             let t = std::time::Instant::now();
@@ -951,7 +963,7 @@ mod tests {
             // "Keep both" into a folder that has another, longer a.jpg: it must stay as it was.
             phone.create_dir(&format!("{dir}keep/")).await.unwrap();
             let longer: Vec<u8> = (0..300_000u32).map(|i| (i * 13 % 241) as u8).collect();
-            phone.upload(&format!("{dir}keep/a.jpg"), longer.len() as u64, futures_util::stream::iter([Ok(Bytes::from(longer.clone()))])).await.unwrap();
+            phone.upload(&format!("{dir}keep/a.jpg"), longer.len() as u64, None, futures_util::stream::iter([Ok(Bytes::from(longer.clone()))])).await.unwrap();
             let both = phone.copy_inside(&src, &format!("{dir}keep/a (2).jpg"), &NEVER).await;
             println!("keep both: {both:?}");
             let kept = objects(&phone, &format!("{dir}keep/")).await;
@@ -1007,9 +1019,9 @@ mod tests {
             phone.create_dir(&format!("{dir}keep/")).await.unwrap();
             let src = format!("{dir}a.jpg");
             let data: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
-            phone.upload(&src, data.len() as u64, futures_util::stream::iter([Ok(Bytes::from(data.clone()))])).await.unwrap();
+            phone.upload(&src, data.len() as u64, None, futures_util::stream::iter([Ok(Bytes::from(data.clone()))])).await.unwrap();
             let longer: Vec<u8> = (0..300_000u32).map(|i| (i * 13 % 241) as u8).collect();
-            phone.upload(&format!("{dir}keep/a.jpg"), longer.len() as u64, futures_util::stream::iter([Ok(Bytes::from(longer.clone()))])).await.unwrap();
+            phone.upload(&format!("{dir}keep/a.jpg"), longer.len() as u64, None, futures_util::stream::iter([Ok(Bytes::from(longer.clone()))])).await.unwrap();
             let before = (objects(&phone, &dir).await, objects(&phone, &format!("{dir}keep/")).await);
             let asked = AtomicBool::new(true);
             let other = phone.copy_inside(&src, &format!("{dir}sub/a.jpg"), &asked).await;
@@ -1063,7 +1075,7 @@ mod tests {
             let data: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
             for name in ["copied.jpg", "moved.jpg"] {
                 let up = futures_util::stream::iter([Ok(Bytes::from(data.clone()))]);
-                phone.upload(&format!("{a}{name}"), data.len() as u64, up).await.unwrap();
+                phone.upload(&format!("{a}{name}"), data.len() as u64, None, up).await.unwrap();
             }
             let copy = phone.copy_inside(&format!("{a}copied.jpg"), &format!("{b}copied.jpg"), &NEVER).await;
             let mv = phone.move_into(&format!("{a}moved.jpg"), &second, "EyeCanSee-two-moved.jpg").await;
@@ -1129,7 +1141,7 @@ mod tests {
             let file = |seed: u32, len: u32| (0..len).map(|i| (i * seed % 251) as u8).collect::<Vec<u8>>();
             let (a, b, c) = (file(7, 100_000), file(13, 300_000), file(17, 50_000));
             for (name, data) in [("a.jpg", &a), ("b.jpg", &b), ("sub/a.jpg", &c)] {
-                phone.upload(&format!("{dir}{name}"), data.len() as u64, futures_util::stream::iter([Ok(Bytes::from(data.clone()))])).await.unwrap();
+                phone.upload(&format!("{dir}{name}"), data.len() as u64, None, futures_util::stream::iter([Ok(Bytes::from(data.clone()))])).await.unwrap();
             }
             let src = format!("{dir}a.jpg");
             // Not a replace: "Keep both" in its own folder, through the hidden folder.
