@@ -2627,7 +2627,7 @@ tip-viewer-text =
     Double-click a thumbnail, or press **Enter**: the picture fills the window.
     - **→** and **←** go to the next and the previous one.
     - The mouse wheel zooms in and out.
-    - **Enter** or a double click goes back to the grid.
+    - **Enter** goes back to the grid; so does a double click, unless the Options set it to go to full screen.
     - **F11** shows only the picture, at full screen.
 tip-video-title = Videos and audio
 tip-video-text =

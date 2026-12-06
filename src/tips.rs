@@ -381,6 +381,18 @@ mod tests {
         }
     }
 
+    /// Audit 6/12 G.6: with **Double click in the viewer** set to go to full screen, a double click
+    /// does not go back to the grid; the line of the viewer's tip that says what goes back names
+    /// the double click only with that exception.
+    #[test]
+    fn the_double_click_back_to_the_grid_says_its_option() {
+        for (lang, grid, double, full) in [("en", "grid", "double", "full screen"), ("it", "griglia", "doppio", "schermo intero")] {
+            let text = crate::i18n::I18n::new(lang).t("tip-viewer-text");
+            let back = text.lines().find(|l| l.contains(grid)).unwrap_or_else(|| panic!("{lang}: {text}"));
+            assert!(!back.to_lowercase().contains(double) || back.contains(full), "{lang}: {back}");
+        }
+    }
+
     /// On at the very first start, and for who updates from a settings.json without the key.
     #[test]
     fn shown_at_first_start_and_after_an_update() {

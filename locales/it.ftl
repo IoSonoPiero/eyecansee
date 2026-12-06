@@ -2640,7 +2640,7 @@ tip-viewer-text =
     Doppio clic su una miniatura, oppure **Invio**: la foto riempie la finestra.
     - **→** e **←** passano alla successiva e alla precedente.
     - La rotella del mouse ingrandisce e rimpicciolisce.
-    - **Invio** o un doppio clic tornano alla griglia.
+    - **Invio** torna alla griglia; anche un doppio clic, se nelle Opzioni non è impostato per andare a schermo intero.
     - **F11** mostra solo la foto, a tutto schermo.
 tip-video-title = Video e audio
 tip-video-text =
