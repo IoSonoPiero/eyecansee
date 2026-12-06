@@ -16,6 +16,7 @@ use crate::encode::{Format, Original};
 use crate::meta_strip::Keep;
 use crate::kept::Send;
 use crate::source::{self, Deletion};
+use crate::settings::AfterSave;
 use crate::{App, confirm};
 
 /// Answers to "save the changes?" when closing.
@@ -372,7 +373,11 @@ impl App {
     fn edit_save_confirmed(&mut self, ctx: &egui::Context, w: &mut Window, p: &Arc<Prepared>, how: Deletion, here: bool) {
         let target = p.target.clone();
         log!("edit: {:?} {target:?}", p.send);
-        let Some(job) = w.send_save(p.clone(), how, self.tx.clone()) else { return };
+        // Closed once written (below, or Save… on closing), over the viewer, which then shows the
+        // file: its picture made with it, for the viewer to show at once, never "Loading" (RF).
+        let after = self.settings.edit_after_save;
+        let shown = here && self.viewing.is_some() && after != AfterSave::Thumbnails && (w.closing || after != AfterSave::Stay);
+        let Some(job) = w.send_save(p.clone(), how, self.tx.clone(), shown) else { return };
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.saving.insert(target.clone());
         // The file saved last (the copy, or the original overwritten) is what the grid
@@ -383,7 +388,7 @@ impl App {
         // closing: the file saved selected as above, the viewer closed too for the
         // thumbnails (`edit_saved`); a save that fails leaves the page open (issue #95,
         // staying at first).
-        if self.settings.edit_after_save != crate::settings::AfterSave::Stay {
+        if after != AfterSave::Stay {
             w.closing = true;
         }
         if p.gone {
@@ -515,8 +520,10 @@ impl Window {
 
     /// The confirmed save `p` made and sent where the image is (`Place`): on a phone or a server
     /// through `kept`, which keeps it on this computer under the place's address if sending fails.
-    /// The file made is told first (`Msg::EditWritten`).
-    fn send_save(&self, p: Arc<Prepared>, how: Deletion, tx: std::sync::mpsc::Sender<crate::loader::Msg>) -> Option<impl Future<Output = Sent> + use<>> {
+    /// The file made is told first (`Msg::EditWritten`); with `shown`, its picture, read as the
+    /// loader reads it, while it is sent (`Msg::Held`): before the end of the save, which closes
+    /// the page (`edit_saved`), so the viewer has it at once.
+    fn send_save(&self, p: Arc<Prepared>, how: Deletion, tx: std::sync::mpsc::Sender<crate::loader::Msg>, shown: bool) -> Option<impl Future<Output = Sent> + use<>> {
         let crate::edit_page::Place { store, base } = self.place.clone()?;
         let (path, name) = (self.path.clone(), source::name(&self.path).to_string());
         Some(async move {
@@ -526,7 +533,15 @@ impl Window {
                 Ok(data) => {
                     log!("edit: made {target:?} ({} bytes)", data.len());
                     let _ = tx.send(crate::loader::Msg::EditWritten(path, Written::of(target.clone(), &data), over));
-                    crate::kept::send(&store, &base, &target, data, how, send).await
+                    let (bytes, name) = (data.clone(), target.clone());
+                    let picture = shown.then(|| tokio::task::spawn_blocking(move || crate::decode::decode(&bytes, &name).map(crate::mipmap::Halved::of)));
+                    let sent = crate::kept::send(&store, &base, &target, data, how, send).await;
+                    if let Some(job) = picture
+                        && let Ok(Ok(halved)) = job.await
+                    {
+                        let _ = tx.send(crate::loader::Msg::Held(target, halved));
+                    }
+                    sent
                 }
                 Err(e) => Err((e, None)),
             }
@@ -683,7 +698,7 @@ mod tests {
         for over in [false, true] {
             let p = Arc::new(rt.block_on(w.prepare_save(over, "edited".into()).unwrap()).unwrap());
             w.bytes.get_or_insert_with(|| p.bytes.clone());
-            rt.block_on(w.send_save(p, Deletion::TrashFolder, tx.clone()).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.0));
+            rt.block_on(w.send_save(p, Deletion::TrashFolder, tx.clone(), false).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.0));
         }
         assert_eq!(rx.try_iter().count(), 2, "both files told as made");
         assert_eq!(names(&server.join("p")), [crate::source::TRASH_DIR, "a (edited).jpg", "a.jpg"]);

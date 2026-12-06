@@ -89,6 +89,7 @@ impl App {
                 Msg::Pano(path, pano) => self.on_pano(path, pano),
                 Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
+                Msg::Held(path, halved) => self.on_held(ctx, path, halved),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),

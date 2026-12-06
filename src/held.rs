@@ -46,6 +46,9 @@ impl App {
             None if here => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
             // The very picture held (a Save not written yet): drawn as usual.
             Some(Ok(t)) if here && t.id() == h.tex.id() => return None,
+            // The file not written yet (the editor's), or written beside and not listed yet: kept
+            // for when the viewer shows it.
+            _ if self.saving.contains(&h.path) || self.select_after.as_deref() == Some(h.path.as_str()) => return None,
             _ => {}
         }
         log!("viewer: the picture held for {:?} let go", h.path);
@@ -67,8 +70,7 @@ impl App {
     pub(crate) fn saved_as_beside(&mut self, path: &str, preview: Option<Picture>) {
         let original = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         // Of the same size as the original turned: the same picture, seen as closely.
-        let same = |p: &Picture| self.viewing.and_then(|i| self.full.get(&i)).is_some_and(|t| t.as_ref().is_ok_and(|t| crate::paint::turned_size(t, self.turn) == p.size_vec2()));
-        let held = preview.map(|tex| Held { path: path.to_string(), keep_zoom: same(&tex), tex, turn: Turn::default() });
+        let held = preview.map(|tex| Held { path: path.to_string(), keep_zoom: self.as_shown(&tex), tex, turn: Turn::default() });
         self.select_after = Some(path.to_string());
         self.select_saved();
         match original.filter(|o| self.viewed(o)) {
@@ -76,6 +78,21 @@ impl App {
             None if self.viewed(path) => self.held = held,
             None => {}
         }
+    }
+
+    /// Of the same size as the picture shown, turned: the same picture, seen as closely.
+    fn as_shown(&self, p: &Picture) -> bool {
+        self.viewing.and_then(|i| self.full.get(&i)).is_some_and(|t| t.as_ref().is_ok_and(|t| crate::paint::turned_size(t, self.turn) == p.size_vec2()))
+    }
+
+    /// The picture of a file the editor saved over the viewer (`Msg::Held`), sent before the save
+    /// ends: the viewer draws it once the page closes, until the file is read.
+    pub(crate) fn on_held(&mut self, ctx: &eframe::egui::Context, path: String, halved: crate::mipmap::Halved) {
+        if self.viewing.is_none() {
+            return;
+        }
+        let tex = Picture::halved(ctx, &path, halved);
+        self.held = Some(Held { path, keep_zoom: self.as_shown(&tex), tex, turn: Turn::default() });
     }
 
     /// Every frame: the turn of a Save as… (`turn_saved_as`) is let go once the viewer left the

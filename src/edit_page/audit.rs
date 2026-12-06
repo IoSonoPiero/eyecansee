@@ -242,7 +242,9 @@ fn editor_save_never_undone(name: &str, save: impl FnOnce(&mut Harness)) {
     let shown = |app: &crate::App, drawn: &[crate::audit_family_1::Drawn]| app.editor.is_none() && app.convert.is_none() && app.saving.is_empty() && drawn.len() == 1 && drawn[0].0 != before.0;
     let empty = crate::audit_family_1::never_undone(&mut h, (before, turned), shown, name);
     assert!(!h.app.turn_unsaved(), "{name}: still changed");
-    println!("{name}: {empty} frames without a picture");
+    // Never "Loading" in place of a picture once saved, for the copy or the original overwritten
+    // either (`Msg::Held`).
+    assert_eq!(empty, 0, "{name}: frames without a picture");
 }
 
 /// RF: the editor's Save as…, Save (a copy) and Overwrite, from the viewer with the photo turned.

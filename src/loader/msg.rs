@@ -98,6 +98,8 @@ pub enum Msg {
     /// A save of the editor made (once confirmed): the image edited, what was written and whether
     /// over the original.
     EditWritten(String, crate::edit_page::Written, bool),
+    /// The picture of a file the editor saved, for the viewer until the file is read (`held.rs`).
+    Held(String, crate::mipmap::Halved),
     /// An image saved over itself after a turn ("Save"): its path and the outcome.
     Replaced(String, Result<(), source::Error>),
     /// An image that could not be saved on a phone or server, kept on the computer (`kept.rs`).
