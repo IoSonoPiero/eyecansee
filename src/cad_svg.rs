@@ -353,6 +353,53 @@ mod tests {
         };
         assert!(red(5.0) && red(45.0) && red(95.0), "a place without its picture");
         assert!(!red(25.0) && !red(70.0));
+        // The part of the view drawn sharp keeps it once too.
+        super::SHARED.with(|n| n.set(0));
+        crate::decode::cad_render(&d, 500, Some(([0.0, 0.0, 500.0, 50.0], [1000, 100]))).unwrap();
+        assert_eq!(super::SHARED.with(std::cell::Cell::get), 2, "places of the part drawn with the picture kept once");
+    }
+
+    /// Audit M.1: a picture placed with `<use>` is drawn as the `<image>` written at every place
+    /// was: four colours, placed straight, turned, mirrored and stretched.
+    #[test]
+    fn a_picture_placed_with_use_is_drawn_as_an_image_was() {
+        let mut png = Vec::new();
+        let colours = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]];
+        image::RgbaImage::from_fn(2, 2, |x, y| image::Rgba(colours[(y * 2 + x) as usize])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let png: std::sync::Arc<str> = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png).into();
+        let image = |corners: [[f64; 2]; 4]| Item::Image { corners, png: png.clone() };
+        let d = Drawing {
+            items: vec![
+                image([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+                image([[30.0, 0.0], [30.0, 10.0], [20.0, 10.0], [20.0, 0.0]]),
+                image([[50.0, 0.0], [40.0, 0.0], [40.0, 10.0], [50.0, 10.0]]),
+                image([[60.0, 0.0], [80.0, 0.0], [80.0, 10.0], [60.0, 10.0]]),
+            ],
+            ..Default::default()
+        };
+        let svg = d.svg(400, 1.0).unwrap();
+        // The same SVG with an `<image>` at every place, as it was written before.
+        let (start, end) = (svg.find("<defs>").unwrap(), svg.find("</defs>").unwrap() + "</defs>".len());
+        let href = &svg[svg.find("href=\"data:").unwrap() + 6..];
+        let href = &href[..href.find('"').unwrap()];
+        let mut before = svg.replace(&svg[start..end], "");
+        while let Some(at) = before.find(r##"<use href="#picture-0" transform=""##) {
+            let rest = &before[at + r##"<use href="#picture-0" transform=""##.len()..];
+            let matrix = &rest[..rest.find('"').unwrap()];
+            let image = format!(r#"<image width="1" height="1" preserveAspectRatio="none" transform="{matrix}" href="{href}"/>"#);
+            let len = r##"<use href="#picture-0" transform=""##.len() + matrix.len() + 3;
+            before.replace_range(at..at + len, &image);
+        }
+        assert!(!before.contains("<use") && before.matches("base64,").count() == 4);
+        let draw = |svg: &str| {
+            let tree = usvg::Tree::from_data(svg.as_bytes(), &super::options()).unwrap();
+            let mut pixmap = tiny_skia::Pixmap::new(400, 100).unwrap();
+            resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+            pixmap
+        };
+        let (now, then) = (draw(&svg), draw(&before));
+        assert!(now.pixels().iter().any(|p| p.green() > 200 && p.red() < 50), "nothing drawn");
+        assert!(now.data() == then.data(), "the pictures are drawn otherwise than before");
     }
 
     fn grid(n: usize) -> Drawing {
