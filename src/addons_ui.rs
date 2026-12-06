@@ -465,7 +465,7 @@ mod same_words_tests {
     }
 
     /// CU3 (6/12): every button that downloads an add-on says its size, the cards in the viewer
-    /// and FFmpeg's in Convert and FFmpeg needed too; the video card's own ids without it are gone.
+    /// and FFmpeg's in Convert and FFmpeg needed too; the cards' own ids without it are gone.
     #[test]
     fn every_download_button_says_its_size() {
         let ids = ["video-component-button", "video-component-update-button", "batch-video-download", "batch-video-update", "magick-button", "magick-update-button", "cad-engine-button", "cad-engine-update-button"];
@@ -475,7 +475,7 @@ mod same_words_tests {
                 let text = i18n.t_args(id, &[("size", "1 MB")]);
                 assert!(text.ends_with("(1 MB)"), "{lang} {id}: {text}");
             }
-            for gone in ["video-component-download", "video-component-update"] {
+            for gone in ["video-component-download", "video-component-update", "cad-engine-download", "cad-engine-update"] {
                 assert_eq!(i18n.t(gone), gone, "{lang}");
             }
         }

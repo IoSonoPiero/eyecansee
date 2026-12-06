@@ -59,7 +59,7 @@ impl App {
         let Some(c) = crate::component::OCCT else { return };
         let state = self.cad_engine_state(ui.ctx());
         let ask = crate::component::button_id(&c, "cad-engine-ask", "cad-engine-ask-update");
-        let button = crate::component::button_id(&c, "cad-engine-download", "cad-engine-update");
+        let button = crate::component::button_id(&c, "cad-engine-button", "cad-engine-update-button");
         if self.offer_card(ui, &c, &state, ["cad-engine-title", ask, button]) {
             self.cad_engine_download(ui.ctx());
         }
