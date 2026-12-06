@@ -234,7 +234,7 @@ impl App {
         let r = r.map_err(|(id, detail)| self.i18n.error(id, &detail));
         let select = if self.editor.is_some() { None } else { self.select_after.as_deref() };
         match r {
-            Ok(l) => match crate::listing::arrival(self.listings.get(&dir), &l, select, self.fresh.is_some()) {
+            Ok(l) => match crate::listing::arrival(self.listings.get(&dir), &l, select) {
                 Arrival::Swap => self.swap_listing(&dir, l),
                 Arrival::Keep => log!("listing {dir:?} as before"),
                 Arrival::Insert => self.insert_listing(&dir, Ok(l)),
@@ -532,6 +532,10 @@ impl App {
         let elsewhere = self.editor.as_ref().is_some_and(|w| w.saves_elsewhere(&self.base, &path));
         self.saving.remove(&path);
         self.edit_saved(&path, r.is_ok());
+        // Not written: the picture shown is right as it is, with its turn still to save.
+        if r.is_err() && self.held.as_ref().is_some_and(|h| h.path == path) {
+            self.held = None;
+        }
         match r {
             Ok(()) if elsewhere => log!("saved {path:?}, in the editor's place"),
             Ok(()) => {
@@ -540,12 +544,10 @@ impl App {
                     *n += 1;
                     *videos += crate::decode::is_video(&path) as usize;
                 }
-                // Same name, maybe the same size: what is in memory is the old image.
+                // Same name, maybe the same size: what is in memory is the old image (a Save from
+                // the viewer holds it until the new one is read, `held`).
                 if let Some(i) = self.files().iter().position(|f| f.path == path) {
-                    match self.fresh.as_ref().filter(|(p, _)| *p == path) {
-                        Some((_, tex)) => self.full.insert(i, Ok(tex.clone())),
-                        None => self.full.remove(&i),
-                    };
+                    self.full.remove(&i);
                 }
                 if self.viewed(&path) {
                     self.turn = Default::default();

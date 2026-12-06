@@ -85,7 +85,7 @@ impl App {
             skipped: Vec::new(),
             skipped_large: Vec::new(),
             batch_saved: None,
-            fresh: None,
+            held: None,
             after_turn: None,
             after_save: None,
             notice: None,

@@ -7,6 +7,7 @@ use eframe::egui::{self, Key};
 
 use crate::navigation::Go;
 use crate::actions::Act;
+use crate::transform::Turn;
 use crate::{AROUND, App, browser, paint, zoom};
 // Full screen moved to its module (R18), still reached as `crate::viewer::…`.
 pub(crate) use crate::full_screen::{ahead, bare, enter_full, full_label, full_screen, full_step, toggle_full};
@@ -283,6 +284,7 @@ impl App {
         self.model.cad.drawings.clear();
         self.model.cad.keep_only(&[]);
         self.zoom_of = None;
+        self.held = None;
     }
 
     /// Enter and Open: with several images selected the first of them in the grid (the viewer
@@ -371,12 +373,18 @@ impl App {
             return;
         }
         self.frames_tick(ui.ctx(), current);
-        if let Some(Ok(tex)) = self.full.get(&current) {
-            let tex = tex.clone();
+        // Its picture, or the one held for it after a save until it is read (`held`).
+        let held = self.held_now(current);
+        let shown = match (self.full.get(&current), held) {
+            (Some(Ok(tex)), _) => Some((tex.clone(), None)),
+            (None, Some((tex, turn, keep_zoom))) => Some((tex, Some((turn, keep_zoom)))),
+            _ => None,
+        };
+        if let Some((tex, held)) = shown {
             let rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-            if !self.pano_view(ui, &response, &tex, current) {
-                self.zoom_view(ui, &response, &tex, current);
+            if held.is_some() || !self.pano_view(ui, &response, &tex, current) {
+                self.zoom_view(ui, &response, &tex, current, held);
             }
             self.frames_bar(ui, rect);
             self.motion_bar(ui, rect);
@@ -417,8 +425,9 @@ impl App {
     /// zoom), + and − ×1.5 around the centre, 0 fitted, 1 at 100%, dragging moves the zoomed image;
     /// the zoom typed, set with the slider or with − and + in the status bar (`zoom_bar`, #152). A picture
     /// goes below fitted, centred, down to `zoom::below_fit` (a drawing stops at fitted); never
-    /// larger than `max_zoom`; percentages count the file's own pixels (`zoom`).
-    fn zoom_view(&mut self, ui: &egui::Ui, response: &egui::Response, tex: &crate::mipmap::Picture, current: usize) {
+    /// larger than `max_zoom`; percentages count the file's own pixels (`zoom`). `held`: a picture
+    /// held for the file until it is read (`held`), its turn, and whether the zoom stays.
+    fn zoom_view(&mut self, ui: &egui::Ui, response: &egui::Response, tex: &crate::mipmap::Picture, current: usize, held: Option<(Turn, bool)>) {
         let rect = response.rect;
         // A layout of a CAD drawing in place of its model, once drawn.
         let sheet = self.cad_sheet_texture(ui.ctx(), current);
@@ -433,20 +442,25 @@ impl App {
         };
         let ppp = ui.ctx().pixels_per_point();
         if self.zoom_of != Some(current) {
-            // Reached only once the turns were saved or dropped: leaving the image asks first (`hold_for_turn`).
-            (self.zoom, self.zoom_of, self.turn) = (None, Some(current), Default::default());
+            match held {
+                // The same picture, saved as this file: seen as closely, at the same place.
+                Some((_, true)) => self.zoom_of = Some(current),
+                // Reached only once the turns were saved or dropped: leaving the image asks first (`hold_for_turn`).
+                _ => (self.zoom, self.zoom_of, self.turn) = (None, Some(current), Default::default()),
+            }
         }
+        let turn = held.map_or(self.turn, |(turn, _)| turn);
         // Two drawings compared: N and Shift+N zoom to a change.
         if let Some((zoom, pan)) = self.compare_jump(tex.size_vec2(), rect, ppp) {
             (self.zoom, self.pan) = (Some(zoom), pan);
         }
-        let t = paint::turned_size(tex, self.turn);
+        let t = paint::turned_size(tex, turn);
         // A layout of a drawing has no file pixels: its percentages stay the texture's.
         let own = if sheet.is_some() { None } else { self.files().get(current).and_then(|f| self.own_sizes.get(&f.path).copied()) };
         let per = zoom::file_per_texture(own, tex.size());
         let cad = self.files().get(current).is_some_and(|f| crate::cad::is_cad(&f.path));
         let bounds = zoom::view_bounds([rect.width() * ppp, rect.height() * ppp], [t.x, t.y], per, self.settings.max_zoom, cad);
-        let frame = ZoomFrame { rect, ppp, turned: t, per, bounds, cad };
+        let frame = ZoomFrame { rect, ppp, turned: t, turn, per, bounds, cad };
         self.zoom_follow(ui, response, &frame);
         self.zoom_paint(ui, response, tex, current, &frame);
     }
@@ -476,7 +490,7 @@ impl App {
     /// The image of `zoom_view` drawn at its zoom, with what goes over it, and the zoom shown in
     /// the status bar.
     fn zoom_paint(&mut self, ui: &egui::Ui, response: &egui::Response, tex: &crate::mipmap::Picture, current: usize, frame: &ZoomFrame) {
-        let ZoomFrame { rect, ppp, turned: t, per, bounds, cad } = *frame;
+        let ZoomFrame { rect, ppp, turned: t, turn, per, bounds, cad } = *frame;
         let fit = bounds.fit;
         let painter = ui.painter_at(rect);
         let (dest, uv) = match self.zoom {
@@ -486,19 +500,19 @@ impl App {
                 if response.hovered() && (larger.x > rect.width() + 0.5 || larger.y > rect.height() + 0.5) {
                     ui.ctx().set_cursor_icon(if response.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
                 }
-                paint::paint_zoomed(&painter, rect, tex, scale, &mut self.pan, self.turn)
+                paint::paint_zoomed(&painter, rect, tex, scale, &mut self.pan, turn)
             }
             None => {
                 let dest = egui::Rect::from_center_size(rect.center(), t * fit / ppp);
                 let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                paint::paint_turned(&painter, tex, dest, uv, self.turn);
+                paint::paint_turned(&painter, tex, dest, uv, turn);
                 (dest, uv)
             }
         };
         // A CAD drawing: drawn again sharp once the view stops.
         self.cad_sharpen(ui, current, tex.size_vec2(), dest, uv);
         self.cad_measure(ui, response, current, dest, uv);
-        if cad && self.turn.is_none() {
+        if cad && turn.is_none() {
             crate::cad_view::ucs_corner(&painter, rect);
         }
         self.zoom_shown = zoom::of_file(self.zoom.unwrap_or(fit), per);
@@ -514,6 +528,8 @@ struct ZoomFrame {
     ppp: f32,
     /// The texture's size, sideways when turned by a quarter.
     turned: egui::Vec2,
+    /// How it is drawn turned: the viewer's turn, or that of a picture held (`held`).
+    turn: Turn,
     /// File pixels per texture pixel (`zoom::file_per_texture`).
     per: f32,
     bounds: zoom::Bounds,

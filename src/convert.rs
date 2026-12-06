@@ -258,6 +258,11 @@ impl crate::App {
                 let w = self.convert.take();
                 let from_viewer = w.as_ref().is_some_and(|w| w.from_viewer);
                 let shown = w.as_ref().map_or_else(|| path.clone(), |w| crate::navigation::shown(w.dest_base(&self.base), &path));
+                // The page's picture of the new file: the viewer draws it until the file is read.
+                let preview = w.as_ref().and_then(|w| match &w.result {
+                    Some(Ok((_, preview))) => preview.clone(),
+                    _ => None,
+                });
                 self.save_as_format = w.map(|w| w.options.format).or(self.save_as_format);
                 // Opened from the editor: the page under it closes now that the file is written,
                 // before the viewer under it changes and says where the file went.
@@ -271,7 +276,7 @@ impl crate::App {
                     self.select_after = (here && crate::source::parent(&path) == self.dir).then(|| path.clone());
                 }
                 if let Some(after) = viewer_after(from_viewer, Some(&path), here, &self.dir) {
-                    self.viewer_saved_as(after, &path, &shown);
+                    self.viewer_saved_as(after, &path, &shown, preview);
                 }
                 if here {
                     self.relist(crate::source::parent(&path));
@@ -290,18 +295,13 @@ impl crate::App {
     /// Save as… from the viewer went well: the original is as it was on disk, so its flips and
     /// turns are no longer changes (no "Changed, not saved", no question on closing). The new
     /// file, which has them in its pixels, is shown once listed (`select_saved` if it already
-    /// is, `swap_listing` otherwise); until then the original stays drawn as it was, turned
-    /// (`turn_saved_as`: dropped at once, it showed for an instant as before its turn, RF).
-    /// Saved elsewhere, they are dropped and a message says where.
-    fn viewer_saved_as(&mut self, after: ViewerAfter, path: &str, shown: &str) {
+    /// is, `swap_listing` otherwise), drawn with `preview` until read; until then the original
+    /// stays drawn as it was, turned (`saved_as_beside`: dropped at once, it showed for an
+    /// instant as before its turn, RF). Saved elsewhere, they are dropped and a message says where.
+    fn viewer_saved_as(&mut self, after: ViewerAfter, path: &str, shown: &str, preview: Option<Picture>) {
         log!("save as: viewer {after:?}");
         match after {
-            ViewerAfter::Show => {
-                let original = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
-                self.select_after = Some(path.to_string());
-                self.select_saved();
-                self.turn_saved_as = original.filter(|o| self.viewed(o) && !self.turn.is_none()).map(|o| (o, self.turn, path.to_string()));
-            }
+            ViewerAfter::Show => self.saved_as_beside(path, preview),
             ViewerAfter::Stay => {
                 self.turn = Default::default();
                 let shown = crate::address::without_password(shown);
@@ -1336,6 +1336,11 @@ mod tests {
     fn save_as_keeps_the_turn(name: &str, file: &str, op: crate::transform::Op, format: Format) -> usize {
         let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, file, op);
         let a = h.app.files()[0].path.clone();
+        // Zoomed in: the new file is seen as closely, at the same place.
+        h.key(egui::Key::Plus);
+        h.frame(Vec::new());
+        let zoom = (h.app.zoom, h.app.pan);
+        assert!(zoom.0.is_some(), "not zoomed");
         if crate::encode::saves_back(file) {
             h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
         } else {
@@ -1356,28 +1361,31 @@ mod tests {
         h.app.convert = Some(w);
         let saved = format!("{}{name}", h.app.dir);
         let viewed = |app: &crate::App| app.viewing.and_then(|i| app.files().get(i)).map(|f| f.path.clone());
-        let (mut on_original, mut empty, start) = (0, 0, std::time::Instant::now());
-        loop {
+        // Frame by frame until the new file is read and drawn, then ten more: never "Loading".
+        let (mut on_original, mut held, mut read, start) = (0, 0, None, std::time::Instant::now());
+        while read.is_none_or(|n| n < 10) {
             h.frame(Vec::new());
             let quads = h.large_pictures();
             assert!(!quads.contains(&before), "{op:?}, frame {on_original}: the photo drawn as before its turn: {quads:?}");
             if h.app.convert.is_none() {
                 assert!(!h.app.turn_unsaved() && !h.visible(" Changed, not saved ") && h.app.save_off().is_some(), "{op:?}: the original is still changed, not saved");
+                assert!(quads.len() == 1 && !h.visible("Loading the file…"), "{op:?}: \"Loading\" in place of the photo: {quads:?}");
                 match viewed(&h.app) {
                     Some(p) if p == a => {
                         assert_eq!(quads, [turned], "{op:?}, frame {on_original}: the original not drawn as turned");
                         assert!(!h.app.can_save(), "{op:?}: Save would write the original over");
                         on_original += 1;
                     }
-                    Some(p) if p == saved && quads.is_empty() => empty += 1,
-                    Some(p) if p == saved => break,
+                    Some(p) if p == saved && h.app.viewing.is_some_and(|i| h.app.full.contains_key(&i)) => read = Some(read.map_or(0, |n| n + 1)),
+                    Some(p) if p == saved => held += 1,
                     p => panic!("{op:?}: the viewer on {p:?}"),
                 }
             }
             assert!(start.elapsed().as_secs() < 10, "{op:?}: the new file not shown");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        println!("{op:?}: {on_original} frames on the original, {empty} without a picture, then {:?}", h.large_pictures());
+        println!("{op:?}: {on_original} frames on the original, {held} on the new file held, then {:?}", h.large_pictures());
+        assert_eq!((h.app.zoom, h.app.pan), zoom, "{op:?}: the zoom or the place in the picture changed");
         // The ✕ goes back to the grid, without the question about changes.
         h.close();
         assert!(h.app.after_turn.is_none() && h.app.viewing.is_none(), "{op:?}: closing asked about the original");
@@ -1436,11 +1444,16 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..30 {
             h.frame(Vec::new());
+            // Shown again as on disk together with the message: not one frame without it, nor "Loading".
+            if h.large_pictures().as_slice() == [before] && !seen.iter().any(|d: &Vec<_>| d.as_slice() == [before]) {
+                assert!(h.visible("Image saved"), "the original as on disk before the message");
+            }
             assert_eq!(h.app.viewing.and_then(|i| h.app.files().get(i)).map(|f| f.path.as_str()), Some(a.as_str()), "the viewer left the original");
             assert!(!h.app.turn_unsaved() && !h.visible(" Changed, not saved "), "the original is still changed");
             seen.push(h.large_pictures());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert!(seen.iter().all(|d| d.len() == 1), "a frame without the picture: {seen:?}");
         let first_undone = seen.iter().position(|d| d.as_slice() == [before]).expect("the original never drawn as on disk");
         assert!(seen[..first_undone].iter().all(|d| d.as_slice() == [turned]), "before it, not drawn turned: {seen:?}");
         assert!(seen[first_undone..].iter().all(|d| d.as_slice() == [before]), "drawn turned again: {seen:?}");

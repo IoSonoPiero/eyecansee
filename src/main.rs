@@ -187,6 +187,7 @@ mod options_tabs;
 mod new_folder;
 mod new_image;
 mod greyed;
+mod held;
 mod paint;
 mod phone_copy_window;
 mod phone_left;
@@ -407,10 +408,9 @@ struct App {
     /// Flips and quarter turns of the open image, not saved yet (Image > Transform); they go
     /// with the zoom when another image opens.
     turn: transform::Turn,
-    /// The turn of the original in the viewer once Save as… wrote it into a new file of its folder
-    /// (the original, the turn, the new file): still drawn, not a change, until the viewer shows
-    /// the new file (`save_dialogs::end_turn_saved_as`).
-    turn_saved_as: Option<(String, transform::Turn, String)>,
+    /// Save as… wrote the original in the viewer into a new file of its folder: the original
+    /// still drawn turned, not a change, until the viewer shows the new file (`held`).
+    turn_saved_as: Option<held::SavedAs>,
     /// Ctrl+Z and Ctrl+Y on `turn` (#157).
     turn_steps: turn_undo::Steps,
     /// Undo of the last move or copy of files (#377).
@@ -435,9 +435,9 @@ struct App {
     skipped_large: Vec<String>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     batch_saved: Option<(transform::Op, usize, usize)>,
-    /// An image just saved from Rotate and crop, as the viewer shows it: kept in the viewer when
-    /// the file and the folder listing change, instead of the old one until it is read again.
-    fresh: Option<(String, mipmap::Picture)>,
+    /// A picture drawn for a file just saved, until it is read: what the viewer showed, never
+    /// "Loading" in its place (`held`).
+    held: Option<held::Held>,
     /// Leaving an image with changes not saved: what was asked, while the question is open.
     after_turn: Option<save_dialogs::After>,
     /// The same, after Save was chosen: done once the save is confirmed.

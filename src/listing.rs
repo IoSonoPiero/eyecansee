@@ -199,6 +199,7 @@ impl App {
         // image being edited, and so does the window's title (issue #98). Kept until a listing
         // has it: one read before it was written must not drop it (Save as… from the viewer).
         let select = if self.editor.is_some() { None } else { self.select_after.as_deref() };
+        let s_viewing = self.viewing;
         let state = Follow {
             selected: self.selected,
             anchor: self.anchor,
@@ -211,14 +212,14 @@ impl App {
         fn remap<T>(map: &mut HashMap<usize, T>, moved: &HashMap<usize, usize>) {
             *map = map.drain().filter_map(|(k, v)| Some((*moved.get(&k)?, v))).collect();
         }
+        // The file in the viewer changed (written over, or on the disk): its picture, dropped
+        // here, stays until read again, not "Loading" in its place (RF).
+        let read_again = s_viewing.filter(|v| !f.moved.contains_key(v)).and_then(|v| Some((v, old.files.get(v)?.path.clone()))).filter(|(_, p)| new.files.iter().any(|n| n.path == *p));
+        if let Some((v, path)) = read_again {
+            self.hold_read_again(v, path);
+        }
         remap(&mut self.thumbs, &f.moved);
         remap(&mut self.full, &f.moved);
-        // An image just saved from Rotate and crop: its new file is what it shows already.
-        if let Some((path, tex)) = self.fresh.take()
-            && let Some(j) = new.files.iter().position(|f| f.path == path)
-        {
-            self.full.insert(j, Ok(tex));
-        }
         if f.made {
             self.select_after = None;
         }
@@ -327,10 +328,10 @@ pub(crate) enum Arrival {
 }
 
 /// `Arrival` of `new`, `kept` being what its folder has. `select`: an item to select once a
-/// listing has it (`swap_listing`); `fresh`: an image saved, to show (`App::fresh`).
-pub(crate) fn arrival(kept: Option<&Result<Listing, String>>, new: &Listing, select: Option<&str>, fresh: bool) -> Arrival {
+/// listing has it (`swap_listing`).
+pub(crate) fn arrival(kept: Option<&Result<Listing, String>>, new: &Listing, select: Option<&str>) -> Arrival {
     match kept {
-        Some(Ok(old)) if same(old, new) && !fresh && select.and_then(|p| place(new, p)).is_none() => Arrival::Keep,
+        Some(Ok(old)) if same(old, new) && select.and_then(|p| place(new, p)).is_none() => Arrival::Keep,
         Some(Ok(_)) => Arrival::Swap,
         _ => Arrival::Insert,
     }
@@ -813,17 +814,16 @@ mod tests {
         let file = |p: &str, size| File { path: p.into(), size, modified: "2026-11-22".into() };
         let l = Listing { files: vec![file("p/a.jpg", 1), file("p/b.jpg", 2)], ..Default::default() };
         let kept: Result<Listing, String> = Ok(l.clone());
-        assert_eq!(arrival(None, &l, None, false), Arrival::Insert);
-        assert_eq!(arrival(Some(&Err("gone".into())), &l, None, false), Arrival::Insert);
-        assert_eq!(arrival(Some(&kept), &l, None, false), Arrival::Keep);
+        assert_eq!(arrival(None, &l, None), Arrival::Insert);
+        assert_eq!(arrival(Some(&Err("gone".into())), &l, None), Arrival::Insert);
+        assert_eq!(arrival(Some(&kept), &l, None), Arrival::Keep);
         // A file saved over b.jpg: a new size.
         let saved = Listing { files: vec![file("p/a.jpg", 1), file("p/b.jpg", 3)], ..Default::default() };
-        assert_eq!(arrival(Some(&kept), &saved, None, false), Arrival::Swap);
+        assert_eq!(arrival(Some(&kept), &saved, None), Arrival::Swap);
         let fewer = Listing { files: vec![file("p/b.jpg", 2)], ..Default::default() };
-        assert_eq!(arrival(Some(&kept), &fewer, None, false), Arrival::Swap);
+        assert_eq!(arrival(Some(&kept), &fewer, None), Arrival::Swap);
         // The same, but with something to select or show in it.
-        assert_eq!(arrival(Some(&kept), &l, Some("p/b.jpg"), false), Arrival::Swap);
-        assert_eq!(arrival(Some(&kept), &l, Some("p/new/"), false), Arrival::Keep);
-        assert_eq!(arrival(Some(&kept), &l, None, true), Arrival::Swap);
+        assert_eq!(arrival(Some(&kept), &l, Some("p/b.jpg")), Arrival::Swap);
+        assert_eq!(arrival(Some(&kept), &l, Some("p/new/")), Arrival::Keep);
     }
 }

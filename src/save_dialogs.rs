@@ -36,24 +36,7 @@ impl App {
     /// says is changed and Save writes. Not those already in the new file of a Save as… shown
     /// until the viewer goes to it (`turn_saved_as`).
     pub(crate) fn turn_changed(&self) -> bool {
-        !self.turn.is_none() && !self.turn_saved_as.as_ref().is_some_and(|(original, turn, _)| *turn == self.turn && self.viewed(original))
-    }
-
-    /// Every frame: the turn of a Save as… (`turn_saved_as`) is let go once the viewer left the
-    /// original (for the new file, which has it in its pixels) or the turn changed. Waiting
-    /// for the new file ended otherwise, the viewer still on the original: the original is
-    /// shown as it is on disk, never as changed.
-    pub(crate) fn end_turn_saved_as(&mut self) {
-        let Some((original, turn, new)) = &self.turn_saved_as else { return };
-        let still = self.viewed(original) && *turn == self.turn;
-        if still && self.select_after.as_deref() == Some(new.as_str()) {
-            return;
-        }
-        log!("save as: turn of {original:?} let go (still on it: {still})");
-        if still {
-            self.turn = Default::default();
-        }
-        self.turn_saved_as = None;
+        !self.turn.is_none() && !self.turn_saved_as.as_ref().is_some_and(|s| s.turn == self.turn && self.viewed(&s.original))
     }
 
     /// The image in the viewer has flips or turns not saved, and not being saved.
@@ -302,6 +285,8 @@ impl App {
                     loader.replace(vec![path.clone()], turn, how);
                 } else {
                     loader.replace_with(path.clone(), data, how);
+                    // Drawn as it is now until the file written is read (RF).
+                    self.held = crate::held::shown(&self.full, self.viewing, &path, turn);
                 }
                 self.saving.insert(path);
                 self.save_ready = None;
@@ -754,8 +739,9 @@ pub(crate) mod tests {
         assert_eq!(super::plain("**a.jpg** was not saved\\.\n- b"), "a.jpg was not saved.\n- b");
     }
 
-    /// RF: a photo turned or flipped in the viewer and saved over itself (Ctrl+S): frame by frame
-    /// until the file written is drawn, the photo is never drawn as before its turn.
+    /// RF: a photo turned or flipped in the viewer, zoomed in, and saved over itself (Ctrl+S):
+    /// frame by frame until the file written is read and drawn, the photo is never drawn as
+    /// before its turn, nor "Loading" in its place; zoom and place stay.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn save_from_the_viewer_never_shows_the_turn_undone() {
@@ -766,6 +752,10 @@ pub(crate) mod tests {
         }
         for (name, op) in [("save-over-cw", Op::Cw), ("save-over-flip", Op::FlipH), ("save-over-half", Op::Half)] {
             let (mut h, before, turned) = turned_photo(name, "a.png", op);
+            // Zoomed in: the file written is seen as closely, at the same place.
+            h.key(eframe::egui::Key::Plus);
+            h.frame(Vec::new());
+            let zoom = (h.app.zoom, h.app.pan);
             h.app.act = Some(crate::actions::Act::Save);
             h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
             let path = h.app.save_ready.as_ref().map(|s| s.0.clone()).unwrap();
@@ -778,7 +768,8 @@ pub(crate) mod tests {
             let empty = never_undone(&mut h, (before, turned), written, &format!("{op:?}"));
             let drawn = h.large_pictures();
             assert!(drawn.len() == 1 && drawn[0].1 == turned.1 && drawn[0].2 == [0, 0], "{op:?}: the file written not drawn as it is: {drawn:?}");
-            println!("{op:?}: {empty} frames without a picture");
+            assert_eq!(empty, 0, "{op:?}: \"Loading\" in place of the photo");
+            assert_eq!((h.app.zoom, h.app.pan), zoom, "{op:?}: the zoom or the place in the picture changed");
         }
     }
 }
