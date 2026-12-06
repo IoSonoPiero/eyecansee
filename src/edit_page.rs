@@ -473,10 +473,14 @@ impl Window {
         }
     }
 
-    /// After undo or redo: the controls that mirror the document follow it.
-    fn jumped(&mut self) {
+    /// After undo or redo, to `doc`: the controls that mirror the document follow it. The object
+    /// selected stays so where the step puts it, as when Undo takes it back from the front (#421);
+    /// else the same place, if there is still one.
+    fn jumped(&mut self, doc: Doc) {
         self.hold = None;
-        self.selected = self.selected.filter(|&i| i < self.doc.objects.len());
+        let was = self.selected.and_then(|i| self.doc.objects.get(i)).and_then(|o| doc.objects.iter().position(|d| d == o));
+        self.doc = doc;
+        self.selected = was.or(self.selected).filter(|&i| i < self.doc.objects.len());
         self.transparent = self.doc.fill.is_none();
         if let Some([r, g, b]) = self.doc.fill {
             self.color = Color32::from_rgb(r, g, b);
@@ -570,16 +574,16 @@ impl Window {
         let Some(h) = &mut self.history else { return };
         h.push_if_changed(&self.doc);
         h.undo();
-        self.doc = h.doc().clone();
-        self.jumped();
+        let doc = h.doc().clone();
+        self.jumped(doc);
     }
 
     fn redo(&mut self) {
         let Some(h) = &mut self.history else { return };
         h.push_if_changed(&self.doc);
         h.redo();
-        self.doc = h.doc().clone();
-        self.jumped();
+        let doc = h.doc().clone();
+        self.jumped(doc);
     }
 }
 
@@ -749,5 +753,27 @@ mod tests {
         assert_eq!(w.props_floor(1280.0, None), 90.0);
         assert_eq!(w.props_floor(1600.0, None), 0.0);
         assert_eq!(w.props_floor(1600.0, Some(60.0)), 60.0);
+    }
+
+    /// An object brought to the front and the step undone: the same object is selected, at its
+    /// place again, not the one now last (#421); redone, it is followed to the front.
+    #[test]
+    fn undo_keeps_the_object_selected() {
+        let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Select);
+        w.doc = Doc::new(64, 48, None);
+        w.doc.objects = (0..3).map(|x| Obj { shape: Shape::Line(Pt::new(x as f32, 0.0), Pt::new(9.0, 9.0), None), style: Style::default() }).collect();
+        w.history = Some(History::new(w.doc.clone()));
+        let first = w.doc.objects[0].clone();
+        w.selected = crate::edit::layers::restack(&mut w.doc.objects, 0, true);
+        assert_eq!(w.selected, Some(2));
+        w.undo();
+        assert_eq!((w.selected, &w.doc.objects[0]), (Some(0), &first));
+        w.redo();
+        assert_eq!((w.selected, &w.doc.objects[2]), (Some(2), &first));
+        // An object changed by the step: its place stays selected.
+        w.doc.objects[1].style.width += 1.0;
+        w.selected = Some(1);
+        w.undo();
+        assert_eq!(w.selected, Some(1));
     }
 }

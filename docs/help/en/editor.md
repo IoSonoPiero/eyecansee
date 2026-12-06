@@ -61,7 +61,7 @@ Good to know:
 - A shape, line or bubble drawn entirely on the dark area around the image is not kept: only what reaches the image stays.
 - A rectangle or an ellipse with no fill is picked by its border, not by its empty inside.
 - Filters, highlighters and spotlights lie under the other objects: a click picks them only where no other object is.
-- Objects are stacked in the order you draw them. A pasted piece can be brought to the front or sent to the back.
+- Objects are stacked in the order you draw them. With an object selected, ![Bring to front](icon://to-front) **Bring to front** and ![Send to back](icon://to-back) **Send to back** in the properties bar put it over all the others or under them; each is one step of Undo. Filters, highlighters and spotlights always lie under the other objects, so they do not have these buttons.
 - Changing tools deselects the object (except when you choose Select).
 
 ## Undo and redo

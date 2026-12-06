@@ -10,6 +10,7 @@ use super::tools::{bar_button, tip};
 use super::{Tool, Window};
 use crate::edit::doc::{Dash, Head, Pt, Shape, Style};
 use crate::edit::geom::Kind;
+use crate::edit::layers;
 use crate::edit::turn;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
@@ -106,8 +107,7 @@ pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool 
     }
     style_controls(ui, &mut style, kind, w.long(), i18n);
     kind_controls(ui, w, &mut style, (kind, selected), i18n);
-    // A piece brought to the front or sent to the back is at its new place.
-    if let Some(i) = selected.and(w.selected) {
+    if let Some(i) = selected {
         let o = &mut w.doc.objects[i];
         o.style = style;
         match &mut o.shape {
@@ -121,14 +121,37 @@ pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool 
             }
             _ => {}
         }
-        ui.separator();
-        if bar_button(ui, icons::button(ui, Line::Delete), format!("{} ({})", i18n.t("edit-delete"), i18n.t("key-delete")), None) {
-            w.doc.objects.remove(i);
-            w.selected = None;
-        }
+        ends(ui, w, i, i18n);
     }
     w.remember(kind, style);
     screen
+}
+
+/// The end of the bar of the selected object `i`: Bring to front and Send to back for those
+/// that can be (`layers::restackable`, #421: once only the pasted pieces), then Delete. Front,
+/// back and the bin go to the next row together: none alone there, and front and back not apart
+/// (1024 px). Each button one step of the history (`Window::settle`).
+fn ends(ui: &mut egui::Ui, w: &mut Window, mut i: usize, i18n: &I18n) {
+    if w.doc.objects.get(i).is_some_and(layers::restackable) {
+        let gap = ui.spacing().item_spacing.x;
+        if ui.available_size_before_wrap().x < 3.0 * (icons::BUTTON.x + gap) + 2.0 * (2.0 * gap + 1.0) {
+            ui.end_row();
+        } else {
+            ui.separator();
+        }
+        for (front, icon, id) in [(true, Line::ToFront, "edit-patch-front"), (false, Line::ToBack, "edit-patch-back")] {
+            if bar_button(ui, icons::button(ui, icon), i18n.t(id), None)
+                && let Some(at) = layers::restack(&mut w.doc.objects, i, front)
+            {
+                (i, w.selected) = (at, Some(at));
+            }
+        }
+    }
+    ui.separator();
+    if bar_button(ui, icons::button(ui, Line::Delete), format!("{} ({})", i18n.t("edit-delete"), i18n.t("key-delete")), None) {
+        w.doc.objects.remove(i);
+        w.selected = None;
+    }
 }
 
 /// What only some kinds have: the shape and letters of a bubble, a lens's zoom, a spotlight's

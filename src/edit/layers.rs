@@ -75,6 +75,20 @@ pub fn to_back(objects: &mut Vec<Obj>, i: usize) -> usize {
     0
 }
 
+/// Whether `o` can be brought to the front or sent to the back (#421): every object but the
+/// filters, the highlighters and the spotlights, drawn under the others wherever they are
+/// (`render`), so that the buttons would seem to do nothing.
+pub fn restackable(o: &Obj) -> bool {
+    !o.shape.is_layer()
+}
+
+/// Object `i` brought to the front (`front`) or sent to the back: its new place; `None` when
+/// there is no object `i` or it cannot be (`restackable`).
+pub fn restack(objects: &mut Vec<Obj>, i: usize, front: bool) -> Option<usize> {
+    objects.get(i).filter(|o| restackable(o))?;
+    Some(if front { to_front(objects, i) } else { to_back(objects, i) })
+}
+
 /// The four corners of a piece in its box `a` (points of the document, before the free angle)
 /// with the place of its pixels there (0 to 1): top left, top right, bottom right, bottom left
 /// of the picture, as `render` draws it (`patch_rect`), mirrored left to right when `mirrored`.
@@ -154,6 +168,100 @@ mod tests {
         assert_eq!(xs(&v), [0.0, 2.0, 3.0, 1.0]);
         assert_eq!(to_back(&mut v, 2), 0);
         assert_eq!(xs(&v), [3.0, 0.0, 2.0, 1.0]);
+    }
+
+    /// One object of every shape, `true` beside those that can be brought to the front or sent
+    /// to the back: a shape added to the editor has to be decided here.
+    fn every_shape() -> Vec<(Obj, bool)> {
+        let a = at(10.0, 10.0, 4.0, 4.0, 0.0);
+        let p = Pt::new(1.0, 2.0);
+        let shapes = [
+            Shape::Line(p, Pt::new(5.0, 5.0), None),
+            Shape::Arrow(p, Pt::new(5.0, 5.0), None),
+            Shape::Rect(a),
+            Shape::Pen(vec![p, Pt::new(3.0, 3.0)]),
+            Shape::Step { area: a, n: 1 },
+            Shape::Bubble { area: a, tail: p, text: "a".into(), font: None },
+            Shape::Lens { area: a, preview: Default::default() },
+            Shape::Spotlight(a),
+            Shape::Stamp(a),
+            Shape::Ellipse(a),
+            Shape::Highlight { area: a, preview: Default::default() },
+            Shape::Text { at: p, text: "a".into(), size: 10.0, rot: 0.0, font: None, path: None },
+            Shape::Cover(a),
+            piece(2, 2),
+            Shape::Filter { area: a, filter: crate::edit::filter::Filter::Gray, amount: 1.0, preview: Default::default() },
+        ];
+        shapes
+            .into_iter()
+            .map(|s| {
+                let movable = match s {
+                    Shape::Line(..) | Shape::Arrow(..) | Shape::Rect(_) | Shape::Pen(_) | Shape::Step { .. } | Shape::Bubble { .. } | Shape::Lens { .. } | Shape::Stamp(_) | Shape::Ellipse(_) | Shape::Text { .. } | Shape::Cover(_) | Shape::Patch { .. } => true,
+                    Shape::Spotlight(_) | Shape::Highlight { .. } | Shape::Filter { .. } => false,
+                };
+                (obj(s), movable)
+            })
+            .collect()
+    }
+
+    /// Every object but the filters, highlighters and spotlights to the front and to the back,
+    /// wherever it is (#421: only the pasted pieces could be); the others keep their order, and
+    /// one already there is not moved.
+    #[test]
+    fn every_object_to_the_front_and_to_the_back() {
+        let all = every_shape();
+        let objects: Vec<Obj> = all.iter().map(|(o, _)| o.clone()).collect();
+        for (i, (o, movable)) in all.iter().enumerate() {
+            assert_eq!(restackable(o), *movable, "{:?}", o.shape);
+            for front in [true, false] {
+                let mut v = objects.clone();
+                let got = restack(&mut v, i, front);
+                if !movable {
+                    assert_eq!((got, &v), (None, &objects), "{:?}", o.shape);
+                    continue;
+                }
+                let place = if front { objects.len() - 1 } else { 0 };
+                assert_eq!(got, Some(place), "{:?}", o.shape);
+                assert_eq!(v[place], *o);
+                let mut others = objects.clone();
+                others.remove(i);
+                v.remove(place);
+                assert_eq!(v, others, "{:?}, front {front}", o.shape);
+            }
+        }
+        let mut v = objects.clone();
+        assert_eq!(restack(&mut v, objects.len(), true), None);
+        assert_eq!(restack(&mut v, 0, false), Some(0));
+        assert_eq!(v, objects);
+    }
+
+    /// Each move is one step of Undo, which puts the object back at its place; a move that
+    /// changes nothing is no step.
+    #[test]
+    fn undo_puts_the_order_back() {
+        use crate::edit::history::History;
+        let all = every_shape();
+        let doc = Doc { objects: all.iter().map(|(o, _)| o.clone()).collect(), ..Doc::new(40, 30, None) };
+        for i in all.iter().enumerate().filter(|(_, (_, m))| *m).map(|(i, _)| i) {
+            // The first one is at the back already (below).
+            for front in [true, false].into_iter().filter(|&f| f || i > 0) {
+                let mut h = History::new(doc.clone());
+                h.apply(|d| assert!(restack(&mut d.objects, i, front).is_some(), "{i}"));
+                assert_ne!(h.doc(), &doc, "{i}, front {front}");
+                assert!(h.can_undo());
+                h.undo();
+                assert_eq!(h.doc(), &doc);
+            }
+        }
+        // The first object sent to the back, and brought to the front once there: no step.
+        let mut h = History::new(doc.clone());
+        h.apply(|d| assert_eq!(restack(&mut d.objects, 0, false), Some(0)));
+        assert!(!h.can_undo());
+        let mut ahead = doc.clone();
+        let last = restack(&mut ahead.objects, 0, true).unwrap();
+        let mut h = History::new(ahead);
+        h.apply(|d| assert_eq!(restack(&mut d.objects, last, true), Some(last)));
+        assert!(!h.can_undo());
     }
 
     /// The corners given to the graphics card are those of the piece drawn by the processor:

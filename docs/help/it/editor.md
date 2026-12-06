@@ -61,7 +61,7 @@ Da sapere:
 - Una forma, una linea o un fumetto disegnati interamente sulla zona scura intorno all'immagine non restano: resta solo ciò che arriva sull'immagine.
 - Un rettangolo o un'ellisse senza riempimento si prende dal bordo, non dall'interno vuoto.
 - Filtri, evidenziatori e riflettori stanno sotto gli altri oggetti: un clic li prende solo dove non c'è nient'altro.
-- Gli oggetti stanno uno sopra l'altro nell'ordine in cui li disegni. Un pezzo incollato si può portare in primo piano o dietro.
+- Gli oggetti stanno uno sopra l'altro nell'ordine in cui li disegni. Con un oggetto selezionato, ![Porta in primo piano](icon://to-front) **Porta in primo piano** e ![Porta dietro](icon://to-back) **Porta dietro** nella barra delle proprietà lo mettono sopra tutti gli altri o sotto; ognuno è un passo di Annulla. Filtri, evidenziatori e riflettori stanno sempre sotto gli altri oggetti, quindi non hanno questi pulsanti.
 - Cambiare strumento deseleziona l'oggetto (tranne quando scegli Seleziona).
 
 ## Annullare e ripetere

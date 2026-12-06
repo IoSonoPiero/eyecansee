@@ -1,6 +1,7 @@
 //! The piece of image pasted (`edit::patch`) in the properties bar: its angle, quarter turns,
-//! mirrors, size with its proportions, to the front or to the back. Each button is one step of
-//! the history (`Window::settle`), and every change is to its box alone: the pixels pasted stay.
+//! mirrors, size with its proportions (to the front or to the back as every object,
+//! `style_bar::ends`). Each button is one step of the history (`Window::settle`), and every
+//! change is to its box alone: the pixels pasted stay.
 
 use eframe::egui;
 
@@ -52,20 +53,6 @@ pub(super) fn bar(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
         }
     }
     ui.checkbox(&mut w.keep_patch, i18n.t("resize-keep")).on_hover_text(i18n.t("edit-patch-keep-hint"));
-    // Front, back and the bin after them go to the next row together: none alone there, and
-    // front and back not apart (1024 px).
-    let gap = ui.spacing().item_spacing.x;
-    if ui.available_size_before_wrap().x < 3.0 * (icons::BUTTON.x + gap) + 2.0 * (2.0 * gap + 1.0) {
-        ui.end_row();
-    } else {
-        ui.separator();
-    }
-    if button(ui, Line::ToFront, "edit-patch-front") {
-        w.selected = Some(crate::edit::layers::to_front(&mut w.doc.objects, i));
-    }
-    if button(ui, Line::ToBack, "edit-patch-back") {
-        w.selected = Some(crate::edit::layers::to_back(&mut w.doc.objects, i));
-    }
 }
 
 #[cfg(test)]
