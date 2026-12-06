@@ -95,4 +95,4 @@ Altre due variabili d'ambiente aiutano quando la scheda video disegna male, dal 
 
 ## Componenti aggiuntivi
 
-Le parti di EyeCanSee che si scaricano solo se le vuoi (il motore video, FFmpeg, il motore CAD), una scheda ciascuna, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione più recente, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).
+Le parti di EyeCanSee che si scaricano solo se le vuoi (il motore video, FFmpeg, il motore CAD e, su Windows, i formati aggiuntivi), una scheda ciascuna, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione più recente, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).

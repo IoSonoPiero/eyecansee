@@ -94,7 +94,7 @@ What is being worked on and what is planned, without dates, is in [ROADMAP.md](R
 ### Formats
 
 - JPEG, PNG, WebP, GIF, BMP, TIFF, HEIC, AVIF, JPEG XL, SVG, and less common ones such as PSD, JPEG 2000, PCX, DDS and OpenRaster.
-- Further rare formats through ImageMagick (XCF, PSB, DPX, FITS and others).
+- Further rare formats through ImageMagick (XCF, PSB, DPX, FITS and others; on Windows downloaded on first use).
 - 3D models: STL, 3MF, OBJ, PLY, glTF, FBX, Collada, 3DS, OFF, AMF, VRML, X3D, IFC, STEP, IGES and BREP; CAD drawings: DWG, DXF and HP-GL.
 - Camera RAW files: CR2, CR3, NEF, ARW, RAF, ORF, RW2, DNG and others (tested with real files from Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic and Google cameras, and a Samsung Galaxy phone).
 
