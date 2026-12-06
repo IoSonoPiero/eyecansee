@@ -254,6 +254,11 @@ impl Finder {
             std::thread::yield_now();
         }
     }
+
+    /// Tests only: whether an index is kept, or being made.
+    pub(crate) fn holds(&self) -> bool {
+        self.of.is_some()
+    }
 }
 
 #[cfg(test)]

@@ -283,6 +283,8 @@ impl App {
         self.end_compare();
         self.model.cad.drawings.clear();
         self.model.cad.keep_only(&[]);
+        // Measure stays on; the index of the triangles is made again for the next model (audit M.2).
+        self.model.measure.finder.forget();
         self.zoom_of = None;
         self.held = None;
     }

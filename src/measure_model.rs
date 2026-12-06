@@ -128,4 +128,25 @@ mod tests {
         assert!(!follows(LIVE_MAX + 1, false), "a line without the index above LIVE_MAX");
         assert!(follows(LIVE_MAX, false) && follows(LIVE_MAX, true));
     }
+
+    /// Audit 6/12, M.2: back in the grid after measuring a large model, the index of its
+    /// triangles (about 10 bytes each) stayed in memory, until Measure was turned off.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn m2_the_index_goes_with_the_viewer() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("measure_model::tests::m2_the_index_goes_with_the_viewer") {
+            return;
+        }
+        let mut h = Harness::new(&folder("m2-index", &["a.stl"]));
+        let m = Arc::new(crate::model_measure::hills(200));
+        let path = h.app.files()[0].path.clone();
+        h.app.model.meshes.insert(path, m.clone());
+        h.app.viewing = Some(0);
+        h.app.model.measure.on = true;
+        h.app.model.measure.finder.wait(&m);
+        assert!(h.app.model.measure.finder.holds(), "no index on {} triangles", m.tris.len());
+        h.app.close_viewer();
+        assert!(!h.app.model.measure.finder.holds(), "the index kept after the viewer was closed");
+    }
 }
