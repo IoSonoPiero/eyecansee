@@ -880,6 +880,40 @@ begin
   end;
 end;
 
+// Audit 6/12 S.2: installed for all users in a folder outside Program Files (DC1), the program
+// folder took the permissions of the folder above it (C:\ lets every user change what is made in
+// it). It gets those of Program Files: administrators and the system change it, the users read
+// and run it. Only a folder made by this installation or already holding EyeCanSee: a folder of
+// other programs, chosen by mistake, is left as it is. Program Files has them already.
+var
+  LockFolder: Boolean;
+
+function UnderProgramFiles(Dir: String): Boolean;
+begin
+  Dir := Lowercase(AddBackslash(Dir));
+  Result := (Pos(Lowercase(AddBackslash(ExpandConstant('{commonpf64}'))), Dir) = 1) or
+    (Pos(Lowercase(AddBackslash(ExpandConstant('{commonpf32}'))), Dir) = 1);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  App: String;
+  Code: Integer;
+begin
+  App := ExpandConstant('{app}');
+  // ssInstall: before [InstallDelete] and the files, so the folder is still as it was found.
+  if CurStep = ssInstall then
+    LockFolder := IsAdminInstallMode and not UnderProgramFiles(App) and
+      (not DirExists(App) or FileExists(App + '\eyecansee.exe'))
+  else if (CurStep = ssPostInstall) and LockFolder then
+  begin
+    // Administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) full control, Users (S-1-5-32-545)
+    // read and run, inherited by everything in the folder; nothing from the folder above.
+    if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + App + '" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      Log('icacls on ' + App + ' failed: ' + IntToStr(Code));
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then

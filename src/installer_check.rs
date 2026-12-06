@@ -23,3 +23,20 @@ fn c7_install_delete_only_in_its_own_folder() {
     let own = ISS.split("function OwnFolder: Boolean;").nth(1).expect("function OwnFolder").split("end;").next().unwrap();
     assert!(own.contains(r"Result := FileExists(ExpandConstant('{app}\eyecansee.exe'));"), "{own}");
 }
+
+/// Audit 6/12 S.2: installed for all users outside Program Files, the program folder gets the
+/// rights of Program Files (administrators and SYSTEM change it, the users read and run it),
+/// decided before anything is put in it; never a folder of other programs.
+#[test]
+fn s2_folder_for_all_users_locked_outside_program_files() {
+    let code = ISS.split("procedure CurStepChanged(CurStep: TSetupStep);").nth(1).expect("CurStepChanged").split("\nend;").next().unwrap();
+    let decided = code.find("if CurStep = ssInstall then").expect("decided at ssInstall");
+    let rule = &code[decided..code.find("else if (CurStep = ssPostInstall) and LockFolder then").expect("applied after the files")];
+    for part in ["IsAdminInstallMode", "not UnderProgramFiles(App)", "not DirExists(App) or FileExists(App + '\\eyecansee.exe')"] {
+        assert!(rule.contains(part), "{part}\n{rule}");
+    }
+    let icacls = "Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + App + '\" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX'";
+    assert!(code.contains(icacls), "{code}");
+    let pf = ISS.split("function UnderProgramFiles(Dir: String): Boolean;").nth(1).expect("UnderProgramFiles").split("\nend;").next().unwrap();
+    assert!(pf.contains("{commonpf64}") && pf.contains("{commonpf32}"), "{pf}");
+}
