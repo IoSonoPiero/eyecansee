@@ -1222,10 +1222,14 @@ pub(crate) mod tests {
         let (target, seen) = fake::start();
         let server = super::Server::shared(target);
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            // Two connections at once: two idle ones in the pool after.
-            let (a, b) = tokio::join!(server.size("loop/a.jpg"), server.size("move/a.jpg"));
-            assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
-            assert_eq!(server.idle.lock().unwrap().len(), 2);
+            // Two idle connections in the pool, opened here. Two `size` joined did not always leave
+            // two: the first one sometimes ended within its first poll, and the second then took
+            // its connection, as the pool should (FT: 20 runs in 1500 on one core).
+            for _ in 0..2 {
+                let s = server.connect().await.unwrap();
+                server.idle.lock().unwrap().push(s);
+            }
+            assert_eq!((seen.connections.load(std::sync::atomic::Ordering::SeqCst), server.idle.lock().unwrap().len()), (2, 2));
             let (tx, rx) = tokio::sync::mpsc::channel(4);
             tx.send(Ok(bytes::Bytes::from_static(b"half"))).await.unwrap();
             tx.send(Err(std::io::Error::other("the phone was unplugged"))).await.unwrap();
