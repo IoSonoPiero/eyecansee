@@ -36,9 +36,16 @@ struct State {
     chapters: Arc<Vec<Chapter>>,
     /// The file's tracks, with the subtitle files beside it, read once it is loaded (#193).
     tracks: Arc<Vec<Track>>,
-    /// Subtitle files copied from a phone or a server, given before the file was loaded: added
-    /// once it is (`Player::add_subtitles`).
+    /// The tracks are chosen and in `tracks` (`draw_loop`): subtitle files copied from then on are
+    /// added at once, before into `waiting` (audit 6/12 V.2: added while the tracks were being
+    /// chosen, they were written over).
+    tracks_ready: bool,
+    /// Subtitle files copied from a phone or a server, given before the tracks were chosen: added
+    /// with them (`Player::add_subtitles`).
     waiting: Vec<(PathBuf, Beside)>,
+    /// The subtitle files added to mpv as tracks, beside the video and copied: their names in the
+    /// menu, and a file copied again not added twice.
+    beside: Vec<(PathBuf, Beside)>,
     /// The temporary copies of those files, removed once the player is closed.
     copies: Vec<PathBuf>,
     /// Who asked for the frame shown at the video's own size (`Player::grab`).
@@ -62,6 +69,18 @@ type Grab = Box<dyn FnOnce(RgbaImage) + Send>;
 struct Shared {
     state: Mutex<State>,
     cv: Condvar,
+    /// The player's thread stops here with the tracks read, not yet chosen, until the test lets
+    /// it go: a copy of subtitles that comes just then (audit 6/12 V.2).
+    #[cfg(test)]
+    hold: Option<Hold>,
+}
+
+/// Where a test holds the player's thread (`Shared::hold`): it says it is `at` the place, then
+/// waits for `go` (or for the test to end).
+#[cfg(test)]
+struct Hold {
+    at: std::sync::mpsc::Sender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Shared {
@@ -205,7 +224,11 @@ impl Player {
 
     /// As `open_at`, its tracks chosen from `choice` (#193).
     pub fn open_with(input: Input, volume: u32, mute: bool, at: Option<Place>, choice: Choice, repaint: impl Fn() + Send + 'static) -> Result<Player, String> {
-        let shared = Arc::new(Shared::default());
+        Player::open_in(Arc::new(Shared::default()), input, volume, mute, at, choice, repaint)
+    }
+
+    /// As `open_with`, with the state shared with its thread given (a test's hold, `Shared::hold`).
+    fn open_in(shared: Arc<Shared>, input: Input, volume: u32, mute: bool, at: Option<Place>, choice: Choice, repaint: impl Fn() + Send + 'static) -> Result<Player, String> {
         let s = shared.clone();
         // keep-open: at the end the last frame stays, as in a player.
         // audio-client-name: the name in the system's volume control.
@@ -313,18 +336,12 @@ impl Player {
         {
             let mut st = self.shared.state.lock().unwrap();
             st.copies.extend(files.iter().map(|(p, _)| p.clone()));
-            if !st.loaded {
+            if !st.tracks_ready {
                 st.waiting.extend(files);
                 return;
             }
         }
-        crate::mpv_tracks::add_beside(&self.mpv, &files);
-        let mut all = choice.beside.clone();
-        all.extend(files);
-        let tracks = crate::mpv_tracks::read(&self.mpv, &all);
-        if self.subtitle().is_none() && let Some(id) = crate::video_tracks::subtitle_at_open(&tracks, &choice.subtitles, &choice.app) {
-            self.set_subtitle(Some(id));
-        }
+        let tracks = add_late(&self.mpv, &self.shared, files, choice);
         self.shared.change(|st| st.tracks = Arc::new(tracks));
     }
 
@@ -524,6 +541,24 @@ pub fn wait_closed(limit: Duration) -> bool {
     left == 0
 }
 
+/// Subtitle files copied from a phone or a server once the tracks were chosen (`files`): added to
+/// mpv and to `Shared`'s `beside`, and on as at opening (`choice`) when none is; the tracks read
+/// again, returned.
+fn add_late(mpv: &Mpv, shared: &Shared, files: Vec<(PathBuf, Beside)>, choice: &Choice) -> Vec<Track> {
+    crate::mpv_tracks::add_beside(mpv, &files);
+    let all = {
+        let mut st = shared.state.lock().unwrap();
+        st.beside.extend(files);
+        st.beside.clone()
+    };
+    let tracks = crate::mpv_tracks::read(mpv, &all);
+    if mpv.property::<i64>("current-tracks/sub/id", FORMAT_INT64).is_none() && let Some(id) = crate::video_tracks::subtitle_at_open(&tracks, &choice.subtitles, &choice.app) {
+        log!("video: subtitles {id} copied, on");
+        let _ = mpv.command(&["set", "sid", &id.to_string()]);
+    }
+    tracks
+}
+
 /// Waits for the file to be loaded, as long as it takes: a phone copying a whole video first, a
 /// slow server. There was a limit of 20 s, after which no frame was ever drawn (#209). False when
 /// the viewer closed, or when mpv ended the file first: it cannot play it, said in `failed`, and
@@ -562,13 +597,35 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
     shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
     // The subtitle files beside the video, those copied from a phone or a server meanwhile too,
     // then the tracks chosen (#193), before the first frame.
-    let mut beside = choice.beside.clone();
-    beside.extend(std::mem::take(&mut shared.state.lock().unwrap().waiting));
+    let beside = {
+        let mut st = shared.state.lock().unwrap();
+        let mut beside = choice.beside.clone();
+        beside.extend(std::mem::take(&mut st.waiting));
+        st.beside.clone_from(&beside);
+        beside
+    };
     crate::mpv_tracks::add_beside(mpv, &beside);
-    let tracks = crate::mpv_tracks::read(mpv, &beside);
+    let mut tracks = crate::mpv_tracks::read(mpv, &beside);
+    #[cfg(test)]
+    if let Some(hold) = &shared.hold {
+        let _ = hold.at.send(());
+        let _ = hold.go.lock().unwrap().recv();
+    }
     start_tracks(mpv, seek);
     crate::mpv_tracks::set_at_open(mpv, &tracks, choice);
-    shared.change(|st| st.tracks = Arc::new(tracks));
+    // Copies that came meanwhile, added as `add_subtitles` does from now on (audit 6/12 V.2).
+    loop {
+        let late = {
+            let mut st = shared.state.lock().unwrap();
+            if st.waiting.is_empty() {
+                (st.tracks, st.tracks_ready) = (Arc::new(tracks), true);
+                break;
+            }
+            std::mem::take(&mut st.waiting)
+        };
+        tracks = add_late(mpv, shared, late, choice);
+    }
+    shared.cv.notify_all();
     loop {
         let (size, grab) = {
             let mut st = shared.state.lock().unwrap();
@@ -686,6 +743,62 @@ mod tests {
         println!("stalled at 19 s: {at_19}; said stalled after {said_at:?}; after the answer: size {:?} in {:?}, stalled {}, error {:?}", player.video_size(), r.elapsed(), player.stalled(), player.error());
         assert!(!at_19 && said_at >= Duration::from_secs(20) && said_at < Duration::from_secs(21));
         assert!(player.video_size().is_some() && !player.stalled() && player.error().is_none());
+    }
+
+    /// A player of the site's video held with its tracks read, not yet chosen (`Shared::hold`),
+    /// and what lets it go.
+    fn held(choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
+        let (at, held) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        let shared = Shared { hold: Some(Hold { at, go: Mutex::new(wait) }), ..Default::default() };
+        let video = Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into());
+        let p = Player::open_in(Arc::new(shared), video, 0, true, None, choice.clone(), || {}).unwrap();
+        held.recv_timeout(Duration::from_secs(10)).expect("the tracks read");
+        (p, go)
+    }
+
+    /// The copy at `path` of the subtitle file "film.srt" beside a video on a phone.
+    fn copied(path: &std::path::Path) -> Vec<(PathBuf, Beside)> {
+        std::fs::write(path, "1\n00:00:00,000 --> 00:00:09,000\nCOPIED COPIED\n").unwrap();
+        vec![(path.to_path_buf(), Beside { name: "film.srt".into(), lang: None, forced: false })]
+    }
+
+    /// The subtitle tracks of `p` and the one on, once its first frame is shown and its tracks set.
+    fn subtitles_of(p: &Player) -> (Vec<Track>, Option<i64>) {
+        let t = Instant::now();
+        while (p.tracks().is_empty() || p.video_size().is_none()) && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // mpv sets the tracks asked a moment after.
+        std::thread::sleep(Duration::from_millis(300));
+        (p.tracks().iter().filter(|t| t.is(crate::video_tracks::Kind::Sub)).cloned().collect(), p.subtitle())
+    }
+
+    /// Audit 6/12 V.2 (#193): subtitles copied from a phone that come while the player chooses its
+    /// tracks (held there): in the menu with their name, and on as at opening. They were added
+    /// at once, then the tracks read before were written over them and the subtitles set off.
+    /// Skipped without libmpv (the CI).
+    #[test]
+    fn subtitles_copied_while_the_tracks_are_chosen() {
+        if !crate::mpv::available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-v2-subs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("copy.tmp");
+        let choice = Choice { app: "it".into(), ..Default::default() };
+        let (p, go) = held(&choice);
+        p.add_subtitles(copied(&copy), &choice);
+        go.send(()).unwrap();
+        let (subs, on) = subtitles_of(&p);
+        drop(p);
+        assert!(wait_closed(Duration::from_secs(10)), "a player still closing");
+        assert!(!copy.exists(), "the copy removed");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(subs.len(), 1, "the copy in the menu: {subs:?}");
+        assert_eq!(subs[0].file.as_deref(), Some("film.srt"));
+        assert_eq!(on, Some(subs[0].id), "the copy on by itself");
     }
 
     /// #211: the options that open a video where it was: the time and pause; at the end, the end
