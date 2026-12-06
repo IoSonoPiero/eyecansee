@@ -29,7 +29,8 @@
 //!   implemented";
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
-//!   `/mute.jpg` closes it without an answer.
+//!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
+//!   client has opened `MEET` connections, and refused after `MEET_WAIT` without them (FT).
 //!
 //! Files are measured (SIZE), read (RETR) and deleted (DELE), folders deleted only when empty
 //! (RMD), items renamed (RNFR, RNTO: a file there is replaced, a folder is not), as a real server
@@ -528,6 +529,7 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             },
             "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
             "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
+            "SIZE" if path.trim_matches('/') == "meet.jpg" => say(if met(seen) { "213 10" } else { "550 the other connection never came" })?,
             "SIZE" if path.trim_start_matches('/').starts_with("nosize/") => say("502 SIZE not implemented")?,
             "SIZE" => match seen.bytes(path).map(|b| b.len()).or_else(|| seen.broken(path)).or_else(|| (path.trim_matches('/') == LONG).then_some(DECLARED)) {
                 Some(size) => say(&format!("213 {size}"))?,
@@ -540,6 +542,22 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Connections `/meet.jpg` waits for, and for how long at most.
+const MEET: usize = 2;
+const MEET_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the client has opened `MEET` connections, waited for up to `MEET_WAIT`.
+fn met(seen: &Seen) -> bool {
+    let until = std::time::Instant::now() + MEET_WAIT;
+    while seen.connections.load(Ordering::SeqCst) < MEET {
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
 }
 
 /// Starts the server on a free port of 127.0.0.1. Where to connect, and what the server saw.
