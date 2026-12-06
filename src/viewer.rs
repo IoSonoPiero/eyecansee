@@ -398,6 +398,9 @@ impl App {
             Some(Err(_)) if self.files().get(current).is_some_and(|f| crate::occt::needs_engine(&f.path)) => self.cad_engine_card(ui),
             // Not read for want of the additional formats (#389): a card with their download.
             Some(Err(e)) if e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some() => self.magick_card(ui),
+            // Not opened by its own reader, without the additional formats: its true error, and
+            // their download under it as a last try.
+            Some(Err(e)) if self.files().get(current).is_some_and(|f| crate::magick_addon::may_help(&f.path, e)) => self.magick_try(ui),
             // Too large for the memory: a card with Open anyway (`view_memory`).
             Some(Err(e)) if let Some(need) = crate::view_memory::need_of(e) => self.big_picture_card(ui, current, need),
             // The message is in the bar (`viewer_error`): here only its start, grey, on one line.

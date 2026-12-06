@@ -31,6 +31,20 @@ pub(crate) fn needs(name: &str) -> bool {
     crate::decode::is_magick(name) && offered().is_some() && !crate::decode::magick_present()
 }
 
+/// A picture with a reader of its own that could not open it (`e`), without the additional
+/// formats: its true error stays, and the viewer offers them under it as a last try (Piero,
+/// 6/12/2026); not for a picture too large, nor for models, drawings, videos.
+pub(crate) fn may_help(name: &str, e: &str) -> bool {
+    e != MAGICK_MISSING
+        && !crate::pixel_limit::is_too_large(e)
+        && crate::view_memory::need_of(e).is_none()
+        && crate::decode::is_image(name)
+        && !crate::model::is_model(name)
+        && !crate::cad::is_cad(name)
+        && offered().is_some()
+        && !crate::decode::magick_present()
+}
+
 /// Whether the menu bar offers the download: the open folder has a file that needs it, the
 /// viewer's file failed for want of it, or a Save just said it is missing.
 fn wanted(folder_needs: bool, viewer_error: Option<&str>, save_said: bool) -> bool {
@@ -47,13 +61,18 @@ impl App {
     }
 
     /// There now: the thumbnails and the viewer's picture that failed without it are made again,
-    /// only those.
+    /// only those; and the pictures the viewer could not open with their own reader, tried once
+    /// more (`may_help`).
     fn magick_arrived(&mut self) {
         self.downloads.magick_wanted = false;
         let files = self.files();
         let failed: Vec<String> = self.thumbs.iter().filter(|(_, t)| matches!(t, Err(e) if e == MAGICK_MISSING)).filter_map(|(i, _)| files.get(*i).map(|f| f.path.clone())).collect();
+        let tried: Vec<usize> = self.full.iter().filter(|(i, r)| matches!(r, Err(e) if files.get(**i).is_some_and(|f| crate::decode::is_image(&f.path)) && e != MAGICK_MISSING)).map(|(i, _)| *i).collect();
         self.on_forgotten(failed);
         crate::cad_engine::drop_missing(&mut self.full, MAGICK_MISSING);
+        for i in tried {
+            self.full.remove(&i);
+        }
     }
 
     fn magick_download(&mut self, ctx: &egui::Context) {
@@ -69,6 +88,40 @@ impl App {
         let ask = crate::component::button_id(&c, "magick-ask", "magick-ask-update");
         let button = crate::component::button_id(&c, "magick-button", "magick-update-button");
         if self.offer_card(ui, &c, &state, ["addon-magick", ask, button]) {
+            self.magick_download(ui.ctx());
+        }
+    }
+
+    /// In the viewer, on a picture its own reader could not open, without the additional formats
+    /// (`may_help`): its true error as always, and under it their download, as a last try.
+    pub(crate) fn magick_try(&mut self, ui: &mut egui::Ui) {
+        let Some(c) = offered() else { return };
+        let state = self.magick_state(ui.ctx());
+        let error = self.viewer_error().unwrap_or_default();
+        let mut download = false;
+        ui.scope(|ui| {
+            crate::theme::on_dark(ui);
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() / 2.0 - 40.0).max(0.0));
+                ui.add(egui::Label::new(crate::error_bar::short_text(ui, &error).size(18.0)).truncate().selectable(false));
+                ui.add_space(14.0);
+                let size = self.human_size(c.size);
+                match &state {
+                    State::Downloading(done) => {
+                        ui.label(self.i18n.t_args("video-component-progress", &[("done", &self.human_size(*done)), ("total", &size)]));
+                    }
+                    State::Missing | State::Failed(_) => {
+                        if let State::Failed(e) = &state {
+                            crate::error_bar::inline_on_dark(ui, &self.i18n.t_args("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
+                            ui.add_space(6.0);
+                        }
+                        let id = crate::component::button_id(&c, "magick-button", "magick-update-button");
+                        download = ui.button(self.i18n.t_args(id, &[("size", &size)])).clicked();
+                    }
+                }
+            });
+        });
+        if download {
             self.magick_download(ui.ctx());
         }
     }
@@ -142,6 +195,48 @@ mod tests {
         assert!(h.app.downloads.magick.is_none());
         let missing = |r: Option<&Result<crate::mipmap::Picture, String>>| matches!(r, Some(Err(e)) if e == MAGICK_MISSING);
         assert!(!missing(h.app.full.get(&0)) && !missing(h.app.thumbs.get(&0)), "made again");
+    }
+
+    /// A picture its own reader could not open, without the additional formats: the true error
+    /// in the bar and in the middle, not "Opening this file needs the additional formats", and
+    /// their download under it; once downloaded, the picture is tried again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn true_error_with_the_download_under_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("magick_addon::tests::true_error_with_the_download_under_it") {
+            return;
+        }
+        let dir = folder("magick-try", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.app.i18n = crate::i18n::I18n::new("en");
+        let _missing = crate::decode::pretend_magick_missing();
+        h.app.activate(0);
+        h.until(|app| app.zoom_of == Some(0), "a.png shown");
+        let broken = "Format error decoding Png: CRC error: expected 0x1 have 0x2";
+        h.app.full.insert(0, Err(broken.into()));
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(!texts.iter().any(|t| t.contains("needs the additional formats")), "not the offer's sentence: {texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("Download the additional formats (")), "the download under it: {texts:?}");
+        let bar = h.app.viewer_error().unwrap_or_default();
+        assert!(bar.contains("CRC error"), "the true error in the bar: {bar}");
+        let arrived = std::sync::Arc::new(crate::component::Download::default());
+        *arrived.result.lock().unwrap() = Some(Ok(()));
+        h.app.downloads.magick = Some(arrived);
+        h.frame(Vec::new());
+        assert!(!matches!(h.app.full.get(&0), Some(Err(e)) if e == broken), "tried again");
+    }
+
+    #[test]
+    fn may_help_only_a_picture_with_a_reader_of_its_own() {
+        assert!(!may_help("a.jpg", "broken"), "ImageMagick here");
+        let _missing = crate::decode::pretend_magick_missing();
+        assert!(may_help("a.jpg", "broken"));
+        assert!(!may_help("a.xcf", MAGICK_MISSING), "the offer's card instead");
+        assert!(!may_help("a.jpg", &crate::pixel_limit::check(60000, 60000).unwrap_err()));
+        assert!(!may_help("a.stl", "broken") && !may_help("a.dxf", "broken") && !may_help("a.mp4", "broken"));
     }
 
     /// Where ImageMagick comes with the program (Linux) nothing is offered and no file waits for

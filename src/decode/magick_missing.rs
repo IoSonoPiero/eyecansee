@@ -54,20 +54,25 @@ fn magick_metadata_none_when_missing() {
     assert!(magick_meta(&miff).exif.is_some(), "the EXIF, with ImageMagick there");
 }
 
-/// The fallbacks: a RAW rawler does not know, a file its own reader cannot open. Without
-/// ImageMagick the user is told it is missing (and offered it); with it, a file it cannot read
-/// either keeps the first reader's error, not the offer again.
+/// The fallbacks. A RAW rawler does not know: without ImageMagick the user is told it is missing
+/// (and offered it). A file with a reader of its own that cannot open it keeps that reader's
+/// error, with ImageMagick or without (Piero, 6/12/2026: the true error, the download offered
+/// under it by the viewer); with ImageMagick there, nothing is the offer either.
 #[test]
 fn fallbacks_say_missing() {
+    let bytes = b"\xFF\xD8\xFF\xE0 not a picture at all, nothing for any reader".to_vec();
     for name in ["broken.nef", "broken.jpg", "broken.png"] {
-        let bytes = b"\xFF\xD8\xFF\xE0 not a picture at all, nothing for any reader".to_vec();
         let with = decode_full(&bytes, name).unwrap_err();
         assert_ne!(with, MISSING, "{name}: the first reader's error with ImageMagick there");
         let _missing = pretend_missing();
-        // Without the feature there is no ImageMagick to offer: the first error stays.
-        assert_eq!(decode_full(&bytes, name).unwrap_err() == MISSING, cfg!(feature = "magick"), "{name}");
-        assert_eq!(decode(&bytes, name).unwrap_err() == MISSING, cfg!(feature = "magick"), "{name}");
-        assert_eq!(thumbnail(&bytes, name, 64).unwrap_err() == MISSING, cfg!(feature = "magick"), "{name}");
+        // Only for the RAW, and only with ImageMagick in the build to offer.
+        let said = cfg!(feature = "magick") && name.ends_with(".nef");
+        for (what, e) in [("full", decode_full(&bytes, name).unwrap_err()), ("viewer", decode(&bytes, name).unwrap_err()), ("thumbnail", thumbnail(&bytes, name, 64).unwrap_err())] {
+            assert_eq!(e == MISSING, said, "{name} {what}: {e}");
+        }
+        if !said {
+            assert_eq!(decode_full(&bytes, name).unwrap_err(), with, "{name}: the reader's own error");
+        }
     }
 }
 
@@ -88,8 +93,10 @@ fn psd_save_says_missing() {
     let _missing = pretend_missing();
     assert_eq!(crate::psd::encode(&img, &psd).unwrap_err(), MISSING);
     assert_eq!(crate::save_back::encoded_back(&psd, "a.psd", img.clone()).unwrap_err(), MISSING);
+    // This PSD (layers compressed by ImageMagick) its own reader cannot open: turned, it says
+    // that reader's error, as any picture with a reader of its own (`magick_after`).
     let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
-    assert_eq!(crate::save_back::turned_file(&psd, "a.psd", turn).unwrap_err(), MISSING);
+    assert_ne!(crate::save_back::turned_file(&psd, "a.psd", turn).unwrap_err(), MISSING);
     // Save is still offered: it says why it cannot write, rather than vanishing.
     assert!(crate::psd::writable() && crate::encode::saves_back("a.psd"));
 }

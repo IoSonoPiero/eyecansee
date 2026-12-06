@@ -232,7 +232,7 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
-        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref())),
+        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), true)),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
     }
@@ -330,8 +330,8 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Str
     }
     let kind = kind(name).unwrap_or(Kind::Image);
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
-    // ImageMagick. The error shown is still the one from the decoder chosen by the extension, or
-    // that ImageMagick is missing (`magick_after`).
+    // ImageMagick. The error shown is still the one from the decoder chosen by the extension (or,
+    // for a format only ImageMagick reads, that it is missing: `magick_after`).
     // A picture too large is not handed to the next decoder (`pixel_limit`).
     let img = run(kind, bytes, name)
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
@@ -341,7 +341,7 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Str
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
-        .or_else(|e| magick_after(e, bytes, None))
+        .or_else(|e| magick_after(e, bytes, None, false))
         .map_err(|e| e.to_string())?;
     Ok(img)
 }

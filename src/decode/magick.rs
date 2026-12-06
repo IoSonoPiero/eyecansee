@@ -52,15 +52,17 @@ pub fn present() -> bool {
 }
 
 /// ImageMagick after another reader failed with `e` (a RAW rawler does not know, a file its own
-/// reader cannot open): its own error is not shown, the first reader's is; but without
-/// ImageMagick the user is told it is missing and offered it (Piero, 6/12/2026), the first error
-/// in the log. A picture too large never goes to it.
-pub(super) fn magick_after(e: Box<dyn Error + Send + Sync>, bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
+/// reader cannot open): its own error is not shown, the first reader's is. Without ImageMagick,
+/// with `missing_said` (a RAW rawler does not know, which only ImageMagick can develop) the user
+/// is told it is missing and offered it, the first error in the log; a file with a reader of its
+/// own keeps that reader's error, the true one, and the viewer offers the download under it as a
+/// last try (`magick_addon::may_help`; Piero, 6/12/2026). A picture too large never goes to it.
+pub(super) fn magick_after(e: Box<dyn Error + Send + Sync>, bytes: &[u8], format: Option<&str>, missing_said: bool) -> Result<DynamicImage> {
     if too_large(&*e) {
         return Err(e);
     }
     magick(bytes, format).map_err(|m| {
-        if m.to_string() == MISSING {
+        if missing_said && m.to_string() == MISSING {
             log!("decode: {e}; ImageMagick, which might read it, is missing");
             m
         } else {
