@@ -1158,6 +1158,7 @@ section-keys = Alt + wheel, comma, full stop: move · X, Y, Z: axis · F: other 
 section-open = not filled: the model is not closed
 cad-model = Model
 cad-units = units
+cad-pictures-left-out = Some pictures of the drawing are not shown: too many to draw
 keys-button = Keys
 keys-group-now = Now
 keys-group-move = Moving

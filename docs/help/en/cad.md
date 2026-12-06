@@ -64,7 +64,7 @@ A drawing has no pixels: the status bar shows its size in its own unit (as the d
 
 ## Texts and pictures
 
-Texts are written with the drawing's SHX fonts when the font files are next to the drawing or in a `fonts` folder there (on Windows also in an AutoCAD installation); otherwise with a font of the system. Pictures attached to the drawing are shown when their files are next to it.
+Texts are written with the drawing's SHX fonts when the font files are next to the drawing or in a `fonts` folder there (on Windows also in an AutoCAD installation); otherwise with a font of the system. Pictures attached to the drawing are shown when their files are next to it. A drawing with very many pictures, or very large ones placed many times, shows only the frame of those beyond a limit, and the status bar says so.
 
 ## Saving a drawing as a picture or in the other AutoCAD format
 

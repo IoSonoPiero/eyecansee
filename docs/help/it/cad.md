@@ -64,7 +64,7 @@ Un disegno non ha pixel: la barra di stato mostra la sua misura nella sua unità
 
 ## Testi e immagini
 
-I testi si scrivono con i font SHX del disegno quando i file dei font sono accanto al disegno o in una cartella `fonts` lì accanto (su Windows anche in un'installazione di AutoCAD); altrimenti con un font del sistema. Le immagini collegate al disegno si vedono quando i loro file sono accanto.
+I testi si scrivono con i font SHX del disegno quando i file dei font sono accanto al disegno o in una cartella `fonts` lì accanto (su Windows anche in un'installazione di AutoCAD); altrimenti con un font del sistema. Le immagini collegate al disegno si vedono quando i loro file sono accanto. In un disegno con moltissime immagini, o con immagini grandi ripetute molte volte, di quelle oltre un limite si vede solo la cornice, e la barra di stato lo dice.
 
 ## Salvare un disegno come immagine o nell'altro formato AutoCAD
 

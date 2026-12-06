@@ -219,6 +219,13 @@ impl App {
         Some(crate::cad::size_text(w, h, unit, &self.i18n.t("decimal-separator")))
     }
 
+    /// For the status bar: the sheet shown has pictures drawn as their frame only, too many to
+    /// draw (audit M.5).
+    pub(crate) fn cad_pictures_note(&self, current: usize) -> Option<String> {
+        let d = self.cad_shown(&self.files().get(current)?.path)?;
+        d.pictures_left_out.then(|| self.i18n.t("cad-pictures-left-out"))
+    }
+
     /// For the status bar: the name of the sheet shown, when the drawing has layouts.
     pub(crate) fn cad_sheet_name(&self, current: usize) -> Option<String> {
         let path = &self.files().get(current)?.path;

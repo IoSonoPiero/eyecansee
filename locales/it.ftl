@@ -1168,6 +1168,7 @@ section-keys = Alt + rotellina, virgola, punto: sposta · X, Y, Z: asse · F: al
 section-open = non riempito: il modello non è chiuso
 cad-model = Modello
 cad-units = unità
+cad-pictures-left-out = Alcune immagini del disegno non sono mostrate: troppe da disegnare
 keys-button = Tasti
 keys-group-now = Adesso
 keys-group-move = Spostarsi

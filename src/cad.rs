@@ -125,6 +125,8 @@ pub struct Drawing {
     pub summary: Option<String>,
     /// The centres of its circles and arcs, with their set of layers, for the measures.
     pub(crate) centres: Vec<(P, u32)>,
+    /// Pictures drawn as their frame only: too many to draw (`cad_image::Pictures`, audit M.5).
+    pub pictures_left_out: bool,
 }
 
 pub fn read(bytes: &[u8], name: &str) -> Result<Drawing, String> {
@@ -693,6 +695,7 @@ impl<'a> Walk<'a> {
     /// The XLINEs and RAYs met outside viewports, across the drawing's box (a little larger);
     /// a drawing made only of them gets a box around their points.
     pub(crate) fn finish(&mut self) -> Result<(), String> {
+        self.out.pictures_left_out = self.pictures.left_out;
         let lines = std::mem::take(&mut self.infinite);
         if lines.is_empty() {
             return Ok(());

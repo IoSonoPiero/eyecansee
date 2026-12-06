@@ -297,7 +297,7 @@ impl App {
                     ui.separator();
                     ui.label(text);
                 }
-                if let Some(warning) = self.compare_units(current) {
+                for warning in [self.compare_units(current), self.cad_pictures_note(current)].into_iter().flatten() {
                     ui.separator();
                     ui.label(crate::theme::alert(warning));
                 }
