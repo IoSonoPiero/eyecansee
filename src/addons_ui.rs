@@ -251,6 +251,12 @@ pub(crate) struct Tab {
 }
 
 impl Tab {
+    /// The tab with these rows, as read from the disk (the tests: four add-ons on Linux too).
+    #[cfg(test)]
+    pub(crate) fn with(rows: Vec<(Addon, Have)>) -> Self {
+        Tab { rows: Some(rows), running: Vec::new() }
+    }
+
     /// The tab; the add-on whose button was pressed.
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, downloads: &crate::downloads::Downloads, i18n: &I18n) -> Option<crate::component::Component> {
         let running: Vec<_> = crate::component::addons().iter().map(|a| a.component.kind).filter(|k| crate::downloads::running(downloads.get(k))).collect();
@@ -262,15 +268,19 @@ impl Tab {
         ui.add(egui::Label::new(i18n.t("opt-addons-text")).wrap());
         ui.add_space(8.0);
         let mut pressed = None;
-        egui::ScrollArea::vertical().auto_shrink([false, true]).show_follow(ui, |ui| {
-            for (i, (a, have)) in rows.iter().enumerate() {
-                if i > 0 {
-                    ui.add_space(8.0);
+        // The page is as tall as every tab's: rows past its bottom (four on Windows, #389) are
+        // reached by scrolling, with a bar that shows it without the pointer over it.
+        crate::theme::solid_bars(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show_follow(ui, |ui| {
+                for (i, (a, have)) in rows.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(8.0);
+                    }
+                    if row(ui, (a, have), downloads.get(a.component.kind), i18n, Control::Button) {
+                        pressed = Some(a.component);
+                    }
                 }
-                if row(ui, (a, have), downloads.get(a.component.kind), i18n, Control::Button) {
-                    pressed = Some(a.component);
-                }
-            }
+            })
         });
         pressed
     }

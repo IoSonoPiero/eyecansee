@@ -639,6 +639,59 @@ mod tests {
         }
     }
 
+    /// #389: on Windows the Add-ons page has four rows and the last one went under the window's
+    /// bottom (a window of 1200 × 835 points in winvm, 6/12): the list scrolled, but egui's
+    /// floating bar is not drawn until the pointer is over it, so nothing showed there was more.
+    /// With the four rows of Windows (the additional formats too) the bar is there with the
+    /// pointer away, and the wheel brings the whole last row inside the page, in both languages.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn every_addon_can_be_reached() {
+        use crate::component::{Have, MAGICK_WINDOWS, addons_with};
+        if own_folder("app_dialogs::tests::every_addon_can_be_reached") {
+            return;
+        }
+        let mut h = options("opt-addons-reach");
+        h.size = egui::vec2(1200.0, 835.0);
+        h.keep_painted = true;
+        let addons = addons_with(Some(MAGICK_WINDOWS));
+        assert_eq!(addons.len(), 4, "the four add-ons of Windows");
+        let last = *addons.last().unwrap();
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            h.app.addons_tab = crate::addons_ui::Tab::with(addons.iter().map(|a| (*a, Have::Downloaded)).collect());
+            h.app.options_tab = OptTab::Addons;
+            // The pointer far from the window, then the frames that settle its size.
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique("options"))).expect("no Options window");
+            // The bar: a narrow handle, not transparent, at the right of the page.
+            let bar = h.shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill.a() > 0 && r.rect.width() <= 12.0 && r.rect.height() >= 12.0 && r.rect.right() <= window.right() && r.rect.left() > window.right() - 40.0));
+            // The wheel over the list, far down; then where the last row's texts are.
+            let over = window.right_bottom() - egui::vec2(120.0, 40.0);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -3000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+            h.frame(vec![egui::Event::PointerMoved(over)]);
+            h.frame(vec![wheel]);
+            // egui scrolls in steps over a few frames.
+            for _ in 0..20 {
+                h.frame(Vec::new());
+            }
+            let i18n = &h.app.i18n;
+            let (title, about) = (format!("{} {}", i18n.t(last.name), last.component.shown), i18n.t(last.about));
+            // "Downloaded." is in every row: the lowest one is the last row's.
+            let downloaded = i18n.t("addon-downloaded");
+            let lowest = h.painted.iter().zip(&h.painted_clip).filter(|((t, _), _)| *t == downloaded).max_by(|a, b| a.0.1.bottom().total_cmp(&b.0.1.bottom()));
+            let seen = lowest.is_some_and(|((_, r), clip)| clip.expand(0.5).contains_rect(*r) && r.bottom() > window.center().y);
+            assert!(h.visible(&title) && h.visible(&about) && seen, "{lang}: the last row is not all inside the page after the wheel ({title:?} {}, {about:?} {}, its status {seen})", h.visible(&title), h.visible(&about));
+            assert!(bar, "{lang}: the list goes under the window's bottom and no scroll bar shows it");
+            // Back to the top for the next language.
+            let up = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 3000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+            h.frame(vec![up]);
+        }
+    }
+
     /// Help > About, in both languages (#359): the lines on the warranty under the licence and the
     /// name of the link to the libraries' licences, in a window as wide as before.
     #[test]

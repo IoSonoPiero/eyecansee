@@ -133,7 +133,7 @@ pub const MAGICK: Option<Component> = Some(MAGICK_WINDOWS);
 /// "components" on 6/12/2026. Also in the tests elsewhere: its download is checked on Linux too
 /// (`magick_component_unpacked_live`).
 #[cfg(any(test, all(windows, feature = "magick")))]
-const MAGICK_WINDOWS: Component = Component {
+pub(crate) const MAGICK_WINDOWS: Component = Component {
     kind: "magick",
     version: "7.1.2-34-1",
     file: "CORE_RL_MagickWand_.dll",
@@ -420,6 +420,12 @@ pub struct Variant {
 
 /// The add-ons of this system, in the order they are shown.
 pub fn addons() -> Vec<Addon> {
+    addons_with(MAGICK)
+}
+
+/// The add-ons, with `magick` as the additional formats: `MAGICK` (none outside Windows), or its
+/// Windows data in the tests elsewhere, to see the page as it is on Windows (#389).
+pub(crate) fn addons_with(magick: Option<Component>) -> Vec<Addon> {
     use crate::icons::Icon;
     let addon = |component, name, about, icon, system| Addon { component, name, about, icon, system, variants: &[] };
     let (mpv, ffmpeg): (fn() -> _, fn() -> _) = (crate::mpv_load::status, crate::ffmpeg::status);
@@ -427,7 +433,7 @@ pub fn addons() -> Vec<Addon> {
         VIDEO.map(|c| addon(c, "addon-video", "addon-video-about", Icon::EngineVideo, Some(mpv))),
         FFMPEG.map(|c| addon(c, "addon-ffmpeg", "addon-ffmpeg-about", Icon::Convert, Some(ffmpeg))),
         OCCT.map(|c| addon(c, "addon-cad", "addon-cad-about", Icon::Model, None)),
-        MAGICK.map(|c| addon(c, "addon-magick", "addon-magick-about", Icon::Picture, None)),
+        magick.map(|c| addon(c, "addon-magick", "addon-magick-about", Icon::Picture, None)),
     ]
     .into_iter()
     .flatten()
