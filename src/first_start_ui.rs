@@ -468,16 +468,16 @@ fn addons(ui: &mut egui::Ui, rows: &mut [(Addon, Have, bool)], downloads: &crate
     // Rows past the room (four on Windows after the welcome page, #389) are reached by
     // scrolling, with a bar that shows it without the pointer over it, as in Options.
     let mut list = |ui: &mut egui::Ui| {
-        crate::theme::solid_bars(ui, |ui| {
-            egui::ScrollArea::vertical().max_height(ui.available_height().min(BODY)).auto_shrink([false, true]).show_follow(ui, |ui| {
-                for (i, (a, have, ticked)) in rows.iter_mut().enumerate() {
-                    if i > 0 {
-                        ui.add_space(8.0);
-                    }
-                    let slot = downloads.get(a.component.kind);
-                    crate::addons_ui::row(ui, (a, have), slot, i18n, crate::addons_ui::Control::Tick(ticked));
+        let area = egui::ScrollArea::vertical().max_height(ui.available_height().min(BODY)).auto_shrink([false, true]);
+        crate::theme::solid_bars(ui, area, |ui| {
+            for (i, (a, have, ticked)) in rows.iter_mut().enumerate() {
+                if i > 0 {
+                    ui.add_space(8.0);
                 }
-            })
+                let slot = downloads.get(a.component.kind);
+                crate::addons_ui::row(ui, (a, have), slot, i18n, crate::addons_ui::Control::Tick(ticked));
+            }
+            crate::confirm::follow_focus(ui);
         });
     };
     if paged {

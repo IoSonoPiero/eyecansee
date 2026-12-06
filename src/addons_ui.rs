@@ -11,7 +11,6 @@ use eframe::egui;
 use crate::component::{Addon, Have};
 use crate::downloads::Slot;
 use crate::i18n::I18n;
-use crate::confirm::FollowArea;
 
 /// Side of the icon of a row.
 const ICON: f32 = 40.0;
@@ -270,17 +269,16 @@ impl Tab {
         let mut pressed = None;
         // The page is as tall as every tab's: rows past its bottom (four on Windows, #389) are
         // reached by scrolling, with a bar that shows it without the pointer over it.
-        crate::theme::solid_bars(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show_follow(ui, |ui| {
-                for (i, (a, have)) in rows.iter().enumerate() {
-                    if i > 0 {
-                        ui.add_space(8.0);
-                    }
-                    if row(ui, (a, have), downloads.get(a.component.kind), i18n, Control::Button) {
-                        pressed = Some(a.component);
-                    }
+        crate::theme::solid_bars(ui, egui::ScrollArea::vertical().auto_shrink([false, true]), |ui| {
+            for (i, (a, have)) in rows.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(8.0);
                 }
-            })
+                if row(ui, (a, have), downloads.get(a.component.kind), i18n, Control::Button) {
+                    pressed = Some(a.component);
+                }
+            }
+            crate::confirm::follow_focus(ui);
         });
         pressed
     }

@@ -443,12 +443,13 @@ pub fn hint_width(ui: &egui::Ui, hint: &str) -> f32 {
     galley.size().x + 2.0 * ui.spacing().button_padding.x + 4.0
 }
 
-/// `add` with solid scroll bars: they take room of their own beside the rows and are seen as soon
-/// as there is more to scroll. egui's floating bar is drawn over the rows and only under the
-/// pointer: it hid the last device of the panel, and nothing showed that more was there.
-pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// `area` with `add` as its contents and solid scroll bars: they take room of their own beside the
+/// rows and are seen as soon as there is more to scroll. egui's floating bar is drawn over the rows
+/// and only under the pointer: it hid the last device of the panel, and nothing showed that more
+/// was there.
+pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let floating = std::mem::replace(&mut ui.spacing_mut().scroll, egui::style::ScrollStyle::solid());
-    let r = add(ui);
+    let r = area.show(ui, add).inner;
     ui.spacing_mut().scroll = floating;
     r
 }
