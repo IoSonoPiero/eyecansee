@@ -470,9 +470,30 @@ impl Settings {
 
     /// `save` to a given file.
     pub(crate) fn save_to(&self, path: &Path) {
+        self.save_in_turn(path, next_turn());
+    }
+
+    /// `save_to` for the saves on their own (`save_when_moved`): it does not wait for the disk.
+    pub(crate) fn save_soon_to(&self, path: &Path) -> std::thread::JoinHandle<()> {
+        let (copy, path, turn) = (self.clone(), path.to_path_buf(), next_turn());
+        crate::logging::spawn_named("settings-save", move || copy.save_in_turn(&path, turn))
+    }
+
+    /// `save_to` with the turn taken when the settings were copied: one at a time, and one taken
+    /// before the last written to `path` is not written over it.
+    fn save_in_turn(&self, path: &Path, turn: u64) {
         if self.not_read {
             log!("settings: not saved, {path:?} could not be read at the start");
             return;
+        }
+        let mut saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match saving.iter_mut().find(|(p, _)| p == path) {
+            Some((_, last)) if *last > turn => {
+                log!("settings: an older save left out");
+                return;
+            }
+            Some((_, last)) => *last = turn,
+            None => saving.push((path.to_path_buf(), turn)),
         }
         let Some(dir) = path.parent() else { return };
         let Ok(text) = serde_json::to_string_pretty(self) else { return };
@@ -493,6 +514,14 @@ impl Settings {
             }
         }
     }
+}
+
+/// The saves one at a time, with the turn of the last written to each file (`save_in_turn`).
+static SAVING: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+static TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_turn() -> u64 {
+    TURNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
 }
 
 /// What changes while EyeCanSee runs without passing from the Options: the folder open, the
@@ -562,7 +591,10 @@ impl crate::App {
         let autosave = autosave.get_or_insert_with(|| Autosave::new(Moving { location: s.last_location.clone(), ..now.clone() }));
         if autosave.due(&now, std::time::Instant::now()) {
             self.settings.last_location = now.location;
-            self.settings.save();
+            // Not in this thread: the disk may be busy (audit 6/12 A.2).
+            if let Some(path) = path() {
+                self.settings.save_soon_to(&path);
+            }
         } else if autosave.waiting() {
             ctx.request_repaint_after(QUIET);
         }
@@ -692,6 +724,41 @@ mod tests {
         let left = (std::fs::read_to_string(&path).ok(), path.with_extension("json.bad").exists());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(left, (Some(text.to_string()), false));
+    }
+
+    /// Audit 6/12 A.2: the folder, the window and the volume saved on their own waited for the
+    /// disk (`sync_all`) in the thread that draws the window: with the disk busy, the grid stopped
+    /// at every change of folder. Here a save still going (the lock held) must not hold it.
+    #[test]
+    fn a_save_on_its_own_does_not_wait_for_the_disk() {
+        let dir = test_dir("soon");
+        let path = dir.join("settings.json");
+        let s = Settings { video_volume: 7, ..Settings::default() };
+        let busy = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = path.clone();
+        std::thread::spawn(move || tx.send(s.save_soon_to(&p)));
+        let saving = rx.recv_timeout(std::time::Duration::from_secs(2));
+        drop(busy);
+        let saving = saving.expect("the save waited for the one going");
+        saving.join().unwrap();
+        let saved = Settings::load_from(&path).video_volume;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved, 7);
+    }
+
+    /// A.2: a save on its own that ends after a later one (the Options, the exit) does not write
+    /// the settings of before over it.
+    #[test]
+    fn an_older_save_does_not_write_over_a_newer_one() {
+        let dir = test_dir("turns");
+        let path = dir.join("settings.json");
+        let (older, newer) = (next_turn(), next_turn());
+        Settings { video_volume: 2, ..Settings::default() }.save_in_turn(&path, newer);
+        Settings { video_volume: 1, ..Settings::default() }.save_in_turn(&path, older);
+        let saved = Settings::load_from(&path).video_volume;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved, 2);
     }
 
     /// Audit 1.11 (d): a new folder is saved at once; the size of the window and the volume once
