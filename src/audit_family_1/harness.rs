@@ -328,26 +328,26 @@ pub(crate) fn turned_middle(name: &str) -> Harness {
 /// A picture as `Harness::large_pictures` sees it drawn: texture, wider than tall, top left corner.
 pub(crate) type Drawn = (egui::TextureId, bool, [u8; 2]);
 
-/// The viewer open on a.png, 400 × 300 (wide as it is on disk), alone in a folder `name` of this
-/// run, then turned or flipped by `op` and not saved; in English, what is drawn kept. With how
-/// the photo was drawn before `op` and after it (RF).
-pub(crate) fn turned_photo(name: &str, op: crate::transform::Op) -> (Harness, Drawn, Drawn) {
+/// The viewer open on the photo `file`, 400 × 300 (wide as it is on disk) in the format its name
+/// says, alone in a folder `name` of this run, then turned or flipped by `op` and not saved; in
+/// English, what is drawn kept. With how the photo was drawn before `op` and after it (RF).
+pub(crate) fn turned_photo(name: &str, file: &str, op: crate::transform::Op) -> (Harness, Drawn, Drawn) {
     let dir = folder(name, &[]);
-    image::DynamicImage::new_rgb8(400, 300).save(dir.join("a.png")).unwrap();
+    image::DynamicImage::new_rgb8(400, 300).save(dir.join(file)).unwrap();
     let mut h = Harness::new(&dir);
     h.app.i18n = crate::i18n::I18n::new("en");
     h.app.activate(0);
-    h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.png shown");
+    h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "the photo shown");
     h.keep_painted = true;
     h.frame(Vec::new());
     let before = h.large_pictures();
-    assert!(before.len() == 1 && before[0].1 && before[0].2 == [0, 0], "a.png not drawn as it is: {before:?}");
+    assert!(before.len() == 1 && before[0].1 && before[0].2 == [0, 0], "{file} not drawn as it is: {before:?}");
     h.app.act = Some(crate::actions::Act::Transform(op, None));
     h.frame(Vec::new());
     h.frame(Vec::new());
     let turned = h.large_pictures();
-    assert!(turned.len() == 1 && turned != before, "{op:?}: a.png not drawn turned: {turned:?}");
-    assert!(h.app.turn_unsaved() && h.visible(" Changed, not saved "), "{op:?}: a.png not changed");
+    assert!(turned.len() == 1 && turned != before, "{op:?}: {file} not drawn turned: {turned:?}");
+    assert!(h.app.turn_unsaved() && h.visible(" Changed, not saved "), "{op:?}: {file} not changed");
     (h, before[0], turned[0])
 }
 

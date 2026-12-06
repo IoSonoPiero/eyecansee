@@ -1326,15 +1326,25 @@ mod tests {
         h.until(|app| app.dir.ends_with("save-as-held/b/"), "the address held opened once the page closed");
     }
 
-    /// The photo of a folder of its own turned in the viewer by `op`, saved with Save as… beside
-    /// it in `format` (RF): frame by frame until the new file is drawn, the original, while the
-    /// viewer is still on it, is drawn as it was turned, never as it is on disk; it is not
-    /// "Changed, not saved", Save is off, and closing asks nothing. The frames without a picture
-    /// while the new file is read, returned.
-    fn save_as_keeps_the_turn(name: &str, op: crate::transform::Op, format: Format) -> usize {
-        let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, op);
+    /// The photo `file` of a folder of its own turned in the viewer by `op`, saved with Save as…
+    /// beside it in `format` (RF): frame by frame until the new file is drawn, the original, while
+    /// the viewer is still on it, is drawn as it was turned, never as it is on disk; it is not
+    /// "Changed, not saved", Save is off, and closing asks nothing. Save as… opened with
+    /// Ctrl+Shift+S, or, for a format Save cannot write back (HEIC), from the message of Ctrl+S,
+    /// as Piero did. The frames without a picture while the new file is read, returned.
+    fn save_as_keeps_the_turn(name: &str, file: &str, op: crate::transform::Op, format: Format) -> usize {
+        let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, file, op);
         let a = h.app.files()[0].path.clone();
-        h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        if crate::encode::saves_back(file) {
+            h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        } else {
+            h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+            let offered = h.app.notice.as_ref().and_then(|n| n.save_as.clone());
+            assert!(matches!(offered, Some(crate::actions::Act::Convert(None))), "{file}: Save as… not offered by Ctrl+S");
+            // Its button, as `notice_window` does it.
+            (h.app.act, h.app.notice) = (offered, None);
+            h.frame(Vec::new());
+        }
         h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
         h.app.convert.as_mut().unwrap().choose(format);
         h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded in the format chosen");
@@ -1355,6 +1365,7 @@ mod tests {
                 match viewed(&h.app) {
                     Some(p) if p == a => {
                         assert_eq!(quads, [turned], "{op:?}, frame {on_original}: the original not drawn as turned");
+                        assert!(!h.app.can_save(), "{op:?}: Save would write the original over");
                         on_original += 1;
                     }
                     Some(p) if p == saved && quads.is_empty() => empty += 1,
@@ -1384,9 +1395,11 @@ mod tests {
             return;
         }
         use crate::transform::Op;
+        // Piero's way: a format Save refuses, Ctrl+S, then Save as… from its message.
+        save_as_keeps_the_turn("save-as-refused", "a.tga", Op::Cw, Format::Jpeg);
         // The way is the same for every format: a few of them.
         for (name, op, format) in [("save-as-turned-cw", Op::Cw, Format::Jpeg), ("save-as-turned-flip", Op::FlipH, Format::Png), ("save-as-turned-half", Op::Half, Format::Webp), ("save-as-turned-ccw", Op::Ccw, Format::Avif)] {
-            save_as_keeps_the_turn(name, op, format);
+            save_as_keeps_the_turn(name, "a.png", op, format);
         }
     }
 
@@ -1400,7 +1413,7 @@ mod tests {
         if own_folder("convert::tests::save_as_elsewhere_leaves_the_original_as_on_disk") {
             return;
         }
-        let (mut h, before, turned) = turned_photo("save-as-elsewhere", crate::transform::Op::Cw);
+        let (mut h, before, turned) = turned_photo("save-as-elsewhere", "a.png", crate::transform::Op::Cw);
         let a = h.app.files()[0].path.clone();
         // The paths of the app go from its base, "/".
         let other = format!("{}other/", h.app.dir);

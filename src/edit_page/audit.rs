@@ -234,7 +234,7 @@ fn late_confirmation_goes_to_no_other_page() {
 /// once the save closes the editor ("After saving: back"), the viewer draws the photo turned
 /// until it goes to the file saved, never as before its turn.
 fn editor_save_never_undone(name: &str, save: impl FnOnce(&mut Harness)) {
-    let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, crate::transform::Op::Cw);
+    let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, "a.png", crate::transform::Op::Cw);
     h.app.settings.edit_after_save = crate::settings::AfterSave::Back;
     editor(&mut h, "a.png");
     h.app.editor.as_mut().unwrap().doc.objects.push(cover(0.0, [255, 0, 0]));

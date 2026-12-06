@@ -765,7 +765,7 @@ pub(crate) mod tests {
             return;
         }
         for (name, op) in [("save-over-cw", Op::Cw), ("save-over-flip", Op::FlipH), ("save-over-half", Op::Half)] {
-            let (mut h, before, turned) = turned_photo(name, op);
+            let (mut h, before, turned) = turned_photo(name, "a.png", op);
             h.app.act = Some(crate::actions::Act::Save);
             h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
             let path = h.app.save_ready.as_ref().map(|s| s.0.clone()).unwrap();
