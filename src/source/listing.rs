@@ -73,8 +73,9 @@ pub struct Listing {
     /// Files in Android's trash (`android_trashed`): shown in the folder's trash, not here.
     pub trashed: Vec<File>,
     /// Names of what the grid leaves out: files that are not media, hidden items (a name starting
-    /// with ".", EyeCanSee's trash too, Android's trashed files, Windows' hidden attribute). For
-    /// the check before deleting a folder.
+    /// with ".", EyeCanSee's trash too, Android's trashed files, Windows' hidden attribute), and
+    /// in the app what View > Show leaves out (`App::on_listed`). For the check before deleting a
+    /// folder, and the names taken by Save as… (`App::convert_free`).
     pub unseen: Vec<String>,
     /// `played`, worked out once: the status bar asked it of every file at every pass (audit
     /// 1.9). A listing made anew starts without it; one whose `files` change in place is given

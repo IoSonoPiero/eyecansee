@@ -1019,6 +1019,35 @@ mod tests {
         assert!(dir.join("mare (2).jpg").is_file(), "the new file not beside it: {:?}", std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
     }
 
+    /// The same with View > Show: the files it leaves out count as taken. With Show videos, Save
+    /// frame… of "clip.mp4" in JPEG proposed "clip.jpg", a photo the grid did not show, and wrote
+    /// over it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_keeps_a_file_view_show_leaves_out() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::save_as_keeps_a_file_view_show_leaves_out") {
+            return;
+        }
+        let dir = folder("save-as-show", &["clip.jpg"]);
+        let before = std::fs::read(dir.join("clip.jpg")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 1 && app.listing_pending.is_empty(), "the folder listed");
+        h.app.settings.show = crate::settings::Show::Videos;
+        h.app.refresh();
+        h.until(|app| app.files().is_empty() && app.listing_pending.is_empty(), "the folder read again with Show videos");
+        // The page of Save frame… of a video of this folder, its frame encoded.
+        let mut w = Window::new(format!("{}clip.mp4", h.app.dir));
+        w.choose(Format::Jpeg);
+        w.result = Some(Ok((Arc::new(b"the frame".to_vec()), None)));
+        let (to, name) = h.app.convert_dest(&w);
+        assert_eq!(name, "clip (2).jpg", "the name of a file left out by View > Show proposed as free");
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        let (jpg, beside) = (dir.join("clip.jpg"), dir.join("clip (2).jpg"));
+        h.until(|_| beside.is_file() || std::fs::read(&jpg).ok() != Some(before.clone()), "the frame written");
+        assert_eq!(std::fs::read(&jpg).unwrap(), before, "the file left out by View > Show written over");
+    }
+
     /// Save frame with the box of the subtitles changed (#193): the frame grabbed again replaces
     /// the one shown and is encoded again, in the format chosen.
     #[test]

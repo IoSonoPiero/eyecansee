@@ -225,7 +225,11 @@ impl App {
         }
         let mut r = r;
         if let Ok(l) = &mut r {
-            l.files.retain(|f| self.settings.show.allows(&f.path));
+            // What View > Show leaves out is taken all the same: Save frame… of a video wrote
+            // over the photo with its name beside it (audit 6/12 F.1, `convert_free`).
+            let show = self.settings.show;
+            l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
+            l.files.retain(|f| show.allows(&f.path));
             l.sort_files(self.settings.sort_by, self.settings.sort_desc);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
