@@ -47,6 +47,15 @@ impl App {
         self.names.filter.as_ref().filter(|f| f.dir == self.dir && f.base == self.base && !f.text.is_empty())
     }
 
+    /// The listing that says which names `dir` has: its listing read or, with the filter on that
+    /// folder, its listing whole, with what the filter hides (audit 6/12 F.1: Save as… wrote over
+    /// a file hidden by it). `None`: no good listing of `dir` (gone, or in error).
+    pub(crate) fn names_of(&self, dir: &str) -> Option<&Listing> {
+        let Some(Ok(l)) = self.listings.get(dir) else { return None };
+        let whole = self.names.filter.as_ref().filter(|f| f.dir == dir && f.base == self.base).and_then(|f| f.full.as_ref());
+        Some(whole.unwrap_or(l))
+    }
+
     /// What an empty grid says: with the filter on, that nothing matches it.
     pub(crate) fn empty_text(&self) -> String {
         match self.filter_on() {
@@ -590,5 +599,31 @@ mod tests {
         h.app.set_dir(dir);
         h.until(|a| a.listing_pending.is_empty() && !a.files().is_empty(), "back in the folder");
         assert_eq!(shown(&h), ["sub", "a1.png", "b.png"]);
+    }
+
+    /// Audit 6/12 F.1: Rename and New folder looked at the names the filter lets through: a name
+    /// hidden by it was free, the window did not say it is taken (Rename then failed with an
+    /// error, New folder proposed a name taken). The names hidden count as without the filter.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn names_hidden_by_the_filter_are_taken() {
+        if own_folder("name_find::tests::names_hidden_by_the_filter_are_taken") {
+            return;
+        }
+        let mut h = grid_on("filter-taken", &["mare.jpg", "mare.png"], &[]);
+        let new_folder = h.app.i18n.t("new-folder-name");
+        std::fs::create_dir(crate::audit_family_1::guard().join("filter-taken").join(&new_folder)).unwrap();
+        h.app.refresh();
+        h.until(|a| a.listing_dirs() == 1 && a.listing_pending.is_empty(), "the folder read again");
+        h.key_with(Key::I, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        typed(&mut h, "png");
+        assert_eq!(shown(&h), ["mare.png"], "the filter on");
+        let (dir, taken) = (h.app.dir.clone(), Some(h.app.i18n.t("rename-taken")));
+        assert_eq!(h.app.name_problem(&dir, "mare.jpg", Some("mare.png")), taken, "Rename: a file hidden by the filter");
+        assert_eq!(h.app.name_problem(&dir, &new_folder, None), taken, "New folder: a folder hidden by the filter");
+        h.app.ask_new_folder(None);
+        let proposed = h.app.new_folder.as_ref().map(|(name, _, _)| name.clone());
+        assert_eq!(proposed, Some(format!("{new_folder} (2)")), "New folder proposed the name of a folder hidden by the filter");
     }
 }

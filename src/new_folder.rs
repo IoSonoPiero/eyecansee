@@ -25,7 +25,8 @@ impl App {
         // A folder not opened yet: its names arrive while the name is asked, and the window
         // checks them as they come.
         self.request_listing(&dir);
-        let taken = self.listings.get(&dir).and_then(|l| l.as_ref().ok()).map(|l| l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| source::name(p).to_string()).collect()).unwrap_or_default();
+        // With the filter on, what it hides too (audit 6/12 F.1).
+        let taken = self.names_of(&dir).map(|l| l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| source::name(p).to_string()).collect()).unwrap_or_default();
         let name = source::free_name(&taken, &self.i18n.t("new-folder-name"));
         log!("new folder? in {dir:?}");
         self.new_folder = Some((name, dir, true));

@@ -417,14 +417,11 @@ impl crate::App {
             return Some(f.free(name));
         }
         let here = w.dest_base(&self.base) == self.base;
-        // What the grid does not show is taken too: a hidden "e (2).jpg" was overwritten.
-        match self.listings.get(dir).filter(|_| here) {
-            Some(Ok(l)) => {
-                let names = || l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| crate::source::name(p).trim_end_matches('/')).chain(l.unseen.iter().map(String::as_str));
-                Some(crate::source::free_name_by(|n| names().any(|t| crate::source::same_name(t, n)), name))
-            }
-            _ => None,
-        }
+        // What the grid does not show is taken too: a hidden "e (2).jpg" was overwritten, and a
+        // file hidden by the filter of Ctrl+I (audit 6/12 F.1).
+        let l = self.names_of(dir).filter(|_| here)?;
+        let names = || l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| crate::source::name(p).trim_end_matches('/')).chain(l.unseen.iter().map(String::as_str));
+        Some(crate::source::free_name_by(|n| names().any(|t| crate::source::same_name(t, n)), name))
     }
 
     /// Save as… from the editor, into a folder chosen, or with no good listing of its folder:
@@ -985,6 +982,41 @@ mod tests {
         h.until(|app| app.convert.is_none(), "saved");
         assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), before, "the original written over");
         assert!(dir.join("a (2).jpg").is_file(), "the new file not beside it: {:?}", std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+    }
+
+    /// Audit 6/12 F.1: with the filter of Ctrl+I on, Save as… looked for a free name among the
+    /// names the filter lets through. "mare.jpg", hidden by "png", was free: no name beside it,
+    /// and Save wrote over it, without a question and without the trash. The names hidden count
+    /// as without the filter.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_keeps_a_file_the_filter_hides() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::save_as_keeps_a_file_the_filter_hides") {
+            return;
+        }
+        let dir = folder("save-as-filter", &["mare.png", "mare.jpg"]);
+        let before = std::fs::read(dir.join("mare.jpg")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        h.key_with(egui::Key::I, egui::Modifiers::COMMAND);
+        h.frame(Vec::new());
+        h.frame(vec![egui::Event::Text("png".into())]);
+        let shown: Vec<String> = h.app.files().iter().map(|f| crate::source::name(&f.path).to_string()).collect();
+        assert_eq!(shown, ["mare.png"], "the filter on");
+        let png = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(png));
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
+        h.app.convert.as_mut().unwrap().choose(Format::Jpeg);
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded as JPEG");
+        let mut w = h.app.convert.take().unwrap();
+        let (to, name) = h.app.convert_dest(&w);
+        assert_eq!(name, "mare (2).jpg", "the name of a file hidden by the filter proposed as free");
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        h.app.convert = Some(w);
+        h.until(|app| app.convert.is_none(), "saved");
+        assert_eq!(std::fs::read(dir.join("mare.jpg")).unwrap(), before, "the file hidden by the filter written over");
+        assert!(dir.join("mare (2).jpg").is_file(), "the new file not beside it: {:?}", std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
     }
 
     /// Save frame with the box of the subtitles changed (#193): the frame grabbed again replaces
