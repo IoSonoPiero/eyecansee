@@ -243,6 +243,17 @@ async fn cut_short(s: &mut Stream, data: Data, path: &str) -> (Error, bool) {
     ((crate::fault::SERVER_CUT, format!("{}\u{1}{detail}", crate::source::name(path))), ok)
 }
 
+/// After an operation on a pooled connection (`fresh`: opened for it; `ok`: the operation found
+/// nothing wrong with it), with its error if it failed: whether the connection still works (it
+/// goes back to the pool) and whether the operation is tried again, once, on a new connection:
+/// an idle one that turned out closed by the server meanwhile (`with!`). An answer of the server
+/// (a file not there) leaves the connection working and is the result.
+fn after(fresh: bool, ok: bool, error: Option<&FtpError>) -> (bool, bool) {
+    let Some(e) = error else { return (ok, false) };
+    let ok = ok && !broken(e);
+    (ok, !fresh && !ok)
+}
+
 /// `$op`, an expression using the pooled connection `$c` (`&mut Conn`) and giving a
 /// `Result<_, FtpError>`, as `Result<_, Error>`. An idle connection the server has closed in the
 /// meantime is replaced once by a new one. A macro, not an async closure: those futures are not
@@ -268,11 +279,10 @@ macro_rules! with {
                 let $c: &mut Conn = &mut conn;
                 $op
             };
-            if let Err(e) = &r {
-                conn.ok &= !broken(e);
-                if !fresh && !conn.ok {
-                    continue;
-                }
+            let (ok, again) = after(fresh, conn.ok, r.as_ref().err());
+            conn.ok = ok;
+            if again {
+                continue;
             }
             if conn.ok {
                 server.idle.lock().unwrap().push(conn.s);

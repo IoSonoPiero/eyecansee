@@ -43,3 +43,26 @@ fn two_requests_at_once_open_two_connections() {
         assert_eq!((seen.connections.load(Ordering::SeqCst), server.idle.lock().unwrap().len()), (2, 2));
     });
 }
+
+/// Audit 6/12 T.6 (2.31): what `with!` does after an operation, as a plain function (`after`):
+/// the connection kept or dropped, the operation tried again or not. Again only on a connection
+/// taken from the pool that turned out broken; once more on a new one would loop.
+#[test]
+fn after_an_operation_the_connection_kept_or_tried_again() {
+    use suppaftp::types::Response;
+    use suppaftp::{FtpError, Status};
+    let cut = FtpError::ConnectionError(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+    let closing = FtpError::UnexpectedResponse(Response::new(Status::NotAvailable, b"421 bye".to_vec()));
+    let missing = FtpError::UnexpectedResponse(Response::new(Status::FileUnavailable, b"550 no such file".to_vec()));
+    for fresh in [false, true] {
+        assert_eq!(crate::ftp::after(fresh, true, None), (true, false), "done, fresh {fresh}");
+        assert_eq!(crate::ftp::after(fresh, true, Some(&missing)), (true, false), "an answer of the server, fresh {fresh}");
+        // A connection the operation itself found wrong (a transfer cut short) is not kept.
+        assert_eq!(crate::ftp::after(fresh, false, None), (false, false), "done, the connection out of step, fresh {fresh}");
+    }
+    for broken in [&cut, &closing, &FtpError::BadResponse] {
+        assert_eq!(crate::ftp::after(false, true, Some(broken)), (false, true), "an idle connection closed: {broken:?}");
+        assert_eq!(crate::ftp::after(true, true, Some(broken)), (false, false), "a new connection: the error, {broken:?}");
+    }
+    assert_eq!(crate::ftp::after(false, false, Some(&missing)), (false, true), "an idle connection out of step");
+}
