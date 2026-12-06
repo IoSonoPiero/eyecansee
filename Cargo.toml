@@ -181,6 +181,8 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 [lints.clippy]
 too_many_lines = "warn"
 undocumented_unsafe_blocks = "warn"
+# Every #[ignore] says why the test is left out (audit 7.13, C.11).
+ignore_without_reason = "warn"
 
 [profile.release]
 strip = true

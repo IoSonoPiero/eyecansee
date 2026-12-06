@@ -426,7 +426,7 @@ pub(crate) mod tests {
     /// once (time and memory at most), the point under the pointer (time on one core and on
     /// all, triangles looked at).
     #[test]
-    #[ignore]
+    #[ignore = "only prints the times and the memory, large models: --release --nocapture"]
     fn audit_r6_cost() {
         for n in [1000, 2236] {
             let m = Arc::new(hills(n));

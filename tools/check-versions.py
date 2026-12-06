@@ -6,7 +6,8 @@
 libde265, dav1d and ImageMagick are built at the same version for the AppImage
 (tools/build-appimage.sh), the Flatpak (its manifest) and, for dav1d, the video engine
 (tools/build-mpv-linux.sh); ImageMagick's version is also the official Windows build's
-(.github/actions/windows-deps). OCCT, the CAD engine, is built from the same archive on Linux and
+(.github/actions/windows-deps) and that of the ImageMagick component for Windows (src/component.rs,
+MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-36-1"). OCCT, the CAD engine, is built from the same archive on Linux and
 Windows. Each file writes its own version and SHA-256: nothing else kept them the same (audit 7.14).
 Run by check.yml at every push.
 """
@@ -19,6 +20,7 @@ APPIMAGE = "tools/build-appimage.sh"
 MPV = "tools/build-mpv-linux.sh"
 FLATPAK = "flatpak/io.github.IoSonoPiero.EyeCanSee.yml"
 WINDOWS = ".github/actions/windows-deps/action.yml"
+COMPONENT = "src/component.rs"
 OCCT_LINUX = "tools/build-occt-linux.sh"
 OCCT_WINDOWS = "tools/build-occt-windows.ps1"
 
@@ -57,6 +59,15 @@ def windows_im():
     return m[1]
 
 
+def component_im():
+    """ImageMagick's version in the component for Windows: its own, less our build number (audit C.11:
+    IM_VERSION could go up without the component that the program downloads)."""
+    m = re.search(r'const MAGICK_WINDOWS: Component = Component \{[^}]*?version: "([^"]+)-\d+"', read(COMPONENT))
+    if not m:
+        sys.exit(f"::error file={COMPONENT}::the version of MAGICK_WINDOWS not found")
+    return m[1]
+
+
 def main():
     # Each library: its (version, SHA-256) or (version, None) in every file that has it.
     libs = {
@@ -73,6 +84,7 @@ def main():
             APPIMAGE: (shell(APPIMAGE, "IM"), shell(APPIMAGE, "IM_SHA256")),
             FLATPAK: flatpak(r"ImageMagick/archive/refs/tags/([^/]+)\.tar\.gz"),
             WINDOWS: (windows_im(), None),
+            COMPONENT: (component_im(), None),
         },
         "OCCT": {
             OCCT_LINUX: (shell(OCCT_LINUX, "TAG"), shell(OCCT_LINUX, "OCCT_SHA256")),
