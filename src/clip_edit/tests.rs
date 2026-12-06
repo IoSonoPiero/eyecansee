@@ -129,6 +129,7 @@ fn one_file_out_with_the_others_still_selected() {
     h.app.select_all();
     h.frame(vec![Event::Copy]);
     assert_eq!(copied(&h).len(), 5);
+    let five = h.app.clip.as_ref().unwrap().text.clone();
     let menu = menu_acts(&h, 1);
     let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "no")]);
     assert!(matches!(&menu[..], [(l, Act::TakeOut(p))] if *l == want && *p == path(&h, 1)), "the whole copy selected: only Take this file out: {menu:?}");
@@ -137,6 +138,8 @@ fn one_file_out_with_the_others_still_selected() {
     assert_eq!(copied(&h).len(), 4);
     assert!(!h.app.clip_holds(&b), "b.png still in the copy");
     assert_eq!(h.app.marked.len(), 5, "the selection stays as it was");
+    // The clipboard read, still holding the copy: written again with the four left.
+    h.frame(vec![Event::Paste(five)]);
     let text = h.copied.clone().expect("the clipboard written again");
     assert_eq!(text.lines().count(), 4);
     assert!(!text.contains("b.png"));
@@ -153,6 +156,7 @@ fn one_file_out_with_the_others_still_selected() {
     assert!(matches!(&menu[..], [(_, Act::TakeOut(_)), (l, Act::TakeOutChosen(_))] if *l == n), "{menu:?}");
     run(&mut h, menu[1].1.clone());
     assert_eq!(copied(&h), [path(&h, 0), path(&h, 4)]);
+    h.frame(vec![Event::Paste(text)]);
     // Ctrl+V with what the clipboard now holds pastes.
     let text = h.copied.clone().unwrap();
     h.frame(vec![Event::Paste(text)]);
@@ -352,6 +356,39 @@ fn clipboard_emptied_when_everything_is_out() {
     assert_eq!(h.copied.as_deref(), Some(""), "the last file out: the clipboard not emptied");
 }
 
+/// Audit 6/12, F.3: "Take this file out of the copy" wrote the files left on the clipboard even
+/// when it held something copied in another program since, which was lost. The clipboard is read
+/// first, as for everything out: something else there stays, and the copy left goes with its
+/// marks (Ctrl+V would not paste it, point 6). Two take-outs before the reading: the second
+/// still finds the copy there.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn f3_taking_one_out_leaves_another_programs_copy() {
+    if own_folder("clip_edit::tests::f3_taking_one_out_leaves_another_programs_copy") {
+        return;
+    }
+    let mut h = five("clip-f3-other");
+    let asked = |h: &Harness| h.commands.contains(&egui::ViewportCommand::RequestPaste);
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    let a = path(&h, 0);
+    run(&mut h, Act::TakeOut(a));
+    assert!(asked(&h) && h.copied.is_none(), "the clipboard written without reading it");
+    assert_eq!(copied(&h).len(), 4, "the file out of the copy at once");
+    h.frame(vec![Event::Paste("from another program".into())]);
+    assert_eq!(h.copied, None, "another program's copy was written over");
+    assert!(h.app.clip.is_none() && h.app.paste_ask.is_none(), "the copy left kept, or the reading pasted");
+    // Two out before the reading: the clipboard still holds the copy of five.
+    h.frame(vec![Event::Copy]);
+    let five = h.app.clip.as_ref().unwrap().text.clone();
+    let (b, c) = (path(&h, 1), path(&h, 2));
+    run(&mut h, Act::TakeOut(b));
+    run(&mut h, Act::TakeOut(c));
+    h.frame(vec![Event::Paste(five)]);
+    let left = h.app.clip.as_ref().map(|c| c.text.clone());
+    assert!(left.is_some() && h.copied == left, "the three left not written: {:?}", h.copied);
+}
+
 /// XB2 (#384): the ✕ beside the copy in the status bar is seen, as the Keys button: its icon in
 /// the bar's blue on a white frame, with the pointer on it too. It was white without a frame on
 /// the blue bar (XB): nobody saw it (Piero, 5/12); before, white on a white frame (P3 of 5/12).
@@ -416,6 +453,7 @@ fn ctrl_shift_c_takes_the_selected_out() {
     h.app.select_all();
     h.frame(vec![Event::Copy]);
     assert_eq!(copied(&h).len(), 5);
+    let five = h.app.clip.as_ref().unwrap().text.clone();
     // b.png and c.png selected, with the cursor on a.png.
     h.app.marked.clear();
     for i in [1, 2] {
@@ -426,6 +464,8 @@ fn ctrl_shift_c_takes_the_selected_out() {
     assert!(menu.is_some_and(|(_, k, _)| k == keys), "the key beside Take the 2 selected out");
     h.key_with(Key::C, ctrl_shift);
     assert_eq!(copied(&h), [path(&h, 0), path(&h, 3), path(&h, 4)]);
+    // The clipboard read, still holding the copy (F.3): written again with the three left.
+    h.frame(vec![Event::Paste(five)]);
     let text = h.copied.clone().expect("the clipboard written again");
     assert_eq!(text.lines().count(), 3);
     assert!(!text.contains("b.png") && !text.contains("c.png"), "{text}");

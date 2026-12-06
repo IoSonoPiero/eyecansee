@@ -1,8 +1,8 @@
 //! Taking files out of a copy or a cut (#384): one file from its right-click menu, the selected
 //! ones (also Ctrl + Shift + C), or everything (the ✕ of the status bar, Esc in the grid, the Edit menu). The files
-//! themselves are never touched; the system clipboard is written again with the files left, so
-//! Ctrl+V pastes exactly what the marks show; with nothing left it is emptied, if it still holds
-//! the copy, so the file manager does not paste those files either. And a copy that the clipboard no longer holds
+//! themselves are never touched; the system clipboard, if it still holds the copy, is written
+//! again with the files left, so Ctrl+V pastes exactly what the marks show, or emptied with
+//! nothing left, so the file manager does not paste those files either. And a copy that the clipboard no longer holds
 //! (something copied in another program since) goes, marks and all, when the clipboard is read.
 
 use eframe::egui::{self, Key};
@@ -71,35 +71,50 @@ pub(crate) fn stale(copied: &str, events: &[egui::Event]) -> bool {
     })
 }
 
-/// Where the text of a copy taken out whole waits for the clipboard to be read (`ask_to_empty`).
-fn empty_id() -> egui::Id {
-    egui::Id::unique("clip-edit-empty")
+/// A rewrite of the clipboard waiting for it to be read (`ask_to_rewrite`): the copy's text there
+/// (`old`), what it gets if it still holds that (`new`: the items left, empty for none), and when.
+#[derive(Clone)]
+struct Rewrite {
+    old: String,
+    new: String,
+    at: std::time::Instant,
 }
 
-/// Once everything is out of the copy (Piero, 5/12): the file manager would still paste those
-/// files from the clipboard, and move them after a cut. The clipboard is read as Ctrl+V reads it
-/// (`RequestPaste`), and `empty_clipboard` empties it if it still holds the copy's `text`.
-fn ask_to_empty(ctx: &egui::Context, text: String) {
-    ctx.data_mut(|d| d.insert_temp(empty_id(), (text, std::time::Instant::now())));
+fn rewrite_id() -> egui::Id {
+    egui::Id::unique("clip-edit-rewrite")
+}
+
+/// Items taken out of the copy: the clipboard is written again with `new`, the items left (empty
+/// once everything is out, Piero, 5/12: the file manager would still paste those files, and move
+/// them after a cut), only if it still holds the copy's `old` text: something copied in another
+/// program since stays (audit 6/12, F.3). It is read as Ctrl+V reads it (`RequestPaste`), and
+/// `rewrite_clipboard` writes it. A rewrite still waiting keeps its `old`: the clipboard holds that.
+fn ask_to_rewrite(ctx: &egui::Context, old: String, new: String) {
+    let old = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id())).map_or(old, |w| w.old);
+    ctx.data_mut(|d| d.insert_temp(rewrite_id(), Rewrite { old, new, at: std::time::Instant::now() }));
     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
 }
 
-/// Before the frame (`raw_input_hook`): the clipboard read for `ask_to_empty` arrives as a paste,
-/// taken out of the events (it pastes nothing); if it holds the copy taken out (`on_clipboard`, as
-/// for Ctrl+V), it is emptied, otherwise (another program's copy since) it stays as it is. Nothing
-/// read within a second (an empty clipboard sends nothing): forgotten.
-pub(crate) fn empty_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) {
-    let Some((text, at)) = ctx.data(|d| d.get_temp::<(String, std::time::Instant)>(empty_id())) else { return };
+/// Before the frame (`raw_input_hook`): the clipboard read for `ask_to_rewrite` arrives as a
+/// paste, taken out of the events (it pastes nothing); if it holds the copy (`on_clipboard`, as for
+/// Ctrl+V), it gets the items left, or is emptied; otherwise (another program's copy since) it stays
+/// as it is, and the text of the items left is given back: the copy with that text goes (as
+/// `forget_stale_clip`). Nothing read within a second (an empty clipboard sends nothing): forgotten.
+fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) -> Option<String> {
+    let w = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id()))?;
     let read = raw.events.iter().position(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
-    if read.is_none() && at.elapsed() < std::time::Duration::from_secs(1) {
-        return;
+    if read.is_none() && w.at.elapsed() < std::time::Duration::from_secs(1) {
+        return None;
     }
-    ctx.data_mut(|d| d.remove::<(String, std::time::Instant)>(empty_id()));
-    if let Some(egui::Event::Paste(now)) = read.map(|i| raw.events.remove(i))
-        && transfer::on_clipboard(&text, &now)
-    {
-        log!("the copy taken out: the clipboard emptied");
-        ctx.copy_text(String::new());
+    ctx.data_mut(|d| d.remove::<Rewrite>(rewrite_id()));
+    match read.map(|i| raw.events.remove(i)) {
+        Some(egui::Event::Paste(now)) if transfer::on_clipboard(&w.old, &now) => {
+            log!("the copy taken out: the clipboard {}", if w.new.is_empty() { "emptied" } else { "written with the items left" });
+            ctx.copy_text(w.new);
+            None
+        }
+        Some(_) => Some(w.new),
+        None => None,
     }
 }
 
@@ -156,8 +171,8 @@ impl App {
         items
     }
 
-    /// Takes `paths` out of the copy; the system clipboard gets the items left. With none left the
-    /// copy goes and the clipboard is emptied if it still holds it (`ask_to_empty`).
+    /// Takes `paths` out of the copy; the system clipboard, if it still holds the copy, gets the
+    /// items left, or is emptied with none left, the copy gone (`ask_to_rewrite`).
     pub(crate) fn take_out(&mut self, ctx: &egui::Context, paths: &[String]) {
         if self.take_out_all_off().is_some() || paths.is_empty() {
             return;
@@ -165,10 +180,7 @@ impl App {
         let Some(clip) = &self.clip else { return };
         log!("take out of the {}: {} of {}", if clip.cut { "cut" } else { "copy" }, paths.len(), clip.paths.len());
         let left = without(clip, paths, |p| self.display(p));
-        match &left {
-            Some(left) => ctx.copy_text(left.text.clone()),
-            None => ask_to_empty(ctx, clip.text.clone()),
-        }
+        ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
         self.clip = left;
     }
 
@@ -179,7 +191,7 @@ impl App {
     }
 
     /// Everything out of the copy (the ✕, Esc, the Edit menu): the status bar says how many for a
-    /// while. The clipboard is emptied if it still holds the copy (`ask_to_empty`).
+    /// while. The clipboard is emptied if it still holds the copy (`ask_to_rewrite`).
     pub(crate) fn take_out_all(&mut self, ctx: &egui::Context) {
         if self.take_out_all_off().is_some() {
             return;
@@ -187,7 +199,7 @@ impl App {
         let Some(clip) = self.clip.take() else { return };
         let n = clip.paths.len().to_string();
         log!("take everything out of the {}: {n}", if clip.cut { "cut" } else { "copy" });
-        ask_to_empty(ctx, clip.text);
+        ask_to_rewrite(ctx, clip.text, String::new());
         let cut = if clip.cut { "yes" } else { "no" };
         self.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
         self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
@@ -220,6 +232,19 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::C)) && self.take_out_chosen_off().is_none() {
             log!("Ctrl+Shift+C: the selected out of the copy");
             self.take_out_chosen(ctx, None);
+        }
+    }
+
+    /// Before the frame: the clipboard read after taking items out of the copy, written again if
+    /// it still holds the copy (`rewrite_clipboard`); if it holds something else, the copy left
+    /// goes, as below: Ctrl+V would not paste it (audit 6/12, F.3). Only that copy: not one made
+    /// since.
+    pub(crate) fn clipboard_read_for_take_out(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(left) = rewrite_clipboard(ctx, raw)
+            && self.clip.as_ref().is_some_and(|c| c.text == left)
+        {
+            log!("the clipboard holds something else: the copy left goes");
+            self.clip = None;
         }
     }
 
