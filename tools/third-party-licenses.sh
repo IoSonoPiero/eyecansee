@@ -3,15 +3,20 @@
 # Standard licence texts from tools/licenses/ (SPDX License List): no network, as Flathub builds.
 # Usage: tools/third-party-licenses.sh <output file> [cargo feature flags...]
 #   e.g. tools/third-party-licenses.sh THIRD-PARTY-LICENSES.txt --no-default-features --features heif
+# PROGRAM=<crate> with --manifest-path <its Cargo.toml>: the same for another program of ours, the PDF
+# engine (tools/build-pdf-engine-linux.sh), without EyeCanSee's own icons.
 set -euo pipefail
 OUT=$(realpath -m "$1"); shift
 cd "$(dirname "$0")/.."
+PROGRAM=${PROGRAM:-eyecansee}
+SHOWN=$PROGRAM
+[[ $PROGRAM == eyecansee ]] && SHOWN=EyeCanSee
 
 json=$(cargo metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu "$@" 2>/dev/null)
 # name, version, licence, repository, authors, folder of every linked crate except EyeCanSee itself,
 # separated by \x1f: a tab would collapse empty fields in `read`
-pkgs=$(jq -r '([.resolve.nodes[].id]) as $ids | [.packages[] | select(.id as $i | $ids | index($i))
-    | select(.name != "eyecansee")] | sort_by(.name, .version)[]
+pkgs=$(jq -r --arg program "$PROGRAM" '([.resolve.nodes[].id]) as $ids | [.packages[] | select(.id as $i | $ids | index($i))
+    | select(.name != $program)] | sort_by(.name, .version)[]
     | [.name, .version, (.license // ""), (.repository // ""), (.authors | join(", ")),
        (.manifest_path | sub("/Cargo.toml$"; ""))] | join("\u001f")' <<<"$json")
 
@@ -45,10 +50,10 @@ covered() {
     [[ -n $e ]] && (( e ))
 }
 {
-    echo "Third-party software included in EyeCanSee"
+    echo "Third-party software included in $SHOWN"
     echo "=========================================="
     echo
-    echo "EyeCanSee is built with the following libraries. Their licences and copyright notices follow."
+    echo "$SHOWN is built with the following libraries. Their licences and copyright notices follow."
     echo
     while IFS=$'\x1f' read -r name ver lic repo authors dir; do echo "- $name $ver ($lic)"; done <<<"$pkgs"
     while IFS=$'\x1f' read -r name ver lic repo authors dir; do
@@ -84,12 +89,14 @@ covered() {
         for f in "${files[@]}"; do echo; echo "--- ${f#"$dir"/}"; cat "$f"; echo; done
     done <<<"$pkgs"
     # Not a crate: the icons of the buttons, inside the executable.
-    echo
-    printf '=%.0s' {1..78}; echo
-    echo "Lucide icons (some derived from Feather), inside eyecansee  -  ISC AND MIT"
-    echo "https://lucide.dev"
-    printf '=%.0s' {1..78}; echo
-    echo; cat assets/icons/lucide/LICENSE-lucide.txt; echo
+    if [[ $PROGRAM == eyecansee ]]; then
+        echo
+        printf '=%.0s' {1..78}; echo
+        echo "Lucide icons (some derived from Feather), inside eyecansee  -  ISC AND MIT"
+        echo "https://lucide.dev"
+        printf '=%.0s' {1..78}; echo
+        echo; cat assets/icons/lucide/LICENSE-lucide.txt; echo
+    fi
     echo
     printf '=%.0s' {1..78}; echo
     echo "Standard licence texts (from the SPDX License List)"

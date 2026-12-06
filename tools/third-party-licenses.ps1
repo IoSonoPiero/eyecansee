@@ -6,17 +6,20 @@
 # with VCPKG_ROOT set (ImageMagick and its Visual C++ runtime: in the add-on since #389,
 # tools\magick-component.ps1): one place for the release zip (release.yml) and the test copy (test-copy\pack-windows.ps1),
 # which had the same twenty lines each (audit 7.14).
-param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows)
+# -Program <crate> with -Project <its folder>: the same for another program of ours, the PDF engine
+# (tools\build-pdf-engine-windows.ps1), without EyeCanSee's own icons.
+param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows, [string]$Program = "eyecansee")
 Push-Location $Project
 $json = cargo metadata --format-version 1 --filter-platform $Target $Features.Split(' ') 2>$null | ConvertFrom-Json
 Pop-Location
 $ids = $json.resolve.nodes | ForEach-Object { $_.id }
-$pkgs = $json.packages | Where-Object { $ids -contains $_.id -and $_.name -ne "eyecansee" } | Sort-Object name, version
+$pkgs = $json.packages | Where-Object { $ids -contains $_.id -and $_.name -ne $Program } | Sort-Object name, version
 $sb = [System.Text.StringBuilder]::new()
-[void]$sb.AppendLine("Third-party software included in EyeCanSee")
+$shown = if ($Program -eq "eyecansee") { "EyeCanSee" } else { $Program }
+[void]$sb.AppendLine("Third-party software included in $shown")
 [void]$sb.AppendLine("==========================================")
 [void]$sb.AppendLine("")
-[void]$sb.AppendLine("EyeCanSee is built with the following libraries. Their licences and copyright notices follow.")
+[void]$sb.AppendLine("$shown is built with the following libraries. Their licences and copyright notices follow.")
 [void]$sb.AppendLine("")
 foreach ($p in $pkgs) { [void]$sb.AppendLine(("- {0} {1} ({2})" -f $p.name, $p.version, $p.license)) }
 $missing = @()
@@ -78,13 +81,15 @@ foreach ($p in $pkgs) {
     }
 }
 # Not a crate: the icons of the buttons, inside the executable.
-[void]$sb.AppendLine("")
-[void]$sb.AppendLine("=" * 78)
-[void]$sb.AppendLine("Lucide icons (some derived from Feather), inside eyecansee.exe  -  ISC AND MIT")
-[void]$sb.AppendLine("https://lucide.dev")
-[void]$sb.AppendLine("=" * 78)
-[void]$sb.AppendLine("")
-[void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$PSScriptRoot\..\assets\icons\lucide\LICENSE-lucide.txt"))
+if ($Program -eq "eyecansee") {
+    [void]$sb.AppendLine("")
+    [void]$sb.AppendLine("=" * 78)
+    [void]$sb.AppendLine("Lucide icons (some derived from Feather), inside eyecansee.exe  -  ISC AND MIT")
+    [void]$sb.AppendLine("https://lucide.dev")
+    [void]$sb.AppendLine("=" * 78)
+    [void]$sb.AppendLine("")
+    [void]$sb.AppendLine((Get-Content -Raw -Encoding utf8 "$PSScriptRoot\..\assets\icons\lucide\LICENSE-lucide.txt"))
+}
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("=" * 78)
 [void]$sb.AppendLine("Standard licence texts (from the SPDX License List)")
