@@ -179,7 +179,7 @@ fn places(names: &[&str], exe_dir: Option<&Path>, windows: bool) -> Vec<PathBuf>
 }
 
 fn downloaded() -> Option<PathBuf> {
-    crate::component::VIDEO.as_ref().and_then(crate::component::path).filter(|p| p.is_file())
+    crate::component::VIDEO.as_ref().and_then(crate::component::on_disk)
 }
 
 /// Where the loaded libmpv came from and its version, once loaded.

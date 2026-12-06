@@ -59,7 +59,7 @@ fn library() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("EYECANSEE_OCCT") {
         return Some(PathBuf::from(p));
     }
-    crate::component::OCCT.and_then(|c| crate::component::path(&c)).filter(|p| p.exists())
+    crate::component::OCCT.and_then(|c| crate::component::on_disk(&c))
 }
 
 /// The error without the engine: the grid shows the model's sign waiting for the download.

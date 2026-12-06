@@ -20,7 +20,7 @@ const MAIN: [&str; 2] = ["CORE_RL_MagickCore_.dll", "CORE_RL_MagickWand_.dll"];
 fn folder() -> Option<PathBuf> {
     let has = |d: &PathBuf| d.join(MAIN[1]).is_file();
     let given = std::env::var_os("EYECANSEE_MAGICK").map(PathBuf::from).filter(has);
-    let downloaded = || crate::component::MAGICK.and_then(|c| crate::component::path(&c)).and_then(|p| p.parent().map(Path::to_path_buf)).filter(has);
+    let downloaded = || crate::component::MAGICK.and_then(|c| crate::component::on_disk(&c)).and_then(|p| p.parent().map(Path::to_path_buf)).filter(has);
     let linked = || std::env::var_os("IMAGE_MAGICK_DIR").filter(|_| cfg!(test)).map(PathBuf::from).filter(has);
     given.or_else(downloaded).or_else(linked)
 }

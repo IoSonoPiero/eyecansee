@@ -435,7 +435,7 @@ pub fn parse_version(text: &str) -> Option<(u32, u32)> {
 
 /// The downloaded component, when it is there.
 pub(crate) fn downloaded() -> Option<PathBuf> {
-    crate::component::FFMPEG.as_ref().and_then(crate::component::path).filter(|p| p.is_file())
+    crate::component::FFMPEG.as_ref().and_then(crate::component::on_disk)
 }
 
 /// The system's `ffmpeg`, whatever it can do (HEIC needs an encoder, not the phones' decoders).

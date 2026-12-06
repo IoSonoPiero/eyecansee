@@ -176,6 +176,20 @@ pub fn path(c: &Component) -> Option<PathBuf> {
     Some(dir()?.join(folder(c)).join(c.file))
 }
 
+/// `c`'s file, when it is on the disk (audit 6/12 P.9: asked in five places, some at every
+/// frame): once there, remembered; missing, looked for again only after a component is installed
+/// (`Presence`).
+pub fn on_disk(c: &Component) -> Option<PathBuf> {
+    static KNOWN: std::sync::Mutex<Vec<(PathBuf, Presence)>> = std::sync::Mutex::new(Vec::new());
+    let p = path(c)?;
+    let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let i = known.iter().position(|(k, _)| *k == p).unwrap_or_else(|| {
+        known.push((p.clone(), Presence::new()));
+        known.len() - 1
+    });
+    known[i].1.get(|| p.is_file()).then_some(p)
+}
+
 /// Downloads, checks and unpacks `c`; `done` counts the bytes downloaded. Nothing is left in place
 /// of the file unless it is complete and its SHA-256 matches.
 pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
@@ -676,6 +690,27 @@ mod tests {
         assert!(p.get_at(2, || look(true)));
         assert!(p.get_at(2, || look(false)) && p.get_at(3, || look(false)));
         assert_eq!(looked.get(), 3, "there: never looked for again");
+    }
+
+    /// Audit 6/12 P.9: whether a component is on the disk, asked in one place, of the disk as
+    /// little as possible: missing, it stays missing until a component is installed; then there,
+    /// it stays there.
+    #[test]
+    fn on_disk_asked_again_only_after_an_install() {
+        use crate::audit_family_1::own_folder;
+        if own_folder("component::tests::on_disk_asked_again_only_after_an_install") {
+            return;
+        }
+        let c = Component { kind: "p9-test", ..OCCT.unwrap() };
+        let p = path(&c).unwrap();
+        assert!(on_disk(&c).is_none());
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"a library").unwrap();
+        assert!(on_disk(&c).is_none(), "missing: not asked of the disk again at every call");
+        INSTALLED.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(on_disk(&c), Some(p.clone()), "asked again after an install");
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(on_disk(&c), Some(p), "there: remembered");
     }
 
     /// The Store copy has a folder of its own, which the installer's uninstaller does not delete.

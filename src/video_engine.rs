@@ -79,7 +79,7 @@ impl App {
     /// Where the engine is now (`engine_state` also asks for repaints while it downloads).
     fn engine_now(&self, c: crate::component::Component) -> Engine {
         let result = self.downloads.video.as_ref().map(|d| (d.done.load(std::sync::atomic::Ordering::Relaxed), d.result.lock().unwrap().clone()));
-        let on_disk = crate::component::path(&c).is_some_and(|p| p.is_file());
+        let on_disk = crate::component::on_disk(&c).is_some();
         // Downloaded, or on disk but not loadable: a restart activates it (`engine`).
         match &result {
             Some((done, None)) => Engine::Downloading(*done),
