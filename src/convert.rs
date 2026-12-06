@@ -1327,15 +1327,17 @@ mod tests {
     }
 
     /// The photo of a folder of its own turned in the viewer by `op`, saved with Save as… beside
-    /// it (RF): frame by frame until the new file is drawn, the original, while the viewer is
-    /// still on it, is drawn as it was turned, never as it is on disk; it is not "Changed, not
-    /// saved", Save is off, and closing asks nothing. The frames without a picture while the new
-    /// file is read, returned.
-    fn save_as_keeps_the_turn(name: &str, op: crate::transform::Op) -> usize {
+    /// it in `format` (RF): frame by frame until the new file is drawn, the original, while the
+    /// viewer is still on it, is drawn as it was turned, never as it is on disk; it is not
+    /// "Changed, not saved", Save is off, and closing asks nothing. The frames without a picture
+    /// while the new file is read, returned.
+    fn save_as_keeps_the_turn(name: &str, op: crate::transform::Op, format: Format) -> usize {
         let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, op);
         let a = h.app.files()[0].path.clone();
         h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
         h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
+        h.app.convert.as_mut().unwrap().choose(format);
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded in the format chosen");
         let mut w = h.app.convert.take().unwrap();
         assert!(w.from_viewer);
         let (to, name) = h.app.convert_dest(&w);
@@ -1374,16 +1376,18 @@ mod tests {
     /// RF (Piero, 6/12 morning): a photo turned in the viewer and saved with Save as… in its
     /// folder showed for an instant as it was before the turn, then turned again (the new file):
     /// the turn was dropped at once, while the viewer stayed on the original until the folder,
-    /// read again, had the new file. Turned and flipped.
+    /// read again, had the new file. Turned and flipped, in several formats.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn save_as_from_the_viewer_never_shows_the_turn_undone() {
         if crate::audit_family_1::own_folder("convert::tests::save_as_from_the_viewer_never_shows_the_turn_undone") {
             return;
         }
-        save_as_keeps_the_turn("save-as-turned-cw", crate::transform::Op::Cw);
-        save_as_keeps_the_turn("save-as-turned-flip", crate::transform::Op::FlipH);
-        save_as_keeps_the_turn("save-as-turned-half", crate::transform::Op::Half);
+        use crate::transform::Op;
+        // The way is the same for every format: a few of them.
+        for (name, op, format) in [("save-as-turned-cw", Op::Cw, Format::Jpeg), ("save-as-turned-flip", Op::FlipH, Format::Png), ("save-as-turned-half", Op::Half, Format::Webp), ("save-as-turned-ccw", Op::Ccw, Format::Avif)] {
+            save_as_keeps_the_turn(name, op, format);
+        }
     }
 
     /// RF, saved in another folder (`ViewerAfter::Stay`): the viewer stays on the original, which
