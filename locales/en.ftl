@@ -139,7 +139,8 @@ cert-ask =
 cert-changed-ask =
     { "**" }The certificate of { $host } (FTPS) has changed.**
 
-    It is not the one you confirmed before: someone may be pretending to be that server. If the server's certificate was made again (the NAS set up again, a certificate renewed), compare the new fingerprint with the one the server shows in its settings.
+    It is not the one you confirmed before: someone may be pretending to be that server.
+    If the server's certificate was made again (the NAS set up again, a certificate renewed), compare the new fingerprint with the one the server shows in its settings.
 
     Before: `{ $old }`
 
@@ -1222,8 +1223,10 @@ model-export-solids-heading = { $n ->
    *[other] { $n } models exported with their points and lines as small solids:
 }
 model-export-solids-why = { $n ->
-    [one] EyeCanSee draws points and lines as small solids, and saves them so: each one becomes a few triangles. Programs for point clouds no longer read it as a cloud.
-   *[other] EyeCanSee draws points and lines as small solids, and saves them so: each one becomes a few triangles. Programs for point clouds no longer read them as clouds.
+    [one] EyeCanSee draws points and lines as small solids, and saves them so: each one becomes a few triangles.
+        Programs for point clouds no longer read it as a cloud.
+   *[other] EyeCanSee draws points and lines as small solids, and saves them so: each one becomes a few triangles.
+        Programs for point clouds no longer read them as clouds.
 }
 model-export-running = Exporting 3D models
 model-export-counts = Model { $n } of { $total }

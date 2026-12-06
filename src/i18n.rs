@@ -130,6 +130,22 @@ mod tests {
         ids
     }
 
+    /// Audit 6/12 G.7: one sentence a line in the messages of the windows (Piero, 20/11), here in
+    /// the two that had two: the changed FTPS certificate and the note of a 3D export.
+    #[test]
+    fn one_sentence_a_line() {
+        let two = |line: &str| line.match_indices(". ").any(|(at, _)| line[at + 2..].starts_with(char::is_uppercase));
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let cert = [("host", "nas.local"), ("fingerprint", "AA:BB"), ("old", "CC:DD")];
+            let mut said = vec![i18n.t_args("cert-changed-ask", &cert)];
+            said.extend(["1", "3"].map(|n| i18n.t_args("model-export-solids-why", &[("n", n)])));
+            for text in said {
+                assert!(!text.lines().any(two), "{lang}: {text}");
+            }
+        }
+    }
+
     /// Whole numbers choose singular or plural; a name made of digits with a leading zero stays as it is.
     #[test]
     fn plural() {
