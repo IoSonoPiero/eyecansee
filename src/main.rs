@@ -176,6 +176,7 @@ mod mp4;
 mod mpv;
 mod mpv_load;
 mod mpv_player;
+mod mpv_start;
 mod mpv_stream;
 mod mpv_tracks;
 mod mtp;
