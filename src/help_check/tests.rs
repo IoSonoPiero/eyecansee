@@ -249,3 +249,13 @@ fn load_from_disk() {
     assert!(!docs.problems.iter().any(|p| p.contains("CREDITS.md")), "{:?}", docs.problems);
     assert_eq!(load(&root).problems.len(), 3, "a missing folder for each language and for the images");
 }
+
+/// A translated line without the link to an issue that the English line has is found, with its
+/// line; the links to pages in another language do not count.
+#[test]
+fn issue_links_kept() {
+    let en = "# A\n\nLost ([#388](https://github.com/o/r/issues/388)).\nSee [x](https://github.com/o/r/blob/main/x.en.md).\n";
+    let it = "# A\n\nPersa.\nVedi [x](https://github.com/o/r/blob/main/x.it.md).\n";
+    assert_eq!(check_same_issues("it/a.md", en, it), ["it/a.md:3: links to the issues [], the English page to [\"388\"]"]);
+    assert!(check_same_issues("it/a.md", en, en).is_empty());
+}

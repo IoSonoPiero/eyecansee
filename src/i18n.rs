@@ -186,6 +186,37 @@ mod tests {
         assert!(I18n::new("it").error(crate::source::SILENT, "nas").starts_with("Il server nas non risponde"));
     }
 
+    /// Every English message is used (audit G.8: five were left behind): its id is written in
+    /// `src/` between quotes, or it is of a family whose ids the code builds: `tip-` (tips.rs),
+    /// `meta-` (menu.rs, meta_panel.rs), `preset-desc-` (presets.rs), `vault-strength-`
+    /// (vault_page.rs), `lang-` (video_subs.rs), `delete-confirm` (file_dialogs.rs),
+    /// `edit-stamp-` (edit/doc.rs), `letter-` (read by i18n.rs and menu/keys.rs), `…-brief`
+    /// (fault.rs, model_limit.rs) and `opt-smooth-…-hint` (app_dialogs.rs).
+    #[test]
+    fn every_message_is_used() {
+        const BUILT: &[&str] = &["tip-", "meta-", "preset-desc-", "vault-strength-", "lang-", "delete-confirm", "edit-stamp-", "letter-"];
+        let built = |id: &str| BUILT.iter().any(|p| id.starts_with(p)) || id.ends_with("-brief") || (id.starts_with("opt-smooth-") && id.ends_with("-hint"));
+        let mut code = String::new();
+        let mut paths = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(p) = paths.pop() {
+            if p.is_dir() {
+                paths.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                code.push_str(&std::fs::read_to_string(&p).unwrap());
+            }
+        }
+        let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let quoted = |id: &str| code.match_indices(&format!("\"{id}")).any(|(at, _)| !code[at + id.len() + 1..].starts_with(part));
+        let unused: Vec<&str> = LANGS[0]
+            .1
+            .lines()
+            .filter_map(|l| l.split_once(" =").map(|(id, _)| id))
+            .filter(|id| id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(part))
+            .filter(|id| !built(id) && !quoted(id))
+            .collect();
+        assert!(unused.is_empty(), "messages no code uses: {unused:?}");
+    }
+
     /// Every language has the same messages as English.
     #[test]
     fn languages_in_sync() {

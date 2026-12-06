@@ -207,6 +207,21 @@ fn check_same_headings(file: &str, en: &str, other: &str) -> Vec<String> {
     vec![]
 }
 
+/// The same links to issues (`/issues/N`) on each line as the English page (audit G.8: a line
+/// of the Italian formats page had lost the link to #388).
+fn check_same_issues(file: &str, en: &str, other: &str) -> Vec<String> {
+    let issues = |line: &str| -> Vec<String> {
+        line.match_indices("/issues/").map(|(at, _)| line[at + 8..].chars().take_while(char::is_ascii_digit).collect()).collect()
+    };
+    let lines = en.lines().zip(other.lines()).enumerate();
+    lines
+        .filter_map(|(i, (a, b))| {
+            let (x, y) = (issues(a), issues(b));
+            (x != y).then(|| format!("{file}:{}: links to the issues {y:?}, the English page to {x:?}", i + 1))
+        })
+        .collect()
+}
+
 /// What a link or an image points to.
 #[derive(Debug, PartialEq)]
 enum Target<'a> {
@@ -399,6 +414,7 @@ fn check_page(docs: &Docs, id: &str, icon_exists: &dyn Fn(&str) -> bool, report:
         check_shots(&file, md, &images, report);
         let Some(en) = en.filter(|_| lang != "en") else { continue };
         report.problems.extend(check_same_headings(&file, en, md));
+        report.problems.extend(check_same_issues(&file, en, md));
         let (a, b) = (cited_images(en), cited_images(md));
         if a != b {
             report.problems.push(format!("{file}: shows the images {b:?}, the English page {a:?}"));
