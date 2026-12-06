@@ -146,6 +146,12 @@ fn start_on(socket: &str, address: &str, token: Option<&str>) -> Start {
 }
 
 fn start_within(socket: &str, address: &str, token: Option<&str>, times: Times) -> Start {
+    // An address travels as one line: one with a line end in it (a name on Linux) would arrive
+    // cut. Its own window, which is the copy if nobody else is.
+    if address.contains(['\n', '\r']) {
+        log!("single instance: an address with a line end, not handed over");
+        return listen_within(socket, times).map_or(Start::NextTo, Start::Listening);
+    }
     for attempt in 1..=ATTEMPTS {
         match hand_over_within(socket, address, token, times) {
             Handover::Done => return Start::HandedOver,
@@ -814,6 +820,31 @@ mod tests {
         let socket = test_socket("closing");
         drop(super::listen_on(&socket).unwrap());
         assert!(matches!(super::start_on(&socket, "/y", None), Start::Listening(_)));
+    }
+
+    /// Audit 6/12 A.3 (left from 27/11): an address travels as a line, and one with a line end in
+    /// its name (Linux) arrived cut there: the copy said the file did not exist. A start with such
+    /// an address opens its own window; with no copy running, it is the copy.
+    #[test]
+    fn an_address_with_a_line_end_is_not_handed_over() {
+        let socket = test_socket("line-end");
+        let inbox = super::listen_on(&socket).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = socket.clone();
+        std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/a\nb.png", None), Start::NextTo)));
+        let (mut got, since) = (Vec::new(), Instant::now());
+        let next_to = loop {
+            got.extend(inbox.take());
+            if let Ok(next_to) = rx.try_recv() {
+                break Some(next_to);
+            }
+            if since.elapsed() > Duration::from_secs(15) {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!((next_to, got), (Some(true), vec![]));
+        assert!(matches!(super::start_on(&test_socket("line-end-alone"), "/a\nb.png", None), Start::Listening(_)));
     }
 
     /// A copy whose window takes the address: handed over.
