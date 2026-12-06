@@ -173,9 +173,11 @@ fn group_title(id: &str) -> Option<&'static str> {
 
 /// The Fluent ids of the keys of the windows open: a job under way in a corner (F6, `box_keys`),
 /// the box of the copies left to a phone in the same corner (`phone_left`), the guide, the
-/// Options, a window that asks (`App::asking`).
+/// Options, a window that asks (`App::answering`). The guide goes over the Options and a window
+/// that asks: Esc is the guide's first and Enter answers nothing under it (`App::help_esc`), so
+/// their keys are not listed while it is open (TK of 6/12).
 fn window_keys(jobs: bool, phone_left: bool, guide: bool, options: bool, asking: bool) -> Vec<&'static str> {
-    [(jobs, "hint-jobs"), (phone_left, "hint-phone-left"), (guide, "hint-help-open"), (options, "hint-options-open"), (asking, "hint-asking")]
+    [(jobs, "hint-jobs"), (phone_left, "hint-phone-left"), (guide, "hint-help-open"), (options && !guide, "hint-options-open"), (asking && !guide, "hint-asking")]
         .into_iter()
         .filter(|(on, _)| *on)
         .map(|(_, id)| id)
@@ -233,6 +235,8 @@ mod tests {
         assert!(super::window_keys(false, false, false, false, false).is_empty());
         assert_eq!(super::window_keys(true, false, false, true, true), ["hint-jobs", "hint-options-open", "hint-asking"]);
         assert_eq!(super::window_keys(false, false, true, false, false), ["hint-help-open"]);
+        // The guide over the Options and a window that asks: only its own keys (TK of 6/12).
+        assert_eq!(super::window_keys(true, false, true, true, true), ["hint-jobs", "hint-help-open"]);
         // C1V: the box of the copies left to a phone, alone or with a job's.
         assert_eq!(super::window_keys(false, true, false, false, false), ["hint-phone-left"]);
         assert_eq!(super::window_keys(true, true, false, false, false), ["hint-jobs", "hint-phone-left"]);
@@ -485,6 +489,28 @@ mod tests {
         h.app.options_tab = crate::OptTab::Thumbnails;
         h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, (0, 0)));
         assert!(in_keys(&mut h, "chiude le Opzioni") && in_keys(&mut h, "risponde alla finestra aperta"), "the question inside the Options");
+    }
+
+    /// TK of 6/12, the guide open over the Options or over a window that asks: only the guide's
+    /// keys in "Now". Esc goes to the guide first and Enter answers nothing under it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn guide_over_a_window_lists_its_own_keys() {
+        if crate::audit_family_1::own_folder("keys_list::tests::guide_over_a_window_lists_its_own_keys") {
+            return;
+        }
+        let mut h = keys_in_grid("keys-guide-over");
+        h.app.about = true;
+        assert!(in_keys(&mut h, "risponde alla finestra aperta"), "About's keys, without the guide");
+        h.app.help.open = true;
+        assert!(in_keys(&mut h, "chiude la guida"), "the guide's keys over About");
+        assert!(!in_keys(&mut h, "risponde alla finestra aperta"), "Enter answers nothing under the guide");
+        h.app.about = false;
+        h.app.options = true;
+        assert!(in_keys(&mut h, "chiude la guida"), "the guide's keys over the Options");
+        assert!(!in_keys(&mut h, "chiude le Opzioni"), "Esc goes to the guide first");
+        h.app.help.open = false;
+        assert!(in_keys(&mut h, "chiude le Opzioni"), "the Options' keys, the guide closed");
     }
 
     /// The long lists of the viewer and of the editor (TK), in both languages: in a low window
