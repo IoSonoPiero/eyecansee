@@ -417,6 +417,9 @@ impl App {
         ui.centered_and_justified(|ui| match self.full.get(&current) {
             Some(Ok(_)) => {}
             Some(Err(_)) if self.files().get(current).is_some_and(|f| crate::occt::needs_engine(&f.path)) => self.cad_engine_card(ui),
+            // A PDF without the PDF engine (#396): a card with its download, where it is offered.
+            #[cfg(feature = "pdf")]
+            Some(Err(e)) if crate::pdf::is_missing(e) && crate::component::PDF.is_some() => self.pdf_engine_card(ui),
             // Not read for want of the additional formats (#389): a card with their download.
             Some(Err(e)) if e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some() => self.magick_card(ui),
             // Not opened by its own reader, without the additional formats: its true error, and

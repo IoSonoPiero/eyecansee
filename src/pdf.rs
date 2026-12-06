@@ -1,6 +1,6 @@
 //! PDFs (#396), seen only: shown in the grid with their first page as the thumbnail, and in the
-//! viewer one page at a time, only while the PDF engine is there (`pdf_engine`, an add-on);
-//! without it they stay hidden as before. Without the interface: the engine reads files on this
+//! viewer one page at a time, drawn by the PDF engine (`pdf_engine`, an add-on); without it they
+//! are in the grid all the same, with no preview, and the viewer offers the engine. Without the interface: the engine reads files on this
 //! computer, so one from a phone or a server goes to a temporary copy (`OnDisk`), kept while the
 //! PDF is open in the viewer, and where the viewer is in a PDF (`Place`).
 
@@ -16,11 +16,6 @@ pub(crate) const PAGE_SIDE: u32 = 3072;
 /// A PDF by its name, whatever the engine.
 pub(crate) fn pdf_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("pdf"))
-}
-
-/// A PDF the grid shows and the viewer opens: only with the engine there.
-pub(crate) fn shown(name: &str) -> bool {
-    pdf_name(name) && engine_there()
 }
 
 fn engine_there() -> bool {
@@ -100,10 +95,21 @@ impl OnDisk {
     }
 }
 
-/// Without the engine the error the viewer tells (`pdf_engine::MISSING`), not asked of it: the
-/// engine went after the folder was read.
-fn ready() -> Result<(), String> {
-    if engine_there() { Ok(()) } else { Err(said((crate::pdf_engine::MISSING.into(), String::new()))) }
+/// The error of a PDF read without the engine (`pdf_engine::MISSING`), as the loader sends it.
+pub(crate) fn missing() -> String {
+    said((crate::pdf_engine::MISSING.into(), String::new()))
+}
+
+/// An error that is only the engine missing: the grid shows the sign with the download badge, the
+/// viewer offers the engine, and both are read again once it is downloaded.
+pub(crate) fn is_missing(error: &str) -> bool {
+    error == missing()
+}
+
+/// Without the engine the error the viewer and the grid tell (`missing`), not asked of it, and
+/// before the file is read (from a phone or a server, whole, for nothing).
+pub(crate) fn ready() -> Result<(), String> {
+    if engine_there() { Ok(()) } else { Err(missing()) }
 }
 
 /// A page for the screen.
@@ -259,16 +265,19 @@ mod tests {
         dir
     }
 
+    /// A PDF is in the grid with the engine or without it (Piero, 6/12): without it, with no
+    /// preview (`ready`).
     #[test]
-    fn a_pdf_is_shown_only_with_the_engine() {
+    fn a_pdf_is_shown_with_or_without_the_engine() {
         assert!(pdf_name("Docs/Contract.PDF") && !pdf_name("a.pdf.txt") && !pdf_name("pdf"));
-        assert!(!shown("a.pdf"), "the stand-in engine is missing: hidden as before");
-        let _engine = pretend_engine();
-        assert!(shown("Docs/Contract.PDF") && !shown("a.jpg"));
+        assert!(crate::decode::is_pdf("Docs/Contract.PDF") && !crate::decode::is_pdf("a.jpg"));
         let mut listing = crate::source::Listing::default();
         listing.add("Docs/contract.pdf".into(), "contract.pdf", false, 10, String::new(), true);
-        assert_eq!(listing.files.len(), 1, "a PDF hidden with the engine");
+        assert_eq!(listing.files.len(), 1, "a PDF hidden without the engine");
         assert!(crate::decode::is_media("contract.pdf") && !crate::slideshow::in_show("contract.pdf"));
+        assert!(is_missing(&ready().unwrap_err()), "no preview without the engine");
+        let _engine = pretend_engine();
+        assert!(crate::decode::is_pdf("contract.pdf") && ready().is_ok());
     }
 
     /// A copy of a PDF of a phone or a server is read by the engine, and deleted once dropped;

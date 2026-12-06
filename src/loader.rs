@@ -1385,7 +1385,9 @@ mod tests {
         let go = AtomicBool::new(false);
         let check = |dirs: &[&str], stop: &AtomicBool| rt.block_on(first_unseen(&op, &dirs.iter().map(|d| d.to_string()).collect::<Vec<_>>(), stop));
         assert_eq!(check(&["Photos/"], &go).unwrap(), None, "notes.txt is in a subfolder, not looked at");
-        assert_eq!(check(&["Photos/", "Docs/"], &go).unwrap(), Some(("contract.pdf".into(), "Docs/".into())));
+        // A PDF is in the grid in a build with the `pdf` feature (#396): then only the hidden file.
+        let unseen = if cfg!(feature = "pdf") { ".hidden" } else { "contract.pdf" };
+        assert_eq!(check(&["Photos/", "Docs/"], &go).unwrap(), Some((unseen.into(), "Docs/".into())));
         assert_eq!(check(&["Hidden/"], &go).unwrap(), Some((".git".into(), "Hidden/".into())));
         assert_eq!(check(&["Docs/"], &AtomicBool::new(true)).unwrap_err().0, "error-cancelled");
         #[cfg(unix)]

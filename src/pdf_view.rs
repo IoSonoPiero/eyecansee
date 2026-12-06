@@ -31,14 +31,34 @@ impl State {
 }
 
 impl App {
-    /// The end of the PDF engine's download (the first-start window, Options > Add-ons): the
-    /// folder is read again, so that its PDFs, hidden without the engine, appear; as
-    /// `cad_engine_bar` does for the CAD engine. From the menu bar at every frame, only while a
-    /// download is there.
+    /// Where the PDF engine's download is (the first-start window, Options > Add-ons, the card in
+    /// the viewer). Once it has ended well, the PDFs of the folder are made again, only those,
+    /// and the viewer reads again the one it could not show: without the engine they were in the
+    /// grid with no preview (`pdf::missing`), as `cad_engine_state` does for the CAD engine.
+    fn pdf_engine_state(&mut self, ctx: &egui::Context) -> crate::cad_engine::State {
+        let (state, ended) = crate::cad_engine::download_state(&mut self.downloads.pdf, ctx);
+        if ended {
+            log!("pdf engine downloaded: the PDFs made again");
+            let pdfs = self.files().iter().filter(|f| crate::decode::is_pdf(&f.path)).map(|f| f.path.clone()).collect();
+            self.on_forgotten(pdfs);
+            crate::cad_engine::drop_missing(&mut self.full, &crate::pdf::missing());
+        }
+        state
+    }
+
+    /// From the menu bar at every frame, only while a download is there: its end.
     pub(crate) fn pdf_engine_arrived(&mut self, ctx: &egui::Context) {
-        if self.downloads.pdf.is_some() && crate::cad_engine::download_state(&mut self.downloads.pdf, ctx).1 {
-            log!("pdf engine downloaded: the folder read again");
-            self.refresh();
+        if self.downloads.pdf.is_some() {
+            self.pdf_engine_state(ctx);
+        }
+    }
+
+    /// In the viewer, on a PDF without the engine: "The PDF engine is missing." and its download.
+    pub(crate) fn pdf_engine_card(&mut self, ui: &mut egui::Ui) {
+        let Some(c) = crate::component::PDF else { return };
+        let state = self.pdf_engine_state(ui.ctx());
+        if self.offer_card(ui, &c, &state, ["pdf-engine-missing", "pdf-engine-ask", "pdf-engine-download"]) {
+            self.downloads.start(c, ui.ctx());
         }
     }
 
@@ -216,27 +236,39 @@ mod tests {
         assert_eq!(h.app.viewing, Some(1));
     }
 
-    /// #396: the PDF engine downloaded from the first-start window or Options > Add-ons: the
-    /// folder is read again and its PDFs, hidden without the engine, appear in the grid.
+    /// #396: without the PDF engine a PDF is in the grid all the same, with the sign and the
+    /// download badge in place of its thumbnail (nothing kept in the cache), and the viewer says
+    /// the engine is missing. Once the engine is downloaded (the first-start window, Options >
+    /// Add-ons or the viewer's card) its thumbnail and the viewer's page are asked for again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn the_pdfs_appear_once_the_engine_is_downloaded() {
-        if own_folder("pdf_view::tests::the_pdfs_appear_once_the_engine_is_downloaded") {
+    fn without_the_engine_a_pdf_with_no_preview_then_read_again() {
+        if own_folder("pdf_view::tests::without_the_engine_a_pdf_with_no_preview_then_read_again") {
             return;
         }
         let Some(c) = crate::component::PDF else { return };
         let dir = folder("pdf-arrived", &["a.png"]);
         std::fs::write(dir.join("b.pdf"), fake::file(1, None)).unwrap();
         let mut h = Harness::new(&dir);
-        for _ in 0..10 {
-            h.frame(Vec::new());
-        }
-        assert_eq!(h.app.files().len(), 1, "a PDF in the grid without the engine");
+        h.until(|a| a.files().len() == 2, "the PDF in the grid without the engine");
+        h.until(|a| matches!(a.thumbs.get(&1), Some(Err(e)) if crate::pdf::is_missing(e)), "the PDF with no preview");
+        let b = h.app.files()[1].clone();
+        assert!(crate::thumbcache::load(&h.app.base, &b).is_none(), "a thumbnail cached without the engine");
+        h.app.activate(1);
+        h.until(|a| matches!(a.full.get(&1), Some(Err(e)) if crate::pdf::is_missing(e)), "the viewer: the engine missing");
+        assert_eq!(h.app.i18n.load_error(&crate::pdf::missing()), h.app.i18n.t("pdf-engine-missing"));
+        assert_eq!(h.app.viewer_error(), None, "said in the bar as well as in the card");
+
         crate::component::pretend_installed(&c);
         let download = crate::component::Download::default();
         *download.result.lock().unwrap() = Some(Ok(()));
         h.app.downloads.pdf = Some(std::sync::Arc::new(download));
-        h.until(|a| a.files().len() == 2, "the PDF in the grid once the engine is downloaded");
+        h.frame(Vec::new());
         assert!(h.app.downloads.pdf.is_none(), "the ended download forgotten");
+        // The stand-in file is not a working engine: another error, no longer "missing".
+        h.until(|a| a.full.get(&1).is_some_and(|r| !matches!(r, Err(e) if crate::pdf::is_missing(e))), "the viewer's page asked for again");
+        h.app.close_viewer();
+        h.until(|a| a.thumbs.get(&1).is_some_and(|r| !matches!(r, Err(e) if crate::pdf::is_missing(e))), "the thumbnail asked for again");
+        assert_eq!(h.app.files().len(), 2);
     }
 }

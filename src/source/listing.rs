@@ -335,6 +335,8 @@ mod tests {
         l.add("hidden.jpg".into(), "hidden.jpg", false, 1, String::new(), false);
         let mut unseen = l.unseen.clone();
         unseen.sort();
-        assert_eq!(unseen, [TRASH_DIR, ".git", ".trashed-1795803477-b.jpg", "contract.pdf", "hidden.jpg"]);
+        // A PDF is in the grid in a build with the `pdf` feature (#396), with or without its engine.
+        let pdf: &[&str] = if cfg!(feature = "pdf") { &[] } else { &["contract.pdf"] };
+        assert_eq!(unseen, [&[TRASH_DIR, ".git", ".trashed-1795803477-b.jpg"], pdf, &["hidden.jpg"]].concat());
     }
 }

@@ -152,17 +152,17 @@ pub fn is_played(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
-/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, and PDFs with the
-/// PDF engine.
+/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, and PDFs in a build
+/// with the `pdf` feature.
 pub fn is_media(name: &str) -> bool {
     is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name)
 }
 
-/// A PDF shown and opened (`pdf::shown`): only with the PDF engine, in a build with the `pdf`
-/// feature (#396); otherwise never, and it stays hidden.
+/// A PDF, in a build with the `pdf` feature (#396): in the grid with or without the PDF engine
+/// (without it, with no preview); otherwise never, and it stays hidden.
 pub fn is_pdf(name: &str) -> bool {
     #[cfg(feature = "pdf")]
-    return crate::pdf::shown(name);
+    return crate::pdf::pdf_name(name);
     #[cfg(not(feature = "pdf"))]
     {
         let _ = name;

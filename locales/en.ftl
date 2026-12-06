@@ -1335,6 +1335,9 @@ addon-magick-about = Opens more formats, such as PSB (large Photoshop documents)
 # PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
 addon-pdf = PDF engine
 addon-pdf-about = Shows the pages of PDF documents.
+# In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
+pdf-engine-ask = To show the pages of PDF documents EyeCanSee needs the PDF engine, downloaded once: { $size }.
+pdf-engine-download = Download the PDF engine
 addon-download = Download
 addon-update = Update
 addon-downloaded = Downloaded.

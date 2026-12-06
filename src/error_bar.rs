@@ -136,9 +136,20 @@ impl App {
             return video;
         }
         match self.full.get(&current)? {
-            Err(e) if !crate::occt::needs_engine(path) && !magick_card(e) && crate::view_memory::need_of(e).is_none() => Some(self.i18n.cannot_load(crate::source::shown(path), e)),
+            Err(e) if !crate::occt::needs_engine(path) && !magick_card(e) && !pdf_card(e) && crate::view_memory::need_of(e).is_none() => Some(self.i18n.cannot_load(crate::source::shown(path), e)),
             _ => None,
         }
+    }
+}
+
+/// A PDF without the PDF engine where its download is offered: the viewer's card says it (#396).
+fn pdf_card(e: &str) -> bool {
+    #[cfg(feature = "pdf")]
+    return crate::pdf::is_missing(e) && crate::component::PDF.is_some();
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = e;
+        false
     }
 }
 

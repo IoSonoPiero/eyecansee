@@ -31,6 +31,7 @@ fn for_engine(read: Result<PathBuf, Vec<u8>>) -> Result<OnDisk, String> {
 /// The first page of the PDF at `path` for the viewer; the PDF itself, with its pages and its
 /// copy kept while it is open, goes to the viewer before it (`Got::Doc`).
 pub(super) async fn first_page(op: &Store, path: &str, tx: &Sender<Msg>, ctx: &Context) -> Result<ColorImage, String> {
+    crate::pdf::ready()?;
     let read = read(op, path).await.map_err(with_id)?;
     let (tx, ctx, path) = (tx.clone(), ctx.clone(), path.to_string());
     tokio::task::spawn_blocking(move || {
@@ -43,8 +44,11 @@ pub(super) async fn first_page(op: &Store, path: &str, tx: &Sender<Msg>, ctx: &C
     .unwrap_or_else(|e| Err(e.to_string()))
 }
 
-/// The thumbnail of a PDF, its first page, saved in the cache as the others are.
+/// The thumbnail of a PDF, its first page, saved in the cache as the others are. Without the
+/// engine nothing is read nor saved: the error (`pdf::missing`) is kept in memory only, until
+/// the engine arrives (`pdf_engine_arrived`).
 pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<ColorImage, String> {
+    crate::pdf::ready()?;
     let read = read(op, &file.path).await.map_err(|(_, detail)| format!("{}{detail}", crate::thumb_queue::NOT_TRIED))?;
     let base = base.to_string();
     tokio::task::spawn_blocking(move || {
