@@ -100,11 +100,11 @@ pub(crate) fn obj(v: &View, tick: Tick, beside: &Beside) -> Option<Made> {
     let colored = !m.colors.is_empty() || (0..m.tris.len()).any(|t| v.picture(t).is_some() && !kept(t));
     let (smooth, scale) = (!m.normals.is_empty(), v.scale);
     let (mut points, mut coords, mut normals) = (Once::default(), Once::default(), Once::default());
-    if !colored {
-        for p in &m.pos {
-            let p = v.turn(*p).map(|c| c * scale);
-            let _ = writeln!(points.text, "v {} {} {}", p[0], p[1], p[2]);
-        }
+    // Only the points of the triangles (audit M.4), renumbered.
+    let (used, number) = if colored { Default::default() } else { crate::model_export::used_points(m) };
+    for &at in &used {
+        let p = v.turn(m.pos[at as usize]).map(|c| c * scale);
+        let _ = writeln!(points.text, "v {} {} {}", p[0], p[1], p[2]);
     }
     let mut faces = String::new();
     let mut done = 0;
@@ -130,7 +130,7 @@ pub(crate) fn obj(v: &View, tick: Tick, beside: &Beside) -> Option<Made> {
                         let _ = writeln!(s, "v {} {} {} {:.4} {:.4} {:.4}", p[0], p[1], p[2], c[0], c[1], c[2]);
                     })
                 } else {
-                    at + 1
+                    number[at as usize] + 1
                 };
                 let uv = kept(t).then(|| m.uv[t][k]).map(|[x, y]| coords.of([x.to_bits(), y.to_bits()], |s| {
                     let _ = writeln!(s, "vt {} {}", x, 1.0 - y);

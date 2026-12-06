@@ -296,6 +296,23 @@ fn stl(v: &View, tick: Tick) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The points of `pos` the triangles use, in their order, and the number each point of `pos`
+/// gets among them (`u32::MAX` for the others): a file may keep points no triangle uses, and the
+/// reader keeps those of the triangles it dropped, not numbers among them (audit M.4: "v NaN NaN
+/// NaN" in an OBJ).
+pub(crate) fn used_points(m: &Mesh) -> (Vec<u32>, Vec<u32>) {
+    let mut number = vec![u32::MAX; m.pos.len()];
+    for &i in m.tris.iter().flatten() {
+        number[i as usize] = 0;
+    }
+    let mut used = Vec::new();
+    for (i, n) in number.iter_mut().enumerate().filter(|(_, n)| **n != u32::MAX) {
+        *n = used.len() as u32;
+        used.push(i as u32);
+    }
+    (used, number)
+}
+
 /// Binary PLY (audit 6.16): the points shared by the triangles, split only where their normals
 /// differ; normals on the points when the model has them; colours on the points (the average of
 /// what its corners show, which Blender reads) and on the faces (each triangle's own, which
@@ -326,8 +343,10 @@ fn ply(v: &View, tick: Tick) -> Option<Vec<u8>> {
             }));
         }
     }
-    let count = if smooth { points.len() } else { m.pos.len() };
-    let corner = |t: usize| if smooth { corners[t] } else { m.tris[t] };
+    // Without normals the points of `pos` the triangles use (audit M.4).
+    let (used, number) = if smooth { Default::default() } else { used_points(m) };
+    let count = if smooth { points.len() } else { used.len() };
+    let corner = |t: usize| if smooth { corners[t] } else { m.tris[t].map(|i| number[i as usize]) };
     let mut sums = if colored { vec![[0u32; 4]; count] } else { Vec::new() };
     for t in (0..n).filter(|_| colored) {
         if !third(t, 1) {
@@ -349,7 +368,7 @@ fn ply(v: &View, tick: Tick) -> Option<Vec<u8>> {
     )
     .into_bytes();
     for i in 0..count {
-        let (at, normal) = if smooth { points[i] } else { (i as u32, [0.0; 3]) };
+        let (at, normal) = if smooth { points[i] } else { (used[i], [0.0; 3]) };
         floats(&mut out, &v.turn(m.pos[at as usize]).map(|c| c * v.scale));
         if smooth {
             // Turned already (`View::normals`).
@@ -810,6 +829,31 @@ pub(crate) mod tests {
             }
         }
         s
+    }
+
+    /// Audit 6/12, M.4: a point no triangle uses (one dropped by the reader because a corner was
+    /// not a number) was written all the same: "v NaN NaN NaN" in the OBJ, a PLY point of NaN.
+    /// Only the points of the triangles are written, renumbered, with and without normals.
+    #[test]
+    fn m4_only_the_points_used_written() {
+        let obj = b"v 0 0 0\nv nan nan nan\nv 1 0 0\nv 0 1 0\nv 5 5 5\nf 1 3 4\nf 1 2 3\n";
+        let read = crate::model::parse(obj, "n.obj").unwrap();
+        assert!(read.pos.iter().any(|p| p.iter().any(|c| !c.is_finite())), "the reader no longer keeps the point: {:?}", read.pos);
+        assert_eq!(read.tris.len(), 1);
+        let mut flat = crate::model::parse(obj, "n.obj").unwrap();
+        flat.normals.clear();
+        for (m, what) in [(&read, "as read"), (&flat, "without normals")] {
+            let text = String::from_utf8(export(m, Kind::Obj)).unwrap();
+            let points: Vec<&str> = text.lines().filter(|l| l.starts_with("v ")).collect();
+            assert_eq!(points.len(), 3, "OBJ {what}:\n{text}");
+            for kind in [Kind::Obj, Kind::Ply] {
+                let back = crate::model::parse(&export(m, kind), &format!("x.{}", kind.ext())).unwrap();
+                assert_eq!(back.pos.len(), 3, "{kind:?} {what}: {:?}", back.pos);
+                assert!(back.pos.iter().flatten().all(|c| c.is_finite()), "{kind:?} {what}: {:?}", back.pos);
+                assert_eq!(back.tris.len(), 1, "{kind:?} {what}");
+                assert_eq!(crate::model_measure::sizes(&back).surface, 0.5, "{kind:?} {what}");
+            }
+        }
     }
 
     /// Audit 6.16: on a curved model read from a file (normals worked out by EyeCanSee), PLY and
