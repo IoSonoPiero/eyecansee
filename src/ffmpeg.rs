@@ -402,14 +402,16 @@ impl System {
     }
 }
 
-/// Looked for once: in `PATH`, then `ffmpeg -decoders`, which prints the version first (on the
+/// Looked for once: `system_path`, then `ffmpeg -decoders`, which prints the version first (on the
 /// error output, as `-version` does on the normal one) and then the decoders: one run, as before.
+/// Waits for that run: not for the thread of the window (`WAITED`).
 fn system() -> Option<&'static System> {
     static SYSTEM: OnceLock<Option<System>> = OnceLock::new();
+    #[cfg(test)]
+    WAITED.with(|w| w.set(w.get() + 1));
     SYSTEM
         .get_or_init(|| {
-            let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-            let path = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))?;
+            let path = system_path()?;
             let out = command(&path).arg("-decoders").output().ok()?;
             let text = version_text(&String::from_utf8_lossy(&out.stderr));
             let list = String::from_utf8_lossy(&out.stdout);
@@ -438,9 +440,21 @@ pub(crate) fn downloaded() -> Option<PathBuf> {
     crate::component::FFMPEG.as_ref().and_then(crate::component::on_disk)
 }
 
-/// The system's `ffmpeg`, whatever it can do (HEIC needs an encoder, not the phones' decoders).
+#[cfg(test)]
+thread_local! {
+    /// The times `system` was asked for on this thread (#398).
+    pub(crate) static WAITED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The system's `ffmpeg` in `PATH`, whatever it can do (HEIC needs an encoder, not the phones'
+/// decoders): looked for once, without running it, so the window can ask (Save as…, #398).
 pub(crate) fn system_path() -> Option<PathBuf> {
-    system().map(|s| s.path.clone())
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
+    })
+    .clone()
 }
 
 /// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).

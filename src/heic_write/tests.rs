@@ -19,6 +19,41 @@ fn candidates_by_the_choice() {
     assert_eq!(candidates(EngineChoice::SystemIfRecent, Some(d.clone()), Some(d.clone())), vec![d]);
 }
 
+/// #398: the first Save as… of a session asks nothing of the system's FFmpeg on the thread of
+/// the window (it waited there for `ffmpeg -decoders`): a fake `ffmpeg` that sleeps first in
+/// `PATH`, in a process of its own (the system's FFmpeg is looked for once per process).
+#[test]
+#[cfg(unix)]
+fn save_as_waits_for_no_ffmpeg() {
+    use crate::audit_family_1::{Harness, folder, own_folder_with};
+    use std::time::{Duration, Instant};
+    const NAME: &str = "heic_write::tests::save_as_waits_for_no_ffmpeg";
+    if std::env::var_os("AUDIT_ENV").is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("eyecansee-slow-ffmpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("ffmpeg");
+        std::fs::write(&fake, "#!/bin/sh\nexec sleep 5\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&old))).unwrap();
+        let ran = own_folder_with(NAME, &[("PATH", path.as_os_str())]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(ran);
+        return;
+    }
+    let dir = folder("slow-ffmpeg", &["a.png"]);
+    let mut h = Harness::new(&dir);
+    let a = h.app.files()[0].path.clone();
+    crate::ffmpeg::WAITED.with(|w| w.set(0));
+    let start = Instant::now();
+    h.app.open_convert(Some(a));
+    h.until(|app| app.convert.as_ref().is_some_and(|w| w.read().is_some()), "the picture read");
+    h.frame(Vec::new());
+    assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+    assert!(start.elapsed() < Duration::from_secs(4), "Save as… open in {:?}", start.elapsed());
+}
+
 #[test]
 fn states() {
     use EngineChoice::*;
