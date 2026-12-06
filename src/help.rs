@@ -1151,6 +1151,30 @@ mod tests {
         assert!(h.app.open_address.is_some(), "two Esc close the guide and leave Open location");
     }
 
+    /// TK of 6/12: the guide open over Rename, whose field had the keyboard. Enter in the guide
+    /// (its field, or nothing focused) renames nothing: the window stays, the file keeps its name.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn enter_in_the_guide_over_rename() {
+        if own_folder("help::tests::enter_in_the_guide_over_rename") {
+            return;
+        }
+        let (dir, mut h) = guide_over("guide-rename", |app| {
+            (app.cursor, app.selected, app.focus) = (true, 0, crate::Focus::Grid);
+            app.ask_rename(None);
+        });
+        assert!(h.app.rename.is_some(), "Rename open under the guide");
+        h.app.rename.as_mut().unwrap().0 = "z.jpg".into();
+        assert!(h.app.help.typing, "the guide's field has the keyboard");
+        h.key(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.app.rename.is_some() && dir.join("a.jpg").exists(), "Enter in the guide's field renamed under it");
+        h.blur();
+        h.key(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.app.rename.is_some() && dir.join("a.jpg").exists(), "Enter with nothing focused renamed under the guide");
+    }
+
     /// About is not a modal: the guide goes over it too, and takes Esc first.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
