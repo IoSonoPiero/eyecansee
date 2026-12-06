@@ -24,6 +24,7 @@ mod app_dialogs;
 mod app_new;
 mod argument;
 mod batch;
+mod batch_files;
 mod batch_page;
 mod batch_summary;
 mod batch_video;
