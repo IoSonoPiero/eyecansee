@@ -178,6 +178,50 @@ pub(crate) fn luma_bits(heic: &[u8]) -> Option<u8> {
     Some(libheif_rs::HeifContext::read_from_bytes(heic).ok()?.primary_image_handle().ok()?.luma_bits_per_pixel())
 }
 
+thread_local! {
+    /// What says the HEIC encoded on this thread is no longer wanted (`stopping_when`).
+    static STOP: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f` run with `stop` asked while FFmpeg encodes a HEIC on this thread, which it stops: Cancel of
+/// Convert…, a preview of Save as… closed or no longer wanted (#416). Nothing else changes.
+pub(crate) fn stopping_when<T>(stop: impl Fn() -> bool + 'static, f: impl FnOnce() -> T) -> T {
+    let before = STOP.replace(Some(Box::new(stop)));
+    let r = f();
+    STOP.set(before);
+    r
+}
+
+/// Whether the HEIC encoded on this thread is no longer wanted (`stopping_when`).
+#[cfg(feature = "heif")]
+pub(crate) fn stop_asked() -> bool {
+    STOP.with_borrow(|s| s.as_ref().is_some_and(|f| f()))
+}
+
+/// A flag raised when this is dropped: the preview of a Save as… page closed or replaced (#416).
+#[derive(Default)]
+pub(crate) struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub(crate) fn flag(&self) -> Arc<AtomicBool> {
+        self.0.clone()
+    }
+
+    pub(crate) fn raise(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn raised(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.raise();
+    }
+}
+
 /// The HEIC file of `img` with the metadata `b`, by the FFmpeg `start_probe` found.
 pub(crate) fn encode(img: &image::DynamicImage, o: &crate::encode::Options, b: &crate::encode::Blocks) -> Result<Vec<u8>, String> {
     #[cfg(test)]

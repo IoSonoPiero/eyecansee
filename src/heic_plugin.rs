@@ -48,7 +48,8 @@ impl Encoder {
 pub(crate) struct Job {
     pub program: PathBuf,
     pub encoder: Encoder,
-    /// Stops FFmpeg (Cancel), or `limit` (the probe).
+    /// Stops FFmpeg, or `limit` (the probe); so does `heic_write::stopping_when` (Cancel, a
+    /// preview no longer wanted).
     pub stop: Arc<AtomicBool>,
     pub limit: Option<Duration>,
     /// What went wrong, FFmpeg's last lines: libheif's error carries only a fixed text.
@@ -175,8 +176,13 @@ pub(crate) fn nal_units(b: &[u8]) -> Vec<Vec<u8>> {
 /// The error of an FFmpeg stopped by `Job::stop`.
 pub(crate) const STOPPED: &str = "stopped";
 
+/// Whether `job` is no longer wanted: its own stop, or the caller's (#416).
+fn stopped(job: &Job) -> bool {
+    job.stop.load(Ordering::Relaxed) || crate::heic_write::stop_asked()
+}
+
 /// Runs `job`'s FFmpeg with `args`, `input` on its standard input: the stream it writes, or its
-/// last lines. Stopped by `job.stop` or after `job.limit`.
+/// last lines. Stopped by `job.stop`, `heic_write::stop_asked` or after `job.limit`.
 pub(crate) fn run(job: &Job, args: &[String], input: Vec<u8>) -> Result<Vec<u8>, String> {
     let mut child = crate::ffmpeg::command(&job.program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else { return Err("ffmpeg without pipes".into()) };
@@ -193,14 +199,14 @@ pub(crate) fn run(job: &Job, args: &[String], input: Vec<u8>) -> Result<Vec<u8>,
             let _ = stderr.read_to_end(&mut v);
             v
         });
-        let status = crate::ffmpeg::wait_or_stop(&mut child, || job.stop.load(Ordering::Relaxed) || job.limit.is_some_and(|l| start.elapsed() > l));
+        let status = crate::ffmpeg::wait_or_stop(&mut child, || stopped(job) || job.limit.is_some_and(|l| start.elapsed() > l));
         (out.join(), err.join(), status)
     });
     let lines = err.map(|e| String::from_utf8_lossy(&e).lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")).unwrap_or_default();
     let status = status.map_err(|e| e.to_string())?;
     let out = out.map_err(|_| "ffmpeg output".to_string())?.map_err(|e| e.to_string())?;
     // Stopped on purpose: whoever stopped it knows, and says nothing more.
-    if job.stop.load(Ordering::Relaxed) {
+    if stopped(job) {
         return Err(STOPPED.into());
     }
     if !status.success() || out.is_empty() {

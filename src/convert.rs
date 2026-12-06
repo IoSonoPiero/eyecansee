@@ -77,6 +77,9 @@ pub struct Window {
     /// HEIC was the last format, but FFmpeg was still being tried when the picture came: the
     /// format proposed instead, which becomes HEIC once it can be written (#415).
     heic_later: Option<Format>,
+    /// Raised when the preview under way is no longer wanted: the page closed, or the options
+    /// changed while it was made (#416).
+    preview_stop: crate::heic_write::Stop,
 }
 
 /// A number for a picture asked for a page (the editor, Save as…), sent back with it in
@@ -136,6 +139,7 @@ impl Window {
             grabbing: false,
             covered: false,
             heic_later: None,
+            preview_stop: Default::default(),
         }
     }
 
@@ -245,6 +249,12 @@ impl crate::App {
             return;
         }
         w.busy = false;
+        // Stopped for other options: the old preview stays until theirs comes, made again even
+        // if the options went back meanwhile (#416).
+        if w.preview_stop.raised() {
+            w.encoded_with = None;
+            return;
+        }
         if let Err(e) = &r {
             log!("{}", failed_line(&format!("save as: {} encoding", w.options.format.ext()), &w.path, "", e));
         }
@@ -449,18 +459,24 @@ impl crate::App {
 
     /// One encoding at a time (AVIF takes seconds): a change made meanwhile starts when it ends.
     fn start_encoding(&self, w: &mut Window, ctx: &egui::Context) {
+        if w.busy && w.encoded_with != Some(w.options) {
+            w.preview_stop.raise();
+        }
         if !w.busy
             && w.encoded_with != Some(w.options)
             && let Some(Ok((original, _, _))) = &w.original
         {
-            w.generation += 1;
+            // Never the number of another page's preview, which may still come (`ask`).
+            w.generation = ask();
             w.busy = true;
+            w.preview_stop = Default::default();
             // The old preview stays, under the sign of the work, until the new one is there: it
             // went grey and came back at every change (SL, Piero 5/12). Save waits for it.
             w.encoded_with = Some(w.options);
-            let (original, options, generation, tx, ctx2) = (original.clone(), w.options, w.generation, self.tx.clone(), ctx.clone());
+            let (original, options, generation, tx, ctx2, stop) = (original.clone(), w.options, w.generation, self.tx.clone(), ctx.clone(), w.preview_stop.flag());
             crate::logging::spawn_named("convert-preview", move || {
-                let r = encoded(&original, &options).map(|bytes| {
+                let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
+                let r = crate::heic_write::stopping_when(stopped, || encoded(&original, &options)).map(|bytes| {
                     // Its halves made here too, not on the window's thread (audit 3.10).
                     let preview = crate::decode::decode(&bytes, &format!("x.{}", options.format.ext())).ok().map(Halved::of);
                     (Arc::new(bytes), preview)
@@ -809,6 +825,36 @@ mod tests {
             format_ui::heic_when_ready(&mut w, state);
             assert_eq!((w.options.format, w.heic_later), (Format::Jpeg, None));
         }
+    }
+
+    /// #416: the options changed and put back while a preview is made: the one made is thrown
+    /// away (stopped for the change), and a new one is made for the options shown, not left
+    /// waiting for ever on the old one.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn preview_made_again_after_options_put_back() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::preview_made_again_after_options_put_back") {
+            return;
+        }
+        let dir = folder("preview-back", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the first preview");
+        // As if a preview of the options shown were being made.
+        let w = h.app.convert.as_mut().unwrap();
+        let (first, generation) = (w.options.format, w.generation + 1000);
+        (w.busy, w.generation) = (true, generation);
+        let other = if first == Format::Png { Format::Jpeg } else { Format::Png };
+        w.choose(other);
+        h.frame(Vec::new());
+        h.app.convert.as_mut().unwrap().choose(first);
+        h.frame(Vec::new());
+        let ctx = h.ctx.clone();
+        h.app.convert_encoded(&ctx, generation, Ok((Arc::new(Vec::new()), None)));
+        h.until(|app| app.convert.as_ref().is_some_and(|w| w.generation != generation && w.result_ready()), "a new preview");
+        assert_eq!(h.app.convert.as_ref().unwrap().options.format, first);
     }
 
     /// #415: the first Save as… of a session after one in HEIC, while FFmpeg is still tried (a fake

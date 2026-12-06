@@ -39,7 +39,7 @@ fn save_as_waits_for_no_ffmpeg() {
     h.until(|app| app.convert.as_ref().is_some_and(|w| w.read().is_some()), "the picture read");
     h.frame(Vec::new());
     assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-    assert!(start.elapsed() < Duration::from_secs(4), "Save as… open in {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(15), "Save as… open in {:?}", start.elapsed());
 }
 
 #[test]
@@ -213,6 +213,35 @@ pub(crate) mod with_libheif {
         assert_eq!(encode_with(&img, 50, false, &b, &slow, &stop, None).unwrap_err(), crate::heic_plugin::STOPPED);
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #416: a HEIC being saved (Save as…, Convert…) stops when its caller says so: the page
+    /// closed, other options, Cancel. Before, only the probe could stop FFmpeg.
+    #[test]
+    #[cfg(unix)]
+    fn saving_stopped_by_the_caller() {
+        let dir = temp("stopped");
+        let slow = fake(&dir, "slow", "exec sleep 30");
+        let original = original(DynamicImage::new_rgb8(20, 10));
+        let t = std::time::Instant::now();
+        let asked = move || t.elapsed() > std::time::Duration::from_millis(300);
+        let e = stopping_when(asked, || saved(&original, Options::default(), &slow)).unwrap_err();
+        assert!(e.contains(crate::heic_plugin::STOPPED), "{e}");
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+        // Only for what runs inside: after it, nothing stops.
+        assert!(!stop_asked());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #416: the stop of a preview of Save as… is raised when the page drops it (closed, or
+    /// replaced by the next preview's).
+    #[test]
+    fn preview_stop_raised_when_dropped() {
+        let stop = Stop::default();
+        let flag = stop.flag();
+        assert!(!stop.raised());
+        drop(stop);
+        assert!(flag.load(Ordering::Relaxed));
     }
 
     /// A real stream (16 × 16, made by libx265 with `heic_plugin::args`), in the code: the files

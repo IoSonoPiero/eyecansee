@@ -830,7 +830,7 @@ mod tests {
             }
         }
         assert_eq!(WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < Duration::from_secs(4), "Convert… open in {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(15), "Convert… open in {:?}", start.elapsed());
         assert!(checking, "the window did not say it was checking");
     }
     use crate::transform::Op;

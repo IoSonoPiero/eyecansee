@@ -587,8 +587,9 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
         }
-        match picture(op, &path, name.clone(), &job).await {
+        match picture(op, &path, name.clone(), &job, p.clone()).await {
             Ok(made) => saved_picture(&p, (&out, &dest, &mut taken), &name, made).await,
+            Err(_) if p.cancel.load(Ordering::Relaxed) => break,
             Err(e) => p.failed.lock().unwrap().push(e),
         }
         p.done.fetch_add(1, Ordering::Relaxed);
@@ -648,8 +649,8 @@ fn too_large(job: &Job, (bytes, size, name): (&[u8], u64, &str), ram: u64) -> Op
 }
 
 /// The picture at `path` (named `name`) after `job`, with its photo's sidecar (#24) and the
-/// layers shown of a drawing: the new name, the content and the size of the original.
-async fn picture(op: &Store, path: &str, name: String, job: &Job) -> Result<(String, Vec<u8>, u64, LeftOut), (&'static str, String)> {
+/// layers shown of a drawing: the new name, the content and the size of the original. Cancel (`p`) also stops a HEIC encoded (#416).
+async fn picture(op: &Store, path: &str, name: String, job: &Job, p: Arc<Progress>) -> Result<(String, Vec<u8>, u64, LeftOut), (&'static str, String)> {
     let bytes = match decodes(job) {
         true => read_decoded(op, path, job).await.map_err(|e| match e {
             crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.clone()),
@@ -661,7 +662,7 @@ async fn picture(op: &Store, path: &str, name: String, job: &Job) -> Result<(Str
     job.shown = job.layers.get(path).cloned();
     let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
     let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
-    let made = tokio::task::spawn_blocking(move || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref()))).await.unwrap_or_else(|e| Err(("batch-failed", e.to_string())));
+    let made = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || p.cancel.load(Ordering::Relaxed), || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref())))).await.unwrap_or_else(|e| Err(("batch-failed", e.to_string())));
     made.map(|(name, data, left)| (name, data, before, left))
 }
 
