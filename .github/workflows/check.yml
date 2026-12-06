@@ -27,6 +27,9 @@ jobs:
   check:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
+    # A stuck test stops the job here, not at GitHub's 6 hours (audit P.5): the longest run
+    # with a cold cache took some 40 minutes.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # Only a warning, never a failure.
@@ -84,6 +87,7 @@ jobs:
   windows:
     if: github.event_name != 'schedule'
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # The same as the release (and its vcpkg cache, readable from main and its pull requests).
@@ -105,6 +109,7 @@ jobs:
   # Known vulnerabilities, licences, banned crates and sources of the crates (deny.toml).
   deny:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
