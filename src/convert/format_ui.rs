@@ -46,6 +46,21 @@ pub(crate) fn format_entry<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, val
     }
 }
 
+/// HEIC remembered but not yet known to be writable when the picture came (`Window::heic_later`):
+/// chosen once FFmpeg writes it, unless the format was changed meanwhile; forgotten when it cannot.
+pub(super) fn heic_when_ready(w: &mut Window, state: crate::heic_write::State) {
+    use crate::heic_write::State;
+    let Some(proposed) = w.heic_later else { return };
+    match state {
+        State::Checking => {}
+        State::Ready if w.options.format == proposed => {
+            w.heic_later = None;
+            w.choose(Format::Heic);
+        }
+        _ => w.heic_later = None,
+    }
+}
+
 /// A slider of whole numbers with its name, its marks and its value.
 fn whole<T: egui::emath::Numeric>(ui: &mut egui::Ui, v: &mut T, range: std::ops::RangeInclusive<T>, label: String) -> egui::Response {
     let marks = crate::ticked::Marks::whole(&range);

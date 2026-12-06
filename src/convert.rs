@@ -74,6 +74,9 @@ pub struct Window {
     /// Opened from the editor with a cover box on the image: the metadata row says when the photo
     /// still records where it was taken (#359).
     pub(crate) covered: bool,
+    /// HEIC was the last format, but FFmpeg was still being tried when the picture came: the
+    /// format proposed instead, which becomes HEIC once it can be written (#415).
+    heic_later: Option<Format>,
 }
 
 /// A number for a picture asked for a page (the editor, Save as…), sent back with it in
@@ -132,6 +135,7 @@ impl Window {
             subtitles: None,
             grabbing: false,
             covered: false,
+            heic_later: None,
         }
     }
 
@@ -204,10 +208,13 @@ impl crate::App {
         }
         // The format of the last Save as…, once the image's size is known (nothing can be chosen
         // before it arrives); a new image keeps the PNG it is named with (issue #104).
-        let last = self.save_as_format.filter(|&f| !w.unsaved && (f != Format::Heic || crate::heic_write::state() == crate::heic_write::State::Ready));
+        let heic = crate::heic_write::state();
+        let last = self.save_as_format.filter(|&f| !w.unsaved && (f != Format::Heic || heic == crate::heic_write::State::Ready));
         if let (None, Ok((o, ..))) = (&w.original, &r) {
             w.options.format = proposed(last, w.options.format, o.image.width().max(o.image.height()));
             w.name = with_ext(&w.name, w.options.format);
+            let waits = !w.unsaved && self.save_as_format == Some(Format::Heic) && heic == crate::heic_write::State::Checking;
+            w.heic_later = waits.then_some(w.options.format);
         }
         w.original = Some(r.map(|(original, preview, size)| {
             if before != Some((original.image.width(), original.image.height())) {
@@ -317,6 +324,9 @@ impl crate::App {
         let Some(mut w) = self.convert.take() else { return };
         let repaint = ctx.clone();
         crate::heic_write::start_probe(move || repaint.request_repaint());
+        if w.heic_later.is_some() {
+            format_ui::heic_when_ready(&mut w, crate::heic_write::state());
+        }
         // A picture that cannot be read: no page, the message in the bar, as in the viewer (a
         // whole page for one line, Piero 20/11). Nothing is lost: nothing was done on it.
         if let Some(Err(e)) = &w.original
@@ -770,6 +780,60 @@ async fn write_free(store: &crate::source::Store, path: &str, data: Vec<u8>) -> 
 mod tests {
     use super::*;
     use crate::transform::Turn;
+
+    /// #415: HEIC remembered, proposed something else while FFmpeg was tried: chosen once it
+    /// writes HEIC, unless the user changed the format; forgotten when it cannot be written.
+    #[test]
+    fn heic_chosen_when_ffmpeg_is_ready() {
+        use crate::heic_write::State;
+        let waiting = || {
+            let mut w = Window::new("a.png".into());
+            w.choose(Format::Jpeg);
+            w.heic_later = Some(Format::Jpeg);
+            w
+        };
+        let mut w = waiting();
+        format_ui::heic_when_ready(&mut w, State::Checking);
+        assert_eq!((w.options.format, w.heic_later), (Format::Jpeg, Some(Format::Jpeg)));
+        format_ui::heic_when_ready(&mut w, State::Ready);
+        assert_eq!((w.options.format, w.heic_later), (Format::Heic, None));
+        assert!(w.name.ends_with(".heic"), "{}", w.name);
+        // The user chose another format meanwhile: it stays.
+        let mut w = waiting();
+        w.choose(Format::Png);
+        format_ui::heic_when_ready(&mut w, State::Ready);
+        assert_eq!((w.options.format, w.heic_later), (Format::Png, None));
+        // No FFmpeg that can: nothing more to wait for.
+        for state in [State::Download, State::Unavailable] {
+            let mut w = waiting();
+            format_ui::heic_when_ready(&mut w, state);
+            assert_eq!((w.options.format, w.heic_later), (Format::Jpeg, None));
+        }
+    }
+
+    /// #415: the first Save as… of a session after one in HEIC, while FFmpeg is still tried (a fake
+    /// one that sleeps): the format proposed is kept as waiting for HEIC, which comes once FFmpeg
+    /// writes it.
+    #[test]
+    #[cfg(unix)]
+    fn heic_remembered_waits_for_the_probe() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
+        if own_folder_with_slow_ffmpeg("convert::tests::heic_remembered_waits_for_the_probe") {
+            return;
+        }
+        let dir = folder("heic-later", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.app.save_as_format = Some(Format::Heic);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(|w| w.read().is_some()), "the picture read");
+        assert_eq!(crate::heic_write::state(), crate::heic_write::State::Checking);
+        let w = h.app.convert.as_mut().unwrap();
+        assert_ne!(w.options.format, Format::Heic);
+        assert_eq!(w.heic_later, Some(w.options.format));
+        format_ui::heic_when_ready(w, crate::heic_write::State::Ready);
+        assert_eq!(w.options.format, Format::Heic);
+    }
 
     /// Save as… from the editor writes in the editor's place under a name free there, checked in
     /// that folder (the grid may list another place): a file already there is never replaced.
