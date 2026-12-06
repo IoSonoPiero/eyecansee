@@ -1381,6 +1381,11 @@ default-app-explain =
     To open a file type with it, right-click a file of that type and choose **Open with > Choose another app**.
     Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
     More in the guide (F1).
+default-app-explain-gone =
+    This copy of EyeCanSee is **not registered in Windows**: its registration is missing. Installing it again puts it back.
+    To open a file type with it, right-click a file of that type and choose **Open with > Choose another app**.
+    Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
+    More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
 convert-format = Format

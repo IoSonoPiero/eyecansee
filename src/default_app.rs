@@ -55,9 +55,11 @@ fn escape(value: &str) -> String {
     value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// The message of `Way::Explain`: how to choose the copy in `folder` from a file.
-pub(crate) fn explain(i18n: &crate::i18n::I18n, folder: &std::path::Path) -> String {
-    i18n.t_args("default-app-explain", &[("folder", &crate::save_dialogs::md(&folder.display().to_string()))])
+/// The message of `Way::Explain`: how to choose `copy`, in `folder`, from a file. The zip copy
+/// writes nothing to the system; another copy had a registration that is gone (audit 6/12 C.4).
+pub(crate) fn explain(i18n: &crate::i18n::I18n, folder: &std::path::Path, copy: Copy) -> String {
+    let id = if copy == Copy::Zip { "default-app-explain" } else { "default-app-explain-gone" };
+    i18n.t_args(id, &[("folder", &crate::save_dialogs::md(&folder.display().to_string()))])
 }
 
 /// Debug only, for the screenshots on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
@@ -109,7 +111,9 @@ impl crate::App {
             },
             Way::Explain => {
                 let exe = std::env::current_exe().unwrap_or_default();
-                (explain(&self.i18n, exe.parent().unwrap_or(&exe)), false)
+                // The debug page on Linux (`debug_shown`) has no copy: the zip copy's message.
+                let copy = crate::desktop_icon::me().map_or(Copy::Zip, |me| me.copy);
+                (explain(&self.i18n, exe.parent().unwrap_or(&exe), copy), false)
             }
         };
         let notice = crate::save_dialogs::Notice::new(self.i18n.t("default-app-title"), text);
@@ -167,9 +171,25 @@ mod tests {
     fn the_message_of_the_zip_copy() {
         let folder = std::path::Path::new(r"C:\Tools\Eye_Can");
         for (lang, steps) in [("en", "**Open with > Choose another app**"), ("it", "**Apri con > Scegli un'altra app**")] {
-            let text = explain(&crate::i18n::I18n::new(lang), folder);
+            let text = explain(&crate::i18n::I18n::new(lang), folder, Copy::Zip);
             assert!(text.contains(&format!("**{}**", crate::save_dialogs::md(r"C:\Tools\Eye_Can"))), "{lang}: {text}");
             assert!(text.contains(steps) && text.contains("**eyecansee.exe**") && text.lines().count() == 4, "{lang}: {text}");
+        }
+    }
+
+    /// Audit 6/12 C.4: a copy from the installer, or the test copy, whose registration is gone
+    /// gets the same steps, without being told it is the zip copy.
+    #[test]
+    fn the_message_of_an_installed_copy_not_registered() {
+        let folder = std::path::Path::new(r"C:\Program Files\EyeCanSee");
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let zip = explain(&i18n, folder, Copy::Zip);
+            for copy in [Copy::Installer, Copy::Test] {
+                let text = explain(&i18n, folder, copy);
+                assert!(!text.to_lowercase().contains("zip"), "{lang}, {copy:?}: {text}");
+                assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), zip.lines().skip(1).collect::<Vec<_>>(), "{lang}, {copy:?}: the same steps");
+            }
         }
     }
 

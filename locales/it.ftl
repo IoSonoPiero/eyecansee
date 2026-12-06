@@ -1394,6 +1394,11 @@ default-app-explain =
     Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
     Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
     Altro nella guida (F1).
+default-app-explain-gone =
+    Questa copia di EyeCanSee **non è registrata in Windows**: la sua registrazione manca. Installarla di nuovo la rimette.
+    Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
+    Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
+    Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
 convert-format = Formato
