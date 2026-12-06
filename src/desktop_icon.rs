@@ -88,7 +88,8 @@ pub(crate) fn target_of(path: &Path, args: &str) -> Target {
 /// The path after `-File`, with or without quotes.
 #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "read by desktop_icon_win.rs"))]
 fn script_of(args: &str) -> Option<PathBuf> {
-    let at = args.to_lowercase().find("-file")? + "-file".len();
+    // Found on the bytes as they are: a lower case copy may be longer, and its places others.
+    let at = args.as_bytes().windows(5).position(|w| w.eq_ignore_ascii_case(b"-file"))? + "-file".len();
     let rest = args[at..].trim_start();
     let path = match rest.strip_prefix('"') {
         Some(quoted) => quoted.split('"').next()?,
@@ -407,6 +408,17 @@ mod tests {
         assert!(!starts_me(&target_of(ps, r#"-File "C:\Other\avvia.ps1""#), &test));
         assert!(!starts_me(&own, &zip), "a script starts only the test copy");
         assert_eq!(target_of(ps, "-Command Get-Date"), Target::Exe(ps.into()));
+    }
+
+    /// Audit 6/12 A.3 (left from 27/11): `-File` was found in the arguments made lower case and cut
+    /// at that place in the arguments as they are; a letter that grows when made lower case ("İ",
+    /// two bytes, three in lower case) moved the place, and the path came out wrong or the cut
+    /// fell inside a letter (a panic in the thread of the shortcuts).
+    #[test]
+    fn a_script_after_letters_that_change_length() {
+        assert_eq!(script_of(r#"-Title İİ -File "C:\P\avvia.ps1""#), Some(r"C:\P\avvia.ps1".into()));
+        assert_eq!(script_of(r"-Title İ -FILE C:\P\avvia.ps1"), Some(r"C:\P\avvia.ps1".into()));
+        assert_eq!(script_of("-Title İİİİ"), None);
     }
 
     /// A free name first; a broken shortcut with the name is replaced; past a working one, "(2)",
