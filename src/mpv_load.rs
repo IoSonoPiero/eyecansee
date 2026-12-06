@@ -29,6 +29,9 @@ pub(crate) struct Api {
     pub(crate) set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     pub(crate) command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
     pub(crate) command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
+    /// Commands as input.conf writes them, several with `;` between them (`Mpv::command_list`);
+    /// in client.h since the first stable API (1.0, mpv 0.4).
+    pub(crate) command_string: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
     pub(crate) wakeup: unsafe extern "C" fn(Handle),
     pub(crate) get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
     pub(crate) wait_event: unsafe extern "C" fn(Handle, f64) -> *const Event,
@@ -282,6 +285,7 @@ fn open(lib: libloading::Library) -> Result<Api, String> {
             set_option_string: sym!("mpv_set_option_string"),
             command: sym!("mpv_command"),
             command_async: sym!("mpv_command_async"),
+            command_string: sym!("mpv_command_string"),
             wakeup: sym!("mpv_wakeup"),
             get_property: sym!("mpv_get_property"),
             wait_event: sym!("mpv_wait_event"),

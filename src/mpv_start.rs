@@ -54,10 +54,16 @@ pub(crate) fn start_tracks(mpv: &Mpv, seek: Option<[String; 3]>) {
         turn_by(mpv, ahead);
     }
     let _ = mpv.command(&["set", "track-auto-selection", "yes"]);
-    // Already "auto", it is set again for mpv to choose now.
-    for track in ["vid", "aid", "sid"] {
-        let _ = mpv.command(&["set", track, "no"]);
-        let _ = mpv.command(&["set", track, "auto"]);
+    // Already "auto", it is set again for mpv to choose now. All in one command: one by one, a
+    // short picture that does not decode reached its end, and mpv paused on its last frame, before
+    // the sound was chosen (a test that failed under load, 6/12). `no-osd`: no message drawn.
+    let tracks = "no-osd set vid no; no-osd set vid auto; no-osd set aid no; no-osd set aid auto; no-osd set sid no; no-osd set sid auto";
+    if let Err(e) = mpv.command_list(tracks) {
+        log!("video: {e}, the tracks set one by one");
+        for track in ["vid", "aid", "sid"] {
+            let _ = mpv.command(&["set", track, "no"]);
+            let _ = mpv.command(&["set", track, "auto"]);
+        }
     }
     // Measured with the system's libmpv 0.41: in case another one chooses nothing this way, the
     // first video and audio tracks (a file never opened silently without a word).

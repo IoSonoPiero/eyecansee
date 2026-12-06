@@ -149,6 +149,16 @@ impl Mpv {
         self.run(args, false)
     }
 
+    /// Several commands as one, written as in input.conf with `;` between them: mpv runs them all
+    /// with no turn of its play loop in between. Unlike `command`, a command written this way puts
+    /// its message on the picture unless it starts with `no-osd` (client.h).
+    pub(crate) fn command_list(&self, commands: &str) -> Result<(), String> {
+        let c = cstr(commands)?;
+        // SAFETY: a C string that outlives the call.
+        let r = unsafe { (self.api.command_string)(self.handle, c.as_ptr()) };
+        if r < 0 { Err(format!("mpv {commands}: error {r}")) } else { Ok(()) }
+    }
+
     /// As `command`, without waiting for mpv to run it (mpv may be busy: a slow phone, #276).
     pub(crate) fn command_async(&self, args: &[&str]) -> Result<(), String> {
         self.run(args, true)
