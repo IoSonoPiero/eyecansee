@@ -348,17 +348,17 @@ impl App {
             let max = ui.available_height() * 0.5;
             // The scroll bar gets its own room: egui's default floating bar is drawn over the
             // rows and hid the last device (a phone's storage wider than the panel).
-            let floating = std::mem::replace(&mut ui.spacing_mut().scroll, egui::style::ScrollStyle::solid());
-            ScrollArea::both().id_salt("devices").max_height(max).auto_shrink([false, true]).show(ui, |ui| {
-                // Mounted devices are local folders: with the local source they are browsed in
-                // the tree; otherwise a click opens the device as a source (also the directly
-                // connected ones, `mtp://`), and from there it is browsed here.
-                for (i, d) in external.iter().enumerate() {
-                    self.device_row(ui, i, d, local);
-                }
-                self.drag_scroll(ui);
+            crate::theme::solid_bars(ui, |ui| {
+                ScrollArea::both().id_salt("devices").max_height(max).auto_shrink([false, true]).show(ui, |ui| {
+                    // Mounted devices are local folders: with the local source they are browsed in
+                    // the tree; otherwise a click opens the device as a source (also the directly
+                    // connected ones, `mtp://`), and from there it is browsed here.
+                    for (i, d) in external.iter().enumerate() {
+                        self.device_row(ui, i, d, local);
+                    }
+                    self.drag_scroll(ui);
+                })
             });
-            ui.spacing_mut().scroll = floating;
             ui.separator();
         }
         // The arrows go through the folders of the open server too (under its name), and Tab into

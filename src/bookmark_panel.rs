@@ -52,31 +52,31 @@ impl App {
         let mut chosen = None;
         let max = ui.available_height() / 3.0;
         // The scroll bar gets its own room, as in the Devices block.
-        let floating = std::mem::replace(&mut ui.spacing_mut().scroll, egui::style::ScrollStyle::solid());
-        ScrollArea::both().id_salt("bookmarks").max_height(max).auto_shrink([false, true]).show(ui, |ui| {
-            for (i, b) in list.iter().enumerate() {
-                let r = leaf_row(ui, icon(&b.address, &self.devices), b.label(), same(&b.address, &here)).on_hover_text(&b.address);
-                if r.clicked() {
-                    log!("panel: bookmark {:?}", b.address);
-                    self.focus = Focus::Bookmarks(i);
-                    chosen = Some(Act::Bookmark(i));
-                }
-                r.context_menu(|ui| {
-                    if let Some(a) = context_menu(ui, self.bookmark_menu(i)) {
-                        chosen = Some(a);
+        crate::theme::solid_bars(ui, |ui| {
+            ScrollArea::both().id_salt("bookmarks").max_height(max).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, b) in list.iter().enumerate() {
+                    let r = leaf_row(ui, icon(&b.address, &self.devices), b.label(), same(&b.address, &here)).on_hover_text(&b.address);
+                    if r.clicked() {
+                        log!("panel: bookmark {:?}", b.address);
+                        self.focus = Focus::Bookmarks(i);
+                        chosen = Some(Act::Bookmark(i));
                     }
-                });
-                if self.focus == Focus::Bookmarks(i) {
-                    let stroke = ui.visuals().selection.stroke;
-                    ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
-                    // Only when arriving from the keyboard, as for the devices.
-                    if std::mem::take(&mut self.bookmarks.scroll_to_row) {
-                        ui.scroll_to_rect(r.rect, None);
+                    r.context_menu(|ui| {
+                        if let Some(a) = context_menu(ui, self.bookmark_menu(i)) {
+                            chosen = Some(a);
+                        }
+                    });
+                    if self.focus == Focus::Bookmarks(i) {
+                        let stroke = ui.visuals().selection.stroke;
+                        ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
+                        // Only when arriving from the keyboard, as for the devices.
+                        if std::mem::take(&mut self.bookmarks.scroll_to_row) {
+                            ui.scroll_to_rect(r.rect, None);
+                        }
                     }
                 }
-            }
+            })
         });
-        ui.spacing_mut().scroll = floating;
         ui.separator();
         if let Some(a) = chosen {
             self.act = Some(a);
