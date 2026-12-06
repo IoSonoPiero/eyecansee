@@ -1,0 +1,267 @@
+//! The engine's side in EyeCanSee, with pretend engines (shell scripts) that answer, fail, hang
+//! or end; and, `#[ignore]`, with the real engine built from `pdf-engine/`.
+
+use super::*;
+
+/// A folder of the test's own, in the temporary folder.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("eyecansee-pdf-engine-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A pretend engine: says hello, reads each request (its path in `$path`) and runs `body`.
+#[cfg(unix)]
+fn fake(name: &str, hello: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = scratch(name).join("engine");
+    let text = format!(
+        "#!/bin/sh\n[ -n \"$1\" ] && exit 0\necho '{hello}'\nwhile read -r cmd a b c; do\n  case $cmd in pages) len=$a;; *) len=$c;; esac\n  path=$(head -c \"$len\")\n  {body}\ndone\n"
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A script just written can be "busy" for a moment while another test's thread starts a
+    // program: wait until it runs.
+    for _ in 0..100 {
+        match Command::new(&script).arg("probe").status() {
+            Ok(_) => break,
+            Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    script
+}
+
+/// Answers a count of 3, and a picture of two pixels: red, blue.
+#[cfg(unix)]
+const GOOD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; esac"#;
+
+fn engine(wait: Duration, idle: Duration) -> &'static Engine {
+    Box::leak(Box::new(Engine::new(wait, idle)))
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Waits up to five seconds for `f`.
+#[cfg(unix)]
+fn soon(f: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    f()
+}
+
+#[cfg(unix)]
+#[test]
+fn answers_come_back() {
+    let program = fake("good", HELLO, GOOD);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/some folder/a file.pdf");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    let image = e.draw(&program, file, 0, 100).unwrap();
+    assert_eq!(image.dimensions(), (2, 1));
+    assert_eq!(image.get_pixel(0, 0).0, [255, 0, 0, 255]);
+    assert_eq!(image.get_pixel(1, 0).0, [0, 0, 255, 255]);
+    // Started once for both.
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_path_arrives_whole() {
+    let program = fake("path", HELLO, r#"echo "error read [$path]""#);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let odd = Path::new("/a b/c\td/è ü.pdf");
+    assert_eq!(e.count(&program, odd), Err(("pdf-error-read".to_string(), "[/a b/c\td/è ü.pdf]".to_string())));
+    // An error about the file leaves the engine open.
+    let pid = e.pid().unwrap();
+    assert!(e.count(&program, odd).is_err());
+    assert_eq!(e.pid(), Some(pid));
+}
+
+#[cfg(unix)]
+#[test]
+fn errors_have_their_ids() {
+    let program = fake("errors", HELLO, r#"echo "error $(basename "$path" .pdf) why""#);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let ask = |name: &str| e.count(&program, Path::new(&format!("/x/{name}.pdf"))).unwrap_err();
+    assert_eq!(ask("password"), ("pdf-error-password".to_string(), "why".to_string()));
+    assert_eq!(ask("page"), ("pdf-error-page".to_string(), "why".to_string()));
+    assert_eq!(ask("open"), ("pdf-error-open".to_string(), "open: why".to_string()));
+    // Something a newer engine says: still an error about the file.
+    assert_eq!(ask("panic").0, "pdf-error-open");
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // A request it did not understand: the engine is started again.
+    assert_eq!(ask("request").0, FAILED);
+    assert_eq!(e.pid(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_crash_is_an_error_and_the_engine_comes_back() {
+    // Ends on drawing, answers counts.
+    let program = fake("crash", HELLO, r#"case $cmd in pages) echo "pages 3";; render) exit 1;; esac"#);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, FAILED);
+    // Not asked again on its own: the same file would end it again.
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_ended_while_idle_is_started_again() {
+    let program = fake("once", HELLO, &format!("{GOOD}; exit 0"));
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    let pid = e.pid().unwrap();
+    // The script ends after its answer; the handle keeps it as a zombie until waited for.
+    assert!(soon(|| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z"))));
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hang_is_a_timeout_and_the_engine_is_ended() {
+    let program = fake("hang", HELLO, r#"case $cmd in pages) echo "pages 3";; render) exec sleep 60;; esac"#);
+    let e = engine(Duration::from_secs(3), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    let pid = e.pid().unwrap();
+    let t = Instant::now();
+    assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, "pdf-error-timeout");
+    assert!(t.elapsed() < Duration::from_secs(10));
+    assert_eq!(e.pid(), None);
+    assert!(!alive(pid), "the hung engine is ended");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_program_is_refused() {
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    let other = fake("other", "eyecansee-pdf-engine 2", GOOD);
+    let (id, detail) = e.count(&other, file).unwrap_err();
+    assert_eq!(id, FAILED);
+    assert!(detail.contains("eyecansee-pdf-engine 2"), "{detail}");
+    assert_eq!(e.pid(), None);
+    let missing = scratch("missing").join("engine");
+    assert_eq!(e.count(&missing, file).unwrap_err().0, FAILED);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_answer_ends_the_engine() {
+    let program = fake("nonsense", HELLO, r#"case $cmd in pages) echo "pages 3";; render) echo "image 99999 1 fake";; esac"#);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, FAILED);
+    assert_eq!(e.pid(), None);
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_idle_engine_is_closed() {
+    let program = fake("idle", HELLO, GOOD);
+    let e = engine(Duration::from_secs(5), Duration::from_millis(400));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    assert!(soon(|| e.pid().is_none()), "closed after the idle time");
+    // And opened again when asked.
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn requests_from_many_threads_take_turns() {
+    let program = fake("turns", HELLO, &format!("sleep 0.02; {GOOD}"));
+    let e = engine(Duration::from_secs(10), Duration::from_secs(60));
+    let threads: Vec<_> = (0..6)
+        .map(|i| {
+            let program = program.clone();
+            std::thread::spawn(move || if i % 2 == 0 { e.count(&program, Path::new("/x/a.pdf")).map(|_| ()) } else { e.draw(&program, Path::new("/x/a.pdf"), 0, 10).map(|_| ()) })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap().unwrap();
+    }
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn engine_errors_become_ids() {
+    assert_eq!(error_id("read", "gone".into()), ("pdf-error-read".to_string(), "gone".to_string()));
+    assert_eq!(error_id("timeout", "20 s".into()).0, "pdf-error-timeout");
+    assert_eq!(error_id("size", String::new()), ("pdf-error-open".to_string(), "size".to_string()));
+}
+
+#[test]
+fn what_the_engine_says_is_read() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let talk: &[u8] = b"eyecansee-pdf-engine 1\npages 4\nimage 1 1 hayro\n\x01\x02\x03\x04error page 9\nimage 2 2 x\n\x00";
+    listen(talk, &tx);
+    let said: Vec<Said> = rx.try_iter().collect();
+    assert!(matches!(said[0], Said::Ready));
+    assert!(matches!(said[1], Said::Answer(Answer::Pages(4))));
+    assert!(matches!(&said[2], Said::Answer(Answer::Image(i)) if i.as_raw() == &[1, 2, 3, 4]));
+    assert!(matches!(&said[3], Said::Error(c, d) if c == "page" && d == "9"));
+    assert!(matches!(&said[4], Said::Gone(why) if why.contains("cut short")));
+    assert_eq!(said.len(), 5);
+}
+
+/// A PDF of `n` A4 pages, blank.
+fn blank_pdf(n: usize) -> Vec<u8> {
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + i)).collect();
+    let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" "))];
+    objects.extend((0..n).map(|_| "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".to_string()));
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    pdf
+}
+
+#[test]
+#[ignore = "needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE=<its program>"]
+fn pdf_engine_live() {
+    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else {
+        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
+        return;
+    };
+    let dir = scratch("live");
+    let pdf = dir.join("two pages.pdf");
+    std::fs::write(&pdf, blank_pdf(2)).unwrap();
+    let e = engine(WAIT, IDLE);
+    assert_eq!(e.count(&program, &pdf).unwrap(), 2);
+    let page = e.draw(&program, &pdf, 1, 300).unwrap();
+    assert_eq!(page.dimensions(), (212, 300));
+    assert!(page.pixels().all(|p| p.0 == [255, 255, 255, 255]), "a blank page is white");
+    assert_eq!(e.draw(&program, &pdf, 2, 300).unwrap_err().0, "pdf-error-page");
+    std::fs::write(dir.join("junk.pdf"), b"not a PDF").unwrap();
+    assert_eq!(e.count(&program, &dir.join("junk.pdf")).unwrap_err().0, "pdf-error-open");
+    assert_eq!(e.count(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

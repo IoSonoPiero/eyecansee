@@ -119,6 +119,12 @@ pub const OCCT: Option<Component> = Some(Component {
     shown: "1.1",
 });
 
+/// The PDF engine (`pdf_engine.rs`, `pdf-engine/`): our program with PDFium next to it, kind
+/// `pdf-engine`, file `eyecansee-pdf-engine`. Not published yet: the add-on's entry comes with
+/// its archive.
+#[cfg(feature = "pdf")]
+pub const PDF: Option<Component> = None;
+
 /// The additional formats: ImageMagick, on Windows only (`magick_win.rs`, #389); elsewhere it
 /// comes with the program.
 #[cfg(not(all(windows, feature = "magick")))]

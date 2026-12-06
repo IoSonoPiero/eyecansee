@@ -2799,3 +2799,10 @@ tip-subtitles-text =
     - The subtitles' button in the bar under the video picks another track or turns them off; **V** turns them off and on.
     - A `.srt`, `.ass` or `.vtt` file beside the video, with the same name, is a track too.
     - With the audio in two languages, the button beside it picks one.
+# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
+pdf-engine-failed = The PDF engine stopped working: { $detail }
+pdf-error-read = The PDF cannot be read: { $detail }
+pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF ({ $detail }).
+pdf-error-password = The PDF is protected by a password.
+pdf-error-page = This page is not in the PDF.
+pdf-error-timeout = The PDF page took too long to draw.

@@ -1,29 +1,321 @@
 //! PDF pages through the PDF engine (#396): a program of ours downloaded as an add-on
-//! (`component::PDF`), with PDFium and, for the files PDFium cannot open, hayro. It runs on its
-//! own, so a file that crashes it does not bring EyeCanSee down. Off in the public packages until
-//! it is finished (feature `pdf`).
+//! (`component::PDF`, `pdf-engine/` in the repository), with PDFium and, for the files PDFium
+//! cannot open, hayro. It runs on its own, so a file that crashes it does not bring EyeCanSee
+//! down. Off in the public packages until it is finished (feature `pdf`).
+//!
+//! The engine is started at the first request and kept open while PDFs are asked for: it is
+//! closed after `IDLE` without requests, and started again at the next one if it ended. One
+//! request at a time; the others wait their turn. What they say to each other is written in
+//! `pdf-engine/src/protocol.rs`.
 //!
 //! The functions block: they are called from the loader's threads, with the path of a local file
 //! (one from a phone or a server goes to a temporary copy first, as for the CAD engine). Errors
 //! are `(Fluent id, detail)`.
 #![allow(dead_code, reason = "called by the grid and the viewer, still to come (#396)")]
 
-use std::path::Path;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
+/// The engine did not start, ended halfway or answered nonsense.
+const FAILED: &str = "pdf-engine-failed";
+/// The first line of the engine (`protocol::HELLO`): the version of what they say to each other.
+const HELLO: &str = "eyecansee-pdf-engine 1";
+/// The longest side of a page the engine draws (its `pages::MAX_SIDE`): a larger answer is wrong.
+const MAX_SIDE: u32 = 8192;
+/// The errors about the file itself: the engine is fine and stays open.
+const FILE_ERRORS: [&str; 4] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page"];
 
-/// The engine is installed and can be used.
+/// How long a request may take: the engine gives up on a page after 20 s, this is the margin.
+const WAIT: Duration = Duration::from_secs(30);
+/// How long the engine stays open without requests.
+const IDLE: Duration = Duration::from_secs(60);
+/// How long the engine has to say it is there.
+const START: Duration = Duration::from_secs(10);
+
+/// The engine's program: `EYECANSEE_PDF_ENGINE` (to try a build), otherwise the add-on.
+fn program() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("EYECANSEE_PDF_ENGINE") {
+        return Some(PathBuf::from(p));
+    }
+    crate::component::PDF.and_then(|c| crate::component::on_disk(&c))
+}
+
+/// The engine is installed and can be used. Asked at every frame: from memory, the disk looked
+/// at again only after a download (`component::Presence`).
 pub(crate) fn available() -> bool {
-    false
+    static THERE: crate::component::Presence = crate::component::Presence::new();
+    THERE.get(|| program().is_some())
+}
+
+fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| Engine::new(WAIT, IDLE))
+}
+
+fn missing() -> (String, String) {
+    (MISSING.to_string(), String::new())
 }
 
 /// How many pages the PDF at `path` has.
-pub(crate) fn page_count(_path: &Path) -> Result<u32, (String, String)> {
-    Err((MISSING.to_string(), String::new()))
+pub(crate) fn page_count(path: &Path) -> Result<u32, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().count(&program, path)
 }
 
 /// Page `page` (from 0) of the PDF at `path`, at most `max_side` pixels on its longer side.
-pub(crate) fn render(_path: &Path, _page: u32, _max_side: u32) -> Result<image::RgbaImage, (String, String)> {
-    Err((MISSING.to_string(), String::new()))
+pub(crate) fn render(path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().draw(&program, path, page, max_side)
 }
+
+fn failed(detail: impl std::fmt::Display) -> (String, String) {
+    (FAILED.to_string(), detail.to_string())
+}
+
+/// What the engine says, as its reader passes it on.
+enum Said {
+    Ready,
+    Answer(Answer),
+    /// `error <code> <detail>`.
+    Error(String, String),
+    /// It ended, or said something that is not in the protocol: it is not listened to any more.
+    Gone(String),
+}
+
+enum Answer {
+    Pages(u32),
+    Image(image::RgbaImage),
+}
+
+/// The engine while it runs.
+struct Running {
+    program: PathBuf,
+    child: Child,
+    input: ChildStdin,
+    said: Receiver<Said>,
+    last: Instant,
+    /// Which start this is: the idle closer of an earlier one leaves it alone.
+    start: u64,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Our own child, by its handle: nothing else is stopped.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub(crate) struct Engine {
+    running: Mutex<Option<Running>>,
+    starts: std::sync::atomic::AtomicU64,
+    wait: Duration,
+    idle: Duration,
+}
+
+impl Engine {
+    pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
+        Engine { running: Mutex::new(None), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+    }
+
+    fn count(&'static self, program: &Path, path: &Path) -> Result<u32, (String, String)> {
+        match self.ask(program, "pages", path)? {
+            Answer::Pages(n) => Ok(n),
+            Answer::Image(_) => Err(failed("an image instead of a count")),
+        }
+    }
+
+    fn draw(&'static self, program: &Path, path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
+        match self.ask(program, &format!("render {page} {max_side}"), path)? {
+            Answer::Image(i) => Ok(i),
+            Answer::Pages(_) => Err(failed("a count instead of an image")),
+        }
+    }
+
+    /// Sends `words` and `path` to the engine `program` (started if needed) and waits for its
+    /// answer. An engine that ended between two requests is started again and asked again; one
+    /// that ends on this request is not (the same file would end it again): the next request
+    /// starts it.
+    fn ask(&'static self, program: &Path, words: &str, path: &Path) -> Result<Answer, (String, String)> {
+        let raw = path_bytes(path)?;
+        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Another program (the add-on was updated) or an engine that has ended: a new one.
+        if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
+            *running = None;
+        }
+        let mut sent = false;
+        for _ in 0..2 {
+            if running.is_none() {
+                *running = Some(self.start(program)?);
+            }
+            let r = running.as_mut().expect("started");
+            if send(&mut r.input, words, &raw).is_ok() {
+                sent = true;
+                break;
+            }
+            *running = None;
+        }
+        if !sent {
+            return Err(failed("the engine does not take requests"));
+        }
+        let r = running.as_mut().expect("started");
+        let said = r.said.recv_timeout(self.wait);
+        r.last = Instant::now();
+        let result = match said {
+            Ok(Said::Answer(a)) => return Ok(a),
+            Ok(Said::Error(code, detail)) => Err(error_id(&code, detail)),
+            Ok(Said::Ready) => Err(failed("said hello twice")),
+            Ok(Said::Gone(why)) => Err(failed(why)),
+            Err(RecvTimeoutError::Timeout) => Err(("pdf-error-timeout".to_string(), self.wait.as_secs().to_string())),
+            Err(RecvTimeoutError::Disconnected) => Err(failed("the engine ended")),
+        };
+        // After anything but an error about the file (a timeout, an engine gone), a new engine.
+        if !matches!(&result, Err((id, _)) if FILE_ERRORS.contains(&id.as_str())) {
+            *running = None;
+        }
+        result
+    }
+
+    /// Starts `program` and waits for its hello; then a thread closes it once idle.
+    fn start(&'static self, program: &Path) -> Result<Running, (String, String)> {
+        let mut cmd = Command::new(program);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = cmd.spawn().map_err(|e| failed(format!("{}: {e}", program.display())))?;
+        let (input, output) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
+        let (tx, said) = std::sync::mpsc::channel();
+        let start = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let mut r = Running { program: program.to_path_buf(), child, input, said, last: Instant::now(), start };
+        std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
+        match r.said.recv_timeout(START) {
+            Ok(Said::Ready) => {}
+            Ok(Said::Gone(why)) => return Err(failed(why)),
+            _ => return Err(failed("the engine did not say hello")),
+        }
+        r.last = Instant::now();
+        std::thread::Builder::new().name("pdf-engine-idle".into()).spawn(move || self.close_when_idle(start)).map_err(failed)?;
+        Ok(r)
+    }
+
+    /// Closes the engine of start `start` once it has had no request for `idle`; returns when it
+    /// is closed or another engine took its place.
+    fn close_when_idle(&self, start: u64) {
+        loop {
+            std::thread::sleep((self.idle / 4).clamp(Duration::from_millis(20), Duration::from_secs(5)));
+            let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match running.as_ref() {
+                Some(r) if r.start == start => {
+                    if r.last.elapsed() >= self.idle {
+                        *running = None;
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// The engine's process, while it runs.
+    #[cfg(test)]
+    fn pid(&self) -> Option<u32> {
+        self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|r| r.child.id())
+    }
+}
+
+/// The Fluent id of the engine's error `code`.
+fn error_id(code: &str, detail: String) -> (String, String) {
+    let id = match code {
+        "read" => "pdf-error-read",
+        "password" => "pdf-error-password",
+        "page" => "pdf-error-page",
+        "timeout" => "pdf-error-timeout",
+        // The engine did not understand: what follows may be out of step, a new engine next time.
+        "request" => return failed(format!("request: {detail}")),
+        // open, size, panic and what a newer engine may say.
+        _ => return ("pdf-error-open".to_string(), if detail.is_empty() { code.to_string() } else { format!("{code}: {detail}") }),
+    };
+    (id.to_string(), detail)
+}
+
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> Result<Vec<u8>, (String, String)> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(path.as_os_str().as_bytes().to_vec())
+}
+
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> Result<Vec<u8>, (String, String)> {
+    path.to_str().map(|s| s.as_bytes().to_vec()).ok_or_else(|| ("pdf-error-read".to_string(), path.display().to_string()))
+}
+
+fn send(input: &mut ChildStdin, words: &str, path: &[u8]) -> std::io::Result<()> {
+    let mut request = format!("{words} {}\n", path.len()).into_bytes();
+    request.extend_from_slice(path);
+    input.write_all(&request)?;
+    input.flush()
+}
+
+/// Reads what the engine says and passes it on, until it ends or says something wrong.
+fn listen(mut output: impl BufRead, tx: &Sender<Said>) {
+    let mut line = String::new();
+    let hello = output.read_line(&mut line).is_ok_and(|_| line.trim_end() == HELLO);
+    let said = if hello { Said::Ready } else { Said::Gone(format!("not the PDF engine this EyeCanSee knows: {:?}", line.trim_end())) };
+    if tx.send(said).is_err() || !hello {
+        return;
+    }
+    loop {
+        let said = next(&mut output);
+        let gone = matches!(said, Said::Gone(_));
+        if tx.send(said).is_err() || gone {
+            return;
+        }
+    }
+}
+
+/// The next thing the engine says.
+fn next(output: &mut impl BufRead) -> Said {
+    let mut line = String::new();
+    match output.read_line(&mut line) {
+        Ok(0) => return Said::Gone("the engine ended".into()),
+        Err(e) => return Said::Gone(e.to_string()),
+        Ok(_) => {}
+    }
+    let line = line.trim_end_matches('\n');
+    let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let mut words = rest.split(' ');
+    let mut num = || words.next().and_then(|w| w.parse::<u32>().ok());
+    match kind {
+        "pages" => match num() {
+            Some(n) => Said::Answer(Answer::Pages(n)),
+            None => Said::Gone(format!("bad answer {line:?}")),
+        },
+        "image" => match (num(), num()) {
+            (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
+                let mut rgba = vec![0; w as usize * h as usize * 4];
+                match output.read_exact(&mut rgba) {
+                    Ok(()) => Said::Answer(Answer::Image(image::RgbaImage::from_raw(w, h, rgba).expect("sized"))),
+                    Err(e) => Said::Gone(format!("image cut short: {e}")),
+                }
+            }
+            _ => Said::Gone(format!("bad image size {line:?}")),
+        },
+        "error" => {
+            let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
+            Said::Error(code.to_string(), detail.to_string())
+        }
+        _ => Said::Gone(format!("bad answer {line:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests;
