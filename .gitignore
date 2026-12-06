@@ -3,3 +3,5 @@
 /notes/
 # Personal Claude Code instructions of each computer (they import the private notes).
 /CLAUDE.local.md
+# The PDF engine (pdf-engine/), when built in its own folder.
+/pdf-engine/target

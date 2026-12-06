@@ -1,0 +1,30 @@
+# The PDF engine (#396): a program of its own, shipped as an add-on that EyeCanSee downloads when
+# needed (`component::PDF`), never inside EyeCanSee's packages. It is not a member of EyeCanSee's
+# package: it has its own Cargo.lock, and EyeCanSee's build, `flatpak/cargo-sources.json` and
+# packages do not see it (the empty [workspace] below keeps cargo from looking further up).
+[package]
+name = "eyecansee-pdf-engine"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/IoSonoPiero/eyecansee"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Kept as a fallback, inside the program: opens files that PDFium does not (pure Rust, no unsafe).
+hayro = "=0.9.0"
+# PDFium is loaded at run time from the program's own folder (libpdfium.so, pdfium.dll), the
+# build of bblanchon/pdfium-binaries chromium/8193; API 8179 is the latest this version knows.
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+
+[profile.release]
+strip = true
+
+# The add-on's build: whole-program optimisation, as EyeCanSee's packages.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

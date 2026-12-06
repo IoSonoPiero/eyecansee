@@ -1,0 +1,190 @@
+//! Opening PDFs and drawing their pages: PDFium first, hayro when PDFium cannot open the file or
+//! draw the page (or is not there). The last files opened stay open, so the pages of the one in
+//! the viewer do not read it again.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::{LoadPdfError, Pdf};
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use pdfium_render::prelude::*;
+
+use crate::protocol::{Answer, Code};
+
+/// The longest side of a page drawn, whatever is asked (as EyeCanSee's `decode::MAX_SIDE`).
+pub const MAX_SIDE: u32 = 8192;
+/// The largest file opened: it is read whole into memory.
+const MAX_FILE: u64 = 1 << 30;
+/// Files kept open.
+const KEPT: usize = 3;
+
+/// A file, as it was when opened: a file changed since is opened again.
+#[derive(Clone, PartialEq)]
+struct Key {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// An open file: by PDFium, and by hayro once needed.
+struct Doc {
+    key: Key,
+    pdfium: Option<PdfDocument<'static>>,
+    hayro: Option<Pdf>,
+}
+
+pub struct Pages {
+    pdfium: Option<&'static Pdfium>,
+    open: Vec<Doc>,
+}
+
+impl Pages {
+    /// With PDFium from `dir` (its `libpdfium.so` or `pdfium.dll`), or hayro alone when it is not
+    /// there or does not load.
+    pub fn new(dir: Option<&Path>) -> Self {
+        let pdfium = dir.and_then(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)).ok());
+        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new() }
+    }
+
+    #[cfg(test)]
+    pub fn has_pdfium(&self) -> bool {
+        self.pdfium.is_some()
+    }
+
+    /// Forgets the open files (after a panic, which may have left one half done).
+    pub fn forget(&mut self) {
+        self.open.clear();
+    }
+
+    pub fn count(&mut self, path: &Path) -> Answer {
+        let doc = match self.doc(path) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let n = match (&doc.pdfium, &doc.hayro) {
+            (Some(p), _) => u32::try_from(p.pages().len()).unwrap_or(0),
+            (None, Some(h)) => u32::try_from(h.pages().len()).unwrap_or(u32::MAX),
+            (None, None) => 0,
+        };
+        Answer::Pages(n)
+    }
+
+    pub fn render(&mut self, path: &Path, page: u32, max_side: u32) -> Answer {
+        let doc = match self.doc(path) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let side = max_side.clamp(1, MAX_SIDE) as f32;
+        let mut first = None;
+        if let Some(p) = &doc.pdfium {
+            match pdfium_page(p, page, side) {
+                Ok(a) => return a,
+                // A page PDFium has not got, hayro has not either.
+                Err(e @ Answer::Error(Code::Page | Code::Size, _)) => return e,
+                Err(e) => first = Some(e),
+            }
+            if doc.hayro.is_none() {
+                doc.hayro = open_hayro(&doc.key.path).ok();
+            }
+        }
+        match &doc.hayro {
+            Some(h) => hayro_page(h, page, side).unwrap_or_else(|e| first.unwrap_or(e)),
+            None => first.unwrap_or_else(|| Answer::Error(Code::Open, String::new())),
+        }
+    }
+
+    /// The file at `path`, opened now or kept from before (moved to the end of `open`).
+    fn doc(&mut self, path: &Path) -> Result<&mut Doc, Answer> {
+        let meta = std::fs::metadata(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
+        if meta.len() > MAX_FILE {
+            return Err(Answer::Error(Code::Size, format!("{} bytes", meta.len())));
+        }
+        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok() };
+        if let Some(i) = self.open.iter().position(|d| d.key == key) {
+            let d = self.open.remove(i);
+            self.open.push(d);
+        } else {
+            let d = self.open_doc(key)?;
+            if self.open.len() >= KEPT {
+                self.open.remove(0);
+            }
+            self.open.push(d);
+        }
+        Ok(self.open.last_mut().expect("just pushed"))
+    }
+
+    fn open_doc(&self, key: Key) -> Result<Doc, Answer> {
+        let data = std::fs::read(&key.path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
+        let mut first = None;
+        if let Some(p) = self.pdfium {
+            match p.load_pdf_from_byte_vec(data, None) {
+                Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None }),
+                Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
+                    first = Some(Answer::Error(Code::Password, String::new()));
+                }
+                Err(e) => first = Some(Answer::Error(Code::Open, format!("PDFium: {e:?}"))),
+            }
+        }
+        // PDFium kept the bytes it was given: read again for hayro (rare: PDFium opens nearly all).
+        match open_hayro(&key.path) {
+            Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h) }),
+            Err(e) => Err(match (first, e) {
+                (Some(f @ Answer::Error(Code::Password, _)), _) | (_, f @ Answer::Error(Code::Password, _)) => f,
+                (Some(f), _) => f,
+                (None, e) => e,
+            }),
+        }
+    }
+}
+
+fn open_hayro(path: &Path) -> Result<Pdf, Answer> {
+    let data = std::fs::read(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
+    Pdf::new(data).map_err(|e| match e {
+        LoadPdfError::Decryption(hayro::hayro_syntax::DecryptionError::PasswordProtected) => Answer::Error(Code::Password, String::new()),
+        e => Answer::Error(Code::Open, format!("hayro: {e:?}")),
+    })
+}
+
+/// The size in pixels of a page of `w` × `h` points drawn at most `side` pixels on its longer side.
+pub fn fit(w: f32, h: f32, side: f32) -> Result<(u32, u32), Answer> {
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return Err(Answer::Error(Code::Size, format!("page of {w} × {h} points")));
+    }
+    let scale = side / w.max(h);
+    let px = |v: f32| ((v * scale).round() as u32).clamp(1, MAX_SIDE);
+    Ok((px(w), px(h)))
+}
+
+fn pdfium_page(doc: &PdfDocument, page: u32, side: f32) -> Result<Answer, Answer> {
+    let index = i32::try_from(page).ok().filter(|i| *i < doc.pages().len());
+    let Some(index) = index else { return Err(Answer::Error(Code::Page, format!("{page}"))) };
+    let p = doc.pages().get(index).map_err(|e| Answer::Error(Code::Open, format!("PDFium: {e:?}")))?;
+    // Already turned by the page's /Rotate.
+    let (width, height) = fit(p.width().value, p.height().value, side)?;
+    let cfg = PdfRenderConfig::new().set_target_width(width as i32).set_target_height(height as i32).render_form_data(true).render_annotations(true);
+    let bitmap = p.render_with_config(&cfg).map_err(|e| Answer::Error(Code::Open, format!("PDFium: {e:?}")))?;
+    let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
+    image(width, height, "pdfium", bitmap.as_rgba_bytes())
+}
+
+fn hayro_page(pdf: &Pdf, page: u32, side: f32) -> Result<Answer, Answer> {
+    let p = pdf.pages().get(page as usize).ok_or_else(|| Answer::Error(Code::Page, format!("{page}")))?;
+    let (w, h) = p.render_dimensions();
+    let (width, height) = fit(w, h, side)?;
+    // hayro cuts the size it draws to whole pixels downwards: half a pixel more on each side
+    // keeps the size `fit` chose, also the one pixel of a very thin page.
+    let (x_scale, y_scale) = ((width as f32 + 0.5) / w, (height as f32 + 0.5) / h);
+    let px = hayro::render(p, &RenderCache::new(), &InterpreterSettings::default(), &RenderSettings::default(), &PixmapSettings { x_scale, y_scale, bg_color: WHITE });
+    // On a white background every pixel is opaque: premultiplied is the same as straight.
+    let rgba = px.data().iter().flat_map(|c| [c.r, c.g, c.b, c.a]).collect();
+    image(u32::from(px.width()), u32::from(px.height()), "hayro", rgba)
+}
+
+fn image(width: u32, height: u32, engine: &'static str, rgba: Vec<u8>) -> Result<Answer, Answer> {
+    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+        return Err(Answer::Error(Code::Size, format!("{width} × {height}, {} bytes", rgba.len())));
+    }
+    Ok(Answer::Image { width, height, engine, rgba })
+}
