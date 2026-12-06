@@ -23,7 +23,9 @@ pub(crate) fn date(i18n: &I18n, modified: &str) -> Option<String> {
 }
 
 /// 850 KB, 3.9 MB, 6.1 GB (1024-based, the language's decimal separator): GB from where MB would
-/// be "1024.0 MB" (G1: a 2 GB video was "2048.0 MB").
+/// be "1024.0 MB" (G1: a 2 GB video was "2048.0 MB"). The one function that writes the size of
+/// a file or of a download (MB2: FFmpeg was "67 MB" where it was offered, in megabytes of a
+/// million bytes, and "64.2 MB" in the Options); the limits in the texts are in the same unit.
 pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
     let kb = bytes as f64 / 1024.0;
     if kb / 1024.0 >= 1023.95 {

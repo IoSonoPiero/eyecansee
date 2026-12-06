@@ -487,11 +487,6 @@ pub(crate) fn button_id<'a>(c: &Component, download: &'a str, update: &'a str) -
     dir().map_or(download, |d| button_id_in(&d, c, download, update))
 }
 
-/// The size of its download as the windows that offer it say it: whole megabytes of a million bytes.
-pub(crate) fn megabytes(c: &Component, i18n: &crate::i18n::I18n) -> String {
-    format!("{} {}", c.size / 1_000_000, i18n.t("unit-mb"))
-}
-
 fn button_id_in<'a>(dir: &Path, c: &Component, download: &'a str, update: &'a str) -> &'a str {
     if !dir.join(folder(c)).join(c.file).is_file() && older_in(dir, c) { update } else { download }
 }
@@ -531,13 +526,22 @@ mod tests {
         assert_eq!(left, ["ffmpeg-8", "libmpv-0.42.0-2", "part-x"]);
     }
 
-    /// The size offered with a download, its unit from the language files (audit 1.18).
+    /// MB2: the sizes of the add-ons written in the guide and in the README are the ones the
+    /// program shows (`human::size`, the only function that writes a size), for the system the
+    /// test runs on: the CI runs both. A component made again changes them here too.
     #[test]
-    fn megabytes_said() {
-        let c = super::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 123_456_789, shown: "1" };
-        for lang in ["en", "it"] {
-            assert_eq!(super::megabytes(&c, &crate::i18n::I18n::new(lang)), "123 MB");
+    fn sizes_in_the_guide_are_the_ones_shown() {
+        let (os, i18n) = (if cfg!(windows) { "Windows" } else { "Linux" }, crate::i18n::I18n::new);
+        let said = |lang: &str, c: Option<super::Component>, on: &str| format!("{} {on} {os}", crate::human::size(&i18n(lang), c.unwrap().size));
+        for (page, text) in [("README.md", include_str!("../README.md")), ("docs/video-formats.md", include_str!("../docs/video-formats.md"))] {
+            assert!(text.contains(&said("en", super::FFMPEG, "on")), "{page}: FFmpeg is {}", said("en", super::FFMPEG, "on"));
         }
+        let engine = said("en", super::OCCT, "on");
+        assert!(include_str!("../docs/help/en/formats.md").contains(&engine), "formats.md: the CAD engine is {engine}");
+        let engine = said("it", super::OCCT, "su");
+        assert!(include_str!("../docs/help/it/formats.md").contains(&engine), "it/formats.md: the CAD engine is {engine}");
+        #[cfg(not(windows))]
+        assert!(include_str!("../README.md").contains(&format!("its video engine ({})", crate::human::size(&i18n("en"), super::VIDEO.unwrap().size))));
     }
 
     /// Piero, 23/11/2026: with an older version downloaded, the buttons say Update, not Download;

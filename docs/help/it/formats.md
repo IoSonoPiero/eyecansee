@@ -79,7 +79,7 @@ Mostrati nella griglia come immagine e nel visore in 3D, disegnati dalla scheda 
 | AMF (anche compresso in zip, costellazioni, colori) | amf | `roxmltree` |
 | VRML 97 e X3D (XML e classico, anche compressi con gzip; file inclusi accanto; insiemi di linee e di punti, testi) | wrl, wrz, x3d, x3dv, x3dz, x3dvz | EyeCanSee, `roxmltree` |
 
-STEP, IGES e BREP richiedono il motore CAD, un componente aggiuntivo da scaricare una volta sola (8 MB su Windows, 11 MB su Linux): vedi [Componenti aggiuntivi](components.md).
+STEP, IGES e BREP richiedono il motore CAD, un componente aggiuntivo da scaricare una volta sola (7,5 MB su Windows, 10,7 MB su Linux): vedi [Componenti aggiuntivi](components.md).
 
 ### Disegni CAD
 

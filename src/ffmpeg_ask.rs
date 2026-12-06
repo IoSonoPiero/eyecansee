@@ -43,9 +43,10 @@ fn text_of(status: &Status) -> (&'static str, bool) {
     }
 }
 
-/// What the window says: `id` with the size of the download, where one is offered.
+/// What the window says: `id` with the size of the download, where one is offered, as the
+/// Options say it (`human::size`).
 fn message(i18n: &crate::i18n::I18n, id: &str, component: Option<crate::component::Component>) -> String {
-    let size = component.map_or(String::new(), |c| crate::component::megabytes(&c, i18n));
+    let size = component.map_or(String::new(), |c| crate::human::size(i18n, c.size));
     i18n.t_args(id, &[("size", &size)])
 }
 
@@ -172,6 +173,22 @@ mod tests {
         let lacks = Status::Lacks { found: "8.1".into(), missing: "HEVC".into() };
         for status in [Status::Missing, old, lacks, Status::Ready(Source::System, "8.1".into())] {
             assert_eq!(text_of(&status), ("turn-video-need-ffmpeg", true), "{status:?}");
+        }
+    }
+
+    /// MB2: the question says the size of FFmpeg as the Options and the first-start window do
+    /// (`human::size`). Before, whole megabytes of a million bytes: "67 MB" here and "64.2 MB"
+    /// in the Options for the same download (winvm, 6/12/2026).
+    #[test]
+    fn size_said_as_in_the_options() {
+        let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
+        for (lang, size) in [("en", "(64.2 MB)"), ("it", "(64,2 MB)")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for id in ["heic-need-ffmpeg", "turn-video-need-ffmpeg"] {
+                let text = message(&i18n, id, Some(c));
+                assert!(text.contains(size), "{lang} {id}: {text}");
+                assert!(text.contains(&crate::human::size(&i18n, c.size)), "{lang} {id}: {text}");
+            }
         }
     }
 

@@ -229,10 +229,10 @@ fn container_codec_rows(ui: &mut egui::Ui, v: &mut VideoForm, probe: &crate::ffm
 }
 
 /// What the Convert window says where no FFmpeg can be used here, by what `ffmpeg::status`
-/// says, with the size of the download.
+/// says, with the size of the download as the Options say it (`human::size`).
 fn need_text(i18n: &I18n, status: &crate::engine::Status, c: &crate::component::Component) -> String {
     use crate::engine::Status;
-    let size = crate::component::megabytes(c, i18n);
+    let size = crate::human::size(i18n, c.size);
     match status {
         Status::SystemOnly => i18n.t("batch-video-system-only"),
         Status::TooOld { found, required } => i18n.t_args("batch-video-old-ffmpeg", &[("found", found), ("required", required), ("size", &size)]),
@@ -243,7 +243,7 @@ fn need_text(i18n: &I18n, status: &crate::engine::Status, c: &crate::component::
 
 /// What it says where the downloaded FFmpeg would do better than the system's.
 fn better_text(i18n: &I18n, c: &crate::component::Component) -> String {
-    i18n.t_args("batch-video-better-ffmpeg", &[("size", &crate::component::megabytes(c, i18n))])
+    i18n.t_args("batch-video-better-ffmpeg", &[("size", &crate::human::size(i18n, c.size))])
 }
 
 /// No usable FFmpeg on this computer (none, too old, or without the phones' decoders): what it is, its size and the button;
@@ -300,6 +300,28 @@ pub(crate) fn download_button(ui: &mut egui::Ui, download: &Slot, i18n: &I18n, c
                 crate::error_bar::inline(ui, &i18n.t_args("batch-video-download-failed", &[("detail", &crate::update::error_detail(i18n, &e))]));
             }
             (false, Some(ui.button(i18n.t(crate::component::button_id(&c, "batch-video-download", "batch-video-update")))))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Status;
+
+    /// MB2: every sentence of Convert that offers FFmpeg says its size as the Options do
+    /// (`human::size`), not in whole megabytes of a million bytes ("67 MB" for "64.2 MB").
+    #[test]
+    fn ffmpeg_size_said_as_in_the_options() {
+        let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
+        let old = Status::TooOld { found: "4.4".into(), required: "6.1" };
+        let lacks = Status::Lacks { found: "8.1".into(), missing: "HEVC".into() };
+        for (lang, size) in [("en", "(64.2 MB)"), ("it", "(64,2 MB)")] {
+            let i18n = I18n::new(lang);
+            for text in [need_text(&i18n, &Status::Missing, &c), need_text(&i18n, &old, &c), need_text(&i18n, &lacks, &c), better_text(&i18n, &c)] {
+                assert!(text.contains(size), "{lang}: {text}");
+            }
+            assert!(!need_text(&i18n, &Status::SystemOnly, &c).contains("MB"), "{lang}");
         }
     }
 }
