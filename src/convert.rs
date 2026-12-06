@@ -1331,9 +1331,11 @@ mod tests {
     /// the viewer is still on it, is drawn as it was turned, never as it is on disk; it is not
     /// "Changed, not saved", Save is off, and closing asks nothing. Save as… opened with
     /// Ctrl+Shift+S, or, for a format Save cannot write back (HEIC), from the message of Ctrl+S,
-    /// as Piero did. The frames drawn on the original between the save and the new file, returned:
-    /// none when the folder, read again under load, had the new file at once.
-    fn save_as_keeps_the_turn(name: &str, file: &str, op: crate::transform::Op, format: Format) -> usize {
+    /// as Piero did. The folder read again reaches the app only once the original has been drawn
+    /// in `ON_ORIGINAL` frames since the save (`pass_messages`): read at once (on one core, in the
+    /// CI) it came in the same frame as the end of the save, and the viewer went to the new file
+    /// with no frame on the original to check.
+    fn save_as_keeps_the_turn(name: &str, file: &str, op: crate::transform::Op, format: Format) {
         let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, file, op);
         let a = h.app.files()[0].path.clone();
         // Zoomed in: the new file is seen as closely, at the same place.
@@ -1357,6 +1359,10 @@ mod tests {
         let mut w = h.app.convert.take().unwrap();
         assert!(w.from_viewer);
         let (to, name) = h.app.convert_dest(&w);
+        // From here the app's messages go through the test (`pass_messages`).
+        let (relay, rx) = std::sync::mpsc::channel();
+        let from_loader = std::mem::replace(&mut h.app.rx, rx);
+        let (dir, mut listings) = (h.app.dir.clone(), Vec::new());
         h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
         h.app.convert = Some(w);
         let saved = format!("{}{name}", h.app.dir);
@@ -1364,6 +1370,7 @@ mod tests {
         // Frame by frame until the new file is read and drawn, then ten more: never "Loading".
         let (mut on_original, mut held, mut read, start) = (0, 0, None, std::time::Instant::now());
         while read.is_none_or(|n| n < 10) {
+            pass_messages(&from_loader, &relay, &mut listings, &dir, on_original < ON_ORIGINAL);
             h.frame(Vec::new());
             let quads = h.large_pictures();
             assert!(!quads.contains(&before), "{op:?}, frame {on_original}: the photo drawn as before its turn: {quads:?}");
@@ -1385,19 +1392,32 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         println!("{op:?}: {on_original} frames on the original, {held} on the new file held, then {:?}", h.large_pictures());
+        assert!(on_original >= ON_ORIGINAL, "{op:?}: the viewer left the original before the folder read again reached it");
         assert_eq!((h.app.zoom, h.app.pan), zoom, "{op:?}: the zoom or the place in the picture changed");
         // The ✕ goes back to the grid, without the question about changes.
+        pass_messages(&from_loader, &relay, &mut listings, &dir, false);
         h.close();
         assert!(h.app.after_turn.is_none() && h.app.viewing.is_none(), "{op:?}: closing asked about the original");
-        on_original
     }
 
-    /// `save_as_keeps_the_turn` until a run has frames on the original between the save and the
-    /// new file, three runs at most: under the load of the whole suite the folder read again
-    /// sometimes had the new file at once, a run that shows nothing.
-    fn save_as_keeps_the_turn_seen(name: &str, file: &str, op: crate::transform::Op, format: Format) {
-        let seen = (1..=3).any(|run| save_as_keeps_the_turn(&format!("{name}-{run}"), file, op, format) > 0);
-        assert!(seen, "{op:?} {file}: the folder had the new file at once three times, nothing seen in between");
+    /// The frames on the original that `save_as_keeps_the_turn` checks before the folder read
+    /// again reaches the app.
+    const ON_ORIGINAL: usize = 3;
+
+    /// The messages of the loader (`from`) handed to the app (`to`, the other end of its `rx`),
+    /// but the listings of the folder `dir`, kept in `listings` while `hold`, then handed in the
+    /// order they came.
+    fn pass_messages(from: &std::sync::mpsc::Receiver<crate::loader::Msg>, to: &std::sync::mpsc::Sender<crate::loader::Msg>, listings: &mut Vec<crate::loader::Msg>, dir: &str, hold: bool) {
+        use crate::loader::Msg;
+        if !hold {
+            listings.drain(..).for_each(|msg| to.send(msg).unwrap());
+        }
+        for msg in from.try_iter() {
+            match msg {
+                Msg::Listed(_, ref d, _) if hold && d == dir => listings.push(msg),
+                msg => to.send(msg).unwrap(),
+            }
+        }
     }
 
     /// RF (Piero, 6/12 morning): a photo turned in the viewer and saved with Save as… in its
@@ -1412,10 +1432,10 @@ mod tests {
         }
         use crate::transform::Op;
         // Piero's way: a format Save refuses, Ctrl+S, then Save as… from its message.
-        save_as_keeps_the_turn_seen("save-as-refused", "a.tga", Op::Cw, Format::Jpeg);
+        save_as_keeps_the_turn("save-as-refused", "a.tga", Op::Cw, Format::Jpeg);
         // The way is the same for every format: a few of them.
         for (name, op, format) in [("save-as-turned-cw", Op::Cw, Format::Jpeg), ("save-as-turned-flip", Op::FlipH, Format::Png), ("save-as-turned-half", Op::Half, Format::Webp), ("save-as-turned-ccw", Op::Ccw, Format::Avif)] {
-            save_as_keeps_the_turn_seen(name, "a.png", op, format);
+            save_as_keeps_the_turn(name, "a.png", op, format);
         }
     }
 
