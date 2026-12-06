@@ -1,7 +1,9 @@
 //! The objects of the editor split for the screen (R1, #369): each pasted piece a picture of its
 //! own on the graphics card, moved, turned and resized there; the other objects drawn by the
 //! processor (`render`) in layers under, between and over the pieces, in the order of the
-//! document. The saved file and the copy are drawn as before, all by `render` (`save`).
+//! document. The saved file and the copy are drawn as before, all by `render` (`save`). An object
+//! brought to the front or sent to the back is moved in that order (moved from `edit::patch` on
+//! 2026-12-06).
 
 use super::doc::{Area, Doc, Obj, Pt, Shape};
 use super::geom::turned;
@@ -57,6 +59,20 @@ pub fn same(drawn: &Doc, doc: &Doc, places: &[usize]) -> bool {
     (drawn.turn, drawn.angle, drawn.crop, drawn.fill, drawn.scale) == (doc.turn, doc.angle, doc.crop, doc.fill, doc.scale)
         && drawn.objects.len() == places.len()
         && drawn.objects.iter().zip(places).all(|(o, &i)| doc.objects.get(i) == Some(o))
+}
+
+/// Object `i` drawn over all the others: its new place.
+pub fn to_front(objects: &mut Vec<Obj>, i: usize) -> usize {
+    let o = objects.remove(i);
+    objects.push(o);
+    objects.len() - 1
+}
+
+/// Object `i` drawn under all the others: its new place.
+pub fn to_back(objects: &mut Vec<Obj>, i: usize) -> usize {
+    let o = objects.remove(i);
+    objects.insert(0, o);
+    0
 }
 
 /// The four corners of a piece in its box `a` (points of the document, before the free angle)
@@ -126,6 +142,18 @@ mod tests {
         assert!(!same(&drawn, &doc, &[0, 1]));
         doc.angle = 3.0;
         assert!(!same(&drawn, &doc, &[0, 2]));
+    }
+
+    /// Front and back: the order of the others is kept.
+    #[test]
+    fn order() {
+        let o = |x: f32| obj(Shape::Rect(Area { centre: Pt::new(x, 0.0), w: 1.0, h: 1.0, rot: 0.0 }));
+        let xs = |v: &[Obj]| v.iter().map(|o| o.shape.area().unwrap().centre.x).collect::<Vec<_>>();
+        let mut v = vec![o(0.0), o(1.0), o(2.0), o(3.0)];
+        assert_eq!(to_front(&mut v, 1), 3);
+        assert_eq!(xs(&v), [0.0, 2.0, 3.0, 1.0]);
+        assert_eq!(to_back(&mut v, 2), 0);
+        assert_eq!(xs(&v), [3.0, 0.0, 2.0, 1.0]);
     }
 
     /// The corners given to the graphics card are those of the piece drawn by the processor:

@@ -61,10 +61,10 @@ pub(super) fn bar(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
         ui.separator();
     }
     if button(ui, Line::ToFront, "edit-patch-front") {
-        w.selected = Some(patch::to_front(&mut w.doc.objects, i));
+        w.selected = Some(crate::edit::layers::to_front(&mut w.doc.objects, i));
     }
     if button(ui, Line::ToBack, "edit-patch-back") {
-        w.selected = Some(patch::to_back(&mut w.doc.objects, i));
+        w.selected = Some(crate::edit::layers::to_back(&mut w.doc.objects, i));
     }
 }
 

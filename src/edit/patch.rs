@@ -1,10 +1,11 @@
 //! A piece of image pasted in the editor (`Shape::Patch`): turned by any angle (its handle, or the
-//! angle in the properties bar), by quarter turns, mirrored, sized, brought to the front or sent
-//! to the back. Only its box and whether it is mirrored change: the pixels stay those pasted, so
-//! however many changes, the piece is drawn once from them and loses nothing (user, 2026-11-14).
+//! angle in the properties bar), by quarter turns, mirrored, sized; to the front or to the back
+//! as every object (`edit::layers`). Only its box and whether it is mirrored change: the pixels
+//! stay those pasted, so however many changes, the piece is drawn once from them and loses
+//! nothing (user, 2026-11-14).
 //! Angles as seen on the screen (`edit::turn`): the box's own angle plus the image's free angle.
 
-use super::doc::{Area, Obj};
+use super::doc::Area;
 use super::turn::{normal, rot_for, shown};
 
 /// A quarter turn of the box, to the left (`left`) or to the right.
@@ -33,20 +34,6 @@ pub fn sized(a: &Area, side: f32, width: bool, keep: bool) -> Area {
         (false, false) => (a.w, side),
     };
     Area { w, h, ..*a }
-}
-
-/// Object `i` drawn over all the others: its new place.
-pub fn to_front(objects: &mut Vec<Obj>, i: usize) -> usize {
-    let o = objects.remove(i);
-    objects.push(o);
-    objects.len() - 1
-}
-
-/// Object `i` drawn under all the others: its new place.
-pub fn to_back(objects: &mut Vec<Obj>, i: usize) -> usize {
-    let o = objects.remove(i);
-    objects.insert(0, o);
-    0
 }
 
 #[cfg(test)]
@@ -109,18 +96,5 @@ mod tests {
         // Twice with the proportions kept and back: the same box, the ratio never drifts.
         let f = sized(&sized(&sized(&a, 333.0, true, true), 7.0, false, true), 40.0, true, true);
         assert!(near(f.w, 40.0) && near(f.h, 20.0), "{f:?}");
-    }
-
-    /// Front and back: the order of the others is kept.
-    #[test]
-    fn order() {
-        use crate::edit::doc::{Shape, Style};
-        let o = |x: f32| Obj { shape: Shape::Rect(Area { centre: Pt::new(x, 0.0), w: 1.0, h: 1.0, rot: 0.0 }), style: Style::default() };
-        let xs = |v: &[Obj]| v.iter().map(|o| o.shape.area().unwrap().centre.x).collect::<Vec<_>>();
-        let mut v = vec![o(0.0), o(1.0), o(2.0), o(3.0)];
-        assert_eq!(to_front(&mut v, 1), 3);
-        assert_eq!(xs(&v), [0.0, 2.0, 3.0, 1.0]);
-        assert_eq!(to_back(&mut v, 2), 0);
-        assert_eq!(xs(&v), [3.0, 0.0, 2.0, 1.0]);
     }
 }
