@@ -158,10 +158,19 @@ fn with_samsung_tail(mut out: Vec<u8>, original: &[u8]) -> Vec<u8> {
 
 /// `out`, the file `options` made from the picture of `original` (the editor's copy, Convert):
 /// with the Samsung trailer of `original` after it when it is a JPEG with all the metadata, as
-/// the viewer's Save writes it. The trailer holds the country: not without the place, nor
-/// without metadata (audit 6/12 E.1).
+/// the viewer's Save writes it (`with_tail_as`).
 pub(crate) fn with_samsung_tail_as(out: Vec<u8>, original: &[u8], options: &Options) -> Vec<u8> {
-    if options.format == Format::Jpeg && options.meta == crate::meta_strip::Keep::All { with_samsung_tail(out, original) } else { out }
+    with_tail_as(out, samsung_tail(original), options)
+}
+
+/// `out` with `tail`, a Samsung trailer (`samsung_tail`), after it when `options` make a JPEG
+/// with all the metadata. The trailer holds the country: not without the place, nor without
+/// metadata (audit 6/12 E.1).
+pub(crate) fn with_tail_as(mut out: Vec<u8>, tail: Option<&[u8]>, options: &Options) -> Vec<u8> {
+    if options.format == Format::Jpeg && options.meta == crate::meta_strip::Keep::All {
+        out.extend_from_slice(tail.unwrap_or_default());
+    }
+    out
 }
 
 /// Where the picture of a JPEG ends (just after its EOI marker), and whether it has an MPF

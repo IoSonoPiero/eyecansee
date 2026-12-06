@@ -606,11 +606,11 @@ pub(crate) fn page_header(ui: &mut egui::Ui, title: &str) -> bool {
 }
 
 /// The file Save writes: an Ultra HDR photo saved as JPEG with its metadata stays Ultra HDR, as
-/// in Convert and resize (#66); otherwise the picture alone.
+/// in Convert and resize (#66); otherwise the picture alone, with a Samsung photo's trailer.
 fn encoded(original: &Original, o: &Options) -> Result<Vec<u8>, String> {
     match &original.hdr {
         Some(hdr) if keeps_hdr(o) => hdr.write(&original.image, o),
-        _ => original.encode(o),
+        _ => original.encode(o).map(|out| crate::save_back::with_tail_as(out, original.samsung_tail.as_deref(), o)),
     }
 }
 
@@ -822,6 +822,26 @@ mod tests {
         assert!(!crate::ultrahdr::is(&bare) && bare.starts_with(&[0xFF, 0xD8]));
         let png = encoded(&original, &Options { format: Format::Png, ..Options::default() }).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
+    }
+
+    /// Save as… of a plain Samsung photo as JPEG keeps its trailer (SEF: the time, the country)
+    /// with all the metadata, as the viewer's Save does; without the place or without any
+    /// metadata it goes with them; another format has no room for it (audit 6/12 E.1).
+    #[test]
+    fn samsung_trailer_kept_by_save_as() {
+        use crate::meta_strip::Keep;
+        let tail = crate::save_back::tests::SAMSUNG_TAIL;
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8 * 6, y as u8 * 8, 9])));
+        let file = [Original::with_meta(img, &[]).encode(&Options::default()).unwrap().as_slice(), tail].concat();
+        // As the loader reads it for Save as… (`load_original`).
+        let original = Original::with_meta_of(crate::decode::decode_full(&file, "a.jpg").unwrap(), &file, "a.jpg").alone();
+        for keep in Keep::ALL {
+            let out = encoded(&original, &Options { meta: keep, ..Options::default() }).unwrap();
+            let end = crate::save_back::jpeg_end(&out).unwrap().0;
+            assert_eq!(&out[end..], if keep == Keep::All { tail } else { &[][..] }, "{keep:?}");
+        }
+        let png = encoded(&original, &Options { format: Format::Png, ..Options::default() }).unwrap();
+        assert!(png.starts_with(b"\x89PNG") && !png.ends_with(b"SEFT"));
     }
 
     /// The real Ultra HDR photos of the test files (`notes/test-files/online/telefono`, or
