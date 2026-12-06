@@ -365,14 +365,27 @@ impl App {
     /// pasting, a message to close, the first-start window's question on closing, the tip of the
     /// day… Its keys are its own (`raw_input_hook`).
     pub(crate) fn asking(&self) -> bool {
+        self.options || self.answering()
+    }
+
+    /// `asking`, but not the Options alone: a window whose Enter answers it and whose Esc closes
+    /// it, as the Keys list says (`hint-asking`). In the Options Enter only presses the control
+    /// that has the keyboard, or does nothing (`options_keep_their_keys`); a question inside them
+    /// (emptying the thumbnail cache, `form_asks`) is answered.
+    pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_confirm.is_some() || self.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.phone_copy_modal() || self.quit_phone.asking.is_some() || self.quit_convert.asking || self.forms()
+        self.delete_confirm.is_some() || self.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.phone_copy_modal() || self.quit_phone.asking.is_some() || self.quit_convert.asking || self.other_forms() || self.form_asks()
     }
 
     /// Rename, New folder, Options and New image: windows with fields, whose keys reach nothing
     /// under them either (#311).
     fn forms(&self) -> bool {
-        self.rename.is_some() || self.new_folder.is_some() || self.options || self.new_image.is_some() || self.convert.as_ref().is_some_and(crate::convert::Window::naming)
+        self.options || self.other_forms()
+    }
+
+    /// The windows of `forms` but the Options.
+    fn other_forms(&self) -> bool {
+        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.convert.as_ref().is_some_and(crate::convert::Window::naming)
     }
 
     /// A question inside a form, in place of its buttons: deleting a server, removing the master

@@ -61,7 +61,7 @@ impl App {
         // The box of the copies left to a phone has a control too (Close), not a job's.
         let boxed = self.phone_left_box.is_some();
         let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
-        typing.then_some("hint-address").into_iter().chain(window_keys(jobs, boxed, self.help.open, self.options, self.asking())).collect()
+        typing.then_some("hint-address").into_iter().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
     }
 
     /// The groups of the keys window: first "Now" with the lists `now`, only when it has a key
@@ -449,6 +449,42 @@ mod tests {
         h.blur();
         frames(&mut h);
         assert!(at(&h, "Adesso").is_none(), "out of the field: no Now");
+    }
+
+    /// The grid with its Keys list fixed open, in Italian, and a function telling whether a text
+    /// is painted inside the list (`now_only_with_something_open`).
+    fn keys_in_grid(name: &str) -> crate::audit_family_1::Harness {
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["a.png"]));
+        h.app.i18n = crate::i18n::I18n::new("it");
+        h.size = eframe::egui::vec2(2560.0, 1337.0);
+        (h.keep_painted, h.app.keys_open) = (true, true);
+        h
+    }
+
+    /// Whether `text` is painted inside the Keys list, after three frames.
+    fn in_keys(h: &mut crate::audit_family_1::Harness, text: &str) -> bool {
+        use eframe::egui;
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        let Some(list) = h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))) else { return false };
+        h.painted.iter().any(|(t, r)| t == text && list.contains_rect(*r))
+    }
+
+    /// TK of 6/12, the Options open: their Esc in "Now", not "Enter: answer the open window",
+    /// which Enter does not do there (it presses the control with the keyboard, or nothing); with
+    /// a question inside them (emptying the thumbnail cache), the keys of the question too.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn options_open_without_an_answer() {
+        if crate::audit_family_1::own_folder("keys_list::tests::options_open_without_an_answer") {
+            return;
+        }
+        let mut h = keys_in_grid("keys-options");
+        h.app.options = true;
+        assert!(in_keys(&mut h, "chiude le Opzioni"), "the Options' Esc");
+        assert!(!in_keys(&mut h, "risponde alla finestra aperta"), "Enter answers nothing in the Options");
+        h.app.options_tab = crate::OptTab::Thumbnails;
+        h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, (0, 0)));
+        assert!(in_keys(&mut h, "chiude le Opzioni") && in_keys(&mut h, "risponde alla finestra aperta"), "the question inside the Options");
     }
 
     /// The long lists of the viewer and of the editor (TK), in both languages: in a low window
