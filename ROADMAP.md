@@ -11,7 +11,7 @@ Being finished and tested:
 - Save photos as HEIC, with the FFmpeg add-on that EyeCanSee downloads on request (no HEVC encoder in EyeCanSee's packages) ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
 - Windows: a smaller download, with ImageMagick downloaded on request as "Additional formats" only when a file needs it ([#389](https://github.com/IoSonoPiero/eyecansee/issues/389)).
 - Drag and drop to copy and move ([#362](https://github.com/IoSonoPiero/eyecansee/issues/362)).
-- Drag files from the grid to other applications, such as a file manager or a slicer: the files are copied, and only files on this computer can be dragged out ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
+- On Linux with Wayland, drag files from the grid to other applications, such as a file manager or a slicer: the files are copied, and only files on this computer can be dragged out ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
 - Video: subtitles, with a choice of the track ([#193](https://github.com/IoSonoPiero/eyecansee/issues/193)).
 - Video: a fuller player bar with the time left, the end time, jumps of 10 and 30 seconds, chapters, playback speed and a full screen button ([#374](https://github.com/IoSonoPiero/eyecansee/issues/374)).
 - A file of a server or a phone opened again comes from a copy on this computer when it has not changed; the space for the copies chosen in the Options ([#357](https://github.com/IoSonoPiero/eyecansee/issues/357)).
