@@ -671,16 +671,19 @@ mod tests {
         let here = h.app.dir.clone();
         let path = |i: usize| format!("{here}{}", names[i]);
         // 40 files sent to the trash, their answers come in the same frame. Between them, as the
-        // loader and the watcher send them meanwhile: a picture of this generation (p050's, in
-        // the viewer's place), the watcher's event of a file gone, a thumbnail of an older one.
-        // Each one rebuilt the listing for the deletions before it: 1 to 6 more times by chance
-        // with the thumbnails of the folder just listed (LR, 6/12), 35 of 40 local files deleted
-        // with the watcher on.
+        // loader, the watcher and the devices' thread send them meanwhile: a picture of this
+        // generation (p050's, in the viewer's place), the watcher's event of a file gone, a stick
+        // plugged in, a thumbnail of an older generation. Each one rebuilt the listing for the
+        // deletions before it: 1 to 6 more times by chance with the thumbnails of the folder just
+        // listed (LR, 6/12), 35 of 40 local files deleted with the watcher on.
         let tiny = || eframe::egui::ColorImage::filled([2, 2], eframe::egui::Color32::WHITE);
         let generation = h.app.generation;
+        let stick = crate::devices::Device { name: "STICK".into(), path: "/media/test-stick/".into(), phone: false, serial: None, block: None, internal: false };
+        let devices = [h.app.devices.clone(), vec![stick]].concat();
         let between = [
             Msg::Loaded { generation, index: 50, thumb: false, image: Ok(tiny()), halves: Vec::new() },
             Msg::Changed,
+            Msg::Devices(devices),
             Msg::Loaded { generation: generation.wrapping_sub(1), index: 60, thumb: true, image: Ok(tiny()), halves: Vec::new() },
         ];
         REBUILT.with(|n| n.set(0));
@@ -688,7 +691,7 @@ mod tests {
         let mut between = between.into_iter();
         for i in 0..40 {
             h.app.tx.send(Msg::Deleted(path(i), crate::source::Deletion::SystemTrash, Ok(()))).unwrap();
-            if i % 10 == 9
+            if i % 8 == 7
                 && let Some(msg) = between.next()
             {
                 h.app.tx.send(msg).unwrap();

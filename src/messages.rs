@@ -40,12 +40,18 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// Messages handled with the deletions still held back, which stay together: what the loader read
 /// of a file, by its place in the listing of its generation, still the one in place (taking the
 /// deletions out moves what it gave to the new places, and starts a new generation that drops
-/// those that come after), and the watcher's event, which only sets when to read the folder again.
+/// those that come after), the watcher's event, which only sets when to read the folder again, and
+/// the devices plugged in, as long as the open folder stays: when its device goes, another source
+/// opens, where the paths of the deletions are other items (audit 27/11 F.9), so they go first.
 /// A thumbnail between two deletions, or the event of each local file deleted, rebuilt the listing
 /// once more each, with the thumbnails on their way dropped and asked again (LR, 6/12: 35 times
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
-fn keeps_deletions(msg: &Msg) -> bool {
-    matches!(msg, Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed)
+fn keeps_deletions(app: &App, msg: &Msg) -> bool {
+    match msg {
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed => true,
+        Msg::Devices(d) => !app.open_device_gone(d),
+        _ => false,
+    }
 }
 
 impl App {
@@ -55,7 +61,7 @@ impl App {
         let mut deleted = Vec::new();
         while let Ok(msg) = self.rx.try_recv() {
             let Some(msg) = self.of_this_source(msg).and_then(|msg| held_back(&mut deleted, msg)) else { continue };
-            if !keeps_deletions(&msg) {
+            if !keeps_deletions(self, &msg) {
                 self.on_deleted_ok(std::mem::take(&mut deleted));
             }
             match msg {
@@ -643,16 +649,23 @@ impl App {
         }
     }
 
+    /// Whether the device of the open folder is not in `d`: a phone opened directly, unplugged, or a
+    /// disk, a stick or a mounted phone with one of its folders open, unplugged or unmounted.
+    fn open_device_gone(&self, d: &[devices::Device]) -> bool {
+        let serial = self.base.strip_prefix("mtp://").map(|s| s.trim_end_matches('/'));
+        let has = |devices: &[devices::Device], s: &str| devices.iter().any(|d| d.serial.as_deref() == Some(s));
+        let unplugged = serial.is_some_and(|s| has(&self.devices, s) && !has(d, s));
+        // The same for a disk, a stick or a mounted phone with one of its folders open: otherwise the
+        // grid stayed on the files read before.
+        unplugged || self.loader.is_some() && devices::gone_under(&self.devices, d, &self.display(&self.dir))
+    }
+
     fn on_devices(&mut self, ctx: &egui::Context, d: Vec<devices::Device>) {
         log!("devices: {:?}", d.iter().map(|d| &d.path).collect::<Vec<_>>());
         // Open phone unplugged: it disappears altogether, back to home as at startup
         // (otherwise it stayed in the tree with the folders read before).
-        let serial = self.base.strip_prefix("mtp://").map(|s| s.trim_end_matches('/').to_string());
         let has = |devices: &[devices::Device], s: &str| devices.iter().any(|d| d.serial.as_deref() == Some(s));
-        let unplugged = serial.is_some_and(|s| has(&self.devices, &s) && !has(&d, &s));
-        // The same for a disk, a stick or a mounted phone with one of its folders open: otherwise the
-        // grid stayed on the files read before.
-        let gone = self.loader.is_some() && devices::gone_under(&self.devices, &d, &self.display(&self.dir));
+        let gone = self.open_device_gone(&d);
         let name = devices::unplugged_name(&self.devices, &d, &self.base, &self.display(&self.dir));
         // The phone of a paste gone: its window, if modal, no longer holds the app (#354).
         if let Some((p, _, base, _)) = &self.transfer
@@ -670,7 +683,7 @@ impl App {
             crate::mtp::Phone::forget(s);
         }
         self.devices = d;
-        if unplugged || gone {
+        if gone {
             log!("device with the open folder unplugged");
             // Gone with the device: its turns not saved cannot be saved any more.
             self.turn = Default::default();
