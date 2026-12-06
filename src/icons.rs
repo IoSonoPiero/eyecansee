@@ -104,7 +104,7 @@ fn texture(ctx: &egui::Context, icon: Icon, side: f32) -> TextureHandle {
 
 pub(crate) fn render(svg: &str, px: u32) -> ColorImage {
     // The SVGs are ours or Lucide's, and valid: a failure would be a bug, shown as an empty square.
-    let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+    let Ok(tree) = usvg::Tree::from_str(svg, &crate::decode::usvg_plain()) else {
         return ColorImage::new([px as usize; 2], vec![egui::Color32::TRANSPARENT; (px * px) as usize]);
     };
     let scale = px as f32 / tree.size().width().max(tree.size().height());

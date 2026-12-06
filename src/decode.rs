@@ -503,7 +503,7 @@ pub fn header(bytes: &[u8], name: &str) -> Option<Header> {
 /// An SVG's own size (its `width` and `height`, else its `viewBox`), parsed without the system
 /// fonts: the size does not depend on them. Shown rasterised at `SVG_SIDE`, but that is not the file's.
 fn svg_header(bytes: &[u8]) -> Option<Header> {
-    let tree = svg_tree(bytes, usvg::Options::default()).ok()?;
+    let tree = svg_tree(bytes, usvg_plain()).ok()?;
     let size = tree.size();
     Some(Header { format: "SVG".into(), size: [size.width().round() as u32, size.height().round() as u32], color: None })
 }
@@ -595,7 +595,14 @@ pub(crate) fn usvg_options() -> usvg::Options<'static> {
         }
         Arc::new(db)
     });
-    usvg::Options { fontdb: fontdb.clone(), ..Default::default() }
+    usvg::Options { fontdb: fontdb.clone(), ..usvg_plain() }
+}
+
+/// usvg's options without the system fonts, for SVGs that use none (icons, sizes), and with only
+/// the pictures inside an SVG (`svg_limit::own_pictures`). Every SVG the program
+/// reads goes through these or `usvg_options`.
+pub(crate) fn usvg_plain() -> usvg::Options<'static> {
+    usvg::Options { image_href_resolver: svg_limit::own_pictures(), ..Default::default() }
 }
 
 /// The families of the installed fonts, by name, each once: the editor's choice of font.
@@ -615,7 +622,7 @@ pub(crate) fn font_families() -> Arc<Vec<String>> {
 /// App icon (`assets/eyecansee.svg`, the same as on Linux) in RGBA, `side`×`side`. Without the
 /// system fonts, which the icon does not use: at startup they would cost time.
 pub fn app_icon(side: u32) -> Option<RgbaImage> {
-    let tree = usvg::Tree::from_data(crate::test_copy::ICON_SVG, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(crate::test_copy::ICON_SVG, &usvg_plain()).ok()?;
     let scale = side as f32 / tree.size().width().max(tree.size().height());
     let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());

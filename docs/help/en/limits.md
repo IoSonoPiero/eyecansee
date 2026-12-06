@@ -4,7 +4,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 
 ## Images
 
-- Images larger than 8192 pixels per side are shown reduced; the status bar still shows their real size. SVG drawings are drawn at 2048 pixels on their long side.
+- Images larger than 8192 pixels per side are shown reduced; the status bar still shows their real size. SVG drawings are drawn at 2048 pixels on their long side, without the pictures they take from other files (those inside the drawing are shown).
 - Pictures larger than 512 megapixels (width × height) do not open, nor GIMP files (XCF) whose layers add up to more: the viewer says their size. A real photo of 300 megapixels opens.
 - A picture that needs more than half of the computer's memory gets no thumbnail. The viewer, Save as and the editor open it only with **Open anyway**, a choice that holds until EyeCanSee is closed (see [Viewing images](viewer.md)). Convert and Resize leave it out and say so in their summary. Saving a rotation over the original (**Save**, see [Rotating and flipping](rotate.md)) asks the same, or leaves it out when done from the grid; a JPEG rotated without losing quality is not decoded, so it is never asked about.
 - HDR images (EXR, HDR, PFM) are shown without tone mapping and may look overexposed.

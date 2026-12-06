@@ -589,7 +589,7 @@ pub(crate) mod tests {
         db.load_font_data((*font.font).as_ref().to_vec());
         let family = db.faces().next().expect("the font of egui").families[0].0.clone();
         db.set_sans_serif_family(family);
-        usvg::Options { fontdb: Arc::new(db), ..Default::default() }
+        usvg::Options { fontdb: Arc::new(db), ..crate::decode::usvg_plain() }
     }
 
     const W: u32 = 100;
