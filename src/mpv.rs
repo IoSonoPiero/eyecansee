@@ -728,6 +728,43 @@ pub(crate) mod tests {
         assert!(said.1.is_some() && said.1 != Some(Failure::NoSound), "with sound: {:?}", said.1);
     }
 
+    /// Audit 27/11 V.2a (#209): a video whose frames all fail to decode, with sound (here a
+    /// Matroska H.264 track marked as MPEG-4 Part 2: the decoder opens, no frame comes out). The
+    /// sound played under a spinner to the end of the file, and only then was it said. Said a few
+    /// seconds in, and paused. Skipped without libmpv (the CI) or ffmpeg.
+    #[test]
+    fn sound_under_a_picture_that_does_not_decode() {
+        if !available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sound.mkv");
+        let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=30:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=30", "-c:a", "libopus", "-c:v", "libx264"];
+        let made = std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success());
+        let bytes = std::fs::read(&file).ok().filter(|_| made);
+        let _ = std::fs::remove_dir_all(&dir);
+        let Some(mut bytes) = bytes else {
+            println!("skipped: no ffmpeg");
+            return;
+        };
+        let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
+        bytes[at..at + 15].copy_from_slice(b"V_MPEG4/ISO/ASP");
+        let player = Player::open(stream(bytes), 0, true, || {}).unwrap();
+        let t = Instant::now();
+        while player.error().is_none() && !player.ended() && t.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (said, at) = (player.error(), player.position());
+        // The pause asked is taken a moment after.
+        std::thread::sleep(Duration::from_millis(300));
+        println!("{said:?} at {at:.1} s: {}", mpv_state(&player));
+        assert_eq!(said, Some(Failure::NoPicture), "{}", mpv_state(&player));
+        assert!(at < 10.0, "said only at {at:.1} s of the file");
+        assert!(player.paused(), "the sound plays on under the message");
+    }
+
     /// #327: a file with sound only, with no sound output that opens, says why instead of a
     /// spinner forever (mpv loads it, then drops it with `AO_INIT_FAILED`). In a child process
     /// whose sound server cannot be reached: the variables are the whole process's, and the

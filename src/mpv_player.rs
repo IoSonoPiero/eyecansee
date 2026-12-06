@@ -48,6 +48,9 @@ struct State {
     beside: Vec<(PathBuf, Beside)>,
     /// The temporary copies of those files, removed once the player is closed.
     copies: Vec<PathBuf>,
+    /// Seconds of the file played with sound and no picture yet, and the position last seen
+    /// (`Player::sound_without_picture`, audit 27/11 V.2a).
+    heard: (f64, Option<f64>),
     /// Who asked for the frame shown at the video's own size (`Player::grab`).
     grab: Option<Grab>,
     /// The frames drawn are kept with their time, for the frames back (`video_back`).
@@ -167,6 +170,9 @@ fn start_options(at: Option<Place>) -> (Vec<(&'static str, String)>, Option<[Str
 const RECORDED: usize = 180;
 /// And at most this much memory, while a filling goes on.
 const RECORD_BYTES: usize = 512 << 20;
+/// Seconds of a file played with sound and no picture before it is said that none decodes
+/// (`Player::sound_without_picture`): a picture that decodes is there before the sound starts.
+const PICTURELESS: f64 = 3.0;
 
 /// A video playing (with sound), its frames drawn by a thread of its own at the size the
 /// window asks (`set_size`).
@@ -369,6 +375,9 @@ impl Player {
             // A video track there when the file was loaded: its picture did not decode.
             return Some(if self.shared.state.lock().unwrap().video_track { Failure::NoDecoder } else { Failure::NoSound });
         }
+        if self.sound_without_picture() {
+            return Some(Failure::NoPicture);
+        }
         let read = self.mpv.stream.as_ref().and_then(|s| s.last_error());
         let failed = self.shared.state.lock().unwrap().failed;
         let ended = !failed && self.ended();
@@ -378,6 +387,31 @@ impl Player {
             Picture { video, cover: flag("current-tracks/video/image") == Some(true), shown: flag("vo-configured") == Some(true) }
         });
         judge(failed, read, picture)
+    }
+
+    /// The sound plays and no picture comes (audit 27/11 V.2a): a video track, not a cover, whose
+    /// frames all fail to decode, mpv plays the sound on under the spinner to the end of the file.
+    /// Said once PICTURELESS seconds of the file have played so, jumps and pauses left out (never a
+    /// clock: a slow phone holds the sound too), and paused then, the message on its own.
+    fn sound_without_picture(&self) -> bool {
+        let flag = |p: &str| self.mpv.property::<c_int>(p, FORMAT_FLAG) == Some(1);
+        let id = |p: &str| self.mpv.property::<i64>(p, FORMAT_INT64).is_some();
+        if flag("vo-configured") || !id("current-tracks/video/id") || flag("current-tracks/video/image") || !id("current-tracks/audio/id") {
+            return false;
+        }
+        let playing = !flag("pause") && !flag("seeking") && !flag("paused-for-cache");
+        let at = self.mpv.property::<f64>("time-pos", FORMAT_DOUBLE).filter(|_| playing);
+        let mut st = self.shared.state.lock().unwrap();
+        let before = st.heard.0;
+        if let (Some(was), Some(now)) = (st.heard.1, at) && (0.0..1.0).contains(&(now - was)) {
+            st.heard.0 += now - was;
+        }
+        st.heard.1 = at;
+        if before < PICTURELESS && st.heard.0 >= PICTURELESS {
+            log!("video: {PICTURELESS} s of sound and no picture, paused");
+            let _ = self.mpv.command_async(&["set", "pause", "yes"]);
+        }
+        st.heard.0 >= PICTURELESS
     }
 
     /// mpv loaded the file and then let it go (idle): with no sound output a file with sound only
