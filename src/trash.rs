@@ -489,7 +489,9 @@ impl Store {
     }
 
     /// Moves the contents of folder `from` into folder `to`: folders on both sides merge, files
-    /// on both sides are both kept. Then `from`, now empty, goes. Each folder is read once
+    /// on both sides are both kept. Then `from` goes, only if still empty (`remove_empty_dir`),
+    /// never whole: something put in it meanwhile went for good with it (audit 6/12, F.6, as
+    /// F.2); it stays in the trash with that, said only in the log. Each folder is read once
     /// (audit 2.25): a name given on the way is remembered with the names of both.
     async fn merge(&self, from: &str, to: &str) -> Result<(), Error> {
         let present: HashMap<String, bool> = self.entries(to).await?.into_iter().collect();
@@ -508,7 +510,12 @@ impl Store {
                 }
             }
         }
-        self.delete(from, Deletion::Permanent).await
+        #[cfg(test)]
+        crate::source::removing();
+        if let Err(e) = self.remove_empty_dir(from).await {
+            log!("restore: {from:?} kept in the trash: {e:?}");
+        }
+        Ok(())
     }
 }
 
@@ -886,5 +893,30 @@ mod tests {
         // folder it goes back to (`restore`), then the two folders it merges.
         assert_eq!([all, merge], [(1, 0), (3, 0)]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 6/12, F.6 (as F.2): a folder of the trash put back by merging it into the one there
+    /// was then deleted whole, "now empty": a file put in it meanwhile went for good with it. It
+    /// goes only if still empty; otherwise it stays in the trash with that file, and the merge of
+    /// what it held is done.
+    #[test]
+    fn f6_a_file_that_arrives_in_a_merged_folder_stays() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-f6-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trash = dir.join("d").join(TRASH_DIR);
+        std::fs::create_dir_all(trash.join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join("d/sub")).unwrap();
+        std::fs::write(trash.join("sub/a.jpg"), b"trashed").unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let arrived = trash.join("sub/b.jpg");
+        let put = arrived.clone();
+        crate::source::REMOVING.with(|h| *h.borrow_mut() = Some(Box::new(move || std::fs::write(put, b"arrived meanwhile").unwrap())));
+        let r = rt.block_on(op.restore(&format!("d/{TRASH_DIR}/sub/"), Conflict::Merge));
+        let (kept, back) = (std::fs::read(&arrived).ok(), std::fs::read(dir.join("d/sub/a.jpg")).ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(kept.as_deref(), Some(&b"arrived meanwhile"[..]), "the file put in the folder of the trash stays");
+        assert_eq!(back.as_deref(), Some(&b"trashed"[..]), "what the folder held is back");
+        assert_eq!(r, Ok("d/sub/".to_string()), "the merge done, the folder left in the trash without an error");
     }
 }
