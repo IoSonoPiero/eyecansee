@@ -162,3 +162,13 @@ fn ctrl_page_down_on_a_video_without_chapters_changes_file() {
     h.key_with(Key::PageUp, Modifiers::COMMAND);
     h.until(|a| a.viewing == Some(0), "Ctrl + Page Up to the previous file");
 }
+
+/// The keys of an audio file speak of the file, not of a video (audit G.4): the chapter row of
+/// `hint-audio` was copied from `hint-video`.
+#[test]
+fn audio_keys_say_no_video() {
+    for ftl in [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")] {
+        let audio = ftl.lines().find(|l| l.starts_with("hint-audio = ")).expect("hint-audio");
+        assert!(!audio.to_lowercase().contains("video"), "{audio}");
+    }
+}
