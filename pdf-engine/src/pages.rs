@@ -120,6 +120,9 @@ impl Pages {
         let mut first = None;
         if let Some(p) = self.pdfium {
             match p.load_pdf_from_byte_vec(data, None) {
+                // A file PDFium opens with no pages may have them for hayro (a fuzzed file of
+                // pdf.js, 6/12).
+                Ok(doc) if doc.pages().is_empty() => first = Some(Answer::Error(Code::Open, "PDFium: no pages".into())),
                 Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None }),
                 Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
                     first = Some(Answer::Error(Code::Password, String::new()));

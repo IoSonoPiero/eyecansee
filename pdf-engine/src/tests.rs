@@ -113,6 +113,14 @@ fn pdfium_draws_the_pages() {
     let mut pages = Pages::new(Some(Path::new(&lib)));
     assert!(pages.has_pdfium());
     pages_drawn(&mut pages, &dir, "pdfium");
+    // A file without its cross-reference table: PDFium refuses it, hayro draws it.
+    let mut no_xref = three_pages();
+    let at = no_xref.windows(6).rposition(|w| w == b"\nxref\n").unwrap();
+    no_xref.truncate(at + 1);
+    no_xref.extend_from_slice(b"%%EOF\n");
+    let no_xref = dir.file("no-xref.pdf", &no_xref);
+    let a = pages.render(&no_xref, 0, 200);
+    assert!(matches!(a, Answer::Image { engine: "hayro", .. }), "{a:?}");
     // What PDFium does not open, hayro does not either here: the error is PDFium's.
     let junk = dir.file("junk.pdf", b"%PDF-1.4\nnot really");
     assert!(matches!(pages.count(&junk), Answer::Error(Code::Open, _)));
