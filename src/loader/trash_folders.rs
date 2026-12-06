@@ -57,19 +57,19 @@ async fn restore_item(op: &Store, base: &str, path: String, conflict: source::Co
 /// A trash folder left with nothing in it (Android's trashed files of its folder count) goes.
 /// Only if still empty when it goes (`remove_empty_dir`), never deleted whole: the listing of its
 /// folder takes seconds on a phone, and a file put in the trash meanwhile went with it (audit
-/// 6/12, F.2). One that arrived keeps it, without a word.
+/// 6/12, F.2). One it cannot remove stays, without a word: one that arrived, a link leading
+/// nowhere (not listed by `names`), any other refusal.
 async fn drop_empty_trash(op: &Store, base: &str, trash: String, tx: &Sender<Msg>) {
     if op.names(&trash).await.is_ok_and(|n| n.is_empty()) && android_trashed_files(op, &trash).await.is_empty() {
         #[cfg(test)]
         source::removing();
-        let r = op.remove_empty_dir(&trash).await;
-        if let Err(e) = &r
-            && op.names(&trash).await.is_ok_and(|n| !n.is_empty())
-        {
-            log!("trash {trash:?} kept, something arrived in it: {e:?}");
-            return;
+        match op.remove_empty_dir(&trash).await {
+            Ok(()) => {
+                let _ = tx.send(at(base, Msg::Deleted(trash, source::Deletion::Permanent, Ok(()))));
+            }
+            // Not asked for by the user: kept, said only in the log.
+            Err(e) => log!("trash {trash:?} kept: {e:?}"),
         }
-        let _ = tx.send(at(base, Msg::Deleted(trash, source::Deletion::Permanent, r)));
     }
 }
 
@@ -143,6 +143,25 @@ mod tests {
         assert_eq!(std::fs::read(&arrived).ok().as_deref(), Some(&b"deleted meanwhile"[..]), "the file put in the trash stays");
         assert!(rx.try_recv().is_err(), "nothing said: the trash simply stays");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// F.2: a trash holding only a link that leads nowhere looks empty (`names` leaves it out)
+    /// but cannot be removed without deleting it: it stays, and nothing is said to the user.
+    #[cfg(unix)]
+    #[test]
+    fn f2_a_trash_that_cannot_go_stays_without_a_word() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-f2-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trash = dir.join("p").join(TRASH_DIR);
+        std::fs::create_dir_all(&trash).unwrap();
+        std::os::unix::fs::symlink(dir.join("nowhere"), trash.join("link")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.block_on(drop_empty_trash(&op, "test://", format!("p/{TRASH_DIR}/"), &tx));
+        let (kept, said) = (trash.join("link").symlink_metadata().is_ok(), rx.try_recv().is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(kept && !said, "the link kept ({kept}), nothing said ({said})");
     }
 
     /// Audit 2.25: Restore all asked after every item whether the trash was left empty, a
