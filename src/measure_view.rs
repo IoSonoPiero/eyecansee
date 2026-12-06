@@ -32,7 +32,7 @@ pub(crate) struct State {
     /// The point of the model under the pointer.
     pub(crate) finder: crate::model_measure::Finder,
     /// The points a drawing's points snap to (`cad_measure::Snapper`).
-    snapper: crate::cad_measure::Snapper,
+    pub(crate) snapper: crate::cad_measure::Snapper,
     /// What the status bar shows, set by the viewer at every frame while measuring.
     pub(crate) shown: Option<Shown>,
 }
@@ -199,10 +199,16 @@ impl App {
         };
         // Drawing units in a point of the screen.
         let per_point = f64::from(uv.width()) * place.size[0] / place.scale / f64::from(dest.width().max(1.0));
-        let hover = response.hover_pos().map(|p| m.snapper.snap(&d, to_drawing(p), f64::from(SNAP) * per_point));
+        let radius = f64::from(SNAP) * per_point;
+        let ctx = ui.ctx().clone();
+        let snapped = response.hover_pos().map(to_drawing).map(|p| (p, m.snapper.snap(&d, p, radius, move || ctx.request_repaint())));
+        // While the grid of a large drawing is made the pointer is not snapped; a click is, among
+        // all the segments (audit M.3).
+        let hover = snapped.map(|(p, s)| s.unwrap_or((p, Snap::Free)));
         if response.clicked()
-            && let Some((p, _)) = hover
+            && let Some((p, s)) = snapped
         {
+            let (p, _) = s.unwrap_or_else(|| crate::cad_measure::snap(&d, p, radius));
             if m.done || m.pts.len() >= m.mode.points() {
                 m.clear();
             }

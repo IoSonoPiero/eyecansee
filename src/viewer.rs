@@ -285,6 +285,8 @@ impl App {
         self.model.cad.keep_only(&[]);
         // Measure stays on; the index of the triangles is made again for the next model (audit M.2).
         self.model.measure.finder.forget();
+        // And the grid a drawing's points snap to (audit M.3).
+        self.model.measure.snapper.forget();
         self.zoom_of = None;
         self.held = None;
     }

@@ -2,7 +2,7 @@
 //! centre of a circle or arc, where two lines cross), and what is measured from the points
 //! clicked: a distance, an area with its perimeter, an angle. In the drawing's units, Y up.
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use crate::cad::{Drawing, Item};
 use crate::cad_geom::P;
@@ -89,21 +89,51 @@ fn snap_among(d: &Drawing, at: P, radius: f64, runs: Option<&[(u32, u32)]>) -> (
 }
 
 /// `snap` with the drawing's `Grid`, made at its first point and kept while that drawing is the
-/// one drawn (known by its place, as `model_measure::Memo`).
+/// one drawn (known by its place, as `model_measure::Memo`). On a drawing of more than `GRID_HERE`
+/// points it is made in a thread of its own (audit M.3): the window did not move while it was.
 #[derive(Default)]
 pub(crate) struct Snapper {
-    grid: Option<(Weak<Drawing>, Grid)>,
+    grid: Option<(Weak<Drawing>, Arc<OnceLock<Grid>>)>,
+}
+
+/// Up to this many points the grid is made at once, on the thread that asks (a few milliseconds).
+const GRID_HERE: usize = 50_000;
+
+#[cfg(test)]
+thread_local! {
+    /// Grids made on this thread (audit M.3).
+    static GRIDS_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Snapper {
-    pub(crate) fn snap(&mut self, d: &Arc<Drawing>, at: P, radius: f64) -> (P, Snap) {
+    /// The point to snap to, as `snap`; `None` while the grid of a large drawing is being made,
+    /// `wake` when it is ready.
+    pub(crate) fn snap(&mut self, d: &Arc<Drawing>, at: P, radius: f64, wake: impl FnOnce() + Send + 'static) -> Option<(P, Snap)> {
         if !self.grid.as_ref().is_some_and(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(d))) {
-            self.grid = Some((Arc::downgrade(d), Grid::new(d)));
+            let grid = Arc::new(OnceLock::new());
+            if d.points <= GRID_HERE {
+                #[cfg(test)]
+                GRIDS_HERE.with(|n| n.set(n.get() + 1));
+                let _ = grid.set(Grid::new(d));
+            } else {
+                let (to, of) = (grid.clone(), d.clone());
+                crate::logging::spawn_named("snap-grid", move || {
+                    let _ = to.set(Grid::new(&of));
+                    wake();
+                });
+            }
+            self.grid = Some((Arc::downgrade(d), grid));
         }
-        match self.grid.as_ref().and_then(|(_, g)| g.near([at[0] - radius, at[1] - radius, at[0] + radius, at[1] + radius])) {
+        let grid = self.grid.as_ref().and_then(|(_, g)| g.get())?;
+        Some(match grid.near([at[0] - radius, at[1] - radius, at[0] + radius, at[1] + radius]) {
             Some(runs) => snap_among(d, at, radius, Some(&runs)),
             None => snap(d, at, radius),
-        }
+        })
+    }
+
+    /// The grid goes (the viewer closed): it is made again for the next drawing.
+    pub(crate) fn forget(&mut self) {
+        self.grid = None;
     }
 }
 
@@ -375,7 +405,7 @@ mod tests {
         let mut snapper = Snapper::default();
         EXAMINED.with(|n| n.set(0));
         for k in 0..100 {
-            snapper.snap(&d, [k as f64 * 9.7, 503.0], 2.0);
+            snapper.snap(&d, [k as f64 * 9.7, 503.0], 2.0, || {}).expect("a small drawing's grid made at once");
         }
         let examined = EXAMINED.with(|n| n.get());
         println!("{examined} segments looked at for 100 frames");
@@ -392,10 +422,10 @@ mod tests {
         let t = std::time::Instant::now();
         let (grid, peak) = crate::test_alloc::peak(|| Grid::new(&d));
         println!("{} lines: grid in {:.0?}, {} MB at most while made, {} MB kept", d.items.len(), t.elapsed(), peak >> 20, (grid.runs.len() * 8 + grid.starts.len() * 4) >> 20);
-        let mut snapper = Snapper { grid: Some((std::sync::Arc::downgrade(&d), grid)) };
+        let mut snapper = Snapper { grid: Some((std::sync::Arc::downgrade(&d), Arc::new(OnceLock::from(grid)))) };
         EXAMINED.with(|n| n.set(0));
         let t = std::time::Instant::now();
-        snapper.snap(&d, [7000.0, 7000.0], 2.0);
+        snapper.snap(&d, [7000.0, 7000.0], 2.0, || {});
         println!("one point: {} segments looked at, {:.2?}", EXAMINED.with(|n| n.get()), t.elapsed());
         let t = std::time::Instant::now();
         snap(&d, [7000.0, 7000.0], 2.0);
@@ -423,9 +453,38 @@ mod tests {
             for i in 0..3000 {
                 let at = [next() * 460.0 - 30.0, next() * 460.0 - 30.0];
                 let radius = [0.5, 2.0, 8.0, 50.0, 500.0][i % 5];
-                assert_eq!(snapper.snap(&d, at, radius), snap(&d, at, radius), "round {round}, point {i} at {at:?}, radius {radius}");
+                assert_eq!(snapper.snap(&d, at, radius, || {}), Some(snap(&d, at, radius)), "round {round}, point {i} at {at:?}, radius {radius}");
             }
         }
+    }
+
+    /// Audit M.3: the grid of a large drawing was made on the window's thread, at the first
+    /// point with Measure on: the window stood still while it was. Now it is made in a thread of
+    /// its own, nothing snapped until it is ready, then the same points as among all the segments;
+    /// a small drawing's at once, as before.
+    #[test]
+    fn m3_a_large_drawing_gets_its_grid_in_a_thread() {
+        let mut d = lines(200);
+        d.points = d.items.iter().map(|i| if let Item::Line { pts, .. } = i { pts.len() } else { 0 }).sum();
+        assert!(d.points > GRID_HERE, "{}", d.points);
+        let d = std::sync::Arc::new(d);
+        let mut snapper = Snapper::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        GRIDS_HERE.with(|n| n.set(0));
+        let first = snapper.snap(&d, [1000.0, 1000.0], 2.0, move || tx.send(()).unwrap());
+        assert_eq!(GRIDS_HERE.with(|n| n.get()), 0, "the grid of {} points made on the thread that asked", d.points);
+        rx.recv_timeout(std::time::Duration::from_secs(60)).expect("woken once the grid is ready");
+        if let Some(p) = first {
+            assert_eq!(p, snap(&d, [1000.0, 1000.0], 2.0));
+        }
+        for (at, radius) in [([1000.0, 1000.0], 2.0), ([1003.0, 1002.0], 1.5), ([150.0, 503.0], 3.0)] {
+            assert_eq!(snapper.snap(&d, at, radius, || {}), Some(snap(&d, at, radius)), "{at:?}");
+        }
+        assert_eq!(GRIDS_HERE.with(|n| n.get()), 0);
+        // A small drawing's grid: at once, here.
+        let small = std::sync::Arc::new(lines(10));
+        assert_eq!(snapper.snap(&small, [50.0, 50.0], 2.0, || {}), Some(snap(&small, [50.0, 50.0], 2.0)));
+        assert_eq!(GRIDS_HERE.with(|n| n.get()), 1);
     }
 
     #[test]
