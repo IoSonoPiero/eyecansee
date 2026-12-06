@@ -943,9 +943,9 @@ mod tests {
         h.app.tx.send(Msg::Open(format!("{abs}/"))).unwrap();
         h.until(|app| app.base == "/" && !app.files().is_empty(), "the computer's folder listed");
         drop(held);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while !tree.lock().unwrap().log.iter().any(|l| l.starts_with("DELE")) {
-            assert!(start.elapsed().as_secs() < 10, "the server never asked to delete: {:?}", tree.lock().unwrap().log);
+            wait.check(|| format!("the server never asked to delete: {:?}", tree.lock().unwrap().log));
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

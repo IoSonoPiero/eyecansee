@@ -228,9 +228,9 @@ mod tests {
         // Meanwhile the page is at the new size, drawn from the photo before.
         assert_eq!(w.upright(), (200, 150));
         w.follow_size(&ctx);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while w.working() {
-            assert!(start.elapsed().as_secs() < 10, "the photo never came");
+            wait.check(|| "the photo came".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
             w.arrived(&ctx);
         }
@@ -249,9 +249,9 @@ mod tests {
         w.doc.scale = Some(Scale { w: 200, h: 150, filter: crate::batch::Filter::Nearest });
         w.follow_size(&ctx);
         assert!(Arc::ptr_eq(&w.photo().unwrap(), w.full.as_ref().unwrap()));
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while w.working() {
-            assert!(start.elapsed().as_secs() < 10, "the photo never came");
+            wait.check(|| "the photo came".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
             w.arrived(&ctx);
         }
@@ -277,9 +277,9 @@ mod tests {
         w.follow_size(&ctx);
         assert_eq!(w.jobs_under_way(), 1, "asked twice for the same size");
         let wait = |w: &mut Window| {
-            let start = std::time::Instant::now();
+            let wait = crate::test_wait::Wait::new();
             while w.working() {
-                assert!(start.elapsed().as_secs() < 10, "the photo never came");
+                wait.check(|| "the photo came".into());
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 w.arrived(&ctx);
             }

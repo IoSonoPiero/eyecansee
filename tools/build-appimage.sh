@@ -16,7 +16,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [[ "${1:-}" != "--inside" ]]; then
-    podman run --rm -v "$PWD":/src:z -v "${APPIMAGE_CACHE:-eyecansee-appimage-cache}":/cache -w /src \
+    # CI (set by GitHub) passed in: the tests' waits are longer there (src/test_wait.rs).
+    podman run --rm -e CI -v "$PWD":/src:z -v "${APPIMAGE_CACHE:-eyecansee-appimage-cache}":/cache -w /src \
         docker.io/library/ubuntu:22.04 bash tools/build-appimage.sh --inside "$@"
     exit
 fi

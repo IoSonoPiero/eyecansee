@@ -1168,14 +1168,14 @@ mod tests {
         h.until(ready, "the picture encoded");
         let shown = |app: &crate::App| app.convert.as_ref().is_some_and(|w| matches!(w.original, Some(Ok(_))) && matches!(w.result, Some(Ok((_, Some(_))))));
         let kept_until_ready = |h: &mut Harness, what: &str| {
-            let start = std::time::Instant::now();
+            let wait = crate::test_wait::Wait::new();
             loop {
                 h.frame(Vec::new());
                 assert!(shown(&h.app), "{what}: a preview went away while the new one was made");
                 if ready(&h.app) {
                     break;
                 }
-                assert!(start.elapsed().as_secs() < 10, "{what}: not made again in 10 s");
+                wait.check(|| format!("{what}: made again"));
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };
@@ -1449,7 +1449,7 @@ mod tests {
         let saved = format!("{}{name}", h.app.dir);
         let viewed = |app: &crate::App| app.viewing.and_then(|i| app.files().get(i)).map(|f| f.path.clone());
         // Frame by frame until the new file is read and drawn, then ten more: never "Loading".
-        let (mut on_original, mut held, mut read, start) = (0, 0, None, std::time::Instant::now());
+        let (mut on_original, mut held, mut read, wait) = (0, 0, None, crate::test_wait::Wait::new());
         while read.is_none_or(|n| n < 10) {
             pass_messages(&from_loader, &relay, &mut listings, &dir, on_original < ON_ORIGINAL);
             h.frame(Vec::new());
@@ -1469,7 +1469,7 @@ mod tests {
                     p => panic!("{op:?}: the viewer on {p:?}"),
                 }
             }
-            assert!(start.elapsed().as_secs() < 10, "{op:?}: the new file not shown");
+            wait.check(|| format!("{op:?}: the new file shown"));
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         println!("{op:?}: {on_original} frames on the original, {held} on the new file held, then {:?}", h.large_pictures());

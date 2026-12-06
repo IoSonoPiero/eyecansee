@@ -1,0 +1,47 @@
+//! Tests only: waiting for something to happen (a frame painted, a result arrived), with one time
+//! limit for all of them (audit P.7: the same loop with its own 10 s was written in many tests).
+//! On the CI (`CI` set, as GitHub sets it and `tools/build-appimage.sh` passes into its container)
+//! the tests run beside each other on a few cores: the limit is three times as long there.
+
+use std::time::{Duration, Instant};
+
+/// The usual limit, in seconds.
+pub(crate) const SECS: u64 = 10;
+
+/// `secs`, three times as long on the CI.
+pub(crate) fn limit(secs: u64) -> Duration {
+    Duration::from_secs(if std::env::var_os("CI").is_some() { secs * 3 } else { secs })
+}
+
+/// A wait started now: `check` in each turn of the loop fails the test once the limit is past.
+pub(crate) struct Wait {
+    start: Instant,
+    limit: Duration,
+}
+
+impl Wait {
+    /// With the usual limit, `SECS`.
+    pub(crate) fn new() -> Self {
+        Self::within(SECS)
+    }
+
+    /// With a limit of `secs` (three times as long on the CI).
+    pub(crate) fn within(secs: u64) -> Self {
+        Wait { start: Instant::now(), limit: limit(secs) }
+    }
+
+    /// Fails the test, saying `what` was not reached, once the limit is past.
+    #[track_caller]
+    pub(crate) fn check(&self, what: impl FnOnce() -> String) {
+        let took = self.start.elapsed();
+        assert!(took < self.limit, "not reached in {took:.1?}: {}", what());
+    }
+}
+
+#[test]
+fn the_limit_is_kept() {
+    Wait::new().check(|| "in time".into());
+    let late = Wait { start: Instant::now() - limit(SECS), limit: limit(SECS) };
+    let failed = std::panic::catch_unwind(|| late.check(|| "late".into())).unwrap_err();
+    assert!(failed.downcast_ref::<String>().is_some_and(|m| m.ends_with(": late")), "{failed:?}");
+}

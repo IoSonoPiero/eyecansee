@@ -252,19 +252,19 @@ impl Harness {
         !self.commands.contains(&egui::ViewportCommand::CancelClose)
     }
 
-    /// Frames until `done`, 10 s at most.
+    /// Frames until `done`, 10 s at most (30 on the CI, `test_wait`).
     #[track_caller]
     pub fn until(&mut self, done: impl Fn(&App) -> bool, what: &str) {
-        self.until_within(10, done, what);
+        self.until_within(crate::test_wait::SECS, done, what);
     }
 
     /// Frames until `done`, `secs` at most (`PLAYER_SECS` for what waits on the video player).
     #[track_caller]
     pub fn until_within(&mut self, secs: u64, done: impl Fn(&App) -> bool, what: &str) {
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(secs);
         while !done(&self.app) {
             let a = &self.app;
-            assert!(start.elapsed().as_secs() < secs, "not reached in {secs} s: {what} (base {:?}, folder {:?}, error {:?}, address form {})", a.base, a.dir, a.error, a.open_address.is_some());
+            wait.check(|| format!("{what} (base {:?}, folder {:?}, error {:?}, address form {})", a.base, a.dir, a.error, a.open_address.is_some()));
             self.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -356,7 +356,7 @@ pub(crate) fn turned_photo(name: &str, file: &str, op: crate::transform::Op) -> 
 /// drawn, is drawn turned (`turned`). The frames without a picture (a page over it, the new file
 /// being read) are counted.
 pub(crate) fn never_undone(h: &mut Harness, (before, turned): (Drawn, Drawn), done: impl Fn(&App, &[Drawn]) -> bool, what: &str) -> usize {
-    let (start, mut empty, mut after) = (std::time::Instant::now(), 0, None);
+    let (wait, mut empty, mut after) = (crate::test_wait::Wait::new(), 0, None);
     while after.is_none_or(|n| n < 10) {
         h.frame(Vec::new());
         let drawn = h.large_pictures();
@@ -367,7 +367,7 @@ pub(crate) fn never_undone(h: &mut Harness, (before, turned): (Drawn, Drawn), do
             after = Some(0);
         }
         after = after.map(|n| n + 1);
-        assert!(start.elapsed().as_secs() < 10, "{what}: not done in 10 s");
+        wait.check(|| format!("{what}: done"));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     empty

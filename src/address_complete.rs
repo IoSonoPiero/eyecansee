@@ -405,9 +405,9 @@ mod tests {
         let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(address_id()));
         let painted = |h: &Harness, grey: &str| h.visible(grey);
         let until_grey = |h: &mut Harness, grey: &str| {
-            let start = std::time::Instant::now();
+            let wait = crate::test_wait::Wait::new();
             while !painted(h, grey) {
-                assert!(start.elapsed().as_secs() < 10, "{grey:?} not shown: {:?}", h.app.address);
+                wait.check(|| format!("{grey:?} shown: {:?}", h.app.address));
                 h.frame(Vec::new());
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
@@ -470,10 +470,10 @@ mod tests {
         h.frame(Vec::new());
         assert!(!h.app.dir.contains("alpha"), "{:?}", h.app.dir);
         type_over(&mut h, &format!("{base}Beta"));
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         // "/" alone is painted in the tree too: the proposal itself.
         while !state(&h.ctx).lock().unwrap().shown.as_ref().is_some_and(|(_, p)| p.grey == "/") {
-            assert!(start.elapsed().as_secs() < 10, "the separator not proposed");
+            wait.check(|| "the separator proposed".into());
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -528,9 +528,9 @@ mod tests {
             }
         }
         assert_eq!(h.app.address, typed);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while !h.visible("oto2/") {
-            assert!(start.elapsed().as_secs() < 10, "no grey for {:?}: {:?}", h.app.address, state(&h.ctx).lock().unwrap().shown);
+            wait.check(|| format!("a grey for {:?}: {:?}", h.app.address, state(&h.ctx).lock().unwrap().shown));
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -564,9 +564,9 @@ mod tests {
         h.size = egui::vec2(2560.0, 900.0);
         let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(address_id()));
         let until_grey = |h: &mut Harness, grey: &str| {
-            let start = std::time::Instant::now();
+            let wait = crate::test_wait::Wait::new();
             while !h.visible(grey) {
-                assert!(start.elapsed().as_secs() < 10, "{grey:?} not shown: {:?}", h.app.address);
+                wait.check(|| format!("{grey:?} shown: {:?}", h.app.address));
                 h.frame(Vec::new());
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }

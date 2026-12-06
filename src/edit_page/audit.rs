@@ -105,7 +105,7 @@ fn audit_5_1_save_as_cancelled_becomes_the_editors_photo() {
     assert!(closed_before, "race lost (the result came first): run again");
     let start = std::time::Instant::now();
     // Until the result came and went to no page, or it took the editor's photo.
-    while start.elapsed().as_secs() < 10 && crate::convert::dropped() == dropped && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read)) {
+    while start.elapsed() < crate::test_wait::limit(crate::test_wait::SECS) && crate::convert::dropped() == dropped && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read)) {
         h.frame(Vec::new());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }

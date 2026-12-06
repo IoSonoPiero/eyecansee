@@ -869,7 +869,7 @@ mod tests {
         let file = format!("{}{}", h.app.base, h.app.files()[0].path);
         image::DynamicImage::new_rgb8(300, 400).save_with_format(&file, image::ImageFormat::Png).unwrap();
         h.app.relist(h.app.dir.clone());
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         let mut frames = 0;
         loop {
             h.frame(Vec::new());
@@ -880,7 +880,7 @@ mod tests {
                 break;
             }
             frames += 1;
-            assert!(start.elapsed().as_secs() < 10, "the new picture never drawn");
+            wait.check(|| "the new picture drawn".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         println!("{frames} frames with the picture before");
