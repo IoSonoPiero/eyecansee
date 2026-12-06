@@ -48,16 +48,23 @@ fn left_at(pos: f64, length: f64, speed: f64) -> f64 {
     (length - pos).max(0.0) / speed.max(0.01)
 }
 
+/// The longest time left that still has an end time: a clock time without the day says nothing
+/// from a day away (audit 6/12 V.4).
+const ENDS_WITHIN: f64 = 24.0 * 3600.0;
+
 /// The clock time the video ends at, from `now`, at `speed`; `None` while its length is not known,
-/// and when the time left cannot be a duration: a length, position or speed not a number or
-/// infinite, or a time left past jiff's bounds (a file can declare a length of 1e27 s, or an
-/// infinite one, and mpv says it as it is: audit 6/12 V.1, a panic before).
+/// when the time left cannot be a duration (a length, position or speed not a number or infinite:
+/// a file can declare a length of 1e27 s, or an infinite one, and mpv says it as it is, audit 6/12
+/// V.1, a panic before), and when 24 hours or more are left at this speed (V.4).
 pub(crate) fn ends_at(now: jiff::civil::Time, pos: f64, length: f64, speed: f64) -> Option<jiff::civil::Time> {
     if length <= 0.0 || ![pos, length, speed].iter().all(|v| v.is_finite()) {
         return None;
     }
-    let left = jiff::SignedDuration::try_from_secs_f64(left_at(pos, length, speed)).ok()?;
-    Some(now.wrapping_add(left))
+    let left = left_at(pos, length, speed);
+    if left >= ENDS_WITHIN {
+        return None;
+    }
+    Some(now.wrapping_add(jiff::SignedDuration::try_from_secs_f64(left).ok()?))
 }
 
 /// One step slower (`up` false) or faster in `SPEEDS` from `now` (the nearest of the list, for a
@@ -278,8 +285,7 @@ mod tests {
                 assert_eq!(ends_at(now, 0.0, length, speed), None, "length {length} at {speed}×");
             }
         }
-        // The time left past jiff's bounds only at a slow speed: 6e18 s is in, at 0.5× 1.2e19 not.
-        assert!(ends_at(now, 0.0, 6e18, 1.0).is_some());
+        // The time left past jiff's bounds at a slow speed too.
         assert_eq!(ends_at(now, 0.0, 6e18, 0.5), None);
         // A position or a speed not a number or infinite.
         for pos in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -294,6 +300,22 @@ mod tests {
         assert_eq!(ends_at(now, 1e300, 600.0, 1.0), Some(now));
         assert_eq!(ends_at(now, 0.0, 60.0, 0.0), Some(time(20, 40, 0, 0)));
         assert_eq!(ends_at(now, 0.0, 60.0, -1.0), Some(time(20, 40, 0, 0)));
+    }
+
+    /// Audit 6/12 V.4: a clock time without the day says nothing when the end is a day or more
+    /// away: no "Ends at" from 24 hours left (a length of 1e9 s, of 25 hours, or 13 hours at
+    /// 0.5×); a real long video gets it back in its last day, the time left counted at its speed.
+    #[test]
+    fn no_end_time_a_day_or_more_away() {
+        let now = time(19, 0, 0, 0);
+        for length in [1e9, 1e12, 6e18, 25.0 * 3600.0, 24.0 * 3600.0] {
+            assert_eq!(ends_at(now, 0.0, length, 1.0), None, "length {length}");
+        }
+        assert_eq!(ends_at(now, 0.0, 13.0 * 3600.0, 0.5), None);
+        // Two hours end at nine; 25 hours, an hour and a minute in, end a minute before seven.
+        assert_eq!(ends_at(now, 0.0, 2.0 * 3600.0, 1.0), Some(time(21, 0, 0, 0)));
+        assert_eq!(ends_at(now, 3660.0, 25.0 * 3600.0, 1.0), Some(time(18, 59, 0, 0)));
+        assert_eq!(ends_at(now, 0.0, 13.0 * 3600.0, 2.0), Some(time(1, 30, 0, 0)));
     }
 
     /// #374: the speed one step at a time, stopping at both ends of the list; written in the
