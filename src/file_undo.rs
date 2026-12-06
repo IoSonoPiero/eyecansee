@@ -127,21 +127,37 @@ fn on_disk(op: &Store, path: &str) -> Option<PathBuf> {
 }
 
 /// The undo of what the paste of `clip` into `to` (its `base`: `to_base`) did (`p.did`), set in
-/// `p.undo` once it ended; none when it did nothing. The stamps are taken now, off the async
-/// threads: a folder may hold many files.
+/// `p.undo` once it ended, always when it did something (the app waits for it); none when it did
+/// nothing. The stamps are taken now, off the async threads: a folder may hold many files.
 pub async fn seal(clip: &Clip, to: &Store, to_base: &str, p: &Progress) {
     let did = p.did.lock().unwrap().clone();
     if did.is_empty() {
         return;
     }
+    #[cfg(test)]
+    held(&did).await;
     let (from_op, to_op, to_base, from_base, cut) = (clip.op.clone(), to.clone(), to_base.to_string(), clip.base.clone(), clip.cut);
     let made = tokio::task::spawn_blocking(move || record(&from_op, &to_op, &did).map(|entries| Record { cut, to: to_op.clone(), to_base, from_base, entries }));
     let last = match made.await {
         Ok(Some(r)) => Last::Local(r),
         Ok(None) => Last::Remote,
-        Err(_) => return,
+        Err(_) => Last::Nothing,
     };
     let _ = p.undo.set(last);
+}
+
+/// Tests: the seal of a paste whose items arrive at a path holding one of these keys waits until
+/// its `Notify` is told (30 s at most), as a slow disk would make it (audit 6/12, F.4).
+#[cfg(test)]
+pub static HOLD: Mutex<Vec<(String, Arc<tokio::sync::Notify>)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+async fn held(did: &[Did]) {
+    let arrived = |k: &str| did.iter().any(|d| matches!(d, Did::Item { to, .. } | Did::Dir { to, .. } if to.contains(k)));
+    let gate = HOLD.lock().unwrap().iter().find(|(k, _)| arrived(k)).map(|(_, n)| n.clone());
+    if let Some(gate) = gate {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(30), gate.notified()).await;
+    }
 }
 
 /// The entries of `did`, stamped, each with the file it replaced; `None` when one side is not on

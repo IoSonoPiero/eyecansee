@@ -24,6 +24,9 @@ pub(crate) struct Files {
     running: Option<Running>,
     /// The window was closed during an undo: it closes once the undo stopped.
     quit: bool,
+    /// The last paste, ended, whose undo is still being made (`file_undo::seal`, after the end:
+    /// audit 6/12, F.4): Undo waits for it, never undoing the paste before.
+    sealing: Option<Arc<crate::transfer::Progress>>,
 }
 
 struct Running {
@@ -69,7 +72,7 @@ impl App {
     }
 
     pub(crate) fn undo_files_off(&self) -> Option<String> {
-        let busy = self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files();
+        let busy = self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.files_undo.sealing.is_some();
         undo_id(self.viewing.is_some(), busy, &self.files_undo.last).map(|id| self.i18n.t(id))
     }
 
@@ -95,10 +98,22 @@ impl App {
         }
     }
 
-    /// The end of a paste: its undo, if it did something, takes the place of the one before.
-    pub(crate) fn undo_after_paste(&mut self, p: &crate::transfer::Progress) {
-        if let Some(last) = p.undo.get() {
-            self.files_undo.last = last.clone();
+    /// The end of a paste: its undo, if it did something, takes the place of the one before. It is
+    /// made after the end (`file_undo::seal`): until then Undo waits, and the one before is gone.
+    pub(crate) fn undo_after_paste(&mut self, p: &Arc<crate::transfer::Progress>) {
+        if p.did.lock().unwrap().is_empty() {
+            return;
+        }
+        self.files_undo.last = Last::Nothing;
+        self.files_undo.sealing = Some(p.clone());
+        self.undo_made();
+    }
+
+    /// Each frame: the undo of the last paste, once made, can be done.
+    pub(crate) fn undo_made(&mut self) {
+        if let Some(last) = self.files_undo.sealing.as_ref().and_then(|p| p.undo.get().cloned()) {
+            self.files_undo.last = last;
+            self.files_undo.sealing = None;
         }
     }
 
@@ -133,6 +148,7 @@ impl App {
 
     /// The box of the undo running, in the corner with the copy's; its end.
     pub(crate) fn undo_files_window(&mut self, ctx: &egui::Context) {
+        self.undo_made();
         let Some(run) = &self.files_undo.running else { return };
         if run.u.report.get().is_some() {
             let run = self.files_undo.running.take().unwrap();
@@ -288,7 +304,7 @@ mod tests {
         let op = h.app.loader.as_ref().unwrap().store();
         h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: true, text: String::new() });
         h.app.paste(Some(format!("{here}dest/")));
-        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the move done");
+        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none() && app.files_undo.sealing.is_none(), "the move done");
         assert!(dir.join("dest/a.png").exists() && !dir.join("a.png").exists());
         assert!(matches!(h.app.files_undo.last, Last::Local(_)));
         h.key_with(Key::Z, Modifiers::COMMAND);
@@ -319,7 +335,7 @@ mod tests {
         let op = h.app.loader.as_ref().unwrap().store();
         h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: false, text: String::new() });
         h.app.paste(Some(format!("{here}dest/")));
-        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the copy done");
+        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none() && app.files_undo.sealing.is_none(), "the copy done");
         assert!(dir.join("dest/a.png").exists() && dir.join("a.png").exists());
         // A message over the grid: its keys are its own.
         h.app.notice = Some(Notice::new("t".into(), "x".into()));
@@ -360,7 +376,7 @@ mod tests {
             for (p, _) in ask.conflicts.as_mut().unwrap().drain(..) {
                 ask.choices.insert(p, crate::transfer::Choice::Replace);
             }
-            h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the paste done");
+            h.until(|app| app.paste_ask.is_none() && app.transfer.is_none() && app.files_undo.sealing.is_none(), "the paste done");
             assert_eq!(std::fs::read(dir.join("dest/a.png")).unwrap(), png, "cut {cut}");
             assert_eq!(dir.join("a.png").exists(), !cut);
             let kept = |name: &str| std::fs::read(trash.join(name)).ok();
@@ -372,6 +388,39 @@ mod tests {
             assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), png);
             assert!(std::fs::read_dir(&trash).unwrap().flatten().all(|e| std::fs::read(e.path()).unwrap() != b"there before"), "still in the trash");
         }
+    }
+
+    /// Audit 6/12, F.4: the end of a move waited for the undo to be made, a look at every file
+    /// arrived (seconds for a folder of many files on a slow disk), and the box of the move, Ctrl+V,
+    /// the drags and Ctrl+Z stayed waiting with it. The move ends at once now; Ctrl+Z says to wait
+    /// until the undo is made (never the move before), then undoes it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn f4_the_end_of_a_move_does_not_wait_for_its_undo() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::f4_the_end_of_a_move_does_not_wait_for_its_undo") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("undo-f4", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("f4-held")).unwrap();
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        let gate = Arc::new(tokio::sync::Notify::new());
+        crate::file_undo::HOLD.lock().unwrap().push(("f4-held/".into(), gate.clone()));
+        let here = h.app.dir.clone();
+        let op = h.app.loader.as_ref().unwrap().store();
+        h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: true, text: String::new() });
+        h.app.paste(Some(format!("{here}f4-held/")));
+        h.until_within(5, |app| app.paste_ask.is_none() && app.transfer.is_none(), "the move ended while its undo is made");
+        assert!(dir.join("f4-held/a.png").exists() && !dir.join("a.png").exists());
+        h.key_with(Key::Z, Modifiers::COMMAND);
+        assert!(!h.app.undoing_files(), "undone before the undo was made");
+        assert_eq!(h.app.status_note, Some(plain(&h.app.i18n.t("off-undo-busy"))));
+        gate.notify_one();
+        crate::file_undo::HOLD.lock().unwrap().retain(|(k, _)| k != "f4-held/");
+        h.until(|app| app.undo_files_off().is_none(), "the undo made");
+        h.key_with(Key::Z, Modifiers::COMMAND);
+        h.until(|app| !app.undoing_files() && dir.join("a.png").exists(), "the move undone");
+        assert!(!dir.join("f4-held/a.png").exists());
     }
 
     /// CQ2: the ✕ during an undo cancels it and closes EyeCanSee once it stopped; with the viewer

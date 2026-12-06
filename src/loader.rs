@@ -205,11 +205,15 @@ impl Loader {
         transfer::announce(&clip, &to.op, &to.dir, &progress);
         self.rt.spawn(async move {
             let (gone, r) = transfer::run(&clip, &to.op, &to.base, &to.dir, &choices, &progress).await;
-            crate::file_undo::seal(&clip, &to.op, &to.base, &progress).await;
             for path in &gone {
                 thumbcache::delete(&clip.base, path);
             }
             let _ = tx.send(Msg::Pasted(gone, r));
+            ctx.request_repaint();
+            // The undo after the end, not before: it looks at every file arrived, seconds for a
+            // folder of many files on a slow disk, and the end waited for it (audit 6/12, F.4).
+            // Undo waits for it (`App::undo_after_paste`).
+            crate::file_undo::seal(&clip, &to.op, &to.base, &progress).await;
             ctx.request_repaint();
         });
     }
