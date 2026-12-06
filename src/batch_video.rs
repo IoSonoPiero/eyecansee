@@ -319,7 +319,7 @@ pub(crate) fn download_button(ui: &mut egui::Ui, download: &Slot, i18n: &I18n, c
         Some((_, Some(Ok(())))) => (true, None),
         failed => {
             if let Some((_, Some(Err(e)))) = failed {
-                crate::error_bar::inline(ui, &i18n.t_args("batch-video-download-failed", &[("detail", &crate::update::error_detail(i18n, &e))]));
+                crate::error_bar::inline(ui, &crate::addons_ui::failed_text(i18n, &e));
             }
             (false, Some(ui.button(i18n.t(crate::component::button_id(&c, "batch-video-download", "batch-video-update")))))
         }
@@ -338,7 +338,7 @@ mod tests {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
         let old = Status::TooOld { found: "4.4".into(), required: "6.1" };
         let lacks = Status::Lacks { found: "8.1".into(), missing: "HEVC".into() };
-        for (lang, size) in [("en", "(64.2 MB)"), ("it", "(64,2 MB)")] {
+        for (lang, size) in [("en", "64.2 MB"), ("it", "64,2 MB")] {
             let i18n = I18n::new(lang);
             for text in [need_text(&i18n, &Status::Missing, &c), need_text(&i18n, &old, &c), need_text(&i18n, &lacks, &c), better_text(&i18n, &c)] {
                 assert!(text.contains(size), "{lang}: {text}");

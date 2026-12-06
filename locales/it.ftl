@@ -2549,18 +2549,17 @@ batch-video-small = File piccolo
 batch-video-audio = Mantieni l'audio
 batch-video-meta = Mantieni i metadati (data, posizione, fotocamera)
 batch-video-checking = Controllo quali codificatori funzionano su questo computer…
-batch-video-need-ffmpeg = I video li converte FFmpeg, che su questo computer non c'è. Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app.
+batch-video-need-ffmpeg = Per convertire i video EyeCanSee ha bisogno di FFmpeg, che su questo computer non c'è, da scaricare una volta sola: { $size }.
 batch-video-download = Scarica FFmpeg
 batch-video-update = Aggiorna FFmpeg
 batch-video-better-ffmpeg = Qui l'FFmpeg di sistema lascia al processore una parte del lavoro della scheda video. Quello che scarica EyeCanSee ({ $size }) lo lascia alla scheda.
-batch-video-download-failed = Scaricamento non riuscito: { $detail }
-batch-video-old-ffmpeg = L'FFmpeg di questo computer è troppo vecchio: { $found }, mentre a EyeCanSee serve almeno { $required }. EyeCanSee può scaricare il suo, una volta sola ({ $size }), nella cartella dei dati dell'app.
-batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }), nella cartella dei dati dell'app.
+batch-video-old-ffmpeg = L'FFmpeg di questo computer è troppo vecchio: { $found }, mentre a EyeCanSee serve almeno { $required }. EyeCanSee può scaricare il suo, una volta sola ({ $size }).
+batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }).
 ffmpeg-ask-title = Serve FFmpeg
 turn-video-need-ffmpeg = Un video ruotato lo salva FFmpeg, che EyeCanSee qui non ha ancora.
-    Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi il salvataggio prosegue.
+    Si scarica una volta sola ({ $size }); poi il salvataggio prosegue.
 heic-need-ffmpeg = Una foto in HEIC la salva FFmpeg, che EyeCanSee qui non ha ancora.
-    Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi premi di nuovo **Salva** o **Converti**.
+    Si scarica una volta sola ({ $size }); poi premi di nuovo **Salva** o **Converti**.
 batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema.
     Installalo, oppure cambia la scelta in Strumenti > Opzioni… > Video.
 batch-video-not-ready = Scegli come convertire i video.

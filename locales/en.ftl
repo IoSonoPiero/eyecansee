@@ -2536,18 +2536,17 @@ batch-video-small = Small file
 batch-video-audio = Keep the audio
 batch-video-meta = Keep the metadata (date, place, camera)
 batch-video-checking = Checking which encoders work on this computer…
-batch-video-need-ffmpeg = Videos are converted by FFmpeg, which is not on this computer. It is downloaded once ({ $size }) into the app's data folder.
+batch-video-need-ffmpeg = To convert videos EyeCanSee needs FFmpeg, which is not on this computer, downloaded once: { $size }.
 batch-video-download = Download FFmpeg
 batch-video-update = Update FFmpeg
 batch-video-better-ffmpeg = Here the system's FFmpeg leaves part of the graphics card's work to the processor. The one EyeCanSee downloads ({ $size }) keeps it on the card.
-batch-video-download-failed = Download failed: { $detail }
-batch-video-old-ffmpeg = The FFmpeg on this computer is too old: { $found }, while EyeCanSee needs at least { $required }. EyeCanSee can download its own, once ({ $size }), into the app's data folder.
-batch-video-lacks-ffmpeg = The FFmpeg on this computer ({ $found }) cannot read { $missing }, the formats phones record in. EyeCanSee can download its own, which reads them, once ({ $size }), into the app's data folder.
+batch-video-old-ffmpeg = The FFmpeg on this computer is too old: { $found }, while EyeCanSee needs at least { $required }. EyeCanSee can download its own, once ({ $size }).
+batch-video-lacks-ffmpeg = The FFmpeg on this computer ({ $found }) cannot read { $missing }, the formats phones record in. EyeCanSee can download its own, which reads them, once ({ $size }).
 ffmpeg-ask-title = FFmpeg needed
 turn-video-need-ffmpeg = Saving a rotated video needs FFmpeg, which EyeCanSee does not have here yet.
-    It is downloaded once ({ $size }) into the app's data folder; then saving continues.
+    It is downloaded once ({ $size }); then saving continues.
 heic-need-ffmpeg = Saving a photo as HEIC needs FFmpeg, which EyeCanSee does not have here yet.
-    It is downloaded once ({ $size }) into the app's data folder; then press **Save** or **Convert** again.
+    It is downloaded once ({ $size }); then press **Save** or **Convert** again.
 batch-video-system-only = FFmpeg is not on this computer, and the Options say to use the system's only.
     Install it, or change the choice under Tools > Options… > Video.
 batch-video-not-ready = Choose how to convert the videos.

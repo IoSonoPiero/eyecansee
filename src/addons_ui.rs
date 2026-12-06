@@ -203,6 +203,12 @@ pub(crate) fn check(painter: &egui::Painter, rect: egui::Rect, colour: egui::Col
     painter.line(vec![at(0.27, 0.52), at(0.43, 0.68), at(0.73, 0.34)], egui::Stroke::new(2.0, colour));
 }
 
+/// A download of an add-on that failed, the same sentence everywhere (CU5): the cards, the
+/// viewer, Convert, FFmpeg needed.
+pub(crate) fn failed_text(i18n: &I18n, e: &str) -> String {
+    i18n.t_args("video-component-error", &[("error", &crate::update::error_detail(i18n, e))])
+}
+
 /// Under the line about it: the progress, the error of the last try, or where it is.
 fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: &I18n) {
     let text = match (state, have) {
@@ -222,7 +228,7 @@ fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: 
         (State::Failed(e), _) => {
             // One line, so the card stays as tall as the others; the whole error under the pointer
             // (a long one, with the address, pushed the next card out of sight).
-            let text = i18n.t_args("batch-video-download-failed", &[("detail", &crate::update::error_detail(i18n, e))]);
+            let text = failed_text(i18n, e);
             // As every message inside a window: the bar's small triangle and the theme's text, never
             // red (Piero, 20/11).
             ui.horizontal(|ui| {
@@ -415,6 +421,41 @@ mod older_tests {
         for (lang, said) in [("en", "it is not used until you update it"), ("it", "finché non la aggiorni non viene usata")] {
             let text = crate::i18n::I18n::new(lang).t("addon-older");
             assert!(text.contains(said), "{lang}: {text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod same_words_tests {
+    use crate::i18n::I18n;
+
+    /// CU5 (6/12): a failed download says one sentence, wherever it is shown; the second one
+    /// Convert and the cards used ("Download failed: …") is gone.
+    #[test]
+    fn one_sentence_for_a_failed_download() {
+        for (lang, said) in [("en", "The download failed: "), ("it", "Scaricamento non riuscito: ")] {
+            let i18n = I18n::new(lang);
+            assert!(super::failed_text(&i18n, "x").starts_with(said), "{lang}");
+            assert_eq!(i18n.t("batch-video-download-failed"), "batch-video-download-failed", "{lang}: the second sentence is gone");
+        }
+    }
+
+    /// CU5 (6/12): what offers an add-on says "downloaded once" the same way for each: the
+    /// sentences that ask for one end "downloaded once: <size>", those of an engine too old say
+    /// "once (<size>)", and none of FFmpeg's names the app's data folder any more.
+    #[test]
+    fn downloaded_once_said_the_same_way() {
+        let size = [("size", "1 MB"), ("found", "1"), ("required", "2"), ("missing", "HEVC")];
+        for (lang, asks, again, folder) in [("en", "downloaded once: 1 MB.", "once (1 MB)", "data folder"), ("it", "da scaricare una volta sola: 1 MB.", "una volta sola (1 MB)", "cartella dei dati")] {
+            let i18n = I18n::new(lang);
+            for id in ["video-component-ask", "cad-engine-ask", "magick-ask", "batch-video-need-ffmpeg"] {
+                let text = i18n.t_args(id, &size);
+                assert!(text.ends_with(asks), "{lang} {id}: {text}");
+            }
+            for id in ["video-engine-old", "video-engine-lacks", "batch-video-old-ffmpeg", "batch-video-lacks-ffmpeg", "turn-video-need-ffmpeg", "heic-need-ffmpeg"] {
+                let text = i18n.t_args(id, &size);
+                assert!(text.contains(again) && !text.contains(folder), "{lang} {id}: {text}");
+            }
         }
     }
 }

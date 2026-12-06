@@ -198,7 +198,7 @@ impl App {
                             wrap(ui, egui::RichText::new(self.engine_ask(state, c)).color(light));
                             if let Engine::Failed(e) = state {
                                 ui.add_space(6.0);
-                                crate::error_bar::inline_on_dark(ui, &t("video-component-error", &[("error", &crate::update::error_detail(&self.i18n, e))]));
+                                crate::error_bar::inline_on_dark(ui, &crate::addons_ui::failed_text(&self.i18n, e));
                             }
                             ui.add_space(14.0);
                             let id = crate::component::VIDEO.as_ref().map_or("video-component-download", |c| crate::component::button_id(c, "video-component-download", "video-component-update"));
