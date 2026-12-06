@@ -369,6 +369,24 @@ mod tests {
         h.frame(Vec::new());
     }
 
+    /// TK of 6/12: the keys of Measure on a drawing list L and Shift + L only when it has
+    /// layouts, which they change (`cad_keys`); on one without they do nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn measure_keys_with_and_without_layouts() {
+        if own_folder("measure_view::tests::measure_keys_with_and_without_layouts") {
+            return;
+        }
+        let mut h = measuring("measure-keys-layouts", "c.dxf");
+        let i = h.app.viewing.unwrap();
+        assert_eq!(h.app.keys_hint(i), Some("hint-measure-cad"), "a drawing without layouts");
+        let path = h.app.files()[i].path.clone();
+        let mut drawing = (*h.app.model.cad.drawings[&path]).clone();
+        drawing.sheets.push(("A".to_string(), std::sync::Arc::new(crate::cad::Drawing::default())));
+        h.app.model.cad.drawings.insert(path, std::sync::Arc::new(drawing));
+        assert_eq!(h.app.keys_hint(i), Some("hint-measure-cad-layouts"), "a drawing with a layout");
+    }
+
     /// Audit 27/11, D.7 (a): a point taken on a drawing stayed when the viewer went on to a model,
     /// where it is not seen, so that the first Esc did nothing; and the points of a model stayed
     /// back on the drawing measured before.

@@ -121,7 +121,7 @@ impl App {
     pub(crate) fn keys_hint(&self, current: usize) -> Option<&'static str> {
         // While measuring, the keys of Measure: the status bar says only what to click.
         if self.model.measure.on && self.measure_off().is_none() {
-            return Some(if self.viewed_mesh().is_some() { "hint-measure-3d" } else { "hint-measure-cad" });
+            return Some(measure_keys(self.viewed_mesh().is_some(), self.cad_has_sheets(current)));
         }
         if self.viewed_mesh().is_some() {
             return Some("hint-model");
@@ -143,6 +143,16 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
         _ if crate::decode::is_played(path) => "hint-video",
         _ if sphere => "hint-pano",
         _ => "hint-image",
+    }
+}
+
+/// The Fluent id of the keys of Measure: on a 3D model (`model`), or on a drawing, with its
+/// layouts (`sheets`) or without, where L and Shift + L do nothing (`App::cad_keys`, TK of 6/12).
+fn measure_keys(model: bool, sheets: bool) -> &'static str {
+    match (model, sheets) {
+        (true, _) => "hint-measure-3d",
+        (false, true) => "hint-measure-cad-layouts",
+        (false, false) => "hint-measure-cad",
     }
 }
 
@@ -216,7 +226,7 @@ mod tests {
     #[test]
     fn keys_of_what_is_being_done() {
         use crate::i18n::I18n;
-        let viewer = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-3d"];
+        let viewer = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
         for (lang, bookmarks) in [("en", "Ctrl + Shift + D"), ("it", "Ctrl + Maiusc + D")] {
             let i18n = I18n::new(lang);
             for id in viewer {
@@ -240,6 +250,21 @@ mod tests {
         // C1V: the box of the copies left to a phone, alone or with a job's.
         assert_eq!(super::window_keys(false, true, false, false, false), ["hint-phone-left"]);
         assert_eq!(super::window_keys(true, true, false, false, false), ["hint-jobs", "hint-phone-left"]);
+    }
+
+    /// TK of 6/12: the keys of Measure on a drawing without layouts leave out L and Shift + L,
+    /// which do nothing there; with layouts they are listed, as without Measure.
+    #[test]
+    fn measure_keys_of_a_drawing_without_layouts() {
+        use crate::i18n::I18n;
+        assert_eq!(super::measure_keys(true, false), "hint-measure-3d");
+        assert_eq!(super::measure_keys(false, true), "hint-measure-cad-layouts");
+        assert_eq!(super::measure_keys(false, false), "hint-measure-cad");
+        for (lang, layout) in [("en", "L, Shift + L"), ("it", "L, Maiusc + L")] {
+            let i18n = I18n::new(lang);
+            assert!(!i18n.t("hint-measure-cad").contains(layout), "{lang}: L without layouts");
+            assert!(i18n.t("hint-measure-cad-layouts").contains(layout), "{lang}: L with layouts");
+        }
     }
 
     /// The keys listed for a file (#331): a sound file has its own list, without the turns, the
