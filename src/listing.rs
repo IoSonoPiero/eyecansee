@@ -861,4 +861,25 @@ mod tests {
         }
         println!("{frames} frames with the picture before");
     }
+
+    /// RF: the photo held while read again cannot be read any more: its error is shown, not the
+    /// picture held.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_photo_held_that_cannot_be_read_says_why() {
+        use crate::audit_family_1::{own_folder, turned_photo};
+        if own_folder("listing::tests::a_photo_held_that_cannot_be_read_says_why") {
+            return;
+        }
+        let (mut h, ..) = turned_photo("read-again-broken", "a.png", crate::transform::Op::Cw);
+        h.app.turn = Default::default();
+        h.frame(Vec::new());
+        let file = format!("{}{}", h.app.base, h.app.files()[0].path);
+        std::fs::write(&file, b"not a picture at all, and longer than the one before it? no").unwrap();
+        h.app.relist(h.app.dir.clone());
+        h.until(|app| app.viewing.is_some_and(|i| matches!(app.full.get(&i), Some(Err(_)))), "the error read");
+        h.frame(Vec::new());
+        assert!(h.large_pictures().is_empty() && h.app.held.is_none(), "the picture held still drawn over the error");
+        assert!(h.app.viewer_error().is_some(), "the error not said");
+    }
 }
