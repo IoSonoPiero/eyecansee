@@ -9,10 +9,13 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, FontFamily, FontId, Galley, Sense, Ui, Vec2, pos2, vec2};
 
 /// A group of the list: its title (none in a list without groups) and its rows (the keys, what
-/// they do).
+/// they do). `whole`: kept in one column, as the grid's groups and "Now"; one that is not goes
+/// on in the next column where the room is low, its title staying with its first row (a screen's
+/// own list under "Now", AD of 6/12).
 pub(crate) struct Group {
     pub(crate) title: Option<String>,
     pub(crate) rows: Vec<(String, String)>,
+    pub(crate) whole: bool,
 }
 
 /// Between the keys and what they do.
@@ -29,7 +32,7 @@ const TITLE_LINE: f32 = 8.0;
 /// first.
 const WRAPS: [(f32, f32); 3] = [(f32::INFINITY, f32::INFINITY), (220.0, 320.0), (160.0, 240.0)];
 
-/// The size of a block of the list (a group with a title, or a row of a list without groups):
+/// The size of a block of the list (a whole group, or a row of a list that is not kept whole):
 /// its height, the room above it when it is not the first of a column, the widest keys and the
 /// widest "what they do" in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,7 +119,8 @@ pub(crate) fn fit(sizes: &[Size], room: Vec2, prefer: usize) -> Option<Vec<usize
     None
 }
 
-/// A block of the list as measured: a group with a title, or a row of a list without groups.
+/// A block of the list as measured: a whole group, or a row of a list that is not kept whole
+/// (the first one with the list's title, if it has one).
 struct Block {
     title: Option<Arc<Galley>>,
     rows: Vec<(Arc<Galley>, Arc<Galley>)>,
@@ -138,7 +142,7 @@ fn row_high(keys: &Galley, what: &Galley) -> f32 {
 }
 
 /// The blocks of `groups` with their texts broken at `wrap` (the keys, what they do): one for
-/// each group with a title, one for each row of a group without.
+/// each whole group, one for each row of the others (the title, if any, with the first row).
 fn blocks(ui: &Ui, groups: &[Group], wrap: (f32, f32)) -> Vec<Block> {
     let body = egui::TextStyle::Body.resolve(ui.style());
     let bold = FontId::new(body.size, FontFamily::Name(crate::BOLD.into()));
@@ -147,9 +151,11 @@ fn blocks(ui: &Ui, groups: &[Group], wrap: (f32, f32)) -> Vec<Block> {
     let row = |(k, w): &(String, String)| (text(k, &body, v.strong_text_color(), wrap.0), text(w, &body, v.text_color(), wrap.1));
     let mut out = Vec::new();
     for g in groups {
-        match &g.title {
-            Some(t) => out.push(Block { title: Some(text(t, &bold, crate::theme::accent(v), f32::INFINITY)), rows: g.rows.iter().map(row).collect() }),
-            None => out.extend(g.rows.iter().map(|r| Block { title: None, rows: vec![row(r)] })),
+        let mut title = g.title.as_ref().map(|t| text(t, &bold, crate::theme::accent(v), f32::INFINITY));
+        if g.whole {
+            out.push(Block { title, rows: g.rows.iter().map(row).collect() });
+        } else {
+            out.extend(g.rows.iter().map(|r| Block { title: title.take(), rows: vec![row(r)] }));
         }
     }
     out

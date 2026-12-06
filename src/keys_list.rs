@@ -23,10 +23,10 @@ impl App {
     pub(crate) fn keys_window(&self, ctx: &egui::Context, ids: &[&str], bar_top: f32) {
         let now = self.now_keys(ctx);
         let groups = self.shown_groups(&now, ids);
+        let prefer = preferred_columns(ids);
         // Its own scroll for each list (below).
         let ids: Vec<&str> = now.iter().chain(ids).copied().collect();
         let ids = ids.as_slice();
-        let prefer = if groups.iter().filter(|g| g.title.is_some()).count() > 1 { 2 } else { 1 };
         // Only above the status bar, whatever lies under it. Placed from the bottom of the window,
         // with an error shown under the bar the list came down over the Keys button and took the
         // pointer from it: hidden, then shown again fading in, over and over (TK).
@@ -65,11 +65,20 @@ impl App {
     }
 
     /// The groups of the keys window: first "Now" with the lists `now`, only when it has a key
-    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`).
+    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`). Under "Now" a
+    /// screen's list without groups takes a title, the name of what its keys are for
+    /// (`screen_title`): without one its rows looked like more keys of "Now" (AD of 6/12).
     pub(crate) fn shown_groups(&self, now: &[&str], ids: &[&str]) -> Vec<Group> {
         let rows: Vec<(String, String)> = now.iter().flat_map(|id| self.list_rows(id)).collect();
-        let now = (!rows.is_empty()).then(|| Group { title: Some(self.i18n.t("keys-group-now")), rows });
-        now.into_iter().chain(self.keys_groups(ids)).collect()
+        let mut own = self.keys_groups(ids);
+        if rows.is_empty() {
+            return own;
+        }
+        if let (Some(first), Some(title)) = (own.first_mut().filter(|g| g.title.is_none()), ids.first().and_then(|id| screen_title(id))) {
+            first.title = Some(self.i18n.t(title));
+        }
+        own.insert(0, Group { title: Some(self.i18n.t("keys-group-now")), rows, whole: true });
+        own
     }
 
     /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
@@ -94,7 +103,7 @@ impl App {
             let rows = self.list_rows(id);
             match (group_title(id), groups.last_mut()) {
                 (None, Some(last)) => last.rows.extend(rows),
-                (title, _) => groups.push(Group { title: title.map(|t| self.i18n.t(t)), rows }),
+                (title, _) => groups.push(Group { title: title.map(|t| self.i18n.t(t)), rows, whole: title.is_some() }),
             }
         }
         groups
@@ -179,6 +188,33 @@ fn group_title(id: &str) -> Option<&'static str> {
         "hint-grid-other" => Some("keys-group-other"),
         _ => None,
     }
+}
+
+/// The Fluent id of the title the list `id` takes under "Now" when it has no groups of its own
+/// (`App::shown_groups`, AD of 6/12): what its keys are for. The kind of file shown in the
+/// viewer (a motion photo playing has the keys of a video), Measure while measuring, the editor
+/// for each of its tools, the page of the duplicates. None for the grid's lists, which have
+/// their titles (`group_title`), and for those of "Now".
+fn screen_title(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "hint-image" => "keys-screen-image",
+        "hint-pano" => "keys-screen-pano",
+        "hint-video" => "keys-screen-video",
+        "hint-audio" => "keys-screen-audio",
+        "hint-model" => "keys-screen-model",
+        "hint-cad" | "hint-cad-layouts" => "keys-screen-cad",
+        "hint-dup" => "keys-screen-dup",
+        _ if id.starts_with("hint-measure-") => "keys-screen-measure",
+        _ if id.starts_with("hint-edit-") => "keys-screen-editor",
+        _ => return None,
+    })
+}
+
+/// The columns the keys window asks for (`keys_layout::lay`): two for a screen whose lists are
+/// in groups (the grid, Piero 5/12), one for the others, also when their list has a title under
+/// "Now" (AD of 6/12).
+fn preferred_columns(ids: &[&str]) -> usize {
+    if ids.iter().filter(|id| group_title(id).is_some()).count() > 1 { 2 } else { 1 }
 }
 
 /// The Fluent ids of the keys of the windows open: a job under way in a corner (F6, `box_keys`),
@@ -619,6 +655,84 @@ mod tests {
                     assert!(text.contains(want), "{lang} {id} {to_full}: {text}");
                     assert!(!text.contains("$double") && !text.contains('{'), "{lang} {id} {to_full}: {text}");
                 }
+            }
+        }
+    }
+
+    /// The lists of a screen without groups of its own: every `hint-*` text but the grid's, those
+    /// of "Now" and the editor's common keys, which come after a tool's.
+    fn screen_lists() -> Vec<&'static str> {
+        let now = ["hint-address", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
+        let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
+        ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !now.contains(id) && *id != "hint-edit-common").collect()
+    }
+
+    /// AD of 6/12, the Options open over the viewer: under "Now" the viewer's keys came with no
+    /// title and read as more keys of "Now". The list of a screen without groups (a viewer,
+    /// Measure, the editor, the duplicates) has a title there, what its keys are for, in both
+    /// languages; none without "Now", and the grid keeps its own groups. One column still.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn screen_keys_have_a_title_under_now() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("keys_list::tests::screen_keys_have_a_title_under_now") {
+            return;
+        }
+        let mut h = Harness::new(&folder("keys-screen-title", &["a.png"]));
+        let titles = |h: &Harness, now: &[&str], ids: &[&str]| h.app.shown_groups(now, ids).into_iter().map(|g| g.title).collect::<Vec<_>>();
+        let open = ["hint-options-open"];
+        for (lang, now) in [("en", "Now"), ("it", "Adesso")] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            for id in screen_lists() {
+                let ids = if id.starts_with("hint-edit-") { vec![id, "hint-edit-common"] } else { vec![id] };
+                let under = titles(&h, &open, &ids);
+                assert!(matches!(under.as_slice(), [Some(first), Some(own)] if first == now && !own.is_empty() && !own.starts_with("keys-")), "{lang} {id}: {under:?}");
+                assert_eq!(titles(&h, &[], &ids), [None], "{lang} {id}: a title without Now");
+                let rows: Vec<_> = h.app.shown_groups(&open, &ids).into_iter().skip(1).flat_map(|g| g.rows).collect();
+                assert_eq!(rows, h.app.keys_rows(&ids), "{lang} {id}: the rows changed");
+            }
+            let grid = super::grid_lists(false, false);
+            assert_eq!(titles(&h, &open, &grid).len(), 6, "{lang}: the grid's five groups under Now");
+            assert!(titles(&h, &[], &grid).iter().all(Option::is_some), "{lang}: the grid's groups");
+        }
+        let said = [("hint-image", "Immagine"), ("hint-pano", "Panorama a 360°"), ("hint-video", "Video"), ("hint-audio", "Audio"), ("hint-model", "Modello 3D")];
+        let more = [("hint-cad", "Disegno CAD"), ("hint-cad-layouts", "Disegno CAD"), ("hint-measure-3d", "Misura"), ("hint-edit-crop", "Editor"), ("hint-dup", "Duplicati")];
+        for (id, title) in said.into_iter().chain(more) {
+            assert_eq!(titles(&h, &open, &[id])[1].as_deref(), Some(title), "{id}");
+        }
+        assert_eq!(super::preferred_columns(&["hint-image"]), 1);
+        assert_eq!(super::preferred_columns(&["hint-edit-crop", "hint-edit-common"]), 1);
+        assert_eq!(super::preferred_columns(&super::grid_lists(false, false)), 2);
+    }
+
+    /// AD of 6/12: a screen's list with its title under "Now" still goes on in more columns in a
+    /// low window, every row seen (#331: a list shown by the pointer cannot be scrolled); a group
+    /// with a title was one block, as the grid's.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn titled_screen_keys_in_columns_in_a_low_window() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui;
+        if own_folder("keys_list::tests::titled_screen_keys_in_columns_in_a_low_window") {
+            return;
+        }
+        let mut h = Harness::new(&folder("keys-screen-low", &["a.png"]));
+        let lists: [&[&str]; 4] = [&["hint-video"], &["hint-image"], &["hint-pano"], &["hint-edit-crop", "hint-edit-common"]];
+        let (wide, high) = (2560.0, 520.0);
+        let room = egui::vec2(wide - 60.0, high - 30.0 - 90.0);
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            for ids in lists {
+                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(wide, high))), ..Default::default() };
+                let mut size = egui::Vec2::ZERO;
+                h.ctx
+                    .run_ui(raw, |ui| {
+                        let groups = h.app.shown_groups(&["hint-jobs", "hint-options-open"], ids);
+                        size = crate::keys_layout::lay(ui, &groups, room, super::preferred_columns(ids)).size();
+                    })
+                    .textures_delta
+                    .clear();
+                assert!(size.y <= room.y && size.x <= room.x, "{lang} {ids:?}: not every row seen, {size:?} in {room:?}");
             }
         }
     }
