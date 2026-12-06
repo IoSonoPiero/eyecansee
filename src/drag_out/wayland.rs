@@ -134,7 +134,7 @@ fn run(display: usize, surface: usize) -> Result<(), String> {
 pub(super) fn start(files: &[PathBuf]) -> Result<(), String> {
     let b = BOUND.get().ok_or("not bound")?;
     let serial = b.serial.lock().map_err(|_| "no serial")?.ok_or("no press of the button held")?;
-    let source = b.manager.create_data_source(&b.qh, Source { list: super::uri_list(files), over: AtomicBool::new(false) });
+    let source = b.manager.create_data_source(&b.qh, Source { list: super::uri_list(files).into(), over: AtomicBool::new(false) });
     source.offer(super::URI_LIST.into());
     source.offer(own_type());
     source.set_actions(DndAction::Copy);
@@ -177,7 +177,7 @@ struct Types(AtomicBool);
 
 /// A drag's list, and whether it ended (`dnd_finished` and `cancelled` may both come).
 struct Source {
-    list: String,
+    list: Arc<str>,
     over: AtomicBool,
 }
 
@@ -272,10 +272,15 @@ impl Dispatch<WlDataSource, Source> for State {
     /// The other program asks for the list (`send`), when the files are let go over it.
     fn event(state: &mut Self, source: &WlDataSource, event: wl_data_source::Event, data: &Source, _: &Connection, _: &QueueHandle<Self>) {
         match event {
+            // In a thread of its own: this one reads the compositor's events, and a program that
+            // reads the list slowly, or never, must not hold them (audit 6/12 S.D2).
             wl_data_source::Event::Send { mime_type, fd } => {
-                if let Err(e) = std::fs::File::from(fd).write_all(data.list.as_bytes()) {
-                    log!("drag out: {mime_type} not written: {e}");
-                }
+                let list = Arc::clone(&data.list);
+                crate::logging::spawn_named("drag-out-send", move || {
+                    if let Err(e) = write_within(std::fs::File::from(fd), list.as_bytes(), IDLE) {
+                        log!("drag out: {mime_type} not written: {e}");
+                    }
+                });
             }
             wl_data_source::Event::DndFinished | wl_data_source::Event::Cancelled => {
                 if !data.over.swap(true, Ordering::SeqCst) {
@@ -296,8 +301,85 @@ impl Dispatch<WlDataSource, Source> for State {
 
 wayland_client::delegate_noop!(State: WlDataDeviceManager);
 
+/// How long the other program may read nothing of the list before it is left.
+const IDLE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `list` written to `file`, the other program's end of a pipe, never waiting more than `idle`
+/// for it to read: a list longer than the pipe holds, to a program that does not read it, is left.
+fn write_within(file: std::fs::File, mut list: &[u8], idle: std::time::Duration) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: the flags of a descriptor `file` owns, open for the call.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    // SAFETY: as above.
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(Error::last_os_error());
+    }
+    let wait = i32::try_from(idle.as_millis()).unwrap_or(i32::MAX);
+    while !list.is_empty() {
+        match (&file).write(list) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(n) => list = &list[n..],
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                let mut ready = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+                // SAFETY: one `pollfd`, alive for the call.
+                match unsafe { libc::poll(&mut ready, 1, wait) } {
+                    0 => return Err(Error::new(ErrorKind::TimedOut, format!("nothing read in {idle:?}"))),
+                    n if n < 0 && Error::last_os_error().kind() != ErrorKind::Interrupted => return Err(Error::last_os_error()),
+                    _ => {}
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::time::{Duration, Instant};
+
+    /// A pipe as the other program makes it, blocking: (its end to read, ours to write).
+    fn pipe() -> (std::fs::File, std::fs::File) {
+        let mut fds = [0; 2];
+        // SAFETY: two ints for the two ends, written by the call.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: the two ends just made, owned here only.
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        (read.into(), write.into())
+    }
+
+    /// Audit 6/12 S.D2: a program that never read the list of a drag let go over it held the
+    /// thread of the compositor's events for ever, once the list was more than a pipe holds (some
+    /// hundreds of files). It is left after the time given.
+    #[test]
+    fn a_program_that_does_not_read_is_left() {
+        let (_unread, ours) = pipe();
+        let list = vec![b'a'; 1 << 20];
+        let (tx, rx) = std::sync::mpsc::channel();
+        let start = Instant::now();
+        std::thread::spawn(move || tx.send(super::write_within(ours, &list, Duration::from_millis(200))));
+        let written = rx.recv_timeout(Duration::from_secs(5));
+        assert!(written.as_ref().is_ok_and(Result::is_err), "{written:?} after {:?}", start.elapsed());
+    }
+
+    /// The list arrives whole to a program that reads it, also one longer than a pipe holds.
+    #[test]
+    fn a_program_that_reads_gets_it_all() {
+        let (mut theirs, ours) = pipe();
+        let list: Vec<u8> = (0..1 << 20).map(|i: u32| (i % 251) as u8).collect();
+        let sent = list.clone();
+        let writer = std::thread::spawn(move || super::write_within(ours, &sent, Duration::from_secs(5)));
+        let mut got = Vec::new();
+        theirs.read_to_end(&mut got).unwrap();
+        assert!(writer.join().unwrap().is_ok());
+        assert!(got == list, "{} bytes of {}", got.len(), list.len());
+    }
+
     /// #382: our drag back is taken only over the window's content: over its frame (title bar,
     /// borders, other surfaces) the positions are the frame's, and a drop there would land on
     /// whatever folder of the window is at that position. Another program's drag never.
