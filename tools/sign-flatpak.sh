@@ -59,7 +59,10 @@ NEW=$(ostree --repo=repo rev-parse "$APP")
 [[ $NEW != "$OLD" ]] || die "nothing new: the CI's content is the one already published"
 [[ $(content repo "$NEW") == "$(content ci "$APP")" ]] || die "the signed commit differs from the CI's"
 [[ -z $OLD ]] || ostree --repo=repo static-delta generate --min-fallback-size=200 --from="$OLD" --to="$NEW" >/dev/null
-update() { flatpak build-update-repo --gpg-sign="$KEY" --gpg-homedir="$GPGDIR" --title=EyeCanSee "$@" repo >/dev/null; }
+# The summary names its own address: a flatpak that still has the old one (flatpak.montinaro.info,
+# which answers with a 301 to the new) moves its remote there at the first update (0.78.0).
+URL=https://flatpak.eyecansee.app/repo/
+update() { flatpak build-update-repo --gpg-sign="$KEY" --gpg-homedir="$GPGDIR" --title=EyeCanSee --redirect-url="$URL" "$@" repo >/dev/null; }
 update --generate-static-deltas --prune --prune-depth=1
 # Deltas leading to a commit that is no longer a ref's head: the prune leaves them behind.
 HEADS=$(ostree --repo=repo refs | while read -r r; do ostree --repo=repo rev-parse "$r"; done)
@@ -72,6 +75,7 @@ update
 ostree init --repo=check --mode=bare-user-only
 ostree --repo=check remote add --set=gpg-verify-summary=true --gpg-import="$PUB" here "file://$W/repo" >/dev/null
 ostree --repo=check pull --commit-metadata-only here "$APP" >/dev/null || die "signatures not valid for $PUB"
+ostree --repo=repo summary --view | grep -qF "xa.redirect-url: '$URL'" || die "the summary does not name $URL"
 # The icons and screenshots of this version (AppStream points to them by address).
 ostree --repo=ci checkout -U screenshots/x86_64 media
 MB=$(( $(du -sb --apparent-size repo media | awk '{s+=$1} END {print s}') / 1000000 ))
@@ -88,6 +92,12 @@ if [[ -n ${OUT_DIR:-} ]]; then
 fi
 tar -cf eyecansee-flatpak-repo.tar ./repo ./media
 SHA=$(sha256sum eyecansee-flatpak-repo.tar | cut -d' ' -f1)
-gh release create "$TAG" eyecansee-flatpak-repo.tar --repo "$SITE" --draft --title "EyeCanSee $VER" \
-    --notes "$(printf 'Flatpak repository of EyeCanSee %s, signed.\n\nSHA-256 of eyecansee-flatpak-repo.tar: `%s`' "$VER" "$SHA")"
+NOTES=$(printf 'Flatpak repository of EyeCanSee %s, signed.\n\nSHA-256 of eyecansee-flatpak-repo.tar: `%s`' "$VER" "$SHA")
+# A draft already there (signed again): its file and notes replaced, never a published release.
+if [[ $(gh release view "$TAG" --repo "$SITE" --json isDraft --jq .isDraft 2>/dev/null) == true ]]; then
+    gh release upload "$TAG" eyecansee-flatpak-repo.tar --repo "$SITE" --clobber
+    gh release edit "$TAG" --repo "$SITE" --notes "$NOTES" >/dev/null
+else
+    gh release create "$TAG" eyecansee-flatpak-repo.tar --repo "$SITE" --draft --title "EyeCanSee $VER" --notes "$NOTES"
+fi
 echo "Draft $TAG in $SITE. Publish it (gh release edit $TAG --repo $SITE --draft=false) to deploy it to Pages."
