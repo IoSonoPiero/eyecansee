@@ -163,4 +163,65 @@ mod tests {
         assert_eq!((part(0, 0.0), part(0, 1.0), part(1, 0.5), part(2, 1.0)), (0, 333, 500, 1000));
         assert_eq!(part(1, 7.0), 666);
     }
+
+    use super::{download, upload};
+    use crate::source::Store;
+
+    /// A store that is not on this computer, like a phone or a server.
+    fn remote() -> Store {
+        Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap())
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A video of a server copied here 4 MB at a time, with its progress; cancelled after its
+    /// first piece, nothing half copied is left (#74).
+    #[test]
+    fn a_download_whole_or_nothing() {
+        let dir = temp("download");
+        let op = remote();
+        let Store::Dal(dal) = &op else { unreachable!() };
+        let data: Vec<u8> = (0..(9u32 << 20)).map(|i| (i % 251) as u8).collect();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(dal.write("v.mp4", data.clone())).unwrap();
+        let file = dir.join("v.mp4");
+        let seen = std::sync::Mutex::new(Vec::new());
+        rt.block_on(download(&op, "v.mp4", &file, || false, |f| seen.lock().unwrap().push(f))).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), data);
+        assert_eq!(seen.into_inner().unwrap().len(), 3, "three pieces: 4, 4 and 1 MB");
+        std::fs::remove_file(&file).unwrap();
+        let pieces = std::sync::atomic::AtomicUsize::new(0);
+        let r = rt.block_on(download(&op, "v.mp4", &file, || pieces.load(std::sync::atomic::Ordering::Relaxed) > 0, |_| {
+            pieces.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }));
+        let left = file.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r.map_err(|e| e.kind()), Err(std::io::ErrorKind::Interrupted));
+        assert!(!left, "half a video left behind");
+    }
+
+    /// A file of this computer sent to a server whole; cancelled before it starts, the server is
+    /// told and keeps nothing.
+    #[test]
+    fn an_upload_whole_or_nothing() {
+        let dir = temp("upload");
+        let file = dir.join("v.mkv");
+        let data: Vec<u8> = (0..(3u32 << 20)).map(|i| (i % 241) as u8).collect();
+        std::fs::write(&file, &data).unwrap();
+        let out = remote();
+        let Store::Dal(dal) = &out else { unreachable!() };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        rt.block_on(upload(&out, "out/v.mkv", &file, || false, |_| {})).unwrap();
+        assert_eq!(rt.block_on(dal.read("out/v.mkv")).unwrap().to_vec(), data);
+        let r = rt.block_on(upload(&out, "out/w.mkv", &file, || true, |_| {}));
+        let there = rt.block_on(dal.exists("out/w.mkv")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(r.is_err(), "a cancelled upload said done");
+        assert!(!there, "a cancelled upload left a file on the server");
+    }
 }
