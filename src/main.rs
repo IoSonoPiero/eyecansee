@@ -650,6 +650,8 @@ impl eframe::App for App {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(id), self.i18n.t(id)));
         }
         let ctx = ui.ctx().clone();
+        // Before anything is drawn: the keyboard an arrow took under a window, back to it.
+        app_dialogs::ring_back(&ctx);
         #[cfg(feature = "shots")]
         self.shots_tick(&ctx);
         self.before_frame(&ctx);

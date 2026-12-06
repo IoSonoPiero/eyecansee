@@ -512,16 +512,32 @@ fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<(Emptying, 
     (answer == Some(0)).then_some(what)
 }
 
-/// Where the keyboard was at the end of a window's pass before, which of its controls take it
-/// (in the order Tab goes), and whether an arrow came then (`in_ring`). The pass, not the frame: a
-/// frame egui runs in two passes (`request_discard`) has one number, and its second pass, which
-/// gets no keys, forgot the arrow of the first (#360).
+/// Where the keyboard was at the end of a window's pass before and which of its controls take it
+/// (in the order Tab goes) (`in_ring`).
 #[derive(Clone, Default)]
 struct Ring {
     pass: u64,
     was: Option<egui::Id>,
     ids: Vec<egui::Id>,
-    arrow: bool,
+}
+
+/// Where `in_ring` keeps the pass in which an arrow came to a window's control, and that control.
+/// The pass, not the frame: a frame egui runs in two passes (`request_discard`) has one number,
+/// and its second pass, which gets no keys, forgot the arrow of the first (#360).
+const ARROWED: &str = "focus-ring-arrow";
+
+/// After an arrow on a control of a window of `in_ring`: egui moves the keyboard at the end of the
+/// pass, to the nearest control that way, also to one under the window. Back to the window's
+/// control at the start of the next pass (`App::ui`) and before the keys of the next frame
+/// (`App::raw_input`), before anything under the window is drawn or reads them: the viewer's zoom
+/// slider, drawn before the guide, let go of a keyboard Tab had not given it, and nothing had the
+/// keyboard any more (an arrow in the guide over the viewer, the page scrolled so that the slider
+/// was the nearest control on the right; WK, 6/12).
+pub(crate) fn ring_back(ctx: &egui::Context) {
+    let Some((pass, was)) = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(egui::Id::unique(ARROWED))) else { return };
+    if pass + 1 == ctx.cumulative_pass_nr() && ctx.memory(|m| m.focused()).is_some_and(|n| under(ctx, n)) {
+        ctx.memory_mut(|m| m.request_focus(was));
+    }
 }
 
 /// A window that is not modal (New image, Options), drawn by `show` on `layer`: Tab past its last
@@ -541,10 +557,6 @@ pub(crate) fn in_ring<R>(ctx: &egui::Context, layer: egui::LayerId, show: impl F
     if back && now.is_some() && now == ring.ids.first().copied() && let Some(&last) = ring.ids.last() {
         ctx.memory_mut(|m| m.interested_in_focus(last, layer));
     }
-    // An arrow took the keyboard under the window at the end of the pass before: back.
-    if let Some(was) = ring.was.filter(|w| ring.arrow && ring.ids.contains(w) && now.is_some_and(|n| under(ctx, n))) {
-        ctx.memory_mut(|m| m.request_focus(was));
-    }
     let shown = show();
     let ids: Vec<egui::Id> = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id).collect());
     let now = ctx.memory(|m| m.focused());
@@ -559,12 +571,12 @@ pub(crate) fn in_ring<R>(ctx: &egui::Context, layer: egui::LayerId, show: impl F
         }
     }
     let now = ctx.memory(|m| m.focused());
-    let arrow = arrow && now.is_some_and(|n| ids.contains(&n));
-    if arrow {
-        // egui moves it at the end of the pass: the next one, right away, brings it back.
+    if let Some(n) = now.filter(|n| arrow && ids.contains(n)) {
+        // egui moves it at the end of the pass: the next one, right away, brings it back (`ring_back`).
         ctx.request_repaint();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ARROWED), (pass, n)));
     }
-    ctx.data_mut(|d| d.insert_temp(key, Ring { pass, was: now, ids, arrow }));
+    ctx.data_mut(|d| d.insert_temp(key, Ring { pass, was: now, ids }));
     shown
 }
 

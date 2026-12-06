@@ -11,6 +11,8 @@ use crate::{App, box_keys, browser, input_log, transfer};
 
 impl App {
     pub(crate) fn raw_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Before the keys are read: the keyboard an arrow took under a window, back to it.
+        crate::app_dialogs::ring_back(ctx);
         self.drag_input(ctx, raw_input);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);

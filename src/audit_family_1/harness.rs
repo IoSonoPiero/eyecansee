@@ -140,6 +140,9 @@ pub(crate) struct Harness {
     /// to be discarded (`request_discard`: a new grid, a bar measured); the second pass gets no
     /// events (#360).
     pub two_passes: Vec<egui::Key>,
+    /// The control given the keyboard at the start of the second pass of the next frame in two
+    /// passes, as egui's end of the first pass gives it after an arrow (WK).
+    pub focus_between: Option<egui::Id>,
     /// The size of the window, in points (1280 × 800 unless a test makes it narrower).
     pub size: egui::Vec2,
     /// When on, the texts painted in the last frame, each with where it was drawn (`painted`).
@@ -169,7 +172,7 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new() }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new() }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -184,9 +187,13 @@ impl Harness {
         }
         eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut raw);
         let (app, frame) = (&mut self.app, &mut self.frame);
+        let between = if twice { self.focus_between.take() } else { None };
         let mut out = self.ctx.run_ui(raw, |ui| {
             if twice && ui.ctx().current_pass_index() == 0 {
                 ui.ctx().request_discard("the test harness: a frame in two passes (#360)");
+            }
+            if let Some(id) = between.filter(|_| ui.ctx().current_pass_index() == 1) {
+                ui.ctx().memory_mut(|m| m.request_focus(id));
             }
             eframe::App::ui(app, ui, frame)
         });

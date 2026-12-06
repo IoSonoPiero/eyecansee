@@ -118,7 +118,7 @@ fn field(ui: &mut egui::Ui, i18n: &I18n, salt: &str, zoom: f32) -> Option<f32> {
 }
 
 /// Where the slider's id is kept, for `slider_focused`.
-const SLIDER_ID: &str = "zoom-slider-id";
+pub(crate) const SLIDER_ID: &str = "zoom-slider-id";
 
 /// The zoom slider has the keyboard: ← and → are its own (`App::viewer_bar_keys`).
 pub(crate) fn slider_focused(ctx: &egui::Context) -> bool {

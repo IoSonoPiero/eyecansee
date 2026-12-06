@@ -436,6 +436,62 @@ fn an_arrow_in_two_passes_stays_in_the_guide() {
     into_the_guide("keys-guide-passes", &[Key::ArrowDown, Key::ArrowUp, Key::ArrowRight, Key::ArrowLeft]);
 }
 
+/// WK (6/12): an arrow in the guide over the viewer, its page scrolled so that the viewer's zoom
+/// slider was the nearest control that way: egui gave the slider the keyboard at the end of the
+/// pass, the slider, drawn before the guide, let it go (Tab had not given it), and nothing had the
+/// keyboard any more. Where egui goes depends on how far the page has scrolled, so on time (the
+/// test above fell 2 times in 24 with 8 at once): here the keyboard is put on the slider as egui
+/// did, after a frame of one pass, the next frame empty or with an arrow held down, and between
+/// the two passes of a frame. It comes back to the guide, the viewer as it was.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_arrow_onto_the_zoom_slider_stays_in_the_guide() {
+    if own_folder("window_keys::an_arrow_onto_the_zoom_slider_stays_in_the_guide") {
+        return;
+    }
+    for (case, next) in [("one pass", None), ("one pass, an arrow next", Some(Key::ArrowDown)), ("two passes", None)] {
+        let mut h = guide_over_the_viewer(&format!("keys-guide-slider-{}", case.replace([' ', ','], "-")));
+        let slider = h.ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(crate::zoom_bar::SLIDER_ID))).expect("the zoom slider not drawn");
+        if case == "two passes" {
+            (h.two_passes, h.focus_between) = (vec![Key::ArrowRight], Some(slider));
+            h.key(Key::ArrowRight);
+        } else {
+            h.key(Key::ArrowRight);
+            // Where egui's end of the frame put it.
+            h.ctx.memory_mut(|m| m.request_focus(slider));
+            if let Some(key) = next {
+                h.key(key);
+            }
+        }
+        h.frame(Vec::new());
+        let now = focused(&h);
+        assert!(now.is_some_and(|(_, l)| modal("help-window")(l)), "{case}: the keyboard left the guide for the zoom slider ({now:?}, {})", focus_said(&h));
+        assert!(h.app.help.open && h.app.viewing == Some(1) && h.app.zoom_of == Some(1), "{case}: the guide closed or the viewer moved");
+    }
+}
+
+/// The viewer open on b.png of three in the folder `name`, the guide over it with the keyboard on
+/// one of its controls that is not its search field.
+fn guide_over_the_viewer(name: &str) -> Harness {
+    let mut h = on_grid(name);
+    h.app.activate(1);
+    h.until(|a| a.zoom_of == Some(1), "b.png shown");
+    h.key(Key::F1);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    for _ in 0..10 {
+        h.key(Key::Tab);
+        h.frame(Vec::new());
+        if !h.ctx.text_edit_focused() {
+            break;
+        }
+    }
+    let start = focused(&h);
+    assert!(start.is_some_and(|(_, l)| modal("help-window")(l)) && !h.ctx.text_edit_focused(), "Tab reached no control of the guide that is not a text field ({start:?})");
+    h
+}
+
 /// The guide open over the grid, then over the viewer, in the folder `name`: Tab and the arrows
 /// stay in it, the frames of the keys `two_passes` run in two passes (`Harness::two_passes`).
 fn into_the_guide(name: &str, two_passes: &[Key]) {
