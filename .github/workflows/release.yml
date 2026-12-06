@@ -116,11 +116,13 @@ jobs:
           $dir = "$env:LOCALAPPDATA\Programs\EyeCanSee"
           $key = "HKCU:\Software\Classes\EyeCanSee.Image"
           # As an installation up to 0.78.0 left ImageMagick next to the exe: the update removes it (#389).
+          # The fake eyecansee.exe too: the update cleans only a folder that already holds it (C.7).
           New-Item -ItemType Directory -Force "$dir\modules\coders" | Out-Null
-          "x" > "$dir\modules\coders\IM_MOD_RL_dpx_.dll"; "x" > "$dir\CORE_RL_MagickWand_.dll"; "x" > "$dir\policy.xml"
+          "x" > "$dir\modules\coders\IM_MOD_RL_dpx_.dll"; "x" > "$dir\CORE_RL_MagickWand_.dll"; "x" > "$dir\policy.xml"; "x" > "$dir\eyecansee.exe"
           Start-Process -Wait -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART"
           if ((Test-Path "$dir\modules") -or (Test-Path "$dir\policy.xml")) { "::error::the old ImageMagick files not removed"; exit 1 }
-          if (-not (Test-Path "$dir\eyecansee.exe")) { "::error::eyecansee.exe not installed in $dir"; exit 1 }
+          # The real exe replaces the fake one (ignoreversion), so its size tells it was installed.
+          if ((Get-Item "$dir\eyecansee.exe").Length -lt 1MB) { "::error::eyecansee.exe not installed in $dir"; exit 1 }
           if (-not (Test-Path $key)) { "::error::$key not created"; exit 1 }
           if (Test-Path "$dir\CORE_RL_MagickWand_.dll") { "::error::ImageMagick installed next to the exe"; exit 1 }
           # Downloaded components go with the program; settings and thumbnails stay.
