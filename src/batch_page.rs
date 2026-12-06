@@ -249,7 +249,8 @@ impl Form {
     fn why_not(&self, windows: bool) -> Option<&'static str> {
         let name = self.sub_name.trim();
         let media = match self.audio {
-            Some(_) => crate::ffmpeg::copier().is_none().then_some("batch-audio-not-ready"),
+            // Not known yet (#398): looked for in the background, the button waits.
+            Some(_) => (!crate::ffmpeg::system_known(|| {}) || crate::ffmpeg::copier().is_none()).then_some("batch-audio-not-ready"),
             None if self.images && self.job().does_nothing() => Some("batch-nothing"),
             None if self.videos && self.job().video.is_none() => Some("batch-video-not-ready"),
             None if self.audios && self.job().sound.is_none() => Some("batch-sound-not-ready"),

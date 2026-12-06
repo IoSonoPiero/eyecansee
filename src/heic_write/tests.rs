@@ -25,21 +25,9 @@ fn candidates_by_the_choice() {
 #[test]
 #[cfg(unix)]
 fn save_as_waits_for_no_ffmpeg() {
-    use crate::audit_family_1::{Harness, folder, own_folder_with};
+    use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
     use std::time::{Duration, Instant};
-    const NAME: &str = "heic_write::tests::save_as_waits_for_no_ffmpeg";
-    if std::env::var_os("AUDIT_ENV").is_none() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("eyecansee-slow-ffmpeg-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let fake = dir.join("ffmpeg");
-        std::fs::write(&fake, "#!/bin/sh\nexec sleep 5\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let old = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&old))).unwrap();
-        let ran = own_folder_with(NAME, &[("PATH", path.as_os_str())]);
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(ran);
+    if own_folder_with_slow_ffmpeg("heic_write::tests::save_as_waits_for_no_ffmpeg") {
         return;
     }
     let dir = folder("slow-ffmpeg", &["a.png"]);

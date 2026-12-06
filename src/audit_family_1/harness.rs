@@ -77,6 +77,26 @@ pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], p
     true
 }
 
+/// `own_folder`, with an `ffmpeg` first in `PATH` that only sleeps 5 seconds: the system's FFmpeg
+/// is looked for once per process, so the child is the first to ask (#398).
+#[cfg(unix)]
+pub(crate) fn own_folder_with_slow_ffmpeg(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var_os("AUDIT_ENV").is_some() {
+        return false;
+    }
+    let dir = std::env::temp_dir().join(format!("eyecansee-slow-ffmpeg-{}-{}", std::process::id(), name.replace("::", "-")));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("ffmpeg");
+    std::fs::write(&fake, "#!/bin/sh\nexec sleep 5\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&old))).unwrap();
+    let ran = own_folder_with(name, &[("PATH", path.as_os_str())]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    ran
+}
+
 /// The phase of `own_folder_phases` this child runs ("" for `own_folder`).
 pub(crate) fn phase() -> String {
     std::env::var("AUDIT_PHASE").unwrap_or_default()

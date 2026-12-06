@@ -51,6 +51,9 @@ impl VideoForm {
 /// streams: an FFmpeg without the phones' decoders does them too (`ffmpeg::copier`), no encoder
 /// to try.
 pub(crate) fn audio_rows(ui: &mut egui::Ui, dl: &mut Slot, job: AudioJob, i18n: &I18n) {
+    if !system_known(ui, i18n) {
+        return;
+    }
     if crate::ffmpeg::copier().is_none() {
         ffmpeg_download(ui, dl, i18n);
         return;
@@ -78,6 +81,9 @@ pub(crate) fn sound_rows(ui: &mut egui::Ui, s: &mut SoundForm, dl: &mut Slot, i1
     use crate::audio_convert::{FORMATS, available, hint};
     let t = |id| i18n.t(id);
     s.ready = false;
+    if !system_known(ui, i18n) {
+        return;
+    }
     if crate::ffmpeg::copier().is_none() {
         ffmpeg_download(ui, dl, i18n);
         return;
@@ -85,10 +91,7 @@ pub(crate) fn sound_rows(ui: &mut egui::Ui, s: &mut SoundForm, dl: &mut Slot, i1
     let ctx = ui.ctx().clone();
     crate::ffmpeg::start_copy_probe(move || ctx.request_repaint());
     let Some(probe) = crate::ffmpeg::copy_probed() else {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(t("batch-video-checking"));
-        });
+        checking(ui, i18n);
         return;
     };
     let formats = available(&probe.audio);
@@ -120,6 +123,9 @@ pub(crate) fn sound_rows(ui: &mut egui::Ui, s: &mut SoundForm, dl: &mut Slot, i1
 /// it is tried. With only a `copier` (an FFmpeg without the phones' decoders), the probe for the
 /// copied streams and `true`: the other codecs ask for the download when chosen.
 fn ffmpeg_ready(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) -> Option<(&'static crate::ffmpeg::Probe, bool)> {
+    if !system_known(ui, i18n) {
+        return None;
+    }
     let ctx = ui.ctx().clone();
     let (probe, copy_only) = if crate::ffmpeg::program().is_some() {
         crate::ffmpeg::start_probe(move || ctx.request_repaint());
@@ -132,12 +138,28 @@ fn ffmpeg_ready(ui: &mut egui::Ui, dl: &mut Slot, i18n: &I18n) -> Option<(&'stat
         return None;
     };
     if probe.is_none() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(i18n.t("batch-video-checking"));
-        });
+        checking(ui, i18n);
     }
     probe.map(|p| (p, copy_only))
+}
+
+/// Whether the system's FFmpeg is known (`ffmpeg::system_known`): until then it is looked for in
+/// the background, the window says it is checking and waits for nothing (#398).
+fn system_known(ui: &mut egui::Ui, i18n: &I18n) -> bool {
+    let ctx = ui.ctx().clone();
+    let known = crate::ffmpeg::system_known(move || ctx.request_repaint());
+    if !known {
+        checking(ui, i18n);
+    }
+    known
+}
+
+/// FFmpeg being tried: a spinner and the words.
+fn checking(ui: &mut egui::Ui, i18n: &I18n) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(i18n.t("batch-video-checking"));
+    });
 }
 
 /// Container, codec, encoder (only those that work here), quality, sound and metadata; FFmpeg

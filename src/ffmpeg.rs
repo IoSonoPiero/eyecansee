@@ -406,7 +406,6 @@ impl System {
 /// error output, as `-version` does on the normal one) and then the decoders: one run, as before.
 /// Waits for that run: not for the thread of the window (`WAITED`).
 fn system() -> Option<&'static System> {
-    static SYSTEM: OnceLock<Option<System>> = OnceLock::new();
     #[cfg(test)]
     WAITED.with(|w| w.set(w.get() + 1));
     SYSTEM
@@ -438,6 +437,25 @@ pub fn parse_version(text: &str) -> Option<(u32, u32)> {
 /// The downloaded component, when it is there.
 pub(crate) fn downloaded() -> Option<PathBuf> {
     crate::component::FFMPEG.as_ref().and_then(crate::component::on_disk)
+}
+
+static SYSTEM: OnceLock<Option<System>> = OnceLock::new();
+static LOOKING: AtomicBool = AtomicBool::new(false);
+
+/// Whether `system` is known, so `program`, `copier` and `status` answer at once: the window
+/// asks this first, and while it is not, `system` runs in the background and `done` is called
+/// once it is (#398).
+pub(crate) fn system_known(done: impl FnOnce() + Send + 'static) -> bool {
+    if SYSTEM.get().is_some() {
+        return true;
+    }
+    if !LOOKING.swap(true, Ordering::Relaxed) {
+        crate::logging::spawn_named("ffmpeg-system", move || {
+            system();
+            done();
+        });
+    }
+    false
 }
 
 #[cfg(test)]
@@ -780,6 +798,41 @@ fn clock(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #398: the first Convert… of a session, with a video, an audio file or an audio job, asks
+    /// nothing of the system's FFmpeg on the thread of the window: it is looked for in the
+    /// background (a fake `ffmpeg` that sleeps first in `PATH`) and the window says it is checking.
+    #[test]
+    #[cfg(unix)]
+    fn convert_waits_for_no_ffmpeg() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
+        if own_folder_with_slow_ffmpeg("ffmpeg::tests::convert_waits_for_no_ffmpeg") {
+            return;
+        }
+        let dir = folder("slow-ffmpeg", &["a.mp4", "b.mp3"]);
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        WAITED.with(|w| w.set(0));
+        let start = Instant::now();
+        let paths: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
+        let mut checking = false;
+        for open in [
+            |app: &mut crate::App, p: &str| app.open_batch(Some(p.to_string())),
+            |app: &mut crate::App, p: &str| app.open_audio(crate::audio_job::AudioJob::Strip, Some(p.to_string())),
+        ] {
+            for p in &paths {
+                h.app.batch = None;
+                open(&mut h.app, p);
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                    checking |= h.visible(&h.app.i18n.t("batch-video-checking"));
+                }
+            }
+        }
+        assert_eq!(WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+        assert!(start.elapsed() < Duration::from_secs(4), "Convert… open in {:?}", start.elapsed());
+        assert!(checking, "the window did not say it was checking");
+    }
     use crate::transform::Op;
 
     /// #190: the clip of the card's probe (QSV) was named by the process number and the encoder,
