@@ -258,6 +258,38 @@ fn t1_a_copy_windows_lost_removed_once_shown() {
     assert!(!phone_files.has("DCIM/a.mp4") && phone_files.has("Download/a.mp4"), "the copy removed, the original stays");
 }
 
+/// T.5 (audit 6/12): a rename onto the name of a copy left to the phone is refused ("already
+/// exists") and keeps the record of that copy, which is removed later as before; a rename that
+/// takes a free name drops the record of a copy once left there. Before, the record went before
+/// the name was checked. In a process of its own: the record file of the phone is the one of the
+/// program (`TEST_FILE`), which other tests running at once would read and write.
+#[test]
+fn t5_a_refused_rename_keeps_the_copy_left() {
+    if crate::audit_family_1::own_folder("mtp::left::tests::t5_a_refused_rename_keeps_the_copy_left") {
+        return;
+    }
+    let phone_files = Virtual::new("t5-rename", &[("phone/Download/a.mp4", 3000), ("phone/Download/b.mp4", 1000)]);
+    let file = phone_files.root.join(FILE_NAME);
+    *TEST_FILE.lock().unwrap() = Some(file.clone());
+    let record = |copy: &str| Left::new(&phone_files.serial, format!("Internal storage/Download/{copy}"), ("Internal storage/DCIM/a.mp4", 3000, "2026-11-24T10:30:05".into()));
+    remember_in(&file, record("a.mp4"));
+    remember_in(&file, record("c.mp4"));
+    let phone = Phone::new(&phone_files.serial);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let refused = rt.block_on(phone.rename("Internal storage/Download/b.mp4", "a.mp4"));
+    let after_refused: Vec<String> = read(&file).into_iter().map(|l| l.copy).collect();
+    let renamed = rt.block_on(phone.rename("Internal storage/Download/b.mp4", "c.mp4"));
+    let after_renamed: Vec<String> = read(&file).into_iter().map(|l| l.copy).collect();
+    drop(phone);
+    drop(rt);
+    *TEST_FILE.lock().unwrap() = None;
+    assert_eq!(refused.map_err(|e| e.0), Err("error-exists"));
+    assert_eq!(after_refused, ["Internal storage/Download/a.mp4", "Internal storage/Download/c.mp4"], "the record of the copy left at the name refused");
+    assert_eq!(renamed, Ok(()));
+    assert_eq!(after_renamed, ["Internal storage/Download/a.mp4"], "a free name taken: what is there now is no copy left");
+    assert!(phone_files.has("Download/a.mp4") && phone_files.has("Download/c.mp4") && !phone_files.has("Download/b.mp4"));
+}
+
 /// C1 on a real phone: a big copy inside its internal storage, made by the phone, cancelled and
 /// left while the phone is still copying (as "Close EyeCanSee" leaves it): written down with the
 /// size and the date of the original; once the phone is done, a new session removes it, and the

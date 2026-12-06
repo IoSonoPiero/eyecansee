@@ -478,10 +478,12 @@ impl Phone {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
         let to = format!("{}{new_name}", source::parent(path));
-        left::taken(&self.serial, &to);
         if self.taken(&to).await? || self.taken(&format!("{to}/")).await? {
             return Err(("error-exists", to));
         }
+        // Only once the name is free: a rename refused keeps the record of a copy left there
+        // (audit 6/12 T.5).
+        left::taken(&self.serial, &to);
         self.own.mark(handle);
         self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
         // The folder's paths below it are stale too: the cache fills again at the next listing.
@@ -633,8 +635,9 @@ impl Phone {
     /// `cancel` set while the phone copied: it ends the file all the same, then the copy made is
     /// deleted where it is and the error is "cancelled" (`undo`, #354).
     pub async fn copy_inside(&self, path: &str, dest: &str, cancel: &AtomicBool) -> Result<(), Error> {
+        let there = self.taken(dest).await?;
         left::taken(&self.serial, dest);
-        if self.taken(dest).await? {
+        if there {
             // `Store::recover`, at a listing meanwhile, would delete the new file next to its item.
             source::SAVING.lock().unwrap().insert(dest.to_string());
             let r = self.copy_over(path, dest, cancel).await;
@@ -726,8 +729,9 @@ impl Phone {
     where
         S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
+        let there = self.taken(path).await?;
         left::taken(&self.serial, path);
-        if self.taken(path).await? {
+        if there {
             self.delete(path).await?;
         }
         let (storage, parent) = self.locate(&source::parent(path)).await?;
