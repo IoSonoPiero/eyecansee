@@ -181,8 +181,25 @@ fn gvariant_path(out: &str) -> Option<String> {
 }
 
 fn is_external(dev: &str) -> bool {
-    let sys = std::fs::canonicalize(format!("/sys/class/block/{dev}"));
-    dev.starts_with("mmcblk") || sys.is_ok_and(|p| p.to_string_lossy().contains("/usb"))
+    external_in(Path::new("/sys/class/block"), dev)
+}
+
+/// `is_external` with `block` in place of /sys/class/block (a folder made by a test). A disk on
+/// USB, or a card in a slot: the memory card driver tells its kind in `device/type`, "SD" for a
+/// card, "MMC" for an eMMC, the memory soldered inside cheap laptops and mini PCs, which is no
+/// external disk (#303 d). A kind not known stays a card, as every mmcblk was before.
+fn external_in(block: &Path, dev: &str) -> bool {
+    if let Some(disk) = mmc_disk(dev) {
+        return std::fs::read_to_string(block.join(disk).join("device/type")).map_or(true, |kind| kind.trim() != "MMC");
+    }
+    std::fs::canonicalize(block.join(dev)).is_ok_and(|p| p.to_string_lossy().contains("/usb"))
+}
+
+/// The disk of a memory card's block device: `mmcblk0` for `mmcblk0`, its partition `mmcblk0p1`
+/// and the eMMC's own areas `mmcblk0boot0` and `mmcblk0rpmb`; `None` for other devices.
+fn mmc_disk(dev: &str) -> Option<&str> {
+    let digits = dev.strip_prefix("mmcblk")?.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0).then(|| &dev[..6 + digits])
 }
 
 /// A device in `old` but no longer in `new` (by path) that holds the folder `current` (absolute,
@@ -542,6 +559,32 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #303 (d): every mmcblk was an external disk, also the eMMC inside a laptop, so its system
+    /// partitions showed among the disks to unplug. Only a card is external; the kind comes from
+    /// the driver (`device/type`), here in a folder made as /sys/class/block.
+    #[test]
+    fn an_emmc_inside_is_no_external_disk() {
+        let block = std::env::temp_dir().join(format!("eyecansee-sys-block-{}", std::process::id()));
+        let card = |dev: &str, kind: &str| {
+            std::fs::create_dir_all(block.join(dev).join("device")).unwrap();
+            std::fs::write(block.join(dev).join("device/type"), format!("{kind}\n")).unwrap();
+        };
+        card("mmcblk0", "MMC");
+        card("mmcblk1", "SD");
+        card("mmcblk2", "SDIO");
+        std::fs::create_dir_all(block.join("mmcblk3")).unwrap(); // no kind told
+        let external = |dev: &str| external_in(&block, dev);
+        for dev in ["mmcblk0", "mmcblk0p1", "mmcblk0p12", "mmcblk0boot0", "mmcblk0rpmb"] {
+            assert!(!external(dev), "{dev}: the eMMC inside taken for an external disk");
+        }
+        for dev in ["mmcblk1", "mmcblk1p1", "mmcblk2p1", "mmcblk3p1", "mmcblk9p1"] {
+            assert!(external(dev), "{dev}: a memory card not taken for an external disk");
+        }
+        assert!(!external("nvme0n1p1") && !external("sda1"), "a disk inside, not on USB");
+        assert_eq!(mmc_disk("mmcblk"), None);
+        let _ = std::fs::remove_dir_all(&block);
+    }
 
     /// A phone's address in a message: its name in place of `mtp://<serial>/`; another phone, a
     /// disk or a server as they are.
