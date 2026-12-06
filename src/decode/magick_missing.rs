@@ -84,10 +84,11 @@ fn too_large_not_missing() {
     assert!(crate::pixel_limit::is_too_large(&e), "{e}");
 }
 
-/// A PSD saved over itself after a turn: without ImageMagick Save says it is missing.
+/// A PSD saved over itself: without ImageMagick writing it says it is missing; turning one its
+/// own reader cannot open says that reader's error.
 #[cfg(feature = "magick")]
 #[test]
-fn psd_save_says_missing() {
+fn psd_save_needs_it_turning_keeps_the_reader_error() {
     let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
     let psd = crate::psd::encode(&img, b"").unwrap();
     let _missing = pretend_missing();

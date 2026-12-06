@@ -35,14 +35,21 @@ pub(crate) fn needs(name: &str) -> bool {
 /// formats: its true error stays, and the viewer offers them under it as a last try (Piero,
 /// 6/12/2026); not for a picture too large, nor for models, drawings, videos.
 pub(crate) fn may_help(name: &str, e: &str) -> bool {
+    reader_failed(name, e) && offered().is_some() && !crate::decode::magick_present()
+}
+
+/// `e` said by the reader of picture `name`, not by the way to it: a file that could not be read
+/// (gone, refused, a phone or a server lost) comes as `id\u{1}detail` (`loader::with_id`), and
+/// ImageMagick would not help there.
+fn reader_failed(name: &str, e: &str) -> bool {
     e != MAGICK_MISSING
+        && e != crate::occt::MISSING
+        && !e.contains('\u{1}')
         && !crate::pixel_limit::is_too_large(e)
         && crate::view_memory::need_of(e).is_none()
         && crate::decode::is_image(name)
         && !crate::model::is_model(name)
         && !crate::cad::is_cad(name)
-        && offered().is_some()
-        && !crate::decode::magick_present()
 }
 
 /// Whether the menu bar offers the download: the open folder has a file that needs it, the
@@ -66,8 +73,9 @@ impl App {
     fn magick_arrived(&mut self) {
         self.downloads.magick_wanted = false;
         let files = self.files();
-        let failed: Vec<String> = self.thumbs.iter().filter(|(_, t)| matches!(t, Err(e) if e == MAGICK_MISSING)).filter_map(|(i, _)| files.get(*i).map(|f| f.path.clone())).collect();
-        let tried: Vec<usize> = self.full.iter().filter(|(i, r)| matches!(r, Err(e) if files.get(**i).is_some_and(|f| crate::decode::is_image(&f.path)) && e != MAGICK_MISSING)).map(|(i, _)| *i).collect();
+        let again = |i: &usize, e: &String| e == MAGICK_MISSING || files.get(*i).is_some_and(|f| reader_failed(&f.path, e));
+        let failed: Vec<String> = self.thumbs.iter().filter(|(i, t)| matches!(t, Err(e) if again(i, e))).filter_map(|(i, _)| files.get(*i).map(|f| f.path.clone())).collect();
+        let tried: Vec<usize> = self.full.iter().filter(|(i, r)| matches!(r, Err(e) if again(i, e) && e != MAGICK_MISSING)).map(|(i, _)| *i).collect();
         self.on_forgotten(failed);
         crate::cad_engine::drop_missing(&mut self.full, MAGICK_MISSING);
         for i in tried {
@@ -215,6 +223,7 @@ mod tests {
         h.until(|app| app.zoom_of == Some(0), "a.png shown");
         let broken = "Format error decoding Png: CRC error: expected 0x1 have 0x2";
         h.app.full.insert(0, Err(broken.into()));
+        h.app.thumbs.insert(0, Err(broken.into()));
         h.keep_painted = true;
         h.frame(Vec::new());
         let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
@@ -227,6 +236,7 @@ mod tests {
         h.app.downloads.magick = Some(arrived);
         h.frame(Vec::new());
         assert!(!matches!(h.app.full.get(&0), Some(Err(e)) if e == broken), "tried again");
+        assert!(!matches!(h.app.thumbs.get(&0), Some(Err(e)) if e == broken), "its thumbnail too");
     }
 
     #[test]
@@ -237,6 +247,8 @@ mod tests {
         assert!(!may_help("a.xcf", MAGICK_MISSING), "the offer's card instead");
         assert!(!may_help("a.jpg", &crate::pixel_limit::check(60000, 60000).unwrap_err()));
         assert!(!may_help("a.stl", "broken") && !may_help("a.dxf", "broken") && !may_help("a.mp4", "broken"));
+        // Not read at all: gone, refused, a server lost.
+        assert!(!may_help("a.jpg", "error-not-found\u{1}a.jpg") && !may_help("a.jpg", "error-detail\u{1}connection reset"));
     }
 
     /// Where ImageMagick comes with the program (Linux) nothing is offered and no file waits for
