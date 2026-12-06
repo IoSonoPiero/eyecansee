@@ -120,6 +120,8 @@ pub fn plan(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str
 /// turns written without encoding again (the file's own blocks, the place in them, are copied);
 /// without any, an Ultra HDR photo is written as a plain picture.
 pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, word: &str, taken: &[String], keep: Keep) -> Result<Plan, Error> {
+    #[cfg(test)]
+    PLANS.with(|n| n.set(n.get() + 1));
     if animated(bytes, name) {
         return Err((ANIMATED, format!("{name}\u{1}")));
     }
@@ -140,6 +142,13 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     // The metadata alone, without these pixels: as `save_keeping` writes them (`Original::alone`).
     let meta_left_out = original.with_image(DynamicImage::new_rgb8(1, 1)).alone().left_out(&Options { format, meta: keep, ..Options::default() });
     Ok(Plan { name: copy_name(name, ext, word, taken), lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Saves planned on this thread (`plan_keeping`), which can make the file of a photo only
+    /// turned: the editor's frame only asks for them (audit 6/12 E.2).
+    pub static PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The edited image will have transparent pixels: the original has some, or the empty corners

@@ -15,6 +15,9 @@ use crate::App;
 use crate::edit::doc::{Area, Pixels};
 use crate::edit::resize::Scale;
 use crate::encode::Original;
+use crate::meta_strip::Keep;
+use crate::source::Error;
+use super::save::Prepared;
 
 /// A result of the work aside.
 pub(super) enum Done {
@@ -25,6 +28,8 @@ pub(super) enum Done {
     Part(Area, Pixels, ColorImage),
     /// The pixels of an image pasted from another program (`None`: it could not be read).
     Pasted(Option<Pixels>),
+    /// The save planned again keeping the metadata as chosen (`edit_keep_changed`).
+    Planned(Keep, Result<Arc<Prepared>, Error>),
 }
 
 /// What a job aside is for: what its loss puts back (audit 6/12 E.3).
@@ -36,6 +41,8 @@ pub(super) enum Job {
     Part,
     /// An image of another program pasted.
     Paste,
+    /// The save planned again with the metadata chosen in its confirmation (`edit_keep_changed`).
+    Plan,
 }
 
 /// The work under way.
@@ -74,6 +81,11 @@ impl Window {
         !self.aside.jobs.is_empty()
     }
 
+    /// The save is being planned again (`edit_keep_changed`): Yes waits for it.
+    pub(super) fn planning(&self) -> bool {
+        self.aside.jobs.iter().any(|(k, _)| *k == Job::Plan)
+    }
+
     /// What the status bar says, in yellow next to its spinner, while a save is prepared or work
     /// aside is under way, the one it is about: a Fluent id, `None` when nothing is. "Preparing
     /// to save…" for any of it was wrong after Resize (Piero, 29/11/2026).
@@ -81,6 +93,7 @@ impl Window {
         Some(match () {
             _ if self.preparing => "status-preparing",
             _ if !self.working() => return None,
+            _ if self.planning() => "status-preparing",
             _ if self.aside.resampling.is_some() => "edit-working-resize",
             _ if self.aside.copying_part => "edit-working-copy",
             _ => "edit-working-paste",
@@ -126,6 +139,8 @@ impl Window {
         match kind {
             Job::Resample(scale) if self.aside.resampling == Some(scale) => self.aside.resampling = None,
             Job::Part => (self.aside.copying_part, self.aside.paste_after) = (false, false),
+            // The choice of the confirmation back to the one its file was planned with.
+            Job::Plan => self.keep = self.planned_keep().unwrap_or(self.keep),
             Job::Resample(_) | Job::Paste => {}
         }
     }
@@ -139,6 +154,7 @@ impl App {
             match done {
                 Done::Part(area, pixels, shown) => self.part_copied(ctx, w, (area, pixels, shown)),
                 Done::Pasted(pixels) => pixels.into_iter().for_each(|p| w.pasted_in(p)),
+                Done::Planned(keep, r) => self.edit_planned(w, keep, r),
                 Done::Photo(..) => {}
             }
         }

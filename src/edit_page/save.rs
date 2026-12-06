@@ -10,6 +10,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 use super::Window;
+use super::work::{Done, Job};
 use crate::actions::Act;
 use crate::edit::save::{Depth, Plan};
 use crate::encode::{Format, Original};
@@ -330,8 +331,9 @@ impl App {
         let text = format!("{text}{}", self.losses(&p.plan, p.over));
         let no = self.i18n.t("delete-no");
         let title = self.i18n.t(if p.over { "edit-overwrite-title" } else { "edit-save-copy" });
-        // What the file keeps of the metadata (#55): chosen here, planned again when changed.
-        let mut keep = p.keep;
+        // What the file keeps of the metadata (#55): chosen here, planned again when changed
+        // (`edit_keep_changed`); the choice shown at once, the file planned with it once it comes.
+        let mut keep = w.keep;
         let (offers, place) = (p.offers_keep(), p.place);
         let i18n = &self.i18n;
         let mut extra = |ui: &mut egui::Ui| {
@@ -346,25 +348,49 @@ impl App {
         };
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "edit-save");
         let answer = confirm::yes_no_with(ctx, "edit-save", confirm::Ask::question(title, text), (yes, no), keys, &mut extra);
-        if keep != p.keep {
-            match p.keeping(keep, source::name(&w.path)) {
-                Ok(again) => {
-                    log!("edit: metadata {keep:?}");
-                    // Kept for the next saves of this page: an Update copy must not put the place back.
-                    w.keep = keep;
-                    w.ready = Some(Ready(Arc::new(again)));
-                }
-                Err(e) => self.save_failed(e, Some(Act::RotateSaveAs)),
-            }
+        if keep != w.keep {
+            self.edit_keep_changed(ctx, w, keep);
             return;
         }
         match answer {
+            // Yes waits for the save planned with the metadata chosen: never the file of the
+            // choice before (audit 6/12 E.2).
+            Some(true) if p.keep != w.keep => log!("edit: Yes waits for the save planned again"),
             Some(true) => self.edit_save_confirmed(ctx, w, &p, how, here),
             Some(false) => {
                 w.ready = None;
                 w.closing = false;
             }
             None => {}
+        }
+    }
+
+    /// The metadata chosen again in the confirmation (#55): the save planned again aside, the
+    /// confirmation open meanwhile, its Yes waiting for it (`edit_planned`). It was planned in the
+    /// frame: a photo only turned was made again there, the window still for seconds on a large
+    /// PNG (audit 6/12 E.2).
+    pub(super) fn edit_keep_changed(&mut self, ctx: &egui::Context, w: &mut Window, keep: Keep) {
+        let Some(Ready(p)) = &w.ready else { return };
+        let (p, name) = (p.clone(), source::name(&w.path).to_string());
+        log!("edit: metadata {keep:?}");
+        // Kept for the next saves of this page: an Update copy must not put the place back.
+        w.keep = keep;
+        w.aside(ctx, "edit-plan", Job::Plan, move || Done::Planned(keep, p.keeping(keep, &name).map(Arc::new)));
+    }
+
+    /// The save planned again (`edit_keep_changed`) came: in the confirmation, while it is open
+    /// and that is still the choice (a later one waits for its own). An error is said, the choice
+    /// back to the one of the confirmation's file.
+    pub(super) fn edit_planned(&mut self, w: &mut Window, keep: Keep, r: Result<Arc<Prepared>, source::Error>) {
+        if w.ready.is_none() || keep != w.keep {
+            return;
+        }
+        match r {
+            Ok(p) => w.ready = Some(Ready(p)),
+            Err(e) => {
+                w.keep = w.planned_keep().unwrap_or(w.keep);
+                self.save_failed(e, Some(Act::RotateSaveAs));
+            }
         }
     }
 
@@ -507,6 +533,11 @@ impl App {
 }
 
 impl Window {
+    /// The metadata the file of the confirmation open was planned with.
+    pub(super) fn planned_keep(&self) -> Option<Keep> {
+        self.ready.as_ref().map(|Ready(p)| p.keep)
+    }
+
     /// The save of the page (`over`: over the original), prepared where its image is (`Place`),
     /// never in the place the grid shows now; `None` before the image is read.
     fn prepare_save(&self, over: bool, word: String) -> Option<impl Future<Output = Result<Prepared, source::Error>> + use<>> {
@@ -663,6 +694,54 @@ mod tests {
         assert!(!place_of(&plain, &with_place, Keep::All).place, "no cover");
         assert!(!place_of(&covered, &without, Keep::All).place, "no place");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The metadata chosen again in the confirmation of a photo only turned: its file made again
+    /// aside, never in the frame (seconds on a large PNG), the confirmation open meanwhile; Yes
+    /// waits for the plan of the choice shown, and after No a late plan does not open the
+    /// confirmation again (audit 6/12 E.2).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_6_12_e2_metadata_planned_again_aside() {
+        use crate::audit_family_1::{Harness, enter, own_folder};
+        use crate::edit::save::PLANS;
+        if own_folder("edit_page::save::tests::audit_6_12_e2_metadata_planned_again_aside") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("e2-plan"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        h.app.editor.as_mut().unwrap().doc.turned(crate::transform::Op::Cw);
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        let ready = |keep: Keep| move |app: &App| app.editor.as_ref().is_some_and(|w| w.planned_keep() == Some(keep) && !w.planning());
+        let made = |h: &Harness| h.app.editor.as_ref().and_then(|w| w.ready.as_ref()).is_some_and(|r| r.0.plan.data.is_some());
+        h.until(ready(Keep::All), "the confirmation");
+        assert!(made(&h), "a photo only turned is made when planned");
+        let ctx = h.ctx.clone();
+        let change = |h: &mut Harness, keep: Keep| {
+            let mut w = h.app.editor.take().unwrap();
+            h.app.edit_keep_changed(&ctx, &mut w, keep);
+            h.app.editor = Some(w);
+        };
+        PLANS.with(|n| n.set(0));
+        change(&mut h, Keep::Nothing);
+        assert!(h.app.editor.as_ref().unwrap().ready.is_some(), "the confirmation closed meanwhile");
+        h.until(ready(Keep::Nothing), "planned without the metadata");
+        assert!(!made(&h));
+        change(&mut h, Keep::All);
+        h.until(ready(Keep::All), "planned with all of it");
+        assert!(made(&h));
+        assert_eq!(PLANS.with(|n| n.get()), 0, "planned in the frame");
+        // Yes while the plan of the choice shown is awaited: nothing sent.
+        h.app.editor.as_mut().unwrap().keep = Keep::Nothing;
+        h.key(enter());
+        assert!(h.app.saving.is_empty() && h.app.editor.as_ref().unwrap().ready.is_some(), "Yes sent the file of the choice before");
+        // No while it is planned: the plan that comes does not open the confirmation again.
+        h.app.editor.as_mut().unwrap().keep = Keep::All;
+        change(&mut h, Keep::Nothing);
+        h.app.editor.as_mut().unwrap().ready = None;
+        h.until(|app| app.editor.as_ref().is_some_and(|w| !w.planning()), "the plan done");
+        h.frame(Vec::new());
+        assert!(h.app.editor.as_ref().unwrap().ready.is_none(), "the confirmation open again");
     }
 
     /// One save as the page does it: prepared, sent, and the mark of what was written.
