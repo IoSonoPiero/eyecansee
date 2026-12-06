@@ -31,6 +31,17 @@ impl State {
 }
 
 impl App {
+    /// The end of the PDF engine's download (the first-start window, Options > Add-ons): the
+    /// folder is read again, so that its PDFs, hidden without the engine, appear; as
+    /// `cad_engine_bar` does for the CAD engine. From the menu bar at every frame, only while a
+    /// download is there.
+    pub(crate) fn pdf_engine_arrived(&mut self, ctx: &egui::Context) {
+        if self.downloads.pdf.is_some() && crate::cad_engine::download_state(&mut self.downloads.pdf, ctx).1 {
+            log!("pdf engine downloaded: the folder read again");
+            self.refresh();
+        }
+    }
+
     /// The path of the file open in the viewer, when it is a PDF read with its pages.
     fn pdf_open(&self) -> Option<String> {
         let path = &self.files().get(self.viewing?)?.path;
@@ -156,7 +167,7 @@ mod tests {
     use eframe::egui::Key;
 
     use crate::App;
-    use crate::audit_family_1::{Harness, folder, own_folder_with};
+    use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
     use crate::pdf::fake;
 
     /// Where the viewer is in `path`: the page shown, the one being drawn, whether one failed.
@@ -203,5 +214,29 @@ mod tests {
         h.key(Key::PageUp);
         h.until(|a| place(a, "b.pdf") == Some((1, None, false)), "page 2 again");
         assert_eq!(h.app.viewing, Some(1));
+    }
+
+    /// #396: the PDF engine downloaded from the first-start window or Options > Add-ons: the
+    /// folder is read again and its PDFs, hidden without the engine, appear in the grid.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_pdfs_appear_once_the_engine_is_downloaded() {
+        if own_folder("pdf_view::tests::the_pdfs_appear_once_the_engine_is_downloaded") {
+            return;
+        }
+        let Some(c) = crate::component::PDF else { return };
+        let dir = folder("pdf-arrived", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(1, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        for _ in 0..10 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.files().len(), 1, "a PDF in the grid without the engine");
+        crate::component::pretend_installed(&c);
+        let download = crate::component::Download::default();
+        *download.result.lock().unwrap() = Some(Ok(()));
+        h.app.downloads.pdf = Some(std::sync::Arc::new(download));
+        h.until(|a| a.files().len() == 2, "the PDF in the grid once the engine is downloaded");
+        assert!(h.app.downloads.pdf.is_none(), "the ended download forgotten");
     }
 }

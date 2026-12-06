@@ -229,6 +229,16 @@ pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
 /// for again only after one more (`Presence`).
 static INSTALLED: AtomicU64 = AtomicU64::new(0);
 
+/// `c` taken as downloaded, for the tests of the whole app: a file where its own goes (not a
+/// working one), and the disk looked at again, as after `install`. Used by the PDF pages' tests.
+#[cfg(all(test, feature = "pdf"))]
+pub(crate) fn pretend_installed(c: &Component) {
+    let p = path(c).unwrap();
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, b"not the real file").unwrap();
+    INSTALLED.fetch_add(1, Ordering::SeqCst);
+}
+
 /// Whether an add-on is on the disk, asked of the disk as little as possible (audit 6/12 C.10:
 /// the menu bar asked at every frame while it was missing): once there it stays there; missing,
 /// it is looked for again only after a component is installed (`INSTALLED`).
