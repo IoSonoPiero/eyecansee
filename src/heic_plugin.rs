@@ -32,7 +32,6 @@ pub enum Encoder {
 }
 
 impl Encoder {
-    #[allow(dead_code, reason = "wired to Save as and Convert in the next commit (#388)")]
     pub const ALL: [Encoder; 2] = [Encoder::X265, Encoder::Kvazaar];
 
     /// FFmpeg's name.

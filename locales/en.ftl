@@ -1309,7 +1309,7 @@ magick-missing-brief = the additional formats are missing
 addon-video = Video engine
 addon-video-about = Plays videos and audio files.
 addon-ffmpeg = FFmpeg
-addon-ffmpeg-about = Converts videos and saves the turned ones.
+addon-ffmpeg-about = Converts videos, saves the rotated ones and saves photos as HEIC.
 addon-cad = CAD engine
 addon-cad-about = Opens the STEP, IGES and BREP models of CAD programs.
 addon-magick = Additional formats
@@ -1428,6 +1428,7 @@ convert-sharp-yuv = Sharper colour edges (slower)
 convert-effort = Effort
 convert-alpha-quality = Transparency quality
 convert-ten-bit = 10 bits per channel
+convert-heic-needs-ffmpeg = HEIC (needs FFmpeg)
 convert-avif-rgb = RGB inside the file (for graphics, larger)
 convert-compression = Compression
 convert-deflate-fast = Deflate, fast
@@ -2516,8 +2517,10 @@ batch-video-download-failed = Download failed: { $detail }
 batch-video-old-ffmpeg = The FFmpeg on this computer is too old: { $found }, while EyeCanSee needs at least { $required }. EyeCanSee can download its own, once ({ $size }), into the app's data folder.
 batch-video-lacks-ffmpeg = The FFmpeg on this computer ({ $found }) cannot read { $missing }, the formats phones record in. EyeCanSee can download its own, which reads them, once ({ $size }), into the app's data folder.
 ffmpeg-ask-title = FFmpeg needed
-turn-video-need-ffmpeg = A turned video is saved by FFmpeg, which EyeCanSee has not got here yet.
-    It is downloaded once ({ $size }) into the app's data folder; then the saving goes on.
+turn-video-need-ffmpeg = Saving a rotated video needs FFmpeg, which EyeCanSee does not have here yet.
+    It is downloaded once ({ $size }) into the app's data folder; then saving continues.
+heic-need-ffmpeg = Saving a photo as HEIC needs FFmpeg, which EyeCanSee does not have here yet.
+    It is downloaded once ({ $size }) into the app's data folder; then saving continues.
 batch-video-system-only = FFmpeg is not on this computer, and the Options say to use the system's only.
     Install it, or change the choice under Tools > Options… > Video.
 batch-video-not-ready = Choose how to convert the videos.

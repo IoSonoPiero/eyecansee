@@ -16,7 +16,7 @@ mod folder;
 mod format_ui;
 mod panes;
 
-pub(crate) use format_ui::{format_options, meta_choice};
+pub(crate) use format_ui::{format_entry, format_options, meta_choice};
 use format_ui::{format_choice, meta_options};
 use panes::convert_images;
 
@@ -135,6 +135,12 @@ impl Window {
         }
     }
 
+    /// `f` chosen, the name with its extension.
+    pub(crate) fn choose(&mut self, f: Format) {
+        self.options.format = f;
+        self.name = with_ext(&self.name, f);
+    }
+
     /// The new file shown is the one Save writes: made with the options shown, from the picture
     /// shown (not one being asked again).
     fn result_ready(&self) -> bool {
@@ -198,7 +204,7 @@ impl crate::App {
         }
         // The format of the last Save as…, once the image's size is known (nothing can be chosen
         // before it arrives); a new image keeps the PNG it is named with (issue #104).
-        let last = self.save_as_format.filter(|_| !w.unsaved);
+        let last = self.save_as_format.filter(|&f| !w.unsaved && (f != Format::Heic || crate::heic_write::state() == crate::heic_write::State::Ready));
         if let (None, Ok((o, ..))) = (&w.original, &r) {
             w.options.format = proposed(last, w.options.format, o.image.width().max(o.image.height()));
             w.name = with_ext(&w.name, w.options.format);
@@ -305,6 +311,8 @@ impl crate::App {
     pub(crate) fn convert_page(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
         let Some(mut w) = self.convert.take() else { return };
+        let repaint = ctx.clone();
+        crate::heic_write::start_probe(move || repaint.request_repaint());
         // A picture that cannot be read: no page, the message in the bar, as in the viewer (a
         // whole page for one line, Piero 20/11). Nothing is lost: nothing was done on it.
         if let Some(Err(e)) = &w.original
@@ -326,8 +334,11 @@ impl crate::App {
         let (dir, final_name) = self.convert_dest(&w);
         let mut open = page_header(ui, &self.i18n.t("convert-title"));
         let shown = crate::navigation::shown(w.dest_base(&self.base), &dir);
-        let subtitles = w.subtitles;
+        let (subtitles, format) = (w.subtitles, w.options.format);
         let press = self.convert_body(ui, &mut w, &final_name, &shown);
+        if self.heic_needs_ffmpeg(Some(format), Some(w.options.format)) {
+            w.choose(format);
+        }
         // The box of the subtitles changed: the frame grabbed again, the choice kept (#193).
         if w.subtitles != subtitles && let Some(with) = w.subtitles {
             self.frame_without_subtitles = !with;

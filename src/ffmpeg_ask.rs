@@ -2,12 +2,15 @@
 //! missing, the download with its progress, then the save goes on. Before, the save failed with
 //! "it is a video and FFmpeg is missing", and nothing said that EyeCanSee can download it: with
 //! "Always the downloaded one" in the Options and FFmpeg not downloaded yet, the turn could not be
-//! saved (Piero, 2026-11-18).
+//! saved (Piero, 2026-11-18). The same window offers it where a photo is to be saved as HEIC
+//! (#388), and HEIC is chosen once FFmpeg writes it.
 
 use eframe::egui;
 
 use crate::App;
+use crate::encode::Format;
 use crate::engine::Status;
+use crate::heic_write::State;
 use crate::ask_look::Sign;
 use crate::save_dialogs::message_signed;
 
@@ -22,6 +25,13 @@ pub enum Then {
     Save,
     /// The turn of these files in the grid, with its question.
     Turn(Vec<String>, crate::transform::Op),
+    /// HEIC in Save as… or Convert: chosen once FFmpeg writes it.
+    Heic,
+}
+
+/// HEIC chosen (from `before` to `after`) while no FFmpeg writes it: the choice waits for FFmpeg.
+fn heic_waits(before: Option<Format>, after: Option<Format>, state: State) -> bool {
+    after == Some(Format::Heic) && before != after && state != State::Ready
 }
 
 /// The text of the window and whether the download is offered, by what `ffmpeg::status` says:
@@ -48,6 +58,41 @@ impl App {
         true
     }
 
+    /// HEIC chosen in Save as… or Convert (from `before` to `after`) and no FFmpeg writes it:
+    /// true, the caller keeps `before`, and the window offers FFmpeg (#388).
+    pub(crate) fn heic_needs_ffmpeg(&mut self, before: Option<Format>, after: Option<Format>) -> bool {
+        if !heic_waits(before, after, crate::heic_write::state()) {
+            return false;
+        }
+        log!("ffmpeg asked for: HEIC, {:?}", crate::heic_write::state());
+        crate::downloads::forget_ended(&mut self.downloads.ffmpeg);
+        self.ffmpeg_ask = Some(Ask { then: Then::Heic });
+        true
+    }
+
+    /// FFmpeg downloaded for HEIC: tried in the background; true while it is.
+    fn heic_tried(&self, ctx: &egui::Context) -> bool {
+        if !matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic })) {
+            return false;
+        }
+        let repaint = ctx.clone();
+        crate::heic_write::start_probe(move || repaint.request_repaint());
+        crate::heic_write::state() == State::Checking
+    }
+
+    /// HEIC chosen where it was asked for, if FFmpeg now writes it.
+    fn choose_heic(&mut self) {
+        if crate::heic_write::state() != State::Ready {
+            return;
+        }
+        if let Some(w) = &mut self.convert {
+            w.choose(Format::Heic);
+        }
+        if let Some(f) = &mut self.batch_form {
+            f.format = Some(Format::Heic);
+        }
+    }
+
     /// The window: Esc and Close leave the turn unsaved. Download and Close are one row of
     /// buttons (#311): it opens on Download when there is one to start, on Close otherwise.
     pub(crate) fn ffmpeg_window(&mut self, ctx: &egui::Context) {
@@ -55,7 +100,8 @@ impl App {
             return;
         }
         let download = &self.downloads.ffmpeg;
-        let (id, offered) = text_of(&crate::ffmpeg::status());
+        let heic = matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic }));
+        let (id, offered) = if heic { ("heic-need-ffmpeg", true) } else { text_of(&crate::ffmpeg::status()) };
         let component = crate::component::FFMPEG.filter(|_| offered);
         let i18n = &self.i18n;
         let size = component.map_or(String::new(), |c| crate::component::megabytes(&c, i18n));
@@ -88,11 +134,14 @@ impl App {
         if let (true, Some(c)) = (start, component) {
             self.downloads.start(c, ctx);
         }
-        if done {
+        if done && self.heic_tried(ctx) {
+            // The window stays, with Close, until the new FFmpeg is tried.
+        } else if done {
             log!("ffmpeg asked for: downloaded");
             match self.ffmpeg_ask.take().map(|a| a.then) {
                 Some(Then::Save) => self.ask_save(),
                 Some(Then::Turn(paths, op)) => self.batch_turn = Some((paths, op)),
+                Some(Then::Heic) => self.choose_heic(),
                 None => {}
             }
         } else if close {
@@ -119,6 +168,19 @@ mod tests {
         for status in [Status::Missing, old, lacks, Status::Ready(Source::System, "8.1".into())] {
             assert_eq!(text_of(&status), ("turn-video-need-ffmpeg", true), "{status:?}");
         }
+    }
+
+    /// #388: HEIC chosen while no FFmpeg writes it waits for FFmpeg; chosen again, or another
+    /// format, or HEIC with FFmpeg ready, goes as chosen.
+    #[test]
+    fn heic_waits_for_ffmpeg() {
+        let (heic, jpeg) = (Some(Format::Heic), Some(Format::Jpeg));
+        for state in [State::Download, State::Checking, State::Unavailable] {
+            assert!(heic_waits(jpeg, heic, state), "{state:?}");
+            assert!(heic_waits(None, heic, state), "{state:?}");
+            assert!(!heic_waits(heic, heic, state) && !heic_waits(heic, jpeg, state), "{state:?}");
+        }
+        assert!(!heic_waits(jpeg, heic, State::Ready));
     }
 
     /// #311: Download and Close are one row of buttons. The window opens on Download, which Enter

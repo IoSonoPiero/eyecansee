@@ -39,7 +39,7 @@ enum Place {
 /// are forgotten (`Form::cancelled`).
 #[derive(Clone)]
 pub struct Form {
-    format: Option<Format>,
+    pub(crate) format: Option<Format>,
     options: Options,
     /// One size of each kind with its measures (`Size::KINDS`), and which one is chosen.
     sizes: [Size; 9],
@@ -484,6 +484,7 @@ impl App {
     /// The choices; Convert starts the work. `false` once cancelled.
     fn batch_ask(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
         let Some(mut form) = self.batch_form.take() else { return false };
+        let before = form.format;
         let n = w.paths.len().to_string();
         let title = self.i18n.t(form.titles().0);
         let mut intro = self.i18n.t_args("batch-images", &[("n", &n), ("folder", &md(&self.display(&w.dir)))]);
@@ -506,6 +507,9 @@ impl App {
             notice_text(ui, &intro);
             answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n, windows);
         });
+        if self.heic_needs_ffmpeg(before, form.format) {
+            form.format = before;
+        }
         log_size(ctx, shown.response.rect);
         if form.picker.is_some() {
             if let Some(choice) = picked {

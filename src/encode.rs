@@ -26,8 +26,7 @@ pub enum Format {
     Png,
     Webp,
     Avif,
-    /// Not in `ALL` yet: the list shows it once it is greyed without FFmpeg (#388).
-    #[allow(dead_code, reason = "wired to Save as and Convert in the next commit (#388)")]
+    /// Written by FFmpeg (#388): in the list greyed, or offering it, when none can (`heic_write`).
     Heic,
     Tiff,
     Bmp,
@@ -42,11 +41,12 @@ pub enum Format {
 }
 
 impl Format {
-    pub const ALL: [Format; 14] = [
+    pub const ALL: [Format; 15] = [
         Format::Jpeg,
         Format::Png,
         Format::Webp,
         Format::Avif,
+        Format::Heic,
         Format::Tiff,
         Format::Bmp,
         Format::Gif,

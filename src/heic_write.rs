@@ -3,7 +3,6 @@
 //! already here to read HEIC, writes the file with the metadata (`heic_plugin`). Which FFmpeg can
 //! (`probe`, in the background with `start_probe`), whether HEIC can be saved now (`state`), and the
 //! file (`encode`).
-#![allow(dead_code, reason = "wired to Save as and Convert in the next commit (#388)")]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

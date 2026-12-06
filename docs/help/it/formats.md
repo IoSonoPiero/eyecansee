@@ -93,7 +93,7 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 
 ## Salvare le immagini
 
-**Salva come…** e **Converti…** scrivono questi formati, con le stesse scelte su Linux e su Windows: tutti i codificatori fanno parte del programma (vedi [Salva come](save-as.md)).
+**Salva come…** e **Converti…** scrivono questi formati, con le stesse scelte su Linux e su Windows: tutti i codificatori fanno parte del programma, tranne quello delle HEIC (vedi [Salva come](save-as.md)).
 
 | Formato | Opzioni | Senza perdita | Mantiene i metadati | Scritto con |
 |---|---|:-:|:-:|---|
@@ -101,6 +101,7 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 | PNG | livello di compressione 0–9; filtro (adattivo, nessuno, Sub, Up, Media, Paeth) | ✓ | ✓ | `image` |
 | WebP | con perdita (qualità 1–100, bordi dei colori più nitidi) o senza perdita (quasi senza perdita 0–100); impegno 0–6 | modalità senza perdita | ✓ | libwebp |
 | AVIF | qualità 1–100; qualità della trasparenza 1–100; velocità 1–10; 8 o 10 bit per canale; RGB o YCbCr dentro il file | – | ✓ | ravif (rav1e) |
+| HEIC | qualità 1–100; 8 o 10 bit per canale | – | ✓ | libheif, con il codificatore HEVC di FFmpeg (x265 o kvazaar) |
 | TIFF | compressione: nessuna, LZW, Deflate (veloce, normale, massima), PackBits; predittore orizzontale | ✓ | ✓ | `tiff` |
 | BMP | – | ✓ | solo la risoluzione | `image` |
 | GIF | qualità della riduzione dei colori 1–30 (al massimo 256 colori) | – | – | `image` |
@@ -114,11 +115,12 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 
 - JPEG e Radiance HDR non hanno la trasparenza: le parti trasparenti vengono appoggiate sul bianco. La codifica aritmetica dà file più piccoli e il JPEG senza perdita copie identiche, ma molti programmi non sanno aprire né gli uni né le altre.
 - Dopo una rotazione, **Salva** riscrive sopra l'originale solo JPEG (anche con estensione `.jfif` o `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF e QOI, e i file PSD (vedi [Ruotare e riflettere](rotate.md)): un ICO contiene più dimensioni, OpenEXR e HDR più di quello che si vede.
-- EyeCanSee non scrive HEIC (per i brevetti di HEVC) né JPEG XL (nel programma non c'è ancora un codificatore).
+- Le HEIC le scrive FFmpeg, quello del sistema o quello che EyeCanSee scarica una volta sola: il programma non ha un suo codificatore HEVC, per i brevetti (vedi [Salva come](save-as.md)). Il file nuovo ha solo l'immagine mostrata: la mappa di profondità, la parte HDR e le altre immagini dentro la HEIC di un telefono restano fuori.
+- EyeCanSee non scrive JPEG XL (nel programma non c'è ancora un codificatore).
 
 ## Metadati nelle immagini salvate
 
-I metadati (EXIF, XMP, IPTC, profilo colore) si possono mantenere in JPEG, PNG, WebP, AVIF e TIFF; BMP mantiene solo la risoluzione.
+I metadati (EXIF, XMP, IPTC, profilo colore) si possono mantenere in JPEG, PNG, WebP, AVIF, HEIC e TIFF; BMP mantiene solo la risoluzione.
 
 - L'**EXIF** passa da JPEG, PNG, WebP, TIFF, HEIC, AVIF, JPEG XL, PSD e dai RAW di ogni marca (provato su 49 fotocamere; i Kodak KDC danno solo una parte del loro). Dai RAW passano i campi di fotocamera, obiettivo, scatto, GPS, autore e copyright, non la nota del produttore (i dati propri della marca), i cui riferimenti puntano dentro il file originale. Da JPEG, PNG e WebP la nota passa nelle copie JPEG, PNG, WebP e AVIF; da HEIC, AVIF e JPEG XL, e nelle copie TIFF, passa quando non dipende dalla sua posizione nel file (Apple, Google, Fujifilm, Nikon, Olympus, OM System) e resta fuori per le altre marche (Samsung, Xiaomi, Canon, Sony…). I tag che descrivono i dati RAW stessi (sensore, strisce, anteprime, calibrazione DNG) restano fuori.
 - In un JPEG l'EXIF e l'IPTC devono stare ciascuno in 64 KB. Un EXIF troppo grande perde prima la miniatura dell'originale, poi se serve la nota del produttore, così la fotocamera, la data e il luogo restano; un XMP troppo grande si divide (vedi sotto). Ciò che non ci sta nemmeno così resta fuori, e Salva come, il riepilogo di Converti e la finestra di salvataggio dell'editor dicono quale parte.

@@ -47,6 +47,7 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 | PNG | Livello di compressione (da 0 a 9), Filtro |
 | WebP | Con perdita (Qualità, Bordi dei colori più nitidi) o Senza perdita (Quasi senza perdita); Sforzo |
 | AVIF | Qualità, Qualità della trasparenza (per le immagini con trasparenza), Velocità, 10 bit per canale, RGB dentro il file |
+| HEIC | Qualità, 10 bit per canale |
 | TIFF | Compressione (Nessuna, LZW, Deflate veloce, normale o massima, PackBits), Predittore orizzontale |
 | GIF | Qualità della riduzione dei colori (al massimo 256 colori) |
 | TGA | Compresso (RLE) |
@@ -55,6 +56,7 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 - Per un originale JPEG vengono proposti la sua qualità e il suo dettaglio del colore, letti dal file; altrimenti qualità 90 e dettaglio Un quarto (4:2:0).
 - Sotto le opzioni una riga dice quando il file nuovo tiene esattamente gli stessi pixel ("Senza perdita").
 - Codifica aritmetica e JPEG senza perdita fanno file più piccoli o identici, ma molti programmi non li aprono.
+- Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: sceglierla apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere. **10 bit per canale** è grigia quando quell'FFmpeg scrive solo a 8 bit.
 
 ## Metadati
 
@@ -65,7 +67,7 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 
 Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 
-- Solo JPEG, PNG, WebP, AVIF e TIFF possono contenere metadati. BMP contiene solo la risoluzione: con BMP al posto dell'elenco c'è una casella, **Mantieni i metadati (solo la risoluzione)**, che si può cambiare quando l'originale ha una risoluzione. Con un altro formato, o se l'originale non ne ha, è grigia; passandoci sopra si legge il perché.
+- Solo JPEG, PNG, WebP, AVIF, HEIC e TIFF possono contenere metadati. BMP contiene solo la risoluzione: con BMP al posto dell'elenco c'è una casella, **Mantieni i metadati (solo la risoluzione)**, che si può cambiare quando l'originale ha una risoluzione. Con un altro formato, o se l'originale non ne ha, è grigia; passandoci sopra si legge il perché.
 - La **risoluzione** (per esempio i 600 dpi di una scansione) fa parte dei metadati: con **Nessuno** il file si salva senza, anche quando l'originale non ha altro.
 - L'orientamento viene messo dritto, perché i pixel salvati sono già ruotati, e le dimensioni scritte dentro sono quelle dell'immagine nuova.
 - Restano fuori: le piccole anteprime che le fotocamere mettono nel file e il video della foto in movimento, che il file nuovo non ha; le impostazioni di Lightroom e Camera Raw di un RAW, che EyeCanSee non usa quando lo sviluppa. Quelle delle altre foto restano, segnate come già applicate, anche con **Tutti tranne il luogo**; con **Nessuno** vanno via, come la maker note.
@@ -79,6 +81,6 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - Un'immagine animata (GIF, WebP, APNG, AVIF) o con più pagine (TIFF) viene salvata come l'immagine mostrata, il suo primo fotogramma o la prima pagina: il file nuovo ha solo quella. La pagina lo dice.
 - Un modello glTF che mette una sua parte più volte nella gerarchia, cosa che il formato non permette, mostra quella parte una volta sola: il file nuovo la contiene una volta sola, e la pagina lo dice.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer non viene aperta subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee). La scelta vale per quel file finché EyeCanSee resta aperto. **Annulla** è la scelta predefinita (anche con **Invio** ed **Esc**) e chiude la pagina.
-- EyeCanSee non sa scrivere HEIC né JPEG XL: vedi [Formati supportati](formats.md).
+- EyeCanSee non sa scrivere JPEG XL, e scrive HEIC solo tramite FFmpeg: vedi [Formati supportati](formats.md).
 - Solo JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI e i file PSD (appiattiti) si possono anche riscrivere sopra l'originale dopo una rotazione (vedi [Ruotare e riflettere](rotate.md)); gli altri formati solo da questa pagina.
 - La tabella di ogni formato con le sue opzioni è in [Formati supportati](formats.md).

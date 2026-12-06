@@ -16,12 +16,30 @@ pub(super) fn format_choice(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     let before = o.format;
     egui::ComboBox::from_label(i18n.t("convert-format")).selected_text(o.format.label()).show_list(ui, |ui| {
         for f in Format::ALL {
-            crate::confirm::choice(ui, &mut o.format, f, f.label());
+            format_entry(ui, &mut o.format, f, f, i18n);
         }
     });
     if o.format != before {
         w.name = with_ext(&w.name, o.format);
     }
+}
+
+/// The entry of `f` in a list of formats (`value` its choice there). HEIC, written by FFmpeg
+/// (#388): "HEIC (needs FFmpeg)", greyed, when no FFmpeg here can and the downloaded one would
+/// (choosing it offers it, `App::heic_needs_ffmpeg`); off while FFmpeg is tried or when none can be.
+pub(crate) fn format_entry<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V, f: Format, i18n: &I18n) -> egui::Response {
+    use crate::heic_write::State;
+    let state = (f == Format::Heic).then(|| {
+        let ctx = ui.ctx().clone();
+        crate::heic_write::start_probe(move || ctx.request_repaint());
+        crate::heic_write::state()
+    });
+    let text = match state {
+        Some(State::Ready) | None => egui::WidgetText::from(f.label()),
+        Some(_) => egui::RichText::new(i18n.t("convert-heic-needs-ffmpeg")).weak().into(),
+    };
+    let on = state.is_none_or(|s| matches!(s, State::Ready | State::Download));
+    ui.add_enabled_ui(on, |ui| crate::confirm::choice(ui, current, value, text)).inner
 }
 
 /// A slider of whole numbers with its name, its marks and its value.

@@ -93,7 +93,7 @@ Seen from above (the model space, and the layouts with **L**) and shown as a pic
 
 ## Saving images
 
-**Save as…** and **Convert…** write these formats, with the same choices on Linux and Windows: all the encoders are part of the program (see [Save as](save-as.md)).
+**Save as…** and **Convert…** write these formats, with the same choices on Linux and Windows: all the encoders are part of the program, except HEIC's (see [Save as](save-as.md)).
 
 | Format | Options | Lossless | Keeps metadata | Written with |
 |---|---|:-:|:-:|---|
@@ -101,6 +101,7 @@ Seen from above (the model space, and the layouts with **L**) and shown as a pic
 | PNG | compression level 0–9; filter (adaptive, none, Sub, Up, Average, Paeth) | ✓ | ✓ | `image` |
 | WebP | lossy (quality 1–100, sharper colour edges) or lossless (near-lossless 0–100); effort 0–6 | lossless mode | ✓ | libwebp |
 | AVIF | quality 1–100; transparency quality 1–100; speed 1–10; 8 or 10 bits per channel; RGB or YCbCr inside the file | – | ✓ | ravif (rav1e) |
+| HEIC | quality 1–100; 8 or 10 bits per channel | – | ✓ | libheif, with the HEVC encoder of FFmpeg (x265 or kvazaar) |
 | TIFF | compression: none, LZW, Deflate (fast, normal, maximum), PackBits; horizontal predictor | ✓ | ✓ | `tiff` |
 | BMP | – | ✓ | resolution only | `image` |
 | GIF | colour reduction quality 1–30 (at most 256 colours) | – | – | `image` |
@@ -114,11 +115,12 @@ Seen from above (the model space, and the layouts with **L**) and shown as a pic
 
 - JPEG and Radiance HDR have no transparency: transparent parts are laid on white. Arithmetic coding makes smaller files and lossless JPEG makes exact copies, but many programs cannot open either of them.
 - After a turn, **Save** writes back over the original only JPEG (also named `.jfif` or `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF and QOI, and PSD files (see [Rotating and flipping](rotate.md)): an ICO holds several sizes, OpenEXR and HDR more than what is shown.
-- EyeCanSee does not write HEIC (because of the HEVC patents) or JPEG XL (no encoder in the program yet).
+- HEIC is written by FFmpeg, the system's or the one EyeCanSee downloads once: the program has no HEVC encoder of its own, because of the patents (see [Save as](save-as.md)). The new file has only the picture shown: the depth map, the HDR part and the other images inside a phone's HEIC are left out.
+- EyeCanSee does not write JPEG XL (no encoder in the program yet).
 
 ## Metadata in saved images
 
-The metadata (EXIF, XMP, IPTC, colour profile) can be kept in JPEG, PNG, WebP, AVIF and TIFF; BMP keeps only the resolution.
+The metadata (EXIF, XMP, IPTC, colour profile) can be kept in JPEG, PNG, WebP, AVIF, HEIC and TIFF; BMP keeps only the resolution.
 
 - **EXIF** is carried over from JPEG, PNG, WebP, TIFF, HEIC, AVIF, JPEG XL, PSD and the RAW files of every maker (tested on 49 cameras; Kodak KDC files give only part of theirs). From RAW files the camera, lens, shot, GPS, author and copyright fields go in, not the maker note (the camera maker's own data), whose offsets point into the original file. From JPEG, PNG and WebP files the maker note goes into JPEG, PNG, WebP and AVIF copies; from HEIC, AVIF and JPEG XL files, and in TIFF copies, it goes in when it does not depend on its place in the file (Apple, Google, Fujifilm, Nikon, Olympus, OM System) and is left out for the other makers (Samsung, Xiaomi, Canon, Sony…). The tags that describe the RAW data itself (sensor, strips, previews, DNG calibration) are left out.
 - In a JPEG the EXIF and the IPTC must each fit in 64 KB. An EXIF too large loses first the thumbnail of the original, then if needed the maker note, so that the camera, the date and the place stay; an XMP too large is split (see below). What does not fit even so is left out, and Save as, the summary of Convert and the editor's save window say which part.

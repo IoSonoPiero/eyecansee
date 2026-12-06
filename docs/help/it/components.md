@@ -7,7 +7,7 @@ Alcune parti di EyeCanSee sono grandi e non servono a tutti, quindi non sono nel
 | Componente | A che cosa serve | Quando viene proposto |
 |---|---|---|
 | Motore video (libmpv) | Riprodurre video e file audio | Quando la cartella aperta contiene un video o un file audio e sul computer non c'è una libmpv utilizzabile (su Windows, di solito la prima volta) |
-| FFmpeg | Convertire i video | Nella finestra Converti, quando sul computer non c'è un FFmpeg utilizzabile |
+| FFmpeg | Convertire i video, salvare le foto in HEIC | Nella finestra Converti, quando sul computer non c'è un FFmpeg utilizzabile; in Salva come e Converti, quando si sceglie HEIC e nessun FFmpeg del computer sa scriverla |
 | Motore CAD (Open CASCADE) | Aprire i modelli STEP, IGES e BREP | Quando la cartella aperta contiene uno di questi file |
 | Formati aggiuntivi (ImageMagick), solo su Windows | Aprire i formati che legge solo ImageMagick (PSB, XCF, DPX e gli altri in [Formati](formats.md)) e i file che il loro lettore non riesce ad aprire, e salvare un PSD sopra sé stesso | Quando un file ne ha bisogno |
 
@@ -16,7 +16,7 @@ Su Linux ImageMagick fa parte del pacchetto: i formati aggiuntivi lì non si sca
 ## Scaricarne uno
 
 - **Motore video**: in alto a destra nella barra dei menu compare il pulsante rosso **Scarica il motore video**, con il suo peso; lo propone anche il visore, la prima volta che apri un video. Fino ad allora, nella griglia, i video e i file audio mostrano il loro simbolo (il pulsante play, una nota) con una freccia di scaricamento. Dopo lo scaricamento, di solito i video partono subito; se il motore non riesce ad avviarsi, il pulsante diventa **Riavvia EyeCanSee**.
-- **FFmpeg**: la finestra Converti mostra **Scarica FFmpeg**, con il suo peso, e una barra mentre scarica (vedi [Convertire i video](convert-video.md)).
+- **FFmpeg**: la finestra Converti mostra **Scarica FFmpeg**, con il suo peso, e una barra mentre scarica (vedi [Convertire i video](convert-video.md)). Scegliere **HEIC (serve FFmpeg)** come formato, in Salva come o Converti, apre **Serve FFmpeg** con lo stesso pulsante; appena FFmpeg c'è, HEIC viene scelta (vedi [Salva come](save-as.md)).
 - **Motore CAD**: in alto a destra nella barra dei menu compare il pulsante rosso **Scarica il motore CAD**, con il suo peso. Fino ad allora quei modelli mostrano un cubo con una freccia di scaricamento, e da un telefono o da un server non viene letto niente per fare la loro miniatura. Appena è scaricato, le miniature e il modello aperto nel visore compaiono da soli.
 - **Formati aggiuntivi** (Windows): su un file che ne ha bisogno il visore mostra **Scarica i formati aggiuntivi**, con il loro peso, e in alto a destra nella barra dei menu compare un pulsante rosso con le stesse parole finché la cartella aperta contiene file che solo loro aprono, o dopo che Salva di un PSD ruotato ha detto che mancano. Fino ad allora quei file mostrano nella griglia un'immagine con una freccia di scaricamento, e da un telefono o da un server non viene letto niente per fare la loro miniatura. Se un'immagine di un formato comune (JPEG, PNG, PSD) è rovinata e non si apre, EyeCanSee mostra l'errore come sempre. Sotto c'è il pulsante per scaricare i formati aggiuntivi, come ultimo tentativo. Appena sono scaricati, le miniature e l'immagine aperta nel visore compaiono da sole. Un file che ancora non si apre dice allora il perché.
 

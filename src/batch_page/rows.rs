@@ -88,7 +88,7 @@ fn format_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     egui::ComboBox::from_id_salt("batch-format").selected_text(label(f.format)).show_list(ui, |ui| {
         crate::confirm::choice(ui, &mut f.format, None, t("batch-same-format"));
         for format in Format::ALL {
-            crate::confirm::choice(ui, &mut f.format, Some(format), format.label());
+            crate::convert::format_entry(ui, &mut f.format, Some(format), format, i18n);
         }
     });
     match f.format {
@@ -132,10 +132,10 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let label = others.iter().find(|(d, _)| f.kept == Some(*d)).map_or(format.label(), |(_, l)| l);
     egui::ComboBox::from_id_salt("drawing-format").selected_text(label).show_list(ui, |ui| {
         for k in Format::ALL {
-            let selected = f.kept.is_none() && k == format;
-            let r = ui.selectable_label(selected, k.label());
-            crate::confirm::list_entry(ui, &r, selected);
-            if r.clicked() {
+            // The list's own choice is the format with nothing kept: `f.format` stays when SVG,
+            // DWG or DXF is chosen, so it is not what tells which entry is on.
+            let mut chosen = (f.kept.is_none() && k == format).then_some(k);
+            if crate::convert::format_entry(ui, &mut chosen, Some(k), k, i18n).clicked() && chosen == Some(k) {
                 (f.kept, f.format) = (None, Some(k));
             }
         }

@@ -7,7 +7,7 @@ Some parts of EyeCanSee are large and not everybody needs them, so they are not 
 | Component | What it is for | When it is offered |
 |---|---|---|
 | Video engine (libmpv) | Playing videos and audio files | When the open folder holds a video or an audio file and the computer has no usable libmpv (on Windows, usually the first time) |
-| FFmpeg | Converting videos | In the Convert window, when the computer has no usable FFmpeg |
+| FFmpeg | Converting videos, saving photos as HEIC | In the Convert window, when the computer has no usable FFmpeg; in Save as and Convert, when HEIC is chosen and no FFmpeg on the computer can write it |
 | CAD engine (Open CASCADE) | Opening STEP, IGES and BREP models | When the open folder holds one of those files |
 | Additional formats (ImageMagick), on Windows only | Opening the formats only ImageMagick reads (PSB, XCF, DPX and the others in [Formats](formats.md)) and the files their own reader cannot open, and saving a PSD over itself | When a file needs them |
 
@@ -16,7 +16,7 @@ On Linux, ImageMagick is part of the package: the additional formats are never d
 ## Downloading one
 
 - **Video engine**: a red **Download the video engine** button appears at the top right of the menu bar, with its size; the viewer offers it too, the first time a video is opened. Until then, in the grid, videos and audio files show their symbol (a play button, a note) with a download arrow. Once it is downloaded, videos usually play at once; if the engine cannot start, the button becomes **Restart EyeCanSee**.
-- **FFmpeg**: the Convert window shows **Download FFmpeg**, with its size, and a bar while it downloads (see [Converting videos](convert-video.md)).
+- **FFmpeg**: the Convert window shows **Download FFmpeg**, with its size, and a bar while it downloads (see [Converting videos](convert-video.md)). Choosing **HEIC (needs FFmpeg)** as the format, in Save as or Convert, opens **FFmpeg needed** with the same button; once FFmpeg is there, HEIC is chosen (see [Save as](save-as.md)).
 - **CAD engine**: a red **Download the CAD engine** button appears at the top right of the menu bar, with its size. Until then those models show a cube with a download arrow, and nothing is read from a phone or a server to make their thumbnail. Once it is downloaded, the thumbnails, and the model open in the viewer, appear by themselves.
 - **Additional formats** (Windows): the viewer shows **Download the additional formats**, with its size, on a file that needs them, and a red button with the same words appears at the top right of the menu bar while the open folder holds files only they open, or after Save of a turned PSD has said they are missing. Until then those files show a picture with a download arrow in the grid, and nothing is read from a phone or a server to make their thumbnail. If a picture in a common format (JPEG, PNG, PSD) is damaged and does not open, EyeCanSee shows the error as usual. Below it is the button to download the additional formats, as a last attempt. Once they are downloaded, the thumbnails, and the picture open in the viewer, appear by themselves. A file that still does not open then says why.
 

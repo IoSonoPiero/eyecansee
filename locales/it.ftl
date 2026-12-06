@@ -1322,7 +1322,7 @@ magick-missing-brief = mancano i formati aggiuntivi
 addon-video = Motore video
 addon-video-about = Riproduce video e file audio.
 addon-ffmpeg = FFmpeg
-addon-ffmpeg-about = Converte i video e salva quelli ruotati.
+addon-ffmpeg-about = Converte i video, salva quelli ruotati e salva le foto in HEIC.
 addon-cad = Motore CAD
 addon-cad-about = Apre i modelli STEP, IGES e BREP dei programmi CAD.
 addon-magick = Formati aggiuntivi
@@ -1441,6 +1441,7 @@ convert-sharp-yuv = Bordi dei colori più nitidi (più lento)
 convert-effort = Sforzo
 convert-alpha-quality = Qualità della trasparenza
 convert-ten-bit = 10 bit per canale
+convert-heic-needs-ffmpeg = HEIC (serve FFmpeg)
 convert-avif-rgb = RGB dentro il file (per la grafica, più grande)
 convert-compression = Compressione
 convert-deflate-fast = Deflate, veloce
@@ -2530,6 +2531,8 @@ batch-video-old-ffmpeg = L'FFmpeg di questo computer è troppo vecchio: { $found
 batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }), nella cartella dei dati dell'app.
 ffmpeg-ask-title = Serve FFmpeg
 turn-video-need-ffmpeg = Un video ruotato lo salva FFmpeg, che EyeCanSee qui non ha ancora.
+    Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi il salvataggio prosegue.
+heic-need-ffmpeg = Una foto in HEIC la salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }) nella cartella dei dati dell'app; poi il salvataggio prosegue.
 batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema.
     Installalo, oppure cambia la scelta in Strumenti > Opzioni… > Video.
