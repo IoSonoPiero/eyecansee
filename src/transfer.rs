@@ -15,6 +15,8 @@ mod by_phone;
 mod dated_phone;
 #[cfg(test)]
 mod free_taken;
+#[cfg(test)]
+mod kept_inside;
 mod names;
 mod originals;
 mod progress;
@@ -725,7 +727,12 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
         if existed == Some(false) {
             a.still_free(dest).await.map_err(Fail::Stop)?;
         }
-        a.copy_inside(src, dest, cancel).await.map_err(Fail::Stop)?;
+        let r = a.copy_inside(src, dest, cancel).await;
+        // The file there may be another one now: the copy kept of a picture opened is no longer
+        // it (#357; audit 6/12 T.4, as `replace::write_replacing`). Also after an error: the copy
+        // over may have stopped once the file had taken the place.
+        crate::open_copy::forget(to, dest);
+        r.map_err(Fail::Stop)?;
         p.by_phone.end(size);
         p.done.fetch_add(size, Ordering::Relaxed);
         return Ok(());
