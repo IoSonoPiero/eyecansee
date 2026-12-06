@@ -122,6 +122,7 @@ mod logging;
 mod magick_addon;
 #[cfg(all(windows, feature = "magick"))]
 mod magick_win;
+mod old_magick;
 mod menu;
 mod messages;
 mod notice_list;
@@ -676,6 +677,9 @@ fn main() -> eframe::Result {
     logging::start(settings::log_switch());
     mpv_load::search_safely();
     logging::install_panic_hook();
+    // Audit 6/12 C.8: a zip copy updated from 0.78.0 still has its ImageMagick beside the exe
+    // (only the zip copy on Windows: elsewhere nothing).
+    old_magick::at_start();
     // Each start marked, also in a log file shared with an earlier instance.
     log!("EyeCanSee {} started, process {}", version(), std::process::id());
     let arg = std::env::args_os().nth(1).map(|a| argument::argument(&a.to_string_lossy()));
