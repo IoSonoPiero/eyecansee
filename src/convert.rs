@@ -288,18 +288,22 @@ impl crate::App {
     }
 
     /// Save as… from the viewer went well: the original is as it was on disk, so its flips and
-    /// turns not saved are dropped (no "Changed, not saved", no question on closing). The new
+    /// turns are no longer changes (no "Changed, not saved", no question on closing). The new
     /// file, which has them in its pixels, is shown once listed (`select_saved` if it already
-    /// is, `swap_listing` otherwise); saved elsewhere, a message says where.
+    /// is, `swap_listing` otherwise); until then the original stays drawn as it was, turned
+    /// (`turn_saved_as`: dropped at once, it showed for an instant as before its turn, RF).
+    /// Saved elsewhere, they are dropped and a message says where.
     fn viewer_saved_as(&mut self, after: ViewerAfter, path: &str, shown: &str) {
-        self.turn = Default::default();
         log!("save as: viewer {after:?}");
         match after {
             ViewerAfter::Show => {
+                let original = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
                 self.select_after = Some(path.to_string());
                 self.select_saved();
+                self.turn_saved_as = original.filter(|o| self.viewed(o) && !self.turn.is_none()).map(|o| (o, self.turn, path.to_string()));
             }
             ViewerAfter::Stay => {
+                self.turn = Default::default();
                 let shown = crate::address::without_password(shown);
                 self.tell("convert-saved-elsewhere-title", self.i18n.t_args("convert-saved-elsewhere", &[("path", &crate::save_dialogs::md(&shown))]));
             }
@@ -1320,5 +1324,102 @@ mod tests {
         assert_eq!((h.app.dir.as_str(), h.app.convert.is_some()), (start.as_str(), true), "the folder changed behind the Save as page");
         h.app.convert = None;
         h.until(|app| app.dir.ends_with("save-as-held/b/"), "the address held opened once the page closed");
+    }
+
+    /// How a picture drawn large in the last frame looks (`Harness::keep_painted`): each textured
+    /// quad (not text, not an icon), wide or tall, and which corner of the texture is at its top
+    /// left (0 or 1 on each side: (0, 0) drawn as it is, otherwise flipped or turned).
+    fn large_quads(h: &crate::audit_family_1::Harness) -> Vec<(bool, [u8; 2])> {
+        h.shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices.len() == 4 => {
+                    let r = egui::Rect::from_points(&m.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
+                    let uv = egui::Rect::from_points(&m.vertices.iter().map(|v| v.uv).collect::<Vec<_>>());
+                    let top_left = m.vertices.iter().min_by(|a, b| (a.pos.x + a.pos.y).total_cmp(&(b.pos.x + b.pos.y)))?;
+                    let corner = |at: f32, min: f32, max: f32| u8::from(at - min > (max - at));
+                    let at = [corner(top_left.uv.x, uv.min.x, uv.max.x), corner(top_left.uv.y, uv.min.y, uv.max.y)];
+                    (r.width() > 100.0 || r.height() > 100.0).then_some((r.width() > r.height(), at))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The photo of a folder of its own turned in the viewer by `op`, saved with Save as… beside
+    /// it (RF): frame by frame until the new file is drawn, the original, while the viewer is
+    /// still on it, is drawn as it was turned, never as it is on disk; it is not "Changed, not
+    /// saved", Save is off, and closing asks nothing. The frames without a picture while the new
+    /// file is read, returned.
+    fn save_as_keeps_the_turn(name: &str, op: crate::transform::Op) -> usize {
+        // Wide as it is on disk; large enough to be drawn larger than an icon.
+        let dir = crate::audit_family_1::folder(name, &[]);
+        image::DynamicImage::new_rgb8(400, 300).save(dir.join("a.png")).unwrap();
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.app.i18n = I18n::new("en");
+        let a = h.app.files()[0].path.clone();
+        h.app.activate(0);
+        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.png shown");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let before = large_quads(&h);
+        assert_eq!(before, [(true, [0, 0])], "a.png not drawn as it is");
+        h.app.act = Some(crate::actions::Act::Transform(op, None));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let turned = large_quads(&h);
+        assert!(turned.len() == 1 && turned != before, "{op:?}: a.png not drawn turned: {turned:?}");
+        assert!(h.app.turn_unsaved() && h.visible(" Changed, not saved "));
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
+        let mut w = h.app.convert.take().unwrap();
+        assert!(w.from_viewer);
+        let (to, name) = h.app.convert_dest(&w);
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        h.app.convert = Some(w);
+        let saved = format!("{}{name}", h.app.dir);
+        let viewed = |app: &crate::App| app.viewing.and_then(|i| app.files().get(i)).map(|f| f.path.clone());
+        let (mut on_original, mut empty, start) = (0, 0, std::time::Instant::now());
+        loop {
+            h.frame(Vec::new());
+            let quads = large_quads(&h);
+            // The page's own previews (the new file drawn as it is) aside, once it is closed.
+            if h.app.convert.is_none() {
+                assert!(!quads.contains(&before[0]) || viewed(&h.app).as_deref() == Some(&saved), "{op:?}, frame {on_original}: the photo drawn as before its turn: {quads:?}");
+                assert!(!h.app.turn_unsaved() && !h.visible(" Changed, not saved ") && h.app.save_off().is_some(), "{op:?}: the original is still changed, not saved");
+                match viewed(&h.app) {
+                    Some(p) if p == a => {
+                        assert_eq!(quads, turned, "{op:?}, frame {on_original}: the original not drawn as turned");
+                        on_original += 1;
+                    }
+                    Some(p) if p == saved && quads.is_empty() => empty += 1,
+                    Some(p) if p == saved => break,
+                    p => panic!("{op:?}: the viewer on {p:?}"),
+                }
+            }
+            assert!(start.elapsed().as_secs() < 10, "{op:?}: the new file not shown");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        println!("{op:?}: {on_original} frames on the original, {empty} without a picture, then {:?}", large_quads(&h));
+        assert!(on_original > 0, "{op:?}: the folder had the new file at once, nothing seen in between");
+        // The ✕ goes back to the grid, without the question about changes.
+        h.close();
+        assert!(h.app.after_turn.is_none() && h.app.viewing.is_none(), "{op:?}: closing asked about the original");
+        empty
+    }
+
+    /// RF (Piero, 6/12 morning): a photo turned in the viewer and saved with Save as… in its
+    /// folder showed for an instant as it was before the turn, then turned again (the new file):
+    /// the turn was dropped at once, while the viewer stayed on the original until the folder,
+    /// read again, had the new file. Turned and flipped.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_from_the_viewer_never_shows_the_turn_undone() {
+        if crate::audit_family_1::own_folder("convert::tests::save_as_from_the_viewer_never_shows_the_turn_undone") {
+            return;
+        }
+        save_as_keeps_the_turn("save-as-turned-cw", crate::transform::Op::Cw);
+        save_as_keeps_the_turn("save-as-turned-flip", crate::transform::Op::FlipH);
+        save_as_keeps_the_turn("save-as-turned-half", crate::transform::Op::Half);
     }
 }

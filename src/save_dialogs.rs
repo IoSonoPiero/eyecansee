@@ -32,9 +32,33 @@ enum Leave {
 }
 
 impl App {
+    /// The image in the viewer is drawn with flips or turns that no file has: what the status bar
+    /// says is changed and Save writes. Not those already in the new file of a Save as… shown
+    /// until the viewer goes to it (`turn_saved_as`).
+    pub(crate) fn turn_changed(&self) -> bool {
+        !self.turn.is_none() && !self.turn_saved_as.as_ref().is_some_and(|(original, turn, _)| *turn == self.turn && self.viewed(original))
+    }
+
+    /// Every frame: the turn of a Save as… (`turn_saved_as`) is let go once the viewer left the
+    /// original (for the new file, which has it in its pixels) or the turn changed. Waiting
+    /// for the new file ended otherwise, the viewer still on the original: the original is
+    /// shown as it is on disk, never as changed.
+    pub(crate) fn end_turn_saved_as(&mut self) {
+        let Some((original, turn, new)) = &self.turn_saved_as else { return };
+        let still = self.viewed(original) && *turn == self.turn;
+        if still && self.select_after.as_deref() == Some(new.as_str()) {
+            return;
+        }
+        log!("save as: turn of {original:?} let go (still on it: {still})");
+        if still {
+            self.turn = Default::default();
+        }
+        self.turn_saved_as = None;
+    }
+
     /// The image in the viewer has flips or turns not saved, and not being saved.
     pub(crate) fn turn_unsaved(&self) -> bool {
-        !self.turn.is_none() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
+        self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
     }
 
     /// Leaving the image would lose its changes: `after` waits and the question opens (`true`).
@@ -204,7 +228,7 @@ impl App {
     /// file (animated, several pages…) is looked at by `Loader::prepare`.
     pub(crate) fn can_save(&self) -> bool {
         let Some(current) = self.viewing else { return false };
-        !self.turn.is_none()
+        self.turn_changed()
             && self.save_ready.is_none()
             && self.files().get(current).is_some_and(|f| {
                 self.loader.as_ref().is_some_and(|l| l.can_overwrite(&f.path))
@@ -224,7 +248,7 @@ impl App {
     pub(crate) fn ask_save(&mut self) {
         if !self.can_save() {
             // Changed but not saveable over itself: say why and offer "Save as…".
-            let text = if self.turn.is_none() || self.save_ready.is_some() {
+            let text = if !self.turn_changed() || self.save_ready.is_some() {
                 None
             } else if let Some(id) = self.viewing.and_then(|i| self.files().get(i)).and_then(|f| self.loader.as_ref()?.no_overwrite(&f.path)) {
                 Some(self.i18n.t(id))

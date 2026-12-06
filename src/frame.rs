@@ -48,6 +48,7 @@ impl App {
             }
         }
         self.receive(ctx);
+        self.end_turn_saved_as();
         self.open_held(ctx);
         self.phone_events(ctx);
         self.phone_stall();

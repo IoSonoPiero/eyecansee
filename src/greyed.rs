@@ -149,7 +149,7 @@ impl App {
     /// Save: a picture turned in the viewer (also when it cannot be written over: `ask_save` then
     /// says why and offers Save as…).
     pub(crate) fn save_off(&self) -> Option<String> {
-        let changed = self.viewing.is_some() && !self.turn.is_none() && self.save_ready.is_none();
+        let changed = self.viewing.is_some() && self.turn_changed() && self.save_ready.is_none();
         self.trash_off().or_else(|| self.off(save_id(self.shown(), changed)))
     }
 

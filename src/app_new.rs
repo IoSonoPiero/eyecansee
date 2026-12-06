@@ -73,6 +73,7 @@ impl App {
             zoom: None,
             zoom_of: None,
             turn: Default::default(),
+            turn_saved_as: None,
             turn_steps: Default::default(),
             files_undo: Default::default(),
             phone_left_box: None,
