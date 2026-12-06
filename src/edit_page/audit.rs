@@ -229,3 +229,45 @@ fn late_confirmation_goes_to_no_other_page() {
     }
     assert!(h.app.editor.as_ref().unwrap().ready.is_none(), "the confirmation of the page closed shown on the new one");
 }
+
+/// RF: the photo turned in the viewer, the editor opened on it and something drawn, then `save`;
+/// once the save closes the editor ("After saving: back"), the viewer draws the photo turned
+/// until it goes to the file saved, never as before its turn.
+fn editor_save_never_undone(name: &str, save: impl FnOnce(&mut Harness)) {
+    let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, crate::transform::Op::Cw);
+    h.app.settings.edit_after_save = crate::settings::AfterSave::Back;
+    editor(&mut h, "a.png");
+    h.app.editor.as_mut().unwrap().doc.objects.push(cover(0.0, [255, 0, 0]));
+    save(&mut h);
+    let shown = |app: &crate::App, drawn: &[crate::audit_family_1::Drawn]| app.editor.is_none() && app.convert.is_none() && app.saving.is_empty() && drawn.len() == 1 && drawn[0].0 != before.0;
+    let empty = crate::audit_family_1::never_undone(&mut h, (before, turned), shown, name);
+    assert!(!h.app.turn_unsaved(), "{name}: still changed");
+    println!("{name}: {empty} frames without a picture");
+}
+
+/// RF: the editor's Save as…, Save (a copy) and Overwrite, from the viewer with the photo turned.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn editor_saves_never_show_the_turn_undone() {
+    if crate::audit_family_1::own_folder("edit_page::save::audit::editor_saves_never_show_the_turn_undone") {
+        return;
+    }
+    editor_save_never_undone("rf-editor-save-as", |h| {
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        h.until(|app| app.convert.as_ref().is_some_and(|w| w.result_ready()), "Save as… encoded");
+        let mut w = h.app.convert.take().unwrap();
+        let (to, name) = h.app.convert_dest(&w);
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        h.app.convert = Some(w);
+    });
+    let confirmed = |h: &mut Harness| {
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+        h.key(enter());
+    };
+    editor_save_never_undone("rf-editor-copy", confirmed);
+    editor_save_never_undone("rf-editor-overwrite", |h| {
+        h.app.settings.edit_main_overwrite = true;
+        confirmed(h);
+    });
+}

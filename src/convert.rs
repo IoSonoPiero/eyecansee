@@ -143,7 +143,7 @@ impl Window {
 
     /// The new file shown is the one Save writes: made with the options shown, from the picture
     /// shown (not one being asked again).
-    fn result_ready(&self) -> bool {
+    pub(crate) fn result_ready(&self) -> bool {
         matches!(self.result, Some(Ok(_))) && !self.busy && !self.grabbing && self.encoded_with == Some(self.options)
     }
 
@@ -366,7 +366,7 @@ impl crate::App {
 
     /// The folder the new file goes into, and the name it gets there: the one typed, or the first
     /// free one beside it.
-    fn convert_dest(&self, w: &Window) -> (String, String) {
+    pub(crate) fn convert_dest(&self, w: &Window) -> (String, String) {
         let dir = w.dest_dir();
         let typed = crate::batch::typed_name(&w.name, w.options.format);
         let name = self.convert_free(w, &dir, &typed).unwrap_or(typed);
@@ -374,7 +374,7 @@ impl crate::App {
     }
 
     /// Save pressed: the new file written as `final_name` in `dir`.
-    fn convert_save(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
+    pub(crate) fn convert_save(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
         self.convert_save_to(ctx, w, dir, final_name, cfg!(windows));
     }
 
@@ -1326,50 +1326,14 @@ mod tests {
         h.until(|app| app.dir.ends_with("save-as-held/b/"), "the address held opened once the page closed");
     }
 
-    /// How a picture drawn large in the last frame looks (`Harness::keep_painted`): each textured
-    /// quad (not text, not an icon), wide or tall, and which corner of the texture is at its top
-    /// left (0 or 1 on each side: (0, 0) drawn as it is, otherwise flipped or turned).
-    fn large_quads(h: &crate::audit_family_1::Harness) -> Vec<(bool, [u8; 2])> {
-        h.shapes
-            .iter()
-            .filter_map(|s| match s {
-                egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices.len() == 4 => {
-                    let r = egui::Rect::from_points(&m.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
-                    let uv = egui::Rect::from_points(&m.vertices.iter().map(|v| v.uv).collect::<Vec<_>>());
-                    let top_left = m.vertices.iter().min_by(|a, b| (a.pos.x + a.pos.y).total_cmp(&(b.pos.x + b.pos.y)))?;
-                    let corner = |at: f32, min: f32, max: f32| u8::from(at - min > (max - at));
-                    let at = [corner(top_left.uv.x, uv.min.x, uv.max.x), corner(top_left.uv.y, uv.min.y, uv.max.y)];
-                    (r.width() > 100.0 || r.height() > 100.0).then_some((r.width() > r.height(), at))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     /// The photo of a folder of its own turned in the viewer by `op`, saved with Save as… beside
     /// it (RF): frame by frame until the new file is drawn, the original, while the viewer is
     /// still on it, is drawn as it was turned, never as it is on disk; it is not "Changed, not
     /// saved", Save is off, and closing asks nothing. The frames without a picture while the new
     /// file is read, returned.
     fn save_as_keeps_the_turn(name: &str, op: crate::transform::Op) -> usize {
-        // Wide as it is on disk; large enough to be drawn larger than an icon.
-        let dir = crate::audit_family_1::folder(name, &[]);
-        image::DynamicImage::new_rgb8(400, 300).save(dir.join("a.png")).unwrap();
-        let mut h = crate::audit_family_1::Harness::new(&dir);
-        h.app.i18n = I18n::new("en");
+        let (mut h, before, turned) = crate::audit_family_1::turned_photo(name, op);
         let a = h.app.files()[0].path.clone();
-        h.app.activate(0);
-        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.png shown");
-        h.keep_painted = true;
-        h.frame(Vec::new());
-        let before = large_quads(&h);
-        assert_eq!(before, [(true, [0, 0])], "a.png not drawn as it is");
-        h.app.act = Some(crate::actions::Act::Transform(op, None));
-        h.frame(Vec::new());
-        h.frame(Vec::new());
-        let turned = large_quads(&h);
-        assert!(turned.len() == 1 && turned != before, "{op:?}: a.png not drawn turned: {turned:?}");
-        assert!(h.app.turn_unsaved() && h.visible(" Changed, not saved "));
         h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
         h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
         let mut w = h.app.convert.take().unwrap();
@@ -1382,14 +1346,13 @@ mod tests {
         let (mut on_original, mut empty, start) = (0, 0, std::time::Instant::now());
         loop {
             h.frame(Vec::new());
-            let quads = large_quads(&h);
-            // The page's own previews (the new file drawn as it is) aside, once it is closed.
+            let quads = h.large_pictures();
+            assert!(!quads.contains(&before), "{op:?}, frame {on_original}: the photo drawn as before its turn: {quads:?}");
             if h.app.convert.is_none() {
-                assert!(!quads.contains(&before[0]) || viewed(&h.app).as_deref() == Some(&saved), "{op:?}, frame {on_original}: the photo drawn as before its turn: {quads:?}");
                 assert!(!h.app.turn_unsaved() && !h.visible(" Changed, not saved ") && h.app.save_off().is_some(), "{op:?}: the original is still changed, not saved");
                 match viewed(&h.app) {
                     Some(p) if p == a => {
-                        assert_eq!(quads, turned, "{op:?}, frame {on_original}: the original not drawn as turned");
+                        assert_eq!(quads, [turned], "{op:?}, frame {on_original}: the original not drawn as turned");
                         on_original += 1;
                     }
                     Some(p) if p == saved && quads.is_empty() => empty += 1,
@@ -1400,7 +1363,7 @@ mod tests {
             assert!(start.elapsed().as_secs() < 10, "{op:?}: the new file not shown");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        println!("{op:?}: {on_original} frames on the original, {empty} without a picture, then {:?}", large_quads(&h));
+        println!("{op:?}: {on_original} frames on the original, {empty} without a picture, then {:?}", h.large_pictures());
         assert!(on_original > 0, "{op:?}: the folder had the new file at once, nothing seen in between");
         // The ✕ goes back to the grid, without the question about changes.
         h.close();
@@ -1421,5 +1384,44 @@ mod tests {
         save_as_keeps_the_turn("save-as-turned-cw", crate::transform::Op::Cw);
         save_as_keeps_the_turn("save-as-turned-flip", crate::transform::Op::FlipH);
         save_as_keeps_the_turn("save-as-turned-half", crate::transform::Op::Half);
+    }
+
+    /// RF, saved in another folder (`ViewerAfter::Stay`): the viewer stays on the original, which
+    /// is drawn turned until saved, then as it is on disk (its turn is in the other file), and
+    /// never turned again after that: no flicker; not changed, closing asks nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_elsewhere_leaves_the_original_as_on_disk() {
+        use crate::audit_family_1::{own_folder, turned_photo};
+        if own_folder("convert::tests::save_as_elsewhere_leaves_the_original_as_on_disk") {
+            return;
+        }
+        let (mut h, before, turned) = turned_photo("save-as-elsewhere", crate::transform::Op::Cw);
+        let a = h.app.files()[0].path.clone();
+        // The paths of the app go from its base, "/".
+        let other = format!("{}other/", h.app.dir);
+        std::fs::create_dir_all(format!("{}{other}", h.app.base)).unwrap();
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
+        let mut w = h.app.convert.take().unwrap();
+        let (_, name) = h.app.convert_dest(&w);
+        h.app.convert_save(&h.ctx.clone(), &mut w, &other, &name);
+        h.app.convert = Some(w);
+        h.until(|app| app.convert.is_none(), "saved");
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            h.frame(Vec::new());
+            assert_eq!(h.app.viewing.and_then(|i| h.app.files().get(i)).map(|f| f.path.as_str()), Some(a.as_str()), "the viewer left the original");
+            assert!(!h.app.turn_unsaved() && !h.visible(" Changed, not saved "), "the original is still changed");
+            seen.push(h.large_pictures());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let first_undone = seen.iter().position(|d| d.as_slice() == [before]).expect("the original never drawn as on disk");
+        assert!(seen[..first_undone].iter().all(|d| d.as_slice() == [turned]), "before it, not drawn turned: {seen:?}");
+        assert!(seen[first_undone..].iter().all(|d| d.as_slice() == [before]), "drawn turned again: {seen:?}");
+        let names = |d: &str| std::fs::read_dir(format!("{}{d}", h.app.base)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(names(&other), [name.clone()], "beside the original: {:?}", names(&h.app.dir));
+        h.close();
+        assert!(h.app.after_turn.is_none(), "closing asked about the original");
     }
 }

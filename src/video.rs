@@ -799,4 +799,60 @@ mod tests {
         let muted = h.app.player_of(&path).unwrap().muted();
         assert_eq!(muted, h.app.settings.video_mute, "the player's sound as the icon says");
     }
+
+    /// RF: a video turned in the viewer and saved over itself (Ctrl+S): frame by frame until the
+    /// video opened again is drawn, it is never drawn as before its turn (wide). Skipped without
+    /// libmpv (the CI).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn saved_video_never_shows_the_turn_undone() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, enter, folder, own_folder};
+        if !crate::mpv::available() {
+            println!("skipped: no libmpv");
+            return;
+        }
+        if own_folder("video::tests::saved_video_never_shows_the_turn_undone") {
+            return;
+        }
+        let dir = folder("rf-video", &[]);
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join("clip.mp4")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.settings.video_mute = true;
+        h.keep_painted = true;
+        let path = h.app.files()[0].path.clone();
+        h.app.viewing = Some(0);
+        // 800 × 534: wide.
+        let wide = |h: &Harness| h.large_pictures().iter().map(|d| d.1).collect::<Vec<_>>();
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some(), "the video open");
+        let start = std::time::Instant::now();
+        while wide(&h) != [true] {
+            assert!(start.elapsed().as_secs() < PLAYER_SECS, "the video not drawn: {:?}", h.large_pictures());
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, None));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert_eq!(wide(&h), [false], "the video not drawn turned");
+        h.app.act = Some(crate::actions::Act::Save);
+        h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
+        if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete) == crate::source::Deletion::Permanent {
+            h.key(egui::Key::Tab);
+        }
+        h.key(enter());
+        let (start, mut empty, mut after) = (std::time::Instant::now(), 0, None);
+        while after.is_none_or(|n| n < 20) {
+            h.frame(Vec::new());
+            let drawn = wide(&h);
+            assert!(!drawn.contains(&true), "the video drawn as before its turn");
+            empty += usize::from(drawn.is_empty());
+            if after.is_none() && h.app.saving.is_empty() && h.app.turn.is_none() && h.app.player_of(&path).is_some() && drawn == [false] {
+                after = Some(0);
+            }
+            after = after.map(|n| n + 1);
+            assert!(start.elapsed().as_secs() < PLAYER_SECS, "the video saved not drawn again");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("{empty} frames without a picture");
+    }
 }

@@ -224,6 +224,26 @@ impl Harness {
         self.painted.iter().zip(&self.painted_clip).any(|((t, r), clip)| t == text && clip.expand(0.5).contains_rect(*r))
     }
 
+    /// The pictures drawn larger than an icon in the last frame (`keep_painted`): for each textured
+    /// quad, its texture, whether it is wider than tall, and the corner of the texture at its top
+    /// left, 0 or 1 on each side ((0, 0): drawn as it is; otherwise flipped or turned).
+    pub fn large_pictures(&self) -> Vec<(egui::TextureId, bool, [u8; 2])> {
+        self.shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices.len() == 4 => {
+                    let r = egui::Rect::from_points(&m.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
+                    let uv = egui::Rect::from_points(&m.vertices.iter().map(|v| v.uv).collect::<Vec<_>>());
+                    let top_left = m.vertices.iter().min_by(|a, b| (a.pos.x + a.pos.y).total_cmp(&(b.pos.x + b.pos.y)))?;
+                    let corner = |at: f32, min: f32, max: f32| u8::from(at - min > max - at);
+                    let at = [corner(top_left.uv.x, uv.min.x, uv.max.x), corner(top_left.uv.y, uv.min.y, uv.max.y)];
+                    (r.width() > 100.0 || r.height() > 100.0).then_some((m.texture_id, r.width() > r.height(), at))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// One frame in which the window's ✕ is pressed: whether the app lets the window close (it
     /// does when it does not answer `CancelClose`).
     pub fn close(&mut self) -> bool {
@@ -303,6 +323,54 @@ pub(crate) fn turned_middle(name: &str) -> Harness {
     h.frame(Vec::new());
     assert!(h.app.turn_unsaved(), "b.png turned, not saved");
     h
+}
+
+/// A picture as `Harness::large_pictures` sees it drawn: texture, wider than tall, top left corner.
+pub(crate) type Drawn = (egui::TextureId, bool, [u8; 2]);
+
+/// The viewer open on a.png, 400 × 300 (wide as it is on disk), alone in a folder `name` of this
+/// run, then turned or flipped by `op` and not saved; in English, what is drawn kept. With how
+/// the photo was drawn before `op` and after it (RF).
+pub(crate) fn turned_photo(name: &str, op: crate::transform::Op) -> (Harness, Drawn, Drawn) {
+    let dir = folder(name, &[]);
+    image::DynamicImage::new_rgb8(400, 300).save(dir.join("a.png")).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.i18n = crate::i18n::I18n::new("en");
+    h.app.activate(0);
+    h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.png shown");
+    h.keep_painted = true;
+    h.frame(Vec::new());
+    let before = h.large_pictures();
+    assert!(before.len() == 1 && before[0].1 && before[0].2 == [0, 0], "a.png not drawn as it is: {before:?}");
+    h.app.act = Some(crate::actions::Act::Transform(op, None));
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    let turned = h.large_pictures();
+    assert!(turned.len() == 1 && turned != before, "{op:?}: a.png not drawn turned: {turned:?}");
+    assert!(h.app.turn_unsaved() && h.visible(" Changed, not saved "), "{op:?}: a.png not changed");
+    (h, before[0], turned[0])
+}
+
+/// Frames until `done` (10 s at most), then ten more, after a save of the photo of
+/// `turned_photo`: in none is it drawn as before its turn (`before`), and its own texture, when
+/// drawn, is drawn turned (`turned`). The frames without a picture (a page over it, the new file
+/// being read) are counted.
+pub(crate) fn never_undone(h: &mut Harness, (before, turned): (Drawn, Drawn), done: impl Fn(&App, &[Drawn]) -> bool, what: &str) -> usize {
+    let (start, mut empty, mut after) = (std::time::Instant::now(), 0, None);
+    while after.is_none_or(|n| n < 10) {
+        h.frame(Vec::new());
+        let drawn = h.large_pictures();
+        assert!(!drawn.contains(&before), "{what}: the photo drawn as before its turn: {drawn:?}");
+        assert!(drawn.iter().all(|d| d.0 != before.0 || *d == turned), "{what}: the photo not drawn as turned: {drawn:?}");
+        empty += usize::from(drawn.is_empty());
+        if after.is_none() && done(&h.app, &drawn) {
+            after = Some(0);
+        }
+        after = after.map(|n| n + 1);
+        assert!(start.elapsed().as_secs() < 10, "{what}: not done in 10 s");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    empty
 }
 
 /// #311: a window with fields open over the viewer (`open`), the keyboard on `focus` (`None`:

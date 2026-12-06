@@ -753,4 +753,32 @@ pub(crate) mod tests {
     fn plain_text() {
         assert_eq!(super::plain("**a.jpg** was not saved\\.\n- b"), "a.jpg was not saved.\n- b");
     }
+
+    /// RF: a photo turned or flipped in the viewer and saved over itself (Ctrl+S): frame by frame
+    /// until the file written is drawn, the photo is never drawn as before its turn.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_from_the_viewer_never_shows_the_turn_undone() {
+        use crate::audit_family_1::{enter, never_undone, own_folder, turned_photo};
+        use crate::transform::Op;
+        if own_folder("save_dialogs::tests::save_from_the_viewer_never_shows_the_turn_undone") {
+            return;
+        }
+        for (name, op) in [("save-over-cw", Op::Cw), ("save-over-flip", Op::FlipH), ("save-over-half", Op::Half)] {
+            let (mut h, before, turned) = turned_photo(name, op);
+            h.app.act = Some(crate::actions::Act::Save);
+            h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
+            let path = h.app.save_ready.as_ref().map(|s| s.0.clone()).unwrap();
+            // With the original deleted for good the window opens on Cancel (#311): Tab to Save first.
+            if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete) == crate::source::Deletion::Permanent {
+                h.key(eframe::egui::Key::Tab);
+            }
+            h.key(enter());
+            let written = |app: &crate::App, drawn: &[crate::audit_family_1::Drawn]| app.saving.is_empty() && !app.turn_unsaved() && drawn.len() == 1 && drawn[0].0 != before.0;
+            let empty = never_undone(&mut h, (before, turned), written, &format!("{op:?}"));
+            let drawn = h.large_pictures();
+            assert!(drawn.len() == 1 && drawn[0].1 == turned.1 && drawn[0].2 == [0, 0], "{op:?}: the file written not drawn as it is: {drawn:?}");
+            println!("{op:?}: {empty} frames without a picture");
+        }
+    }
 }
