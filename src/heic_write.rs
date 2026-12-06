@@ -42,6 +42,7 @@ pub enum State {
 
 /// The largest picture HEVC holds (Level 7.2, 16384 × 8704 samples): x265 refuses more, and up to
 /// 3.5 broke on pictures of about 700 megapixels (libheif's `encoder_x265.cc`, GHSA-2c3g-p585-8rpq).
+#[cfg(feature = "heif")]
 pub const MAX_SAMPLES: u64 = 142_606_336;
 
 /// Whether a `w` × `h` picture, padded as `encoder` takes it, is within `MAX_SAMPLES`.

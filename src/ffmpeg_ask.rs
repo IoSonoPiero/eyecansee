@@ -134,7 +134,7 @@ impl App {
         if let (true, Some(c)) = (start, component) {
             self.downloads.start(c, ctx);
         }
-        if done && self.heic_tried(ctx) {
+        if done && !close && self.heic_tried(ctx) {
             // The window stays, with Close, until the new FFmpeg is tried.
         } else if done {
             log!("ffmpeg asked for: downloaded");
@@ -181,6 +181,31 @@ mod tests {
             assert!(!heic_waits(heic, heic, state) && !heic_waits(heic, jpeg, state), "{state:?}");
         }
         assert!(!heic_waits(jpeg, heic, State::Ready));
+    }
+
+    /// #388: "FFmpeg needed" opened for HEIC over Convert takes the keys: Esc closes it, not
+    /// Convert under it, which keeps its format.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn heic_window_over_convert_keeps_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("ffmpeg_ask::tests::heic_window_over_convert_keeps_it") {
+            return;
+        }
+        let mut h = Harness::new(&folder("ffmpeg-ask-heic", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        h.app.open_batch(Some(a));
+        h.frame(Vec::new());
+        let format = h.app.batch_form.as_ref().map(|f| f.format);
+        h.app.ffmpeg_ask = Some(Ask { then: Then::Heic });
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        h.key(egui::Key::Escape);
+        assert!(h.app.ffmpeg_ask.is_none(), "Esc did not close FFmpeg needed");
+        assert!(h.app.batch.is_some(), "Esc closed Convert under it");
+        assert_eq!(h.app.batch_form.as_ref().map(|f| f.format), format);
+        h.key(egui::Key::Escape);
+        assert!(h.app.batch.is_none(), "the next Esc did not close Convert");
     }
 
     /// #311: Download and Close are one row of buttons. The window opens on Download, which Enter
