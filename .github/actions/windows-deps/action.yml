@@ -17,8 +17,8 @@ runs:
           "VCPKG_ROOT=C:\eyecansee-vcpkg"
           "VCPKG_COMMIT=74f5ea45ca78988784b810ad9bbb148ea7ff76d8"
           "HEIF_PORT=libheif[core,libde265,dav1d]:x64-windows-static"
-          "IM_VERSION=7.1.2-34"
-          "IM_SHA256=eb32ded8b605795dfcb08b8cadbeef6732fe2252af933b54b38df586332e1007"
+          "IM_VERSION=7.1.2-36"
+          "IM_SHA256=cf116682e4af5634781f8418bbe304e4399a3303d8bd0322e56bbb2025501cea"
           "IMAGE_MAGICK_DIR=C:\eyecansee-imagemagick"
           # magick_rust generates its bindings with libclang (LLVM, already on windows-latest).
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin"

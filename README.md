@@ -242,7 +242,7 @@ The rare formats (XCF, PSB, DPX, FITS and others) need the official ImageMagick 
 ```powershell
 winget install LLVM.LLVM
 # ImageMagick-<version>-Q16-HDRI-x64-dll.exe from https://imagemagick.org/script/download.php#windows
-.\ImageMagick-7.1.2-34-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
+.\ImageMagick-7.1.2-36-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
 ```
 
 Build and run (without `--features magick` the rare formats are left out and ImageMagick and LLVM are not needed; without `heif` HEIC and AVIF are left out too, and vcpkg is not needed):
