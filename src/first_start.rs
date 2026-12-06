@@ -712,6 +712,9 @@ mod tests {
                     let text = i18n.t_args("first-start-addons-why", &[("what", what.what()), ("n", n)]);
                     assert!(!text.is_empty() && text != "first-start-addons-why" && !first(lang).contains(&text), "{lang} {what:?} {n}: {text}");
                     assert!(seen.insert(text.clone()) || what == Why::Both, "{lang} {what:?} {n}: the same as another: {text}");
+                    // Two lines as the first start's: why, then what to tick; no indent left.
+                    let lines: Vec<&str> = text.lines().collect();
+                    assert!(lines.len() == 2 && lines.iter().all(|l| !l.starts_with(' ')), "{lang} {what:?} {n}: {lines:?}");
                 }
             }
             let later = i18n.t("first-start-addons-alone-later");
