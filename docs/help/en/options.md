@@ -95,4 +95,4 @@ Two more environment variables help when the graphics card draws badly, from the
 
 ## Add-ons
 
-The parts of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), a newer version available, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).
+The parts of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), an older version downloaded, which is not used until it is updated, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).

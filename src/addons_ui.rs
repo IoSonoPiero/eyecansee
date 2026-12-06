@@ -404,3 +404,17 @@ pub(crate) mod tests {
         assert!(!pressed, "nothing to download, no button");
     }
 }
+
+#[cfg(test)]
+mod older_tests {
+    /// CU7 (6/12, Fable's sentence): a card with an older version downloaded says that it is not
+    /// used until it is updated (`component::path` looks only for the version wanted), not only
+    /// that a newer one exists.
+    #[test]
+    fn an_older_card_says_it_is_not_used() {
+        for (lang, said) in [("en", "it is not used until you update it"), ("it", "finché non la aggiorni non viene usata")] {
+            let text = crate::i18n::I18n::new(lang).t("addon-older");
+            assert!(text.contains(said), "{lang}: {text}");
+        }
+    }
+}
