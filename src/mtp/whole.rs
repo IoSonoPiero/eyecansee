@@ -133,7 +133,8 @@ mod tests {
     }
 
     /// #422: the events left off for good (`Quiet::stay`, the phone left at work): the folder is
-    /// read again at the next check, then answers from memory for a short while (`still_whole`).
+    /// read again at the next check, then answers from memory for a short while (`still_whole`),
+    /// and once that is over it is read again.
     #[test]
     fn i422_events_left_off_read_the_folder_again_once() {
         let _one = TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -146,12 +147,16 @@ mod tests {
             let quiet = phone.quiet();
             std::fs::write(phone_dir.root.join("phone/Pictures/x.jpg"), "theirs").unwrap();
             quiet.stay();
-            (phone.still_free(&format!("{DIR}x.jpg")).await, phone.still_free(&format!("{DIR}y.jpg")).await)
+            let found = (phone.still_free(&format!("{DIR}x.jpg")).await, phone.still_free(&format!("{DIR}y.jpg")).await);
+            let reads = reads_of(DIR);
+            // Its listing 11 s ago: the phone tells no changes now, the folder is read again.
+            phone.read_at.lock().unwrap().get_mut(DIR).unwrap().0 = Instant::now().checked_sub(Duration::from_secs(11)).expect("a clock that old");
+            let later = phone.still_free(&format!("{DIR}z.jpg")).await;
+            (found, reads, later, reads_of(DIR))
         });
-        let reads = reads_of(DIR);
         drop((phone, rt));
-        assert_eq!(found, (Err(("error-exists", "x.jpg".to_string())), Ok(())), "(born in the silence, free)");
-        assert_eq!(reads, 1, "folder read again once, then from memory");
+        assert_eq!(found.0, (Err(("error-exists", "x.jpg".to_string())), Ok(())), "(born in the silence, free)");
+        assert_eq!((found.1, found.2, found.3), (1, Ok(()), 1), "(read again once, then from memory; 11 s later, read again)");
     }
 
     /// #422, the cost: a paste of 20 files from this computer into a phone folder that tells its

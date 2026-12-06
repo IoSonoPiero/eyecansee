@@ -74,10 +74,12 @@ fn i422_a_name_taken_with_other_capitals_on_a_phone_is_not_free() {
     let p = Progress::default();
     let from_pc = outcome(rt.block_on(copy_file(&pc, "a.jpg", (&phone, "Internal storage/Pictures/x.jpg", Some(false)), 4, &p)));
     let inside = outcome(rt.block_on(copy_file(&phone, "Internal storage/DCIM/a.jpg", (&phone, "Internal storage/Pictures/y.jpg", Some(false)), 4, &p)));
-    let made = ["x.jpg", "y.jpg"].map(|n| root.join("phone/Pictures").join(n).exists());
+    // By the names as they are: on Windows the folder ignores capitals, "x.jpg" is "X.JPG".
+    let mut there: Vec<_> = std::fs::read_dir(root.join("phone/Pictures")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
     drop((phone, rt));
     unregister_virtual_device(device.location_id);
     std::fs::remove_dir_all(&root).unwrap();
     let kept = |n: &str| Err(("error-exists", n.to_string()));
-    assert_eq!((from_pc, inside, made), (kept("x.jpg"), kept("y.jpg"), [false, false]), "(from this computer, inside the phone, made)");
+    assert_eq!((from_pc, inside, there), (kept("x.jpg"), kept("y.jpg"), vec!["X.JPG".to_string(), "Y.JPG".to_string()]), "(from this computer, inside the phone, names there)");
 }
