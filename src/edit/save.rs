@@ -61,7 +61,9 @@ pub struct Plan {
 /// out, for a line each in the confirmation (#201): the video of a Motion Photo or a MicroVideo,
 /// and pictures of their own (a depth map, the other shots of a stereo photo). Not the previews,
 /// which every save leaves out, nor the gain map of an Ultra HDR photo (`Plan::hdr_lost`); and
-/// any other data after the end of the photo (the trailer of Samsung's portrait photos, audit E.7).
+/// any other data after the end of the photo (the trailer of Samsung's portrait photos, audit E.7),
+/// not the small trailer of a plain Samsung photo, metadata that goes as the choice of metadata
+/// says (`save_back::with_samsung_tail_as`, audit 6/12 E.1).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Beyond {
     pub video: bool,
@@ -80,7 +82,7 @@ impl Beyond {
         let pictures = !hdr && !crate::ultrahdr::is(bytes) && (crate::ultrahdr::other_pictures(bytes) || container_others(bytes));
         // Not after the pictures an MPF lists (its previews every save leaves out).
         let after = crate::save_back::jpeg_end(bytes).is_some_and(|(end, mpf)| !mpf && bytes[end..].iter().any(|&x| x != 0));
-        let other = !video && !pictures && !hdr && !crate::ultrahdr::is(bytes) && after;
+        let other = !video && !pictures && !hdr && !crate::ultrahdr::is(bytes) && after && crate::save_back::samsung_tail(bytes).is_none();
         Beyond { video, pictures, other }
     }
 }
@@ -202,7 +204,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     // A JPEG saved again as JPEG at its own quality and subsampling (not compressed harder a
     // second time); from another format at 95.
     let opts = if same == Some(Format::Jpeg) { crate::encode::jpeg_quality::like(bytes, opts) } else { opts };
-    o.alone().encode(&opts).map_err(detail)
+    o.alone().encode(&opts).map(|out| crate::save_back::with_samsung_tail_as(out, bytes, &opts)).map_err(detail)
 }
 
 /// The format of the copy: the original's when EyeCanSee writes it back; otherwise (HEIC, JPEG

@@ -320,7 +320,7 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         return Ok((out, crate::ultrahdr::resized(bytes, image, job.turn, cut, &options, sidecar).map_err(failed)?, LeftOut::default()));
     }
     // Encoded again, the file is the picture alone: the XMP of a gain map or a motion photo
-    // video it no longer has goes (`Original::alone`).
+    // video it no longer has goes (`Original::alone`); a JPEG keeps Samsung's small trailer.
     let (out, options) = match job.format {
         // As "Save" writes them, at the original's quality (which would refuse a phone JPEG: it
         // writes over the original).
@@ -329,7 +329,7 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
     let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).alone().turned(job.turn);
-    Ok((out, original.encode(&options).map_err(failed)?, original.left_out(&options)))
+    Ok((out, crate::save_back::with_samsung_tail_as(original.encode(&options).map_err(failed)?, bytes, &options), original.left_out(&options)))
 }
 
 /// Why a picture turned in its own format was not written: what it holds would be lost, or, for a
@@ -1232,6 +1232,26 @@ mod tests {
         assert!(!crate::ultrahdr::is(&png) && png.starts_with(b"\x89PNG"));
         let bare = Job { format: Some(Format::Jpeg), options: Options { format: Format::Jpeg, meta: Keep::Nothing, ..Options::default() }, ..Default::default() };
         assert!(!crate::ultrahdr::is(&convert(&bytes, "a.jpg", &bare).unwrap().1));
+    }
+
+    /// A plain Samsung photo converted to JPEG or resized keeps its trailer (SEF: the time, the
+    /// country) with all the metadata, as the viewer's Save does; without the place or without
+    /// any metadata it goes with them; another format has no room for it (audit 6/12 E.1).
+    #[test]
+    fn samsung_trailer_kept_in_jpeg() {
+        let tail = crate::save_back::tests::SAMSUNG_TAIL;
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8 * 6, y as u8 * 8, 9])));
+        let photo = [file(&img, image::ImageFormat::Jpeg).as_slice(), tail].concat();
+        let after = |data: &[u8]| data[crate::save_back::jpeg_end(data).unwrap().0..].to_vec();
+        for keep in Keep::ALL {
+            let job = Job { format: Some(Format::Jpeg), options: Options { format: Format::Jpeg, meta: keep, ..Options::default() }, ..Default::default() };
+            let (_, data) = convert(&photo, "a.jpg", &job).unwrap();
+            assert_eq!(after(&data), if keep == Keep::All { tail.to_vec() } else { Vec::new() }, "{keep:?}");
+        }
+        let (_, halved) = convert(&photo, "a.jpg", &Job { format: None, size: Size::Percent(50), ..Default::default() }).unwrap();
+        assert_eq!(after(&halved), tail, "resized in its own format");
+        let (_, png) = convert(&photo, "a.jpg", &Job { format: Some(Format::Png), ..Default::default() }).unwrap();
+        assert!(png.starts_with(b"\x89PNG") && !png.ends_with(b"SEFT"));
     }
 
     /// The real Ultra HDR photos halved as JPEG (#65): the Apple one of the test files

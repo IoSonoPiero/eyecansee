@@ -143,7 +143,7 @@ fn plain_jpeg(b: &[u8]) -> bool {
 /// the country, the capture mode), still true of the photo turned or encoded again (DC3: Save
 /// refused every such photo). Not a trailer with pictures or a video in it (portraits, Motion
 /// Photos): those are far larger.
-fn samsung_tail(b: &[u8]) -> Option<&[u8]> {
+pub(crate) fn samsung_tail(b: &[u8]) -> Option<&[u8]> {
     let (end, mpf) = jpeg_end(b)?;
     let tail = &b[end..];
     // ponytail: under 4 KB = metadata only (143 bytes on a Galaxy A54); parse the SEF directory if a small one ever carries a picture.
@@ -154,6 +154,14 @@ fn samsung_tail(b: &[u8]) -> Option<&[u8]> {
 fn with_samsung_tail(mut out: Vec<u8>, original: &[u8]) -> Vec<u8> {
     out.extend_from_slice(samsung_tail(original).unwrap_or_default());
     out
+}
+
+/// `out`, the file `options` made from the picture of `original` (the editor's copy, Convert):
+/// with the Samsung trailer of `original` after it when it is a JPEG with all the metadata, as
+/// the viewer's Save writes it. The trailer holds the country: not without the place, nor
+/// without metadata (audit 6/12 E.1).
+pub(crate) fn with_samsung_tail_as(out: Vec<u8>, original: &[u8], options: &Options) -> Vec<u8> {
+    if options.format == Format::Jpeg && options.meta == crate::meta_strip::Keep::All { with_samsung_tail(out, original) } else { out }
 }
 
 /// Where the picture of a JPEG ends (just after its EOI marker), and whether it has an MPF
@@ -200,7 +208,7 @@ fn avif_sequence(b: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
 
     use image::codecs::{gif, png};
@@ -276,7 +284,7 @@ mod tests {
     }
 
     /// Samsung's trailer of a plain photo, as a Galaxy A54 writes it (the end of its directory cut).
-    const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1744637969898\0\0\xa1\n\x08\0\0\0MCC_Data260SEFH\x2b\0\0\0SEFT";
+    pub(crate) const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1744637969898\0\0\xa1\n\x08\0\0\0MCC_Data260SEFH\x2b\0\0\0SEFT";
 
     /// A plain photo of a Samsung (DC3): turned and saved with its trailer after it, without
     /// re-encoding (whole blocks) and encoded again (not whole blocks).
