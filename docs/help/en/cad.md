@@ -13,6 +13,7 @@ Double-click a drawing, or select it and press **Enter**. The drawing is seen fr
 | Mouse wheel, + and − | Zoom in and out |
 | Drag | Move the drawing |
 | 0 | The whole drawing |
+| 1 | 100% |
 | →, ← | Next, previous file |
 | L, **Shift + L** | Next, previous layout |
 | **Ctrl + L** | Layers panel |

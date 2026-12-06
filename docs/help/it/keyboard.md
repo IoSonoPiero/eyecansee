@@ -33,7 +33,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 | F5 | Rilegge la cartella aperta, solo quella (nel visore resta sull'immagine aperta) |
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
+| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |
 | Tab (nella barra degli indirizzi, con il nome di una cartella in grigio) | Scrive la cartella proposta, con il separatore dopo; subito è proposta la prima cartella al suo interno, così un altro **Tab** scende di un'altra cartella (vedi [Barra degli indirizzi e Apri indirizzo](address.md)) |
 | Esc (nella barra degli indirizzi, con il nome di una cartella in grigio) | Toglie la proposta; ciò che hai scritto resta. Un secondo **Esc** esce dalla barra |
@@ -127,7 +127,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 
 | Tasto | Azione |
 |---|---|
-| Spazio | Riproduce e mette in pausa |
+| Spazio, o un clic sul video | Riproduce e mette in pausa |
 | **Ctrl + ←**, **Ctrl + →** | 5 secondi indietro, avanti |
 | J, L | 10 secondi indietro, 30 avanti |
 | **Ctrl + Pag↑**, **Ctrl + Pag↓** | Capitolo precedente, successivo (file, se il video non ne ha) |
@@ -135,7 +135,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Maiusc + ,**, **Maiusc + .** | Più lento, più veloce (da 0,5× a 2×) |
 | T | Tempo che manca o durata |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota il video a destra, a sinistra (vedi [Ruotare e riflettere](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** | Annulla, ripete una rotazione non salvata |
+| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Annulla, ripete una rotazione non salvata |
 | **Ctrl + S** | Salva la rotazione del video |
 | ↑, ↓ (o la rotellina sul video) | Alza, abbassa il volume |
 | M | Toglie e rimette l'audio |
@@ -171,6 +171,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 |---|---|
 | + e − (o la rotellina del mouse) | Ingrandisce e rimpicciolisce; trascina per spostarti |
 | 0 | Tutto il disegno |
+| 1 | 100% |
 | →, Spazio, Pag↓ | File successivo |
 | ←, Backspace, Pag↑ | File precedente |
 | Inizio, Fine | Primo, ultimo file |

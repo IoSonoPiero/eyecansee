@@ -33,7 +33,7 @@ While the menu bar has the keyboard, its keys reach nothing else: Esc does not t
 | F5 | Read the open folder again, and only that one (in the viewer, the open image stays shown) |
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the picture 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected pictures are saved after asking (see [Rotating and flipping](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
+| **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
 | Tab (in the address bar, with a folder name in grey) | Write the folder proposed, with the separator after it; the first folder inside it is proposed at once, so **Tab** again goes one folder deeper (see [Address bar and Open location](address.md)) |
 | Esc (in the address bar, with a folder name in grey) | Take the proposal away; what you typed stays. A second **Esc** leaves the bar |
@@ -127,7 +127,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 
 | Key | Action |
 |---|---|
-| Space | Play and pause |
+| Space, or a click on the video | Play and pause |
 | **Ctrl + ←**, **Ctrl + →** | 5 seconds back, forward |
 | J, L | 10 seconds back, 30 seconds forward |
 | **Ctrl + Page Up**, **Ctrl + Page Down** | Previous, next chapter (file, when the video has none) |
@@ -135,7 +135,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Shift + ,**, **Shift + .** | Slower, faster (0.5× to 2×) |
 | T | Time left or length |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the video right, left (see [Rotating and flipping](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** | Undo, redo a turn not saved |
+| **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | Undo, redo a turn not saved |
 | **Ctrl + S** | Save the turn of the video |
 | ↑, ↓ (or the mouse wheel on the video) | Volume up, down |
 | M | Audio off and on |
@@ -171,6 +171,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 |---|---|
 | + and − (or the mouse wheel) | Zoom in and out; drag to move |
 | 0 | The whole drawing |
+| 1 | 100% |
 | →, Space, Page Down | Next file |
 | ←, Backspace, Page Up | Previous file |
 | Home, End | First, last file |

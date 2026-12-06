@@ -13,6 +13,7 @@ Fai doppio clic su un disegno, oppure selezionalo e premi **Invio**. Il disegno 
 | Rotellina, + e − | Ingrandiscono e rimpiccioliscono |
 | Trascinare | Sposta il disegno |
 | 0 | Tutto il disegno |
+| 1 | 100% |
 | →, ← | File successivo, precedente |
 | L, **Maiusc + L** | Layout successivo, precedente |
 | **Ctrl + L** | Riquadro dei livelli |
