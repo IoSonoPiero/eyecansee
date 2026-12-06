@@ -6,8 +6,9 @@
 //! Its size never changes while it is open: the width is fixed, every row keeps its place even
 //! when empty, and a long name is cut on one line (Piero, 26/11: "for a second it gets bigger").
 //! Cancel: the phone ends the file all the same, then its copy goes (`mtp::undo`); once pressed
-//! the button gives way to what is happening and to "Stop waiting", the way out of a wait that
-//! lasts (`mtp::leave`: what the phone makes then stays). Esc does nothing (the window cannot close before the
+//! the button gives way to what is happening (no "Stop waiting" since 27/11: Piero, it read as
+//! cancelling at once). The wait is left only by "Close EyeCanSee" (`quit_phone`, `mtp::leave`:
+//! what the phone makes then stays). Esc does nothing (the window cannot close before the
 //! phone is done); Enter and Space press Cancel only once Tab has reached it.
 
 use std::sync::atomic::Ordering;
@@ -155,8 +156,8 @@ impl App {
     }
 }
 
-/// The window's content; whether its button (Cancel, or once that is pressed "Stop waiting") and
-/// the link to the guide were pressed.
+/// The window's content; whether its button (Cancel, gone once pressed) and the link to the
+/// guide were pressed.
 fn draw(ui: &mut egui::Ui, s: &Shown) -> (bool, bool) {
     let body = egui::TextStyle::Body.resolve(ui.style());
     let bold = |size: f32| egui::FontId::new(size, egui::FontFamily::Name(crate::BOLD.into()));
@@ -428,12 +429,10 @@ mod tests {
         focused_rect(h)
     }
 
-    /// #354 (prova W5 on Windows, 27/11): once Cancel was pressed nothing could be done until the
-    /// phone had ended its file, and the wait for it could last for ever. After Cancel the window
-    /// has a way out, "Stop waiting", next to what is happening and not where Cancel was: a double
-    /// click on Cancel, or Enter twice, only cancels. It fits in the row with the link, in both
-    /// languages. Pressed, the wait for the phone is left (`mtp::leave`) and the button goes; the
-    /// window stays until the copy lets go.
+    /// #354 (prova W5 on Windows, 27/11): after Cancel the window waits for the phone to end its
+    /// file. A double click on Cancel, or Enter twice, only cancels: the wait is not left, and no
+    /// button is left besides the link to the guide ("Stop waiting" taken away, Piero 27/11: it
+    /// read as cancelling at once). The window stays until the copy lets go.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn after_cancel_the_window_waits_for_the_phone() {
@@ -530,7 +529,7 @@ mod tests {
     /// long name wrapped. The window has one size from when it opens (its files not counted yet)
     /// to when it closes, whatever it says, in both languages: the items found, the copy started,
     /// a name longer than the window, the bytes done and the speed
-    /// once known, 3 minutes on a file, after Cancel (with files left out, and on the last file), after Stop waiting,
+    /// once known, 3 minutes on a file, after Cancel (with files left out, and on the last file), with the wait left (Close EyeCanSee),
     /// a file through the computer. With one file and with several (which has the rows of the
     /// counts: taller, and as wide).
     #[test]
@@ -567,7 +566,7 @@ mod tests {
                 p.files.store(files - 1, Ordering::Relaxed);
                 same(&mut h, "after Cancel on the last file");
                 crate::mtp::leave();
-                same(&mut h, "after Stop waiting");
+                same(&mut h, "with the wait left");
                 crate::mtp::stay();
                 sizes.push(first);
             }

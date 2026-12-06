@@ -164,13 +164,14 @@ pub struct Seen {
     pub stays: bool,
 }
 
-/// The way out of the wait for the phone, once Cancel is pressed (#354: the wait could last
-/// very long, and nothing ended it).
+/// The wait for the phone left, once Cancel is pressed (#354: the wait could last very long, and
+/// nothing ended it). Only "Close EyeCanSee" leaves it now (`quit_phone`, `mtp::leave`); the
+/// button "Stop waiting" was taken away on 27/11 (Piero).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Leave {
     /// Not there: Cancel not pressed, or no file given to the phone yet.
     No,
-    /// "Stop waiting" is to press.
+    /// The wait could be left: computed, not drawn since "Stop waiting" was taken away.
     Offered,
     /// Pressed: the wait ends at its next look.
     Asked,
@@ -204,7 +205,7 @@ pub enum Note {
     Long,
     /// Cancel pressed: the phone ends the file, then its copy goes; `others` files never start.
     Cancelled { others: usize },
-    /// "Stop waiting" pressed too: what the phone makes of the file stays.
+    /// The wait left too ("Close EyeCanSee"): what the phone makes of the file stays.
     Left,
     /// The file under way goes through this computer (a big one, `through_pc`): the phone is
     /// not copying alone, the bar is real, and Cancel stops as in the copy box.
@@ -407,9 +408,9 @@ mod tests {
         assert_eq!(view(&long).note, Note::Cancelled { others: 1 });
     }
 
-    /// #354: once Cancel is pressed the wait for the phone has a way out, "Stop waiting", until
-    /// it is pressed too. Not before Cancel, nor while the files are counted or a file goes
-    /// through the computer (Cancel stops those by itself).
+    /// #354: once Cancel is pressed the wait for the phone can be left (`Leave::Offered`, no
+    /// longer drawn), until it is (`Asked`, by "Close EyeCanSee"). Not before Cancel, nor while
+    /// the files are counted or a file goes through the computer (Cancel stops those by itself).
     #[test]
     fn the_way_out_of_the_wait() {
         let s = |cancelling, leaving| Seen { cancelling, leaving, ..seen(0, 1, 0, 6 * GB) };

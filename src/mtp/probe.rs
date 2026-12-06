@@ -126,7 +126,7 @@ fn mtp_wpd_copy_probe_live() {
 /// leaves to the phone there (`across::alone_limit`): with a file the phone takes more than 30 s
 /// to copy, Windows gives the copy up and EyeCanSee waits for the phone; the test prints how the
 /// wait ended (the copy there, "error-phone-copy-unseen" once its space is taken) and how long it
-/// took. The wait is left after `EYECANSEE_PROBE_SECS` (120 without it), as "Stop waiting" does
+/// took. The wait is left after `EYECANSEE_PROBE_SECS` (120 without it), as "Close EyeCanSee" does
 /// ("error-phone-left"): the test never lasts much longer, and the way out is tried too. With
 /// `EYECANSEE_LOG=1` every look of the wait is printed with the rest (the log goes to stderr).
 /// `EYECANSEE_LOG=1 EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/prova-512MB.mp4" [EYECANSEE_PROBE_SECS=120] cargo test --release mtp_wpd_copy_inside_live -- --ignored --nocapture`
@@ -145,7 +145,7 @@ fn mtp_wpd_copy_inside_live() {
         let t = Instant::now();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(secs));
-            println!("{} {secs} s: the wait for the phone is left, as Stop waiting does", at(t));
+            println!("{} {secs} s: the wait for the phone is left, as Close EyeCanSee does", at(t));
             super::leave();
         });
         let r = phone.copy_inside(&big, &dest, &std::sync::atomic::AtomicBool::new(false)).await;
