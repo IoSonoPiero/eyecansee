@@ -1,0 +1,176 @@
+# Tests left out of `cargo test` (`#[ignore]`)
+
+Each test marked `#[ignore]` says why in its reason; here, which of them to run before each
+release and what they need. The others are measures, or need files of one's own, and run by
+hand when their part of the program changes. `cargo test` checks that every ignored test of
+`src/` is named here (`src/ignored_list.rs`): a new one goes in a group.
+
+Run one: `cargo test --release <name> -- --ignored --nocapture` (`--no-default-features --features heif,magick` on Windows).
+
+## Every release, on Linux, nothing to plug in
+
+The downloaded components, the update and FFmpeg's options, with the system's FFmpeg and libmpv:
+
+```bash
+cargo test --release -- --ignored --nocapture <name>   # one name at a time, or several
+```
+
+`ffmpeg_matrix_live` also on Windows (the rule on FFmpeg's options).
+
+- `component_live` (src/component.rs): downloads the real component
+- `ffmpeg_component_live` (src/component.rs): downloads the real component
+- `occt_component_live` (src/component.rs): downloads the real component
+- `magick_component_unpacked_live` (src/component.rs): downloads the real component
+- `update_live` (src/update.rs): downloads the real latest release
+- `ffmpeg_matrix_live` (src/audio_convert.rs, src/ffmpeg.rs): needs FFmpeg
+- `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
+- `system_mpv_live` (src/mpv_load.rs): needs the system's libmpv
+- `audio_jobs_live` (src/audio_job.rs): needs FFmpeg
+- `heic_live` (src/heic_write/live.rs): needs FFmpeg with libx265 or libkvazaar
+- `video_turn_live` (src/video_turn.rs): needs FFmpeg
+- `video_saved_turned_live` (src/video_turn.rs): needs FFmpeg
+- `cc_close_during_a_conversion_live` (src/quit_convert.rs): needs FFmpeg with an AV1 or VP9 encoder
+- `track_choice_as_before_live` (src/mpv_player.rs): needs libmpv and FFmpeg
+- `tracks_live` (src/mpv_tracks.rs): needs libmpv and FFmpeg
+- `line_under_way_live` (src/mpv_tracks.rs): needs libmpv and FFmpeg
+- `chapters_live` (src/mpv_player.rs): needs libmpv, and FFmpeg or EYECANSEE_CHAPTERS
+- `text_live` (src/model_text.rs): needs the system's fonts
+- `a_start_in_another_pid_namespace_hands_over` (src/single.rs): needs unshare and user namespaces open to users: cargo test a_start_in_another_pid_namespace -- --ignored
+
+## Every release, with the test phone or the test server
+
+The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the big copies); the server is only a test account, given as `EYECANSEE_SFTP=sftp://<user>:<password>@<host>/<folder>/` and `EYECANSEE_FTP=ftp://…`, never written in a file.
+
+- `mtp_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_copy_inside_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_copy_cancel_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_copy_replace_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_save_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `dt_pasted_on_a_phone_live` (src/transfer/dated_phone.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `closing_a_phone_read_live` (src/video_read.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_big_file_across_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `mtp_cancel_while_reading_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `sftp_live` (src/sftp.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `ftp_live` (src/sftp.rs): needs a real FTP server: EYECANSEE_FTP
+- `sftp_cut_live` (src/sftp.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `restore_all_sftp_live` (src/loader/trash_folders.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `restore_all_ftp_live` (src/loader/trash_folders.rs): needs a real FTP server: EYECANSEE_FTP
+- `sidecars_live` (src/sidecar_follow.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `edit_server_live` (src/kept.rs): needs a real server or the phone: EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP
+
+## Every release, on Windows
+
+In the Windows test machine, with the test executable built there (`--no-default-features --features heif,magick`).
+
+- `quoted_paths_run_in_powershell_live` (src/update.rs): runs PowerShell
+- `zip_script_runs_in_powershell_live` (src/update.rs): runs PowerShell
+- `desktop_icon_live` (src/desktop_icon_win.rs): Windows shell, in a VM
+- `registry_live` (src/system_theme/registry.rs): reads this PC's registry
+- `mtp_wpd_copy_probe_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `mtp_wpd_copy_inside_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `magick_component_live` (src/component.rs): downloads the real component
+
+## By hand, when their part changes
+
+Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone.
+
+- `audit_2_1_phone_move_deletes_a_photo_taken_meanwhile` (src/audit_family_1.rs): audit 2.1 (#194): needs the phone, EYECANSEE_MTP=<serial>
+- `audit_5_12_measure_a_pan_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
+- `audit_5_12_measure_the_objects_drawn_again_at_every_pan` (src/edit/render.rs): a measure: by name, in --release
+- `audit_6_15_b_hit_time` (src/model_measure.rs): a measure: by name, in --release
+- `audit_6_15_c_grid_time` (src/cad_measure.rs): a measure: by name, in --release
+- `audit_d3_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
+- `audit_d4_nodes_live` (src/model_3mf.rs): models of your own: EYECANSEE_MODELS
+- `audit_d6_work_live` (src/model.rs): models of your own: EYECANSEE_MODELS
+- `audit_r6_cost` (src/model_measure/index.rs): only prints the times and the memory, large models: --release --nocapture
+- `audit_s4_headers_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
+- `axes_live` (src/model_export.rs): models of your own: EYECANSEE_AXES
+- `bar_cost` (src/magick_addon.rs): a measure of time, printed with --nocapture
+- `beyond_phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
+- `binary_as_before_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
+- `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
+- `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
+- `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE
+- `copy_jobs_live` (src/audio_job.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
+- `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
+- `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `crw_portrait_live` (src/raw_meta.rs): a RAW of the private collection
+- `devices_now` (src/devices.rs): prints the devices of this computer
+- `draco_opens_in_debug_live` (src/model_gltf_unpack.rs): a model of the private collection: EYECANSEE_FERRARI
+- `draco_without_a_panic_live` (src/model_gltf_unpack.rs): models of your own: EYECANSEE_DRACO
+- `drag_server_live` (src/drag.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `export_big_live` (src/model_export.rs): a measure: EYECANSEE_BIG_KIND, in --release
+- `fbx_memory_live` (src/model_fbx.rs): models of your own: EYECANSEE_FBX_FILES
+- `ffmpeg_live` (src/ffmpeg.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
+- `formats_for_191` (src/model_ply.rs): writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT
+- `formats_outcome_live` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
+- `frame_live` (src/video_frame.rs): needs libmpv and a video: EYECANSEE_FRAME_VIDEO
+- `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
+- `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES
+- `heic_files_live` (src/heic_write/live.rs): needs FFmpeg and files: EYECANSEE_HEIC_FILES
+- `in_another_pid_namespace` (src/single.rs): run by a_start_in_another_pid_namespace_hands_over
+- `info_tags_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
+- `layouts_live` (src/cad_layout.rs): a drawing of the private collection: EYECANSEE_LAYOUT
+- `make_ico` (src/decode.rs): rewrites assets/eyecansee.ico: by name, when the SVG changes
+- `meta_files_live` (src/batch.rs): files of your own and exiftool: EYECANSEE_META_IN, EYECANSEE_META_OUT
+- `meta_live` (src/meta_write.rs): files of your own and exiftool: EYECANSEE_META
+- `model_export_live` (src/model_export.rs): models of your own: EYECANSEE_MODELS
+- `model_parts_time` (src/render_gpu/prepare.rs): a model of the private collection, named by EYECANSEE_MODEL
+- `models_live` (src/model.rs): models of your own: EYECANSEE_MODELS
+- `motion_photo_turned` (src/edit/save/tests.rs): phone photos of the private collection
+- `mtp_android_trash_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_big_file_inside_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `mtp_delete_then_list` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_events_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_long_name_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_ten_deletes_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp_two_storages_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
+- `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
+- `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
+- `peak_live_191` (src/model_ply.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
+- `peak_live_d1` (src/model_limit.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
+- `phone_move_of_300_files_timed` (src/audit_family_1.rs): measure (#194): needs the phone, EYECANSEE_MTP=<serial>
+- `phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
+- `pictures_time_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `psd_live` (src/psd.rs): files of your own: EYECANSEE_PSD
+- `quebec_city_live` (src/meta.rs): a photo of the private collection
+- `r1_measure_a_large_paste` (src/edit_page/frame_work.rs): a measure: by name, in --release
+- `r1_measure_the_frames_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
+- `raw_header` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
+- `raw_issue7_live` (src/decode.rs): RAW files of the private collection: EYECANSEE_RAW
+- `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
+- `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
+- `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
+- `same_as_whole_live` (src/meta_read/tests.rs): files of your own: EYECANSEE_SAMPLES
+- `samples` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
+- `save_live_dir` (src/loader.rs): needs a folder on a stick: EYECANSEE_SAVE_DIR
+- `save_live_excluded` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
+- `save_live_gvfs` (src/loader.rs): needs a file on a gvfs mount: EYECANSEE_GVFS_FILE
+- `save_live_lossless` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
+- `save_live_readonly` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
+- `save_live_recover` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
+- `save_live_trash_leftover` (src/loader.rs): uses the real system trash
+- `save_live_trash` (src/loader.rs): uses the real system trash
+- `save_live` (src/edit/save/tests.rs): files of your own: EYECANSEE_SAMPLES
+- `sftp_key_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
+- `sftp_key_refused_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
+- `shx_live` (src/cad_text.rs): SHX fonts of your own: EYECANSEE_SHX
+- `shx_pen_steps_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
+- `stall_then_answer_live` (src/mpv_player.rs): lasts more than 20 s
+- `stuck_stream_live` (src/mpv_player.rs): lasts more than 30 s and only prints
+- `thumb_peak_live` (src/thumb_memory.rs): a measure: one file a process, EYECANSEE_PEAK_FILE, in --release
+- `thumb_timing` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
+- `tiff_pages_of_the_samples` (src/frames.rs): the private collection: EYECANSEE_TIFF_SAMPLES, in --release
+- `tiff_size_live` (src/raw_meta.rs): the private collection: EYECANSEE_SAMPLES
+- `turned_from_the_first_frame_live` (src/mpv_player.rs): a video of your own: EYECANSEE_VIDEO
+- `ultra_hdr_edit_live` (src/ultrahdr.rs): phone photos of your own: EYECANSEE_SAMPLES
+- `ultra_hdr_live` (src/ultrahdr.rs): phone photos of your own: EYECANSEE_SAMPLES
+- `ultra_hdr_resized_live` (src/batch.rs): phone photos of the private collection: EYECANSEE_SAMPLES
+- `ultra_hdr_saved_live` (src/convert.rs): phone photos of the private collection
+- `vault_switch_live` (src/servers.rs): writes the configuration: only with a temporary XDG_CONFIG_HOME
+- `video_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
+- `volume_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO

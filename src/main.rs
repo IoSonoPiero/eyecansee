@@ -116,6 +116,8 @@ mod jobs_report;
 mod kept;
 mod licenses;
 mod icons;
+#[cfg(test)]
+mod ignored_list;
 mod listing;
 mod loader;
 mod log_options;
