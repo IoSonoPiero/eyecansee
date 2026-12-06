@@ -26,7 +26,7 @@ pub(crate) struct Deleting {
 }
 
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
-/// any other message is handled after them.
+/// any other message is handled after them, but those that keep them held (`keeps_deletions`).
 fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<Msg> {
     match msg {
         Msg::Deleted(path, how, Ok(())) => {
@@ -37,14 +37,27 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
     }
 }
 
+/// Messages handled with the deletions still held back, which stay together: what the loader read
+/// of a file, by its place in the listing of its generation, still the one in place (taking the
+/// deletions out moves what it gave to the new places, and starts a new generation that drops
+/// those that come after), and the watcher's event, which only sets when to read the folder again.
+/// A thumbnail between two deletions, or the event of each local file deleted, rebuilt the listing
+/// once more each, with the thumbnails on their way dropped and asked again (LR, 6/12: 35 times
+/// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
+fn keeps_deletions(msg: &Msg) -> bool {
+    matches!(msg, Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed)
+}
+
 impl App {
     pub(crate) fn receive(&mut self, ctx: &egui::Context) {
         // The deletions done in a row, taken out of their listings together (audit 1.8), before
-        // any other message, which comes after them as before.
+        // any other message, which comes after them as before, but those that keep them held.
         let mut deleted = Vec::new();
         while let Ok(msg) = self.rx.try_recv() {
             let Some(msg) = self.of_this_source(msg).and_then(|msg| held_back(&mut deleted, msg)) else { continue };
-            self.on_deleted_ok(std::mem::take(&mut deleted));
+            if !keeps_deletions(&msg) {
+                self.on_deleted_ok(std::mem::take(&mut deleted));
+            }
             match msg {
                 Msg::Listed(base, dir, r) => self.on_listed(ctx, &base, dir, r),
                 Msg::At(..) => {}
