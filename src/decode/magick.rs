@@ -34,16 +34,17 @@ impl Drop for Absent {
     }
 }
 
-/// ImageMagick can be called: on Linux it is linked with the program; on Windows the add-on is
-/// downloaded and loaded (`magick_win::load`, looked for again until found: the download may arrive
-/// while the program runs).
+/// ImageMagick is there to be used: on Linux it is linked with the program; on Windows the add-on
+/// is on the disk (`magick_win::found`, looked for again until found: the download may arrive
+/// while the program runs). Cheap, for the menu bar and the grid: nothing is loaded here, only by
+/// `magick_init`, when a file needs it.
 pub fn present() -> bool {
     #[cfg(test)]
     if ABSENT.get() {
         return false;
     }
     #[cfg(all(feature = "magick", windows))]
-    return crate::magick_win::load();
+    return crate::magick_win::found();
     #[cfg(all(feature = "magick", not(windows)))]
     return true;
     #[cfg(not(feature = "magick"))]
@@ -75,6 +76,9 @@ pub(crate) fn magick_init() -> std::result::Result<(), String> {
     if !present() {
         return Err(MISSING.into());
     }
+    // On Windows its libraries, loaded now that a file needs them (a failure is said as it is).
+    #[cfg(windows)]
+    crate::magick_win::load()?;
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
         magick_rust::magick_wand_genesis();

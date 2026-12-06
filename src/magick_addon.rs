@@ -90,9 +90,9 @@ impl App {
             return;
         }
         let state = self.magick_state(ui.ctx());
-        let ask = crate::component::button_id(&c, "magick-ask", "magick-ask-update");
+        // Pointed at: what they are for. "To open this file" would say nothing of a folder or a Save.
         let button = crate::component::button_id(&c, "magick-button", "magick-update-button");
-        if self.offer_bar(ui, &c, state, ask, button) {
+        if self.offer_bar(ui, &c, state, "addon-magick-about", button) {
             self.magick_download(ui.ctx());
         }
     }

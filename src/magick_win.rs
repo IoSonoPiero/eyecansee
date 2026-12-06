@@ -1,8 +1,8 @@
 //! ImageMagick on Windows as an add-on, "Additional formats" (#389): the zip, the installer and
 //! the Store package no longer carry it. The program is linked to its two main libraries with
 //! delayed loading (`/DELAYLOAD`, `build.rs`), so it starts without them; they are loaded here,
-//! from the downloaded component (`component::MAGICK`), before the first call into ImageMagick,
-//! which only `decode::magick_init` makes, and only once this says they are there. A call made
+//! from the downloaded component (`component::MAGICK`), when the first file needs them, before
+//! the first call into ImageMagick, which only `decode::magick_init` makes. A call made
 //! without them would close the program (the delayed loading's exception), never an error.
 //! [Unverified] on Windows when written (6/12/2026, written on Linux): the order of the checks in
 //! winvm is in the agent's report.
@@ -25,32 +25,39 @@ fn folder() -> Option<PathBuf> {
     given.or_else(downloaded).or_else(linked)
 }
 
-/// ImageMagick loaded, ready to be called: looked for on disk until found (the download may
-/// arrive while the program runs), then remembered. A folder that does not load is said in the
-/// log and tried again at the next file.
-pub(crate) fn load() -> bool {
-    static LOADED: OnceLock<()> = OnceLock::new();
+/// The add-on is on the disk (or given by `EYECANSEE_MAGICK`): looked for until found, then
+/// remembered. Nothing is loaded (`load`).
+pub(crate) fn found() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FOUND: AtomicBool = AtomicBool::new(false);
+    FOUND.load(Ordering::Relaxed) || {
+        let found = folder().is_some();
+        FOUND.store(found, Ordering::Relaxed);
+        found
+    }
+}
+
+/// ImageMagick loaded, ready to be called: once, when the first file needs it (`magick_init`),
+/// never at start. A folder that does not load is said once in the log, and its error is given
+/// again, without trying again, until the program starts anew.
+pub(crate) fn load() -> Result<(), String> {
+    static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
     static ONE: Mutex<()> = Mutex::new(());
-    if LOADED.get().is_some() {
-        return true;
+    if let Some(r) = LOADED.get() {
+        return r.clone();
     }
     // Two thumbnails asking at once load it once.
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if LOADED.get().is_some() {
-        return true;
+    if let Some(r) = LOADED.get() {
+        return r.clone();
     }
-    let Some(dir) = folder() else { return false };
-    match open(&dir) {
-        Ok(()) => {
-            log!("ImageMagick: loaded from {}", dir.display());
-            let _ = LOADED.set(());
-            true
-        }
-        Err(e) => {
-            log!("ImageMagick: ERROR {e}");
-            false
-        }
+    let Some(dir) = folder() else { return Err(crate::decode::MAGICK_MISSING.into()) };
+    let r = open(&dir);
+    match &r {
+        Ok(()) => log!("ImageMagick: loaded from {}", dir.display()),
+        Err(e) => log!("ImageMagick: ERROR {e}"),
     }
+    LOADED.get_or_init(|| r).clone()
 }
 
 /// Loads every library of ImageMagick in `dir` by its full path, the two main ones last, and
