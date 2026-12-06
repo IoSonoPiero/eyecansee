@@ -6,7 +6,7 @@
 # built from source too, with its coders inside the library; the format libraries it uses come from Ubuntu.
 # LICENSE and THIRD-PARTY-LICENSES.txt go in usr/share/doc/eyecansee/ inside the AppImage.
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
-#        tools/build-appimage.sh --check   (clippy, also with the shots and rpm features, and the tests
+#        tools/build-appimage.sh --check   (clippy, also with the shots, rpm and pdf features, and the tests
 #                                           with the same libraries, no AppImage; used by check.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
 #                                           uses every core; releases always use `dist`)
@@ -104,6 +104,9 @@ if [[ "${2:-}" == "--check" ]]; then
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
+    # The PDF pages (#396), off in the packages until they are finished: only the test copy, which
+    # the CI never builds, has them on.
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf -- -D warnings
     # The tests that skip themselves because a tool is missing (libmpv, FFmpeg) are written to
     # this file and printed at the end: without --nocapture their "skipped" is hidden and they
     # count as passed (audit P.2, src/test_skip.rs).

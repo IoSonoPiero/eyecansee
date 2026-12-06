@@ -198,6 +198,8 @@ mod phone_copy_window;
 mod phone_left;
 mod pano;
 mod pano_view;
+#[cfg(feature = "pdf")]
+mod pdf_engine;
 mod presets;
 mod psd;
 mod quit_convert;

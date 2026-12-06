@@ -94,8 +94,13 @@ jobs:
       - uses: ./.github/actions/windows-deps
       # The crates compiled by the previous run: from the second run on only EyeCanSee is built again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Also with the PDF pages (#396), off in the packages until they are finished: their Windows
+      # code is compiled by no other build of the CI.
       - name: Clippy
-        run: cargo clippy --locked --all-targets --no-default-features --features heif,magick -- -D warnings
+        run: |
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf -- -D warnings
       # The tests find the ImageMagick DLLs on the PATH, its coders through the registry the
       # installer wrote; the configuration goes to a temporary folder.
       # Also when Clippy fails: a lint should not hide a failing test.

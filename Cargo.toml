@@ -20,10 +20,12 @@ magick = ["dep:magick_rust"]
 shots = ["mtp-rs/virtual-device"]
 # The private test copy: red icon, its own folders, no updates (src/test_copy.rs). Never in a
 # public package: build.rs refuses it on GitHub Actions.
-test-copy = []
+test-copy = ["pdf"]
 # The Fedora package (eyecansee.spec): updated by the system, so the app neither checks for
 # updates nor shows that option, and says how dnf or rpm-ostree updates it (src/update.rs).
 rpm = []
+# PDF pages (#396): the PDF engine add-on, its thumbnails and pages. Off in the public packages until it is finished.
+pdf = []
 
 [dependencies]
 # File > Open from clipboard (clip_open.rs): the image another program copied, read when the menu
