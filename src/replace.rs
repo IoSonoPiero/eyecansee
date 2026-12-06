@@ -74,6 +74,9 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
         Ok(()) => put_in_place(op, &new, path, &old).await,
         Err(e) => Err(e),
     };
+    // The file there may be another one now: the copy kept of the one opened is no longer it
+    // (#357; audit 6/12 T.4). After the change, so that no read meanwhile keeps the old one again.
+    crate::open_copy::forget(op, path);
     source::SAVING.lock().unwrap().remove(path);
     r.map(|()| None)
 }
@@ -421,6 +424,49 @@ mod tests {
         let (bytes, _) = rt.block_on(turned(&op, path, turn, false)).unwrap();
         let img = image::load_from_memory(&bytes).unwrap();
         assert_eq!((img.width(), img.height()), (16, 32), "the photo of before turned in place of the new one");
+    }
+
+    /// Audit 6/12 T.4 (#357): a picture open from a phone, then another one of the same size
+    /// pasted over it ("Replace"). The copy kept on this computer is no longer the file: Save of
+    /// the viewer must not turn the picture of before in place of the one pasted. On mtp-rs's
+    /// virtual phone, which renames as phones do (the way of a paste over a file on phones and
+    /// servers).
+    #[test]
+    fn a_paste_over_an_open_picture_drops_its_copy() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bmp = |rgb: [u8; 3]| {
+            let mut b = Vec::new();
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 48, image::Rgb(rgb))).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Bmp).unwrap();
+            b
+        };
+        let (before, pasted) = (bmp([200, 0, 0]), bmp([0, 0, 200]));
+        assert_eq!(before.len(), pasted.len());
+        let root = std::env::temp_dir().join(format!("eyecansee-t4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("phone/DCIM")).unwrap();
+        std::fs::write(root.join("phone/DCIM/a.bmp"), &before).unwrap();
+        let serial = format!("eyecansee-test-t4-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let path = "Internal storage/DCIM/a.bmp";
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let opened = rt.block_on(crate::view_memory::read(&op, path, None, crate::view_memory::Use::View, false)).is_ok();
+        let kept_before = rt.block_on(crate::open_copy::kept(&op, path)).is_some();
+        let size = pasted.len() as u64;
+        let r = rt.block_on(write_replacing(&op, path, size, whole(pasted.clone()), Some(true), None, None));
+        let kept = rt.block_on(crate::open_copy::kept(&op, path));
+        let on_phone = std::fs::read(root.join("phone/DCIM/a.bmp")).unwrap();
+        crate::open_copy::forget(&op, path);
+        drop((op, rt));
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(opened && kept_before, "the picture opened and kept on this computer");
+        assert!(r.is_ok(), "{r:?}");
+        assert!(on_phone == pasted, "the paste replaced the file on the phone");
+        assert!(kept.is_none_or(|k| k == pasted), "the copy of the picture of before used for the one pasted");
     }
 
     /// The size of the file cannot be asked for a moment (a server without the command, the
