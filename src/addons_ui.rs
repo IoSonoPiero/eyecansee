@@ -283,7 +283,9 @@ pub(crate) mod tests {
     fn titles_with_their_version() {
         let it = crate::i18n::I18n::new("it");
         let titles: Vec<String> = crate::component::addons().iter().map(|a| super::title(&it, a)).collect();
-        assert_eq!(titles, ["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"]);
+        // The additional formats are an add-on on Windows only (#389).
+        let want: &[&str] = if cfg!(all(windows, feature = "magick")) { &["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1", "Formati aggiuntivi 1.0"] } else { &["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"] };
+        assert_eq!(titles, want);
     }
 
     use super::*;
