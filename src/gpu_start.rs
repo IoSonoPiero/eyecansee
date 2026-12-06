@@ -180,18 +180,78 @@ pub(crate) fn no_window(language: Option<&str>, error: &eframe::Error) {
         // SAFETY: two strings ending with a zero, alive for the call; no owner window.
         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
     }
-    // Linux: the desktop's own message window, GNOME's (zenity) or KDE's (kdialog), whichever is
-    // there; with neither, only the terminal. Before, the program closed without a word (#319).
+    // Linux: the desktop's own message window (`shown_by`). Before, the program closed without a
+    // word (#319).
     #[cfg(not(windows))]
     {
         let i18n = crate::i18n::I18n::detect(language);
         let text = format!("{}\n\n{error}", i18n.t(no_window_id(false)));
         eprintln!("EyeCanSee: {text}");
-        let shown = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).status().is_ok_and(|s| s.success());
-        // ponytail: two common programs, no D-Bus portal; a desktop without either gets the terminal.
-        let _ = shown("zenity", &["--error", "--title=EyeCanSee", "--no-markup", &format!("--text={text}")])
-            || shown("kdialog", &["--title", "EyeCanSee", "--error", &text]);
+        let way = shown_by(&text, show);
+        log!("graphics: no window told by {way:?}");
     }
+}
+
+/// How `no_window` tells it on Linux.
+#[cfg(not(windows))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// GNOME's message window.
+    Zenity,
+    /// KDE's.
+    Kdialog,
+    /// A notification of the desktop, through its portal.
+    Portal,
+}
+
+/// The first way that shows `text`, tried in turn with `show`; none: only the terminal.
+#[cfg(not(windows))]
+fn shown_by(text: &str, show: impl Fn(Way, &str) -> bool) -> Option<Way> {
+    [Way::Zenity, Way::Kdialog, Way::Portal].into_iter().find(|&way| show(way, text))
+}
+
+/// `text` shown the `way` given; false if it could not be.
+#[cfg(not(windows))]
+fn show(way: Way, text: &str) -> bool {
+    let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).status().is_ok_and(|s| s.success());
+    match way {
+        Way::Zenity => run("zenity", &["--error", "--title=EyeCanSee", "--no-markup", &format!("--text={text}")]),
+        Way::Kdialog => run("kdialog", &["--title", "EyeCanSee", "--error", text]),
+        Way::Portal => notified(text),
+    }
+}
+
+/// `text` as a notification of the desktop, through its portal (`org.freedesktop.portal.Notification`,
+/// there also in the Flatpak, which has neither zenity nor kdialog). At most 5 s waited for.
+#[cfg(target_os = "linux")]
+fn notified(text: &str) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let text = text.to_owned();
+    crate::logging::spawn_named("no-window-notice", move || {
+        let sent = tokio::runtime::Builder::new_current_thread().build().map_err(|e| e.to_string()).and_then(|rt| rt.block_on(notify(&text)).map_err(|e| e.to_string()));
+        let _ = tx.send(sent);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            log!("graphics: no notification: {e}");
+            false
+        }
+        Err(_) => {
+            log!("graphics: no notification in time");
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn notify(text: &str) -> zbus::Result<()> {
+    use zbus::zvariant::Value;
+    let conn = zbus::Connection::session().await?;
+    let portal = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Notification").await?;
+    let notice = std::collections::HashMap::from([("title", Value::from("EyeCanSee")), ("body", Value::from(text)), ("priority", Value::from("urgent"))]);
+    portal.call_method("AddNotification", &("no-window", notice)).await?;
+    Ok(())
 }
 
 /// The text of `no_window` on Windows (`windows`) or on Linux. On Linux the driver is not always
@@ -428,6 +488,18 @@ mod tests {
     /// Audit A.5: on Linux the window that cannot be opened is not always the driver's fault (the
     /// OpenGL of NVIDIA's own driver, #321; a session with no screen), and drivers are not updated
     /// from the maker's website there: a text of its own, which points to the guide.
+    /// Audit 6/12 A.3 (A.5 of 27/11, its Flatpak half): with neither zenity nor kdialog, as in the
+    /// Flatpak, a window that could not be made closed the program without a word outside a
+    /// terminal; the desktop's notification comes last.
+    #[cfg(not(windows))]
+    #[test]
+    fn no_window_told_without_zenity_and_kdialog() {
+        assert_eq!(shown_by("x", |_, _| true), Some(Way::Zenity));
+        assert_eq!(shown_by("x", |way, _| way == Way::Kdialog), Some(Way::Kdialog));
+        assert_eq!(shown_by("x", |way, _| way == Way::Portal), Some(Way::Portal));
+        assert_eq!(shown_by("x", |_, _| false), None);
+    }
+
     #[test]
     fn no_window_on_linux_says_what_is_true() {
         assert_eq!(no_window_id(true), "graphics-no-window");
