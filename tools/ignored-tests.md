@@ -76,6 +76,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 
 Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone.
 
+- `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `audit_2_1_phone_move_deletes_a_photo_taken_meanwhile` (src/audit_family_1.rs): audit 2.1 (#194): needs the phone, EYECANSEE_MTP=<serial>
 - `audit_5_12_measure_a_pan_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `audit_5_12_measure_the_objects_drawn_again_at_every_pan` (src/edit/render.rs): a measure: by name, in --release

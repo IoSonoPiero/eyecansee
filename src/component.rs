@@ -119,11 +119,30 @@ pub const OCCT: Option<Component> = Some(Component {
     shown: "1.1",
 });
 
-/// The PDF engine (`pdf_engine.rs`, `pdf-engine/`): our program with PDFium next to it, kind
-/// `pdf-engine`, file `eyecansee-pdf-engine`. Not published yet: the add-on's entry comes with
-/// its archive.
-#[cfg(feature = "pdf")]
+/// The PDF engine (#396, `pdf_engine.rs`): our program (`pdf-engine/`: PDFium first, hayro when
+/// PDFium cannot open a file) with PDFium chromium/8193 of bblanchon/pdfium-binaries next to it and
+/// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
+/// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
+/// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
+#[cfg(all(feature = "pdf", not(windows)))]
+pub const PDF: Option<Component> = Some(Component {
+    kind: "pdf-engine",
+    version: "8193-1",
+    file: "eyecansee-pdf-engine",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-1.tar.gz",
+    archive: true,
+    sha256: "8ec2c89bc1566d5fc0ce5ca8fbfdfee84d1f248a5eb6c4d524d7eb7c180b7aa4",
+    size: 7_023_559,
+    shown: "1.0",
+});
+
+/// Not yet on Windows: `tools/build-pdf-engine-windows.ps1` makes it in winvm, then it goes here.
+#[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = None;
+
+/// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.
+#[cfg(not(feature = "pdf"))]
+const PDF: Option<Component> = None;
 
 /// The additional formats: ImageMagick, on Windows only (`magick_win.rs`, #389); elsewhere it
 /// comes with the program.
@@ -499,6 +518,7 @@ pub(crate) fn addons_with(magick: Option<Component>) -> Vec<Addon> {
         FFMPEG.map(|c| addon(c, "addon-ffmpeg", "addon-ffmpeg-about", Icon::Convert, Some(ffmpeg))),
         OCCT.map(|c| addon(c, "addon-cad", "addon-cad-about", Icon::Model, None)),
         magick.map(|c| addon(c, "addon-magick", "addon-magick-about", Icon::Picture, None)),
+        PDF.map(|c| addon(c, "addon-pdf", "addon-pdf-about", Icon::Picture, None)),
     ]
     .into_iter()
     .flatten()
@@ -649,7 +669,13 @@ mod tests {
             assert!(a.component.size > 1_000_000, "{}", a.component.kind);
         }
         let kinds: Vec<_> = addons().iter().map(|a| a.component.kind).collect();
-        let want: &[&str] = if cfg!(all(windows, feature = "magick")) { &["libmpv", "ffmpeg", "occt", "magick"] } else { &["libmpv", "ffmpeg", "occt"] };
+        let mut want = vec!["libmpv", "ffmpeg", "occt"];
+        if cfg!(all(windows, feature = "magick")) {
+            want.push("magick");
+        }
+        if cfg!(all(feature = "pdf", not(windows))) {
+            want.push("pdf-engine");
+        }
         assert_eq!(kinds, want);
     }
 
@@ -922,6 +948,30 @@ mod tests {
         }
         assert!(!into.join("mfc140u.dll").exists(), "made without mfc140u.dll");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The PDF engine as built here, before it is in the release "components" (#396): the archive
+    /// `EYECANSEE_PDF_COMPONENT` (`tools/build-pdf-engine-linux.sh`'s) is the one `PDF` names (size
+    /// and SHA-256) and unpacks as a download would (`unpack`): the engine, executable, with PDFium
+    /// and the licences next to it. Starting it is `tools/test-copy/install-pdf-engine.sh`'s check.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[ignore = "needs the archive of the PDF engine"]
+    fn pdf_component_unpacked_live() {
+        let (Some(c), Some(gz)) = (PDF, std::env::var_os("EYECANSEE_PDF_COMPONENT")) else { return };
+        let bytes = std::fs::read(&gz).unwrap();
+        assert_eq!(bytes.len() as u64, c.size);
+        let sha: String = ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(sha, c.sha256);
+        let into = scratch("pdf-unpacked");
+        unpack(&c, Path::new(&gz), &into).unwrap();
+        assert_eq!(listing(&into), ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(into.join(c.file)).unwrap().permissions().mode() & 0o111, 0o111);
+        }
+        std::fs::remove_dir_all(&into).unwrap();
     }
 
     #[cfg(all(windows, feature = "magick"))]

@@ -292,7 +292,14 @@ pub(crate) mod tests {
         let it = crate::i18n::I18n::new("it");
         let titles: Vec<String> = crate::component::addons().iter().map(|a| super::title(&it, a)).collect();
         // The additional formats are an add-on on Windows only (#389).
-        let want: &[&str] = if cfg!(all(windows, feature = "magick")) { &["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1", "Formati aggiuntivi 1.0"] } else { &["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"] };
+        let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"];
+        if cfg!(all(windows, feature = "magick")) {
+            want.push("Formati aggiuntivi 1.0");
+        }
+        // The PDF engine, in the test copy only, on Linux for now (#396).
+        if cfg!(all(feature = "pdf", not(windows))) {
+            want.push("Motore PDF 1.0");
+        }
         assert_eq!(titles, want);
     }
 

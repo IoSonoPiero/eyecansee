@@ -655,7 +655,8 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = addons_with(Some(MAGICK_WINDOWS));
-        assert_eq!(addons.len(), 4, "the four add-ons of Windows");
+        // And a fifth, the PDF engine, in the test copy on Linux (#396).
+        assert_eq!(addons.len(), if cfg!(all(feature = "pdf", not(windows))) { 5 } else { 4 }, "the four add-ons of Windows");
         let last = *addons.last().unwrap();
         for lang in ["en", "it"] {
             h.app.i18n = crate::i18n::I18n::new(lang);

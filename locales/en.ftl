@@ -1332,6 +1332,9 @@ addon-cad = CAD engine
 addon-cad-about = Opens the STEP, IGES and BREP models of CAD programs.
 addon-magick = Additional formats
 addon-magick-about = Opens more formats, such as PSB (large Photoshop documents), XCF (GIMP) and DPX.
+# PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
+addon-pdf = PDF engine
+addon-pdf-about = Shows the pages of PDF documents.
 addon-download = Download
 addon-update = Update
 addon-downloaded = Downloaded.

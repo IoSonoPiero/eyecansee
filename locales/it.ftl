@@ -1345,6 +1345,9 @@ addon-cad = Motore CAD
 addon-cad-about = Apre i modelli STEP, IGES e BREP dei programmi CAD.
 addon-magick = Formati aggiuntivi
 addon-magick-about = Apre altri formati, come PSB (Photoshop di grandi dimensioni), XCF (GIMP) e DPX.
+# PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
+addon-pdf = Motore PDF
+addon-pdf-about = Mostra le pagine dei documenti PDF.
 addon-download = Scarica
 addon-update = Aggiorna
 addon-downloaded = Scaricato.

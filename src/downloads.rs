@@ -19,6 +19,8 @@ pub(crate) struct Downloads {
     pub(crate) ffmpeg: Slot,
     /// The additional formats, ImageMagick on Windows (`magick_addon.rs`, #389).
     pub(crate) magick: Slot,
+    /// The PDF engine (`pdf_engine.rs`, #396), in the test copy only for now.
+    pub(crate) pdf: Slot,
     /// A Save just said the additional formats are missing (a PSD saved over itself): the menu
     /// bar offers them until they arrive.
     pub(crate) magick_wanted: bool,
@@ -33,6 +35,7 @@ impl Downloads {
             "ffmpeg" => Some(&mut self.ffmpeg),
             "occt" => Some(&mut self.cad),
             "magick" => Some(&mut self.magick),
+            "pdf-engine" => Some(&mut self.pdf),
             _ => None,
         }
     }
@@ -45,6 +48,7 @@ impl Downloads {
             "ffmpeg" => &self.ffmpeg,
             "occt" => &self.cad,
             "magick" => &self.magick,
+            "pdf-engine" => &self.pdf,
             _ => NONE,
         }
     }
