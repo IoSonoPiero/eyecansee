@@ -14,8 +14,9 @@
 use eframe::egui::{self, Color32, Key, Modifiers};
 
 use crate::App;
+use crate::i18n::I18n;
 use crate::icons::{self, Line};
-use crate::pdf_find::Said;
+use crate::pdf_find::{Find, Said};
 use crate::pdf_text::{TextAnswer, TextAsk};
 
 /// The texts of the search (Piero, 7/12 20:15); "no text" is selecting's (`pdf_select_view::NO_TEXT`).
@@ -44,6 +45,21 @@ struct Clicked {
     changed: bool,
     step: i32,
     close: bool,
+}
+
+/// What the box shows in a pass: taken from the search by `Shown::of`, drawn by `find_box`.
+struct Shown {
+    said: Said,
+    /// The field takes the keyboard in this pass, with all its text selected (`select`).
+    focus: bool,
+    select: bool,
+}
+
+impl Shown {
+    /// What the box shows of `find` in this pass; the keyboard it asked for is given once.
+    fn of(find: &mut Find) -> Self {
+        Shown { said: find.said(), focus: std::mem::take(&mut find.focus), select: std::mem::take(&mut find.select) }
+    }
 }
 
 impl App {
@@ -153,10 +169,9 @@ impl App {
         }
         self.pdf_find_ask(&path);
         let ctx = ui.ctx().clone();
-        let pos = egui::pos2(rect.right() - crate::pdf_column::BAR - 10.0, rect.top() + 10.0);
-        let area = egui::Area::new(egui::Id::unique("pdf-find")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(pos).constrain_to(rect);
-        let clicked = area.show(&ctx, |ui| egui::Frame::popup(ui.style()).show(ui, |ui| self.pdf_find_row(ui)).inner).inner;
         let find = &mut self.pdf.find;
+        let shown = Shown::of(find);
+        let clicked = find_box(&ctx, rect, &self.i18n, &mut find.query, &shown);
         if clicked.changed {
             let shown = self.pdf.docs.get(&path).map_or(0, |o| o.shown as u32);
             let query = find.query.clone();
@@ -182,60 +197,6 @@ impl App {
         if self.pdf.find.searching() {
             ctx.request_repaint();
         }
-    }
-
-    /// The box's row: the field, what it says, the arrows to the previous and the next result, ✕.
-    fn pdf_find_row(&mut self, ui: &mut egui::Ui) -> Clicked {
-        let (i18n, find) = (&self.i18n, &mut self.pdf.find);
-        let said = find.said();
-        let mut clicked = Clicked::default();
-        ui.horizontal(|ui| {
-            let field = ui.add(egui::TextEdit::singleline(&mut find.query).id(field_id()).hint_text(i18n.t(HINT)).desired_width(220.0));
-            if std::mem::take(&mut find.focus) {
-                field.request_focus();
-            }
-            if std::mem::take(&mut find.select) {
-                select_all(ui.ctx(), &find.query);
-            }
-            clicked.changed = field.changed();
-            let found = matches!(said, Said::Count { .. } | Said::Stopped { total: 1.., .. });
-            match said {
-                Said::Nothing => {}
-                Said::Searching { page, pages } => {
-                    ui.label(i18n.t_args(SEARCHING, &[("page", &page.to_string()), ("pages", &pages.to_string())]));
-                    ui.spinner();
-                }
-                Said::Count { n, total, searching } => {
-                    crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
-                    if searching {
-                        ui.spinner();
-                    }
-                }
-                Said::NoResults => {
-                    ui.label(i18n.t(NONE));
-                }
-                Said::Stopped { n, total } => {
-                    if total > 0 {
-                        crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
-                    }
-                    ui.label(i18n.t(STOPPED));
-                }
-                Said::NoText => {
-                    ui.label(i18n.t(crate::pdf_select_view::NO_TEXT));
-                }
-                Said::OldEngine => {
-                    ui.label(i18n.t(crate::pdf_select_view::OLD_ENGINE));
-                }
-            }
-            if ui.add_enabled(found, icons::button(ui, Line::ChevronUp)).on_hover_text(i18n.t(PREV)).clicked() {
-                clicked.step = -1;
-            }
-            if ui.add_enabled(found, icons::button(ui, Line::Down)).on_hover_text(i18n.t(NEXT)).clicked() {
-                clicked.step = 1;
-            }
-            clicked.close = ui.add(icons::small(ui, Line::Close)).on_hover_text(i18n.t(CLOSE)).clicked();
-        });
-        clicked
     }
 
     /// Over the pages of the PDF at `path` drawn in `view` (`pdf_view::Open::on_screen`), before
@@ -270,6 +231,63 @@ impl App {
             self.pdf_find_ask(path);
         }
     }
+}
+
+/// The box at the top right of the viewer's rectangle `view`, with `query` in its field.
+fn find_box(ctx: &egui::Context, view: egui::Rect, i18n: &I18n, query: &mut String, shown: &Shown) -> Clicked {
+    let pos = egui::pos2(view.right() - crate::pdf_column::BAR - 10.0, view.top() + 10.0);
+    let area = egui::Area::new(egui::Id::unique("pdf-find")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(pos).constrain_to(view);
+    area.show(ctx, |ui| egui::Frame::popup(ui.style()).show(ui, |ui| find_row(ui, i18n, query, shown)).inner).inner
+}
+
+/// The box's row: the field, what it says, the arrows to the previous and the next result, ✕.
+fn find_row(ui: &mut egui::Ui, i18n: &I18n, query: &mut String, shown: &Shown) -> Clicked {
+    let mut clicked = Clicked::default();
+    ui.horizontal(|ui| {
+        let field = ui.add(egui::TextEdit::singleline(query).id(field_id()).hint_text(i18n.t(HINT)).desired_width(220.0));
+        if shown.focus {
+            field.request_focus();
+        }
+        if shown.select {
+            select_all(ui.ctx(), query);
+        }
+        clicked.changed = field.changed();
+        let found = matches!(shown.said, Said::Count { .. } | Said::Stopped { total: 1.., .. });
+        match shown.said {
+            Said::Nothing => {}
+            Said::Searching { page, pages } => {
+                ui.label(i18n.t_args(SEARCHING, &[("page", &page.to_string()), ("pages", &pages.to_string())]));
+                ui.spinner();
+            }
+            Said::Count { n, total, searching } => {
+                crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
+                if searching {
+                    ui.spinner();
+                }
+            }
+            Said::NoResults => {
+                ui.label(i18n.t(NONE));
+            }
+            Said::Stopped { n, total } => {
+                if total > 0 {
+                    crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
+                }
+                ui.label(i18n.t(STOPPED));
+            }
+            Said::NoText => {
+                ui.label(i18n.t(crate::pdf_select_view::NO_TEXT));
+            }
+            Said::OldEngine => {
+                ui.label(i18n.t(crate::pdf_select_view::OLD_ENGINE));
+            }
+        }
+        let prev = ui.add_enabled(found, icons::button(ui, Line::ChevronUp)).on_hover_text(i18n.t(PREV));
+        let next = ui.add_enabled(found, icons::button(ui, Line::Down)).on_hover_text(i18n.t(NEXT));
+        let close = ui.add(icons::small(ui, Line::Close)).on_hover_text(i18n.t(CLOSE));
+        clicked.step = i32::from(next.clicked()) - i32::from(prev.clicked());
+        clicked.close = close.clicked();
+    });
+    clicked
 }
 
 /// All the text of the box selected, as Ctrl+F in a browser leaves it: typing replaces it.
