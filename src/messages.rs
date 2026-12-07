@@ -195,12 +195,16 @@ impl App {
             // login refused (Piero, 21/11, the rule of 20/11): closed there while it lasts.
             Err((id, detail)) if *id == "error-key-failed" && dir == self.dir && self.server_manager.is_none() => {
                 let address = format!("{}{}", self.base, self.dir);
-                let mut f = AddressForm::manager();
-                f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
-                *id = "error-key-failed-open";
-                f.key_problem = f.chosen.map(|i| (i, self.i18n.error(id, detail)));
-                self.server_manager = Some(f);
-                self.lasting_closed = Some(self.i18n.error(id, detail));
+                let problem = self.i18n.error("error-key-failed-open", detail);
+                let opened = self.open_server_manager(|f| {
+                    f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
+                    f.key_problem = f.chosen.map(|i| (i, problem.clone()));
+                });
+                // The master password asked first: the message stays in the bar.
+                if opened {
+                    *id = "error-key-failed-open";
+                    self.lasting_closed = Some(problem);
+                }
             }
             _ => {}
         }
@@ -729,6 +733,22 @@ fn kept_error(i18n: &crate::i18n::I18n, e: String, thumb: bool) -> String {
 mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::loader::Msg;
+
+    /// #130: a saved key that does not open, after another window changed the master password:
+    /// the password asked first, not the server manager on an empty list; the message stays.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn key_failed_after_a_master_password_changed_elsewhere() {
+        if own_folder("messages::tests::key_failed_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("msg-elsewhere");
+        let dir = h.app.dir.clone();
+        let mut r: Result<crate::source::Listing, crate::source::Error> = Err(("error-key-failed", "no key".to_string()));
+        h.app.listing_error(&dir, &mut r);
+        crate::server_manager::password_asked(&h);
+        assert!(matches!(r, Err(("error-key-failed", _))), "said as shown in the server manager");
+    }
 
     /// Audit 4.16: the errors of a video's still are kept as they are, untranslated, in the
     /// thumbnails and the viewer's pictures: the slideshow compares them (`mpv::CANNOT_PLAY`,

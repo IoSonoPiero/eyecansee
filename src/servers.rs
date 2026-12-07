@@ -109,6 +109,14 @@ pub(crate) fn unlock(password: &str) -> Result<(), Option<String>> {
     Ok(())
 }
 
+/// Tests: another window changes the master password to `password`, from the key this window has:
+/// this window keeps its key, which no longer opens the file (#130).
+#[cfg(test)]
+pub(crate) fn changed_in_another_window(password: &str) {
+    let key = Mutex::new(KEY.lock().unwrap().clone());
+    Files { plain: path(), vault: vault_path(), key: &key }.set_password(password).unwrap();
+}
+
 /// Missing file, or encrypted and locked: no servers. Unreadable plain file: set aside as `.bad`,
 /// as for the settings.
 pub(crate) fn load() -> Vec<Saved> {

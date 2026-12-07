@@ -333,7 +333,12 @@ impl Harness {
 
     /// A click of the left button at `at`, the pointer left there.
     pub fn click(&mut self, at: egui::Pos2) {
-        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        self.click_with(at, egui::PointerButton::Primary);
+    }
+
+    /// A click of `button` at `at`, the pointer left there.
+    pub fn click_with(&mut self, at: egui::Pos2, button: egui::PointerButton) {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE };
         self.frame(vec![egui::Event::PointerMoved(at)]);
         self.frame(vec![button(true)]);
         self.frame(vec![button(false)]);

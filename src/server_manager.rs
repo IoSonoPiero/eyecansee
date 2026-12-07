@@ -21,6 +21,22 @@ pub(crate) fn can_save(f: &AddressForm) -> Result<(), Option<&'static str>> {
 }
 
 impl App {
+    /// The server manager (File > Server manager, Edit… of a saved server in the panel, a saved
+    /// key that does not open), `prepare`d (a server chosen, the key's problem); first the master
+    /// password when the saved servers cannot be read: locked, or the master password changed in
+    /// another window, whose old key this window still has (it opened on an empty list, #130).
+    /// `false`: the password asked, the manager not open.
+    pub(crate) fn open_server_manager(&mut self, prepare: impl FnOnce(&mut AddressForm)) -> bool {
+        if crate::servers::locked() || crate::servers::load_now().is_err() {
+            self.ask_master(crate::vault_page::Then::Manager);
+            return false;
+        }
+        let mut f = AddressForm::manager();
+        prepare(&mut f);
+        self.server_manager = Some(f);
+        true
+    }
+
     pub(crate) fn server_manager_window(&mut self, ctx: &egui::Context) {
         let Some(mut f) = self.server_manager.clone() else { return };
         // In a field Esc reaches the window; elsewhere it arrives as `answer`.
@@ -160,6 +176,30 @@ impl App {
             None => {}
         }
     }
+}
+
+/// Tests: the app on a folder, one saved server ("Home NAS") encrypted and unlocked here, in the
+/// panel, then the master password changed in another window: this window's key no longer opens
+/// the file (#130).
+#[cfg(test)]
+pub(crate) fn changed_elsewhere(name: &str) -> crate::audit_family_1::Harness {
+    let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["a.jpg"]));
+    let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
+    crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+    crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+    h.app.saved_servers = crate::servers::load();
+    crate::servers::changed_in_another_window("Un-altra-frase-lunga-per-il-NAS-2026");
+    for _ in 0..10 {
+        h.frame(Vec::new());
+    }
+    h
+}
+
+/// Tests: the master password asked, the server manager not open (on an empty list).
+#[cfg(test)]
+pub(crate) fn password_asked(h: &crate::audit_family_1::Harness) {
+    let servers = h.app.server_manager.as_ref().map(|f| f.servers.len());
+    assert!(h.app.unlock.is_some() && servers.is_none(), "opened with {servers:?} servers, not asking the new master password");
 }
 
 #[cfg(test)]
@@ -314,24 +354,9 @@ mod tests {
         if own_folder("server_manager::tests::server_manager_after_a_master_password_changed_elsewhere") {
             return;
         }
-        let mut h = Harness::new(&folder("srv-elsewhere", &["a.jpg"]));
-        let nas = crate::servers::Saved { name: "nas".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
-        crate::servers::save(std::slice::from_ref(&nas)).unwrap();
-        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
-        let vault = std::path::PathBuf::from(crate::servers::file());
-        let ours = std::fs::read(&vault).unwrap();
-        // The other window: the same servers sealed with its new password; this one keeps the old key.
-        crate::servers::set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
-        let theirs = std::fs::read(&vault).unwrap();
-        std::fs::write(&vault, &ours).unwrap();
-        crate::servers::unlock("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
-        std::fs::write(&vault, &theirs).unwrap();
-        for _ in 0..10 {
-            h.frame(Vec::new());
-        }
+        let mut h = super::changed_elsewhere("srv-elsewhere");
         let ctx = h.ctx.clone();
         h.app.run(&ctx, crate::actions::Act::Servers);
-        let servers = h.app.server_manager.as_ref().map(|f| f.servers.len());
-        assert!(h.app.unlock.is_some() && servers.is_none(), "opened with {servers:?} servers, not asking the new master password");
+        super::password_asked(&h);
     }
 }

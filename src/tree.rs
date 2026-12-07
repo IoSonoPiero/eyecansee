@@ -273,9 +273,7 @@ impl App {
             }
         }
         if let Some(i) = edit {
-            let mut f = crate::address::AddressForm::manager();
-            f.choose(Some(i));
-            self.server_manager = Some(f);
+            self.open_server_manager(|f| f.choose(Some(i)));
         }
         tree
     }
@@ -695,6 +693,26 @@ mod tests {
 
     use super::{DRAWN, Focus};
     use crate::devices::Device;
+
+    /// #130: Edit… of a saved server in the panel, after another window changed the master
+    /// password: the password asked first, not the server manager on an empty list.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn edit_after_a_master_password_changed_elsewhere() {
+        use crate::audit_family_1::own_folder;
+        if own_folder("tree::tests::edit_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("tree-elsewhere");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &crate::audit_family_1::Harness, text: &str| h.painted.iter().find(|(s, _)| s == text).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{text:?} not painted"));
+        let row = at(&h, "Home NAS");
+        h.click_with(row, egui::PointerButton::Secondary);
+        let edit = at(&h, &h.app.i18n.t("srv-edit"));
+        h.click(edit);
+        crate::server_manager::password_asked(&h);
+    }
 
     fn disk(path: &str, internal: bool) -> Device {
         Device { name: "Stick".into(), path: path.into(), phone: false, serial: None, block: None, internal }
