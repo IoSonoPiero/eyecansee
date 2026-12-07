@@ -125,33 +125,35 @@ pub const OCCT: Option<Component> = Some(Component {
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
 /// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
-/// 8193-2 is engine 1.1 (commit e7e9fa05), which also tells the sizes of the pages; 8193-1 (engine
-/// 1.0) stays in the release for the copies that use it.
+/// Until a published version turns PDFs on, there is one engine, "1.0", rewritten in place in the
+/// release when it changes (Piero, 7/12/2026: versions start with the release that has PDFs); a test
+/// copy that has it already gets the new one once its `pdf-engine-8193-1` folder is removed. Today
+/// it is engine 1.2 of the protocol (commit 60ca4ad8: the text of the pages, finding words).
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-2",
+    version: "8193-1",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-1.tar.gz",
     archive: true,
-    sha256: "8e0f3b3fd02e0dfcf4e7fc32187b3acaf9cd4c3eb50f4fe7d9b30389affaa325",
-    size: 7_026_231,
-    shown: "1.1",
+    sha256: "799b8fb0e7b1500b7a84174e8ac0e771560bb1c86042be6f16f0e97535cf6b36",
+    size: 7_113_848,
+    shown: "1.0",
 });
 
-/// The same engine 1.1 on Windows (commit e7e9fa05), with pdfium.dll next to it, built in winvm
-/// by `tools/build-pdf-engine-windows.ps1 -Build 2` (7/12/2026); also "8193-2", so that the name
-/// means one engine on both systems (there was never a Windows 8193-1).
+/// The engine "1.0" on Windows, with pdfium.dll next to it, built in winvm by
+/// `tools/build-pdf-engine-windows.ps1` and rewritten in place like Linux's. Today it is engine 1.1
+/// of the protocol (commit e7e9fa05: no text yet), until 1.2 is built in winvm.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-2",
+    version: "8193-1",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-1.tar.gz",
     archive: true,
     sha256: "4a672905f2981b74aea682c4393fd0153c0b4d64b2bd5678ac571ea8415539fe",
     size: 7_126_940,
-    shown: "1.1",
+    shown: "1.0",
 });
 
 /// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.

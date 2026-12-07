@@ -315,7 +315,7 @@ pub(crate) mod tests {
         }
         // The PDF engine, in the test copy only (#396).
         if cfg!(feature = "pdf") {
-            want.push("Motore PDF 1.1");
+            want.push("Motore PDF 1.0");
         }
         assert_eq!(titles, want);
     }
