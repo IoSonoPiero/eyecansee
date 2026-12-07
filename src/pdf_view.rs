@@ -382,6 +382,31 @@ mod tests {
         assert_eq!(h.app.pdf_status(&b), Some(("frames-page", (3, 3))), "back where it was");
     }
 
+    /// Piero, 7/12: the pages let go (here for being far from the one shown, past `FAR`) keep
+    /// their small copy, to be asked again; back on them it is there at once, until they are
+    /// drawn again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn pages_let_go_keep_their_small_copy() {
+        if own_folder_with("pdf_view::tests::pages_let_go_keep_their_small_copy", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-small", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(14, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && at(a, "b.pdf").is_some(), "the PDF shown");
+        let b = h.app.files()[1].path.clone();
+        let page = |a: &App, p: usize| a.pdf.docs.get(&b).and_then(|o| o.pages.get(&p)).map(|d| (d.picture.is_some(), d.small.is_some(), d.asked));
+        h.until(|a| page(a, 1).is_some_and(|(drawn, small, _)| drawn && small), "page 2 drawn with its small copy");
+        h.key(Key::End);
+        h.until(|a| page(a, 1) == Some((false, true, 0)), "page 2 let go, its small copy kept");
+        h.key(Key::Home);
+        h.frame(Vec::new());
+        assert!(page(&h.app, 1).is_some_and(|(_, small, _)| small), "back on page 2: its small copy");
+        h.until(|a| page(a, 1).is_some_and(|(drawn, _, _)| drawn), "page 2 drawn again");
+    }
+
     /// #396: without the PDF engine a PDF is in the grid all the same, with the sign and the
     /// download badge in place of its thumbnail (nothing kept in the cache), and the viewer says
     /// the engine is missing. Once the engine is downloaded (the first-start window, Options >
