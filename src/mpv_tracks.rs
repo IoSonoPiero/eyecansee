@@ -85,7 +85,7 @@ fn telemetry(path: &Path) -> bool {
 
 /// The tracks chosen when the file opens (`video_tracks`), set after mpv's own choice.
 pub(crate) fn set_at_open(mpv: &Mpv, tracks: &[Track], choice: &Choice) {
-    let sub = crate::video_tracks::subtitle_at_open(tracks, &choice.subtitles, &choice.app);
+    let sub = crate::video_tracks::subtitle_at_open(tracks, &choice.subtitles, choice.audio.as_deref(), &choice.app);
     set(mpv, "sid", sub);
     if let Some(audio) = crate::video_tracks::audio_at_open(tracks, choice.audio.as_deref()) {
         set(mpv, "aid", Some(audio));

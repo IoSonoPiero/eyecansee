@@ -70,7 +70,7 @@ impl App {
         if crate::decode::is_audio(path) || tracks.is_empty() {
             return;
         }
-        let toggled = toggled(&tracks, p.subtitle(), &self.remembered_subtitles(), self.i18n.code);
+        let toggled = toggled(&tracks, p.subtitle(), &self.remembered_subtitles(), self.settings.audio_lang.as_deref(), self.i18n.code);
         let path = path.to_string();
         let now = ctx.input(|i| i.time);
         match toggled {

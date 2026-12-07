@@ -594,7 +594,7 @@ fn add_late(mpv: &Mpv, shared: &Shared, files: Vec<(PathBuf, Beside)>, choice: &
         st.beside.clone()
     };
     let tracks = crate::mpv_tracks::read(mpv, &all);
-    if mpv.property::<i64>("current-tracks/sub/id", FORMAT_INT64).is_none() && let Some(id) = crate::video_tracks::subtitle_at_open(&tracks, &choice.subtitles, &choice.app) {
+    if mpv.property::<i64>("current-tracks/sub/id", FORMAT_INT64).is_none() && let Some(id) = crate::video_tracks::subtitle_at_open(&tracks, &choice.subtitles, choice.audio.as_deref(), &choice.app) {
         log!("video: subtitles {id} copied, on");
         let _ = mpv.command(&["set", "sid", &id.to_string()]);
     }
