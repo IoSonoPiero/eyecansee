@@ -2,7 +2,8 @@
 //! EyeCanSee does, with a picture of it, Back and Next to see the others, a link to the guide's
 //! page and "Don't show at startup". On by default, also for who updates from an older version
 //! (the key missing from `settings.json`); off from the box or from Options > General, until
-//! turned on there again. The next start shows the tip after the last one seen.
+//! turned on there again. The next start shows the tip after the last one seen. None while an
+//! update waits for its red button (`may_open`).
 //!
 //! Keep them true: a change to a feature a tip names (a key, a menu, a window, a picture) changes
 //! the tip in the same commit, `locales/*.ftl` and its picture (`tools/shots/tips/<key>.txt`, in
@@ -98,6 +99,15 @@ pub(crate) fn today() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400)
 }
 
+/// Whether a tip may be open (UP1, Piero, 7/12): not with an update waiting for the red button
+/// "Install … and restart". The tip's window is modal: egui keeps every click outside it from
+/// what is under it, the button too, which then did nothing. With an update ready no tip opens,
+/// and one already open closes by itself when the update arrives (a few seconds after the start,
+/// once downloaded), so the button answers the first click.
+pub(crate) const fn may_open(update_ready: bool) -> bool {
+    !update_ready
+}
+
 /// The tip to show at startup: tips on, none shown yet today, and EyeCanSee started on its own
 /// (not to open a file or a folder another program passed, which the window would cover).
 pub(crate) fn at_start(s: &Settings, today: u64, opened_with_address: bool) -> Option<usize> {
@@ -191,7 +201,8 @@ impl App {
         #[cfg(feature = "shots")]
         let opened_with_address = opened_with_address && !crate::shots::active();
         let day = today();
-        let i = at_start(&self.settings, day, opened_with_address);
+        // At the start the update is not there yet (`may_open`): it comes once downloaded.
+        let i = at_start(&self.settings, day, opened_with_address).filter(|_| may_open(self.update.is_some()));
         self.tip = i.map(Open::new);
         if let Some(i) = i {
             log!("tips: showing {}", TIPS[i].key);
@@ -206,8 +217,12 @@ impl App {
         self.tip = Some(Open::new(i));
     }
 
-    /// The tip's window, while open.
+    /// The tip's window, while open; closed by itself when an update is ready (`may_open`).
     pub(crate) fn tip_window(&mut self, ctx: &egui::Context) {
+        if self.tip.is_some() && !may_open(self.update.is_some()) {
+            log!("tips: closed, an update is ready to install");
+            self.tip = None;
+        }
         let Some(open) = &mut self.tip else { return };
         let (i, lang) = (open.i, self.i18n.code);
         if open.loaded != Some(lang) {
@@ -419,6 +434,13 @@ mod tests {
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(at_start(&back, 20_000, false), None);
         assert_eq!(at_start(&Settings { tips: true, ..back }, 20_000, false), Some(0));
+    }
+
+    /// UP1 (Piero, 7/12): no tip while an update waits for its red button.
+    #[test]
+    fn no_tip_with_an_update_ready() {
+        assert!(may_open(false));
+        assert!(!may_open(true), "a tip over the red button of the update");
     }
 
     /// Not over a file or folder opened from another program.
@@ -682,6 +704,39 @@ mod tests {
         h.frame(Vec::new());
         h.frame(Vec::new());
         assert_eq!(after_hook(&mut h), 2, "once the tip is on top, egui keeps the click from what is behind");
+    }
+
+    /// UP1 (Piero, 7/12, winvm after 0.78.0): the update arrives a few seconds after the start,
+    /// with the tip already open; the tip is modal, and the red button "Install … and restart"
+    /// under it did nothing however often clicked. The tip closes by itself when the update
+    /// arrives, and the first click on the button installs (here a file refused: the refusal says
+    /// the click arrived).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_tip_closes_when_an_update_is_ready() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tips::tests::the_tip_closes_when_an_update_is_ready") {
+            return;
+        }
+        let dir = folder("tip-update", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.app.tip_show(0);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(h.app.tip.is_some(), "the tip open before the update");
+        h.app.update = Some(crate::update::tests::refused_ready(&dir));
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        assert!(h.app.tip.is_none(), "the tip stayed over the red button");
+        h.frame(Vec::new());
+        let text = h.app.i18n.t_args("update-install", &[("version", "9.9.9")]);
+        let at = h.painted.iter().find(|(t, _)| *t == text).unwrap_or_else(|| panic!("no red button {text:?}")).1.center();
+        let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![click(true)]);
+        h.frame(vec![click(false)]);
+        h.frame(Vec::new());
+        assert!(h.app.update.is_none() && h.app.error.is_some(), "the first click on the red button did not arrive");
     }
 
     /// #311: Back, Next and Close are one row of buttons, Close highlighted when the tip opens.

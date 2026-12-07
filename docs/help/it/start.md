@@ -52,7 +52,7 @@ Al primo avvio del giorno una finestra mostra un suggerimento: una cosa che EyeC
 - **Chiudi** (o **Invio** o **Esc**) chiude la finestra. Finché è aperta, gli altri tasti non arrivano alla griglia dietro (**F1** apre comunque questa guida).
 - **Non mostrare più all'avvio** ferma i suggerimenti. Per riaverli, spunta **Mostra un suggerimento all'avvio** in **Strumenti > Opzioni… > Generale** (vedi [Opzioni](options.md)).
 
-I suggerimenti non compaiono quando un altro programma avvia EyeCanSee per aprire un'immagine o una cartella.
+I suggerimenti non compaiono quando un altro programma avvia EyeCanSee per aprire un'immagine o una cartella, né mentre una versione nuova aspetta di essere installata: un suggerimento già aperto si chiude da solo quando compare il pulsante rosso **Installa la … e riavvia**, così il pulsante risponde al primo clic (vedi [Aggiornamenti](updates.md)).
 
 ## Una copia delle tue foto
 

@@ -185,7 +185,7 @@ impl App {
     /// window back; then, after Done on the first start, the tip of the day (Piero, 22/11).
     fn first_start_closed(&mut self, how: crate::first_start::How) {
         let Some(open) = self.first_start.take() else { return };
-        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today());
+        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
         if let Some(i) = tip {

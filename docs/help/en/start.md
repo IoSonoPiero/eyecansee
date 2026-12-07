@@ -52,7 +52,7 @@ The first time EyeCanSee starts each day, a window shows a tip: one thing EyeCan
 - **Close** (or **Enter** or **Esc**) closes the window. While it is open, the other keys do not reach the grid behind it (**F1** still opens this guide).
 - **Don't show at startup** stops the tips. To have them back, tick **Show a tip at startup** in **Tools > Options… > General** (see [Options](options.md)).
 
-The tips do not appear when another program starts EyeCanSee to open a picture or a folder.
+The tips do not appear when another program starts EyeCanSee to open a picture or a folder, nor while a new version waits to be installed: a tip already open closes by itself when the red **Install … and restart** button appears, so the button answers the first click (see [Updates](updates.md)).
 
 ## A copy of your photos
 

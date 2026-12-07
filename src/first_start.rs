@@ -198,10 +198,12 @@ pub(crate) fn close_text(pressed: bool, offers: bool) -> &'static str {
 /// today, so the next day brings the one after it. Only on the first start (the welcome page),
 /// only closed from the last page (`How::Done`: its Skip or Done) and only with the tips on in
 /// the Options (Piero, 22/11, over the decision of 21/11 that kept the first tip for the next
-/// day): closed another way, the tip comes the next day from the first, as `at_start` set.
-pub(crate) fn closed_with_tip(s: &mut Settings, plan: &Plan, how: How, today: u64) -> Option<usize> {
+/// day): closed another way, the tip comes the next day from the first, as `at_start` set. With an
+/// update ready to install (`update_ready`) no tip, and none marked as seen (`tips::may_open`).
+pub(crate) fn closed_with_tip(s: &mut Settings, plan: &Plan, how: How, today: u64, update_ready: bool) -> Option<usize> {
     closed(s, plan);
-    let i = (how == How::Done && s.tips && plan.pages.contains(&Page::Welcome)).then(|| s.tip_next % crate::tips::TIPS.len())?;
+    let due = how == How::Done && s.tips && crate::tips::may_open(update_ready) && plan.pages.contains(&Page::Welcome);
+    let i = due.then(|| s.tip_next % crate::tips::TIPS.len())?;
     crate::tips::seen(s, i, today);
     Some(i)
 }
@@ -561,7 +563,7 @@ mod tests {
     /// With `address`, started with a file.
     fn start(s: &mut Settings, day: u64, how: How, address: bool) -> (bool, Option<usize>) {
         match at_start(s, ALL, address, day) {
-            Some(plan) => (true, closed_with_tip(s, &plan, how, day)),
+            Some(plan) => (true, closed_with_tip(s, &plan, how, day, false)),
             None => (false, crate::tips::at_start(s, day, address).inspect(|&i| crate::tips::seen(s, i, day))),
         }
     }
@@ -624,7 +626,21 @@ mod tests {
     fn no_tip_after_the_addons_page_alone() {
         let mut s = Settings { welcome_seen: true, ..Settings::default() };
         let alone = Plan { pages: vec![Page::Addons], addons: vec!["pdf"], updates: Vec::new() };
-        assert_eq!(closed_with_tip(&mut s, &alone, How::Done, DAY), None);
+        assert_eq!(closed_with_tip(&mut s, &alone, How::Done, DAY, false), None);
+    }
+
+    /// UP1 (Piero, 7/12): Done on the first start with an update ready to install brings no tip,
+    /// which would keep the clicks from its red button; none is marked as seen, so the next day
+    /// brings the first one.
+    #[test]
+    fn no_tip_after_the_window_with_an_update_ready() {
+        let mut s = Settings::default();
+        let plan = at_start(&mut s, ALL, false, DAY).unwrap();
+        assert_eq!(closed_with_tip(&mut s, &plan, How::Done, DAY, true), None, "a tip over the red button");
+        assert!(s.welcome_seen, "the window remembered as closed");
+        assert_eq!(s.tip_next, 0, "a tip not shown marked as seen");
+        assert_eq!(crate::tips::at_start(&s, DAY, false), None, "no tip later the same day");
+        assert_eq!(crate::tips::at_start(&s, DAY + 1, false), Some(0), "the first tip, the next day");
     }
 
     /// Audit C.4: reading an add-on's place costs (FFmpeg: `ffmpeg -decoders`, before the window),
