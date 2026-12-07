@@ -4,7 +4,7 @@ The grid shows what is in the open folder: first the ![..](icon://color-up) **..
 
 ## What you see in the grid
 
-- ![Folder](icon://color-folder) **Folders**, by name.
+- ![Folder](icon://color-folder) **Folders**, by name (by date when the files are sorted by date).
 - **Photos**, each in its own tile with its name under it.
 - **Videos**, with a frame of the video and the ![Video](icon://color-video) sign in the corner. See [Playing videos](video.md).
 - **Audio files**, with their cover and the ![Audio](icon://color-audio) sign, or a musical note when they have no cover.
@@ -29,7 +29,7 @@ When you enter a folder, nothing is selected: the first arrow you press selects 
 
 The drop-down list next to the address bar chooses the order: **Name**, **Date modified**, **Size** or **Type** (the file extension). The button next to it reverses the order: ![Ascending order](icon://arrow-up-narrow-wide) **Ascending order** or ![Descending order](icon://arrow-down-wide-narrow) **Descending order**. The same choices are in **View > Sort by**.
 
-Folders always come first, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
+Folders always come first. They are sorted by name, or by date when you choose **Date modified**, in the same direction as the files; folders without a date (some phones and servers do not give one) come after the others, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
 
 ## Which files to show
 

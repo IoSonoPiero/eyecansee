@@ -69,6 +69,7 @@ impl App {
             });
             let new = Listing {
                 dirs: l.dirs.iter().filter(|d| !gone.contains(d.as_str())).cloned().collect(),
+                dir_dates: l.dir_dates.iter().filter(|(d, _)| !gone.contains(d.as_str())).map(|(d, m)| (d.clone(), m.clone())).collect(),
                 files: l.files.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 trash,
                 leftovers: Vec::new(),
@@ -340,7 +341,7 @@ pub(crate) fn arrival(kept: Option<&Result<Listing, String>>, new: &Listing, sel
 /// The same listing, item by item.
 fn same(a: &Listing, b: &Listing) -> bool {
     let files = |x: &[File], y: &[File]| x.len() == y.len() && x.iter().zip(y).all(|(f, g)| f.path == g.path && f.size == g.size && f.modified == g.modified);
-    a.dirs == b.dirs && files(&a.files, &b.files) && a.trash == b.trash && files(&a.leftovers, &b.leftovers) && files(&a.trashed, &b.trashed) && a.unseen == b.unseen
+    a.dirs == b.dirs && a.dir_dates == b.dir_dates && files(&a.files, &b.files) && a.trash == b.trash && files(&a.leftovers, &b.leftovers) && files(&a.trashed, &b.trashed) && a.unseen == b.unseen
 }
 
 /// Where the files of `old` are in `new` (positions among the images): every file still there,
@@ -362,7 +363,7 @@ fn left_inside(dir: &str, path: &str) -> bool {
 }
 
 /// The item of `path` in a listing: folders first, then files.
-fn place(l: &Listing, path: &str) -> Option<usize> {
+pub(crate) fn place(l: &Listing, path: &str) -> Option<usize> {
     l.dirs.iter().position(|d| d == path).or_else(|| l.files.iter().position(|f| f.path == path).map(|j| l.dirs.len() + j))
 }
 

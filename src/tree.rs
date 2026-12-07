@@ -539,7 +539,8 @@ impl App {
         match self.listings.get(dir) {
             Some(Ok(listing)) => {
                 let mut size = None;
-                for child in rows_under(&listing.dirs, dir, &self.dir) {
+                let by_date = self.settings.sort_by == crate::settings::SortBy::Date;
+                for child in rows_under(&listing.dirs, dir, &self.dir, by_date) {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
                     if self.base == "/" && crate::shots::tree_hides(dir, &child) {
@@ -668,8 +669,14 @@ fn next_on_path(dir: &str, open: &str) -> String {
 /// ".cache/": the way down to the folder in use shows as through any other, AN). Not a folder
 /// listed in other capitals (an address typed on Windows). The trash of a folder, which the listing
 /// leaves out too, is a row only while it is open (Q59), named as the trash (`tree_body`).
-fn rows_under(dirs: &[String], dir: &str, open: &str) -> Vec<String> {
+/// `by_date`: `dirs` in the grid's order by date, put back by name here.
+fn rows_under(dirs: &[String], dir: &str, open: &str, by_date: bool) -> Vec<String> {
     let mut rows = dirs.to_vec();
+    // The tree keeps its folders by name, also while the grid has them by date (Piero, 7/12:
+    // the sorting is the grid's).
+    if by_date {
+        rows.sort_by(|a, b| source::natural(a, b));
+    }
     let inside = open.len() > dir.len() && open.starts_with(dir);
     // Name against name: whole paths would go through the folder they share at every one listed.
     let listed = |name: &str| dirs.iter().any(|d| d.strip_prefix(dir).is_some_and(|n| source::same_name(n, name)));
@@ -870,7 +877,7 @@ mod tests {
     #[test]
     fn a_folder_left_out_on_the_way_is_a_row() {
         let dirs = ["home/me/b/".to_string(), "home/me/Z/".to_string()];
-        let rows = |open: &str| super::rows_under(&dirs, "home/me/", open);
+        let rows = |open: &str| super::rows_under(&dirs, "home/me/", open, false);
         assert_eq!(rows("home/me/.cache/x/"), ["home/me/.cache/", "home/me/b/", "home/me/Z/"]);
         assert_eq!(rows("home/me/.cache/"), ["home/me/.cache/", "home/me/b/", "home/me/Z/"]);
         // Not listed for another reason (made a moment ago): between its neighbours, or last.
@@ -887,8 +894,11 @@ mod tests {
         assert_eq!(rows(&trash), [trash.as_str(), "home/me/b/", "home/me/Z/"]);
         assert_eq!(rows(&format!("{trash}old/")), [trash.as_str(), "home/me/b/", "home/me/Z/"]);
         // The root of the source ("").
-        assert_eq!(super::rows_under(&["home/".to_string()], "", ".hidden/x/"), [".hidden/", "home/"]);
-        assert_eq!(super::rows_under(&[], "", "srv/"), ["srv/"]);
+        assert_eq!(super::rows_under(&["home/".to_string()], "", ".hidden/x/", false), [".hidden/", "home/"]);
+        assert_eq!(super::rows_under(&[], "", "srv/", false), ["srv/"]);
+        // The grid sorted by date: the tree by name all the same, the way in its place.
+        let by_date = ["home/me/Z/".to_string(), "home/me/b/".to_string()];
+        assert_eq!(super::rows_under(&by_date, "home/me/", "home/me/c 2/", true), ["home/me/b/", "home/me/c 2/", "home/me/Z/"]);
     }
 
     #[test]

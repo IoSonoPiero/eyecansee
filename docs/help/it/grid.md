@@ -4,7 +4,7 @@ La griglia mostra cosa c'è nella cartella aperta: prima la cella ![..](icon://c
 
 ## Cosa si vede nella griglia
 
-- ![Cartella](icon://color-folder) Le **cartelle**, in ordine di nome.
+- ![Cartella](icon://color-folder) Le **cartelle**, in ordine di nome (di data quando i file sono ordinati per data).
 - Le **foto**, ognuna nella sua casella con il nome sotto.
 - I **video**, con un fotogramma del video e il simbolo ![Video](icon://color-video) nell'angolo. Vedi [Riprodurre i video](video.md).
 - I **file audio**, con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota musicale se non hanno copertina.
@@ -29,7 +29,7 @@ Entrando in una cartella non è selezionato niente: la prima freccia che premi s
 
 La tendina accanto alla barra degli indirizzi sceglie l'ordine: **Nome**, **Data di modifica**, **Dimensione** o **Tipo** (l'estensione del file). Il pulsante accanto inverte l'ordine: ![Ordine crescente](icon://arrow-up-narrow-wide) **Ordine crescente** o ![Ordine decrescente](icon://arrow-down-wide-narrow) **Ordine decrescente**. Le stesse scelte sono in **Visualizza > Ordina per**.
 
-Le cartelle vengono sempre prima, in ordine di nome. I nomi sono ordinati senza distinguere maiuscole e minuscole e con i numeri secondo il loro valore: `foto2` viene prima di `foto10`, e `foto.jpg` prima di `foto (2).jpg`. A parità di data, dimensione o tipo, i file sono in ordine di nome. Ordinando per data, i file senza data vanno in fondo. EyeCanSee si ricorda la scelta.
+Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando scegli **Data di modifica**, nella stessa direzione dei file; le cartelle senza data (alcuni telefoni e server non la danno) vanno dopo le altre, in ordine di nome. I nomi sono ordinati senza distinguere maiuscole e minuscole e con i numeri secondo il loro valore: `foto2` viene prima di `foto10`, e `foto.jpg` prima di `foto (2).jpg`. A parità di data, dimensione o tipo, i file sono in ordine di nome. Ordinando per data, i file senza data vanno in fondo. EyeCanSee si ricorda la scelta.
 
 ## Quali file mostrare
 

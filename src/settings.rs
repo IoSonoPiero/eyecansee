@@ -206,7 +206,8 @@ pub enum ThemeChoice {
     Dark,
 }
 
-/// Sort order of the images in the grid (folders stay sorted by name).
+/// Sort order of the grid. Folders always come before the files: by date with `Date` (those
+/// without a date after the others, among them by name), by name with the others (Piero, 7/12).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SortBy {

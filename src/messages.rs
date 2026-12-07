@@ -233,7 +233,7 @@ impl App {
             let show = self.settings.show;
             l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
             l.files.retain(|f| show.allows(&f.path));
-            l.sort_files(self.settings.sort_by, self.settings.sort_desc);
+            l.sort_items(self.settings.sort_by, self.settings.sort_desc);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {

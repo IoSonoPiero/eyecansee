@@ -411,26 +411,27 @@ impl App {
     }
 
     /// Changes the sort order: re-sorts the listings already read and restarts from the current
-    /// folder (thumbnails and selection are by position), keeping the same image selected. From
+    /// folder (thumbnails and selection are by position), keeping the same item selected (a
+    /// folder too: sorted by date the folders move as well, Piero 7/12). From
     /// the viewer, the viewer stays on its image, with its zoom and turns not saved: they went to
     /// the image sorted into its place, and Save wrote that one turned (audit 1.5, #198).
     pub(crate) fn set_sort(&mut self, by: settings::SortBy, desc: bool) {
         self.settings.sort_by = by;
         self.settings.sort_desc = desc;
         self.settings.save();
-        let selected = self.cursor.then(|| self.selected.checked_sub(self.listing_dirs())).flatten();
-        let path = selected.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
+        let path = self.cursor.then(|| self.item_path(self.selected)).flatten();
         let viewed = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         let view = (self.turn, self.zoom);
         for l in self.listings.values_mut().flatten() {
-            l.sort_files(by, desc);
+            l.sort_items(by, desc);
         }
         self.filter_sorted();
         self.set_dir(self.dir.clone());
         if let Some(path) = path
-            && let Some(i) = self.files().iter().position(|f| f.path == path)
+            && let Some(Ok(l)) = self.listings.get(&self.dir)
+            && let Some(i) = crate::listing::place(l, &path)
         {
-            self.selected = self.listing_dirs() + i;
+            self.selected = i;
             self.cursor = true;
             self.scroll_to_selected = true;
         }
@@ -451,6 +452,7 @@ impl App {
     }
 
     /// Number of subfolders of the current folder (they come before the images).
+    #[cfg(test)]
     pub(crate) fn listing_dirs(&self) -> usize {
         match self.listings.get(&self.dir) {
             Some(Ok(l)) => l.dirs.len(),
@@ -558,6 +560,39 @@ mod tests {
         assert!(h.app.listings.contains_key(&sub), "F5 forgot a folder that is not the one open");
         assert!(!h.app.listings.contains_key(&h.app.dir), "F5 kept the folder open as it was");
         h.until(|a| a.listings.contains_key(&a.dir), "the folder listed again");
+    }
+
+    /// Sorted by date the folders move too (Piero, 7/12): a folder selected stays selected in its
+    /// new place, as an image does; it lost the selection, and by position it would have been
+    /// another folder. The files always after the folders.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_selected_follows_the_sort_by_date() {
+        use crate::settings::SortBy;
+        if crate::audit_family_1::own_folder("navigation::tests::a_folder_selected_follows_the_sort_by_date") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("sort-dirs", &["a.png"]);
+        for (name, year) in [("a", 2020), ("b", 2024), ("c", 2022)] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            let at = jiff::civil::date(year, 1, 1).at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+            std::fs::File::open(dir.join(name)).unwrap().set_modified(std::time::SystemTime::from(at.timestamp())).unwrap();
+        }
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.app.set_sort(SortBy::Name, false);
+        h.until(|a| a.files().len() == 1 && a.listing_dirs() == 3, "the folder listed");
+        let names = |h: &crate::audit_family_1::Harness| (0..4).filter_map(|i| h.app.item_path(i)).map(|p| crate::source::name(&p).trim_end_matches('/').to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&h), ["a", "b", "c", "a.png"]);
+        (h.app.selected, h.app.cursor) = (1, true);
+        h.app.set_sort(SortBy::Date, false);
+        assert_eq!(names(&h), ["a", "c", "b", "a.png"]);
+        assert_eq!((h.app.selected, h.app.cursor), (2, true), "b/ not selected after the sort by date");
+        h.app.set_sort(SortBy::Date, true);
+        assert_eq!(names(&h), ["b", "c", "a", "a.png"]);
+        assert_eq!((h.app.selected, h.app.cursor), (0, true), "b/ not selected in descending order");
+        h.app.set_sort(SortBy::Size, true);
+        assert_eq!(names(&h), ["a", "b", "c", "a.png"], "by size the folders by name again");
+        assert_eq!(h.app.selected, 1);
     }
 
     /// #206: the folder reopened back on a place: the last one visited from the row clicked,
