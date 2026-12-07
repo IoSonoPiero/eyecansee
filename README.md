@@ -141,6 +141,15 @@ The recommended way: the [Microsoft Store](https://apps.microsoft.com/detail/9PK
 
 As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), either run the installer (`-setup.exe`: Start menu entry, optional desktop shortcut, EyeCanSee in Default apps and in "Open with" for every type it opens, removal from Settings, no administrator rights needed) or download the zip, extract the whole folder anywhere and run `eyecansee.exe` (it needs the files next to it). These files are not signed with a Windows certificate, so Windows may warn you the first time: click **More info**, then **Run anyway**. They update themselves (see [Updates](#updates)).
 
+With [Scoop](https://scoop.sh), from the developer's own bucket, which installs the same zip as the release, checked with its SHA-256:
+
+```pwsh
+scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
+scoop install iosonopiero/eyecansee
+```
+
+Update it with `scoop update eyecansee`.
+
 ### Linux
 
 #### Flatpak
