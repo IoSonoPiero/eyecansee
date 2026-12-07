@@ -119,6 +119,49 @@ fn uri_list(files: &[PathBuf]) -> String {
     s
 }
 
+/// `path` as Windows programs read it in `CF_HDROP`: backslashes, and no `\\?\` in front
+/// (`Store::local_file` gives it; File Explorer copied without it, 2/12), a network share's
+/// `\\?\UNC\` back to `\\`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn hdrop_path(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else {
+        path.strip_prefix(r"\\?\").map_or_else(|| path.clone(), str::to_string)
+    }
+}
+
+/// The `CF_HDROP` block of `paths`: a `DROPFILES` (where the list starts, no point, wide
+/// characters), then each path in UTF-16 with its zero, and one more zero at the end.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
+    // pFiles (u32), pt (two i32), fNC and fWide (BOOL, i32 each).
+    const HEAD: u32 = 20;
+    let mut b = Vec::new();
+    for v in [HEAD, 0, 0, 0, 1] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    for p in paths {
+        for u in p.encode_utf16().chain([0]) {
+            b.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    b.extend_from_slice(&[0, 0]);
+    b
+}
+
+/// Pixels of 32 bits (blue, green, red, alpha) made opaque when every alpha is 0: Windows gives
+/// photo thumbnails so, and beside the pointer they would not show (#382).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn opaque_without_alpha(pixels: &mut [u8]) {
+    if pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p[3] = 255;
+        }
+    }
+}
+
 /// For egui, once the system took the drag: the left button let go at `pos` (the system took
 /// the real release; without it egui thinks the button held until the next click, 1/12 P1),
 /// then the pointer gone, as it is out of the window.
@@ -318,6 +361,38 @@ mod tests {
         assert_eq!(got, vec![dir.join("a.png"), dir.join("sub")]);
         let server = crate::source::open("ftp://me:x@127.0.0.1:9/album/").unwrap();
         assert!(local_files(&server.op, &["album/a.png".to_string()]).is_none(), "a server's file handed over");
+    }
+
+    /// #382 on Windows: the paths in `CF_HDROP` without `\\?\`, a share as `\\server`.
+    #[test]
+    fn the_paths_windows_programs_read() {
+        assert_eq!(super::hdrop_path(r"\\?\C:\Users\me\Trip #2 (sea)\è.jpg"), r"C:\Users\me\Trip #2 (sea)\è.jpg");
+        assert_eq!(super::hdrop_path(r"\\?\UNC\nas\photos\a.png"), r"\\nas\photos\a.png");
+        assert_eq!(super::hdrop_path("C:/Users/me/Album"), r"C:\Users\me\Album");
+        assert_eq!(super::hdrop_path(r"D:\a b.png"), r"D:\a b.png");
+    }
+
+    /// #382 on Windows: `DROPFILES` (list at byte 20, wide characters), then each path in UTF-16
+    /// with its zero, and a last zero.
+    #[test]
+    fn the_list_windows_programs_read() {
+        let b = super::hdrop_bytes(&["C:\\è".to_string(), "D:\\🐝".to_string()]);
+        let head: Vec<u32> = b[..20].chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(head, [20, 0, 0, 0, 1]);
+        let wide: Vec<u16> = b[20..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let want: Vec<u16> = "C:\\è\0D:\\🐝\0\0".encode_utf16().collect();
+        assert_eq!(wide, want);
+    }
+
+    /// #382 on Windows: a thumbnail without transparency made opaque; one with it left as it is.
+    #[test]
+    fn a_thumbnail_that_shows() {
+        let mut photo = vec![10, 20, 30, 0, 40, 50, 60, 0];
+        super::opaque_without_alpha(&mut photo);
+        assert_eq!(photo, [10, 20, 30, 255, 40, 50, 60, 255]);
+        let mut icon = vec![10, 20, 30, 0, 40, 50, 60, 128];
+        super::opaque_without_alpha(&mut icon);
+        assert_eq!(icon, [10, 20, 30, 0, 40, 50, 60, 128]);
     }
 
     /// #382: the release given to egui at the last position, then the pointer gone.
