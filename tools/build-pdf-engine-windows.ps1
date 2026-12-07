@@ -62,9 +62,17 @@ foreach ($f in $Engine, "pdfium.dll") {
 $pdfiumLicences = @(Get-ChildItem "$B\pdfium\licenses" -File | Sort-Object Name)
 # 18 on 8193 (pdfium.txt and 17 of what it contains): one more or less is a change to read first.
 if ($pdfiumLicences.Count -ne 18) { throw "PDFium has $($pdfiumLicences.Count) licence files, not 18: read them" }
-& "$PSScriptRoot\third-party-licenses.ps1" -Project pdf-engine -Out "$B\crates.txt" -Features "--locked" -Program eyecansee-pdf-engine
+# 91 crates on 7/12/2026: EyeCanSee's minimum of 100 is not the engine's.
+& "$PSScriptRoot\third-party-licenses.ps1" -Project pdf-engine -Out "$B\crates.txt" -Features "--locked" -Program eyecansee-pdf-engine -MinCrates 60
 if (-not (Test-Path "$B\crates.txt")) { throw "the crates' licences were not made" }
-$meta = cargo metadata --format-version 1 --locked --manifest-path pdf-engine\Cargo.toml 2>$null | ConvertFrom-Json
+# "Continue" around cargo: what it writes on stderr ("Downloading crates ...") would stop the script
+# in Windows PowerShell 5.1 even with 2>$null (7/12/2026); its exit code is checked instead.
+$ErrorActionPreference = "Continue"
+$metaText = cargo metadata --format-version 1 --locked --manifest-path pdf-engine\Cargo.toml 2>$null
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($code) { throw "cargo metadata failed with $code" }
+$meta = ($metaText -join "`n") | ConvertFrom-Json
 $interpret = ($meta.packages | Where-Object name -eq "hayro-interpret" | Select-Object -First 1).manifest_path | Split-Path
 # The engine's last commit: the same however the branch is moved on top of others.
 $commit = git log -1 --format=%H -- pdf-engine

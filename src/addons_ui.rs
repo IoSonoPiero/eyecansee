@@ -313,9 +313,9 @@ pub(crate) mod tests {
         if cfg!(all(windows, feature = "magick")) {
             want.push("Formati aggiuntivi 1.0");
         }
-        // The PDF engine, in the test copy only, on Linux for now (#396).
-        if cfg!(all(feature = "pdf", not(windows))) {
-            want.push("Motore PDF 1.0");
+        // The PDF engine, in the test copy only (#396).
+        if cfg!(feature = "pdf") {
+            want.push("Motore PDF 1.1");
         }
         assert_eq!(titles, want);
     }

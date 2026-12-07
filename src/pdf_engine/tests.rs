@@ -17,7 +17,7 @@ fn fake(name: &str, hello: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let script = scratch(name).join("engine");
     let text = format!(
-        "#!/bin/sh\n[ -n \"$1\" ] && exit 0\necho '{hello}'\nwhile read -r cmd a b c; do\n  case $cmd in pages) len=$a;; *) len=$c;; esac\n  path=$(head -c \"$len\")\n  {body}\ndone\n"
+        "#!/bin/sh\n[ -n \"$1\" ] && exit 0\necho '{hello}'\nwhile read -r cmd a b c; do\n  case $cmd in pages|sizes) len=$a;; *) len=$c;; esac\n  path=$(head -c \"$len\")\n  {body}\ndone\n"
     );
     std::fs::write(&script, text).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -33,9 +33,14 @@ fn fake(name: &str, hello: &str, body: &str) -> PathBuf {
     script
 }
 
-/// Answers a count of 3, and a picture of two pixels: red, blue.
+/// Answers a count of 3, a picture of two pixels (red, blue) and the sizes of three pages.
 #[cfg(unix)]
-const GOOD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; esac"#;
+const GOOD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; sizes) printf 'sizes 3\n595 842\n842 595\n0.5 0\n';; esac"#;
+
+/// As engine 1.0 (add-on 8193-1), which does not know `sizes`: it answers what it does not know
+/// with an error and goes on.
+#[cfg(unix)]
+const OLD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; *) echo "error request unknown request \"$cmd $a\\n\"";; esac"#;
 
 fn engine(wait: Duration, idle: Duration) -> &'static Engine {
     Box::leak(Box::new(Engine::new(wait, idle)))
@@ -72,6 +77,45 @@ fn answers_come_back() {
     assert_eq!(image.get_pixel(1, 0).0, [0, 0, 255, 255]);
     // Started once for both.
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn sizes_come_back() {
+    let program = fake("sizes", HELLO, GOOD);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    let size = |width, height| PageSize { width, height };
+    assert_eq!(e.sizes(&program, file).unwrap(), Some(vec![size(595.0, 842.0), size(842.0, 595.0), size(0.5, 0.0)]));
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_older_engine_does_not_know_sizes() {
+    let program = fake("old", HELLO, OLD);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    let pid = e.pid().unwrap();
+    assert_eq!(e.sizes(&program, file), Ok(None));
+    // Still open, and it still answers: not started again.
+    assert_eq!(e.pid(), Some(pid));
+    assert_eq!(e.draw(&program, file, 0, 100).unwrap().dimensions(), (2, 1));
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn wrong_sizes_end_the_engine() {
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    for (name, said) in [("sizes-word", "sizes 2\\n1 2\\nx y\\n"), ("sizes-minus", "sizes 1\\n-1 2\\n"), ("sizes-three", "sizes 1\\n1 2 3\\n"), ("sizes-n", "sizes many\\n")] {
+        let program = fake(name, HELLO, &format!("printf '{said}'"));
+        assert_eq!(e.sizes(&program, file).unwrap_err().0, FAILED, "{name}");
+        assert_eq!(e.pid(), None, "{name}");
+    }
 }
 
 #[cfg(unix)]
@@ -213,22 +257,34 @@ fn engine_errors_become_ids() {
 #[test]
 fn what_the_engine_says_is_read() {
     let (tx, rx) = std::sync::mpsc::channel();
-    let talk: &[u8] = b"eyecansee-pdf-engine 1\npages 4\nimage 1 1 hayro\n\x01\x02\x03\x04error page 9\nimage 2 2 x\n\x00";
+    let talk: &[u8] = b"eyecansee-pdf-engine 1\npages 4\nimage 1 1 hayro\n\x01\x02\x03\x04error page 9\nsizes 2\n595 841.89\n0 0\nsizes 0\nsizes 3\n1 1\n";
     listen(talk, &tx);
     let said: Vec<Said> = rx.try_iter().collect();
     assert!(matches!(said[0], Said::Ready));
     assert!(matches!(said[1], Said::Answer(Answer::Pages(4))));
     assert!(matches!(&said[2], Said::Answer(Answer::Image(i)) if i.as_raw() == &[1, 2, 3, 4]));
     assert!(matches!(&said[3], Said::Error(c, d) if c == "page" && d == "9"));
-    assert!(matches!(&said[4], Said::Gone(why) if why.contains("cut short")));
-    assert_eq!(said.len(), 5);
+    let a4 = [PageSize { width: 595.0, height: 841.89 }, PageSize { width: 0.0, height: 0.0 }];
+    assert!(matches!(&said[4], Said::Answer(Answer::Sizes(s)) if s == &a4));
+    assert!(matches!(&said[5], Said::Answer(Answer::Sizes(s)) if s.is_empty()));
+    assert!(matches!(&said[6], Said::Gone(why) if why.contains("cut short")));
+    assert_eq!(said.len(), 7);
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(&b"eyecansee-pdf-engine 1\nimage 2 2 x\n\x00"[..], &tx);
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(why)) if why.contains("cut short")));
 }
 
 /// A PDF of `n` A4 pages, blank.
 fn blank_pdf(n: usize) -> Vec<u8> {
+    pdf_of(&vec![(595.0, 842.0, 0); n])
+}
+
+/// A PDF of blank pages of these widths and heights in points, and /Rotate.
+fn pdf_of(pages: &[(f32, f32, u32)]) -> Vec<u8> {
+    let n = pages.len();
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + i)).collect();
     let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" "))];
-    objects.extend((0..n).map(|_| "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".to_string()));
+    objects.extend(pages.iter().map(|(w, h, r)| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {r} >>")));
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objects.iter().enumerate() {
@@ -263,5 +319,41 @@ fn pdf_engine_live() {
     std::fs::write(dir.join("junk.pdf"), b"not a PDF").unwrap();
     assert_eq!(e.count(&program, &dir.join("junk.pdf")).unwrap_err().0, "pdf-error-open");
     assert_eq!(e.count(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
+    // The sizes, without drawing: pages of three sizes, two turned.
+    let mixed = dir.join("mixed.pdf");
+    std::fs::write(&mixed, pdf_of(&[(595.0, 842.0, 0), (842.0, 595.0, 0), (595.0, 842.0, 90), (612.5, 1008.25, 270)])).unwrap();
+    let size = |width, height| PageSize { width, height };
+    let want = vec![size(595.0, 842.0), size(842.0, 595.0), size(842.0, 595.0), size(1008.25, 612.5)];
+    assert_eq!(e.sizes(&program, &mixed).unwrap(), Some(want));
+    assert_eq!(e.sizes(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Many pages, through the engine, with the time: the first request opens the file.
+    let many = dir.join("many.pdf");
+    let list: Vec<(f32, f32, u32)> = (0..500).map(|i| (400.0 + (i % 4) as f32 * 100.0, 800.0, if i % 3 == 0 { 90 } else { 0 })).collect();
+    std::fs::write(&many, pdf_of(&list)).unwrap();
+    let t = Instant::now();
+    let sizes = e.sizes(&program, &many).unwrap().unwrap();
+    let first = t.elapsed();
+    let t = Instant::now();
+    assert_eq!(e.sizes(&program, &many).unwrap().unwrap(), sizes);
+    eprintln!("500 pages: sizes in {first:?} (file opened), {:?} again", t.elapsed());
+    let turned = |(i, &(w, h, r)): (usize, &(f32, f32, u32))| if r == 90 { (i, size(h, w)) } else { (i, size(w, h)) };
+    assert!(sizes.iter().copied().enumerate().eq(list.iter().enumerate().map(turned)));
+}
+
+#[test]
+#[ignore = "needs the PDF engine 1.0 (add-on 8193-1): EYECANSEE_PDF_ENGINE_OLD=<its program>"]
+fn pdf_engine_old_live() {
+    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE_OLD").map(PathBuf::from) else {
+        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE_OLD");
+        return;
+    };
+    let dir = scratch("old-live");
+    let pdf = dir.join("two pages.pdf");
+    std::fs::write(&pdf, blank_pdf(2)).unwrap();
+    let e = engine(WAIT, IDLE);
+    assert_eq!(e.sizes(&program, &pdf), Ok(None));
+    assert_eq!(e.count(&program, &pdf).unwrap(), 2);
+    assert_eq!(e.draw(&program, &pdf, 1, 300).unwrap().dimensions(), (212, 300));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

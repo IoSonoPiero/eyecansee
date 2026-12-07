@@ -930,8 +930,8 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = crate::component::addons_with(Some(crate::component::MAGICK_WINDOWS));
-        // And a fifth, the PDF engine, in the test copy on Linux (#396).
-        assert_eq!(addons.len(), if cfg!(all(feature = "pdf", not(windows))) { 5 } else { 4 }, "the four add-ons of Windows");
+        // And a fifth, the PDF engine, in the test copy (#396).
+        assert_eq!(addons.len(), if cfg!(feature = "pdf") { 5 } else { 4 }, "the four add-ons of Windows");
         let (first, last) = (addons[0], addons[addons.len() - 1]);
         let wheel = |dy: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
         for lang in ["en", "it"] {

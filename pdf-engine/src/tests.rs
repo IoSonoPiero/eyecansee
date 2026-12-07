@@ -97,6 +97,38 @@ fn pages_drawn(pages: &mut Pages, dir: &Dir, engine: &str) {
     // The size asked has a ceiling.
     assert_eq!(size(&pages.render(&pdf, 1, u32::MAX)).0, MAX_SIDE);
     assert_eq!(size(&pages.render(&pdf, 1, 0)), (1, 1));
+    sizes_told(pages, dir);
+}
+
+/// The sizes of the pages, without drawing them: as drawn, turned by /Rotate.
+fn sizes_told(pages: &mut Pages, dir: &Dir) {
+    let mixed = [Page(595.0, 842.0, 0, RED), Page(842.0, 595.0, 0, BLUE), Page(595.0, 842.0, 90, RED), Page(612.5, 1008.25, 180, BLUE), Page(200.0, 100.0, 270, RED)];
+    let pdf = dir.file("mixed.pdf", &make_pdf(&mixed));
+    let want = vec![(595.0, 842.0), (842.0, 595.0), (842.0, 595.0), (612.5, 1008.25), (100.0, 200.0)];
+    assert_eq!(pages.sizes(&pdf), Answer::Sizes(want));
+    // The same proportions as the pages drawn.
+    assert_eq!(size(&pages.render(&pdf, 4, 200)), (100, 200));
+    assert!(matches!(pages.sizes(&dir.0.join("missing.pdf")), Answer::Error(Code::Read, _)));
+    let junk = dir.file("junk-sizes.pdf", b"this is not a PDF at all");
+    assert!(matches!(pages.sizes(&junk), Answer::Error(Code::Open, _)));
+}
+
+/// A PDF of `n` pages of four sizes, one in three turned: opened, then measured, with the times.
+fn many_pages_measured(pages: &mut Pages, dir: &Dir, n: usize) {
+    let list: Vec<Page> = (0..n).map(|i| Page(400.0 + (i % 4) as f32 * 100.0, 800.0, if i % 3 == 0 { 90 } else { 0 }, RED)).collect();
+    let pdf = dir.file("many.pdf", &make_pdf(&list));
+    let t = Instant::now();
+    assert_eq!(pages.count(&pdf), Answer::Pages(n as u32));
+    let opened = t.elapsed();
+    let t = Instant::now();
+    let Answer::Sizes(sizes) = pages.sizes(&pdf) else { panic!("no sizes") };
+    let measured = t.elapsed();
+    eprintln!("{n} pages: opened in {opened:?}, measured in {measured:?}");
+    assert_eq!(sizes.len(), n);
+    for (i, s) in sizes.iter().enumerate() {
+        let w = 400.0 + (i % 4) as f32 * 100.0;
+        assert_eq!(*s, if i % 3 == 0 { (800.0, w) } else { (w, 800.0) }, "page {i}");
+    }
 }
 
 #[test]
@@ -124,6 +156,16 @@ fn pdfium_draws_the_pages() {
     // What PDFium does not open, hayro does not either here: the error is PDFium's.
     let junk = dir.file("junk.pdf", b"%PDF-1.4\nnot really");
     assert!(matches!(pages.count(&junk), Answer::Error(Code::Open, _)));
+    // Measured by hayro too, when PDFium does not open the file.
+    let Answer::Sizes(sizes) = pages.sizes(&no_xref) else { panic!("no sizes") };
+    assert_eq!(sizes, [(595.0, 842.0), (842.0, 595.0), (842.0, 595.0)]);
+    many_pages_measured(&mut pages, &dir, 500);
+}
+
+#[test]
+fn hayro_measures_many_pages() {
+    let dir = Dir::new("hayro-many");
+    many_pages_measured(&mut Pages::new(None), &dir, 500);
 }
 
 #[test]
@@ -165,15 +207,29 @@ fn a_changed_file_is_read_again() {
 
 #[test]
 fn requests_are_read() {
-    let mut input: &[u8] = b"pages 5\na.pdfrender 2 300 9\nb\nc d.pdfrender x 3 1\nzpages 99999999\n";
+    let mut input: &[u8] = b"pages 5\na.pdfrender 2 300 9\nb\nc d.pdfsizes 5\ns.pdfrender x 3 1\nzpages 99999999\n";
     let mut next = || protocol::read_request(&mut input);
     assert_eq!(next(), Some(Ok(Request::Pages("a.pdf".into()))));
     // A line end inside the path is part of it.
     assert_eq!(next(), Some(Ok(Request::Render { path: "b\nc d.pdf".into(), page: 2, max_side: 300 })));
+    assert_eq!(next(), Some(Ok(Request::Sizes("s.pdf".into()))));
     assert!(matches!(next(), Some(Err(_))));
     assert!(matches!(next(), Some(Err(_))));
     // The input ended halfway through the last one.
     assert_eq!(next(), None);
+}
+
+/// What a newer EyeCanSee counts on to know an older engine: a request not known is answered
+/// `error request unknown request …`, and the request after it is read (engine 1.0 does the same).
+#[test]
+fn an_unknown_request_is_an_error_and_the_next_is_read() {
+    let mut input: &[u8] = b"shapes 2 5\na.pdfpages 5\nb.pdf";
+    let mut pages = Pages::new(None);
+    let first = answer(&mut pages, protocol::read_request(&mut input).unwrap());
+    let mut out = Vec::new();
+    protocol::write_answer(&mut out, &first).unwrap();
+    assert!(out.starts_with(b"error request unknown request "), "{}", String::from_utf8_lossy(&out));
+    assert_eq!(protocol::read_request(&mut input), Some(Ok(Request::Pages("b.pdf".into()))));
 }
 
 #[test]
@@ -182,7 +238,10 @@ fn answers_are_written() {
     protocol::write_answer(&mut out, &Answer::Pages(7)).unwrap();
     protocol::write_answer(&mut out, &Answer::Image { width: 1, height: 1, engine: "hayro", rgba: vec![1, 2, 3, 4] }).unwrap();
     protocol::write_answer(&mut out, &Answer::Error(Code::Open, "two\nlines".into())).unwrap();
-    assert_eq!(out, b"pages 7\nimage 1 1 hayro\n\x01\x02\x03\x04error open two lines\n");
+    // A size that is not one is written as 0 0.
+    protocol::write_answer(&mut out, &Answer::Sizes(vec![(595.0, 841.89), (f32::NAN, 3.0), (-1.0, f32::INFINITY)])).unwrap();
+    protocol::write_answer(&mut out, &Answer::Sizes(Vec::new())).unwrap();
+    assert_eq!(out, b"pages 7\nimage 1 1 hayro\n\x01\x02\x03\x04error open two lines\nsizes 3\n595 841.89\n0 3\n0 0\nsizes 0\n");
 }
 
 #[test]

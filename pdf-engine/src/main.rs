@@ -1,8 +1,8 @@
-//! EyeCanSee's PDF engine (#396): counts the pages of a PDF and draws them, for the grid's
-//! thumbnails and the viewer. A program of its own, downloaded as an add-on, so that a file that
-//! crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it shows
-//! PDFs and starts it again if it ends. It reads requests on its input and answers on its output
-//! (`protocol`); no network, no files written.
+//! EyeCanSee's PDF engine (#396): counts the pages of a PDF, tells their sizes and draws them, for
+//! the grid's thumbnails and the viewer. A program of its own, downloaded as an add-on, so that a
+//! file that crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it
+//! shows PDFs and starts it again if it ends. It reads requests on its input and answers on its
+//! output (`protocol`); no network, no files written.
 //!
 //! PDFium (`libpdfium.so`, `pdfium.dll`, next to the program) draws the pages; hayro, inside the
 //! program, those PDFium cannot open. A panic is caught and answered as an error; a page that
@@ -61,6 +61,7 @@ fn answer(pages: &mut Pages, request: Result<Request, String>) -> Answer {
     let answer = std::panic::catch_unwind(AssertUnwindSafe(|| match &request {
         Request::Pages(path) => pages.count(path),
         Request::Render { path, page, max_side } => pages.render(path, *page, *max_side),
+        Request::Sizes(path) => pages.sizes(path),
     }));
     answer.unwrap_or_else(|p| {
         pages.forget();

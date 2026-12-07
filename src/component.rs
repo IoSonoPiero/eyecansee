@@ -124,21 +124,34 @@ pub const OCCT: Option<Component> = Some(Component {
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
 /// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
+/// 8193-2 is engine 1.1 (commit e7e9fa05), which also tells the sizes of the pages; 8193-1 (engine
+/// 1.0) stays in the release for the copies that use it.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-1",
+    version: "8193-2",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-2.tar.gz",
     archive: true,
-    sha256: "8ec2c89bc1566d5fc0ce5ca8fbfdfee84d1f248a5eb6c4d524d7eb7c180b7aa4",
-    size: 7_023_559,
-    shown: "1.0",
+    sha256: "8e0f3b3fd02e0dfcf4e7fc32187b3acaf9cd4c3eb50f4fe7d9b30389affaa325",
+    size: 7_026_231,
+    shown: "1.1",
 });
 
-/// Not yet on Windows: `tools/build-pdf-engine-windows.ps1` makes it in winvm, then it goes here.
+/// The same engine 1.1 on Windows (commit e7e9fa05), with pdfium.dll next to it, built in winvm
+/// by `tools/build-pdf-engine-windows.ps1 -Build 2` (7/12/2026); also "8193-2", so that the name
+/// means one engine on both systems (there was never a Windows 8193-1).
 #[cfg(all(feature = "pdf", windows))]
-pub const PDF: Option<Component> = None;
+pub const PDF: Option<Component> = Some(Component {
+    kind: "pdf-engine",
+    version: "8193-2",
+    file: "eyecansee-pdf-engine.exe",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-2.tar.gz",
+    archive: true,
+    sha256: "4a672905f2981b74aea682c4393fd0153c0b4d64b2bd5678ac571ea8415539fe",
+    size: 7_126_940,
+    shown: "1.1",
+});
 
 /// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.
 #[cfg(not(feature = "pdf"))]
@@ -726,7 +739,7 @@ mod tests {
         if cfg!(all(windows, feature = "magick")) {
             want.push("magick");
         }
-        if cfg!(all(feature = "pdf", not(windows))) {
+        if cfg!(feature = "pdf") {
             want.push("pdf-engine");
         }
         assert_eq!(kinds, want);
@@ -1038,7 +1051,8 @@ mod tests {
         assert_eq!(sha, c.sha256);
         let into = scratch("pdf-unpacked");
         unpack(&c, Path::new(&gz), &into).unwrap();
-        assert_eq!(listing(&into), ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"]);
+        let want = if cfg!(windows) { ["LICENSES-PDF.txt", "eyecansee-pdf-engine.exe", "pdfium.dll"] } else { ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"] };
+        assert_eq!(listing(&into), want);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

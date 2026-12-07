@@ -95,6 +95,27 @@ impl Pages {
         }
     }
 
+    /// The size of every page in points, turned by its /Rotate as `render` draws it, without
+    /// drawing or loading the pages (PDFium's `FPDF_GetPageSizeByIndexF`). One entry per page of
+    /// `count`; a page PDFium cannot measure is asked of hayro, as `render` would draw it; `0 0`
+    /// (written by `protocol`) when neither knows.
+    pub fn sizes(&mut self, path: &Path) -> Answer {
+        let doc = match self.doc(path) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let Some(p) = &doc.pdfium else {
+            let Some(h) = &doc.hayro else { return Answer::Sizes(Vec::new()) };
+            return Answer::Sizes(h.pages().iter().map(|page| page.render_dimensions()).collect());
+        };
+        let pdfium: Vec<Option<(f32, f32)>> = p.pages().as_range().map(|i| p.pages().page_size(i).ok().map(|r| (r.width().value, r.height().value))).collect();
+        if pdfium.iter().any(Option::is_none) && doc.hayro.is_none() {
+            doc.hayro = open_hayro(&doc.key.path).ok();
+        }
+        let hayro = |i: usize| doc.hayro.as_ref().and_then(|h| h.pages().get(i)).map(|page| page.render_dimensions());
+        Answer::Sizes(pdfium.iter().enumerate().map(|(i, s)| s.or_else(|| hayro(i)).unwrap_or((0.0, 0.0))).collect())
+    }
+
     /// The file at `path`, opened now or kept from before (moved to the end of `open`).
     fn doc(&mut self, path: &Path) -> Result<&mut Doc, Answer> {
         let meta = std::fs::metadata(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
