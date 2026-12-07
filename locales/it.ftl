@@ -2839,6 +2839,11 @@ tip-subtitles-text =
     - Il pulsante dei sottotitoli nella barra sotto il video sceglie un'altra traccia o li spegne; **V** li spegne e li riaccende.
     - Anche un file `.srt`, `.ass` o `.vtt` accanto al video, con lo stesso nome, è una traccia.
     - Con l'audio in due lingue, il pulsante accanto ne sceglie una.
+tip-new-window-title = Più finestre
+tip-new-window-text =
+    Scegli **File > Nuova finestra** per un'altra finestra di EyeCanSee sulla cartella che stai guardando, con la sua griglia, il suo visore e il suo editor.
+    - Copia una zona di una foto in una finestra e incollala nell'editor dell'altra.
+    - Una foto aperta da un altro programma mentre ne stai modificando una compare in una finestra nuova.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = Il motore PDF ha smesso di funzionare: { $detail }
 pdf-error-read = Non si riesce a leggere il PDF: { $detail }

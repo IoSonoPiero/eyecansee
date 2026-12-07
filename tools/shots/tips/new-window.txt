@@ -1,0 +1,9 @@
+# Tip "More than one window": the File menu open over the grid of the Holiday folder, New window
+# at its top, under the pointer.
+open /home/demo/Pictures/Holiday
+width 640
+3 click 22 12
+4 move 24 44
+4.5 move 120 44
+5.5 shot new-window 0 0 720 405
+6 end

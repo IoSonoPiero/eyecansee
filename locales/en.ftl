@@ -2826,6 +2826,11 @@ tip-subtitles-text =
     - The subtitles' button in the bar under the video picks another track or turns them off; **V** turns them off and on.
     - A `.srt`, `.ass` or `.vtt` file beside the video, with the same name, is a track too.
     - With the audio in two languages, the button beside it picks one.
+tip-new-window-title = More than one window
+tip-new-window-text =
+    Choose **File > New window** for another EyeCanSee window on the folder you are looking at, with its own grid, viewer and editor.
+    - Copy an area of a picture in one window and paste it into the editor of the other.
+    - A picture opened from another program while you are editing one appears in a new window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = The PDF engine stopped working: { $detail }
 pdf-error-read = The PDF cannot be read: { $detail }
