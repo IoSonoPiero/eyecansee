@@ -97,6 +97,8 @@ impl App {
 
     fn file_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
+        entry(ui, act, None, item(t("menu-new-window"), String::new()), Act::NewWindow);
+        ui.separator();
         entry(ui, act, None, item(t("menu-open-location"), String::new()), Act::Address);
         entry(ui, act, None, item(t("menu-servers"), String::new()), Act::Servers);
         entry(ui, act, self.new_folder_off(), item(t("menu-new-folder"), t("key-new-folder")), Act::NewFolder(None));

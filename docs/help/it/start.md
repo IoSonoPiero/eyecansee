@@ -21,7 +21,20 @@ EyeCanSee mostra le foto, i video, i modelli 3D e i disegni CAD di una cartella 
 
 All'avvio EyeCanSee riapre la cartella che stavi guardando quando l'hai chiuso (si può spegnere nelle [Opzioni](options.md)), oppure la tua cartella home. Se apri una foto con EyeCanSee da un altro programma, mostra quella foto.
 
-EyeCanSee resta aperto in una sola copia: se è già aperto, una foto o una cartella aperta di nuovo con EyeCanSee compare nella finestra che c'è già. Se quella finestra non risponde entro pochi secondi (è bloccata), la foto o la cartella si apre in una finestra nuova.
+Se EyeCanSee è già aperto, una foto o una cartella aperta di nuovo con EyeCanSee compare nella finestra che c'è già (vedi **Più finestre** più sotto).
+
+## Più finestre
+
+**File > Nuova finestra** apre un'altra finestra di EyeCanSee sulla cartella che stai guardando. Ogni finestra ha la sua griglia, il suo visore e il suo editor: puoi, per esempio, copiare una zona di una foto nell'editor di una finestra e incollarla nell'editor dell'altra. **File > Esci** chiude solo la finestra in cui si trova.
+
+Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella finestra aperta per prima. Si apre invece in una finestra nuova quando in quella finestra è aperto l'editor o la pagina **Salva come** (l'immagine che stai modificando resta dov'è), quando quella finestra è stata chiusa, o quando non risponde entro pochi secondi (è bloccata).
+
+- Un'opzione cambiata vale nelle altre finestre quando si riaprono.
+- EyeCanSee ricorda la cartella e la dimensione dell'ultima finestra chiusa.
+- Con una password principale per i server, ogni finestra la chiede la prima volta che serve (vedi [Password salvate](passwords.md)).
+- Un aggiornamento si installa solo quando le altre finestre di EyeCanSee sono chiuse: fino ad allora il suo pulsante chiede di chiuderle prima.
+- Un telefono può essere usato da una finestra alla volta.
+- Ogni finestra usa la sua memoria.
 
 ## Guardare una foto
 

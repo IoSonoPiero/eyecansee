@@ -25,13 +25,13 @@ Being finished and tested:
 - Address bar: the rest of a folder name being typed, shown in grey; Tab completes it ([#380](https://github.com/IoSonoPiero/eyecansee/issues/380)).
 - Folder tree: Tab and Shift + Tab leave it in one press, the arrows move inside it ([#386](https://github.com/IoSonoPiero/eyecansee/issues/386)).
 - Yellow labels and status lines: only the names in bold, the values in regular weight ([#383](https://github.com/IoSonoPiero/eyecansee/issues/383)).
+- New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
 
 ## Planned
 
 Decided, not started yet. The order of the list means nothing.
 
 - Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
-- New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
 - See PDF files in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)).
 
 ## Known limitations

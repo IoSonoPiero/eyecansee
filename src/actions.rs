@@ -40,6 +40,8 @@ pub(crate) enum Act {
     /// Item (`None` = the selected one or the one in the viewer); `true`: for good (Shift+Del).
     Delete(Option<String>, bool),
     Rename(Option<String>),
+    /// File > New window: another EyeCanSee window on the folder open (#130).
+    NewWindow,
     /// File > New image…: the window of its size and background.
     NewImage,
     /// File > Open from clipboard: an image copied in another program, in the editor.
@@ -329,6 +331,7 @@ impl App {
             Act::Delete(path, permanent) => self.ask_delete(path, permanent),
             Act::Rename(path) => self.ask_rename(path),
             Act::NewFolder(dir) => self.ask_new_folder(dir),
+            Act::NewWindow => self.new_window(),
             Act::NewImage => self.new_image = Some(crate::new_image::Form::new()),
             Act::OpenClipboard => self.open_clipboard(ctx),
             Act::Convert(path) => self.open_convert(self.save_as_target(path)),
@@ -398,6 +401,11 @@ impl App {
     /// the Microsoft Store, the Store's page opened.
     fn install_update(&mut self, ctx: &egui::Context) {
         let Some(ready) = &self.update else { return };
+        // It replaces the files the other windows run from (#130).
+        if !ready.in_store() && !crate::other_windows::alone() {
+            self.error = Some(self.i18n.t("update-close-others"));
+            return;
+        }
         #[cfg(windows)]
         let r = if ready.in_store() { update::open_store().map(|()| false) } else { update::apply(ready).map(|()| true) };
         #[cfg(not(windows))]

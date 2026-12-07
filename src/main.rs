@@ -189,10 +189,12 @@ mod name_find;
 mod name_match;
 mod navigation;
 mod occt;
+mod other_windows;
 mod open_copy;
 mod options_tabs;
 mod new_folder;
 mod new_image;
+mod new_window;
 mod greyed;
 mod held;
 mod paint;
@@ -225,6 +227,7 @@ mod selection;
 mod server_manager;
 mod servers;
 mod settings;
+mod settings_merge;
 mod sidecar;
 mod sidecar_follow;
 #[cfg(feature = "shots")]
@@ -713,8 +716,12 @@ fn main() -> eframe::Result {
     }
     // The screenshot of a test run must not end up in the user's window.
     let start = if std::env::var_os("EYECANSEE_SCREENSHOT").is_some() { single::Start::Alone } else { single::start(arg.as_deref().unwrap_or("")) };
-    // Not next to a copy that holds the name: that copy may be playing its video copies.
-    if matches!(start, single::Start::Listening(_) | single::Start::Alone) {
+    // Not next to a copy that holds the name, nor with other windows open (#130): they may be
+    // playing their video copies.
+    if !matches!(start, single::Start::HandedOver) {
+        other_windows::hold();
+    }
+    if matches!(start, single::Start::Listening(_) | single::Start::Alone) && other_windows::alone() {
         temp_file::remove_old_copies();
     }
     // The log of Options gets its file only now: a start that hands its address over makes none.
@@ -748,6 +755,8 @@ fn main() -> eframe::Result {
         "EyeCanSee",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "linux")]
+            window_front::remember(cc);
             #[cfg(windows)]
             system_theme::caption::remember(cc, match settings.theme {
                 settings::ThemeChoice::Dark => Some(true),

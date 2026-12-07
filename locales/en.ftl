@@ -197,6 +197,7 @@ error-no-storage = The device shows no storage: unlock it and choose "File trans
     ({ $detail })
 
 menu-file = File
+menu-new-window = New window
 menu-open-location = Open location…
 menu-servers = Server manager…
 menu-options = Options…
@@ -955,6 +956,7 @@ opt-check-updates = Check for updates at startup
 opt-check-updates-hint = When EyeCanSee starts, it asks GitHub for the latest release. A newer version is downloaded in the background and checked; it is installed only when you click "Install … and restart". Windows (installer and zip) and the AppImage; the copy from the Microsoft Store asks the Store instead, and the button opens its page.
 update-install = Install { $version } and restart
 update-failed = Cannot install the update: { $detail }
+update-close-others = Close the other EyeCanSee windows first.
 menu-check-updates = Check for updates
 update-checking = Checking for updates…
 update-latest = EyeCanSee { $version } is the latest version.
@@ -2735,6 +2737,7 @@ letter-menu-view = V
 letter-menu-bookmarks = B
 letter-menu-tools = T
 letter-menu-help = H
+letter-menu-new-window = W
 letter-menu-open-location = L
 letter-menu-servers = M
 letter-menu-new-folder = N

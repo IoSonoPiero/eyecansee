@@ -71,4 +71,4 @@ Una copia dentro una memoria del telefono (da una cartella della memoria interna
 - Un telefono accetta nomi di file lunghi al massimo 254 caratteri (un'emoji conta per due): un nome più lungo viene rifiutato, e non viene copiato niente.
 - Su un telefono i video ricevono la miniatura dopo le foto, perché per farla un video spesso va letto tutto.
 - Un'immagine, un modello 3D o un disegno riaperto si legge dalla sua copia su questo computer finché sul telefono non è cambiato: non viene copiato di nuovo dal telefono (vedi [Dischi e chiavette](devices.md)).
-- Si apre una sola copia di EyeCanSee alla volta, perché un telefono può essere usato da un solo programma.
+- Un telefono può essere usato da un solo programma alla volta, e da una sola finestra di EyeCanSee (vedi [Per cominciare](start.md), "Più finestre").

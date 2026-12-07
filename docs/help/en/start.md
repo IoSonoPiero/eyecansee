@@ -21,7 +21,20 @@ EyeCanSee shows the pictures, videos, 3D models and CAD drawings of a folder as 
 
 When EyeCanSee starts, it opens the folder you were looking at when you closed it (you can turn this off in [Options](options.md)), or your home folder. If you open a picture with EyeCanSee from another program, it shows that picture.
 
-Only one copy of EyeCanSee runs at a time: if it is already open, a picture or folder opened again with EyeCanSee appears in the window that is already open. If that window does not respond within a few seconds (because it is stuck), the picture or folder opens in a new window.
+If EyeCanSee is already open, a picture or folder opened again with EyeCanSee appears in the window that is already open (see **More than one window** below).
+
+## More than one window
+
+**File > New window** opens another EyeCanSee window on the folder you are looking at. Each window has its own grid, viewer and editor: you can, for example, copy an area of a picture in the editor of one window and paste it into the editor of the other. **File > Quit** closes only the window it is in.
+
+A picture or folder opened with EyeCanSee from another program appears in the window that was opened first. It opens in a new window instead when that window has the image editor or the **Save as** page open (the image being edited stays where it is), when that window has been closed, or when it does not respond within a few seconds (because it is stuck).
+
+- A change made in the Options applies to the other windows when they are opened again.
+- EyeCanSee remembers the folder and the size of the last window closed.
+- With a master password for the servers, each window asks for it the first time it needs it (see [Saved passwords](passwords.md)).
+- An update is installed only when the other EyeCanSee windows are closed: until then, its button asks you to close them first.
+- A phone can be used by one window at a time.
+- Each window uses its own memory.
 
 ## Looking at a picture
 

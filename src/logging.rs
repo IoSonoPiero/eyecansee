@@ -120,8 +120,10 @@ pub(crate) fn file_now() -> Option<PathBuf> {
     }
 }
 
+/// Each line with the seconds since the start and the process that wrote it: with more than one
+/// window (#130) each is a process of its own, and a log file named by `EYECANSEE_LOG` is shared.
 pub(crate) fn log_line(text: &str) {
-    let line = format!("[{:8.3}] {text}\n", log_time());
+    let line = line(log_time(), std::process::id(), text);
     // One write per line, and nothing here may panic: the panic hook writes through this too.
     let mut out = sink().out();
     let _ = match &mut *out {
@@ -130,6 +132,10 @@ pub(crate) fn log_line(text: &str) {
         Out::Stderr => std::io::stderr().write_all(line.as_bytes()),
         Out::Folder(r) => r.write(line.as_bytes()),
     };
+}
+
+fn line(seconds: f64, process: u32, text: &str) -> String {
+    format!("[{seconds:8.3} {process}] {text}\n")
 }
 
 pub(crate) fn log_enabled() -> bool {
@@ -372,6 +378,12 @@ mod tests {
 
     /// #189: the file of a start is named by its date and time, after the program; a second one in
     /// the same second does not take its place, and comes after it by name.
+    /// #130: two windows are two processes, and a file named by `EYECANSEE_LOG` is shared.
+    #[test]
+    fn each_line_says_its_process() {
+        assert_eq!(super::line(1.5, 4321, "started"), "[   1.500 4321] started\n");
+    }
+
     #[test]
     fn a_file_named_by_date_and_time() {
         let n = crate::test_copy::NAME;

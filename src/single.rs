@@ -8,8 +8,11 @@
 //!
 //! The exchange: the start sends the address and a line end; the copy answers `wait` while its
 //! window is not made yet (then the start waits longer), then `ok` once the window took it, `no`
-//! if it did not in time, `again` if the copy is closing or busy (the start tries again). A copy
-//! of 0.77.0 or before closes without a word once it read the address: taken, as then.
+//! if it did not in time, `again` if the copy is closing or busy (the start tries again), `own`
+//! if the window has the editor or Save as open (#130): the start opens the file in a window of
+//! its own, next to it. A copy of 0.77.0 or before closes without a word once it read the address:
+//! taken, as then. A start of 0.78.0 or before takes `own` for `again`, and after its tries opens
+//! its own window all the same.
 //!
 //! Linux: after the address the start sends a second line, `activation <token>`, with the token the
 //! program that started it gave (`XDG_ACTIVATION_TOKEN`, empty if none): on Wayland the copy's
@@ -82,6 +85,7 @@ const WAIT: &str = "wait";
 const OK: &str = "ok";
 const NO: &str = "no";
 const AGAIN: &str = "again";
+const OWN: &str = "own";
 
 /// One name per user: abstract sockets and named pipes are visible to every user of the computer.
 /// `socket`: `socket()`, or a name of a test's own.
@@ -122,7 +126,8 @@ pub enum Start {
     /// Neither (`EYECANSEE_MULTI`, a screenshot, a name that could not be made): a window of its own.
     Alone,
     /// A window of its own next to a copy that holds the name but did not take the address in
-    /// time, or is another user's: that copy may be using its files.
+    /// time, or is another user's, or said to open it in a window of its own (#130), or started
+    /// by File > New window: that copy may be using its files.
     NextTo,
 }
 
@@ -133,6 +138,10 @@ pub fn start(address: &str) -> Start {
     if multi() {
         log!("single instance: off (EYECANSEE_MULTI)");
         return Start::Alone;
+    }
+    if crate::new_window::asked() {
+        log!("single instance: a new window (File > New window)");
+        return Start::NextTo;
     }
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| token_ok(t));
     log!("single instance: activation token {}", if token.is_some() { "given" } else { "not given" });
@@ -155,7 +164,7 @@ fn start_within(socket: &str, address: &str, token: Option<&str>, times: Times) 
     for attempt in 1..=ATTEMPTS {
         match hand_over_within(socket, address, token, times) {
             Handover::Done => return Start::HandedOver,
-            Handover::Silent | Handover::Foreign => return Start::NextTo,
+            Handover::Silent | Handover::Foreign | Handover::Own => return Start::NextTo,
             Handover::Again => std::thread::sleep(PAUSE),
             Handover::Nobody => {}
         }
@@ -179,6 +188,9 @@ enum Handover {
     Silent,
     /// The name is another user's, or its user could not be read: nothing is sent to it.
     Foreign,
+    /// The window has the editor or Save as open: the address goes to a window of this start's
+    /// own (#130).
+    Own,
 }
 
 /// What the thread of `deliver` says.
@@ -255,6 +267,10 @@ fn deliver(socket: &str, message: &str, late: &AtomicBool, tx: &Sender<Step>) {
             Ok(WAIT) => drop(tx.send(Step::Wait)),
             Ok(OK) => return end(Handover::Done),
             Ok(NO) => return end(Handover::Silent),
+            Ok(OWN) => {
+                log!("single instance: the window is editing, a window of its own");
+                return end(Handover::Own);
+            }
             // `again`, or the connection broken.
             _ => return end(Handover::Again),
         }
@@ -263,12 +279,12 @@ fn deliver(socket: &str, message: &str, late: &AtomicBool, tx: &Sender<Step>) {
     end(Handover::Done);
 }
 
-/// An address handed over, with the activation token of its start, and where the window says it
-/// took it.
+/// An address handed over, with the activation token of its start, and where the window says
+/// whether it took it (`true`) or the start opens it in a window of its own (`false`, #130).
 struct Handed {
     address: String,
     token: Option<String>,
-    taken: SyncSender<()>,
+    taken: SyncSender<bool>,
 }
 
 /// What the listening threads and the window share.
@@ -296,11 +312,22 @@ pub struct Inbox {
 
 impl Inbox {
     /// The addresses waiting, with their tokens, each said taken to its start; those whose start
-    /// no longer waits are left (it opened its own window).
-    fn take(&self) -> Vec<(String, Option<String>)> {
+    /// no longer waits are left (it opened its own window). `editing` (the editor or Save as
+    /// open): each start with an address told to open it in a window of its own (#130); one with
+    /// none (just come forward) is taken.
+    fn take(&self, editing: bool) -> Vec<(String, Option<String>)> {
         self.shared.running.store(true, Ordering::SeqCst);
-        self.rx.try_iter().filter(|h| h.taken.send(()).is_ok()).map(|h| (h.address, h.token)).collect()
+        let told = |h: &Handed| {
+            let here = here(editing, &h.address);
+            h.taken.send(here).is_ok() && here
+        };
+        self.rx.try_iter().filter(told).map(|h| (h.address, h.token)).collect()
     }
+}
+
+/// Whether the window takes `address` (#130): not while editing, when it opens in a new window.
+fn here(editing: bool, address: &str) -> bool {
+    !editing || address.is_empty()
 }
 
 impl Drop for Inbox {
@@ -443,7 +470,8 @@ fn serve(conn: &Stream, tx: &Sender<Handed>, shared: &Shared) {
     let times = shared.times;
     let wait = if starting { times.starting } else { times.answer };
     match answer.recv_timeout(wait.saturating_sub(MARGIN)) {
-        Ok(()) => say(conn, OK),
+        Ok(true) => say(conn, OK),
+        Ok(false) => say(conn, OWN),
         // The inbox dropped: closing.
         Err(RecvTimeoutError::Disconnected) => say(conn, AGAIN),
         Err(RecvTimeoutError::Timeout) => {
@@ -666,7 +694,7 @@ impl App {
     /// here, with the newest token, before the address may wait behind a question (#368).
     pub(crate) fn answer_handed(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(inbox) = &self.single else { return };
-        let handed = inbox.take();
+        let handed = inbox.take(self.holds_outside());
         if handed.is_empty() {
             return;
         }
@@ -707,7 +735,7 @@ mod tests {
         let start = Instant::now();
         let mut all = Vec::new();
         while all.len() < n && start.elapsed() < Duration::from_secs(10) {
-            all.extend(inbox.take());
+            all.extend(inbox.take(false));
             std::thread::sleep(Duration::from_millis(10));
         }
         all
@@ -794,7 +822,7 @@ mod tests {
         let socket = test_socket("mute");
         let inbox = super::listen_on(&socket).unwrap();
         // Its window ran once, then got stuck: no more `wait` (D9).
-        assert!(inbox.take().is_empty());
+        assert!(inbox.take(false).is_empty());
         let start = Instant::now();
         assert_ne!(super::hand_over_to(&socket, "/x"), Handover::Done);
         assert!(matches!(super::start_on(&socket, "/x", None), Start::NextTo));
@@ -834,7 +862,7 @@ mod tests {
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/a\nb.png", None), Start::NextTo)));
         let (mut got, since) = (Vec::new(), Instant::now());
         let next_to = loop {
-            got.extend(inbox.take());
+            got.extend(inbox.take(false));
             if let Ok(next_to) = rx.try_recv() {
                 break Some(next_to);
             }
@@ -855,6 +883,38 @@ mod tests {
         let handed = handing(&socket, "/z");
         assert_eq!(arrived(&inbox, 1), ["/z"]);
         assert_eq!(handed.recv_timeout(Duration::from_secs(10)), Ok(Handover::Done));
+    }
+
+    /// #130: a window with the editor or Save as open does not take a file from outside: its
+    /// start opens it in a window of its own. "Just come forward" (no address) is taken.
+    #[test]
+    fn an_editing_window_sends_the_file_to_a_window_of_its_own() {
+        let socket = test_socket("editing");
+        let inbox = super::listen_on(&socket).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = socket.clone();
+        std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/edited-elsewhere.png", None), Start::NextTo)));
+        let (mut got, since) = (Vec::new(), Instant::now());
+        let next_to = loop {
+            got.extend(inbox.take(true));
+            if let Ok(next_to) = rx.try_recv() {
+                break Some(next_to);
+            }
+            if since.elapsed() > Duration::from_secs(15) {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!((next_to, got), (Some(true), vec![]));
+        let forward = handing(&socket, "");
+        let start = Instant::now();
+        let mut taken = Vec::new();
+        while taken.is_empty() && start.elapsed() < Duration::from_secs(10) {
+            taken.extend(inbox.take(true));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(taken, [(String::new(), None)]);
+        assert_eq!(forward.recv_timeout(Duration::from_secs(10)), Ok(Handover::Done));
     }
 
     /// D9: a copy that says `wait` and never `ok`: the start opens its own window in time.
@@ -963,7 +1023,7 @@ mod tests {
         let socket = test_socket("old-start");
         let inbox = super::listen_on(&socket).unwrap();
         // Its window is running: no `wait` (D9).
-        assert!(inbox.take().is_empty());
+        assert!(inbox.take(false).is_empty());
         let start = Instant::now();
         let mut old = Stream::connect(super::ns_name(&socket).unwrap()).unwrap();
         old.write_all(b"/old\n").unwrap();

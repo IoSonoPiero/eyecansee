@@ -16,6 +16,7 @@ use wayland_client::backend::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry::WlRegistry, wl_surface::WlSurface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1::{self, XdgActivationTokenV1};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 
 /// What the window does for an address handed over.
@@ -63,15 +64,77 @@ pub(crate) fn bring(ctx: &Context, frame: &eframe::Frame, token: Option<String>)
     }
 }
 
+/// File > New window (#130): what asks the compositor, on the new window's thread, for a token
+/// that brings the new window to the front, as a program that starts another one does. Not
+/// Wayland, or the request failed: no token (the new window may then only ask for attention).
+pub(crate) fn new_token() -> impl FnOnce() -> Option<String> + Send + 'static {
+    move || {
+        let (display, surface) = (*HANDLES.get()?)?;
+        new_token_on(display, surface).map_err(|e| log!("new window: no activation token ({e})")).ok()
+    }
+}
+
+fn new_token_on(display: usize, surface: usize) -> Result<String, String> {
+    let bound = BOUND.get_or_init(|| bind(display).map_err(|e| log!("window to the front: {e}")).ok().map(Mutex::new));
+    let Some(bound) = bound else { return Err("xdg-activation not available".into()) };
+    let bound = bound.lock().map_err(|_| "xdg-activation not available".to_string())?;
+    let surface = our_surface(&bound.conn, surface)?;
+    // A queue of its own for the token's one event, `done`.
+    let mut queue = bound.conn.new_event_queue::<Token>();
+    let token = bound.global.get_activation_token(&queue.handle(), ());
+    token.set_surface(&surface);
+    // The id the windows have (`main`): in Flatpak the app's.
+    token.set_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| crate::test_copy::NAME.into()));
+    token.commit();
+    let mut got = Token(None);
+    // The compositor answers `done` at the commit: two round trips at most.
+    for _ in 0..2 {
+        queue.roundtrip(&mut got).map_err(|e| format!("no answer: {e}"))?;
+        if got.0.is_some() {
+            break;
+        }
+    }
+    token.destroy();
+    got.0.ok_or_else(|| "no token given".to_string())
+}
+
+/// The token asked by `new_token_on`, once the compositor gives it.
+struct Token(Option<String>);
+
+impl Dispatch<XdgActivationTokenV1, ()> for Token {
+    fn event(state: &mut Self, _: &XdgActivationTokenV1, event: xdg_activation_token_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            state.0 = Some(token);
+        }
+    }
+}
+
+/// `surface`, the window's `wl_surface` (`wayland`), as an object of `conn`.
+fn our_surface(conn: &Connection, surface: usize) -> Result<WlSurface, String> {
+    // SAFETY: `surface` is the `wl_surface` of eframe's window, made by winit through
+    // wayland-client: it lives as long as the window, which lives until the program closes.
+    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface as *mut _) }.map_err(|e| format!("window surface: {e}"))?;
+    WlSurface::from_id(conn, id).map_err(|e| format!("window surface: {e}"))
+}
+
 fn attention(ctx: &Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
 }
 
+/// The window's handles (`wayland`), kept when it is made, for File > New window (`new_token`),
+/// which runs where eframe's `Frame` is not at hand.
+static HANDLES: OnceLock<Option<(usize, usize)>> = OnceLock::new();
+
+/// At the making of the window (`main`).
+pub(crate) fn remember(window: &(impl HasDisplayHandle + HasWindowHandle)) {
+    let _ = HANDLES.set(wayland(window));
+}
+
 /// The pointers of winit's `wl_display` and of the window's `wl_surface`, as numbers (they cross
 /// to a thread); `None` if the window is not a Wayland one.
-fn wayland(frame: &eframe::Frame) -> Option<(usize, usize)> {
-    let RawDisplayHandle::Wayland(display) = frame.display_handle().ok()?.as_raw() else { return None };
-    let RawWindowHandle::Wayland(window) = frame.window_handle().ok()?.as_raw() else { return None };
+fn wayland(window: &(impl HasDisplayHandle + HasWindowHandle)) -> Option<(usize, usize)> {
+    let RawDisplayHandle::Wayland(display) = window.display_handle().ok()?.as_raw() else { return None };
+    let RawWindowHandle::Wayland(window) = window.window_handle().ok()?.as_raw() else { return None };
     Some((display.display.as_ptr() as usize, window.surface.as_ptr() as usize))
 }
 
@@ -91,10 +154,7 @@ fn activate(display: usize, surface: usize, token: &str) -> Result<(), String> {
     let bound = BOUND.get_or_init(|| bind(display).map_err(|e| log!("window to the front: {e}")).ok().map(Mutex::new));
     let Some(bound) = bound else { return Err("xdg-activation not available".into()) };
     let bound = bound.lock().map_err(|_| "xdg-activation not available".to_string())?;
-    // SAFETY: `surface` is the `wl_surface` of eframe's window, made by winit through
-    // wayland-client: it lives as long as the window, which lives until the program closes.
-    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface as *mut _) }.map_err(|e| format!("window surface: {e}"))?;
-    let surface = WlSurface::from_id(&bound.conn, id).map_err(|e| format!("window surface: {e}"))?;
+    let surface = our_surface(&bound.conn, surface)?;
     bound.global.activate(token.to_owned(), &surface);
     bound.conn.flush().map_err(|e| format!("request not sent: {e}"))
 }

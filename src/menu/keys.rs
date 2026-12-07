@@ -265,6 +265,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
     (
         "menu-file",
         &[
+            &["menu-new-window"],
             &["menu-open-location"],
             &["menu-servers"],
             &["menu-new-folder"],

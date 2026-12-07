@@ -399,8 +399,20 @@ impl Settings {
         path().map_or_else(Self::default, |p| Self::load_from(&p))
     }
 
-    /// `load` from a given file.
+    /// `load` from a given file. What was read, before any upgrade, is what later saves compare
+    /// with: only what this window changes is written over the other windows' (#130).
     pub(crate) fn load_from(path: &Path) -> Self {
+        let read = Self::read_from(path);
+        if !read.not_read
+            && let Ok(values) = serde_json::to_value(&read)
+        {
+            crate::settings_merge::remember(path, values);
+        }
+        read.upgraded()
+    }
+
+    /// The settings in `path`, not yet upgraded (`load_from`).
+    fn read_from(path: &Path) -> Self {
         let bad = path.with_extension("json.bad");
         let text = match std::fs::read(path).map(String::from_utf8) {
             Ok(Ok(text)) => text,
@@ -418,13 +430,13 @@ impl Settings {
         // A BOM (written by PowerShell and some editors) is not JSON: without this the file was set aside.
         let text = text.trim_start_matches('\u{feff}');
         if let Ok(s) = serde_json::from_str::<Self>(text) {
-            return s.upgraded();
+            return s;
         }
         if let Some(s) = Self::tolerant(text) {
             // Copied, not moved: the file stays the settings until the next save.
             log!("settings: {path:?} read key by key, copied aside");
             let _ = std::fs::copy(path, &bad);
-            return s.upgraded();
+            return s;
         }
         log!("settings: {path:?} is not JSON, set aside");
         let _ = std::fs::rename(path, &bad);
@@ -511,7 +523,11 @@ impl Settings {
             None => saving.push((path.to_path_buf(), turn)),
         }
         let Some(dir) = path.parent() else { return };
-        let Ok(text) = serde_json::to_string_pretty(self) else { return };
+        let _ = std::fs::create_dir_all(dir);
+        // One window at a time reads, merges and writes (#130).
+        let _lock = crate::settings_merge::lock(path);
+        let Ok(mine) = serde_json::to_value(self) else { return };
+        let Some(text) = crate::settings_merge::text_for(path, &mine) else { return };
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         // On the disk before it replaces the old file: after a power cut the renamed file could
         // otherwise be empty on some file systems.
@@ -522,7 +538,9 @@ impl Settings {
         });
         match written {
             Ok(()) => {
-                let _ = std::fs::rename(&tmp, path);
+                if std::fs::rename(&tmp, path).is_ok() {
+                    crate::settings_merge::remember(path, mine);
+                }
             }
             Err(_) => {
                 let _ = std::fs::remove_file(&tmp);
@@ -881,9 +899,30 @@ mod tests {
         };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);
-        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(left, ["settings.json"]);
+        let mut left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        // The lock of the saves of more than one window (#130) stays beside it.
+        assert_eq!(left, ["settings.json", "settings.lock"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #130: another window adds a bookmark and saves while this one runs; this one then saves its
+    /// own change (the volume). The bookmark stays, and so does the volume.
+    #[test]
+    fn a_save_keeps_what_another_window_saved() {
+        let dir = test_dir("two-windows");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings::default().save_to(&path);
+        let mut this = Settings::load_from(&path);
+        let mut other: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        other["last_location"] = serde_json::json!("/elsewhere/");
+        std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        this.video_volume = this.video_volume / 2 + 1;
+        this.save_to(&path);
+        let now = Settings::load_from(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(now.last_location.as_deref(), Some("/elsewhere/"), "the other window's change undone");
+        assert_eq!(now.video_volume, this.video_volume, "this window's change not written");
     }
 
     /// Audit 1.16 (ED): a highlighter chosen at 40% on a first start (no settings.json), or after

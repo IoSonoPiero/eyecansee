@@ -291,8 +291,49 @@ fn port(scheme: &str, port: Option<u16>) -> Option<u16> {
     })
 }
 
+/// A change of the server manager made on the list as the file has it now (#130: another window
+/// may have saved servers since this one read them): `was` (the server as this window read it)
+/// replaced by `now`, or removed with `now` `None`; `now` added at the end when `was` is not there
+/// any more (or is `None`: a new server). With the index of `now`.
+pub(crate) fn changed(mut fresh: Vec<Saved>, was: Option<&Saved>, now: Option<Saved>) -> (Vec<Saved>, Option<usize>) {
+    let at = was.and_then(|w| fresh.iter().position(|s| s == w));
+    match (at, now) {
+        (Some(i), Some(now)) => {
+            fresh[i] = now;
+            (fresh, Some(i))
+        }
+        (Some(i), None) => {
+            fresh.remove(i);
+            (fresh, None)
+        }
+        (None, Some(now)) => {
+            fresh.push(now);
+            let i = fresh.len() - 1;
+            (fresh, Some(i))
+        }
+        (None, None) => (fresh, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// #130: the server manager of one window changes, adds or removes a server on the list as the
+    /// file has it now, so a server saved meanwhile in another window stays.
+    #[test]
+    fn a_change_keeps_what_another_window_saved() {
+        let server = |name: &str| super::Saved { name: name.into(), host: format!("{name}.lan"), ..Default::default() };
+        let (a, b, other) = (server("a"), server("b"), server("other"));
+        let fresh = vec![a.clone(), other.clone(), b.clone()];
+        let a2 = super::Saved { port: Some(21), ..a.clone() };
+        assert_eq!(super::changed(fresh.clone(), Some(&a), Some(a2.clone())), (vec![a2, other.clone(), b.clone()], Some(0)));
+        assert_eq!(super::changed(fresh.clone(), Some(&b), None), (vec![a.clone(), other.clone()], None));
+        let new = server("new");
+        assert_eq!(super::changed(fresh.clone(), None, Some(new.clone())), (vec![a.clone(), other.clone(), b.clone(), new.clone()], Some(3)));
+        // Removed in the other window meanwhile: changed here, it comes back at the end.
+        assert_eq!(super::changed(vec![other.clone()], Some(&a), Some(new.clone())), (vec![other.clone(), new], Some(1)));
+        assert_eq!(super::changed(vec![other.clone()], Some(&a), None), (vec![other], None));
+    }
+
     use super::Saved;
 
     /// Audit 2.30 (Q30): a file of the servers that does not read back as written, and saved

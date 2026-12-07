@@ -196,6 +196,7 @@ error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli
     ({ $detail })
 
 menu-file = File
+menu-new-window = Nuova finestra
 menu-open-location = Apri indirizzo…
 menu-servers = Gestione server…
 menu-options = Opzioni…
@@ -953,6 +954,7 @@ opt-check-updates = Controlla gli aggiornamenti all'avvio
 opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione pubblicata. Se è più nuova la scarica in background e la controlla; la installa solo quando fai clic su "Installa … e riavvia". Windows (installer e zip) e AppImage; la copia del Microsoft Store chiede invece allo Store, e il pulsante apre la sua pagina.
 update-install = Installa la { $version } e riavvia
 update-failed = Impossibile installare l'aggiornamento: { $detail }
+update-close-others = Chiudi prima le altre finestre di EyeCanSee.
 menu-check-updates = Verifica aggiornamenti
 update-checking = Controllo degli aggiornamenti…
 update-latest = EyeCanSee { $version } è l'ultima versione.
@@ -2748,6 +2750,7 @@ letter-menu-view = V
 letter-menu-bookmarks = S
 letter-menu-tools = T
 letter-menu-help = A
+letter-menu-new-window = U
 letter-menu-open-location = I
 letter-menu-servers = G
 letter-menu-new-folder = N

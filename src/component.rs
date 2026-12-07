@@ -277,6 +277,14 @@ impl Presence {
 
 /// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
 fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // One window at a time (#130): two downloads of the same component would share the folder
+    // aside. The one waiting finds it there once the other is done.
+    let _lock = lock(dir, c);
+    if dir.join(folder(c)).join(c.file).is_file() {
+        log!("component: {} already downloaded by another window", c.kind);
+        return Ok(());
+    }
     // Downloaded and unpacked aside, moved in only once complete and matching its SHA-256.
     let staging = staging(dir, c);
     let gz = staging.with_extension("gz");
@@ -348,6 +356,14 @@ fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
 
 /// Where `c` is unpacked before being moved in, one folder per component: with a single `.part`
 /// the video engine and FFmpeg downloaded together emptied each other's folder (2026-10-29).
+/// `.lock-<kind>` in `dir`, held by one window at a time while it installs `c`; `None` when it
+/// cannot be made: the install goes on without it, as before #130.
+fn lock(dir: &Path, c: &Component) -> Option<std::fs::File> {
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!(".lock-{}", c.kind))).ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 fn staging(dir: &Path, c: &Component) -> PathBuf {
     dir.join(format!(".part-{}", c.kind))
 }
@@ -1087,9 +1103,9 @@ mod tests {
         crate::update::agent_with(std::time::Duration::from_secs(5))
     }
 
-    /// What is in `dir`, sorted.
+    /// What is in `dir`, sorted, but the locks of the installs (`lock`, #130), which stay.
     fn listing(dir: &Path) -> Vec<String> {
-        let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| !n.starts_with(".lock-")).collect();
         v.sort();
         v
     }
@@ -1118,6 +1134,19 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(dir.join("tarred-1/prog")).unwrap().permissions().mode() & 0o111, 0o111);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #130: a component another window installed meanwhile is not downloaded again (the server
+    /// here would refuse: nothing is served).
+    #[test]
+    fn installed_by_another_window_meanwhile() {
+        let dir = scratch("other-window");
+        let c = Component { kind: "plain", version: "1", file: "lib.bin", url: "http://127.0.0.1:9/nothing.gz", archive: false, sha256: "00", size: 1, shown: "1.0" };
+        std::fs::create_dir_all(dir.join("plain-1")).unwrap();
+        std::fs::write(dir.join("plain-1/lib.bin"), b"theirs").unwrap();
+        install_in(&c, &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        assert_eq!(std::fs::read(dir.join("plain-1/lib.bin")).unwrap(), b"theirs");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
