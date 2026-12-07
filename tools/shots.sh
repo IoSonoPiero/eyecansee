@@ -59,13 +59,23 @@ if [[ ${1:-} == --inside ]]; then
     # Of the made-up servers only nas.example.com has an address, for the FTP server of `ftp-server`.
     printf '127.0.0.1 localhost nas.example.com\n' > "$WORK/hosts"
     mount --bind "$WORK/hosts" /etc/hosts
+    # The block devices of this computer, before they are hidden: the made-up disks take names
+    # none of them has, and its memory cards are told as built in (below).
+    real=" $(ls /sys/class/block | tr '\n' ' ')"
     for d in /sys/class/block /dev/disk/by-label /run/media /mnt "/run/user/$SHOTS_UID/gvfs"; do
         if [[ -d $d ]]; then mount -t tmpfs tmpfs "$d"; fi
     done
+    # A card of this computer still mounted (in /proc/self/mounts, see below): "MMC", the kind of
+    # a memory built in, which the app does not list.
+    for d in $real; do
+        if [[ $d =~ ^mmcblk[0-9]+$ ]]; then mkdir -p "/sys/class/block/$d/device" && echo MMC > "/sys/class/block/$d/device/type"; fi
+    done
     # A USB stick and an external disk, made up: a tmpfs mounted from /dev/sdX1, with a
     # /sys/class/block/sdX1 that leads to a path with "/usb" in it, is what the app takes for an
-    # external disk (devices.rs, is_external); the name is that of the mount point.
-    devs=(sdb1 sdc1 sdd1 sde1); n=0
+    # external disk (devices.rs, is_external); the name is that of the mount point. Never the
+    # name of a disk of this computer: its stick mounted from that /dev/sdX1 took the place of the
+    # made-up one.
+    devs=(); for l in {z..f}; do [[ $real == *" sd$l "* ]] || devs+=("sd${l}1"); done; n=0
     for dir in "$WORK"/disks/*/; do
         dev=${devs[n]}; n=$((n + 1)); label=$(basename "$dir")
         mkdir -p "/sys/class/block/devices/usb1/1-1/$dev" "/run/media/demo/$label"
@@ -74,6 +84,31 @@ if [[ ${1:-} == --inside ]]; then
         # With their dates (stage.sh): a plain copy would date the files today.
         cp -r --preserve=timestamps "$WORK/disks/$label/." "/run/media/demo/$label/"
     done
+    # Before any scene: the disks the app takes for external are the made-up ones only. The
+    # mounts of this computer stay in /proc/self/mounts under the tmpfs that hides them, and the
+    # app goes through that list (devices.rs, external_disks): a stick of this computer mounted
+    # from the same /dev/sdX1 as a made-up disk showed with its own name, and the made-up one
+    # went (one disk per device); a memory card with no kind in /sys showed as a card.
+    external() {  # as devices.rs, external_in
+        local dev=$1
+        if [[ $dev =~ ^(mmcblk[0-9]+) ]]; then
+            [[ $(cat "/sys/class/block/${BASH_REMATCH[1]}/device/type" 2>/dev/null || echo SD) != MMC ]]
+            return
+        fi
+        [[ $(readlink -f "/sys/class/block/$dev" 2>/dev/null) == */usb* ]]
+    }
+    seen=" "
+    while read -r dev mnt _; do
+        [[ $dev == /dev/* ]] || continue
+        dev=${dev#/dev/}
+        external "$dev" || continue
+        [[ $seen == *" $dev "* ]] && continue
+        seen+="$dev "
+        if [[ $mnt != /run/media/demo/* ]]; then
+            echo "a disk of this computer would show in the pictures: /dev/$dev on $mnt" >&2
+            exit 1
+        fi
+    done < /proc/self/mounts
     for scene in "$@"; do
         name=$(basename "$scene" .txt)
         # The real USB devices (a phone connected to the computer) stay out of the pictures, but
