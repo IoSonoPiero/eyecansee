@@ -17,13 +17,13 @@
     <bugTrackerUrl>https://github.com/IoSonoPiero/eyecansee/issues</bugTrackerUrl>
     <tags>eyecansee image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
     <summary>Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor.</summary>
-    <description><![CDATA[EyeCanSee is a viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate copies and converts them to other formats. The editor annotates images and covers private data in them. Free and open source (GPL-3.0-or-later).
+    <description><![CDATA[EyeCanSee is a viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks and servers, copies and moves them from one device to another, finds duplicate copies and converts them to other formats. The editor annotates images and covers private data in them. Free and open source (GPL-3.0-or-later).
 
 - No import and no database: you open a folder and the photos are there.
-- Folders, disks, SFTP and FTP servers and Android phones are browsed the same way.
+- Folders, disks and SFTP and FTP servers are browsed the same way.
 - Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
 - Photo and video conversion, on the graphics card when it can.
-- An image editor to annotate images and cover private data, also on phones and servers.
+- An image editor to annotate images and cover private data, also on servers.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
 
 Almost all of EyeCanSee is written with Claude Code, an AI coding agent, on the author's instructions: see "Use of AI" in the README.
