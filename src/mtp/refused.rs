@@ -26,12 +26,15 @@ impl Phone {
         if let Some(h) = e.partial {
             let _ = self.queued("delete", path, storage.delete(h)).await;
         }
-        let dir = source::parent(path);
-        if refused_unnamed(&e.source, e.partial) && self.names(&dir).await.is_ok() && cache::same_name(&self.handles.lock().unwrap(), &dir, source::name(path)) {
-            log!("phone {}: upload of {path:?} refused ({}): the name is taken there", self.serial, e.source);
-            return ("error-exists", source::name(path).to_string());
+        if !refused_unnamed(&e.source, e.partial) {
+            log!("phone {}: upload of {path:?} failed ({}), half-written object: {:?}", self.serial, e.source, e.partial);
+            return error(e.source);
         }
-        error(e.source)
+        let dir = source::parent(path);
+        let listed = self.names(&dir).await;
+        let taken = listed.is_ok() && cache::same_name(&self.handles.lock().unwrap(), &dir, source::name(path));
+        log!("phone {}: upload of {path:?} refused ({}), its folder read again: {}", self.serial, e.source, listed.map_or_else(|l| format!("ERROR {l:?}"), |_| format!("name taken {taken}")));
+        if taken { ("error-exists", source::name(path).to_string()) } else { error(e.source) }
     }
 }
 
