@@ -68,11 +68,9 @@ impl App {
     /// The servers just saved without a master password, the first time: "Servers saved in plain
     /// text", said once (Server manager and Open location's "Save and open").
     pub(crate) fn plain_servers_notice(&mut self) {
-        if crate::servers::encrypted() || self.settings.servers_plain_warned {
+        if crate::servers::encrypted() || !self.settings.plain_warning_due() {
             return;
         }
-        self.settings.servers_plain_warned = true;
-        self.settings.save();
         let (title, text) = (self.i18n.t("vault-plain-title"), self.i18n.t("vault-plain-warning"));
         self.notice = Some(crate::save_dialogs::Notice { warning: true, ..crate::save_dialogs::Notice::new(title, text) });
     }

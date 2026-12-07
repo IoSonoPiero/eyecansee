@@ -487,6 +487,24 @@ impl Settings {
         }
     }
 
+    /// "Servers saved in plain text" is said once: true when it is to be said now, and then it
+    /// is taken as said and saved.
+    pub(crate) fn plain_warning_due(&mut self) -> bool {
+        self.plain_warning_due_at(path().as_deref())
+    }
+
+    /// `plain_warning_due` with the settings in `path` (`None`: not saved).
+    pub(crate) fn plain_warning_due_at(&mut self, path: Option<&Path>) -> bool {
+        if self.servers_plain_warned {
+            return false;
+        }
+        self.servers_plain_warned = true;
+        if let Some(path) = path {
+            self.save_to(path);
+        }
+        true
+    }
+
     /// Written to a temporary file, flushed to the disk and renamed: never a half-written file.
     /// Errors are ignored.
     pub fn save(&self) {
@@ -954,6 +972,19 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(now.last_location.as_deref(), Some("/elsewhere/"), "the other window's change undone");
         assert_eq!(now.video_volume, this.video_volume, "this window's change not written");
+    }
+
+    /// "Servers saved in plain text" is said the first time only, and remembered at the next start.
+    #[test]
+    fn plain_servers_warned_once() {
+        let dir = test_dir("plain-once");
+        let path = dir.join("eyecansee").join("settings.json");
+        let mut s = Settings::load_from(&path);
+        assert!(s.plain_warning_due_at(Some(&path)), "not said the first time");
+        assert!(!s.plain_warning_due_at(Some(&path)), "said twice");
+        let again = Settings::load_from(&path).plain_warning_due_at(Some(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!again, "said again after a new start");
     }
 
     /// Audit 1.16 (ED): a highlighter chosen at 40% on a first start (no settings.json), or after
