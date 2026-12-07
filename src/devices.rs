@@ -347,9 +347,10 @@ fn unescape_udev(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Windows drives with a readable file system. External: removable (USB sticks, cards) and fixed
-/// disks on USB or SD, like USB SSDs that Windows considers fixed. Drives without media (empty
-/// card reader) do not answer `GetVolumeInformationW` and stay out.
+/// Windows drives with a readable file system. External (`drive_external`): removable (USB
+/// sticks, cards) and fixed disks on USB or SD, like USB SSDs that Windows considers fixed; not an
+/// eMMC inside. Drives without media (empty card reader) do not answer `GetVolumeInformationW`
+/// and stay out.
 // ponytail: no network drives (a server that is off would block the scan) and no CD/DVD
 #[cfg(windows)]
 fn drives() -> Vec<Device> {
@@ -422,11 +423,19 @@ struct DriveDisk {
 
 /// Is a Windows drive external? `removable` and `fixed` are its kind (`GetDriveTypeW`), `disk`
 /// what the disk under it tells (`None` if it does not answer). External: removable drives (USB
-/// sticks, cards) and fixed ones on USB, SD or MMC, like USB SSDs that Windows considers fixed.
+/// sticks, cards) and fixed ones on USB or SD, like USB SSDs that Windows considers fixed. On the
+/// MMC bus only if the media comes out: an eMMC, the memory soldered inside cheap laptops, has
+/// fixed media and is a drive of the computer (#303 d), as on Linux (`external_in`).
 // On Linux only its test uses it.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn drive_external(removable: bool, fixed: bool, disk: Option<DriveDisk>) -> bool {
-    removable || (fixed && disk.is_some_and(|d| matches!(d.bus, Bus::Usb | Bus::Sd | Bus::Mmc)))
+    removable
+        || (fixed
+            && disk.is_some_and(|d| match d.bus {
+                Bus::Usb | Bus::Sd => true,
+                Bus::Mmc => d.removable_media,
+                Bus::Other => false,
+            }))
 }
 
 /// "C:" as Windows APIs take it: UTF-16 ending in a zero.
@@ -625,6 +634,22 @@ mod tests {
         assert!(!external("nvme0n1p1") && !external("sda1"), "a disk inside, not on USB");
         assert_eq!(mmc_disk("mmcblk"), None);
         let _ = std::fs::remove_dir_all(&block);
+    }
+
+    /// #303 (d) on Windows: a fixed drive on the MMC bus was an external disk, also the eMMC
+    /// inside a laptop, so its drive (often C:) showed among the disks to unplug. As on Linux, an
+    /// MMC whose media does not come out is inside; cards and USB stay external.
+    #[test]
+    fn an_emmc_drive_inside_is_no_external_disk_on_windows() {
+        let disk = |bus, removable_media| Some(DriveDisk { bus, removable_media });
+        let fixed = |d| drive_external(false, true, d);
+        assert!(!fixed(disk(Bus::Mmc, false)), "the eMMC inside taken for an external disk");
+        assert!(fixed(disk(Bus::Mmc, true)), "an MMC card that comes out not taken for an external disk");
+        assert!(fixed(disk(Bus::Sd, false)) && fixed(disk(Bus::Sd, true)), "an SD card not external");
+        assert!(fixed(disk(Bus::Usb, false)), "a USB SSD Windows calls fixed not external");
+        assert!(!fixed(disk(Bus::Other, false)) && !fixed(None), "a disk inside (SATA, NVMe) taken for external");
+        assert!(drive_external(true, false, None), "a USB stick or a card in its slot not external");
+        assert!(!drive_external(false, false, None), "a RAM disk taken for external");
     }
 
     /// A phone's address in a message: its name in place of `mtp://<serial>/`; another phone, a
