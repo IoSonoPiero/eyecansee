@@ -3,7 +3,8 @@
 //! bookmark added in one window gone when the other closes). So a save writes only the keys this
 //! window changed since it read the file or last wrote it; the others keep what the file has now.
 //! The read, the merge and the write happen under a lock beside the file, one window at a time.
-//! A setting changed in one window reaches the others when they start again (Piero, 7/12).
+//! A setting changed in one window reaches the others when they start again; the folder and the
+//! size of the window are those of the last window closed (Piero, 7/12).
 //! Without the interface.
 
 use std::path::{Path, PathBuf};
@@ -20,6 +21,17 @@ pub(crate) fn remember(path: &Path, values: Value) {
     match base.iter_mut().find(|(p, _)| p == path) {
         Some((_, v)) => *v = values,
         None => base.push((path.to_path_buf(), values)),
+    }
+}
+
+/// `keys` taken as changed by this window, so its next save writes them: at exit, the folder and
+/// the size of the last window closed are the ones remembered (Piero, 7/12).
+pub(crate) fn as_changed(path: &Path, keys: &[&str]) {
+    let mut base = BASE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, Value::Object(values))) = base.iter_mut().find(|(p, _)| p == path) {
+        for key in keys {
+            values.remove(*key);
+        }
     }
 }
 

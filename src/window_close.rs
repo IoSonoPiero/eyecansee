@@ -181,7 +181,7 @@ impl App {
         if self.loader.is_some() {
             self.settings.last_location = Some(self.display(&self.dir));
         }
-        self.settings.save();
+        self.settings.save_at_exit();
         crate::mtp::Phone::let_go_all();
         // After "Close EyeCanSee": the copies the phone goes on with, to remove later (#354).
         crate::mtp::at_exit();

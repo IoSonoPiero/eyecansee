@@ -495,6 +495,19 @@ impl Settings {
         }
     }
 
+    /// At exit: `save`, with this window's folder and size written also when it never changed
+    /// them, so the last window closed is the one remembered (#130, Piero, 7/12).
+    pub fn save_at_exit(&self) {
+        if let Some(path) = path() {
+            self.save_at_exit_to(&path);
+        }
+    }
+
+    pub(crate) fn save_at_exit_to(&self, path: &Path) {
+        crate::settings_merge::as_changed(path, &["last_location", "window_size", "window_maximized"]);
+        self.save_to(path);
+    }
+
     /// `save` to a given file.
     pub(crate) fn save_to(&self, path: &Path) {
         self.save_in_turn(path, next_turn());
@@ -904,6 +917,24 @@ mod tests {
         // The lock of the saves of more than one window (#130) stays beside it.
         assert_eq!(left, ["settings.json", "settings.lock"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #130: the window closed last is the one remembered, also when it never moved: window 2
+    /// is resized and closed, then window 1, untouched, closes; its size is the one kept.
+    #[test]
+    fn the_last_window_closed_is_remembered() {
+        let dir = test_dir("last-closed");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings { window_size: Some([800.0, 600.0]), last_location: Some("/one/".into()), ..Settings::default() }.save_to(&path);
+        let one = Settings::load_from(&path);
+        let mut other: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        other["window_size"] = serde_json::json!([1000.0, 700.0]);
+        other["last_location"] = serde_json::json!("/two/");
+        std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        one.save_at_exit_to(&path);
+        let now = Settings::load_from(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((now.window_size, now.last_location.as_deref()), (Some([800.0, 600.0]), Some("/one/")));
     }
 
     /// #130: another window adds a bookmark and saves while this one runs; this one then saves its
