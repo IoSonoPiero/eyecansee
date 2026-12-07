@@ -178,6 +178,8 @@ pub(crate) struct Harness {
     pub painted_clip: Vec<egui::Rect>,
     /// With `keep_painted`, every shape of the last frame, in the order painted, groups opened.
     pub shapes: Vec<egui::Shape>,
+    /// The rectangle each shape of `shapes` was clipped to.
+    pub shapes_clip: Vec<egui::Rect>,
 }
 
 /// The probe of HEIC stopped and waited for, as EyeCanSee does on the way out (`App::at_exit`): a
@@ -206,7 +208,7 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new() }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new() }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -244,10 +246,12 @@ impl Harness {
             self.painted.clear();
             self.painted_clip.clear();
             self.shapes.clear();
-            flat(out.shapes.iter().map(|c| &c.shape), &mut self.shapes);
+            self.shapes_clip.clear();
             for c in &out.shapes {
                 painted(std::iter::once(&c.shape), &mut self.painted);
                 self.painted_clip.resize(self.painted.len(), c.clip_rect);
+                flat(std::iter::once(&c.shape), &mut self.shapes);
+                self.shapes_clip.resize(self.shapes.len(), c.clip_rect);
             }
         }
     }

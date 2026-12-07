@@ -454,6 +454,45 @@ mod tests {
         h.until(|a| page(a, 1).is_some_and(|(drawn, _, _)| drawn), "page 2 drawn again");
     }
 
+    /// PDF-P5, step 6 (Piero, 7/12): zoomed in past the window's width, the scroll bar at the
+    /// bottom is seen, not covered by the pages painted after it, and at the end of the column the
+    /// last page stops above it, not under it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_bar_at_the_bottom_over_wide_pages() {
+        if own_folder_with("pdf_view::tests::the_bar_at_the_bottom_over_wide_pages", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-hbar", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && at(a, "b.pdf").is_some(), "the PDF shown");
+        let b = h.app.files()[1].path.clone();
+        h.app.pdf.places.get_mut(&b).unwrap().zoom = Some(4.0);
+        // End: the start of the last page; Page Down there: the end of the column (choices 1 and 6).
+        h.key(Key::End);
+        h.key(Key::PageDown);
+        h.until(|a| a.pdf.docs[&b].pages.get(&2).is_some_and(|d| d.picture.is_some()), "the last page drawn, zoomed in");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let fill = crate::theme::viewer_bar()[0];
+        let track = h.shapes.iter().enumerate().find_map(|(i, s)| match s {
+            egui::Shape::Rect(r) if r.fill == fill && r.rect.height() == crate::pdf_column::BAR && r.rect.width() > 200.0 => Some((i, r.rect)),
+            _ => None,
+        });
+        let (i, track) = track.expect("no scroll bar at the bottom: the pages not wider than the window");
+        let page = |s: &egui::Shape| match s {
+            egui::Shape::Mesh(m) => m.texture_id != egui::TextureId::default(),
+            egui::Shape::Rect(r) => r.fill == egui::Color32::from_gray(205),
+            _ => false,
+        };
+        let over = h.shapes.iter().zip(&h.shapes_clip).skip(i + 1).filter(|(s, clip)| page(s) && s.visual_bounding_rect().intersect(**clip).intersects(track.shrink(1.0))).count();
+        assert_eq!(over, 0, "pages painted over the bar at the bottom {track:?}");
+        let last = h.app.pdf.docs[&b].on_screen.last().copied();
+        assert!(last.is_some_and(|(p, dest)| p == 2 && dest.bottom() <= track.top() + 0.5), "the end of the last page under the bar {track:?}: {last:?}");
+    }
+
     /// #396: without the PDF engine a PDF is in the grid all the same, with the sign and the
     /// download badge in place of its thumbnail (nothing kept in the cache), and the viewer says
     /// the engine is missing. Once the engine is downloaded (the first-start window, Options >
