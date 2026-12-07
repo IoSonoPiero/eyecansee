@@ -762,6 +762,12 @@ pub(crate) mod tests {
         let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
         bytes[at..at + 15].copy_from_slice(b"V_MPEG4/ISO/ASP");
         let player = Player::open(stream(bytes), 0, true, || {}).unwrap();
+        // Before its tracks are chosen (`start_tracks`) mpv is at an end too, with nothing to
+        // play (see `settled`): the wait below ended there under load, before anything was said.
+        let wait = crate::test_wait::Wait::new();
+        while player.error().is_none() && player.tracks().is_empty() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let t = Instant::now();
         while player.error().is_none() && !player.ended() && t.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(20));
