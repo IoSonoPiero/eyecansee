@@ -197,11 +197,16 @@ fn paint_grip(ui: &egui::Ui, rect: Rect) {
     }
 }
 
-/// The tools two a row, in groups, then the quarter turns, Resize and Filters; scrolled when they
-/// are taller than `room`.
+/// The tools' rows, scrolled when they are taller than `room`.
 fn tools_list(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, salt: &str, room: f32) {
+    egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, |ui| tool_rows(ui, w, i18n));
+}
+
+/// The tools two a row, in groups, then the quarter turns, Resize and Filters, as wide as the
+/// column.
+fn tool_rows(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     let width = column_width(ui);
-    egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, |ui| {
+    ui.vertical(|ui| {
         ui.set_width(width);
         for (n, tools) in TOOLS.chunk_by(|a, b| group(a.0) == group(b.0)).enumerate() {
             if n > 0 {
