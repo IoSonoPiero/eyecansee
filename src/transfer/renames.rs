@@ -1,24 +1,28 @@
 //! The items a move on one device makes as renames (`renames`, `renamed_on_device`), out of
 //! `paste`: what a rename cannot move is copied and deleted after it.
 
-use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::{Clip, Planned, Progress, keep_thumbnail, originals, through_pc};
+use super::{Clip, Planned, Progress, keep_thumbnail, through_pc};
 use crate::replaced::Renamed;
-use crate::source::{Deletion, Error, Store, name, parent};
+use crate::source::{Deletion, Error, Store, name};
 use crate::thumbcache;
+
+/// Whether a move makes the item `e` of the plan as a rename (`renames`): on the same device,
+/// unless a folder has to merge into an existing one.
+pub(super) fn renamed(clip: &Clip, same: bool, e: &Planned) -> bool {
+    clip.cut && same && !(e.2 && e.1.ends_with('/'))
+}
 
 /// The items of a paste on the same device that a move makes as renames (`renamed_on_device`),
 /// counted in the window as files and bytes (their sizes asked only on a phone, where between its
 /// storages each one is done by the phone and can take minutes, `mtp::across`); the folder they go
 /// to is read again after each, so what arrived shows (Piero, 25/11: it showed only at the end).
-/// What is left to copy.
+/// What is left to copy. Every check that can stop the move was made before (`super::checked`).
 pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool), plan: Vec<Planned>, p: &Progress, gone: &mut Vec<String>) -> Result<Vec<Planned>, Error> {
     let mut copies = Vec::new();
-    let mut told = HashSet::new();
-    let renamed = |e: &Planned| clip.cut && same && !(e.2 && e.1.ends_with('/'));
+    let renamed = |e: &Planned| renamed(clip, same, e);
     let phone = matches!(to, Store::Mtp(_));
     // All the sizes first, so the total is right from the start (it grew file by file). A big
     // file to the phone's other storage is copied through this computer and then deleted
@@ -44,7 +48,7 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
             *p.current.lock().unwrap() = name(&src).to_string();
             let made = (!src.is_empty()).then(|| dest.clone());
             let folder = src.ends_with('/');
-            match renamed_on_device(clip, (to, to_dir, &mut told), (src, dest, exists, sides), (gone, p)).await? {
+            match renamed_on_device(clip, (to, to_dir), (src, dest, exists, sides), (gone, p)).await? {
                 Some(entry) => {
                     p.total.fetch_sub(size, Ordering::Relaxed);
                     p.files_total.fetch_sub(1, Ordering::Relaxed);
@@ -67,10 +71,9 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
 
 /// A move on the same device, as a rename, the photo's sidecars after it (`paste`). What a rename
 /// cannot move is returned to be copied and deleted: the photo with its sidecars, or the sidecars
-/// alone once the photo moved. `told`: the folders of the files already told apart from `to_dir`
-/// (`originals::not_the_same`), once per folder: whether `to_dir` is the folder of a file reached
-/// through a link does not change from one file to the next.
-pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut HashSet<String>), (src, dest, mut exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
+/// alone once the photo moved. On FTP the item there was told apart from the original before
+/// (`originals::not_onto_itself`).
+pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str), (src, dest, mut exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
     // Phones, servers and gvfs rename only onto a free name: what is there goes first.
     let overwrites = |d: &str| to.local_file(d).is_none() || to.gvfs(d);
     // On this computer a rename replaces a file: one not seen as there, as one with other capitals
@@ -80,10 +83,6 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, 
         return Err(("error-exists", name(&dest).to_string()));
     }
     if exists && overwrites(&dest) {
-        // On FTP the item there may be the original itself, through a link (audit F.1 of 27/11).
-        if originals::places_unknown(to) && told.insert(parent(&src)) {
-            originals::not_the_same(&clip.op, &src, to, &dest).await?;
-        }
         to.delete(&dest, Deletion::Permanent).await?;
         exists = false;
     }

@@ -3,23 +3,34 @@
 //! a folder was deleted whole at the end, and a photo taken in it while it moved went with it.
 //! What stays is named in `Progress::left`, for the message at the end of the copy.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
-use super::{Clip, Planned, Progress};
+use super::{Clip, List, Planned, Progress};
 use crate::source::{Deletion, Error, NOT_FOUND, Store, name, parent};
 
-/// Before a move writes over an item there or into a folder there (`paste`, once everything to
-/// copy is known, before anything is written), for each such item of `copies` (with its `lists`):
-/// whether it would write into itself, reached in another way (#195). Where the real places can
-/// be compared, by them (`within`); between two sources, and on an FTP server (`places_unknown`),
-/// also as `not_the_same` tells. Not an item that stays anyway, with something below it left out
-/// for its name.
-pub(super) async fn not_onto_itself(clip: &Clip, (to, to_base, same): (&Store, &str, bool), copies: &[Planned], lists: &[Vec<(String, String, u64)>], p: &Progress) -> Result<(), Error> {
+/// Before a move writes over an item there or into a folder there (`super::checked`, before
+/// anything is renamed, deleted or made: MNT, #424), for each such item of `plan`: whether it
+/// would write into itself, reached in another way (#195). An item copied (`copied`: what of it is
+/// copied, by source): where the real places can be compared, by them (`within`); between two
+/// sources, and on an FTP server (`places_unknown`), also as `not_the_same` tells. A file a rename
+/// moves (not in `copied`): on FTP as `not_the_same` tells, once per folder of origin (whether its
+/// folder is reached through a link does not change from one file to the next); elsewhere a
+/// rename onto itself is right, and one that fails (another disk) is checked after it
+/// (`super::lists_after`). Not an item that stays anyway, with something below it left out for
+/// its name.
+pub(super) async fn not_onto_itself(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &[Planned], copied: &HashMap<String, List>, p: &Progress) -> Result<(), Error> {
     if !clip.cut {
         return Ok(());
     }
-    for (item, list) in copies.iter().zip(lists).filter(|(c, _)| c.2 && !c.0.is_empty() && !super::left_below(&c.0, p)) {
+    let mut told = HashSet::new();
+    for item in plan.iter().filter(|c| c.2 && !c.0.is_empty() && !super::left_below(&c.0, p)) {
+        let Some(list) = copied.get(&item.0) else {
+            if places_unknown(to) && told.insert(parent(&item.0)) {
+                not_the_same(&clip.op, &item.0, to, &item.1).await?;
+            }
+            continue;
+        };
         if !same || places_unknown(to) {
             not_the_same(&clip.op, &item.0, to, &item.1).await?;
         }
@@ -43,7 +54,7 @@ pub(super) fn places_unknown(to: &Store) -> bool {
 /// through the link, then deleted as the original. By the real places where they can be compared
 /// (`dest_place`); below the item, files only on this computer, where it costs no request (not
 /// under gvfs, where each look is slow): on a server a folder each.
-async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+pub(super) async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
     let mut top = None;
     for (i, (from, dest, _)) in list.iter().enumerate() {
         let cheap = to.local_file(dest).is_some() && !to.gvfs(dest);
