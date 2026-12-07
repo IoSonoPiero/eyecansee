@@ -18,7 +18,7 @@ Double-click a drawing, or select it and press **Enter**. The drawing is seen fr
 | L, **Shift + L** | Next, previous layout |
 | **Ctrl + L** | Layers panel |
 | M | Measure |
-| N, **Shift + N** | Next, previous change, when comparing two drawings |
+| N, **Shift + N** | Next, previous difference, when comparing two drawings |
 | **Ctrl + Shift + S** | Save as a picture |
 | F11 | Full screen |
 | Esc | Back to the grid |
@@ -48,9 +48,9 @@ A click snaps to what is under the pointer, as in CAD programs: the end of a lin
 
 ## Comparing two versions of a drawing
 
-Select two drawings in the grid (**Ctrl + click**), then choose **Compare drawings** in the right-click menu or in the File menu. The viewer shows them one over the other, aligned by their coordinates: what is in both is grey, what is only in the first is red, what is only in the second is blue. The status bar says what the drawing is compared with and how many places changed; **N** zooms to the next change and **Shift + N** to the previous one.
+Select two drawings in the grid (**Ctrl + click**), then choose **Compare drawings** in the right-click menu or in the File menu. The viewer shows them one over the other, aligned by their coordinates: what is in both is grey, what is only in the first is red, what is only in the second is blue. The status bar says what the drawing is compared with and how many places changed; **N** zooms to the next difference and **Shift + N** to the previous one.
 
-The layers panel opens with three layers, **In both**, **Only in** the first and **Only in** the second, with their colours: it is the legend, and unticking one shows the first drawing alone, the second alone or only the changes. Zoom, Measure and **Save as…** work as on any drawing, so the comparison can be saved as a picture.
+The layers panel opens with three layers, **In both**, **Only in** the first and **Only in** the second, with their colours: it is the legend, and unticking one shows the first drawing alone, the second alone or only the differences. Zoom, Measure and **Save as…** work as on any drawing, so the comparison can be saved as a picture.
 
 Things match when they are of the same kind in the same place (lines in either direction, texts with the same words): a block that moved shows as removed and added, and a change of colour or layer alone is not shown. Layers hidden in the files are left out; the model space is compared, not the layouts. When the two drawings have different units (or one has none), a warning in the status bar names both: they are compared as they are, not converted. Moving to another file or leaving the viewer ends the comparison.
 

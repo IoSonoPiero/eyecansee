@@ -726,7 +726,7 @@ opt-copies-hint = Di ogni immagine, modello 3D o disegno aperto da un telefono o
 opt-copies-space = Spazio per le copie dei file aperti da telefoni e server
 opt-unit-mb = MB
 opt-unit-gb = GB
-opt-copies-empty = Svuota le copie…
+opt-copies-empty = Elimina le copie…
 opt-copies-empty-confirm = { $n ->
     [one] Eliminare 1 copia ({ $size })?
    *[other] Eliminare { $n } copie ({ $size })?
@@ -736,7 +736,7 @@ opt-copies-empty-confirm = { $n ->
 
 meta-title = Metadati
 meta-collapse = Comprimi il pannello
-meta-expand = Apri il pannello
+meta-expand = Espandi il pannello
 meta-file = File
 meta-file-name = Nome
 meta-file-size = Dimensione
@@ -812,7 +812,7 @@ meta-label-blue = Blu
 meta-label-purple = Viola
 meta-map = Apri sulla mappa
 meta-close = Chiudi (si riapre da Visualizza o col pulsante ℹ)
-meta-none-selected = Seleziona un'immagine
+meta-none-selected = Seleziona un file
 meta-loading = Lettura…
 loading-file = Caricamento del file in corso…
 meta-no-exif = Questo file non contiene metadati
@@ -850,9 +850,11 @@ rename-ok = Rinomina
 rename-bad = Nome non valido
 rename-taken = Nella cartella c'è già un elemento con questo nome
 error-exists = Esiste già un elemento con questo nome: **{ $detail }**
-error-save-temp-copy = Questo file è una copia temporanea fatta da Windows, non l'originale (per esempio la foto sul telefono).
+error-save-temp-copy = Questo file è una copia temporanea fatta da Windows: l'originale è altrove, per esempio sul telefono.
+    Usa Salva come…
     ({ $detail })
-error-save-gvfs = La cartella è aperta tramite il file manager, dove sostituire un file può far perdere l'originale.
+error-save-gvfs = Questa cartella è aperta tramite il file manager: qui EyeCanSee non salva sopra un file, perché l'originale potrebbe andare perso.
+    Usa Salva come…
     ({ $detail })
 delete-confirm-dir-trash = Spostare la cartella **"{ $name }"**, con tutto quello che contiene, **nel cestino**?
 delete-confirm-dir-folder = Spostare la cartella **"{ $name }"**, con tutto quello che contiene, nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash)?
@@ -871,17 +873,17 @@ delete-confirm-permanent = Eliminare **definitivamente** **"{ $name }"** ({ $siz
     { "**" }Non si può annullare.**
 delete-confirm-many-trash = Spostare **{ $n } elementi nel cestino**?
 
-    Immagini: { $size }.{ $folders }
+    File: { $size }.{ $folders }
 delete-confirm-many-folder = Spostare **{ $n } elementi** nel **Cestino della loro cartella** (la cartella nascosta .EyeCanSee-trash)?
 
-    Immagini: { $size }.{ $folders }
+    File: { $size }.{ $folders }
 
     Potrai **ripristinarli** da EyeCanSee con **Apri il cestino**, in cima alla griglia.
 delete-confirm-many-permanent = Eliminare **definitivamente { $n } elementi**?
 
-    Immagini: { $size }.{ $folders }
+    File: { $size }.{ $folders }
     { "**" }Non si può annullare.**
-delete-many-folders = Le cartelle vanno con tutto il loro contenuto.
+delete-many-folders = Vale anche per tutto quello che le cartelle contengono.
 delete-unseen-found = { $n ->
     [one] Questa cartella contiene
    *[other] La cartella **{ $folder }** contiene
@@ -894,10 +896,10 @@ delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe 
 delete-move-to-trash = Sposta nel cestino
 delete-yes = Elimina
 delete-no = Annulla
-opt-local-permanent = Elimina i file del computer definitivamente, senza cestino (pericoloso)
-opt-local-permanent-hint = Le immagini eliminate non si possono recuperare. Spenta: vanno nel cestino di sistema.
+opt-local-permanent = Elimina definitivamente i file di questo computer, senza cestino (pericoloso)
+opt-local-permanent-hint = I file eliminati non si possono recuperare. Con l'opzione spenta vanno nel cestino del sistema.
 opt-remote-delete = Eliminare su telefoni e server (non hanno un cestino):
-opt-remote-delete-folder = Sposta nella cartella nascosta .EyeCanSee-trash accanto all'immagine
+opt-remote-delete-folder = Sposta nella cartella nascosta .EyeCanSee-trash accanto al file
 opt-remote-delete-permanent = Elimina definitivamente
 opt-tab-general = Generale
 opt-tab-look = Aspetto
@@ -907,7 +909,7 @@ opt-tab-thumbnails = Miniature
 opt-tab-addons = Componenti aggiuntivi
 opt-tab-diagnostics = Diagnosi
 opt-log = Scrivi un registro di diagnosi, dal prossimo avvio
-opt-log-hint = Ogni avvio di EyeCanSee scrive ciò che fa in un file suo, nella cartella dei registri: allegalo quando segnali un problema. A 5 MB comincia un file nuovo; si tengono i 10 file più recenti e i più vecchi si cancellano.
+opt-log-hint = A ogni avvio EyeCanSee scrive ciò che fa in un file nuovo, nella cartella dei registri: allegalo quando segnali un problema. A 5 MB comincia un file nuovo; si tengono i 10 file più recenti e i più vecchi si cancellano.
 opt-log-private = Il registro contiene i nomi delle cartelle e dei file che apri, gli indirizzi e i nomi utente dei tuoi server e i numeri di serie dei tuoi telefoni: leggilo prima di allegarlo a una segnalazione pubblica.
 opt-log-variable = La variabile d'ambiente EYECANSEE_LOG è impostata: decide lei dove va il registro, e questo interruttore non ha effetto.
 opt-log-now = Questa sessione scrive il registro in { $file }
@@ -917,20 +919,20 @@ opt-under-thumbs = Sotto le miniature
 opt-under-thumbs-hint = I dati scelti vanno su una riga sotto il nome. Con le miniature piccole resta solo il nome.
 opt-under-name = Nome
 opt-under-pixels = Dimensioni in pixel
-opt-under-pixels-hint = Lette da ogni foto insieme alla sua miniatura e conservate con lei: la volta dopo arrivano subito.
+opt-under-pixels-hint = Si leggono da ogni foto quando si fa la sua miniatura e si conservano con lei: la volta dopo compaiono subito.
 opt-under-size = Peso
 opt-under-date = Data
 opt-under-date-hint = Quando la foto è stata scattata, se il file lo dice; altrimenti quando il file è stato modificato. Passando il mouse sulla data, un suggerimento dice quale delle due è.
 opt-under-duration = Durata
 opt-under-duration-hint = Di video e audio, accanto alla data. Letta una volta da ogni file e conservata con la sua miniatura.
 opt-under-drawing = Numero e revisione del disegno
-opt-under-drawing-hint = Dei disegni DWG e DXF, prima della dimensione: dal cartiglio (attributi come DWG_NO o NUMERO, e REV), altrimenti dal titolo e dal numero di revisione del disegno. Letti una volta da ogni disegno e conservati con la sua miniatura.
+opt-under-drawing-hint = Dei disegni DWG e DXF, prima del peso: dal cartiglio (attributi come DWG_NO o NUMERO, e REV), altrimenti dal titolo e dal numero di revisione del disegno. Letti una volta da ogni disegno e conservati con la sua miniatura.
 thumb-pixels = { $w } × { $h }
 thumb-taken-on = Scattata il { $date }
 thumb-recorded-on = Registrato il { $date }
 tip-taken = Scattata
 tip-recorded = Registrato
-thumb-modified-on = Modificata il { $date }
+thumb-modified-on = Ultima modifica: { $date }
 thumb-too-large = Troppo grande per la miniatura
 trash = Cestino
 menu-restore = Ripristina
@@ -948,15 +950,15 @@ restore-replace = Sostituisci
 restore-keep-both = Tieni entrambi
 restore-merge = Unisci
 delete-ntfs = Questo è un **disco NTFS**: l'app File (Nautilus) non riesce a ripristinare dal suo cestino.
-    Il file si può comunque ripristinare dal terminale con "gio trash --restore" (vedi la guida, Limiti noti).
+    Il file si può comunque ripristinare: la guida (F1), in Limiti noti, dice come.
 
 opt-check-updates = Controlla gli aggiornamenti all'avvio
-opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione pubblicata. Se è più nuova la scarica in background e la controlla; la installa solo quando fai clic su "Installa … e riavvia". Windows (installer e zip) e AppImage; la copia del Microsoft Store chiede invece allo Store, e il pulsante apre la sua pagina.
+opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione pubblicata. Se è più nuova la scarica in background e la controlla; la installa solo quando fai clic su "Installa … e riavvia". Vale per le copie Windows (installer e zip) e per l'AppImage. La copia del Microsoft Store chiede invece allo Store, e il pulsante apre la sua pagina.
 update-install = Installa la { $version } e riavvia
 update-failed = Impossibile installare l'aggiornamento: { $detail }
 update-close-others = Chiudi prima le altre finestre di EyeCanSee.
 new-window-failed = Impossibile aprire una nuova finestra.
-menu-check-updates = Verifica aggiornamenti
+menu-check-updates = Controlla gli aggiornamenti
 update-checking = Controllo degli aggiornamenti…
 update-latest = EyeCanSee { $version } è l'ultima versione.
 update-found = EyeCanSee { $version } è pronto: per installarlo fai clic sul pulsante rosso in alto a destra.
@@ -989,14 +991,14 @@ update-not-our-key = { $name } non è firmato con una chiave di EyeCanSee
 update-signature-other = la firma di { $name } è di un altro file o di un'altra versione
 update-no-folder = la cartella del programma non è stata trovata
 update-store-own = il Microsoft Store installa da sé i suoi aggiornamenti
-menu-redo-thumbs = Aggiorna miniature
-menu-redo-all-thumbs = Aggiorna tutte le miniature della cartella
+menu-redo-thumbs = Rifai le miniature
+menu-redo-all-thumbs = Rifai tutte le miniature della cartella
 key-shift-f5 = Maiusc + F5
 convert-title = Salva come
 convert-original = Originale
 convert-result = Convertita
 convert-working = Conversione in corso…
-convert-no-preview = Anteprima non disponibile per questo formato: il file si salva comunque.
+convert-no-preview = Per questo formato non c'è l'anteprima: il file si può salvare lo stesso.
 convert-calculating = Calcolo della dimensione in corso…
 convert-error = Impossibile convertire: { $detail }
 convert-actual = 100% (trascina le immagini per spostarti)
@@ -1028,7 +1030,7 @@ error-glb-cut-sizes = Il file è incompleto{ $detail }: dovrebbe essere di { $ex
 # A 3D model with more triangles than EyeCanSee opens in its format: { $max } in millions (10, 20, 50), { $format } the kind of file.
 # The formats read whole before the cap is met (OFF, Collada, VRML, X3D, FBX, IFC, a binary PLY left to the old parser, the CAD engine's) do not say why.
 error-model-too-many-triangles = Il modello ha più di { $max } milioni di triangoli.
-    EyeCanSee non apre { $format ->
+    EyeCanSee apre { $format ->
         [obj] i file OBJ
         [three-mf] i file 3MF
         [ply-text] i file PLY in testo
@@ -1047,7 +1049,7 @@ error-model-too-many-triangles = Il modello ha più di { $max } milioni di trian
         [amf] i file AMF
         [ifc] i file IFC
        *[other] i modelli 3D
-    } con più di { $max } milioni di triangoli{ $format ->
+    } fino a { $max } milioni di triangoli{ $format ->
         [off] .
         [collada] .
         [vrml] .
@@ -1056,17 +1058,17 @@ error-model-too-many-triangles = Il modello ha più di { $max } milioni di trian
         [ply-binary-whole] .
         [ifc] .
         [other] .
-       *[read] , perché la lettura non riempia la memoria del computer.
+       *[read] , per non riempire la memoria del computer.
     }
 # A point cloud (PLY) with more points than EyeCanSee opens: { $max } in millions (2.5, 12.5), { $format } the kind of file.
 error-model-too-many-points = La nuvola di punti ha più di { $max } milioni di punti.
-    EyeCanSee non apre { $format ->
+    EyeCanSee apre { $format ->
         [ply-binary] i file PLY binari
         [ply-binary-whole] i file PLY binari
        *[ply-text] i file PLY in testo
-    } con più di { $max } milioni di punti{ $format ->
+    } fino a { $max } milioni di punti{ $format ->
         [ply-binary-whole] .
-       *[read] , perché la lettura non riempia la memoria del computer.
+       *[read] , per non riempire la memoria del computer.
     }
 # The rarer refusals of a model or a drawing too large: { $max } in millions (1, 1.25, 200) where the sentence says "million", else as it is (1000 files, "2 GB" with its unit, 100 times).
 error-model-too-many-offered = Il modello ha più di { $max } milioni di punti e triangoli, troppi per aprirlo.
@@ -1115,8 +1117,8 @@ error-drawing-too-many-placed-brief = blocchi ripetuti più di { $max } { $max -
 error-model-needs-too-much-memory-brief = troppa memoria per aprirlo
 error-model-takes-too-long-brief = parti ripetute troppe volte
 # The keys of the viewer, under the status bar.
-hint-cad = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | Ctrl + L: livelli | M: misura | N, Maiusc + N: modifica successiva, precedente di un confronto | →, Spazio, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-cad-layouts = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | L, Maiusc + L: layout successivo, precedente | Ctrl + L: livelli | M: misura | N, Maiusc + N: modifica successiva, precedente di un confronto | →, Spazio, Pag↓: file successivo | ←, Backspace, Pag↑: file precedente | Inizio, Fine: primo, ultimo file | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-cad = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | Ctrl + L: livelli | M: misura | N, Maiusc + N: differenza successiva, precedente di un confronto | →, Spazio, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-cad-layouts = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | L, Maiusc + L: layout successivo, precedente | Ctrl + L: livelli | M: misura | N, Maiusc + N: differenza successiva, precedente di un confronto | →, Spazio, Pag↓: file successivo | ←, Backspace, Pag↑: file precedente | Inizio, Fine: primo, ultimo file | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 menu-layers = Livelli del disegno
 key-layers = Ctrl + L
 cad-layers-title = Livelli
@@ -1126,20 +1128,20 @@ cad-layers-count = { $shown } di { $total } visibili
 cad-layers-search = Cerca
 cad-layers-all-on = Tutti accesi
 cad-layers-all-off = Tutti spenti
-cad-layers-all-hint = I livelli elencati: tutti, o quelli trovati dalla ricerca
+cad-layers-all-hint = Vale per i livelli dell'elenco: tutti, o solo quelli trovati dalla ricerca
 cad-layers-none = Nessun livello con questo nome
 menu-measure = Misura
 menu-compare = Confronta disegni
 compare-off = Scegli due disegni CAD nella griglia per confrontarli
-compare-reading = Confronto i disegni…
+compare-reading = Confronto dei disegni in corso…
 compare-failed =
     Non è stato possibile confrontare i disegni
     { $error }
 compare-both = In tutti e due
 compare-only = Solo in { $name }
 compare-status = Confrontato con { $name }: { $n ->
-    [one] 1 modifica
-   *[other] { $n } modifiche
+    [one] 1 differenza
+   *[other] { $n } differenze
 } (N: la successiva)
 compare-units = ⚠ Unità diverse: { $first } in { $a }, { $second } in { $b }. Confrontati così come sono, senza conversione.
 compare-no-unit = nessuna unità
@@ -1153,16 +1155,16 @@ measure-hint-distance = fai clic su due punti; si agganciano a estremi, punti me
 measure-hint-area = fai clic sugli angoli; Invio o un doppio clic chiudono la forma
 measure-hint-angle = fai clic su un punto, sul vertice, poi su un punto dell'altro lato
 measure-hint-3d = fai clic su due punti del modello per la loro distanza
-hint-measure-cad = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come senza misura
-hint-measure-cad-layouts = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | L, Maiusc + L: layout successivo, precedente | →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come senza misura
-hint-measure-3d = Clic su due punti: la loro distanza | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom | Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | 0: vista di partenza | S, X, Y, Z, F, . , e Alt + rotellina: la sezione, come senza misura | Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + Maiusc + S, F11, F1: come senza misura | Invio: torna alla griglia
-measure-measuring = Misuro il modello…
+hint-measure-cad = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come sempre
+hint-measure-cad-layouts = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | L, Maiusc + L: layout successivo, precedente | →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come sempre
+hint-measure-3d = Clic su due punti: la loro distanza | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom | Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | 0: vista di partenza | S, X, Y, Z, F, punto, virgola e Alt + rotellina: la sezione, come sempre | Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + Maiusc + S, F11, F1: come sempre | Invio: torna alla griglia
+measure-measuring = Misura del modello in corso…
 measure-size = Ingombro (X × Y × Z)
 measure-surface = Superficie
 measure-volume = Volume
-measure-open = nessuno: il modello non è chiuso ({ $n } spigoli aperti)
-measure-flipped = nessuno: alcune facce sono girate al contrario ({ $n } spigoli tra facce girate in versi opposti)
-measure-no-unit = il file non dice la sua unità
+measure-open = non calcolabile: il modello non è chiuso ({ $n } spigoli aperti)
+measure-flipped = non calcolabile: alcune facce sono girate al contrario ({ $n } spigoli)
+measure-no-unit = il file non dice l'unità di misura
 measure-copy = Copia
 section-title = Sezione
 section-flip = Altro lato
@@ -1221,8 +1223,8 @@ model-export-smaller-heading = { $n ->
    *[other] { $n } modelli esportati con immagini più piccole:
 }
 model-export-smaller-why = { $n ->
-    [one] EyeCanSee legge le immagini più grandi di 2048 pixel a 2048, e le salva così.
-   *[other] EyeCanSee legge le immagini più grandi di 2048 pixel a 2048, e le salva così.
+    [one] EyeCanSee riduce a 2048 pixel le immagini più grandi, e le salva così.
+   *[other] EyeCanSee riduce a 2048 pixel le immagini più grandi, e le salva così.
 }
 model-export-left-out-heading = { $n ->
     [one] 1 modello esportato senza alcune delle sue immagini:
@@ -1249,8 +1251,8 @@ model-export-files = { $n ->
    *[other] **{ $n } modelli** esportati.
 }
 model-export-before-cancel = { $n ->
-    [one] **1 modello su { $total }** esportato prima di Annulla.
-   *[other] **{ $n } modelli su { $total }** esportati prima di Annulla.
+    [one] **1 modello su { $total }** esportato prima dell'annullamento.
+   *[other] **{ $n } modelli su { $total }** esportati prima dell'annullamento.
 }
 model-export-failed-heading = { $n ->
     [one] 1 modello non esportato:
@@ -1261,8 +1263,8 @@ model-export-again-heading = { $n ->
    *[other] { $n } modelli esportati con una modifica:
 }
 model-export-again-why = { $n ->
-    [one] Metteva una sua parte più volte nella gerarchia, cosa che glTF non permette: nel file nuovo c'è una volta sola.
-   *[other] Mettevano una loro parte più volte nella gerarchia, cosa che glTF non permette: nei file nuovi c'è una volta sola.
+    [one] Ripeteva una sua parte in un modo che glTF non permette: nel file nuovo c'è una volta sola.
+   *[other] Ripetevano una loro parte in un modo che glTF non permette: nei file nuovi c'è una volta sola.
 }
 # The window of Export, when models already read have more triangles than EyeCanSee opens in the format chosen: { $n } of them, { $all } yes when they are all the models chosen, { $max } the cap in millions, { $format } the format ("OBJ").
 model-export-beyond = { $n ->
@@ -1283,8 +1285,8 @@ model-export-beyond-why = { $n ->
     [one] Ha più triangoli di quanti EyeCanSee ne possa aprire in quel formato.
    *[other] Hanno più triangoli di quanti EyeCanSee ne possa aprire in quel formato.
 }
-hint-model = Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | Rotellina, + e −: zoom | 0: vista di partenza | M: misura | S: sezione sì e no | X, Y, Z: asse della sezione | . , o Alt + rotellina: sposta la sezione | F: l'altro lato della sezione | Spazio, Pag↓: successivo | Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-edit-select = Clic: seleziona un oggetto | Trascinare: lo sposta | Trascinare un angolo o un capo: ridimensiona (Maiusc: un riquadro mantiene le proporzioni; un pezzo incollato le mantiene, Maiusc le libera) | Trascinare la maniglia tonda sopra l'oggetto: lo ruota (Maiusc: a scatti di 15°) | Doppio clic su un testo o un fumetto: cambia le lettere | I, Maiusc + I: contagocce, su un oggetto con un colore | Canc: elimina | Esc: toglie la selezione dell'oggetto, poi chiude l'editor
+hint-model = Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | Rotellina, + e −: zoom | 0: vista di partenza | M: misura | S: mette e toglie la sezione | X, Y, Z: asse della sezione | Punto, virgola o Alt + rotellina: sposta la sezione | F: l'altro lato della sezione | Spazio, Pag↓: successivo | Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-edit-select = Clic: seleziona un oggetto | Trascinare: lo sposta | Trascinare un angolo o un capo: ridimensiona (Maiusc mantiene le proporzioni di un riquadro; un pezzo incollato le mantiene da solo, e Maiusc le libera) | Trascinare la maniglia tonda sopra l'oggetto: lo ruota (Maiusc: a scatti di 15°) | Doppio clic su un testo o un fumetto: cambia il testo | I, Maiusc + I: contagocce, su un oggetto con un colore | Canc: elimina | Esc: toglie la selezione dell'oggetto, poi chiude l'editor
 hint-edit-marquee = Trascinare: sceglie una zona | Maiusc + trascinare: un quadrato | Ctrl + C: copia la zona | Ctrl + X: la taglia | Ctrl + V: incolla come oggetto | Clic o Esc: toglie la selezione della zona (Esc di nuovo: chiude l'editor)
 hint-edit-arrow = Trascinare: disegna | Trascinare il punto di mezzo: curva | Trascinare un capo: lo sposta | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-line = Trascinare: disegna | Trascinare il punto di mezzo: curva | Trascinare un capo: lo sposta | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
@@ -1293,7 +1295,7 @@ hint-edit-rect = Trascinare: disegna | Maiusc + trascinare: un quadrato | Trasci
 hint-edit-ellipse = Trascinare: disegna | Maiusc + trascinare: un cerchio | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-highlight = Trascinare: evidenzia | Maiusc + trascinare: un quadrato | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-spotlight = Trascinare: illumina una zona | Maiusc + trascinare: un quadrato o un cerchio | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
-hint-edit-text = Clic: mette un testo, poi lo scrivi | Invio: a capo | Doppio clic su un testo: lo cambia | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina (fuori dal campo) | Esc: finisce il testo, poi chiude l'editor
+hint-edit-text = Clic: mette un testo da scrivere | Invio: a capo | Doppio clic su un testo: lo cambia | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina il testo (quando non lo stai scrivendo) | Esc: finisce il testo, poi chiude l'editor
 hint-edit-bubble = Trascinare: disegna un fumetto, poi scrivi il testo | Invio: a capo | Trascinare la punta della coda: la orienta | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | Doppio clic: cambia il testo | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: finisce il testo, poi chiude l'editor
 hint-edit-step = Clic: numero seguente | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-stamp = Clic: mette il timbro | Trascinare un angolo: ridimensiona | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
@@ -1303,25 +1305,25 @@ hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: s
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della barra e degli strumenti | F1: guida
 hint-image = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pano = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-pdf = Pag↓, Pag↑: pagina successiva, precedente (poi il file successivo, precedente) | →, Spazio: successivo | ←, Backspace: precedente | Inizio, Fine: primo, ultimo | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare una pagina ingrandita | 0: adatta alla finestra | 1: 100% | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-pdf = Pag↓, Pag↑: pagina successiva, precedente (poi il file successivo, precedente) | →, Spazio: file successivo | ←, Backspace: file precedente | Inizio, Fine: primo, ultimo file | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare una pagina ingrandita | 0: adatta alla finestra | 1: 100% | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-grid-move = Frecce: sposta | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnalibri, i dispositivi e le cartelle
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un segnalibro o un dispositivo: lo apre
-hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiudi la casella, poi il filtro, poi togli tutto dalla copia
-hint-grid-letters = ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera
-hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: togli i selezionati dalla copia | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
+hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi toglie tutto dalla copia
+hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
+hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: toglie i selezionati dalla copia | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
 hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
-hint-grid-other = Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
+hint-grid-other = Ctrl + Maiusc + D: segnalibri | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
 hint-dup = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte) | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
-hint-video = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se il video non ne ha) | . ,: un fotogramma avanti, indietro | Maiusc + , .: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: audio sì e no | V: sottotitoli sì e no | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-audio = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se non ne ha) | Maiusc + , .: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: audio sì e no | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-video = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se il video non ne ha) | Punto, virgola: un fotogramma avanti, indietro | Maiusc + virgola, punto: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: toglie e rimette l'audio | V: mostra e nasconde i sottotitoli | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-audio = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se non ne ha) | Maiusc + virgola, punto: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: toglie e rimette l'audio | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-jobs = F6, poi Invio: annulla un lavoro (F6 di nuovo: il successivo)
-hint-phone-left = F6, poi Invio: chiudi il riquadro della copia annullata sul telefono
-hint-help-open = F1: chiude la guida | Esc due volte: la chiude, col puntatore o la tastiera nella guida
+hint-phone-left = F6, poi Invio: chiude il riquadro della copia annullata sul telefono
+hint-help-open = F1: chiude la guida | Esc due volte di seguito: la chiude, col puntatore sopra la guida o mentre scrivi nella sua ricerca
 hint-options-open = Esc: chiude le Opzioni
 hint-asking = Invio: risponde alla finestra aperta | Esc: la chiude
 hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la proposta
 keys-double-grid = torna alla griglia
-keys-double-full = schermo intero, e di nuovo la finestra
+keys-double-full = entra ed esce dallo schermo intero
 cad-engine-title = Motore CAD
 cad-engine-ask = Per aprire i modelli STEP, IGES e BREP dei programmi CAD EyeCanSee ha bisogno del motore CAD (Open CASCADE), da scaricare una volta sola: { $size }.
 cad-engine-ask-update = Il motore CAD scaricato è di una versione precedente: aggiornalo per aprire i modelli STEP, IGES e BREP ({ $size }).
@@ -1411,7 +1413,7 @@ desktop-icon-there = Sul desktop c'è già un'icona che avvia EyeCanSee.
 default-app-title = App predefinita
 default-app-text =
     Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
-    Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi che apre.
+    Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi di file che EyeCanSee deve aprire.
 default-app-button = Rendi EyeCanSee predefinito…
 default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
@@ -1425,7 +1427,8 @@ default-app-explain =
     Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
     Altro nella guida (F1).
 default-app-explain-gone =
-    Questa copia di EyeCanSee **non è registrata in Windows**: la sua registrazione manca. Installarla di nuovo la rimette.
+    Questa copia di EyeCanSee **non è registrata in Windows**: la sua registrazione manca.
+    Per rimetterla, installa di nuovo EyeCanSee.
     Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
     Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
     Altro nella guida (F1).
@@ -1434,7 +1437,7 @@ convert-ratio = { $percent }% dell'originale
 convert-format = Formato
 convert-quality = Qualità
 convert-speed = Velocità
-convert-speed-hint = Più lenta fa un file più piccolo a parità di qualità.
+convert-speed-hint = Una velocità più bassa dà un file più piccolo, con la stessa qualità.
 convert-lossless = Senza perdita: gli stessi pixel dell'originale.
 convert-gif = Al massimo 256 colori.
 convert-keep-meta = Mantieni i metadati (EXIF, XMP, IPTC, profilo colore)
@@ -1446,9 +1449,9 @@ meta-keep-nothing = Nessuno (solo il profilo colore)
 # The image has a cover box and the photo records where it was taken (#359).
 edit-place-kept =
     Questa foto contiene il luogo dello scatto.
-    Scegli Tutti tranne il luogo per toglierlo.
+    Scegli "Tutti tranne il luogo" per toglierlo.
 convert-keep-density = Mantieni i metadati (solo la risoluzione)
-convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo in JPEG con i metadati.
+convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo se la salvi in JPEG e mantieni i metadati.
 convert-first-only = Questa immagine è animata o ha più pagine: viene salvata solo l'immagine mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.
@@ -1460,7 +1463,7 @@ convert-folder = Cartella
 convert-name = Nome del file
 convert-save = Salva
 convert-cancel = Annulla
-convert-exists = Esiste già un elemento con questo nome: verrà salvato come { $name }.
+convert-exists = Esiste già un elemento con questo nome: il file nuovo verrà salvato come { $name }.
 convert-saved-elsewhere-title = Immagine salvata
 convert-saved-elsewhere = Salvata come **{ $path }**.
 
@@ -2837,7 +2840,7 @@ letter-menu-duplicates = D
 letter-menu-desktop-icon = I
 letter-menu-options = O
 letter-menu-manual = G
-letter-menu-check-updates = V
+letter-menu-check-updates = C
 letter-menu-about = I
 tip-subtitles-title = Sottotitoli e lingue
 tip-subtitles-text =

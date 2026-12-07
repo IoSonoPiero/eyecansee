@@ -805,8 +805,8 @@ mod tests {
         };
         let e = super::read(gltf.as_bytes(), &sibling, &Default::default()).unwrap_err();
         assert_eq!((e, asked.get()), (crate::model_limit::GLTF.error(), 0));
-        assert_eq!(said(&crate::model_limit::GLTF.error())[0].lines().nth(1), Some("EyeCanSee does not open glTF files with more than 20 million triangles, so that reading them does not fill the computer's memory."));
-        assert_eq!(said(&crate::model_limit::GLB.error())[1].lines().nth(1), Some("EyeCanSee non apre i file GLB con più di 20 milioni di triangoli, perché la lettura non riempia la memoria del computer."));
+        assert_eq!(said(&crate::model_limit::GLTF.error())[0].lines().nth(1), Some("EyeCanSee opens glTF files with up to 20 million triangles, so as not to fill the computer's memory."));
+        assert_eq!(said(&crate::model_limit::GLB.error())[1].lines().nth(1), Some("EyeCanSee apre i file GLB fino a 20 milioni di triangoli, per non riempire la memoria del computer."));
     }
 
     /// T5: the count from the accessors gives what the reading makes: a node met again, strips

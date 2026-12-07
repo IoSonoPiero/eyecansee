@@ -728,7 +728,7 @@ opt-copies-hint = A copy of each picture, 3D model or drawing opened from a phon
 opt-copies-space = Space for the copies of the files opened from phones and servers
 opt-unit-mb = MB
 opt-unit-gb = GB
-opt-copies-empty = Empty the copies…
+opt-copies-empty = Delete the copies…
 opt-copies-empty-confirm = { $n ->
     [one] Delete 1 copy ({ $size })?
    *[other] Delete { $n } copies ({ $size })?
@@ -738,7 +738,7 @@ opt-copies-empty-confirm = { $n ->
 
 meta-title = Metadata
 meta-collapse = Collapse the panel
-meta-expand = Open the panel
+meta-expand = Expand the panel
 meta-file = File
 meta-file-name = Name
 meta-file-size = Size
@@ -788,7 +788,7 @@ meta-audio = Audio
 # A video's audio channels, after its codec and kHz: "AAC 48 kHz stereo".
 meta-audio-mono = mono
 meta-audio-stereo = stereo
-meta-audio-channels = { $n } ch
+meta-audio-channels = { $n } channels
 meta-bitrate = Bit rate
 meta-color-uncalibrated = Uncalibrated
 meta-colorspace = Colour space
@@ -814,7 +814,7 @@ meta-label-blue = Blue
 meta-label-purple = Purple
 meta-map = Open on the map
 meta-close = Close (reopen it from View or with the ℹ button)
-meta-none-selected = Select an image
+meta-none-selected = Select a file
 meta-loading = Reading…
 loading-file = Loading the file…
 meta-no-exif = This file contains no metadata
@@ -823,7 +823,7 @@ tb-meta = Metadata: show or hide the boxes
 
 sort-by = Sort by
 sort-name = Name
-sort-date = Modification date
+sort-date = Date modified
 sort-size = Size
 sort-type = Type
 sort-desc = Descending order
@@ -852,9 +852,11 @@ rename-ok = Rename
 rename-bad = Not a valid name
 rename-taken = There is already an item with this name in the folder
 error-exists = There is already an item with this name: **{ $detail }**
-error-save-temp-copy = This file is a temporary copy made by Windows, not the original (for example the photo on the phone).
+error-save-temp-copy = This file is a temporary copy made by Windows: the original is elsewhere, for example on the phone.
+    Use Save as…
     ({ $detail })
-error-save-gvfs = The folder is open through the file manager, where replacing a file can lose the original.
+error-save-gvfs = This folder is open through the file manager: here EyeCanSee does not save over a file, because the original could be lost.
+    Use Save as…
     ({ $detail })
 delete-confirm-dir-trash = Move the folder **"{ $name }"**, with everything inside it, **to the trash**?
 delete-confirm-dir-folder = Move the folder **"{ $name }"**, with everything inside it, to **this folder's Trash** (the hidden folder .EyeCanSee-trash)?
@@ -873,17 +875,17 @@ delete-confirm-permanent = Delete **"{ $name }"** ({ $size }) **for good**?
     { "**" }It cannot be undone.**
 delete-confirm-many-trash = Move **{ $n } items to the trash**?
 
-    Images: { $size }.{ $folders }
+    Files: { $size }.{ $folders }
 delete-confirm-many-folder = Move **{ $n } items** to **the Trash of their folder** (the hidden folder .EyeCanSee-trash)?
 
-    Images: { $size }.{ $folders }
+    Files: { $size }.{ $folders }
 
     You can **restore** them in EyeCanSee with **Open the trash**, at the top of the grid.
 delete-confirm-many-permanent = Delete **{ $n } items for good**?
 
-    Images: { $size }.{ $folders }
+    Files: { $size }.{ $folders }
     { "**" }It cannot be undone.**
-delete-many-folders = Folders go with everything inside them.
+delete-many-folders = It also applies to everything the folders contain.
 delete-unseen-found = { $n ->
     [one] This folder contains
    *[other] The folder **{ $folder }** contains
@@ -896,10 +898,10 @@ delete-unseen-failed = The folder could not be checked: it may contain files or 
 delete-move-to-trash = Move to trash
 delete-yes = Delete
 delete-no = Cancel
-opt-local-permanent = Delete files on this computer for good, without the trash (dangerous)
-opt-local-permanent-hint = Deleted images cannot be recovered. Off: they go to the system trash.
+opt-local-permanent = Delete the files on this computer for good, without the trash (dangerous)
+opt-local-permanent-hint = Deleted files cannot be recovered. With the option off they go to the system trash.
 opt-remote-delete = Deleting on phones and servers (they have no trash):
-opt-remote-delete-folder = Move to the hidden .EyeCanSee-trash folder next to the image
+opt-remote-delete-folder = Move to the hidden .EyeCanSee-trash folder next to the file
 opt-remote-delete-permanent = Delete for good
 opt-tab-general = General
 opt-tab-look = Look
@@ -909,7 +911,7 @@ opt-tab-thumbnails = Thumbnails
 opt-tab-addons = Add-ons
 opt-tab-diagnostics = Diagnostics
 opt-log = Write a diagnostic log, from the next start
-opt-log-hint = Every start of EyeCanSee writes what it does to its own file in the logs folder: attach it when you report a problem. At 5 MB a new file is started; the 10 newest files are kept and the older ones are deleted.
+opt-log-hint = At every start EyeCanSee writes what it does to a new file in the logs folder: attach it when you report a problem. At 5 MB a new file is started; the 10 newest files are kept and the older ones are deleted.
 opt-log-private = The log contains the names of the folders and files you open, the addresses and user names of your servers, and the serial numbers of your phones: read it before attaching it to a public report.
 opt-log-variable = The EYECANSEE_LOG environment variable is set: it decides where the log goes, and this switch has no effect.
 opt-log-now = This session writes its log to { $file }
@@ -919,7 +921,7 @@ opt-under-thumbs = Under the thumbnails
 opt-under-thumbs-hint = The details chosen go on one line under the name. With small thumbnails only the name stays.
 opt-under-name = Name
 opt-under-pixels = Dimensions in pixels
-opt-under-pixels-hint = Read from each photo with its thumbnail, and kept with it: the next time they come at once.
+opt-under-pixels-hint = They are read from each photo when its thumbnail is made, and kept with it: the next time they appear at once.
 opt-under-size = Size
 opt-under-date = Date
 opt-under-date-hint = When the photo was taken, if the file says so; otherwise when the file was modified. With the mouse over the date, a tip says which one it is.
@@ -932,7 +934,7 @@ thumb-taken-on = Taken on { $date }
 thumb-recorded-on = Recorded on { $date }
 tip-taken = Taken
 tip-recorded = Recorded
-thumb-modified-on = Modified on { $date }
+thumb-modified-on = Last modified: { $date }
 thumb-too-large = Too large for a thumbnail
 trash = Trash
 menu-restore = Restore
@@ -950,10 +952,10 @@ restore-replace = Replace
 restore-keep-both = Keep both
 restore-merge = Merge
 delete-ntfs = This is an **NTFS disk**: the Files app (Nautilus) cannot restore from its trash.
-    The file can still be restored from a terminal with "gio trash --restore" (see the guide, Known limits).
+    The file can still be restored: the guide (F1), in Known limits, says how.
 
 opt-check-updates = Check for updates at startup
-opt-check-updates-hint = When EyeCanSee starts, it asks GitHub for the latest release. A newer version is downloaded in the background and checked; it is installed only when you click "Install … and restart". Windows (installer and zip) and the AppImage; the copy from the Microsoft Store asks the Store instead, and the button opens its page.
+opt-check-updates-hint = When EyeCanSee starts, it asks GitHub for the latest release. A newer version is downloaded in the background and checked; it is installed only when you click "Install … and restart". This applies to the Windows copies (installer and zip) and to the AppImage. The copy from the Microsoft Store asks the Store instead, and the button opens its page.
 update-install = Install { $version } and restart
 update-failed = Cannot install the update: { $detail }
 update-close-others = Close the other EyeCanSee windows first.
@@ -966,11 +968,11 @@ update-found-store = A newer EyeCanSee is in the Microsoft Store.
     Click the red button at the top right to open its page and update.
 update-in-store = Update in the Microsoft Store
 update-flatpak = This copy is a Flatpak.
-    It is updated through flatpak update or your software center.
+    It is updated through flatpak update or your software centre.
 update-rpm = This copy is the Fedora package.
-    It is updated with the rest of the system, by sudo dnf upgrade or by your software center (GNOME Software, Discover).
+    It is updated with the rest of the system, by sudo dnf upgrade or by your software centre (GNOME Software, Discover).
 update-rpm-ostree = This copy is the Fedora package, layered with rpm-ostree on Fedora Atomic (Silverblue, Kinoite).
-    It is updated with the system, by rpm-ostree upgrade and a restart, or by your software center (GNOME Software, Discover).
+    It is updated with the system, by rpm-ostree upgrade and a restart, or by your software centre (GNOME Software, Discover).
 update-unavailable = This copy is not updated by EyeCanSee.
     Development builds and copies built from the sources are never updated.
 update-check-failed = Cannot check for updates: { $detail }
@@ -998,7 +1000,7 @@ convert-title = Save as
 convert-original = Original
 convert-result = Converted
 convert-working = Converting…
-convert-no-preview = No preview for this format here: the file is saved anyway.
+convert-no-preview = There is no preview for this format: the file can be saved all the same.
 convert-calculating = Working out the size…
 convert-error = Cannot convert: { $detail }
 convert-actual = 100% (drag the images to move around)
@@ -1030,7 +1032,7 @@ error-glb-cut-sizes = The file is incomplete{ $detail }: it should be { $expecte
 # A 3D model with more triangles than EyeCanSee opens in its format: { $max } in millions (10, 20, 50), { $format } the kind of file.
 # The formats read whole before the cap is met (OFF, Collada, VRML, X3D, FBX, IFC, a binary PLY left to the old parser, the CAD engine's) do not say why.
 error-model-too-many-triangles = The model has more than { $max } million triangles.
-    EyeCanSee does not open { $format ->
+    EyeCanSee opens { $format ->
         [obj] OBJ files
         [three-mf] 3MF files
         [ply-text] text PLY files
@@ -1049,7 +1051,7 @@ error-model-too-many-triangles = The model has more than { $max } million triang
         [amf] AMF files
         [ifc] IFC files
        *[other] 3D models
-    } with more than { $max } million triangles{ $format ->
+    } with up to { $max } million triangles{ $format ->
         [off] .
         [collada] .
         [vrml] .
@@ -1058,17 +1060,17 @@ error-model-too-many-triangles = The model has more than { $max } million triang
         [ply-binary-whole] .
         [ifc] .
         [other] .
-       *[read] , so that reading them does not fill the computer's memory.
+       *[read] , so as not to fill the computer's memory.
     }
 # A point cloud (PLY) with more points than EyeCanSee opens: { $max } in millions (2.5, 12.5), { $format } the kind of file.
 error-model-too-many-points = The point cloud has more than { $max } million points.
-    EyeCanSee does not open { $format ->
+    EyeCanSee opens { $format ->
         [ply-binary] binary PLY files
         [ply-binary-whole] binary PLY files
        *[ply-text] text PLY files
-    } with more than { $max } million points{ $format ->
+    } with up to { $max } million points{ $format ->
         [ply-binary-whole] .
-       *[read] , so that reading them does not fill the computer's memory.
+       *[read] , so as not to fill the computer's memory.
     }
 # The rarer refusals of a model or a drawing too large: { $max } in millions (1, 1.25, 200) where the sentence says "million", else as it is (1000 files, "2 GB" with its unit, 100 times).
 error-model-too-many-offered = The model has more than { $max } million points and triangles, too many to open.
@@ -1105,8 +1107,8 @@ error-drawing-too-many-placed-brief = blocks repeated more than { $max } million
 error-model-needs-too-much-memory-brief = too much memory to open
 error-model-takes-too-long-brief = parts repeated too many times
 # The keys of the viewer, under the status bar.
-hint-cad = Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | Ctrl + L: layers | M: measure | N, Shift + N: next, previous change of a comparison | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + Shift + S: save as an image | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-cad-layouts = Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | L, Shift + L: next, previous layout | Ctrl + L: layers | M: measure | N, Shift + N: next, previous change of a comparison | →, Space, Page Down: next file | ←, Backspace, Page Up: previous file | Home, End: first, last file | Ctrl + Shift + S: save as an image | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-cad = Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | Ctrl + L: layers | M: measure | N, Shift + N: next, previous difference of a comparison | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + Shift + S: save as an image | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-cad-layouts = Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | L, Shift + L: next, previous layout | Ctrl + L: layers | M: measure | N, Shift + N: next, previous difference of a comparison | →, Space, Page Down: next file | ←, Backspace, Page Up: previous file | Home, End: first, last file | Ctrl + Shift + S: save as an image | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 menu-layers = Layers of the drawing
 key-layers = Ctrl + L
 cad-layers-title = Layers
@@ -1116,7 +1118,7 @@ cad-layers-count = { $shown } of { $total } shown
 cad-layers-search = Search
 cad-layers-all-on = All on
 cad-layers-all-off = All off
-cad-layers-all-hint = The layers listed: all of them, or those found by the search
+cad-layers-all-hint = For the layers in the list: all of them, or only those found by the search
 cad-layers-none = No layer with this name
 menu-measure = Measure
 menu-compare = Compare drawings
@@ -1128,8 +1130,8 @@ compare-failed =
 compare-both = In both
 compare-only = Only in { $name }
 compare-status = Compared with { $name }: { $n ->
-    [one] 1 change
-   *[other] { $n } changes
+    [one] 1 difference
+   *[other] { $n } differences
 } (N: next)
 compare-units = ⚠ Different units: { $first } in { $a }, { $second } in { $b }. Compared as they are, not converted.
 compare-no-unit = no unit
@@ -1143,16 +1145,16 @@ measure-hint-distance = click two points; they snap to ends, middles, centres an
 measure-hint-area = click the corners; Enter or a double click closes the shape
 measure-hint-angle = click a point, the corner, then a point on the other side
 measure-hint-3d = click two points on the model for their distance
-hint-measure-cad = Click: a point, snapped to ends, middles, centres and crossings | D: distance | A: area | G: angle | Enter, double click: close an area | Backspace: take back the last point | Ctrl + C: copy the results | Esc: clear the points, then close Measure | M: close Measure | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | →, ←, Space, Page Down, Page Up, Home, End: other files | Ctrl + L, N, Shift + N, Ctrl + Shift + S, F11, F1: as without Measure
-hint-measure-cad-layouts = Click: a point, snapped to ends, middles, centres and crossings | D: distance | A: area | G: angle | Enter, double click: close an area | Backspace: take back the last point | Ctrl + C: copy the results | Esc: clear the points, then close Measure | M: close Measure | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | L, Shift + L: next, previous layout | →, ←, Space, Page Down, Page Up, Home, End: other files | Ctrl + L, N, Shift + N, Ctrl + Shift + S, F11, F1: as without Measure
-hint-measure-3d = Click two points: their distance | Backspace: take back the last point | Ctrl + C: copy the results | Esc: clear the points, then close Measure | M: close Measure | Wheel, + and −: zoom | Arrows or drag: rotate | Shift + drag, middle button drag: move | 0: starting view | S, X, Y, Z, F, . , and Alt + wheel: the section, as without Measure | Space, Page Down, Page Up, Home, End: other files | Ctrl + Shift + S, F11, F1: as without Measure | Enter: back to the grid
+hint-measure-cad = Click: a point, snapped to ends, middles, centres and crossings | D: distance | A: area | G: angle | Enter, double click: close an area | Backspace: take back the last point | Ctrl + C: copy the results | Esc: clear the points, then close Measure | M: close Measure | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | →, ←, Space, Page Down, Page Up, Home, End: other files | Ctrl + L, N, Shift + N, Ctrl + Shift + S, F11, F1: as usual
+hint-measure-cad-layouts = Click: a point, snapped to ends, middles, centres and crossings | D: distance | A: area | G: angle | Enter, double click: close an area | Backspace: take back the last point | Ctrl + C: copy the results | Esc: clear the points, then close Measure | M: close Measure | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move | 0: whole drawing | 1: 100% | L, Shift + L: next, previous layout | →, ←, Space, Page Down, Page Up, Home, End: other files | Ctrl + L, N, Shift + N, Ctrl + Shift + S, F11, F1: as usual
+hint-measure-3d = Click two points: their distance | Backspace: take back the last point | Ctrl + C: copy the results | Esc: clear the points, then close Measure | M: close Measure | Wheel, + and −: zoom | Arrows or drag: rotate | Shift + drag, middle button drag: move | 0: starting view | S, X, Y, Z, F, full stop, comma and Alt + wheel: the section, as usual | Space, Page Down, Page Up, Home, End: other files | Ctrl + Shift + S, F11, F1: as usual | Enter: back to the grid
 measure-measuring = Measuring the model…
 measure-size = Size (X × Y × Z)
 measure-surface = Surface
 measure-volume = Volume
-measure-open = none: the model is not closed ({ $n } open edges)
-measure-flipped = none: some faces are flipped ({ $n } edges between faces turned opposite ways)
-measure-no-unit = the file does not say its unit
+measure-open = not available: the model is not closed ({ $n } open edges)
+measure-flipped = not available: some faces are flipped ({ $n } edges)
+measure-no-unit = the file does not say the unit of measure
 measure-copy = Copy
 section-title = Section
 section-flip = Other side
@@ -1182,7 +1184,7 @@ menu-export-3d = Export as a 3D model…
 status-exported = Saved as { $name }
 model-export-title = Export as a 3D model
 model-export-count = { $n ->
-    [one] 1 3D model chosen.
+    [one] One 3D model chosen.
    *[other] { $n } 3D models chosen.
 }
 model-export-format = Format:
@@ -1211,8 +1213,8 @@ model-export-smaller-heading = { $n ->
    *[other] { $n } models exported with smaller pictures:
 }
 model-export-smaller-why = { $n ->
-    [one] EyeCanSee reads pictures larger than 2048 pixels at 2048, and saves them so.
-   *[other] EyeCanSee reads pictures larger than 2048 pixels at 2048, and saves them so.
+    [one] EyeCanSee reduces larger images to 2048 pixels, and saves them that way.
+   *[other] EyeCanSee reduces larger images to 2048 pixels, and saves them that way.
 }
 model-export-left-out-heading = { $n ->
     [one] 1 model exported without some of its pictures:
@@ -1238,7 +1240,7 @@ model-export-files = { $n ->
     [one] **1 model** exported.
    *[other] **{ $n } models** exported.
 }
-model-export-before-cancel = **{ $n } of { $total } models** exported before Cancel.
+model-export-before-cancel = **{ $n } of { $total } models** exported before cancelling.
 model-export-failed-heading = { $n ->
     [one] 1 model not exported:
    *[other] { $n } models not exported:
@@ -1248,8 +1250,8 @@ model-export-again-heading = { $n ->
    *[other] { $n } models exported with a change:
 }
 model-export-again-why = { $n ->
-    [one] It placed one of its parts more than once in its hierarchy, which glTF does not allow: the new file has it only once.
-   *[other] They placed one of their parts more than once in their hierarchy, which glTF does not allow: the new files have it only once.
+    [one] It repeated one of its parts in a way glTF does not allow: the new file has it only once.
+   *[other] They repeated one of their parts in a way glTF does not allow: the new files have it only once.
 }
 # The window of Export, when models already read have more triangles than EyeCanSee opens in the format chosen: { $n } of them, { $all } yes when they are all the models chosen, { $max } the cap in millions, { $format } the format ("OBJ").
 model-export-beyond = { $n ->
@@ -1270,8 +1272,8 @@ model-export-beyond-why = { $n ->
     [one] It has more triangles than EyeCanSee can open in that format.
    *[other] They have more triangles than EyeCanSee can open in that format.
 }
-hint-model = Arrows or drag: rotate | Shift + drag, middle button drag: move | Wheel, + and −: zoom | 0: starting view | M: measure | S: section on and off | X, Y, Z: axis of the section | . , or Alt + wheel: move the section | F: the other side of the section | Space, Page Down: next | Backspace, Page Up: previous | Home, End: first, last | Ctrl + Shift + S: save as an image | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-edit-select = Click: select an object | Drag: move it | Drag a corner or an end: resize (Shift: a box keeps its proportions; a pasted piece keeps them, Shift frees them) | Drag the round handle above the object: rotate it (Shift: 15° at a time) | Double click on a text or bubble: change its letters | I, Shift + I: eyedropper, on an object with a colour | Del: delete | Esc: deselect the object, then close the editor
+hint-model = Arrows or drag: rotate | Shift + drag, middle button drag: move | Wheel, + and −: zoom | 0: starting view | M: measure | S: section on and off | X, Y, Z: axis of the section | Full stop, comma or Alt + wheel: move the section | F: the other side of the section | Space, Page Down: next | Backspace, Page Up: previous | Home, End: first, last | Ctrl + Shift + S: save as an image | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-edit-select = Click: select an object | Drag: move it | Drag a corner or an end: resize (Shift keeps the proportions of a box; a pasted piece keeps them by itself, and Shift frees them) | Drag the round handle above the object: rotate it (Shift: 15° at a time) | Double click on a text or bubble: change its text | I, Shift + I: eyedropper, on an object with a colour | Del: delete | Esc: deselect the object, then close the editor
 hint-edit-marquee = Drag: choose a part | Shift + drag: a square | Ctrl + C: copy the part | Ctrl + X: cut it | Ctrl + V: paste as an object | Click or Esc: deselect the part (Esc again: close the editor)
 hint-edit-arrow = Drag: draw | Drag the middle point: bend | Drag an end: move it | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-line = Drag: draw | Drag the middle point: bend | Drag an end: move it | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
@@ -1280,7 +1282,7 @@ hint-edit-rect = Drag: draw | Shift + drag: a square | Drag a corner: resize (Sh
 hint-edit-ellipse = Drag: draw | Shift + drag: a circle | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-highlight = Drag: highlight | Shift + drag: a square | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-spotlight = Drag: light a part | Shift + drag: a square or a circle | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | Del: delete | Esc: deselect, then close the editor
-hint-edit-text = Click: put a text, then type it | Enter: new line | Double click on a text: change it | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete (outside the field) | Esc: end the text, then close the editor
+hint-edit-text = Click: put a text to type | Enter: new line | Double click on a text: change it | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete the text (when you are not typing it) | Esc: end the text, then close the editor
 hint-edit-bubble = Drag: draw a bubble, then type its text | Enter: new line | Drag the end of the tail: point it | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | Double click: change the text | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: end the text, then close the editor
 hint-edit-step = Click: next number | Drag a corner: resize (Shift: same proportions) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-stamp = Click: put the stamp | Drag a corner: resize | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
@@ -1288,27 +1290,27 @@ hint-edit-lens = Drag: draw a magnifier | Shift + drag: a square or a circle | D
 hint-edit-cover = Drag: cover | Shift + drag: a square | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-crop = Drag a side or corner: crop | Drag inside: move the crop | Drag outside: move the view | Shift + wheel: rotate by 0.1° | Double click: whole image in view | Enter: apply | Esc: close the editor
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop) | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the result, paste an image (with Selection: as above) | Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the bar and of the tools | F1: guide
-hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat picture | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-pdf = Page Down, Page Up: next, previous page (then the next, previous file) | →, Space: next | ←, Backspace: previous | Home, End: first, last | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed page | 0: fit the window | 1: 100% | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat photo | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-pdf = Page Down, Page Up: next, previous page (then the next, previous file) | →, Space: next file | ←, Backspace: previous file | Home, End: first, last file | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move a zoomed page | 0: fit the window | 1: 100% | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-grid-move = Arrows: move | Home, End: first, last | Enter: open | Backspace: parent folder | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices and the folders
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark or a device: open it
-hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts so (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the box, then the filter, then take everything out of the copy
-hint-grid-letters = ↓ ↑ with the box of the letters open: next, previous name that matches | Backspace with the box open: take back a letter
+hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then take everything out of the copy
+hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: take the selected out of the copy | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
 hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
-hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: thumbnails again | F11: full screen | F1: guide
+hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on a picture: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
-hint-video = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | . ,: one frame forward, back | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | V: subtitles on and off | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as a picture | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
-hint-audio = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when it has none) | Shift + , .: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio off and on | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee as the window's ✕
+hint-video = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | Full stop, comma: one frame forward, back | Shift + comma, full stop: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio on and off | V: subtitles on and off | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as an image | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-audio = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when it has none) | Shift + comma, full stop: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio on and off | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-jobs = F6, then Enter: cancel a job (F6 again: the next one)
 hint-phone-left = F6, then Enter: close the box of the cancelled copy on the phone
-hint-help-open = F1: close the guide | Esc twice: close it, with the pointer or the keyboard in the guide
+hint-help-open = F1: close the guide | Esc twice in a row: close it, with the pointer over the guide or while typing in its search
 hint-options-open = Esc: close the Options
 hint-asking = Enter: answer the open window | Esc: close it
 hint-address = Tab: write the folder proposed in grey | Esc: take the proposal away
 keys-double-grid = back to the grid
-keys-double-full = full screen, and back to the window
+keys-double-full = enter and leave full screen
 cad-engine-title = CAD engine
 cad-engine-ask = To open STEP, IGES and BREP models of CAD programs EyeCanSee needs the CAD engine (Open CASCADE), downloaded once: { $size }.
 cad-engine-ask-update = The downloaded CAD engine is from an earlier version: update it to open STEP, IGES and BREP models ({ $size }).
@@ -1398,7 +1400,7 @@ desktop-icon-there = An icon that starts EyeCanSee is already on the desktop.
 default-app-title = Default app
 default-app-text =
     Windows lets only you choose the app that opens each type of file.
-    The button opens EyeCanSee in Default apps in Windows Settings: there you choose the types it opens.
+    The button opens EyeCanSee in Default apps in Windows Settings: there you choose the file types EyeCanSee should open.
 default-app-button = Make EyeCanSee the default…
 default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where you choose the file types it opens. Windows leaves this choice to you.
 default-app-later = You can do it at any time from Tools > Options… > General.
@@ -1412,7 +1414,8 @@ default-app-explain =
     Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
     More in the guide (F1).
 default-app-explain-gone =
-    This copy of EyeCanSee is **not registered in Windows**: its registration is missing. Installing it again puts it back.
+    This copy of EyeCanSee is **not registered in Windows**: its registration is missing.
+    To put it back, install EyeCanSee again.
     To open a file type with it, right-click a file of that type and choose **Open with > Choose another app**.
     Then **Choose an app on your PC**, **eyecansee.exe** in **{ $folder }**, and **Always**.
     More in the guide (F1).
@@ -1421,7 +1424,7 @@ convert-ratio = { $percent }% of the original
 convert-format = Format
 convert-quality = Quality
 convert-speed = Speed
-convert-speed-hint = Slower makes a smaller file of the same quality.
+convert-speed-hint = A lower speed gives a smaller file, with the same quality.
 convert-lossless = Lossless: the same pixels as the original.
 convert-gif = At most 256 colours.
 convert-keep-meta = Keep the metadata (EXIF, XMP, IPTC, colour profile)
@@ -1433,9 +1436,9 @@ meta-keep-nothing = None (only the colour profile)
 # The image has a cover box and the photo records where it was taken (#359).
 edit-place-kept =
     This photo records the place where it was taken.
-    Choose All but the place to leave it out.
+    Choose "All but the place" to leave it out.
 convert-keep-density = Keep the metadata (resolution only)
-convert-ultra-hdr-lost = This photo is Ultra HDR: it keeps its HDR only in JPEG with the metadata.
+convert-ultra-hdr-lost = This photo is Ultra HDR: it stays HDR only if you save it as JPEG and keep the metadata.
 convert-first-only = This image is animated or has several pages: only the picture shown is saved.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
@@ -1447,7 +1450,7 @@ convert-folder = Folder
 convert-name = File name
 convert-save = Save
 convert-cancel = Cancel
-convert-exists = An item with this name already exists: it will be saved as { $name }.
+convert-exists = An item with this name already exists: the new file will be saved as { $name }.
 convert-saved-elsewhere-title = Image saved
 convert-saved-elsewhere = Saved as **{ $path }**.
 

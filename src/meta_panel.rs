@@ -588,7 +588,7 @@ mod tests {
             assert_eq!(shown("meta-audio", "PCM\u{1}\u{1}"), "PCM");
             assert_eq!(shown("meta-audio", "H.265 (HEVC)\u{1}\u{1}2"), "H.265 (HEVC) stereo");
         }
-        assert_eq!(super::shown_value(&en, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 ch");
+        assert_eq!(super::shown_value(&en, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 channels");
         assert_eq!(super::shown_value(&it, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 canali");
     }
 

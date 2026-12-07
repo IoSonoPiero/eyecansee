@@ -71,18 +71,18 @@ Each row is one size: its **Name** (it can stay empty: the menu then shows only 
 
 ## Deleting
 
-- **Delete files on this computer for good, without the trash (dangerous)** (off): deleted files cannot be recovered.
-- **Deleting on phones and servers (they have no trash)**: **Move to the hidden .EyeCanSee-trash folder next to the image** (the default) or **Delete for good**.
+- **Delete the files on this computer for good, without the trash (dangerous)** (off): deleted files cannot be recovered.
+- **Deleting on phones and servers (they have no trash)**: **Move to the hidden .EyeCanSee-trash folder next to the file** (the default) or **Delete for good**.
 
 See [Deleting and the trash](delete.md).
 
 ## Thumbnails
 
-- **Under the thumbnails**: what is written under each thumbnail. **Name**, **Dimensions in pixels**, **Size**, **Date**, **Duration** and **Drawing number and revision**, all ticked by default. Dimensions and size go on one row ("1920 × 1080 · 350 KB"; for a DWG or DXF drawing its number and revision first, "A-101 rev. C · 350 KB", from the title block or else from the drawing's title and revision number), the date and the duration of videos and audio files on the row below; with small thumbnails only the name stays. The date is when the photo was taken, if the file says so, otherwise when the file was modified: with the mouse over it, a tip says which one ("Taken on…" or "Modified on…"). Dimensions and date taken are read from each photo with its thumbnail and kept with it, so they come at once the next time, even from phones and servers. The dimensions, date recorded and duration of a video or an audio file are read once, as the File box reads them, and kept the same way; the tip over its date says "Recorded on…".
+- **Under the thumbnails**: what is written under each thumbnail. **Name**, **Dimensions in pixels**, **Size**, **Date**, **Duration** and **Drawing number and revision**, all ticked by default. Dimensions and size go on one row ("1920 × 1080 · 350 KB"; for a DWG or DXF drawing its number and revision first, "A-101 rev. C · 350 KB", from the title block or else from the drawing's title and revision number), the date and the duration of videos and audio files on the row below; with small thumbnails only the name stays. The date is when the photo was taken, if the file says so, otherwise when the file was modified: with the mouse over it, a tip says which one ("Taken on…" or "Last modified: …"). Dimensions and date taken are read from each photo with its thumbnail and kept with it, so they come at once the next time, even from phones and servers. The dimensions, date recorded and duration of a video or an audio file are read once, as the File box reads them, and kept the same way; the tip over its date says "Recorded on…".
 - **Clean up the thumbnail cache** (off): once per session, for each location you open, removes the thumbnails of deleted images and makes again those of changed images; then removes the least recently used thumbnails until the cache is within **Cache limit** (1024 MB by default). Folders that cannot be found or reached are skipped, so a disconnected disk or a switched-off NAS keeps its thumbnails.
 - **Empty the thumbnail cache…**: deletes all the saved thumbnails, after a confirmation saying how many and how much space is freed. Your images are not touched: the thumbnails of the open folder are made again at once, the others when you open their folder.
 - **Space for the copies of the files opened from phones and servers** (2 GB by default), in **MB** or **GB**: a picture, a 3D model or a drawing opened from a phone or a server is kept on this computer, and opened again from there while it has not changed (see [Disks and USB sticks](devices.md)). When the copies fill the space, the least recently opened are deleted; those of the pictures open now stay until EyeCanSee is closed, even beyond it. With 0 no copy stays after EyeCanSee is closed. Changing the unit keeps the space (2 GB become 2048 MB).
-- **Empty the copies…**: deletes all the copies, after a confirmation saying how many and how much space is freed. The files on the phones and servers are not touched: they are downloaded again the next time you open them.
+- **Delete the copies…**: deletes all the copies, after a confirmation saying how many and how much space is freed. The files on the phones and servers are not touched: they are downloaded again the next time you open them.
 
 ## Diagnostics
 

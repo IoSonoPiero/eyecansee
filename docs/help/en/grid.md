@@ -27,7 +27,7 @@ When you enter a folder, nothing is selected: the first arrow you press selects 
 
 ## Order of the files
 
-The drop-down list next to the address bar chooses the order: **Name**, **Modification date**, **Size** or **Type** (the file extension). The button next to it reverses the order: ![Ascending order](icon://arrow-up-narrow-wide) **Ascending order** or ![Descending order](icon://arrow-down-wide-narrow) **Descending order**. The same choices are in **View > Sort by**.
+The drop-down list next to the address bar chooses the order: **Name**, **Date modified**, **Size** or **Type** (the file extension). The button next to it reverses the order: ![Ascending order](icon://arrow-up-narrow-wide) **Ascending order** or ![Descending order](icon://arrow-down-wide-narrow) **Descending order**. The same choices are in **View > Sort by**.
 
 Folders always come first, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
 

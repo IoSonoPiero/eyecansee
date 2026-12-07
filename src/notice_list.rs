@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(blocks.len(), 2, "{}", n.text);
         assert_eq!(blocks[0], format!("**2 modelli non esportati{}**\n- {}\n- {}: manca il file senza\\-bin\\.bin", md(":"), md("Dati_rovinati.gltf"), md("senza-bin.gltf")));
         let shown: Vec<String> = [String::new()].into_iter().chain((2..=10).map(|i| format!("-{i:02}"))).map(|i| format!("- {}", md(&format!("nodo-doppio{i}.gltf")))).collect();
-        let why = "Mettevano una loro parte più volte nella gerarchia, cosa che glTF non permette: nei file nuovi c'è una volta sola.";
+        let why = "Ripetevano una loro parte in un modo che glTF non permette: nei file nuovi c'è una volta sola.";
         assert_eq!(blocks[1], format!("**12 modelli esportati con una modifica{}**\n{why}\n{}\n- e altri 2", md(":"), shown.join("\n")));
         let copy = n.copy.unwrap();
         let all: Vec<String> = [String::new()].into_iter().chain((2..=12).map(|i| format!("-{i:02}"))).map(|i| format!("- nodo-doppio{i}.gltf")).collect();

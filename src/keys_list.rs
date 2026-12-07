@@ -468,14 +468,14 @@ mod tests {
         }
         let tree = at(&h, "↓ ↑ → ← nelle cartelle a sinistra").unwrap_or_else(|| panic!("the keys of the panel on the left, focus {:?}", h.app.focus));
         assert!((tree.x - at(&h, "Frecce").unwrap().x).abs() < 3.0 && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
-        assert!(at(&h, "↓ ↑ con la casella delle lettere aperta").is_none(), "the keys of the box of the letters, closed");
+        assert!(at(&h, "↓ ↑ con la casella \"Vai a\" aperta").is_none(), "the keys of the box of the letters, closed");
         (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
         h.frame(vec![egui::Event::Text("fo".into())]);
         for _ in 0..3 {
             h.frame(Vec::new());
         }
         assert!(h.app.names.jump.is_some(), "the box of the letters not open");
-        let letters = at(&h, "↓ ↑ con la casella delle lettere aperta").expect("the keys of the box of the letters");
+        let letters = at(&h, "↓ ↑ con la casella \"Vai a\" aperta").expect("the keys of the box of the letters");
         assert!(letters.y > at(&h, "Selezionare e cercare").unwrap().y && at(&h, "↓ ↑ → ← nelle cartelle a sinistra").is_none(), "the keys of the box not in Selecting, or those of the panel still there");
     }
 
@@ -647,8 +647,8 @@ mod tests {
         use crate::i18n::I18n;
         assert_eq!((super::double_keys(false), super::double_keys(true)), ("keys-double-grid", "keys-double-full"));
         let said = [
-            ("en", "Double click: back to the grid", "Double click: full screen, and back to the window"),
-            ("it", "Doppio clic: torna alla griglia", "Doppio clic: schermo intero, e di nuovo la finestra"),
+            ("en", "Double click: back to the grid", "Double click: enter and leave full screen"),
+            ("it", "Doppio clic: torna alla griglia", "Doppio clic: entra ed esce dallo schermo intero"),
         ];
         for (lang, grid, full) in said {
             let i18n = I18n::new(lang);
