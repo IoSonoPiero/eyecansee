@@ -471,24 +471,114 @@ fn an_arrow_onto_the_zoom_slider_stays_in_the_guide() {
 }
 
 /// #423: the guide (F1) open over the editor with its tools detached, a panel over the picture
-/// on a layer above the page: Tab and the arrows stay in the guide, they do not go to the panel.
+/// on a layer above the page, under the guide's list of pages: Tab and the arrows stay in the
+/// guide, they do not go to the panel, and the arrows go down the list and back up.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn tab_stays_in_the_guide_over_the_detached_tools() {
     if own_folder("window_keys::tab_stays_in_the_guide_over_the_detached_tools") {
         return;
     }
-    let mut h = on_grid("keys-guide-tools");
-    h.app.settings.edit_tools = crate::settings::ToolsPlace::Detached([300.0, 100.0]);
-    let a = h.app.files()[0].path.clone();
-    h.app.open_editor(Some(a), crate::edit_page::Tool::Select);
-    h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
+    let mut h = guide_over_the_tools("keys-guide-tools", true);
+    tab_and_arrows(&mut h, modal("help-window"), &|a: &App| a.help.open && a.editor.is_some(), 3, true);
+    arrows_go_through_the_list(&mut h, "detached");
+}
+
+/// #423 (P20, steps 14-15): the guide (F1) open over the editor, its tools in their column on the
+/// left, under the guide's list of pages: from the first page of the list the arrow down stayed
+/// there. egui gave the keyboard to the button of the column under the guide nearest that way,
+/// and the guide brought it back where it was. Down goes down the list, up back up.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_arrows_go_through_the_guide_over_the_tools() {
+    if own_folder("window_keys::the_arrows_go_through_the_guide_over_the_tools") {
+        return;
+    }
+    let mut h = guide_over_the_tools("keys-guide-column", false);
+    arrows_go_through_the_list(&mut h, "attached");
+}
+
+/// The editor open on a.png of three in the folder `name`, the guide opened over it (at the top
+/// left, over the column of the tools). `detached`: then the tools in their panel, its top at the
+/// guide's list of pages, so that its buttons are under the list.
+fn guide_over_the_tools(name: &str, detached: bool) -> Harness {
+    let mut h = in_editor(name);
+    h.key(Key::F1);
+    assert!(h.app.help.open, "F1 did not open the guide");
     for _ in 0..3 {
         h.frame(Vec::new());
     }
-    h.key(Key::F1);
-    assert!(h.app.help.open, "F1 did not open the guide");
-    tab_and_arrows(&mut h, modal("help-window"), &|a: &App| a.help.open && a.editor.is_some(), 3, true);
+    let first = first_of_the_list(&mut h);
+    let guide = h.ctx.memory(|m| m.area_rect(egui::Id::unique("help-window"))).expect("no guide window");
+    let column = tools(&h);
+    assert!(column.iter().any(|r| guide.contains_rect(*r)), "the guide does not cover the column of the tools ({guide:?}, {column:?})");
+    if detached {
+        h.app.settings.edit_tools = crate::settings::ToolsPlace::Detached([0.0, 0.0]);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let panel = h.ctx.memory(|m| m.area_rect(egui::Id::unique("edit-tools-palette"))).expect("the panel of the tools not shown");
+        h.app.settings.edit_tools = crate::settings::ToolsPlace::Detached([0.0, (first.top() - panel.top()).max(0.0)]);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let panel = tools(&h);
+        assert!(panel.iter().any(|r| guide.contains_rect(*r) && r.top() > first.top()), "the panel of the tools is not under the guide's list ({guide:?}, {panel:?}, first page {first:?})");
+    }
+    h.blur();
+    h
+}
+
+/// The rects of the buttons of the editor's tools: on the page (`Background`) or on the panel
+/// (`Middle`).
+fn tools(h: &Harness) -> Vec<egui::Rect> {
+    let guide = modal("help-window");
+    h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| !guide(**l)).flat_map(|(_, w)| w.iter().filter(|w| w.enabled && w.sense.is_focusable()).map(|w| w.rect).collect::<Vec<_>>()).collect())
+}
+
+/// With nothing focused, Tab to the guide's search field, then once more, to the first page of
+/// its list; its rect.
+fn first_of_the_list(h: &mut Harness) -> egui::Rect {
+    h.blur();
+    h.frame(Vec::new());
+    for _ in 0..10 {
+        h.key(Key::Tab);
+        h.frame(Vec::new());
+        if h.ctx.text_edit_focused() {
+            break;
+        }
+    }
+    assert!(h.ctx.text_edit_focused(), "Tab did not reach the guide's search field ({})", focus_said(h));
+    h.key(Key::Tab);
+    h.frame(Vec::new());
+    let now = focused(h);
+    assert!(now.is_some_and(|(_, l)| modal("help-window")(l)) && !h.ctx.text_edit_focused(), "Tab after the search field did not reach the list ({now:?})");
+    h.ctx.read_response(now.expect("checked").0).expect("checked").rect
+}
+
+/// From the first page of the guide's list (`first_of_the_list`), every arrow down gives the
+/// keyboard to another control of the guide, lower; then every arrow up back to the one before.
+#[track_caller]
+fn arrows_go_through_the_list(h: &mut Harness, case: &str) {
+    first_of_the_list(h);
+    let mut path = vec![focused(h).expect("checked").0];
+    let top = |h: &Harness, id| h.ctx.read_response(id).map_or(f32::NAN, |r| r.rect.top());
+    for i in 1..=4 {
+        h.key(Key::ArrowDown);
+        h.frame(Vec::new());
+        let (now, was) = (focused(h), *path.last().expect("one at least"));
+        assert!(now.is_some_and(|(_, l)| modal("help-window")(l)), "{case}: ArrowDown {i}: the keyboard left the guide ({now:?}, {})", focus_said(h));
+        let now = now.expect("checked").0;
+        assert!(now != was, "{case}: ArrowDown {i}: the keyboard stayed on the same control of the list");
+        assert!(top(h, now) > top(h, was), "{case}: ArrowDown {i}: the keyboard went up, to {} from {}", top(h, now), top(h, was));
+        path.push(now);
+    }
+    for i in (0..path.len() - 1).rev() {
+        h.key(Key::ArrowUp);
+        h.frame(Vec::new());
+        assert_eq!(focused(h).map(|(id, _)| id), Some(path[i]), "{case}: ArrowUp did not go back to the control {i} of the way down");
+    }
+    assert!(h.app.help.open && h.app.editor.is_some(), "{case}: the guide or the editor closed");
 }
 
 /// The viewer open on b.png of three in the folder `name`, the guide over it with the keyboard on
