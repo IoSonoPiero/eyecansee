@@ -142,8 +142,8 @@ impl App {
                                     let on = button(ui, Line::Forward, "frames-page-next", at + 1 < p.len());
                                     if back { Some(Click::Page(at - 1)) } else { on.then_some(Click::Page(at + 1)) }
                                 }
-                                Sequence::TooLarge => {
-                                    ui.label(egui::RichText::new(i18n.t("frames-too-large")).color(light));
+                                Sequence::TooLarge | Sequence::PagesTooLarge => {
+                                    ui.label(egui::RichText::new(i18n.t(seq.too_large_note().unwrap_or("frames-too-large"))).color(light));
                                     None
                                 }
                             }
@@ -167,7 +167,7 @@ impl App {
         let id = match &*seq {
             Sequence::Animation(_) => "frames-frame",
             Sequence::Pages(_) => "frames-page",
-            Sequence::TooLarge => return None,
+            Sequence::TooLarge | Sequence::PagesTooLarge => return None,
         };
         Some((id, (shown.at + 1, seq.len())))
     }
