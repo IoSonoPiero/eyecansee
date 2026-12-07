@@ -41,7 +41,7 @@ fn read(bytes: &[u8]) -> Option<Read> {
     }
     let (mut tables, mut sampling) = (Vec::new(), Vec::new());
     // The list stops before the scan, at a byte out of place or a segment cut: no frame header.
-    for (marker, start, end) in crate::ultrahdr::segments(bytes) {
+    for (marker, start, end) in crate::jpeg_segments::segments(bytes) {
         let body = &bytes[start + 4..end];
         match marker {
             0xDB => {
@@ -176,7 +176,7 @@ pub(crate) mod tests {
     }
 
     /// What `read` gives on cut and odd files, fixed before it was made to use
-    /// `ultrahdr::segments` (audit 3.17): the tables and the sampling only when the frame header
+    /// `jpeg_segments::segments` (audit 3.17): the tables and the sampling only when the frame header
     /// is reached, `None` for anything cut or out of place before it. Every marker is read as one
     /// with a length: a restart marker followed by two bytes that fit is passed over as a segment;
     /// an EOI before the frame header gives `None` even when a good table and frame header follow

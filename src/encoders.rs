@@ -116,7 +116,7 @@ fn jpeg_meta(file: Vec<u8>, b: &Blocks) -> Vec<u8> {
     if !file.starts_with(&[0xFF, 0xD8]) {
         return file;
     }
-    let at = crate::ultrahdr::segments(&file).first().filter(|&&(m, ..)| m == 0xE0).map_or(2, |&(_, _, end)| end);
+    let at = crate::jpeg_segments::segments(&file).first().filter(|&&(m, ..)| m == 0xE0).map_or(2, |&(_, _, end)| end);
     let mut out = file[..at].to_vec();
     let mut segment = |marker: u8, parts: &[&[u8]]| {
         let len: usize = 2 + parts.iter().map(|p| p.len()).sum::<usize>();

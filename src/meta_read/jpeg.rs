@@ -34,7 +34,7 @@ fn walk(s: &Sparse, needs: &mut Vec<Range<usize>>) -> Result<Vec<Range<usize>>, 
 pub(crate) type Segments = Vec<(u8, usize, usize)>;
 
 /// The segments of the JPEG starting at `at` (marker, start, end), and where its coded data
-/// starts: after the header of its first scan (`ultrahdr::segments` and the decoders stop there;
+/// starts: after the header of its first scan (`jpeg_segments::segments` and the decoders stop there;
 /// the EXIF reader goes on looking for markers, but a photo has its EXIF before). A JPEG that
 /// is not so (bytes between its segments, which the EXIF reader passes over, an end before the
 /// first scan) is read whole.

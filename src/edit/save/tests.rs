@@ -142,7 +142,7 @@ fn copy_is_the_picture_alone() {
     let out = saved(&bytes, "a.jpg", &doc);
     let d = &out.data;
     assert!(d.ends_with(&[0xFF, 0xD9]) && !d.windows(8).any(|w| w == b"ftypmp42"), "nothing after the picture");
-    assert!(crate::ultrahdr::segments(d).iter().all(|&(m, s, e)| !(m == 0xE2 && d[s + 4..e].starts_with(b"MPF\0"))), "no MPF");
+    assert!(crate::jpeg_segments::segments(d).iter().all(|&(m, s, e)| !(m == 0xE2 && d[s + 4..e].starts_with(b"MPF\0"))), "no MPF");
     let text = String::from_utf8_lossy(d);
     for gone in ["MotionPhoto", "MicroVideo", "Container:Directory", "Container:Item", "Thumbnails", "/9j/4AAQ"] {
         assert!(!text.contains(gone), "{gone} still there");
@@ -328,7 +328,7 @@ fn save_live() {
         assert!(!text.contains("MotionPhoto") && !text.contains("MicroVideo") && !d.windows(4).any(|w| w == b"ftyp"), "{name}: Motion Photo");
         if !hdr {
             assert!(d.ends_with(&[0xFF, 0xD9]), "{name}: something after the picture");
-            assert!(crate::ultrahdr::segments(d).iter().all(|&(m, s, e)| !(m == 0xE2 && d[s + 4..e].starts_with(b"MPF\0"))), "{name}: MPF");
+            assert!(crate::jpeg_segments::segments(d).iter().all(|&(m, s, e)| !(m == 0xE2 && d[s + 4..e].starts_with(b"MPF\0"))), "{name}: MPF");
         }
         if let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(d)) {
             assert!(exif.fields().all(|f| f.ifd_num != In::THUMBNAIL), "{name}: EXIF thumbnail");

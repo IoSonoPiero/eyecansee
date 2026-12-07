@@ -209,7 +209,7 @@ fn jpeg_lossless_with(bytes: &[u8], total: Turn, upside: bool) -> Option<Vec<u8>
 /// Sets the orientation in the EXIF segment of a JPEG to "upright", in place, and makes the rest
 /// fit the `w` × `h` pixels (`meta::fit_exif`): the segments are copied as they were.
 fn upright_exif(jpeg: &mut [u8], w: u32, h: u32) {
-    let exif = crate::ultrahdr::segments(jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(b"Exif\0\0"));
+    let exif = crate::jpeg_segments::segments(jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(b"Exif\0\0"));
     if let Some((_, s, e)) = exif {
         let tiff = &mut jpeg[s + 10..e];
         let _ = Orientation::remove_from_exif_chunk(tiff);
@@ -331,7 +331,7 @@ mod tests {
     }
 
     /// What `upright_exif` does on cut and odd files, fixed before it was made to use
-    /// `ultrahdr::segments` (audit 3.17): the first EXIF segment before the scan is set upright,
+    /// `jpeg_segments::segments` (audit 3.17): the first EXIF segment before the scan is set upright,
     /// anything cut or out of place before it leaves the file as it was. Every marker is read as
     /// one with a length: a restart marker or an EOI followed by two bytes that fit is passed
     /// over as a segment. A fill byte (0xFF before a marker) is passed over since Q31.
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(upright(&[&[0, 0][..], &EXIF6].concat()).1, Some(2 + VALUE));
     }
 
-    /// A segment of length 0 or 1 before the EXIF ends the walk, as in `ultrahdr::segments`
+    /// A segment of length 0 or 1 before the EXIF ends the walk, as in `jpeg_segments::segments`
     /// (audit 3.3): the content of a segment starts after its length, and it panicked here. Its
     /// only files are libjpeg-turbo's, which never writes one.
     #[test]

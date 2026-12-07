@@ -196,7 +196,7 @@ pub(crate) mod tests {
         photo.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let png = crate::meta_write::png_chunks(png, Some(large().as_bytes()), None);
         let jpeg = Original::with_meta(photo.clone(), &png).encode(&Options { format: Format::Jpeg, ..Default::default() }).unwrap();
-        let ext = crate::ultrahdr::segments(&jpeg).into_iter().filter(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(crate::meta_write::JPEG_XMP_EXT)).count();
+        let ext = crate::jpeg_segments::segments(&jpeg).into_iter().filter(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(crate::meta_write::JPEG_XMP_EXT)).count();
         assert_eq!(ext, 2, "80 KB in two pieces");
         let whole = String::from_utf8(crate::meta_write::jpeg_xmp_whole(&jpeg).unwrap()).unwrap();
         assert_eq!(whole.matches("HDRPlusMakerNote=").count(), 1);

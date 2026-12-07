@@ -197,7 +197,7 @@ pub(crate) fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 pub fn fit_jpeg_segments(jpeg: &[u8], w: u32, h: u32, upside: bool) -> Vec<u8> {
     let mut out = jpeg[..2.min(jpeg.len())].to_vec();
     let mut rest = 2;
-    let segments = crate::ultrahdr::segments(jpeg);
+    let segments = crate::jpeg_segments::segments(jpeg);
     let main = segments.iter().find_map(|&(m, s, e)| if m == 0xE1 { jpeg[s + 4..e].strip_prefix(JPEG_XMP) } else { None });
     let fit = |x: &[u8]| if upside { crate::xmp::fit(Some(&crate::xmp::without_pano(x)), w, h, None) } else { crate::xmp::fit(Some(x), w, h, None) };
     let fitted = main.and_then(fit);
@@ -241,7 +241,7 @@ pub fn jpeg_with_sidecar(jpeg: Vec<u8>, sidecar: &[u8]) -> Vec<u8> {
     if new.is_empty() {
         return jpeg;
     }
-    let segments = crate::ultrahdr::segments(&jpeg);
+    let segments = crate::jpeg_segments::segments(&jpeg);
     let is_xmp = |&(m, s, e): &(u8, usize, usize)| m == 0xE1 && (jpeg[s + 4..e].starts_with(JPEG_XMP) || jpeg[s + 4..e].starts_with(JPEG_XMP_EXT));
     let after_app = segments.iter().take_while(|&&(m, ..)| (0xE0..=0xEF).contains(&m)).last().map_or(2, |&(_, _, e)| e);
     let at = segments.iter().find(|x| is_xmp(x)).map_or(after_app, |&(_, s, _)| s);
@@ -262,7 +262,7 @@ pub fn jpeg_with_sidecar(jpeg: Vec<u8>, sidecar: &[u8]) -> Vec<u8> {
 /// unchanged without one, or when it would not fit in a segment.
 fn jpeg_exif_placed(jpeg: Vec<u8>, place: crate::raw_meta::Place) -> Vec<u8> {
     const EXIF: &[u8] = b"Exif\0\0";
-    let found = crate::ultrahdr::segments(&jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(EXIF));
+    let found = crate::jpeg_segments::segments(&jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(EXIF));
     let Some((_, s, e)) = found else { return jpeg };
     let Some(t) = crate::exif_place::placed(&jpeg[s + 4 + EXIF.len()..e], place).filter(|t| t.len() + EXIF.len() <= 65533) else { return jpeg };
     [&jpeg[..s], &app1(&[EXIF, &t].concat()), &jpeg[e..]].concat()
@@ -296,7 +296,7 @@ pub fn jpeg_xmp_whole(jpeg: &[u8]) -> Option<Vec<u8>> {
     if !jpeg.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
-    let main = crate::ultrahdr::segments(jpeg).into_iter().find_map(|(m, s, e)| if m == 0xE1 { jpeg[s + 4..e].strip_prefix(JPEG_XMP) } else { None })?;
+    let main = crate::jpeg_segments::segments(jpeg).into_iter().find_map(|(m, s, e)| if m == 0xE1 { jpeg[s + 4..e].strip_prefix(JPEG_XMP) } else { None })?;
     let ext = xmp_ext_packet(&jpeg_xmp_ext(jpeg, main));
     Some(ext.and_then(|e| crate::xmp_ext::with_extended(main, &e)).unwrap_or_else(|| main.to_vec()))
 }
@@ -305,7 +305,7 @@ pub fn jpeg_xmp_whole(jpeg: &[u8]) -> Option<Vec<u8>> {
 /// full length, offset, piece), only those of the GUID the main packet names.
 pub fn jpeg_xmp_ext(jpeg: &[u8], xmp: &[u8]) -> Vec<Vec<u8>> {
     let Some(guid) = ext_guid(xmp).filter(|_| jpeg.starts_with(&[0xFF, 0xD8])) else { return Vec::new() };
-    crate::ultrahdr::segments(jpeg)
+    crate::jpeg_segments::segments(jpeg)
         .into_iter()
         .filter(|&(marker, ..)| marker == 0xE1)
         .filter_map(|(_, s, e)| jpeg[s + 4..e].strip_prefix(JPEG_XMP_EXT))

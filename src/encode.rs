@@ -1151,7 +1151,7 @@ pub(crate) mod tests {
         DynamicImage::ImageRgb8(image::RgbImage::new(8, 6)).write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
         let jpeg = [&jpeg[..2], &[0xFF, 0xFE, 0, 8], b"a note", &jpeg[2..]].concat();
         let again = Original::with_meta(crate::decode::decode_full(&jpeg, "x.jpg").unwrap(), &jpeg).encode(&Options::default()).unwrap();
-        assert!(crate::ultrahdr::segments(&again).iter().any(|&(m, s, e)| m == 0xFE && &again[s + 4..e] == b"a note"), "the comment is lost");
+        assert!(crate::jpeg_segments::segments(&again).iter().any(|&(m, s, e)| m == 0xFE && &again[s + 4..e] == b"a note"), "the comment is lost");
         let mut gif = Vec::new();
         DynamicImage::ImageRgb8(image::RgbImage::new(8, 6)).write_to(&mut Cursor::new(&mut gif), image::ImageFormat::Gif).unwrap();
         let end = gif.len() - 1;

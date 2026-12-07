@@ -266,7 +266,7 @@ fn jpeg_with_bytes_between_segments_whole() {
 }
 
 /// What `jpeg::head` gives on cut and odd JPEGs (audit 3.17; it reads a `Sparse` and is not one
-/// of the readers made to use `ultrahdr::segments`): like `save_back::jpeg_end`, and like that
+/// of the readers made to use `jpeg_segments::segments`): like `save_back::jpeg_end`, and like that
 /// one since Q31, it passes over fill bytes (0xFF before a marker); unlike it, over markers
 /// without a length too (TEM, restarts); an EOI or a SOI before the scan, a byte that is not 0xFF, lengths 0 and 1, a
 /// segment or a marker cut by the end of the file: read whole. Bytes not read yet: needed.

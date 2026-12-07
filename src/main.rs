@@ -113,6 +113,7 @@ mod help_icons;
 mod i18n;
 mod input_hook;
 mod input_log;
+mod jpeg_segments;
 mod jobs_report;
 mod kept;
 mod licenses;

@@ -406,7 +406,7 @@ pub(crate) mod tests {
     }
 
     /// What `jpeg_end` gives on cut and odd files (audit 3.17; it is not one of the readers made
-    /// to use `ultrahdr::segments`, which stops at the scan): unlike that one, it passes over fill
+    /// to use `jpeg_segments::segments`, which stops at the scan): unlike that one, it passes over fill
     /// bytes (0xFF before a marker) and markers without a length (TEM, restarts), and an EOI
     /// before the scan is the end.
     #[test]

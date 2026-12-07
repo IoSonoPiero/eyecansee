@@ -65,7 +65,7 @@ pub fn read(bytes: &[u8]) -> Texts {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(bytes)
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        let jpeg_comments: Vec<Vec<u8>> = crate::ultrahdr::segments(bytes).into_iter().filter(|&(m, ..)| m == 0xFE).map(|(_, s, e)| bytes[s + 4..e].to_vec()).collect();
+        let jpeg_comments: Vec<Vec<u8>> = crate::jpeg_segments::segments(bytes).into_iter().filter(|&(m, ..)| m == 0xFE).map(|(_, s, e)| bytes[s + 4..e].to_vec()).collect();
         let fields = jpeg_comments.iter().map(|c| text(c)).find(|c| !c.trim().is_empty()).map(|c| (Field::Comment, c)).into_iter().collect();
         Texts { jpeg_comments, fields, ..Texts::default() }
     } else if bytes.starts_with(b"GIF8") {

@@ -21,7 +21,7 @@ fn app0(bytes: &[u8]) -> Option<usize> {
     if bytes.get(..2)? != [0xFF, 0xD8] {
         return None;
     }
-    crate::ultrahdr::segments(bytes).into_iter().find(|&(m, s, e)| m == 0xE0 && e >= s + UNIT + 5 && bytes[s + 4..].starts_with(b"JFIF\0")).map(|(_, s, _)| s)
+    crate::jpeg_segments::segments(bytes).into_iter().find(|&(m, s, e)| m == 0xE0 && e >= s + UNIT + 5 && bytes[s + 4..].starts_with(b"JFIF\0")).map(|(_, s, _)| s)
 }
 
 /// The density of a JPEG; `None` when `bytes` is not a JPEG, has no JFIF segment, or one whose
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn source_without_jfif() {
         let mut bytes = jpeg_with(Density { unit: 1, x: 300, y: 300 });
-        let (_, s, e) = crate::ultrahdr::segments(&bytes).into_iter().find(|&(m, ..)| m == 0xE0).unwrap();
+        let (_, s, e) = crate::jpeg_segments::segments(&bytes).into_iter().find(|&(m, ..)| m == 0xE0).unwrap();
         bytes.drain(s..e);
         assert_eq!(read(&bytes), None);
         assert_eq!(read(&again(&bytes, &jpeg_options())), Some(PLAIN));

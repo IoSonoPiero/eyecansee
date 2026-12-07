@@ -129,7 +129,7 @@ fn choose<T>(exif: Option<T>, iptc: Option<T>, xmp: Option<T>, changed: bool, pr
 pub fn photoshop_block(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         // A large block goes on in the next segment.
-        let block: Vec<u8> = crate::ultrahdr::segments(bytes)
+        let block: Vec<u8> = crate::jpeg_segments::segments(bytes)
             .into_iter()
             .filter_map(|(m, s, e)| bytes[s + 4..e].strip_prefix(JPEG_PHOTOSHOP).filter(|_| m == 0xED))
             .flatten()
