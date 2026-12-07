@@ -650,7 +650,7 @@ struct App {
     /// Item chosen from a right-click menu, run when the frame is drawn (never during the grid).
     act: Option<Act>,
     /// This copy listens for later starts (`single`), from the start of `main`.
-    single: Option<single::Inbox>,
+    single: single::Listening,
 }
 
 impl eframe::App for App {

@@ -2831,7 +2831,7 @@ tip-new-window-title = More than one window
 tip-new-window-text =
     Choose **File > New window** for another EyeCanSee window on the folder you are looking at, with its own grid, viewer and editor.
     - Copy an area of a picture in one window and paste it into the editor of the other.
-    - A picture opened from another program while you are editing one appears in a new window.
+    - A picture opened from another program appears in the window you used last that is not editing one, or in a new window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = The PDF engine stopped working: { $detail }
 pdf-error-read = The PDF cannot be read: { $detail }

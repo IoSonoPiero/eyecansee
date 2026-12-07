@@ -181,7 +181,7 @@ impl App {
             relisting: HashSet::new(),
             relist_again: HashSet::new(),
             act: None,
-            single: None,
+            single: Default::default(),
         };
         app.watcher = watch::folder_watcher(app.tx.clone(), ctx.clone());
         let wake = ctx.clone();

@@ -43,4 +43,4 @@ Per non scrivere la password ogni volta, fai clic su **Salva e apri**, oppure sa
 
 ## Avviare EyeCanSee su un indirizzo
 
-EyeCanSee si può avviare con una cartella, una foto o l'indirizzo di un server, per esempio da un altro programma con "Apri con": apre quel posto invece dell'ultima cartella. Se EyeCanSee è già aperto, il posto compare nella finestra che c'è già. Se in quella finestra è aperto l'editor o la pagina **Salva come**, il posto si apre in una nuova finestra di EyeCanSee, e l'immagine che stai modificando resta dov'è (vedi [Per cominciare](start.md), "Più finestre").
+EyeCanSee si può avviare con una cartella, una foto o l'indirizzo di un server, per esempio da un altro programma con "Apri con": apre quel posto invece dell'ultima cartella. Se EyeCanSee è già aperto, il posto compare nella finestra di EyeCanSee che hai usato per ultima e in cui non è aperto l'editor né la pagina **Salva come**, o in una finestra nuova quando in ogni finestra è aperto uno dei due; l'immagine che stai modificando resta dov'è (vedi [Per cominciare](start.md), "Più finestre").

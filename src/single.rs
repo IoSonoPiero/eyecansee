@@ -42,6 +42,8 @@ use interprocess::local_socket::{GenericNamespaced, Listener, ListenerOptions, N
 use crate::App;
 use crate::loader::Msg;
 
+mod route;
+
 /// The longest address read: a connection that sends more is dropped (audit 1.10).
 const LONGEST: u64 = 64 * 1024;
 /// A connection that sends nothing is dropped after this. Named pipes have no time limits: there
@@ -145,6 +147,15 @@ pub fn start(address: &str) -> Start {
     }
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| token_ok(t));
     log!("single instance: activation token {}", if token.is_some() { "given" } else { "not given" });
+    // To the window used last that is not editing (#130); an address with a line end travels to
+    // none (`start_within`).
+    if !address.contains(['\n', '\r']) {
+        match route::route(&socket(), address, token.as_deref()) {
+            route::Routed::Taken => return Start::HandedOver,
+            route::Routed::AllEditing => return Start::NextTo,
+            route::Routed::Nobody => {}
+        }
+    }
     start_on(&socket(), address, token.as_deref())
 }
 
@@ -678,14 +689,30 @@ fn owner_only(sid: &str) -> Option<String> {
     numbers.then(|| format!("D:P(A;;GA;;;{sid})"))
 }
 
+/// What a window listens on: the first window's name, when it holds it, and its own, with its
+/// place in the list of the windows (#130). Dropped in this order.
+#[derive(Default)]
+pub(crate) struct Listening {
+    pub(crate) first: Option<Inbox>,
+    own: Option<route::Listed>,
+}
+
+impl Listening {
+    fn inboxes(&self) -> impl Iterator<Item = &Inbox> {
+        self.first.iter().chain(self.own.as_ref().and_then(|l| l.inbox.as_ref()))
+    }
+}
+
 impl App {
-    /// The listening started in `main`, taken by the window.
+    /// The listening started in `main`, taken by the window, and its own name (#130; not with
+    /// `EYECANSEE_MULTI` nor for a screenshot, which keep to themselves).
     pub(crate) fn with_single(mut self, ctx: &Context, inbox: Option<Inbox>) -> Self {
-        if let Some(inbox) = &inbox {
+        let own = (!multi() && std::env::var_os("EYECANSEE_SCREENSHOT").is_none()).then(|| route::join(&socket())).flatten();
+        self.single = Listening { first: inbox, own };
+        for inbox in self.single.inboxes() {
             let _ = inbox.shared.ctx.set(ctx.clone());
             ctx.request_repaint();
         }
-        self.single = inbox;
         self
     }
 
@@ -693,8 +720,11 @@ impl App {
     /// window as `Msg::Open`, and their starts are told so (#192). The window comes to the front
     /// here, with the newest token, before the address may wait behind a question (#368).
     pub(crate) fn answer_handed(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        let Some(inbox) = &self.single else { return };
-        let handed = inbox.take(self.holds_outside());
+        if let Some(own) = &self.single.own {
+            route::note_focus(own, ctx.input(|i| i.focused));
+        }
+        let editing = self.holds_outside();
+        let handed: Vec<_> = self.single.inboxes().flat_map(|inbox| inbox.take(editing)).collect();
         if handed.is_empty() {
             return;
         }
@@ -1092,7 +1122,7 @@ mod tests {
         let socket = test_socket("window");
         let inbox = super::listen_on(&socket).unwrap();
         let _ = inbox.shared.ctx.set(h.ctx.clone());
-        h.app.single = Some(inbox);
+        h.app.single = super::Listening { first: Some(inbox), ..Default::default() };
         let target = format!("{}/", other.display());
         let (tx, handed) = std::sync::mpsc::channel();
         let (s, t) = (socket.clone(), target.clone());

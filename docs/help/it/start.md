@@ -27,7 +27,7 @@ Se EyeCanSee è già aperto, una foto o una cartella aperta di nuovo con EyeCanS
 
 **File > Nuova finestra** apre un'altra finestra di EyeCanSee sulla cartella che stai guardando. Ogni finestra ha la sua griglia, il suo visore e il suo editor: puoi, per esempio, copiare una zona di una foto nell'editor di una finestra e incollarla nell'editor dell'altra. **File > Esci** chiude solo la finestra in cui si trova.
 
-Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella finestra aperta per prima. Si apre invece in una finestra nuova quando in quella finestra è aperto l'editor o la pagina **Salva come** (l'immagine che stai modificando resta dov'è), quando quella finestra è stata chiusa, o quando non risponde entro pochi secondi (è bloccata).
+Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella finestra di EyeCanSee che hai usato per ultima. Se in quella finestra è aperto l'editor o la pagina **Salva come**, va nella finestra usata prima, e così via: l'immagine che stai modificando resta dov'è. Solo quando in ogni finestra è aperto uno dei due si apre in una finestra nuova. Anche una finestra che non risponde entro pochi secondi (è bloccata) viene saltata.
 
 - Un'opzione cambiata vale nelle altre finestre quando si riaprono.
 - EyeCanSee ricorda la cartella e la dimensione dell'ultima finestra chiusa.

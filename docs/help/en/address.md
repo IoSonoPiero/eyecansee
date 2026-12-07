@@ -43,4 +43,4 @@ To avoid typing the password every time, click **Save and open**, or save the se
 
 ## Starting EyeCanSee on an address
 
-EyeCanSee can be started with a folder, a picture or a server address, for example from another program with "Open with": it opens that place instead of the last folder. If EyeCanSee is already open, the place is shown in the window that is already open. If that window has the image editor or the **Save as** page open, the place opens in a new EyeCanSee window, and the image being edited stays where it is (see [Getting started](start.md), "More than one window").
+EyeCanSee can be started with a folder, a picture or a server address, for example from another program with "Open with": it opens that place instead of the last folder. If EyeCanSee is already open, the place is shown in the EyeCanSee window you used last that does not have the image editor or the **Save as** page open, or in a new window when every window has one of them open; the image being edited stays where it is (see [Getting started](start.md), "More than one window").

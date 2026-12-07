@@ -176,7 +176,7 @@ impl App {
     /// to their space, and what a copy through this computer left removed.
     pub(crate) fn at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
-        self.single = None;
+        self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
         if self.loader.is_some() {
             self.settings.last_location = Some(self.display(&self.dir));
