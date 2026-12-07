@@ -20,7 +20,7 @@ Con più file selezionati, Invio apre il primo, e il visore si muove solo tra qu
 | ←, Backspace, Pag↑ | Foto precedente |
 | Inizio, Fine | Prima, ultima foto |
 
-Le stesse voci sono nel menu **Visualizza** (Avanti, Indietro, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
+Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
 
 ## Immagini molto grandi
 

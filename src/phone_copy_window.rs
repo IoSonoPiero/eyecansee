@@ -26,7 +26,7 @@ const WIDTH: f32 = 440.0;
 /// The height of the bar.
 const BAR: f32 = 16.0;
 /// The lines the explanation always takes, whatever it says.
-const NOTE_LINES: f32 = 3.0;
+const NOTE_LINES: f32 = 4.0;
 
 /// The words of the window, ready to draw.
 struct Shown {

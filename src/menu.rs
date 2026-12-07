@@ -472,7 +472,7 @@ mod tests {
         for lang in ["en", "it"] {
             let i18n = crate::i18n::I18n::new(lang);
             let line = i18n.t_args("status-phone-stalled", &[("s", "15")]);
-            let (unplug, wait) = if lang == "en" { ("unplug the cable and plug it in again", "or wait") } else { ("stacca e ricollega il cavo", "oppure aspetta") };
+            let (unplug, wait) = if lang == "en" { ("unplug the cable and plug it in again", "or wait") } else { ("scollega e ricollega il cavo", "oppure aspetta") };
             assert!(line.contains(unplug) && line.ends_with(wait), "{lang}: {line}");
             let mut width = 0.0;
             crate::addons_ui::tests::frame(&ctx, Vec::new(), &mut |ui: &mut eframe::egui::Ui| {

@@ -19,7 +19,7 @@ When you change folder, the bar shows the new one. At its end ![Copy the address
 
 ## Open location
 
-**File > Open location…** opens a window where you can type a server address piece by piece, without having to remember how it is written.
+**File > Open address…** opens a window where you can type a server address piece by piece, without having to remember how it is written.
 
 ![Address bar and Open location](../img/open-location.webp)
 

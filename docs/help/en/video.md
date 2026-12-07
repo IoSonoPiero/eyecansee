@@ -16,7 +16,7 @@ Double-click a video, or select it and press **Enter**: it opens in the viewer, 
 - ![Full screen](icon://maximize) at the right end of the bar, or **F11**, shows the video alone on the whole screen, its bar over the picture while the mouse moves; there ![Leave full screen](icon://minimize) goes back to the window. Audio files have no such button.
 - A click on the time, or **T**, switches between the time and the length ("0:42 / 2:41:18") and the time left ("−2:40:36"). The choice is kept for the next videos and the next time EyeCanSee starts; at first the length is shown.
 - Next to the time, **Ends at 19:43** says at what time of the clock the video ends, once its length is known and it ends within 24 hours.
-- In a narrow window the timeline gets shorter first; then the end time and the volume slider make room for it (the ![Audio off](icon://volume-2) button stays). The window cannot be made narrower than where every button of the bar still fits.
+- In a narrow window the timeline gets shorter first; then the end time and the volume slider make room for it (the ![Mute](icon://volume-2) button stays). The window cannot be made narrower than where every button of the bar still fits.
 - **.** and **,** go one frame forward and back, and pause the video there. Going back takes longer, a second or so on a large video: meanwhile the status bar says **Preparing the previous frame…**, and each press is kept, one frame after the other.
 - At the end the last frame stays; playing again starts from the beginning.
 
@@ -41,7 +41,7 @@ With **Metadata** on **All**, the picture keeps what the video says about itself
 
 ## Audio
 
-The audio controls are at the right of the bar: ![Audio off](icon://volume-2) turns the audio off and ![Audio on](icon://volume-x) on again, and the slider sets the volume from 0 to 100, in steps of 5, with a mark every 10 and the volume written next to it.
+The audio controls are at the right of the bar: ![Mute](icon://volume-2) turns the audio off and ![Unmute](icon://volume-x) on again, and the slider sets the volume from 0 to 100, in steps of 5, with a mark every 10 and the volume written next to it.
 
 - **↑** and **↓**, or the mouse wheel over the video, raise and lower the volume by 5.
 - **M** turns the audio off and on.
@@ -75,7 +75,7 @@ Until then the thumbnail of a video is the preview stored by the camera, when th
 ## Good to know
 
 - Videos on a phone or a server are read a piece at a time while they play, even from a phone on Windows. Only a phone that cannot jump into the middle of a file (Windows notices on the first slow read) has its videos copied whole first, with a bar that shows how much has been read.
-- A file that cannot be played says why in the middle of the viewer, with the whole message in the bar at the bottom, as for a picture that cannot be opened: **The file is not a video, or it is damaged**, **No frame can be shown: the video is damaged**, or, for a file with audio only, when no audio output can be opened (no audio device, the audio server off), **The audio cannot be played: no audio output could be opened**, or, for a video whose picture is in a format the video engine has no decoder for, **The video uses a format the video engine cannot read**. When a phone or a server stops sending the video (unplugged, gone), its own message is shown. While a phone or a server is only slow, the video waits for it, however long it takes; when no data comes for 20 seconds, a message in the middle of the viewer says so. It goes as soon as data comes again, and the video starts; **Enter** goes back to the thumbnails at once.
+- A file that cannot be played says why in the middle of the viewer, with the whole message in the bar at the bottom, as for a picture that cannot be opened: **The file is not a video, or it is damaged**, **No frame can be shown: the video is damaged**, or, for a file with audio only, when no audio output can be opened (no audio device, the audio server off), **The audio cannot be heard: EyeCanSee found no working audio output (speakers or headphones)**, or, for a video whose picture is in a format the video engine has no decoder for, **The video uses a format the video engine cannot read**. When a phone or a server stops sending the video (unplugged, gone), its own message is shown. While a phone or a server is only slow, the video waits for it, however long it takes; when no data comes for 20 seconds, a message in the middle of the viewer says so. It goes as soon as data comes again, and the video starts; **Enter** goes back to the thumbnails at once.
 - Editing in the viewer is for pictures; for a video, Save as… saves the frame shown. To turn, shrink or convert a video use [Converting videos](convert-video.md).
 - The metadata panel shows the details of a selected video: see [Image information](metadata.md).
 - Which formats play: see [Supported formats](formats.md).

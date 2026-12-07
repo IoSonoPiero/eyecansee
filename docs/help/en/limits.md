@@ -5,7 +5,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 ## Images
 
 - Images larger than 8192 pixels per side are shown reduced; the status bar still shows their real size. SVG drawings are drawn at 2048 pixels on their long side, without the pictures they take from other files (those inside the drawing are shown).
-- Pictures larger than 512 megapixels (width × height) do not open, nor GIMP files (XCF) whose layers add up to more: the viewer says their size. A real photo of 300 megapixels opens.
+- Images larger than 536,870,912 pixels (width × height) do not open, nor GIMP files (XCF) whose layers add up to more: the viewer says their size. A real photo of 300 megapixels opens.
 - A picture that needs more than half of the computer's memory gets no thumbnail. The viewer, Save as and the editor open it only with **Open anyway**, a choice that holds until EyeCanSee is closed (see [Viewing images](viewer.md)). Convert and Resize leave it out and say so in their summary. Saving a rotation over the original (**Save**, see [Rotating and flipping](rotate.md)) asks the same, or leaves it out when done from the grid; a JPEG rotated without losing quality is not decoded, so it is never asked about.
 - HDR images (EXR, HDR, PFM) are shown without tone mapping and may look overexposed.
 - AVIF sequences show only their first frame in the viewer (animated GIF, PNG and WebP are played).
@@ -36,7 +36,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 ## Disks and servers
 
 - On Linux, on **NTFS** disks (for example an external disk also used with Windows) the Files app cannot restore from the trash, not even files it deleted itself. The files are still in the trash and can be restored from a terminal: `gio trash --list` shows what is there, `gio trash --restore "<trash:/// address from that line>"` puts it back.
-- On Windows, network drives and CDs or DVDs do not appear in the panel: open them with **File > Open location…**.
+- On Windows, network drives and CDs or DVDs do not appear in the panel: open them with **File > Open address…**.
 - Copying from a phone or a server: an item whose name no file can have here (a name with `/`, `\`, `..`, a drive such as `C:` or control characters, which would lead out of the folder it is pasted into) is left out, and the copy ends with a message that names it (the first ten, then how many more; ![Copy the message](icon://copy) copies every name). A moved folder that holds such an item stays where it was: its files are copied, not moved, and the message says so. On Windows the same happens to a name Windows cannot write, which a phone or a server allows: one with `:` or one of `< > " | ? *`, one ending in a dot or a space, or a name Windows keeps for its devices, such as `CON`, `NUL` or `COM1`, also with an extension (`NUL.jpg`).
 - FTPS: a server that wants the data connection to resume the TLS session of the control connection may never send the data.
 - SFTP: ProxyJump and ProxyCommand of `~/.ssh/config` are not supported.

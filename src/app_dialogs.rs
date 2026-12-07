@@ -766,7 +766,7 @@ mod tests {
             return;
         }
         let mut h = Harness::new(&folder("about-warranty", &["a.png"]));
-        for (lang, line, link) in [("en", "It comes with no warranty", "Licenses of the libraries"), ("it", "È distribuito senza alcuna garanzia", "Licenze delle librerie")] {
+        for (lang, line, link) in [("en", "It comes with no warranty", "Licences of the libraries"), ("it", "È distribuito senza alcuna garanzia", "Licenze delle librerie")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             assert!(h.app.i18n.t("about-warranty").starts_with(line), "{lang}");
             assert_eq!(h.app.i18n.t("about-third-party-link"), link, "{lang}");

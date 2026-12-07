@@ -818,10 +818,10 @@ mod tests {
     fn server_cut_said_plainly() {
         let detail = "self\u{1}550 Issue during transfer: read /prove/self: is a directory";
         let en = I18n::new("en").error(SERVER_CUT, detail);
-        assert_eq!(en, "The server stopped sending \"self\" before its end.\n(550 Issue during transfer: read /prove/self: is a directory)");
+        assert_eq!(en, "The server stopped sending \"self\" before the end.\n(550 Issue during transfer: read /prove/self: is a directory)");
         let it = I18n::new("it").error(SERVER_CUT, detail);
         assert!(it.starts_with("Il server ha smesso di inviare \"self\" prima della fine.\n("), "{it}");
-        assert_eq!(I18n::new("en").error(SERVER_CUT, "a.jpg\u{1}"), "The server stopped sending \"a.jpg\" before its end.");
+        assert_eq!(I18n::new("en").error(SERVER_CUT, "a.jpg\u{1}"), "The server stopped sending \"a.jpg\" before the end.");
         assert!(!I18n::new("it").error_md(SERVER_CUT, detail).contains('\u{1}'));
     }
 
@@ -831,9 +831,9 @@ mod tests {
     fn replaced_trash_said_with_the_name() {
         let detail = "x.jpg\u{1}Permission denied";
         let en = I18n::new("en").error(REPLACED_TRASH, detail);
-        assert_eq!(en, "\"x.jpg\", already there, could not be moved to the trash: it was not replaced and is unchanged.\n(Permission denied)");
+        assert_eq!(en, "\"x.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged.\n(Permission denied)");
         let it = I18n::new("it").error(REPLACED_TRASH, detail);
-        assert!(it.starts_with("\"x.jpg\", già presente, non si è potuto spostare nel cestino") && it.ends_with("\n(Permission denied)"), "{it}");
+        assert!(it.starts_with("\"x.jpg\" c'era già e non si è potuto spostare nel cestino") && it.ends_with("\n(Permission denied)"), "{it}");
         let md_text = crate::save_dialogs::md;
         for lang in ["en", "it"] {
             let md = I18n::new(lang).error_md(REPLACED_TRASH, detail);
@@ -921,7 +921,7 @@ mod tests {
         assert_eq!(I18n::new("it").load_error("timeout"), "timeout");
         // A picture too large (`pixel_limit`), with its size.
         let e = crate::pixel_limit::check(60000, 60000).unwrap_err();
-        assert_eq!(I18n::new("en").load_error(&e), "The picture is too large: 60000 × 60000 pixels, while EyeCanSee opens pictures of up to 512 megapixels.");
+        assert_eq!(I18n::new("en").load_error(&e), "The image is too large: 60000 × 60000 pixels.\nEyeCanSee opens images of up to 536,870,912 pixels.");
         // Also as the detail of another error (a turn saved over the original, `replace::rewritten`).
         assert_eq!(I18n::new("en").error("error-detail", &e), I18n::new("en").load_error(&e));
         assert!(!I18n::new("it").error_md("batch-failed", &e).contains('\u{1}'));

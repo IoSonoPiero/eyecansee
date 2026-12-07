@@ -29,7 +29,7 @@ Photos taken, deleted or moved on the phone itself while its folder is open appe
 
 ## Big files: through the computer
 
-A file of 32 MB or more copied or moved between the internal storage and the memory card of the same phone goes through this computer: EyeCanSee reads it from the phone, then writes it to its destination. The copy box says which of the two it is doing, with **Why through the computer?** to open this section.
+A file of 32 MB or more copied or moved between the internal storage and the memory card of the same phone goes through this computer: EyeCanSee reads it from the phone, then writes it to its destination. The copy box says which of the two it is doing, with **Why does it go through the computer?** to open this section.
 
 - While the phone copies a file by itself, it does not respond until it is done and cannot say how far it has got: there is no real progress bar, **Cancel** waits for the end of the file, and its folders wait.
 - Through the computer the bar, the speed and the time left are real. **Cancel** stops the reading at once; the writing stops at the end of the file, because a phone that receives half a file stops answering.

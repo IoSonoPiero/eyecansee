@@ -5,7 +5,7 @@
 language-name = English
 
 counter = { $n } of { $total }
-folder-empty = This folder contains no images or subfolders
+folder-empty = Nothing to show in this folder
 cannot-load =
     Cannot open { $file }
     { $error }
@@ -22,12 +22,13 @@ video-component-progress = Downloading: { $done } of { $total }
 video-component-error = The download failed: { $error }
 video-engine-old = The video engine on this computer is too old: { $found }, while EyeCanSee needs at least libmpv { $required }. EyeCanSee can download its own, once ({ $size }).
 video-engine-lacks = The video engine on this computer ({ $found }) cannot play { $missing }, the formats phones record in. EyeCanSee can download its own, which plays them, once ({ $size }).
-video-engine-system-only = The video engine (libmpv) is not on this computer, and the Options say to use the system's only. Install it (the mpv package), or change the choice under Tools > Options… > Video.
-meta-video-engine = The details of videos and audio files are read by the video engine, which is not installed. Download it once ({ $size }) with the Download the video engine button in the menu bar, or open the file.
+video-engine-system-only = The video engine (libmpv) is not installed on this computer, and in the Options you chose to use only the system's one.
+    Install it (mpv-libs on Fedora, libmpv2 on Debian and Ubuntu, mpv on Arch), or change the choice in Tools > Options… > Video.
+meta-video-engine = The details of videos and audio files are read by the video engine, which is not installed. It is downloaded once ({ $size }): press the "Download the video engine" button in the menu bar, or open the file and you will be asked there.
 video-play = Play (Space)
 video-pause = Pause (Space)
-video-mute = Audio off (M)
-video-unmute = Audio on (M)
+video-mute = Mute (M)
+video-unmute = Unmute (M)
 video-volume = Volume { $volume } (up and down arrows, mouse wheel on the video)
 video-time-left = Show the time left (T)
 video-time-total = Show the length (T)
@@ -70,7 +71,7 @@ lang-ko = Korean
 video-no-audio = This video has no audio
 video-not-video = The file is not a video, or it is damaged.
 video-no-frame = No frame can be shown: the video is damaged.
-video-no-sound = The audio cannot be played: no audio output could be opened.
+video-no-sound = The audio cannot be heard: EyeCanSee found no working audio output (speakers or headphones).
 video-no-decoder = The video uses a format the video engine cannot read.
 # The errors of a video's frame (a thumbnail, the slideshow), after "Cannot open" and the file's name.
 video-cannot-play = The video engine cannot play this file.
@@ -81,12 +82,12 @@ video-info-timeout = The video's details did not arrive within 20 seconds.
 video-cannot-open = The video engine cannot open this file.
 # Why a video does not open, play or show its details: the video engine did not start, or did not take the file.
 video-engine-not-started = The video engine could not start.
-video-engine-not-loaded = The video engine could not load this file.
+video-engine-not-loaded = The video engine could not open this file.
 video-frame-back-busy = Preparing the previous frame…
 video-stalled =
     No data for 20 seconds: the phone or the server is not answering.
-    The video will start as soon as it answers. Press Enter to go back to the thumbnails.
-error-unsupported = Unsupported protocol: **{ $detail }**
+    The video will start as soon as it answers. Press Enter to go back to the grid.
+error-unsupported = EyeCanSee cannot open **{ $detail }** addresses.
 error-no-host = The address has no server name: **{ $detail }**
 error-path = Cannot open **{ $detail }**
 error-address-missing = **{ $detail }** does not exist: check the address.
@@ -96,26 +97,27 @@ error-login = The server refused the login: wrong user name or password.
 error-login-ssh = The server **{ $detail }** refused the login.
     It accepted none of your SSH keys and no password was given, or the password is wrong.
 error-key-failed = The saved key of **{ $detail }** could not be opened: wrong passphrase, or the file is missing or is not a key.
-    Fix it in File > Server manager.
+    Fix it in File > Server manager….
 error-key-failed-open = The saved key of **{ $detail }** could not be opened: wrong passphrase, or the file is missing or is not a key.
     Fix it in the Server manager, open on this server.
 error-permission = Permission denied: { $detail }
 error-no-sftp = The server answers over SSH but has no SFTP service.
     On a NAS, turn SFTP on in its settings.
-error-host-unknown = **{ $detail }** has never been used from this computer: confirm its key to connect.
-error-cert-unknown = The certificate of **{ $detail }** is not signed by a known authority: confirm it to connect.
-error-ftp-listing-too-big = The server sent a listing of **{ $detail }** larger than 64 MB: EyeCanSee stopped reading it.
+error-host-unknown = This computer has never connected to **{ $detail }** before: confirm its key to connect.
+error-cert-unknown = The certificate of **{ $detail }** is not vouched for by a known authority: confirm it to connect.
+error-ftp-listing-too-big = The list of files of **{ $detail }** sent by the server is over 64 MB: EyeCanSee stopped reading it.
 error-host-changed = The key of **{ $detail }** has changed: it is not the one recorded in ~/.ssh/known_hosts, so EyeCanSee does not connect.
     Someone may be pretending to be that server.
     If the server was reinstalled, remove its old line from known_hosts.
 error-server-silent = The server **{ $detail }** does not answer: check that it is on and reachable, then try again.
-error-server-cut = The server stopped sending **"{ $name }"** before its end.
-error-server-cut-brief = the server stopped sending it before its end
+error-server-cut = The server stopped sending **"{ $name }"** before the end.
+error-server-cut-brief = the server stopped sending it before the end
 error-transfer-lost = The connection to the server was lost while transferring **"{ $name }"**: try again.
-error-longer-than-said = **"{ $name }"** is longer than the server said ({ $size }): EyeCanSee stopped reading it.
+error-longer-than-said = **"{ $name }"** is larger than the server said ({ $size }): EyeCanSee stopped reading it.
 error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
-error-file-shrank = **"{ $name }"** became shorter while it was being read: another program may have changed it.
-error-not-a-link = **"{ $name }"** is no longer a link: it was left where it is.
+error-file-shrank = **"{ $name }"** became smaller while it was being read: another program may have changed it.
+error-not-a-link = **"{ $name }"** was not removed: it is no longer a link to a folder.
+    It was left where it is.
 host-ask =
     { "**" }First connection to { $host }.**
 
@@ -123,7 +125,7 @@ host-ask =
 
     `{ $fingerprint }`
 
-    If it is the server you expect, EyeCanSee remembers it in ~/.ssh/known_hosts, as ssh does, and connects.
+    If it is the same, press **Connect**: EyeCanSee remembers it in ~/.ssh/known_hosts, as ssh does.
 cert-ask =
     { "**" }First connection to { $host } (FTPS).**
 
@@ -132,7 +134,7 @@ cert-ask =
 
     `{ $fingerprint }`
 
-    If it is the server you expect, EyeCanSee remembers it and connects.
+    If it is the same, press **Connect**: EyeCanSee remembers the certificate.
 cert-changed-ask =
     { "**" }The certificate of { $host } (FTPS) has changed.**
 
@@ -143,7 +145,7 @@ cert-changed-ask =
 
     Now: `{ $fingerprint }`
 
-    If it is the server you expect, EyeCanSee remembers the new certificate in place of the old one, and connects.
+    If the new fingerprint is the same as the one the server shows, press **Connect**: EyeCanSee remembers the new certificate in place of the old one.
 host-ok = Connect
 sftp-rsa-key = **{ $host }** opened with an RSA key.
 
@@ -151,22 +153,23 @@ sftp-rsa-key = **{ $host }** opened with an RSA key.
     Better switch to an ed25519 key (ssh-keygen -t ed25519).
 
     This warning appears once per server each time EyeCanSee starts.
-error-trash-failed = The original could not be moved to the trash: the original is unchanged.
-error-replaced-trash = **"{ $name }"**, already there, could not be moved to the trash: it was not replaced and is unchanged.
+error-trash-failed = The original could not be moved to the trash: it is unchanged.
+error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
     Rename it in the file manager to open it.
-error-image-too-large = The picture is too large: { $detail } pixels, while EyeCanSee opens pictures of up to 512 megapixels.
-view-too-large-title = Picture too large for the memory
+error-image-too-large = The image is too large: { $detail } pixels.
+    EyeCanSee opens images of up to 536,870,912 pixels.
+view-too-large-title = Image too large for this computer's memory
 view-too-large-ask =
-    The picture needs about { $need } of memory, more than half of the { $ram } this computer has.
+    The image needs about { $need } of memory, more than half of the { $ram } this computer has.
 
     If you open it anyway, the computer may become very slow or EyeCanSee may close.
 view-open-anyway = Open anyway
 error-device-busy =
     EyeCanSee cannot open the device: another program is using it.
     Close the file manager and the other programs using it, then press F5.
-    If that is not enough, unplug the device, plug it back in (on a phone choose File transfer) and open it in EyeCanSee first.
+    If that is not enough, unplug the device, plug it back in (on a phone choose "File transfer") and open it in EyeCanSee first.
 error-device-kde-back = KDE took the phone back: close Dolphin and press Release the phone again.
 error-device-kde = KDE is using the phone (its kiod service).
     Press F5 to open it in EyeCanSee anyway.
@@ -187,7 +190,7 @@ error-no-storage = The device shows no storage: unlock it and choose "File trans
 
 menu-file = File
 menu-new-window = New window
-menu-open-location = Open location…
+menu-open-location = Open address…
 menu-servers = Server manager…
 menu-options = Options…
 menu-quit = Quit
@@ -247,8 +250,8 @@ key-pick = I
 key-pick-screen = I, Shift + I
 paste-taken = **"{ $name }"** is already in this folder.
 paste-skip = Skip
-paste-all = Do the same for all the other items with a name already there
-paste-gvfs = Here a file **cannot be replaced**, nor a folder merged: this folder was opened through the file manager (gvfs), where replacing a file can lose the original.
+paste-all = Do the same for all the other names already there
+paste-gvfs = Here a file **cannot be replaced**, nor a folder merged: this folder is open through the file manager, where replacing a file can lose the original.
     Choose **Keep both** or **Skip**.
 transfer-copying = Copying
 transfer-moving = Moving
@@ -264,10 +267,10 @@ drag-items = { $n ->
 }
 drag-move = Move to **{ $dir }**
 drag-copy = Copy to **{ $dir }**
-drag-busy = **A copy is under way**: wait for it to end, then drag again.
+drag-busy = **A copy is in progress**: wait for it to end, then drag again.
 drag-busy-undo = **An undo is under way**: wait for it to end, then drag again.
-drag-out-local = **Only files on the computer** can be dragged to other programs: **copy them to the computer first**.
-transfer-why-pc = Why through the computer?
+drag-out-local = These files are not on the computer: to drag them to another program, **copy them to the computer first**.
+transfer-why-pc = Why does it go through the computer?
 # The title of the section of the guide's page phone.md that `transfer-why-pc` opens: the same words.
 transfer-why-pc-section = Big files: through the computer
 # The copy window while the phone copies by itself inside one storage (#354).
@@ -277,16 +280,17 @@ phone-copy-nth = File { $n } of { $total }
 phone-copy-for = { $size }, copying for { $time }
 phone-copy-total = { $size } in all
 phone-copy-done = { $done } of { $size } copied so far
-phone-copy-speed = { $speed }/s on the big files copied so far, about { $time } left
-phone-copy-notice = The phone copies by itself and answers nothing meanwhile: that is why EyeCanSee waits.
+phone-copy-speed = { $speed }/s (measured on the big files copied so far), about { $time } left
+phone-copy-notice = The phone copies by itself and does not answer meanwhile: that is why EyeCanSee waits.
 phone-copy-keep = Do not unplug the phone.
-phone-copy-long = This file has taken more than 3 minutes. The phone goes on until it is done: all you can do is wait.
+phone-copy-long = Copying this file has taken more than 3 minutes. The phone goes on until it is done: all you can do is wait.
 phone-copy-cancel-tip = The phone finishes the file it is copying, then EyeCanSee removes that copy. The files already copied stay.
 phone-copy-cancel-tip-kept = The phone finishes the file it is copying, which stays. The files already copied stay.
 phone-copy-cancel-tip-through-pc = Stops reading the file from the phone at once; a file already being written to the phone is finished and stays. The files already copied stay.
 phone-copy-cancelled = Cancelled, waiting for the phone
-phone-copy-leaving = Stopping the wait…
-phone-copy-through-pc = This file is big and goes through this computer: the bar is real. Cancel stops the reading at once; the writing stops when the file is whole.
+phone-copy-leaving = No longer waiting…
+phone-copy-through-pc = This file is big and goes through this computer: the bar shows the real progress.
+    If you press Cancel, reading stops at once; a file the phone is already receiving is finished.
 phone-copy-leaving-note = EyeCanSee stops waiting. If the phone finishes this file by itself, the copy may stay on the phone.
 phone-copy-cancelled-note = The phone finishes this file, then EyeCanSee removes the copy just made.
 phone-copy-cancelled-kept-note = The phone finishes this file, which stays.
@@ -299,7 +303,7 @@ phone-copy-why = Why do I have to wait?
 phone-copy-why-section = Copies inside one storage: the phone works alone
 transfer-left = { $percent }%, { $speed }/s, about { $time } left
 transfer-removing = Removing the originals
-transfer-removed = { $n } of { $total } files removed from where they were
+transfer-removed = { $n } of { $total } originals removed
 transfer-summary = { $size } in { $time }, { $speed }/s on average.
 transfer-copied = Copy finished
 transfer-moved = Move finished
@@ -333,8 +337,8 @@ transfer-skipped = { $n ->
     [one] **1 item** skipped: its name was already there.
    *[other] **{ $n } items** skipped: their names were already there.
 }
-transfer-done-before-cancel = **{ $n } of { $total } files** copied to **{ $dir }** before Cancel.
-transfer-moved-before-cancel = **{ $n } of { $total } files** moved to **{ $dir }** before Cancel.
+transfer-done-before-cancel = **{ $n } of { $total } files** copied to **{ $dir }** before you cancelled.
+transfer-moved-before-cancel = **{ $n } of { $total } files** moved to **{ $dir }** before you cancelled.
 transfer-done-before-error = **{ $n } of { $total } files** copied to **{ $dir }** before it stopped.
 transfer-moved-before-error = **{ $n } of { $total } files** moved to **{ $dir }** before it stopped.
 # Undo of the last move or copy of files (#377): its box, its end.
@@ -389,16 +393,18 @@ undo-gone-heading = { $n ->
    *[other] { $n } replaced files not found in the trash:
 }
 undo-gone-why = { $n ->
-    [one] It was removed from the trash, or put back, after the paste.
-   *[other] They were removed from the trash, or put back, after the paste.
+    [one] It was removed from the trash, or put back, after you pasted.
+   *[other] They were removed from the trash, or put back, after you pasted.
 }
 not-replaced-heading = { $n ->
     [one] 1 file not replaced:
    *[other] { $n } files not replaced:
 }
 not-replaced-why = { $n ->
-    [one] The trash did not take the file already there: it is unchanged, and the one pasted stayed where it was.
-   *[other] The trash did not take the files already there: they are unchanged, and the ones pasted stayed where they were.
+    [one] The file already there could not be moved to the trash: it is unchanged.
+        The file to paste stayed where it was.
+   *[other] The files already there could not be moved to the trash: they are unchanged.
+        The files to paste stayed where they were.
 }
 transfer-copy-stopped = Copy stopped
 transfer-move-stopped = Move stopped
@@ -406,19 +412,19 @@ transfer-links-heading = { $n ->
     [one] 1 link to a folder skipped:
    *[other] { $n } links to folders skipped:
 }
-transfer-links-why = A link to a folder on an FTP server, or one that leads back into the folders copied, is not copied.
-transfer-links-why-moved = A link to a folder on an FTP server, or one that leads back into the folders copied, stays where it was, with the folder that holds it.
+transfer-links-why = Links to folders are not copied in two cases: on an FTP server, and when they lead back into the folders being copied.
+transfer-links-why-moved = Links to folders stay where they were, with the folder that holds them, in two cases: on an FTP server, and when they lead back into the folders being moved.
 notice-guide = More in the guide (F1).
-error-move-same-item = Move stopped: **{ $detail }** would replace itself, reached in another way.
-    The item stayed as it was.
+error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
+    It stayed as it was.
 error-move-not-told = Move stopped before deleting **{ $detail }**: it was copied, and it also stayed where it was.
     EyeCanSee could not tell whether the item it would replace is the same one.
 error-paste-inside = A folder cannot go inside itself: **{ $detail }**
 error-name-too-long = The name is too long for the phone: { $detail } characters, while a phone takes at most 254 (an emoji counts as two).
     Shorten it and try again; nothing was copied.
 name-refused-heading = { $n ->
-    [one] 1 file not copied for its name:
-   *[other] { $n } files not copied for their names:
+    [one] 1 file not copied because of its name:
+   *[other] { $n } files not copied because of their names:
 }
 name-refused-why = { $n ->
     [one] Its name cannot be used at the destination: it stayed where it was.
@@ -450,13 +456,14 @@ list-more-images = { $n ->
    *[other] and { $n } more
 }
 error-phone-left = The phone is still working on **{ $detail }**: EyeCanSee stopped waiting for it.
-    It does not respond until it is done; if it finishes, the copy may stay on the phone.
+    It does not answer until it is done; if it finishes, the copy may stay on the phone.
 error-phone-copy-unseen = The phone copied **{ $detail }**, but it took longer than Windows waits, and Windows does not show the copy. Unplug the phone and plug it in again, then check whether the copy is there: if it is missing, copy it again.
 error-phone-copy-lost = It is not known whether the copy of **{ $detail }** worked: the phone took longer than Windows waits.
     Wait a few minutes, unplug the phone and plug it in again, then check whether the copy is there: if it is missing, copy it again.
 error-copy-not-made = The phone did not make the copy of **{ $detail }**: the original was left as it was.
 error-copy-not-whole = The copy of **{ $detail }** did not arrive whole: the original was left as it was.
-error-pc-space = Not enough free space on this computer for **{ $detail }**: a big file inside the phone goes through it. Free some space and try again.
+error-pc-space = Not enough free space on this computer for **{ $detail }**: a big file copied inside the phone goes through this computer.
+    Free some space and try again.
 error-phone-full = The phone did not take the file: its storage is full, or the file is too big for it (on a FAT32 memory card a file must stay under 4 GB).
 error-phone-space = Not enough free space on the phone for **{ $detail }**.
 error-cancelled = Cancelled.
@@ -467,11 +474,11 @@ about-tagline = Viewer, manager and editor for photos, videos, 3D models and CAD
 about-license = Free software under the GNU General Public License, version 3 or later.
 about-warranty =
     It comes with no warranty, to the extent permitted by law: you use it at your own risk.
-    You may copy, share and change it under the terms of this license.
-about-license-link = License text
+    You may copy, share and change it under the terms of this licence.
+about-license-link = Licence text
 about-source = Source code on GitHub
-about-third-party = Built with open source libraries: their licenses come with every package of EyeCanSee.
-about-third-party-link = Licenses of the libraries
+about-third-party = Built with open source libraries: their licences come with every package of EyeCanSee.
+about-third-party-link = Licences of the libraries
 about-gpu = Graphics card in use:
 about-gpu-copy = Copy (to report a problem)
 about-copyright = © 2026 Pierluigi Montinaro
@@ -526,25 +533,25 @@ quit-copy-ask = { $what ->
                 [phone]
                     { "**" }A move is still in progress.**
 
-                    If you close now the move **is cancelled**:
+                    If you close now, the move **is cancelled**:
                     - what has already arrived **stays**
                     - a file the phone is already receiving **is finished and stays**
-                    - the originals not yet deleted **stay where they were**
+                    - the originals not yet removed **stay where they were**
 
                     EyeCanSee closes **as soon as the move has stopped**.
                *[other]
                     { "**" }A move is still in progress.**
 
-                    If you close now the move **is cancelled**:
+                    If you close now, the move **is cancelled**:
                     - what has already arrived **stays**
                     - the file cut short **is removed**
-                    - the originals not yet deleted **stay where they were**
+                    - the originals not yet removed **stay where they were**
             }
        *[other] { $to ->
                 [phone]
                     { "**" }A copy is still in progress.**
 
-                    If you close now the copy **is cancelled**:
+                    If you close now, the copy **is cancelled**:
                     - the files already copied **stay**
                     - a file the phone is already receiving **is finished and stays**: a phone must receive a file whole
 
@@ -552,7 +559,7 @@ quit-copy-ask = { $what ->
                 [removed]
                     { "**" }A copy is still in progress.**
 
-                    If you close now the copy **is cancelled**:
+                    If you close now, the copy **is cancelled**:
                     - the files already copied **stay**
                     - the phone **finishes the file it is copying**, then EyeCanSee **removes that copy**
 
@@ -560,7 +567,7 @@ quit-copy-ask = { $what ->
                 [kept]
                     { "**" }A copy is still in progress.**
 
-                    If you close now the copy **is cancelled**:
+                    If you close now, the copy **is cancelled**:
                     - the files already copied **stay**
                     - the phone **finishes the file it is copying**, which **stays**
 
@@ -568,7 +575,7 @@ quit-copy-ask = { $what ->
                *[other]
                     { "**" }A copy is still in progress.**
 
-                    If you close now the copy **is cancelled**:
+                    If you close now, the copy **is cancelled**:
                     - the files already copied **stay**
                     - the file cut short **is removed**
             }
@@ -576,12 +583,12 @@ quit-copy-ask = { $what ->
 quit-convert-title = Close EyeCanSee?
 quit-convert-ask = **A conversion is still in progress.**
 
-    If you close now the conversion **is cancelled**:
+    If you close now, the conversion **is cancelled**:
     - the files already converted **stay**
     - the file cut short **is removed**
 quit-convert-ask-copy = **A copy is still in progress.**
 
-    If you close now the copy **is cancelled**:
+    If you close now, the copy **is cancelled**:
     - the files already copied **stay**
     - the file cut short **is removed**
 quit-convert-no = Keep converting
@@ -614,12 +621,12 @@ status-phone-stalled = Windows has not talked to the phone for { $s } s: unplug 
 phone-stalled =
     { "**" }Windows has lost the connection with the phone.**
 
-    Unplug the cable and plug it in again (then File transfer), or wait a few minutes: it recovers by itself.
+    Unplug the cable and plug it in again (then "File transfer"), or wait a few minutes: it recovers by itself.
     The phone and its files are fine.
 phone-stalled-upload =
     { "**" }Windows has lost the connection with the phone.**
 
-    Unplug the cable and plug it in again (then File transfer), or wait a few minutes: it recovers by itself.
+    Unplug the cable and plug it in again (then "File transfer"), or wait a few minutes: it recovers by itself.
     The phone and its files are fine.
 
     { "**" }{ $name }** will need copying again.
@@ -646,12 +653,15 @@ date-day-format = %Y-%m-%d
 
 options-title = Options
 opt-remember-location = Reopen the last folder at startup
-opt-remember-scroll = Remember the scroll position of each folder
+opt-remember-scroll = Remember how far you had scrolled in each folder
 opt-remember-scroll-hint = When you go back to a folder you already viewed, the grid starts where you left it instead of from the first thumbnail. It lasts until EyeCanSee is closed.
 opt-wrap-around = After the last image start again from the first
-opt-wrap-around-hint = And from the first image, going back shows the last one. When off, the viewer stops at the first and the last image.
+opt-wrap-around-hint = Going back from the first image shows the last one.
+    Off: the viewer stops at the first and the last image.
 opt-close-to-grid = The window's ✕ goes back to the grid
-opt-close-to-grid-hint = On: the ✕ does as Esc, one step at a time: the editor, then the viewer, then EyeCanSee. Off: from the viewer both the ✕ and Esc close EyeCanSee (Esc leaves full screen first), and the ✕ closes it from the editor too. Changes not saved are asked about first.
+opt-close-to-grid-hint = On: the ✕ works like Esc and closes one thing at a time: the editor first, then the viewer, then EyeCanSee.
+    Off: the ✕ closes EyeCanSee from the viewer and from the editor too; from the viewer Esc closes it as well, after leaving full screen.
+    If there are unsaved changes, it asks about them first.
 opt-wheel = Mouse wheel in the viewer:
 opt-wheel-zoom = Zooms in and out
 opt-wheel-next = Shows the next or previous image
@@ -661,10 +671,11 @@ opt-double-grid = Goes back to the grid
 opt-double-full = Goes to full screen
 opt-double-hint = At full screen another double click goes back to the window; Esc does the same.
 opt-max-zoom = Largest zoom in the viewer:
-opt-max-zoom-hint = How far the wheel and the + key can enlarge an image, in percent of its pixels (100% = one image pixel per screen pixel).
+opt-max-zoom-hint = How far the wheel and the + key can enlarge an image.
+    At 100% one pixel of the image takes one pixel of the screen.
 opt-remember-location-hint = When EyeCanSee starts without a folder (for example from the applications menu), it opens the folder you were viewing when you closed it. A saved server opens with its saved password; on other servers you may have to type the password again.
 opt-cache-maintenance = Clean up the thumbnail cache
-opt-cache-maintenance-hint = Once per session, for each opened location: removes thumbnails of deleted images, recreates those of changed images and keeps the cache within the limit. Folders that cannot be found or reached are skipped.
+opt-cache-maintenance-hint = Once each time EyeCanSee starts, for each address opened: removes thumbnails of deleted images, recreates those of changed images and keeps the cache within the limit. Folders that cannot be found or reached are skipped.
 opt-cache-limit = Cache limit
 opt-window = Window at startup
 opt-window-normal = Normal size
@@ -677,15 +688,20 @@ opt-theme-system = Same as the system
 opt-theme-light = Light
 opt-theme-dark = Dark
 opt-smooth = Smooth pictures shown below 100%
-opt-smooth-hint = A picture shown smaller than its own pixels is filtered: edges stay smooth, and fine details (grass, hair, thin lines) do not turn into grain or stripes. In the viewer, the slideshow, the editor and the thumbnails. Off: shown as up to version 0.76, a little sharper but with jagged edges and grain. Above 100% nothing changes.
-opt-smooth-halves = Fast: from the halved copies
-opt-smooth-halves-hint = The filter starts from a copy of the picture already reduced to a half, a quarter…: light for the graphics card. On very fine patterns some faint false patterns may stay.
-opt-smooth-whole = Exact: from the whole picture
-opt-smooth-whole-hint = The filter always starts from the whole picture: almost no false patterns, but more work for the graphics card, the more so the smaller the picture is shown.
-opt-smooth-mitchell = Soft: Mitchell from the whole picture
-opt-smooth-mitchell-hint = A softer filter than the other two (Lanczos), from the whole picture: less halo around edges, a little less sharp.
+opt-smooth-hint = Keeps edges and fine details (grass, hair, thin lines) smooth when an image is shown smaller than its real size, in the viewer, the slideshow, the editor and the thumbnails.
+    Off: a little sharper, but with jagged edges and grain.
+    Above 100% nothing changes.
+opt-smooth-halves = Fast
+opt-smooth-halves-hint = The lightest for the graphics card.
+    On very fine patterns, faint patterns that are not in the image may remain.
+opt-smooth-whole = Precise
+opt-smooth-whole-hint = Almost no false patterns, but more work for the graphics card, most of all with images shown very small.
+opt-smooth-mitchell = Soft
+opt-smooth-mitchell-hint = Like Precise, but with less halo around edges and a little less sharp.
 opt-graphics = Graphics: draw with
-opt-graphics-hint = What EyeCanSee draws on the graphics card with. DirectX 12: the screen does not flash when entering full screen (F11, the slideshow). Vulkan: as up to version 0.76; choose it if pictures or videos are not drawn well with DirectX 12.
+opt-graphics-hint = The system EyeCanSee uses to draw with the graphics card.
+    DirectX 12: the screen does not flash when entering full screen (F11, the slideshow).
+    Vulkan: choose it if images or videos do not look right with DirectX 12.
 opt-graphics-directx12 = DirectX 12
 opt-graphics-vulkan = Vulkan
 vulkan-failed-title = Vulkan did not start
@@ -704,7 +720,7 @@ graphics-no-window-linux = EyeCanSee could not open its window with this graphic
 devices = Devices
 servers = Servers
 this-computer = This computer
-device-mount-hint = Not mounted ({ $device }): click to mount and open it
+device-mount-hint = Disk not opened yet ({ $device }): click to open it
 error-mount = Cannot open the disk.
     ({ $detail })
 mount-not-allowed = the system did not give permission
@@ -2750,7 +2766,7 @@ letter-menu-bookmarks = B
 letter-menu-tools = T
 letter-menu-help = H
 letter-menu-new-window = W
-letter-menu-open-location = L
+letter-menu-open-location = E
 letter-menu-servers = M
 letter-menu-new-folder = N
 letter-menu-new-image = I
@@ -2758,7 +2774,7 @@ letter-menu-open-clipboard = C
 letter-menu-save = S
 letter-menu-save-copy = A
 letter-menu-save-frame = A
-letter-menu-export-3d = E
+letter-menu-export-3d = T
 letter-menu-export-drawings = X
 letter-menu-compare = P
 letter-menu-restore = O
