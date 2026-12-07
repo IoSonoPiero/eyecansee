@@ -560,7 +560,8 @@ pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], 
     Ok(pixmap_rgba(&pixmap))
 }
 
-fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
+/// The pixels of a pixmap in RGBA, unmultiplied (tiny-skia keeps them premultiplied by alpha).
+pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
     let data = pixmap.pixels().iter().flat_map(|p| {
         let c = p.demultiply();
         [c.red(), c.green(), c.blue(), c.alpha()]
@@ -639,11 +640,7 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
     let scale = side as f32 / tree.size().width().max(tree.size().height());
     let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    let data = pixmap.pixels().iter().flat_map(|p| {
-        let c = p.demultiply();
-        [c.red(), c.green(), c.blue(), c.alpha()]
-    });
-    RgbaImage::from_raw(side, side, data.collect())
+    Some(pixmap_rgba(&pixmap))
 }
 
 /// RAW: the full-resolution preview embedded by the camera if present (fast, camera colours),

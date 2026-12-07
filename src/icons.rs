@@ -110,11 +110,7 @@ pub(crate) fn render(svg: &str, px: u32) -> ColorImage {
     let scale = px as f32 / tree.size().width().max(tree.size().height());
     let mut pixmap = tiny_skia::Pixmap::new(px, px).expect("icon size is not zero");
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    let data: Vec<u8> = pixmap.pixels().iter().flat_map(|p| {
-        let c = p.demultiply();
-        [c.red(), c.green(), c.blue(), c.alpha()]
-    }).collect();
-    ColorImage::from_rgba_unmultiplied([px as usize; 2], &data)
+    ColorImage::from_rgba_unmultiplied([px as usize; 2], crate::decode::pixmap_rgba(&pixmap).as_raw())
 }
 
 /// The icon as an image for buttons, labels and tree rows, `side` points wide.
