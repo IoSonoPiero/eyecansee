@@ -107,3 +107,21 @@ fn the_pages_on_screen_are_kept() {
     assert_eq!(t.pages.len(), KEPT_PAGES);
     assert!(t.pages.contains_key(&35) && !t.pages.contains_key(&0));
 }
+
+/// `chrome-print.pdf` (7/12): PDFium gives "日" a box above the page and some Arabic letters boxes
+/// far to its right; joined to the letters after them they painted a column over half the page.
+#[test]
+fn boxes_off_the_page_or_far_from_the_one_before_are_apart() {
+    let c = |code: char, rect: [f32; 4]| TextChar { code: code as u32, flags: 0, rect };
+    let chars = vec![
+        c('日', [35.4, -199.7, 73.6, -150.7]),
+        c('本', [62.7, 285.4, 76.7, 298.9]),
+        c('語', [76.7, 285.4, 90.7, 299.4]),
+        c('ل', [1583.5, -14.5, 1594.4, 30.3]),
+        // The same line, a word further on; then a letter of the line below without PDFium's line end.
+        c('中', [104.7, 285.4, 118.7, 299.4]),
+        c('x', [62.7, 305.4, 76.7, 319.4]),
+    ];
+    let p = PageText { copy: true, size: [595.0, 842.0], chars };
+    assert_eq!(p.boxes(0..6), vec![[62.7, 285.4, 118.7, 299.4], [62.7, 305.4, 76.7, 319.4]]);
+}

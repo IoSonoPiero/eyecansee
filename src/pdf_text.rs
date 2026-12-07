@@ -116,32 +116,48 @@ impl PageText {
     }
 
     /// The boxes of the characters `range` to highlight, one for each line (or each run of a line
-    /// the text jumps out of): those drawn, joined until a line ends.
+    /// the text jumps out of): those drawn, each joined to the one before when it is next to it on
+    /// its line, until a line ends. Boxes wholly off the page are left out: PDFium gives some
+    /// characters a box far from where they are drawn (Arabic, a CJK character in `chrome-print`,
+    /// 7/12), which joined to the others made a column over half the page.
     pub(crate) fn boxes(&self, range: Range<usize>) -> Vec<[f32; 4]> {
         let mut out: Vec<[f32; 4]> = Vec::new();
-        let mut open = false;
+        let mut last: Option<[f32; 4]> = None;
         for c in self.chars.get(range).unwrap_or_default() {
             if c.is(GENERATED) && matches!(c.code, 10 | 13) {
-                open = false;
+                last = None;
                 continue;
             }
-            if !c.drawn() {
+            if !c.drawn() || !self.on_page(&c.rect) {
                 continue;
             }
-            match out.last_mut() {
-                Some(b) if open && near(b, &c.rect) => *b = union(b, &c.rect),
+            match (out.last_mut(), last) {
+                (Some(b), Some(prev)) if next_to(&prev, &c.rect) => *b = union(b, &c.rect),
                 _ => out.push(c.rect),
             }
-            open = !c.is(HYPHEN);
+            last = (!c.is(HYPHEN)).then_some(c.rect);
         }
         out
     }
+
+    /// Some of the box `r` is on the page (a page of unknown size: always).
+    fn on_page(&self, r: &[f32; 4]) -> bool {
+        let [w, h] = self.size;
+        w <= 0.0 || h <= 0.0 || (r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h)
+    }
 }
 
-/// The box `r` goes on the line of `b`: they overlap across the line, whichever way it runs.
-fn near(b: &[f32; 4], r: &[f32; 4]) -> bool {
-    let across = |lo: usize, hi: usize| (b[hi].min(r[hi]) - b[lo].max(r[lo])) > 0.5 * (r[hi] - r[lo]).min(b[hi] - b[lo]);
-    across(1, 3) || across(0, 2)
+/// The box `r` follows `prev` on its line, whichever way the line runs: they overlap across the
+/// line by half the smaller of the two, and along it they are at most two of its heights apart
+/// (a space between two words; PDFium's spaces have no box).
+fn next_to(prev: &[f32; 4], r: &[f32; 4]) -> bool {
+    let line = |lo: usize, hi: usize| {
+        let across = |a: usize, b: usize| prev[b].min(r[b]) - prev[a].max(r[a]) > 0.5 * (r[b] - r[a]).min(prev[b] - prev[a]);
+        let along = (r[lo] - prev[hi]).max(prev[lo] - r[hi]).max(0.0);
+        let (a, b) = if lo == 0 { (1, 3) } else { (0, 2) };
+        across(a, b) && along <= 2.0 * (r[b] - r[a]).max(prev[b] - prev[a])
+    };
+    line(0, 2) || line(1, 3)
 }
 
 fn union(a: &[f32; 4], b: &[f32; 4]) -> [f32; 4] {
