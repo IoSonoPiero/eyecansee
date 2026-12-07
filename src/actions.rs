@@ -117,6 +117,9 @@ pub(crate) enum Act {
     Back,
     Refresh,
     Go(Go),
+    /// The View menu's first and last page of the PDF open, as Home and End on it (PDF35).
+    #[cfg(feature = "pdf")]
+    Page(crate::pdf_column::Move),
     Up,
     Manual,
     CheckUpdates,
@@ -373,6 +376,8 @@ impl App {
             Act::Back => self.close_viewer(),
             Act::Refresh => self.refresh(),
             Act::Go(to) => self.go(to),
+            #[cfg(feature = "pdf")]
+            Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
             Act::Up => self.go_up(),
             Act::Manual => self.open_help("index"),
             Act::About => self.about = true,

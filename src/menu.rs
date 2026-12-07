@@ -177,14 +177,22 @@ impl App {
         partial_note(ui, fit == Some(false), &self.i18n);
     }
 
-    /// The keys of the first and the last file: Home and End, on a PDF in the viewer Ctrl + Home and
-    /// Ctrl + End, as Home and End go to its first and last page there (PDF35, choice 6).
-    fn first_last_keys(&self) -> [&'static str; 2] {
+    /// The View menu's entries of the first and the last (label, keys, what they do): First and
+    /// Last, with Home and End. On a PDF in the viewer, as its keys (PDF35, choice 6; the names
+    /// Piero's of 7/12): its first and last page with Home and End, then the first and last file
+    /// with Ctrl + Home and Ctrl + End.
+    pub(crate) fn first_last_items(&self) -> Vec<(&'static str, &'static str, Act)> {
         #[cfg(feature = "pdf")]
         if self.pdf_open().is_some() {
-            return ["key-ctrl-home", "key-ctrl-end"];
+            use crate::pdf_column::Move;
+            return vec![
+                ("menu-first-page", "key-home", Act::Page(Move::First)),
+                ("menu-last-page", "key-end", Act::Page(Move::Last)),
+                ("menu-first-file", "key-ctrl-home", Act::Go(Go::First)),
+                ("menu-last-file", "key-ctrl-end", Act::Go(Go::Last)),
+            ];
         }
-        ["key-home", "key-end"]
+        vec![("menu-first", "key-home", Act::Go(Go::First)), ("menu-last", "key-end", Act::Go(Go::Last))]
     }
 
     fn view_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
@@ -201,9 +209,9 @@ impl App {
         // Moving around (once a menu of its own, "Go", with only these).
         entry(ui, act, self.go_off(), item(t("menu-next"), "→".into()), Act::Go(Go::Next));
         entry(ui, act, self.go_off(), item(t("menu-prev"), "←".into()), Act::Go(Go::Prev));
-        let [home, end] = self.first_last_keys();
-        entry(ui, act, self.go_off(), item(t("menu-first"), t(home)), Act::Go(Go::First));
-        entry(ui, act, self.go_off(), item(t("menu-last"), t(end)), Act::Go(Go::Last));
+        for (label, keys, a) in self.first_last_items() {
+            entry(ui, act, self.go_off(), item(t(label), t(keys)), a);
+        }
         entry(ui, act, self.parent_off(), item(t("menu-parent"), t("key-backspace")), Act::Up);
         ui.separator();
         entry(ui, act, None, item(t("menu-refresh"), "F5".into()), Act::Refresh);
