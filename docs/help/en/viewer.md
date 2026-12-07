@@ -76,7 +76,7 @@ The toolbar keeps only what works on the photo shown: ![Rename…](icon://text-c
 
 With **Double click in the viewer** set to **Goes to full screen** in the [Options](options.md), a double click on a photo, a video, a model or a drawing goes to full screen, and another double click comes back to the window. While measuring, the double click is used by Measure.
 
-A video at full screen fills the screen: its bar appears over the bottom of the image when the mouse moves, and hides, together with the pointer, once the mouse has been still for 2 seconds (it stays while the pointer is on it).
+A video at full screen fills the screen: its bar appears over the bottom of the frame when the mouse moves, and hides, together with the pointer, once the mouse has been still for 2 seconds (it stays while the pointer is on it).
 
 ## What else you can do
 

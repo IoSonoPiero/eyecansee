@@ -76,7 +76,7 @@ video-no-decoder = The video uses a format the video engine cannot read.
 # The errors of a video's frame (a thumbnail, the slideshow), after "Cannot open" and the file's name.
 video-cannot-play = The video engine cannot play this file.
 video-still-timeout = No frame of the video arrived within 20 seconds.
-video-no-picture = The file has no image to show.
+video-no-picture = The file has no video to show.
 # Why a video's details are not in the metadata panel.
 video-info-timeout = The video's details did not arrive within 20 seconds.
 video-cannot-open = The video engine cannot open this file.
@@ -2296,7 +2296,7 @@ menu-extract-audio = Save the audio to a file…
 batch-title = Convert
 batch-title-strip = Copy without audio
 batch-title-extract = Save the audio to a file
-batch-strip-hint = Makes a new video, the same as the original but without audio, in the same format. The original is not touched. Images, subtitles, chapters and metadata are copied as they are, with no loss of quality.
+batch-strip-hint = Makes a new video, the same as the original but without audio, in the same format. The original is not touched. Video, subtitles, chapters and metadata are copied as they are, with no loss of quality.
 batch-extract-hint = Saves the audio of the video in a separate file. The video is not touched. Every audio track is copied as it is into a file of its own, with no loss of quality and with its metadata; the kind of file depends on the audio (AAC becomes .m4a, Opus .opus, MP3 .mp3, FLAC .flac). For another format, use Convert…
 batch-audio-not-ready = FFmpeg is not ready yet.
 batch-images = { $n ->
