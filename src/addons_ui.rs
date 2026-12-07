@@ -420,6 +420,29 @@ pub(crate) mod tests {
         click(&ctx, at, |ui| pressed |= row(ui, (&a, &Have::Downloaded), &None, &i18n, Control::Button));
         assert!(!pressed, "nothing to download, no button");
     }
+
+    /// FQ1 (#398): Options > Add-ons read where FFmpeg is (`list`) by running `ffmpeg -decoders`
+    /// on the thread of the window. It is looked for in the background (a fake `ffmpeg` that
+    /// sleeps): the tab opens at once, its rows come once it is known.
+    #[test]
+    #[cfg(unix)]
+    fn addons_tab_waits_for_no_ffmpeg() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
+        if own_folder_with_slow_ffmpeg("addons_ui::tests::addons_tab_waits_for_no_ffmpeg") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-addons", &["a.png"]));
+        h.keep_painted = true;
+        crate::ffmpeg::WAITED.with(|w| w.set(0));
+        let start = std::time::Instant::now();
+        (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+        assert!(start.elapsed() < std::time::Duration::from_secs(4), "Options > Add-ons open in {:?}", start.elapsed());
+        assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
+    }
 }
 
 #[cfg(test)]
@@ -435,28 +458,6 @@ mod older_tests {
         }
     }
 
-    /// FQ1 (#398): Options > Add-ons read where FFmpeg is (`list`) by running `ffmpeg -decoders`
-    /// on the thread of the window. It is looked for in the background (a fake `ffmpeg` that
-    /// sleeps): the tab opens at once, its rows come once it is known.
-    #[test]
-    #[cfg(unix)]
-    fn addons_tab_waits_for_no_ffmpeg() {
-        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
-        if own_folder_with_slow_ffmpeg("addons_ui::older_tests::addons_tab_waits_for_no_ffmpeg") {
-            return;
-        }
-        let mut h = Harness::new(&folder("fq1-addons", &["a.png"]));
-        h.keep_painted = true;
-        crate::ffmpeg::WAITED.with(|w| w.set(0));
-        let start = std::time::Instant::now();
-        (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
-        for _ in 0..3 {
-            h.frame(Vec::new());
-        }
-        assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < std::time::Duration::from_secs(4), "Options > Add-ons open in {:?}", start.elapsed());
-        assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
-    }
 }
 
 #[cfg(test)]

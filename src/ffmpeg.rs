@@ -15,7 +15,7 @@ use crate::transform::Turn;
 
 mod system;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use system::WAITED;
 #[cfg(test)]
 use system::{MIN_VERSION, parse_version, system, version_text};

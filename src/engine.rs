@@ -249,4 +249,36 @@ mod tests {
         let line = h.app.i18n.t_args("opt-engine-ffmpeg", &[("what", "")]);
         assert!(!h.painted.iter().any(|(t, _)| t.starts_with(line.trim_end())), "the FFmpeg line before FFmpeg was known");
     }
+
+    /// FQ1: once the system's FFmpeg is known (a fake one that answers after a second), the rows
+    /// of Options > Add-ons and the FFmpeg line of Options > Video come by themselves.
+    #[test]
+    #[cfg(unix)]
+    fn options_show_ffmpeg_once_known() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_ffmpeg};
+        if own_folder_with_ffmpeg("engine::tests::options_show_ffmpeg_once_known", "sleep 1") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-options-known", &["a.png"]));
+        h.keep_painted = true;
+        let shown = |h: &mut Harness, prefix: &str| {
+            let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+            loop {
+                h.frame(Vec::new());
+                if h.painted.iter().any(|(t, _)| t.starts_with(prefix)) {
+                    return;
+                }
+                wait.check(|| format!("{prefix:?} not shown"));
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
+        if let Some(c) = crate::component::FFMPEG {
+            let name = format!("{} {}", h.app.i18n.t("addon-ffmpeg"), c.shown);
+            shown(&mut h, &name);
+        }
+        h.app.options_tab = crate::OptTab::Video;
+        let line = h.app.i18n.t_args("opt-engine-ffmpeg", &[("what", "")]);
+        shown(&mut h, line.trim_end());
+    }
 }
