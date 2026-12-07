@@ -33,7 +33,9 @@
 //!   `taken.jpg`) the rename aside is always refused ("550"); in `/hush/` (`a.jpg`) the first
 //!   rename aside is made, then the server closes the connection without an answer, and so in
 //!   `/hush-back/` (`b.jpg`) the first rename back; in `/stuck/` (`a.jpg`) the first rename back
-//!   is refused. `/refuse-to/` and `/hush-to/` hold other files with those names (`ELSE`).
+//!   is refused; in `/down/` (`a.jpg`) the rename aside is not made, the connection closes and
+//!   the server answers no new one any more, as a server gone. `/refuse-to/`, `/hush-to/`,
+//!   `/stuck-to/` and `/down-to/` hold other files with those names (`ELSE`).
 //!
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented";
@@ -189,6 +191,10 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("stuck", "a.jpg", Kind::File(PHOTO)),
     ("", "stuck-to", Kind::Dir),
     ("stuck-to", "a.jpg", Kind::File(ELSE)),
+    ("", "down", Kind::Dir),
+    ("down", "a.jpg", Kind::File(PHOTO)),
+    ("", "down-to", Kind::Dir),
+    ("down-to", "a.jpg", Kind::File(ELSE)),
 ];
 
 /// What the rename of an original put aside meets in the folders of MNT (`fault`).
@@ -197,6 +203,8 @@ enum Fault {
     Refused,
     /// Renamed, then the connection closed without an answer.
     HungUp,
+    /// Not renamed, the connection closed without an answer, and no new one answered.
+    Gone,
 }
 
 /// An item as `ITEMS` has it: its real folder and its name.
@@ -225,6 +233,8 @@ pub struct Seen {
     pub connections: AtomicUsize,
     /// The folders of MNT whose fault came once already (`fault`).
     faulted: Mutex<HashSet<&'static str>>,
+    /// The server is gone (`Fault::Gone`): a new connection is closed at once.
+    gone: std::sync::atomic::AtomicBool,
 }
 
 impl Seen {
@@ -416,9 +426,10 @@ impl Seen {
             "hush" if aside(to) => (false, Fault::HungUp),
             "hush-back" if aside(from) => (false, Fault::HungUp),
             "stuck" if aside(from) => (false, Fault::Refused),
+            "down" if aside(to) => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 
@@ -637,6 +648,10 @@ fn renamed(seen: &Seen, command: &str, path: &str, renaming: &mut Option<String>
             seen.rename_to(path, renaming);
             return Ok(true);
         }
+        Some(Fault::Gone) => {
+            seen.gone.store(true, Ordering::SeqCst);
+            return Ok(true);
+        }
         None => say(seen.rename_to(path, renaming))?,
     }
     Ok(false)
@@ -667,6 +682,9 @@ pub fn start() -> (Target, Arc<Seen>) {
     std::thread::spawn(move || {
         for connection in control.incoming().flatten() {
             let seen = shared.clone();
+            if seen.gone.load(Ordering::SeqCst) {
+                continue;
+            }
             seen.connections.fetch_add(1, Ordering::SeqCst);
             // A client that leaves in the middle of a command ends its session, nothing more.
             std::thread::spawn(move || session(connection, &seen));

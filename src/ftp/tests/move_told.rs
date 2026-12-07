@@ -102,3 +102,17 @@ fn mnt_d_ftp_left_aside_forgotten_once_a_listing_shows_it_is_not() {
     assert!(listed.leftovers.is_empty(), "no hidden name in loop/");
     assert!(!server.left_aside_remembered(&hidden), "still remembered after a listing without it");
 }
+
+/// The server goes while the original is put aside: the rename is not made, the connection closes
+/// and no new one answers, so its folder cannot be read. Where the original is cannot be told:
+/// the move stops with the error of the connection, not with `error-move-not-told`, which says
+/// it stayed where it was. Nothing moved, the file there not deleted.
+#[test]
+fn mnt_d_ftp_server_gone_while_telling_says_so() {
+    let (seen, gone, r) = moved_on_the_server(&["down/a.jpg"], "down-to/");
+    let (id, _) = r.expect_err("the move must stop");
+    assert_ne!(id, "error-move-not-told", "said to have stayed, where it cannot be told");
+    assert!(gone.is_empty(), "{gone:?}");
+    assert_eq!(names_on(&seen, "down"), ["a.jpg"]);
+    assert!(!seen.deleted("down-to", "a.jpg"), "the file there deleted");
+}

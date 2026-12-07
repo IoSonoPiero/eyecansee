@@ -158,8 +158,13 @@ async fn renamed(from: &Store, path: &str, new_name: &str) -> Result<String, Not
 }
 
 /// What a move says when its original `own` could not be put aside to tell it from the item there
-/// (`aside_and_back`): it stops before anything is copied.
-fn not_told(own: &str, _not: NotRenamed) -> Error {
+/// (`aside_and_back`): it stops before anything is copied, and the original stayed where it was.
+/// Where its folder could not be read (the connection gone), where it is cannot be told: the
+/// error of the connection (Piero, 7/12).
+fn not_told(own: &str, not: NotRenamed) -> Error {
+    if !not.read {
+        return not.error;
+    }
     ("error-move-not-told", own.to_string())
 }
 
