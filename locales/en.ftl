@@ -1702,8 +1702,8 @@ edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Choose the point of the screen in the system's window.
 edit-pick-failed = Cannot take the colour from the screen: the I key takes it from the image.
     ({ $detail })
-edit-pick-no-answer = the desktop did not answer
-edit-pick-no-colour = the desktop sent no colour
+edit-pick-no-answer = the system did not answer
+edit-pick-no-colour = the system sent no colour
 edit-pick-not-here = not possible on this system
 edit-result-failed = The edited image could not be made: { $detail }
 edit-result-failed-alone = The edited image could not be made.

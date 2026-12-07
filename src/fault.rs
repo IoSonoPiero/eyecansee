@@ -1211,7 +1211,7 @@ mod tests {
         assert_eq!(en.told_inside("srv-save-failed", "boom"), "The servers could not be saved (boom).");
         let it = I18n::new("it");
         assert_eq!(it.told_inside("srv-save-failed", denied), "Non è stato possibile salvare i server (accesso negato).");
-        assert_eq!(it.told_inside("edit-pick-failed", &said("edit-pick-no-answer", "")), "Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.\n(il desktop non ha risposto)");
+        assert_eq!(it.told_inside("edit-pick-failed", &said("edit-pick-no-answer", "")), "Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.\n(il sistema non ha risposto)");
         assert_eq!(it.told_in("vault-unreadable", &said("vault-damaged-header", "")), "Il file dei server non si legge: è rovinato");
         assert_eq!(en.told_in("error-mount", &said("mount-not-allowed", "")), "Cannot open the disk.\n(the system did not give permission)");
     }
