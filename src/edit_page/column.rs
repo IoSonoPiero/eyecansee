@@ -2,8 +2,10 @@
 //! groups (Select and Selection; the tools that draw; Crop; the quarter turns, Resize, Filters).
 //! Dragged by its grip it detaches into a small panel over the picture, which follows the pointer
 //! and stays inside the picture's area; let go near the left edge, or with its button, it attaches
-//! again. Where it is stays in the settings (`ToolsPlace`). In a window too low for it the column
-//! scrolls: nothing is cut, nothing moves to another place.
+//! again. Where it is stays in the settings (`ToolsPlace`). The panel is as tall as its buttons and
+//! never scrolls; in an editor too low for it, it is shown as the column until there is room again,
+//! then back where it was, its place kept (Piero, 7/12). In a window too low for it the column
+//! scrolls, its bar beside the buttons: nothing is cut, nothing moves to another place.
 
 use eframe::egui::{self, Id, Order, Pos2, Rect, Sense, Vec2, vec2};
 
@@ -34,6 +36,11 @@ pub(super) struct Drag {
     grab: Option<Vec2>,
     /// The saved place was checked against the picture's area (`opened`), in the first frame.
     checked: bool,
+    /// The detached panel has no room in the editor in this frame (`has_room`): the column is
+    /// shown attached in its place.
+    low: bool,
+    /// The attached column scrolled in the last frame: its bar gets room of its own.
+    scrolls: bool,
 }
 
 /// The place saved, at the opening of the editor with the picture's area `area` points large:
@@ -50,6 +57,18 @@ pub(super) fn opened(place: ToolsPlace, area: Vec2) -> ToolsPlace {
 /// that all of it is inside (at the top left when it is larger than the area).
 pub(super) fn inside(at: Vec2, size: Vec2, area: Vec2) -> Vec2 {
     vec2(at.x.min(area.x - size.x).max(0.0), at.y.min(area.y - size.y).max(0.0))
+}
+
+/// The detached panel `size` large has room in the picture's area `area` points large: else it is
+/// shown attached until there is (Piero, 7/12). A size not known yet (the panel not drawn yet: egui
+/// measures it unseen in its first frame) counts as room.
+pub(super) fn has_room(size: Vec2, area: Vec2) -> bool {
+    size.x <= area.x && size.y <= area.y
+}
+
+/// The size of the detached panel as last drawn, zero before it ever is.
+fn palette_size(ctx: &egui::Context) -> Vec2 {
+    ctx.memory(|m| m.area_rect(Id::unique(PALETTE))).map_or(Vec2::ZERO, |r| r.size())
 }
 
 /// A column at `at` is near the left edge: let go there, it attaches again.
@@ -85,20 +104,28 @@ pub(super) fn grip_id() -> Id {
 
 impl App {
     /// Before the picture takes the rest of the page: in the first frame the saved place checked
-    /// against the room there (`area`); the column attached on the left when it is: then `true`.
+    /// against the room there (`area`); the column attached on the left when it is, or when the
+    /// detached panel has no room there: then `true`.
     pub(super) fn tools_column(&mut self, ui: &mut egui::Ui, w: &mut Window) -> bool {
+        let area = ui.available_rect_before_wrap().size();
         if !std::mem::replace(&mut w.column.checked, true) {
-            self.settings.edit_tools = opened(self.settings.edit_tools, ui.available_rect_before_wrap().size());
+            self.settings.edit_tools = opened(self.settings.edit_tools, area);
         }
-        if self.settings.edit_tools != ToolsPlace::Attached {
+        w.column.low = !has_room(palette_size(ui.ctx()), area);
+        let detached = self.settings.edit_tools != ToolsPlace::Attached;
+        if detached && !w.column.low {
             return false;
         }
-        let width = column_width(ui) + 2.0 * MARGIN;
+        let bar = if w.column.scrolls { egui::style::ScrollStyle::solid().allocated_width() } else { 0.0 };
+        let width = column_width(ui) + 2.0 * MARGIN + bar;
         egui::Panel::left("edit-tools-column").resizable(false).exact_size(width).show(ui, |ui| {
             let corner = ui.max_rect().min - vec2(MARGIN, 0.0);
             ui.add_space(4.0);
-            self.tools_header(ui, w, corner, false);
-            tools_list(ui, w, &self.i18n, "edit-tools-column-list", ui.available_height());
+            self.tools_header(ui, w, corner, detached);
+            let scrolls = tools_list(ui, w, &self.i18n, ui.available_height());
+            if scrolls != std::mem::replace(&mut w.column.scrolls, scrolls) {
+                ui.ctx().request_repaint();
+            }
         });
         true
     }
@@ -107,9 +134,12 @@ impl App {
     /// area, and the drag of its grip followed. `column`: the column was drawn attached in this
     /// frame.
     pub(super) fn tools_palette(&mut self, ctx: &egui::Context, w: &mut Window, area: Rect, column: bool) {
-        let id = Id::unique(PALETTE);
-        let size = ctx.memory(|m| m.area_rect(id)).map_or(Vec2::ZERO, |r| r.size());
+        let size = palette_size(ctx);
         self.follow_grip(ctx, w, area, size);
+        // No room for the panel: the column was drawn in its place.
+        if w.column.low {
+            return;
+        }
         // Just detached, by its grip or its button: the column was drawn in this frame, with the
         // grip's id; the panel from the next.
         if column {
@@ -118,12 +148,11 @@ impl App {
         }
         let ToolsPlace::Detached([x, y]) = self.settings.edit_tools else { return };
         let corner = area.min + inside(vec2(x, y), size, area.size());
-        egui::Area::new(id).order(Order::Middle).fixed_pos(corner).show(ctx, |ui| {
+        egui::Area::new(Id::unique(PALETTE)).order(Order::Middle).fixed_pos(corner).show(ctx, |ui| {
             egui::Frame::window(ui.style()).show(ui, |ui| {
                 self.tools_header(ui, w, corner, true);
-                // The whole panel inside the area: the list scrolls in what is left.
-                let room = area.height() - (ui.cursor().top() - corner.y) - 2.0 * MARGIN;
-                tools_list(ui, w, &self.i18n, "edit-tools-palette-list", room.max(icons::BUTTON.y));
+                // As tall as its buttons: no bar over them; `has_room` keeps it in the area.
+                tool_rows(ui, w, &self.i18n);
             });
         });
     }
@@ -155,7 +184,8 @@ impl App {
     }
 
     /// The grip, which detaches the column or moves it, and the button that detaches it
-    /// (`detached`: attaches it). `corner`: the column's top left corner.
+    /// (`detached`: attaches it). `corner`: the column's top left corner. With no room for the
+    /// detached panel the grip moves nothing: a panel dragged there could not be shown.
     fn tools_header(&mut self, ui: &mut egui::Ui, w: &mut Window, corner: Pos2, detached: bool) {
         let i18n = &self.i18n;
         let width = column_width(ui);
@@ -163,7 +193,7 @@ impl App {
             ui.set_width(width);
             let small = icons::SMALL_ICON + 2.0 * ui.spacing().button_padding.x;
             let (rect, _) = ui.allocate_exact_size(vec2(width - small - ui.spacing().item_spacing.x, GRIP), Sense::hover());
-            let grip = ui.interact(rect, grip_id(), Sense::drag());
+            let grip = ui.interact(rect, grip_id(), if w.column.low { Sense::hover() } else { Sense::drag() });
             let hint = i18n.t("edit-tools-grip");
             grip.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &hint));
             paint_grip(ui, rect);
@@ -172,7 +202,7 @@ impl App {
             {
                 w.column.grab = Some(p - corner);
             }
-            if grip.hovered() && w.column.grab.is_none() {
+            if grip.hovered() && w.column.grab.is_none() && !w.column.low {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
             grip.on_hover_text(hint);
@@ -197,9 +227,16 @@ fn paint_grip(ui: &egui::Ui, rect: Rect) {
     }
 }
 
-/// The tools' rows, scrolled when they are taller than `room`.
-fn tools_list(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, salt: &str, room: f32) {
-    egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, |ui| tool_rows(ui, w, i18n));
+/// The attached column's rows, scrolled when they are taller than `room`, with a solid bar of its
+/// own beside them: egui's floating bar was drawn over the second button of each row (P20). `true`
+/// when they are taller.
+fn tools_list(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, room: f32) -> bool {
+    let area = egui::ScrollArea::vertical().id_salt("edit-tools-column-list").max_height(room);
+    let tall = crate::theme::solid_bars(ui, area, |ui| {
+        tool_rows(ui, w, i18n);
+        ui.min_rect().height()
+    });
+    tall > room + 0.5
 }
 
 /// The tools two a row, in groups, then the quarter turns, Resize and Filters, as wide as the
