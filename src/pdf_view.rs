@@ -298,6 +298,15 @@ mod tests {
         h.until(|a| a.viewing == Some(0), "Ctrl + Home: the first file");
         h.key(Key::ArrowRight);
         h.until(|a| a.viewing == Some(1), "right: the next file, the PDF");
+        h.until(|a| a.zoom_of == a.viewing && at(a, "b.pdf").is_some(), "the PDF shown");
+        // Zoomed in, left and right still change file (choice 7) and the zoom is kept (choice 11).
+        wheel(&mut h, 1.0, Modifiers::COMMAND);
+        assert!(at(&h.app, "b.pdf").unwrap().1.zoom.is_some_and(|z| z > 1.0), "Ctrl and the wheel zoom");
+        h.key(Key::ArrowLeft);
+        h.until(|a| a.viewing == Some(0), "left on a zoomed PDF: the previous file");
+        h.key(Key::ArrowRight);
+        h.until(|a| a.viewing == Some(1), "right: the PDF again");
+        assert!(at(&h.app, "b.pdf").unwrap().1.zoom.is_some_and(|z| z > 1.0), "the zoom kept");
         h.key(Key::Space);
         h.until(|a| a.viewing == Some(2), "Space: the next file");
         h.app.close_viewer();
