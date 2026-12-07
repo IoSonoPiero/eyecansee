@@ -1,6 +1,7 @@
 //! Checks of the Windows installer's script (`tools/eyecansee.iss`), which only Windows builds:
 //! what it removes and where, read from its text so that Linux catches a change too. The types it
-//! registers are checked in `default_app.rs`.
+//! registers are checked in `default_app.rs`. What the script does on Windows is tried by the
+//! "Installer test" steps of `.github/workflows/release.yml`.
 
 const ISS: &str = include_str!("../tools/eyecansee.iss");
 
@@ -10,33 +11,86 @@ fn section(name: &str) -> Vec<&'static str> {
     ISS[start + 1..].lines().skip(1).take_while(|l| !l.starts_with('[')).collect()
 }
 
-/// Audit 6/12 C.7: the installer removes 0.78.0's ImageMagick from its folder only when its own
-/// exe is there: chosen by mistake, a folder of other programs keeps its `modules` and its
-/// Microsoft runtime.
+/// The body of the `[Code]` function or procedure whose first line is `head`, up to its `end;`.
+fn code_of(head: &str) -> &'static str {
+    ISS.split(head).nth(1).unwrap_or_else(|| panic!("no {head}")).split("\nend;").next().unwrap()
+}
+
+/// Audit 6/12 C.7 and IN1 (Piero, 7/12): the installer removes the ImageMagick that the
+/// installers of 0.27.0-0.78.x put next to the exe only where one of them installed it (the
+/// uninstall key of EyeCanSee names this folder and one of those versions), at the first
+/// installation and at every update. Never because eyecansee.exe is there: from the second
+/// installation on, a folder of other programs holds it too (seen in the Windows VM on 7/12,
+/// their `modules\x.txt` and `vcruntime140.dll` went). Never a whole folder: in `modules` only
+/// ImageMagick's coders and filters, then the folders if they are left empty.
 #[test]
-fn c7_install_delete_only_in_its_own_folder() {
+fn in1_old_imagemagick_only_where_our_installer_put_it() {
     let entries: Vec<&str> = section("InstallDelete").into_iter().filter(|l| l.starts_with("Type:")).collect();
     assert!(!entries.is_empty());
     for l in &entries {
-        assert!(l.ends_with("; Check: OwnFolder"), "{l}");
+        assert!(l.ends_with("; Check: OldMagick"), "{l}");
+        assert!(!l.starts_with("Type: filesandordirs"), "{l}");
     }
-    let own = ISS.split("function OwnFolder: Boolean;").nth(1).expect("function OwnFolder").split("end;").next().unwrap();
-    assert!(own.contains(r"Result := FileExists(ExpandConstant('{app}\eyecansee.exe'));"), "{own}");
+    let at = |kind: &str, name: &str| {
+        entries.iter().position(|l| l.starts_with(&format!("Type: {kind}; Name: \"{{app}}\\{name}\";"))).unwrap_or_else(|| panic!("{kind} {name}"))
+    };
+    let coders = at("files", r"modules\coders\IM_MOD_RL_*.dll");
+    let filters = at("files", r"modules\filters\FILTER_*.dll");
+    let (coders_dir, filters_dir, modules) = (at("dirifempty", r"modules\coders"), at("dirifempty", r"modules\filters"), at("dirifempty", "modules"));
+    assert!(coders < coders_dir && filters < filters_dir && coders_dir < modules && filters_dir < modules, "files, then the folders left empty");
+    assert!(!ISS.contains(r"FileExists(ExpandConstant('{app}\eyecansee.exe'))"), "eyecansee.exe alone decides nothing");
+
+    let old = code_of("function OldMagick: Boolean;");
+    assert!(old.contains("Result := OldMagickHere;"), "{old}");
+    let found = code_of("function InstalledVersionIn(Root: Integer; Dir: String): String;");
+    for part in ["'Inno Setup: App Path'", "'DisplayVersion'", "CompareText(RemoveBackslashUnlessRoot(Path), RemoveBackslashUnlessRoot(Dir)) = 0"] {
+        assert!(found.contains(part), "{part}\n{found}");
+    }
+    assert!(ISS.contains(r#"UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1';"#));
+    let carried = code_of("function CarriedMagick(Version: String): Boolean;");
+    assert!(carried.contains("Result := (Minor >= 27) and (Minor <= 78);"), "{carried}");
+    let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
+    let decided = &step[step.find("if CurStep = ssInstall then").expect("decided at ssInstall")..];
+    assert!(decided.contains("OldMagickHere := CarriedMagick(InstalledVersionIn(HKLM, App)) or CarriedMagick(InstalledVersionIn(HKCU, App));"), "{step}");
 }
 
-/// Audit 6/12 S.2: installed for all users outside Program Files, the program folder gets the
-/// rights of Program Files (administrators and SYSTEM change it, the users read and run it),
-/// decided before anything is put in it; never a folder of other programs.
+/// Audit 6/12 S.2 and IN1 (Piero, 7/12): installed for all users outside Program Files, a folder
+/// of EyeCanSee's own gets the rights of Program Files (administrators and SYSTEM change it, the
+/// users read and run it), at the first installation and at the updates; in a folder of other
+/// programs only EyeCanSee's files get them, and the folder and the rest stay as they were.
+/// Whose the folder is: recorded by the installation that found it (`OwnFolder` in the uninstall
+/// key); a folder not there yet is ours; after an older installer that recorded nothing, only a
+/// folder with nothing but what EyeCanSee's installers put there. Never because of eyecansee.exe.
 #[test]
-fn s2_folder_for_all_users_locked_outside_program_files() {
-    let code = ISS.split("procedure CurStepChanged(CurStep: TSetupStep);").nth(1).expect("CurStepChanged").split("\nend;").next().unwrap();
-    let decided = code.find("if CurStep = ssInstall then").expect("decided at ssInstall");
-    let rule = &code[decided..code.find("else if (CurStep = ssPostInstall) and LockFolder then").expect("applied after the files")];
-    for part in ["IsAdminInstallMode", "not UnderProgramFiles(App)", "not DirExists(App) or FileExists(App + '\\eyecansee.exe')"] {
+fn s2_in1_rights_only_on_what_is_ours() {
+    let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
+    let decided = step.find("if CurStep = ssInstall then").expect("decided at ssInstall");
+    let applied = step.find("else if (CurStep = ssPostInstall) and SetRights then").expect("applied after the files");
+    let rule = &step[decided..applied];
+    for part in ["Own := FolderIsOurs(App);", "SetRights := IsAdminInstallMode and not UnderProgramFiles(App);"] {
         assert!(rule.contains(part), "{part}\n{rule}");
     }
-    let icacls = "Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + App + '\" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX'";
-    assert!(code.contains(icacls), "{code}");
-    let pf = ISS.split("function UnderProgramFiles(Dir: String): Boolean;").nth(1).expect("UnderProgramFiles").split("\nend;").next().unwrap();
+    let apply = &step[applied..];
+    assert!(apply.contains("if Own then\n      Restrict(App, '(OI)(CI)')\n    else\n      RestrictOurFiles(App);"), "{apply}");
+
+    let restrict = code_of("procedure Restrict(Target, Flags: String);");
+    let icacls = "Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX'";
+    assert!(restrict.contains(icacls), "{restrict}");
+    let files = code_of("procedure RestrictOurFiles(App: String);");
+    for part in [r"'\eyecansee.exe'", r"'\LICENSE.txt'", r"'\THIRD-PARTY-LICENSES.txt'", "ExpandConstant('{uninstallexe}')", "'.dat'", "'.msg'"] {
+        assert!(files.contains(part), "{part}\n{files}");
+    }
+    assert!(!files.contains("(OI)") && !files.contains("(CI)"), "files only, nothing inherited: {files}");
+
+    let ours = code_of("function FolderIsOurs(App: String): Boolean;");
+    let order = ["GetPreviousData('OwnFolder', '')", "Result := Recorded = '1'", "else if not DirExists(App) then\n    Result := True", "HoldsOnly(App, Names)", "Result := False;"];
+    let at: Vec<usize> = order.iter().map(|p| ours.find(p).unwrap_or_else(|| panic!("{p}\n{ours}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{ours}");
+    assert!(!ours.contains("eyecansee.exe'"), "{ours}");
+    assert!(ISS.contains("OurNames = 'eyecansee.exe|LICENSE.txt|THIRD-PARTY-LICENSES.txt|unins000.exe|unins000.dat|unins000.msg';"));
+    let record = code_of("procedure RegisterPreviousData(PreviousDataKey: Integer);");
+    assert!(record.contains("SetPreviousData(PreviousDataKey, 'OwnFolder', Value);"), "{record}");
+
+    let pf = code_of("function UnderProgramFiles(Dir: String): Boolean;");
     assert!(pf.contains("{commonpf64}") && pf.contains("{commonpf32}"), "{pf}");
 }

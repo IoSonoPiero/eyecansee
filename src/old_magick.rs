@@ -187,7 +187,9 @@ mod tests {
         }
     }
 
-    /// The names are those the installer removes from its folder (`[InstallDelete]`).
+    /// The names are those the installer removes from its folder (`[InstallDelete]`, where
+    /// `modules` goes by its coders and filters, IN1) and those it counts as 0.78.0's when it
+    /// decides whose the folder is (`MagickNames`).
     #[test]
     fn c8_the_same_names_as_the_installer() {
         let iss = include_str!("../tools/eyecansee.iss");
@@ -196,10 +198,16 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("Type:"))
             .map(|l| l.split("Name: \"{app}\\").nth(1).and_then(|n| n.split('"').next()).unwrap_or(l))
+            .map(|n| if n.starts_with(r"modules\") { "modules" } else { n })
             .collect();
-        let mut here = LEFT.to_vec();
         installer.sort_unstable();
+        installer.dedup();
+        let counted = iss.split("MagickNames = '").nth(1).expect("MagickNames").split('\'').next().unwrap();
+        let mut counted: Vec<&str> = counted.split('|').collect();
+        counted.sort_unstable();
+        let mut here = LEFT.to_vec();
         here.sort_unstable();
         assert_eq!(installer, here);
+        assert_eq!(counted, here);
     }
 }
