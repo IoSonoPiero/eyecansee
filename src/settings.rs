@@ -487,14 +487,19 @@ impl Settings {
         }
     }
 
-    /// "Servers saved in plain text" is said once: true when it is to be said now, and then it
-    /// is taken as said and saved.
+    /// "Servers saved in plain text" is said once, for all the windows (#130): true when it is to
+    /// be said now, and then it is taken as said and saved. Another window may have said it after
+    /// this one read the settings: the file says so.
     pub(crate) fn plain_warning_due(&mut self) -> bool {
         self.plain_warning_due_at(path().as_deref())
     }
 
     /// `plain_warning_due` with the settings in `path` (`None`: not saved).
     pub(crate) fn plain_warning_due_at(&mut self, path: Option<&Path>) -> bool {
+        if !self.servers_plain_warned && path.and_then(|p| crate::settings_merge::now(p, "servers_plain_warned")) == Some(serde_json::Value::Bool(true)) {
+            log!("settings: servers in plain text already said in another window");
+            self.servers_plain_warned = true;
+        }
         if self.servers_plain_warned {
             return false;
         }
@@ -985,6 +990,23 @@ mod tests {
         let again = Settings::load_from(&path).plain_warning_due_at(Some(&path));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!again, "said again after a new start");
+    }
+
+    /// #130, N2 (winvm, 7/12): two windows open, the other one says "Servers saved in plain text"
+    /// and writes so; this one, which read the settings before, said it again.
+    #[test]
+    fn plain_servers_warned_once_for_all_the_windows() {
+        let dir = test_dir("plain-two");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings::default().save_to(&path);
+        let mut this = Settings::load_from(&path);
+        let mut other = Settings::load_from(&path);
+        assert!(other.plain_warning_due_at(Some(&path)), "not said in the other window");
+        let said_again = this.plain_warning_due_at(Some(&path));
+        let now = Settings::load_from(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!said_again, "said again in this window");
+        assert!(this.servers_plain_warned && now.servers_plain_warned);
     }
 
     /// Audit 1.16 (ED): a highlighter chosen at 40% on a first start (no settings.json), or after

@@ -43,8 +43,17 @@ fn base_of(path: &Path) -> Option<Value> {
 /// The text to write over `path` for the settings `mine`, read and merged with the file as it is
 /// now (`merged`); the caller writes it, then calls `remember` with `mine`.
 pub(crate) fn text_for(path: &Path, mine: &Value) -> Option<String> {
-    let disk = std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
-    serde_json::to_string_pretty(&merged(mine, base_of(path).as_ref(), disk.as_ref())).ok()
+    serde_json::to_string_pretty(&merged(mine, base_of(path).as_ref(), read(path).as_ref())).ok()
+}
+
+/// What `path` holds now, as JSON.
+fn read(path: &Path) -> Option<Value> {
+    std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
+}
+
+/// The value of `key` in `path` now, maybe written by another window since this one read it.
+pub(crate) fn now(path: &Path, key: &str) -> Option<Value> {
+    read(path)?.get(key).cloned()
 }
 
 /// `mine`, but for each key this process has not changed since `base` (same value) the one the
