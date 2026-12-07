@@ -217,7 +217,8 @@ impl Files<'_> {
         }
         let servers = self.load_now()?;
         write_safely(self.plain.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &serde_json::to_vec_pretty(&servers)?, |_| true)?;
-        std::fs::remove_file(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
+        // Already gone when another window removed the master password first (#130).
+        remove_if_there(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
         *self.key.lock().unwrap() = None;
         Ok(())
     }
@@ -227,10 +228,15 @@ impl Files<'_> {
     fn write_vault(&self, key: &vault::Key, text: &[u8]) -> std::io::Result<()> {
         let data = vault::seal(key, text).map_err(std::io::Error::other)?;
         write_safely(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &data, |d| vault::open_with(key, d).as_deref() == Some(text))?;
-        if let Some(plain) = self.plain.as_ref().filter(|p| p.exists()) {
-            std::fs::remove_file(plain)?;
-        }
-        Ok(())
+        self.plain.as_ref().map_or(Ok(()), |p| remove_if_there(p))
+    }
+}
+
+/// A file removed; one already gone (another window removed it first, #130) is no error.
+fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
     }
 }
 
