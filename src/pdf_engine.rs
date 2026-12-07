@@ -25,7 +25,12 @@ pub(crate) const MISSING: &str = "pdf-engine-missing";
 /// The engine did not start, ended halfway or answered nonsense.
 const FAILED: &str = "pdf-engine-failed";
 /// The first line of the engine (`protocol::HELLO`): the version of what they say to each other.
+/// It stays the same when requests are added (`sizes`, engine 1.1): an older EyeCanSee checks it
+/// word for word.
 const HELLO: &str = "eyecansee-pdf-engine 1";
+/// How an engine answers a request it has not got (`error request unknown request …`): an engine
+/// older than the request, which goes on working.
+const UNKNOWN_REQUEST: &str = "unknown request";
 /// The longest side of a page the engine draws (its `pages::MAX_SIDE`): a larger answer is wrong.
 const MAX_SIDE: u32 = 8192;
 /// The errors about the file itself: the engine is fine and stays open.
@@ -68,6 +73,22 @@ pub(crate) fn page_count(path: &Path) -> Result<u32, (String, String)> {
     engine().count(&program, path)
 }
 
+/// The size of a page in points, as `render` draws it (turned by the page's /Rotate); 0 × 0 for a
+/// page the engine could not measure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PageSize {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+/// The size of every page of the PDF at `path`, without drawing them (for the pages one under the
+/// other, PDF35). `Ok(None)`: an engine older than 1.1 (add-on 8193-1), which does not know the
+/// request; it stays open and draws as before.
+pub(crate) fn page_sizes(path: &Path) -> Result<Option<Vec<PageSize>>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().sizes(&program, path)
+}
+
 /// Page `page` (from 0) of the PDF at `path`, at most `max_side` pixels on its longer side.
 pub(crate) fn render(path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
     let program = program().ok_or_else(missing)?;
@@ -91,6 +112,9 @@ enum Said {
 enum Answer {
     Pages(u32),
     Image(image::RgbaImage),
+    Sizes(Vec<PageSize>),
+    /// The engine does not know the request (`UNKNOWN_REQUEST`).
+    Unknown,
 }
 
 /// The engine while it runs.
@@ -127,14 +151,22 @@ impl Engine {
     fn count(&'static self, program: &Path, path: &Path) -> Result<u32, (String, String)> {
         match self.ask(program, "pages", path)? {
             Answer::Pages(n) => Ok(n),
-            Answer::Image(_) => Err(failed("an image instead of a count")),
+            _ => Err(failed("not a count")),
         }
     }
 
     fn draw(&'static self, program: &Path, path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
         match self.ask(program, &format!("render {page} {max_side}"), path)? {
             Answer::Image(i) => Ok(i),
-            Answer::Pages(_) => Err(failed("a count instead of an image")),
+            _ => Err(failed("not an image")),
+        }
+    }
+
+    fn sizes(&'static self, program: &Path, path: &Path) -> Result<Option<Vec<PageSize>>, (String, String)> {
+        match self.ask(program, "sizes", path)? {
+            Answer::Sizes(s) => Ok(Some(s)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the sizes of the pages")),
         }
     }
 
@@ -169,6 +201,8 @@ impl Engine {
         r.last = Instant::now();
         let result = match said {
             Ok(Said::Answer(a)) => return Ok(a),
+            // An older engine: it read the whole request and goes on.
+            Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => return Ok(Answer::Unknown),
             Ok(Said::Error(code, detail)) => Err(error_id(&code, detail)),
             Ok(Said::Ready) => Err(failed("said hello twice")),
             Ok(Said::Gone(why)) => Err(failed(why)),
@@ -309,12 +343,38 @@ fn next(output: &mut impl BufRead) -> Said {
             }
             _ => Said::Gone(format!("bad image size {line:?}")),
         },
+        "sizes" => match num() {
+            Some(n) => sizes(output, n),
+            None => Said::Gone(format!("bad answer {line:?}")),
+        },
         "error" => {
             let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
             Said::Error(code.to_string(), detail.to_string())
         }
         _ => Said::Gone(format!("bad answer {line:?}")),
     }
+}
+
+/// The `n` lines `<width> <height>` after `sizes <n>`.
+fn sizes(output: &mut impl BufRead, n: u32) -> Said {
+    // Not `n` at once: a wrong `n` ends with the input, not with the memory.
+    let mut sizes = Vec::with_capacity(n.min(4096) as usize);
+    let mut line = String::new();
+    for _ in 0..n {
+        line.clear();
+        match output.read_line(&mut line) {
+            Ok(0) => return Said::Gone("sizes cut short".into()),
+            Err(e) => return Said::Gone(e.to_string()),
+            Ok(_) => {}
+        }
+        let size = |v: Option<&str>| v.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
+        let mut words = line.trim_end_matches('\n').split(' ');
+        match (size(words.next()), size(words.next()), words.next()) {
+            (Some(width), Some(height), None) => sizes.push(PageSize { width, height }),
+            _ => return Said::Gone(format!("bad page size {line:?}")),
+        }
+    }
+    Said::Answer(Answer::Sizes(sizes))
 }
 
 #[cfg(test)]

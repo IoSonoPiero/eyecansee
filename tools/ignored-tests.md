@@ -133,6 +133,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
+- `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 (add-on 8193-1), to check that EyeCanSee still works with it: EYECANSEE_PDF_ENGINE_OLD
 - `peak_live_191` (src/model_ply.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
 - `peak_live_d1` (src/model_limit.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
 - `phone_move_of_300_files_timed` (src/audit_family_1.rs): measure (#194): needs the phone, EYECANSEE_MTP=<serial>
