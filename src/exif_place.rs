@@ -3,8 +3,9 @@
 //! its EXIF still the camera's, two places in one file, and most programs read the EXIF (Piero,
 //! 17/11, altitude). Only the GPS directory changes: a new one is written at the end of the block
 //! and pointed to, nothing else moves, so every offset (the maker note's too) stays right, as
-//! `density::exif_with` does for the resolution.
+//! `density::exif_with` does for the resolution (`binary::push_main_directory`).
 
+use crate::binary;
 use crate::raw_meta::Place;
 
 const GPS_POINTER: u16 = 0x8825;
@@ -64,24 +65,18 @@ fn camera_place(t: &[u8]) -> (Option<(f64, f64)>, Option<f64>) {
 
 /// `t` with the position and, if any, the altitude written.
 fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
-    let little = match t.get(..4)? {
-        b"II*\0" => true,
-        b"MM\0*" => false,
-        _ => return None,
-    };
-    let u16_of = |b: &[u8]| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) };
-    let u32_of = |b: &[u8]| if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) };
-    let short = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
-    let long = |v: u32| if little { v.to_le_bytes() } else { v.to_be_bytes() };
+    let little = binary::tiff_order(t)?;
+    let tag = |e: &[u8]| binary::tag(e, little);
+    let long = |v: u32| binary::long(v, little);
     let entries_at = |ifd: usize| -> Option<Vec<Vec<u8>>> {
-        let n = u16_of(t.get(ifd..ifd + 2)?) as usize;
+        let n = binary::u16_at(t, ifd, little)? as usize;
         Some(t.get(ifd + 2..ifd + 2 + 12 * n)?.chunks(12).map(<[u8]>::to_vec).collect())
     };
-    let ifd0 = u32_of(t.get(4..8)?) as usize;
+    let ifd0 = binary::u32_at(t, 4, little)? as usize;
     let main = entries_at(ifd0)?;
-    let pointer = main.iter().position(|e| u16_of(e) == GPS_POINTER);
+    let pointer = main.iter().position(|e| tag(e) == GPS_POINTER);
     let old = match pointer {
-        Some(i) => entries_at(u32_of(&main[i][8..]) as usize).unwrap_or_default(),
+        Some(i) => binary::u32_at(&main[i], 8, little).and_then(|at| entries_at(at as usize)).unwrap_or_default(),
         None => Vec::new(),
     };
     let mut out = t.to_vec();
@@ -97,22 +92,18 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
     let degrees = |v: f64| dms(v).into_iter().flat_map(|(n, d)| [n, d]).collect();
     let (lat_at, lon_at) = (data(degrees(lat)), data(degrees(lon)));
     let alt_at = alt.map(|a| data(vec![(a.abs() * 100.0).round() as u32, 100]));
-    let entry = |tag: u16, ty: u16, count: u32, value: [u8; 4]| [&short(tag)[..], &short(ty), &long(count), &value].concat();
+    let entry = |tag: u16, ty: u16, count: u32, value: [u8; 4]| binary::entry(tag, ty, count, value, little);
     let side = |v: f64, plus: u8, minus: u8| [if v < 0.0 { minus } else { plus }, 0, 0, 0];
     let gone = |tag: u16| POSITION.contains(&tag) || (alt.is_some() && ALTITUDE.contains(&tag));
-    let mut list: Vec<Vec<u8>> = old.into_iter().filter(|e| !gone(u16_of(e))).collect();
-    if !list.iter().any(|e| u16_of(e) == 0) {
+    let mut list: Vec<Vec<u8>> = old.into_iter().filter(|e| !gone(tag(e))).collect();
+    if !list.iter().any(|e| tag(e) == 0) {
         list.push(entry(0, BYTE, 4, [2, 3, 0, 0]));
     }
     list.extend([entry(1, ASCII, 2, side(lat, b'N', b'S')), entry(2, RATIONAL, 3, long(lat_at)), entry(3, ASCII, 2, side(lon, b'E', b'W')), entry(4, RATIONAL, 3, long(lon_at))]);
     if let (Some(a), Some(at)) = (alt, alt_at) {
         list.extend([entry(5, BYTE, 1, [u8::from(a < 0.0), 0, 0, 0]), entry(6, RATIONAL, 1, long(at))]);
     }
-    list.sort_by_key(|e| u16_of(e));
-    let gps = out.len() as u32;
-    out.extend(short(list.len() as u16));
-    out.extend(list.concat());
-    out.extend(long(0));
+    let gps = binary::push_directory(&mut out, list, &[0; 4], little);
     match pointer {
         // The pointer's value is in its entry: changed where it is.
         Some(i) => {
@@ -124,12 +115,7 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
             let next = t.get(ifd0 + 2 + 12 * main.len()..ifd0 + 6 + 12 * main.len())?.to_vec();
             let mut list = main;
             list.push(entry(GPS_POINTER, LONG, 1, long(gps)));
-            list.sort_by_key(|e| u16_of(e));
-            let new_ifd = out.len() as u32;
-            out.extend(short(list.len() as u16));
-            out.extend(list.concat());
-            out.extend(next);
-            out[4..8].copy_from_slice(&long(new_ifd));
+            binary::push_main_directory(&mut out, list, &next, little);
         }
     }
     Some(out)

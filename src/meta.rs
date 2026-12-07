@@ -281,19 +281,15 @@ pub fn write_exif(fields: &[exif::Field], little: bool) -> Option<Vec<u8>> {
 /// a single strip, outside the directories). In place, so the offsets of everything else (the
 /// MakerNote too) stay right. A broken EXIF is left as it is.
 pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
-    let little = match t.get(..4) {
-        Some(b"II*\0") => true,
-        Some(b"MM\0*") => false,
-        _ => return,
-    };
-    let u16_at = |t: &[u8], i: usize| t.get(i..i + 2).map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
-    let u32_at = |t: &[u8], i: usize| t.get(i..i + 4).map(|b| if little { u32::from_le_bytes(b.try_into().unwrap()) } else { u32::from_be_bytes(b.try_into().unwrap()) } as usize);
+    let Some(little) = crate::binary::tiff_order(t) else { return };
+    let u16_at = |t: &[u8], i: usize| crate::binary::u16_at(t, i, little);
+    let u32_at = |t: &[u8], i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
     let put = |t: &mut [u8], i: usize, b: [u8; 4]| {
         if let Some(d) = t.get_mut(i..i + 4) {
             d.copy_from_slice(&b);
         }
     };
-    let long = |v: u32| if little { v.to_le_bytes() } else { v.to_be_bytes() };
+    let long = |v: u32| crate::binary::long(v, little);
     // Entries of the directory at `at` (tag, start of the entry), and where its "next" offset is.
     let entries = |t: &[u8], at: usize| {
         let n = u16_at(t, at)? as usize;
@@ -388,13 +384,9 @@ pub fn without_tail(t: Vec<u8>) -> Vec<u8> {
 /// Where the data of an EXIF end: its directories (main, EXIF, GPS, interoperability) and their
 /// values. `None` when it cannot be told, or a thumbnail is still linked (its data are not values).
 fn used_end(t: &[u8]) -> Option<usize> {
-    let little = match t.get(..4)? {
-        b"II*\0" => true,
-        b"MM\0*" => false,
-        _ => return None,
-    };
-    let u16_at = |i: usize| t.get(i..i + 2).map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
-    let u32_at = |i: usize| t.get(i..i + 4).map(|b| if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) } as usize);
+    let little = crate::binary::tiff_order(t)?;
+    let u16_at = |i: usize| crate::binary::u16_at(t, i, little);
+    let u32_at = |i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
     let ifd0 = u32_at(4)?;
     let (mut end, mut todo, mut seen) = (8, vec![ifd0], Vec::new());
     while let Some(at) = todo.pop() {

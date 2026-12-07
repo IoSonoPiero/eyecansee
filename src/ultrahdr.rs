@@ -7,7 +7,7 @@
 
 use image::DynamicImage;
 
-use crate::binary::find;
+use crate::binary::{find, u16_at, u32_at};
 use crate::encode::{Format, Options, Original};
 use crate::rotate::{Crop, Edit};
 use crate::transform::{self, Turn};
@@ -28,8 +28,8 @@ fn parts(b: &[u8]) -> Option<Parts> {
     if m.images != 2 {
         return None;
     }
-    let size = read_u32(b, m.table + 16 + 4, m.little)? as usize;
-    let gain = m.tiff + read_u32(b, m.table + 16 + 8, m.little)? as usize;
+    let size = u32_at(b, m.table + 16 + 4, m.little)? as usize;
+    let gain = m.tiff + u32_at(b, m.table + 16 + 8, m.little)? as usize;
     let end = gain.checked_add(size)?;
     let jpeg = b.get(gain..end)?;
     let video = b.get(end + 4..end + 8) == Some(b"ftyp");
@@ -62,7 +62,7 @@ pub fn has_video(b: &[u8]) -> bool {
 /// add, which every save leaves out); the others are pictures of their own.
 pub fn other_pictures(b: &[u8]) -> bool {
     let Some(m) = mpf(b) else { return false };
-    (0..m.images).any(|k| read_u32(b, m.table + 16 * k, m.little).is_some_and(|attr| !matches!(attr & 0x00FF_FFFF, 0x03_0000 | 0x01_0001 | 0x01_0002)))
+    (0..m.images).any(|k| u32_at(b, m.table + 16 * k, m.little).is_some_and(|attr| !matches!(attr & 0x00FF_FFFF, 0x03_0000 | 0x01_0001 | 0x01_0002)))
 }
 
 /// A Motion Photo without a gain map (Pixel and Samsung phones, the "MVIMG" files): the photo,
@@ -399,12 +399,12 @@ fn mpf(b: &[u8]) -> Option<Mpf> {
         b"MM" => false,
         _ => return None,
     };
-    let ifd = tiff + read_u32(b, tiff + 4, little)? as usize;
-    let count = read_u16(b, ifd, little)? as usize;
+    let ifd = tiff + u32_at(b, tiff + 4, little)? as usize;
+    let count = u16_at(b, ifd, little)? as usize;
     // MPEntry: the table's length in the count field, its place where the offset says.
-    let e = (0..count).map(|k| ifd + 2 + k * 12).find(|&e| read_u16(b, e, little) == Some(0xB002))?;
-    let len = read_u32(b, e + 4, little)? as usize;
-    let table = tiff + read_u32(b, e + 8, little)? as usize;
+    let e = (0..count).map(|k| ifd + 2 + k * 12).find(|&e| u16_at(b, e, little) == Some(0xB002))?;
+    let len = u32_at(b, e + 4, little)? as usize;
+    let table = tiff + u32_at(b, e + 8, little)? as usize;
     (len.is_multiple_of(16) && table + len <= b.len()).then_some(Mpf { tiff, table, images: len / 16, little })
 }
 
@@ -432,18 +432,8 @@ fn set_xmp_length(b: &mut Vec<u8>, len: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn read_u16(b: &[u8], at: usize, little: bool) -> Option<u16> {
-    let x: [u8; 2] = b.get(at..at + 2)?.try_into().ok()?;
-    Some(if little { u16::from_le_bytes(x) } else { u16::from_be_bytes(x) })
-}
-
-fn read_u32(b: &[u8], at: usize, little: bool) -> Option<u32> {
-    let x: [u8; 4] = b.get(at..at + 4)?.try_into().ok()?;
-    Some(if little { u32::from_le_bytes(x) } else { u32::from_be_bytes(x) })
-}
-
 fn write_u32(b: &mut [u8], at: usize, v: u32, little: bool) {
-    b[at..at + 4].copy_from_slice(&if little { v.to_le_bytes() } else { v.to_be_bytes() });
+    b[at..at + 4].copy_from_slice(&crate::binary::long(v, little));
 }
 
 #[cfg(test)]

@@ -264,17 +264,11 @@ pub fn set_exif(exif: Option<Vec<u8>>, d: Density, make: bool) -> Option<Vec<u8>
 /// and the three resolution tags of `d`. Nothing else moves, so every offset (the maker note's
 /// too) stays right; the old directory stays behind, unused. `None` for a block not readable.
 fn exif_with(t: &[u8], d: Density) -> Option<Vec<u8>> {
-    let little = match t.get(..4)? {
-        b"II*\0" => true,
-        b"MM\0*" => false,
-        _ => return None,
-    };
-    let u16_of = |b: &[u8]| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) };
-    let short = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
-    let long = |v: u32| if little { v.to_le_bytes() } else { v.to_be_bytes() };
-    let b = t.get(4..8)?;
-    let ifd = if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) } as usize;
-    let n = u16_of(t.get(ifd..ifd + 2)?) as usize;
+    use crate::binary;
+    let little = binary::tiff_order(t)?;
+    let long = |v: u32| binary::long(v, little);
+    let ifd = binary::u32_at(t, 4, little)? as usize;
+    let n = binary::u16_at(t, ifd, little)? as usize;
     let entries = t.get(ifd + 2..ifd + 2 + 12 * n)?;
     let next = t.get(ifd + 2 + 12 * n..ifd + 6 + 12 * n)?;
     let mut out = t.to_vec();
@@ -286,17 +280,12 @@ fn exif_with(t: &[u8], d: Density) -> Option<Vec<u8>> {
         out.extend(long(n));
         out.extend(long(d));
     }
-    let entry = |tag: u16, ty: u16, value: [u8; 4]| [&short(tag)[..], &short(ty), &long(1), &value].concat();
+    let entry = |tag: u16, ty: u16, value: [u8; 4]| binary::entry(tag, ty, 1, value, little);
     let mut unit = [0; 4];
-    unit[..2].copy_from_slice(&short(unit_code(d.unit)));
-    let mut list: Vec<Vec<u8>> = entries.chunks(12).filter(|e| !TAGS.contains(&u16_of(e))).map(<[u8]>::to_vec).collect();
+    unit[..2].copy_from_slice(&binary::short(unit_code(d.unit), little));
+    let mut list: Vec<Vec<u8>> = entries.chunks(12).filter(|e| !TAGS.contains(&binary::tag(e, little))).map(<[u8]>::to_vec).collect();
     list.extend([entry(TAGS[0], 5, long(at)), entry(TAGS[1], 5, long(at + 8)), entry(TAGS[2], 3, unit)]);
-    list.sort_by_key(|e| u16_of(e));
-    let new_ifd = out.len() as u32;
-    out.extend(short(list.len() as u16));
-    out.extend(list.concat());
-    out.extend_from_slice(next);
-    out[4..8].copy_from_slice(&long(new_ifd));
+    binary::push_main_directory(&mut out, list, next, little);
     Some(out)
 }
 

@@ -7,6 +7,8 @@ use exif::{Field, In, Rational, SRational, Tag, Value};
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 
+use crate::binary::{u16_at, u32_at};
+
 /// EXIF "ColorSpace" of a camera set to Adobe RGB (DCF "option file"): uncalibrated.
 const UNCALIBRATED: u16 = 0xFFFF;
 
@@ -332,7 +334,7 @@ pub fn ciff_orientation(b: &[u8]) -> Option<u16> {
     if b.get(6..14)? != b"HEAPCCDR" {
         return None;
     }
-    let root = ciff_u32(b, 2, little)? as usize;
+    let root = u32_at(b, 2, little)? as usize;
     let mut budget = CIFF_RECORDS;
     let rotation = ciff_rotation(b.get(root..)?, little, 0, &mut budget)?;
     match rotation.rem_euclid(360) {
@@ -348,19 +350,19 @@ pub fn ciff_orientation(b: &[u8]) -> Option<u16> {
 /// type say where the data is (0: in the heap), bits 11-13 its format (0x2800 and 0x3000: a
 /// sub-heap), the rest which record it is.
 fn ciff_rotation(heap: &[u8], little: bool, depth: u32, budget: &mut usize) -> Option<i32> {
-    let table = ciff_u32(heap, heap.len().checked_sub(4)?, little)? as usize;
-    let count = ciff_u16(heap, table, little)? as usize;
+    let table = u32_at(heap, heap.len().checked_sub(4)?, little)? as usize;
+    let count = u16_at(heap, table, little)? as usize;
     for i in 0..count {
         *budget = budget.checked_sub(1)?;
         let at = table.checked_add(2 + 10 * i)?;
-        let (kind, size, offset) = (ciff_u16(heap, at, little)?, ciff_u32(heap, at + 2, little)? as usize, ciff_u32(heap, at + 6, little)? as usize);
+        let (kind, size, offset) = (u16_at(heap, at, little)?, u32_at(heap, at + 2, little)? as usize, u32_at(heap, at + 6, little)? as usize);
         if kind & 0xC000 != 0 {
             continue;
         }
         let Some(data) = offset.checked_add(size).and_then(|end| heap.get(offset..end)) else { continue };
         let found = match kind & 0x3800 {
             0x2800 | 0x3000 if depth < 8 => ciff_rotation(data, little, depth + 1, budget),
-            _ if kind == 0x1810 && data.len() >= 16 => ciff_u32(data, 12, little).map(|r| r as i32),
+            _ if kind == 0x1810 && data.len() >= 16 => u32_at(data, 12, little).map(|r| r as i32),
             _ => None,
         };
         if found.is_some() {
@@ -368,16 +370,6 @@ fn ciff_rotation(heap: &[u8], little: bool, depth: u32, budget: &mut usize) -> O
         }
     }
     None
-}
-
-fn ciff_u16(b: &[u8], at: usize, little: bool) -> Option<u16> {
-    let v: [u8; 2] = b.get(at..at.checked_add(2)?)?.try_into().ok()?;
-    Some(if little { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) })
-}
-
-fn ciff_u32(b: &[u8], at: usize, little: bool) -> Option<u32> {
-    let v: [u8; 4] = b.get(at..at.checked_add(4)?)?.try_into().ok()?;
-    Some(if little { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) })
 }
 
 /// The fields of `a`, then those of `b` that `a` does not have.
