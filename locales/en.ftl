@@ -1725,6 +1725,7 @@ edit-filters = Filters
 edit-tools-grip = Drag to move the tools; let go at the left edge to attach them again
 edit-tools-detach = Detach the tools
 edit-tools-attach = Attach the tools to the left edge
+edit-tools-no-room = There is no room to detach it: make the window bigger
 edit-filters-part = On the part chosen:
 edit-filters-whole = On the whole image (choose a part with Selection first for a piece only):
 edit-filter-blur = Blur

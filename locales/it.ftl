@@ -1738,6 +1738,7 @@ edit-filters = Filtri
 edit-tools-grip = Trascina per spostare gli strumenti; lasciali sul bordo sinistro per riattaccarli
 edit-tools-detach = Stacca gli strumenti
 edit-tools-attach = Riattacca gli strumenti al bordo sinistro
+edit-tools-no-room = Non c'è posto per staccarlo: ingrandisci la finestra
 edit-filters-part = Sulla zona scelta:
 edit-filters-whole = Su tutta l'immagine (scegli prima una zona con Selezione per un pezzo solo):
 edit-filter-blur = Sfoca

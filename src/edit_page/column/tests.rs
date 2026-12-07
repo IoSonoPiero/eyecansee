@@ -55,6 +55,17 @@ fn the_detached_panel_needs_room() {
     assert!(has_room(Vec2::ZERO, vec2(300.0, 120.0)), "the panel not drawn yet");
 }
 
+/// The top of the column (Piero, 7/12 evening): with room the grip moves it and the button
+/// detaches or attaches it; with no room the grip moves nothing, Detach is off, and the panel shown
+/// attached has no button.
+#[test]
+fn the_top_of_the_column_with_and_without_room() {
+    assert_eq!(header(false, false), (true, Some(Button::Detach)));
+    assert_eq!(header(false, true), (false, Some(Button::NoRoom)));
+    assert_eq!(header(true, false), (true, Some(Button::Attach)));
+    assert_eq!(header(true, true), (false, None));
+}
+
 /// Let go within `SNAP` points of the left edge it attaches; further, it stays where it was let go.
 #[test]
 fn let_go_near_the_left_edge_attaches() {
@@ -74,7 +85,7 @@ fn groups_and_texts() {
     assert_eq!(groups[2], [Tool::Crop]);
     assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), TOOLS.len());
     for ftl in [include_str!("../../../locales/en.ftl"), include_str!("../../../locales/it.ftl")] {
-        for id in ["edit-tools-grip", "edit-tools-detach", "edit-tools-attach"] {
+        for id in ["edit-tools-grip", "edit-tools-detach", "edit-tools-attach", "edit-tools-no-room"] {
             assert!(ftl.lines().any(|l| l.starts_with(&format!("{id} = "))), "{id}");
         }
     }
@@ -172,12 +183,14 @@ fn the_grip_detaches_and_attaches_the_tools() {
     h.frame(Vec::new());
     assert_eq!(h.app.settings.edit_tools, ToolsPlace::Attached);
     assert!(!h.app.editor.as_ref().unwrap().column.scrolls, "the column scrolls in a tall window: room for a bar");
+    let estimate = h.app.editor.as_ref().unwrap().column.estimate;
     let from = grip(&h).center();
     assert!(from.x < 100.0, "the grip on the left: {from:?}");
     drag(&mut h, from, pos2(640.0, 400.0));
     assert_eq!(drawn(&h), 0, "the drag of the attached grip");
     assert!(matches!(h.app.settings.edit_tools, ToolsPlace::Detached(_)), "{:?}", h.app.settings.edit_tools);
     assert!(palette(&h).contains(pos2(640.0, 400.0)), "the panel under the pointer: {:?}", palette(&h));
+    assert!((palette(&h).size() - estimate).length() < 1.0, "the panel {:?}, worked out from the column {estimate:?}", palette(&h));
     assert_eq!(saved().edit_tools, h.app.settings.edit_tools);
     let from = grip(&h).center();
     drag(&mut h, from, pos2(12.0, 300.0));
@@ -361,9 +374,75 @@ fn a_low_editor_opens_with_the_detached_tools_attached() {
     attached(&h, "after a drag of the grip");
     assert_eq!(h.app.settings.edit_tools, place, "the grip moved the place");
     assert_eq!(drawn(&h), 0);
+    // Piero, 7/12 evening: no Attach button until there is room, and the grip not pointed out.
+    assert_eq!(small_button(&h), None, "a button after the grip with no room for the panel");
+    let g = grip(&h);
+    click(&mut h, pos2(g.right() + 16.0, g.center().y));
+    assert_eq!(h.app.settings.edit_tools, place, "a click after the grip changed the place");
+    assert!(!grip_hinted(&h), "the grip invites a drag that moves nothing");
+    h.size = vec2(1280.0, 800.0);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    assert_eq!(small_button(&h), Some(true), "the Attach button back with the room");
+    assert!(grip_hinted(&h));
     let g = grip(&h);
     click(&mut h, pos2(g.right() + 16.0, g.center().y));
     assert_eq!((h.app.settings.edit_tools, saved().edit_tools), (ToolsPlace::Attached, ToolsPlace::Attached));
+}
+
+/// The button after the grip, as drawn in the last frame: whether it is on; none when there is
+/// none.
+fn small_button(h: &Harness) -> Option<bool> {
+    let g = grip(h);
+    let at = pos2(g.right() + 16.0, g.center().y);
+    h.ctx.viewport(|v| {
+        let all = v.prev_pass.widgets.layers().flat_map(|(_, ws)| ws.iter());
+        let mut found = all.filter(|w| w.sense.senses_click() && w.rect.width() < 40.0 && w.rect.contains(at));
+        found.next().map(|w| w.enabled)
+    })
+}
+
+/// The grip senses a drag in the last frame, so it shows its hint and the hand.
+fn grip_hinted(h: &Harness) -> bool {
+    h.ctx.read_response(grip_id()).is_some_and(|r| r.sense.senses_drag())
+}
+
+/// #423 (Piero, 7/12 evening): the column attached in a window too low for the detached panel,
+/// the panel never drawn: Detach is off (its hint says why), a click on it and a drag of the grip
+/// save nothing; the window tall again, Detach works.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn no_room_to_detach_in_a_low_window() {
+    if own_folder("edit_page::column::tests::no_room_to_detach_in_a_low_window") {
+        return;
+    }
+    let mut h = Harness::new(&white("column-no-room"));
+    h.size = vec2(1000.0, 320.0);
+    editor(&mut h, "a.png", Tool::Draw(Kind::Arrow));
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    attached(&h, "opened low");
+    assert_eq!(small_button(&h), Some(false), "Detach on with no room for the panel");
+    assert!(!grip_hinted(&h));
+    let g = grip(&h);
+    click(&mut h, pos2(g.right() + 16.0, g.center().y));
+    let from = grip(&h).center();
+    drag(&mut h, from, pos2(600.0, 150.0));
+    attached(&h, "after a click on Detach and a drag of the grip");
+    assert_eq!(h.app.settings.edit_tools, ToolsPlace::Attached);
+    let file = crate::settings::config_path("settings.json").unwrap();
+    assert!(!file.exists() || saved().edit_tools == ToolsPlace::Attached, "a place saved with no room");
+    assert_eq!(drawn(&h), 0);
+    h.size = vec2(1280.0, 800.0);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    assert_eq!(small_button(&h), Some(true));
+    let g = grip(&h);
+    click(&mut h, pos2(g.right() + 16.0, g.center().y));
+    assert_eq!((h.app.settings.edit_tools, saved().edit_tools), (ToolsPlace::Detached(DETACHED_AT), ToolsPlace::Detached(DETACHED_AT)));
 }
 
 /// #423 (Piero, 7/12, 17:29: the place saved does not change): the editor closed with the panel in
