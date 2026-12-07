@@ -215,7 +215,9 @@ impl Drop for Pretend {
 /// A stand-in for the engine, for the tests: a "PDF" written by `file` has the pages it says, each
 /// of its own colour (`colour`) and of its own size (`file_sized`, 300 × 400 points otherwise); a
 /// page it marks as broken gives an error. Each page has the text `TEXT` (`chars`), and `find`
-/// finds a query in it letter for letter, case aside; an engine before 1.1 (`old`) has no text.
+/// finds a query in it letter for letter, case aside (not the engine's accents nor its words
+/// broken at the end of a line: «cafe» finds nothing here); an engine before 1.1 (`old`) has no
+/// text.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::path::Path;
@@ -350,8 +352,10 @@ pub(crate) mod fake {
                 for p in *first..first.saturating_add(*count).min(total) {
                     let Some(t) = chars(path, p)? else { return Ok(TextAnswer::Found(None)) };
                     let letters: Vec<char> = t.chars.iter().map(|c| char::from_u32(c.code).unwrap_or('\0').to_lowercase().next().unwrap_or('\0')).collect();
-                    let hits = (0..letters.len().saturating_sub(q.len() - 1))
-                        .filter(|&i| !q.is_empty() && letters[i..i + q.len()] == q[..])
+                    // An empty query finds nothing, as the engine.
+                    let starts = if q.is_empty() { 0 } else { (letters.len() + 1).saturating_sub(q.len()) };
+                    let hits = (0..starts)
+                        .filter(|&i| letters[i..i + q.len()] == q[..])
                         .map(|i| Hit { first: i as u32, count: q.len() as u32, boxes: t.boxes(i..i + q.len()) })
                         .collect();
                     pages.push(FoundPage { page: p, chars: t.chars.len() as u32, hits });

@@ -9,7 +9,6 @@
 use eframe::egui;
 
 use crate::App;
-use crate::actions::Act;
 use crate::browser::MenuItem;
 use crate::pdf_text::{TextAnswer, TextAsk};
 
@@ -19,6 +18,9 @@ pub(crate) const NO_TEXT: &str = "pdf-no-text";
 pub(crate) const COPY_DENIED: &str = "pdf-copy-denied";
 pub(crate) const COPIED: &str = "pdf-copied";
 pub(crate) const SELECT_ALL_BUSY: &str = "pdf-select-all-busy";
+/// The right-click menu's entries (`pdf_menu_items`).
+pub(crate) const COPY_TEXT: &str = "pdf-ctx-copy-text";
+pub(crate) const SELECT_ALL: &str = "pdf-ctx-select-all";
 
 impl App {
     /// In the column of the PDF at `path`, before it moves the pages: the pointer over the text
@@ -47,13 +49,11 @@ impl App {
         false
     }
 
-    /// The viewer's right-click menu on a PDF: Copy the text, Select all the text, after Full screen.
+    /// The viewer's right-click menu on a PDF, after Full screen: Copy the text (`COPY_TEXT`, with
+    /// text selected) and Select all the text (`SELECT_ALL`), `Act::PdfCopyText` and
+    /// `Act::PdfSelectAll`. None until they work.
     pub(crate) fn pdf_menu_items(&self) -> Vec<MenuItem> {
-        if self.pdf_open().is_none() {
-            return Vec::new();
-        }
-        let t = |id| self.i18n.t(id);
-        vec![Some((t("pdf-ctx-copy-text"), t("key-copy"), Act::PdfCopyText)), Some((t("pdf-ctx-select-all"), t("key-select-all"), Act::PdfSelectAll)), None]
+        Vec::new()
     }
 
     /// Copy the text, from the right-click menu.

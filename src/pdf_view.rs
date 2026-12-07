@@ -492,7 +492,7 @@ mod tests {
 
     /// #425: the characters of the pages on screen are read once they are drawn, one request at a
     /// time; a search asked goes after them; an engine before 1.2 (here 1.0) has no text and is
-    /// not asked again. The right-click menu has Copy the text and Select all the text.
+    /// not asked again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_text_of_the_pages_on_screen() {
@@ -510,9 +510,7 @@ mod tests {
         let first = &open.text.pages[&0];
         assert_eq!(first.text(0..first.chars.len()), "Page 1 of a fake international text\nSecond line, café");
         assert_eq!(open.text.copy, Some(true));
-        let menu: Vec<String> = h.app.viewer_menu(false).into_iter().flatten().map(|i| i.0).collect();
-        assert_eq!(menu[2..4], [h.app.i18n.t("pdf-ctx-copy-text"), h.app.i18n.t("pdf-ctx-select-all")]);
-        let find = crate::pdf_text::TextAsk::Find { first: 0, count: 3, query: "FAKE".into() };
+        let find = crate::pdf_text::TextAsk::Find { first: 0, count: 3, query: String::new() };
         h.app.pdf.docs.get_mut(&a).unwrap().text.ask(find);
         h.until(|app| app.pdf.docs[&a].text.asking.is_none() && app.pdf.docs[&a].text.queue.is_empty(), "the search answered");
 

@@ -35,8 +35,10 @@ pub(crate) enum Act {
     SelectAll,
     /// The right-click menu of a PDF in the viewer (#425): Copy the text, Select all the text.
     #[cfg(feature = "pdf")]
+    #[allow(dead_code, reason = "in the menu once selecting the text works (#425)")]
     PdfCopyText,
     #[cfg(feature = "pdf")]
+    #[allow(dead_code, reason = "in the menu once selecting the text works (#425)")]
     PdfSelectAll,
     /// Edit > Undo, Ctrl+Z in the grid: the last move or copy of files (#377).
     UndoFiles,
