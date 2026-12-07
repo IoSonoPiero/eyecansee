@@ -140,6 +140,10 @@ pub(crate) const TOLD: [(&str, &str); 49] = [
     ("mount-not-allowed", ""),
 ];
 
+/// Ours that are sentences of their own, said on the line under the sentence they explain
+/// (`told_under`).
+const OWN_LINE: &[&str] = &["srv-locked", "srv-read-back"];
+
 /// The error `id` of `TOLD`, with its value, as it travels.
 pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
     debug_assert!(TOLD.iter().any(|(k, _)| *k == id), "{id} not in TOLD");
@@ -637,16 +641,30 @@ impl I18n {
         apart(self.error_md(id, detail), detail, &md(detail.trim()))
     }
 
-    /// An error that travelled as text, to go inside a sentence's brackets (`srv-save-failed`,
-    /// `edit-pick-failed`): ours in the user's language (`told`), what the system said in a few
+    /// An error that travelled as text, to go inside a sentence's brackets (`edit-pick-failed`): ours in the user's language (`told`), what the system said in a few
     /// words (`recognise`: "Permission denied (os error 13)" was shown as it is, Fable 7/12); any
     /// other text as it is.
     pub(crate) fn told_inside(&self, id: &str, e: &str) -> String {
+        self.t_args(id, &[("detail", &self.told_brief(e))])
+    }
+
+    /// `told_inside`'s words for `e`: ours, the system's in brief, or the text as it is.
+    fn told_brief(&self, e: &str) -> String {
         let said = self.told(e);
-        let why = match recognise(e) {
+        match recognise(e) {
             Some((kind, _)) if said == e => self.t(&format!("{}-brief", kind.id())),
             _ => said,
-        };
+        }
+    }
+
+    /// The sentence `id` on a line of its own (`srv-save-failed`: bold whole in the bar), and why
+    /// on the line under it: ours that are sentences of their own (`OWN_LINE`) as they are, in
+    /// plain text; anything else in brackets, as the detail (`told_brief`). In brackets inside
+    /// the sentence, the bold stopped at the colon of "…are locked: unlock them…" (Piero, 7/12,
+    /// P26R).
+    pub(crate) fn told_under(&self, id: &str, e: &str) -> String {
+        let ours = e.split_once('\u{1}').is_some_and(|(k, _)| OWN_LINE.contains(&k));
+        let why = if ours { self.told(e) } else { format!("({})", self.told_brief(e)) };
         self.t_args(id, &[("detail", &why)])
     }
 
@@ -1226,13 +1244,37 @@ mod tests {
     fn fable_told_inside() {
         let en = I18n::new("en");
         let denied = "PermissionDenied (permanent) at write, context: { service: fs, path: servers.json } => permission denied";
-        assert_eq!(en.told_inside("srv-save-failed", denied), "The servers could not be saved (access denied).");
-        assert_eq!(en.told_inside("srv-save-failed", &said("srv-read-back", "")), "The servers could not be saved (the servers file was not written correctly: try again).");
-        assert_eq!(en.told_inside("srv-save-failed", "boom"), "The servers could not be saved (boom).");
+        assert_eq!(en.told_under("srv-save-failed", denied), "The servers cannot be saved.\n(access denied)");
+        assert_eq!(en.told_under("srv-save-failed", "boom"), "The servers cannot be saved.\n(boom)");
         let it = I18n::new("it");
-        assert_eq!(it.told_inside("srv-save-failed", denied), "Non è stato possibile salvare i server (accesso negato).");
+        assert_eq!(it.told_under("srv-save-failed", denied), "Impossibile salvare i server.\n(accesso negato)");
         assert_eq!(it.told_inside("edit-pick-failed", &said("edit-pick-no-answer", "")), "Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.\n(il sistema non ha risposto)");
         assert_eq!(it.told_in("vault-unreadable", &said("vault-damaged-header", "")), "Il file dei server non si legge: è rovinato");
         assert_eq!(en.told_in("error-mount", &said("mount-not-allowed", "")), "Cannot open the disk.\n(the system did not give permission)");
+    }
+
+    /// Piero, 7/12 (P26R): a save of the servers refused, on two lines, bold only the first (in
+    /// brackets the bold stopped at the colon of "…are locked: unlock them…"); ours that are
+    /// sentences on the second line, any other reason under it in brackets, as the detail.
+    #[test]
+    fn servers_not_saved_on_two_lines() {
+        use crate::error_bar::bar_parts;
+        let (en, it) = (I18n::new("en"), I18n::new("it"));
+        let cases = [
+            (&en, said("srv-locked", ""), "The servers cannot be saved.", "The saved servers are locked: unlock them with the master password."),
+            (&it, said("srv-locked", ""), "Impossibile salvare i server.", "I server salvati sono bloccati: sbloccali con la password principale."),
+            (&en, said("srv-read-back", ""), "The servers cannot be saved.", "The servers file was not written correctly: try again."),
+            (&it, said("srv-read-back", ""), "Impossibile salvare i server.", "Il file dei server non è stato scritto bene: riprova."),
+        ];
+        for (i18n, e, first, second) in cases {
+            let text = i18n.told_under("srv-save-failed", &e);
+            assert_eq!(text, format!("{first}\n{second}"));
+            let parts = bar_parts(&text);
+            assert_eq!((parts.lead, parts.rest, parts.lines, parts.detail), (first, "", vec![second], Vec::new()), "{text}");
+        }
+        let text = it.told_under("srv-save-failed", &said("vault-encrypt-failed", ""));
+        assert_eq!(text, "Impossibile salvare i server.\n(cifratura non riuscita)");
+        let parts = bar_parts(&text);
+        assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
     }
 }

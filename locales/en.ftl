@@ -2216,9 +2216,10 @@ srv-empty = No saved servers: fill in the fields and press Save.
 srv-file = Saved in { $path }, passwords in plain text.
 srv-file-vault = Saved encrypted in { $path }.
 srv-delete-ask = Delete "{ $name }" from the saved servers?
-srv-save-failed = The servers could not be saved ({ $detail }).
-srv-locked = the saved servers are locked: unlock them with the master password
-srv-read-back = the servers file was not written correctly: try again
+srv-save-failed = The servers cannot be saved.
+    { $detail }
+srv-locked = The saved servers are locked: unlock them with the master password.
+srv-read-back = The servers file was not written correctly: try again.
 kiod-ask = KDE is holding the phone through its kiod service, the one Dolphin uses for phones.
 
     To open the phone, EyeCanSee has to close that service.

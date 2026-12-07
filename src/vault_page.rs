@@ -105,7 +105,7 @@ impl App {
                         Then::Open(address) => self.open_source(ctx, &address),
                         Then::SaveOpen(s, address) => match self.keep_server(s) {
                             Ok(()) => self.open_source(ctx, &address),
-                            Err(e) => self.error = Some(self.i18n.told_inside("srv-save-failed", &e)),
+                            Err(e) => self.error = Some(self.i18n.told_under("srv-save-failed", &e)),
                         },
                         Then::Manager => self.server_manager = Some(AddressForm::manager()),
                         Then::Panel => {}
