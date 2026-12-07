@@ -14,9 +14,15 @@ use crate::heic_write::State;
 use crate::ask_look::Sign;
 use crate::save_dialogs::message_signed;
 
+/// The modal of the window, whose Esc and Enter it takes (`confirm::answer`).
+const MODAL: &str = "ffmpeg-ask";
+
 /// The window open: what goes on once FFmpeg is there (the download: `App::downloads`).
 pub struct Ask {
     then: Then,
+    /// Asked before the system's FFmpeg was known: nothing is drawn until it is, then `then` goes
+    /// on or the window opens (#398).
+    waits: bool,
 }
 
 /// What was asked when FFmpeg was found missing.
@@ -51,18 +57,69 @@ fn message(i18n: &crate::i18n::I18n, id: &str, component: Option<crate::componen
 }
 
 impl App {
-    /// No FFmpeg that can save a turned video: true, and the window that offers it opens.
-    /// `then` goes on once FFmpeg is there: left to the user to repeat, nothing seemed to have
+    /// No FFmpeg that can save a turned video: true, and the window that offers it opens. Also true
+    /// while the system's FFmpeg is not known yet: `then` waits for it. `then` goes on once FFmpeg is there: left to the user to repeat, nothing seemed to have
     /// happened after the download (Piero, 2026-11-18).
     pub(crate) fn ffmpeg_missing(&mut self, then: Then) -> bool {
+        // `copier` would wait here for `ffmpeg -decoders` on the thread of the window: the window
+        // looks for the system's FFmpeg in the background first (`ffmpeg_waits`, #398).
+        if !crate::ffmpeg::system_looked_up() {
+            self.ffmpeg_ask = Some(Ask { then, waits: true });
+            return true;
+        }
         if crate::ffmpeg::copier().is_some() {
             return false;
         }
+        self.ffmpeg_open(then);
+        true
+    }
+
+    /// The window opens: no FFmpeg that can save a turned video.
+    fn ffmpeg_open(&mut self, then: Then) {
         log!("ffmpeg asked for: {:?}", crate::ffmpeg::status());
         // One started from the Convert window and still under way is shown here, not started again.
         crate::downloads::forget_ended(&mut self.downloads.ffmpeg);
-        self.ffmpeg_ask = Some(Ask { then });
-        true
+        self.ffmpeg_ask = Some(Ask { then, waits: false });
+    }
+
+    /// Asked before the system's FFmpeg was known (`ffmpeg_missing`): true while it is looked for,
+    /// with nothing drawn; Esc drops the wait as Close drops the window. Once it is known, what was
+    /// asked goes on if FFmpeg can save it, otherwise the window opens.
+    fn ffmpeg_waits(&mut self, ctx: &egui::Context) -> bool {
+        if !self.ffmpeg_ask.as_ref().is_some_and(|a| a.waits) {
+            return false;
+        }
+        let repaint = ctx.clone();
+        if !crate::ffmpeg::system_known(move || repaint.request_repaint()) {
+            if crate::confirm::answer(ctx, &mut self.key_answer, MODAL) == Some(false) {
+                self.ffmpeg_closed();
+            }
+            return true;
+        }
+        let Some(Ask { then, .. }) = self.ffmpeg_ask.take() else { return true };
+        if crate::ffmpeg::copier().is_some() {
+            self.ffmpeg_then(then);
+            return true;
+        }
+        self.ffmpeg_open(then);
+        false
+    }
+
+    /// What was asked goes on, FFmpeg there.
+    fn ffmpeg_then(&mut self, then: Then) {
+        match then {
+            Then::Save => self.ask_save(),
+            Then::Turn(paths, op) => self.batch_turn = Some((paths, op)),
+            Then::Heic => self.choose_heic(),
+        }
+    }
+
+    /// Closed without FFmpeg: the turn stays unsaved.
+    fn ffmpeg_closed(&mut self) {
+        log!("ffmpeg asked for: closed");
+        self.ffmpeg_ask = None;
+        // The Save asked on the way out of the video is dropped with it, as its No does.
+        self.after_save = None;
     }
 
     /// HEIC chosen in Save as… or Convert (from `before` to `after`) and no FFmpeg writes it:
@@ -73,13 +130,13 @@ impl App {
         }
         log!("ffmpeg asked for: HEIC, {:?}", crate::heic_write::state());
         crate::downloads::forget_ended(&mut self.downloads.ffmpeg);
-        self.ffmpeg_ask = Some(Ask { then: Then::Heic });
+        self.ffmpeg_ask = Some(Ask { then: Then::Heic, waits: false });
         true
     }
 
     /// FFmpeg downloaded for HEIC: tried in the background; true while it is.
     fn heic_tried(&self, ctx: &egui::Context) -> bool {
-        if !matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic })) {
+        if !matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic, .. })) {
             return false;
         }
         let repaint = ctx.clone();
@@ -103,16 +160,16 @@ impl App {
     /// The window: Esc and Close leave the turn unsaved. Download and Close are one row of
     /// buttons (#311): it opens on Download when there is one to start, on Close otherwise.
     pub(crate) fn ffmpeg_window(&mut self, ctx: &egui::Context) {
-        if self.ffmpeg_ask.is_none() {
+        if self.ffmpeg_ask.is_none() || self.ffmpeg_waits(ctx) {
             return;
         }
         let download = &self.downloads.ffmpeg;
-        let heic = matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic }));
+        let heic = matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic, .. }));
         let (id, offered) = if heic { ("heic-need-ffmpeg", true) } else { text_of(&crate::ffmpeg::status()) };
         let component = crate::component::FFMPEG.filter(|_| offered);
         let i18n = &self.i18n;
         // Esc arrives as `answer` (`raw_input_hook`); Enter and Space press the highlighted button.
-        let modal = "ffmpeg-ask";
+        let modal = MODAL;
         let mut close = crate::confirm::answer(ctx, &mut self.key_answer, modal) == Some(false);
         let (mut done, mut start) = (false, false);
         // It offers FFmpeg: the question mark (FD), its buttons at the right, Close the last.
@@ -144,17 +201,11 @@ impl App {
             // The window stays, with Close, until the new FFmpeg is tried.
         } else if done {
             log!("ffmpeg asked for: downloaded");
-            match self.ffmpeg_ask.take().map(|a| a.then) {
-                Some(Then::Save) => self.ask_save(),
-                Some(Then::Turn(paths, op)) => self.batch_turn = Some((paths, op)),
-                Some(Then::Heic) => self.choose_heic(),
-                None => {}
+            if let Some(a) = self.ffmpeg_ask.take() {
+                self.ffmpeg_then(a.then);
             }
         } else if close {
-            log!("ffmpeg asked for: closed");
-            self.ffmpeg_ask = None;
-            // The Save asked on the way out of the video is dropped with it, as its No does.
-            self.after_save = None;
+            self.ffmpeg_closed();
         }
     }
 }
@@ -233,7 +284,7 @@ mod tests {
         h.app.open_batch(Some(a));
         h.frame(Vec::new());
         let format = h.app.batch_form.as_ref().map(|f| f.format);
-        h.app.ffmpeg_ask = Some(Ask { then: Then::Heic });
+        h.app.ffmpeg_ask = Some(Ask { then: Then::Heic, waits: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
         h.key(egui::Key::Escape);
@@ -262,7 +313,7 @@ mod tests {
         let open = |h: &mut Harness| {
             h.frame(Vec::new());
             h.app.downloads.ffmpeg = None;
-            h.app.ffmpeg_ask = Some(Ask { then: Then::Save });
+            h.app.ffmpeg_ask = Some(Ask { then: Then::Save, waits: false });
             h.frame(Vec::new());
             h.frame(Vec::new());
         };
@@ -277,5 +328,80 @@ mod tests {
         assert!(h.app.ffmpeg_ask.is_some(), "the window stays while it downloads");
         h.key(egui::Key::Escape);
         assert!(h.app.ffmpeg_ask.is_none(), "Esc closes it");
+    }
+
+    /// FQ1 (#398): a video turned in the grid, or Save in the viewer, with the system's FFmpeg not
+    /// known yet: `copier` ran `ffmpeg -decoders` on the thread of the window. It is looked for in
+    /// the background (a fake `ffmpeg` that sleeps), nothing is drawn meanwhile, Esc drops the wait.
+    #[test]
+    #[cfg(unix)]
+    fn turn_and_save_wait_for_no_ffmpeg() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
+        if own_folder_with_slow_ffmpeg("ffmpeg_ask::tests::turn_and_save_wait_for_no_ffmpeg") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-wait", &["a.mp4"]));
+        h.keep_painted = true;
+        crate::ffmpeg::WAITED.with(|w| w.set(0));
+        let start = std::time::Instant::now();
+        let a = h.app.files()[0].path.clone();
+        let title = h.app.i18n.t("ffmpeg-ask-title");
+        h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, Some(a)));
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.ffmpeg_ask.as_ref().is_some_and(|a| a.waits), "the turn did not wait for FFmpeg");
+        assert!(!h.visible(&title), "the window opened before FFmpeg was known");
+        h.key(egui::Key::Escape);
+        assert!(h.app.ffmpeg_ask.is_none() && h.app.batch_turn.is_none(), "Esc did not drop the wait of the turn");
+        assert!(h.app.ffmpeg_missing(Then::Save), "Save went on without FFmpeg known");
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.ffmpeg_ask.as_ref().is_some_and(|a| a.waits) && !h.visible(&title), "Save did not wait for FFmpeg");
+        h.key(egui::Key::Escape);
+        assert!(h.app.ffmpeg_ask.is_none(), "Esc did not drop the wait of Save");
+        assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+        assert!(start.elapsed() < std::time::Duration::from_secs(4), "the turn waited {:?}", start.elapsed());
+    }
+
+    /// FQ1: once the system's FFmpeg is known (a fake one, taken as recent and complete, that
+    /// answers after a second), the turn of the grid goes on by itself, without the window.
+    #[test]
+    #[cfg(unix)]
+    fn turn_goes_on_once_ffmpeg_is_known() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_ffmpeg};
+        if own_folder_with_ffmpeg("ffmpeg_ask::tests::turn_goes_on_once_ffmpeg_is_known", "sleep 1") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-goes-on", &["a.mp4"]));
+        crate::ffmpeg::WAITED.with(|w| w.set(0));
+        let a = h.app.files()[0].path.clone();
+        h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, Some(a.clone())));
+        h.frame(Vec::new());
+        assert!(h.app.ffmpeg_ask.as_ref().is_some_and(|a| a.waits), "the turn did not wait for FFmpeg");
+        assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+        h.until(|app| app.ffmpeg_ask.is_none(), "the wait ended");
+        assert_eq!(h.app.batch_turn.as_ref().map(|(p, _)| p.clone()), Some(vec![a]), "the turn did not go on");
+    }
+
+    /// FQ1: once the system's FFmpeg is known and cannot save (a fake 2.0, too old), the window
+    /// that offers FFmpeg opens, as it did before.
+    #[test]
+    #[cfg(unix)]
+    fn window_opens_once_ffmpeg_is_known() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_ffmpeg};
+        if own_folder_with_ffmpeg("ffmpeg_ask::tests::window_opens_once_ffmpeg_is_known", "sleep 1; echo 'ffmpeg version 2.0 Copyright' >&2") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-window", &["a.mp4"]));
+        h.keep_painted = true;
+        assert!(h.app.ffmpeg_missing(Then::Save));
+        h.until(|app| app.ffmpeg_ask.as_ref().is_some_and(|a| !a.waits), "the window opened");
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(h.visible(&h.app.i18n.t("ffmpeg-ask-title")), "the window is not shown");
+        h.key(egui::Key::Escape);
+        assert!(h.app.ffmpeg_ask.is_none(), "Esc did not close it");
     }
 }

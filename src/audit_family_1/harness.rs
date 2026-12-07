@@ -81,6 +81,12 @@ pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], p
 /// is looked for once per process, so the child is the first to ask (#398).
 #[cfg(unix)]
 pub(crate) fn own_folder_with_slow_ffmpeg(name: &str) -> bool {
+    own_folder_with_ffmpeg(name, "exec sleep 30")
+}
+
+/// `own_folder`, with an `ffmpeg` first in `PATH` that is the shell `script`.
+#[cfg(unix)]
+pub(crate) fn own_folder_with_ffmpeg(name: &str, script: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     if std::env::var_os("AUDIT_ENV").is_some() {
         return false;
@@ -88,7 +94,7 @@ pub(crate) fn own_folder_with_slow_ffmpeg(name: &str) -> bool {
     let dir = std::env::temp_dir().join(format!("eyecansee-slow-ffmpeg-{}-{}", std::process::id(), name.replace("::", "-")));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("ffmpeg");
-    std::fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let old = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&old))).unwrap();

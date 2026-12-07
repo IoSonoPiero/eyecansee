@@ -123,7 +123,11 @@ pub fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.weak(t("opt-engine-restart"));
     ui.add_space(8.0);
     ui.label(i18n.t_args("opt-engine-mpv", &[("what", &status_text(i18n, &crate::mpv::status()))]));
-    ui.label(i18n.t_args("opt-engine-ffmpeg", &[("what", &status_text(i18n, &crate::ffmpeg::status()))]));
+    // The system's FFmpeg is looked for in the background: its line comes once it is known (#398).
+    let repaint = ui.ctx().clone();
+    if crate::ffmpeg::system_known(move || repaint.request_repaint()) {
+        ui.label(i18n.t_args("opt-engine-ffmpeg", &[("what", &status_text(i18n, &crate::ffmpeg::status()))]));
+    }
 }
 
 pub fn status_text(i18n: &I18n, status: &Status) -> String {
@@ -219,5 +223,30 @@ mod tests {
             assert_eq!(choice(), c);
         }
         set_choice(SystemIfRecent);
+    }
+
+    /// FQ1 (#398): Options > Video said which FFmpeg is used by running `ffmpeg -decoders` on the
+    /// thread of the window. It is looked for in the background (a fake `ffmpeg` that sleeps): the
+    /// FFmpeg line comes once it is known, the page opens at once.
+    #[test]
+    #[cfg(unix)]
+    fn options_video_waits_for_no_ffmpeg() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
+        if own_folder_with_slow_ffmpeg("engine::tests::options_video_waits_for_no_ffmpeg") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-options-video", &["a.png"]));
+        h.keep_painted = true;
+        crate::ffmpeg::WAITED.with(|w| w.set(0));
+        let start = std::time::Instant::now();
+        (h.app.options, h.app.options_tab) = (true, crate::OptTab::Video);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+        assert!(start.elapsed() < std::time::Duration::from_secs(4), "Options > Video open in {:?}", start.elapsed());
+        assert!(h.visible(&h.app.i18n.t("opt-engine")), "the page is not shown");
+        let line = h.app.i18n.t_args("opt-engine-ffmpeg", &[("what", "")]);
+        assert!(!h.painted.iter().any(|(t, _)| t.starts_with(line.trim_end())), "the FFmpeg line before FFmpeg was known");
     }
 }

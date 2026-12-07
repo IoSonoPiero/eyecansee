@@ -89,6 +89,12 @@ pub(crate) fn system_known(done: impl FnOnce() + Send + 'static) -> bool {
     false
 }
 
+/// `system_known`, without starting the lookup: for `App::ffmpeg_missing`, which has no window to
+/// repaint; its window starts it (`ffmpeg_window`).
+pub(crate) fn system_looked_up() -> bool {
+    SYSTEM.get().is_some()
+}
+
 #[cfg(test)]
 thread_local! {
     /// The times `system` was asked for on this thread (#398).

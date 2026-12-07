@@ -19,7 +19,7 @@ mod system;
 pub(crate) use system::WAITED;
 #[cfg(test)]
 use system::{MIN_VERSION, parse_version, system, version_text};
-pub(crate) use system::{downloaded, system_known, system_path};
+pub(crate) use system::{downloaded, system_known, system_looked_up, system_path};
 pub use system::{copier, program, status};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

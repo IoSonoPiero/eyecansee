@@ -274,9 +274,15 @@ impl Tab {
             self.rows = None;
         }
         self.running = running;
-        let rows = self.rows.get_or_insert_with(list);
         ui.add(egui::Label::new(i18n.t("opt-addons-text")).wrap());
         ui.add_space(8.0);
+        // Where FFmpeg is (`list`) waits for the system's: looked for in the background (#398).
+        let repaint = ui.ctx().clone();
+        if self.rows.is_none() && !crate::ffmpeg::system_known(move || repaint.request_repaint()) {
+            ui.spinner();
+            return None;
+        }
+        let rows = self.rows.get_or_insert_with(list);
         let mut pressed = None;
         // The page is as tall as every tab's: rows past its bottom (four on Windows, #389) are
         // reached by scrolling, with a bar that shows it without the pointer over it.
@@ -427,6 +433,29 @@ mod older_tests {
             let text = crate::i18n::I18n::new(lang).t("addon-older");
             assert!(text.contains(said), "{lang}: {text}");
         }
+    }
+
+    /// FQ1 (#398): Options > Add-ons read where FFmpeg is (`list`) by running `ffmpeg -decoders`
+    /// on the thread of the window. It is looked for in the background (a fake `ffmpeg` that
+    /// sleeps): the tab opens at once, its rows come once it is known.
+    #[test]
+    #[cfg(unix)]
+    fn addons_tab_waits_for_no_ffmpeg() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
+        if own_folder_with_slow_ffmpeg("addons_ui::older_tests::addons_tab_waits_for_no_ffmpeg") {
+            return;
+        }
+        let mut h = Harness::new(&folder("fq1-addons", &["a.png"]));
+        h.keep_painted = true;
+        crate::ffmpeg::WAITED.with(|w| w.set(0));
+        let start = std::time::Instant::now();
+        (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+        assert!(start.elapsed() < std::time::Duration::from_secs(4), "Options > Add-ons open in {:?}", start.elapsed());
+        assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
     }
 }
 
