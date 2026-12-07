@@ -159,6 +159,36 @@ mod tests {
         assert_eq!((found.1, found.2, found.3), (1, Ok(()), 1), "(read again once, then from memory; 11 s later, read again)");
     }
 
+    /// 212C (P2 of 7/12, Redmi Note 9 Pro, then measured on it the same day): a file made on the
+    /// phone while a file is being written to it sends no event that comes (4 uploads of 21 MB,
+    /// `VIDEO-39.WEBM` made by adb during the second: no event, then or 3 s later; one made after
+    /// them: told at once), though a listing shows it. A folder the paste made stayed read whole
+    /// for the whole paste, and `video-39.webm` was written over that file (Android takes them for
+    /// one). With the events on too, a folder read whole holds for a short while only
+    /// (`still_whole`), then it is read again: once, not once a file.
+    #[test]
+    fn i212c_with_events_on_a_folder_holds_for_a_short_while() {
+        let _one = TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let phone_dir = Virtual::new("i212c", &[("phone/Download/a.txt", "a")]);
+        let phone = Phone::new(&phone_dir.serial);
+        let made = "Internal storage/Download/prova-212/";
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (soon, later, reads) = rt.block_on(async {
+            // As the paste: the folder made, read whole and empty; the events are on.
+            phone.create_dir(made).await.unwrap();
+            reads_of(made);
+            std::fs::write(phone_dir.root.join("phone/Download/prova-212/VIDEO-39.WEBM"), "x").unwrap();
+            let soon = (phone.still_free(&format!("{made}video-38.webm")).await, reads_of(made));
+            phone.read_at.lock().unwrap().get_mut(made).unwrap().0 = Instant::now().checked_sub(Duration::from_secs(11)).expect("a clock that old");
+            let later = phone.still_free(&format!("{made}video-39.webm")).await;
+            (soon, later, (reads_of(made), phone.still_free(&format!("{made}video-40.webm")).await, reads_of(made)))
+        });
+        drop((phone, rt));
+        assert_eq!(soon, (Ok(()), 0), "just made: from memory");
+        assert_eq!(later, Err(("error-exists", "video-39.webm".to_string())), "11 s later: read again");
+        assert_eq!(reads, (1, Ok(()), 0), "(read once, then from memory again)");
+    }
+
     /// #422, the cost: a paste of 20 files from this computer into a phone folder that tells its
     /// changes (every Android phone) reads that folder as many times as before the fix.
     #[test]
