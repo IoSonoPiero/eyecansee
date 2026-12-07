@@ -702,6 +702,13 @@ mod tests {
     /// The save into a folder without write permission, as the user saw it (2026-11-10).
     const DENIED: &str = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: prove/sola-lettura/Orchid (modificata).jpg, size: 2392621, written: 0 } => permission denied, source: Permission denied (os error 13)";
 
+    /// A full disk as the system says it, with its own code: Linux's ENOSPC (28); Windows'
+    /// ERROR_DISK_FULL (112, `ErrorKind::StorageFull`), where 28 is ERROR_OUT_OF_PAPER.
+    #[cfg(not(windows))]
+    const FULL: &str = "No space left on device (os error 28)";
+    #[cfg(windows)]
+    const FULL: &str = "There is not enough space on the disk. (os error 112)";
+
     #[test]
     fn opendal_permission() {
         assert_eq!(recognise(DENIED), Some((Kind::Denied, Some("Orchid (modificata).jpg".into()))));
@@ -735,6 +742,19 @@ mod tests {
             let t = format!("replace, context: {{ path: a.jpg }} => in use (os error {code})");
             assert_eq!(recognise(&t), Some((Kind::InUse, Some("a.jpg".into()))), "{code}");
         }
+    }
+
+    /// A full disk as Windows says it: ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39), the
+    /// two codes Rust calls `StorageFull`; 28 is ERROR_OUT_OF_PAPER there, not a full disk.
+    #[cfg(windows)]
+    #[test]
+    fn windows_disk_full() {
+        assert_eq!(recognise(FULL), Some((Kind::NoSpace, None)));
+        // OpenDAL's words around it written as in `system_codes_first`, not seen on Windows.
+        let full = "Unexpected (temporary) at write, context: { service: fs, path: a/b.jpg } => no storage space, source: There is not enough space on the disk. (os error 112)";
+        assert_eq!(recognise(full), Some((Kind::NoSpace, Some("b.jpg".into()))));
+        assert_eq!(recognise("write => (os error 39)"), Some((Kind::NoSpace, None)));
+        assert_eq!(recognise("No space left on device (os error 28)"), None);
     }
 
     /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21), with the error as the
@@ -878,7 +898,7 @@ mod tests {
             (it.error(id, &detail), it.error_md(id, &detail))
         };
         let cases = [
-            ("a.png", "No space left on device (os error 28)", "a.png: sul disco non c'è più spazio"),
+            ("a.png", FULL, "a.png: sul disco non c'è più spazio"),
             ("clip: 1.mp4", "Permission denied (os error 13)", "clip: 1.mp4: accesso negato"),
             ("b.jpg", "PermissionDenied (permanent) at write, context: { service: fs, path: x/b.jpg } => permission denied", "b.jpg: accesso negato"),
             ("c.mp4", "Error opening output file /tmp/x.mkv.", "c.mp4: errore imprevisto"),
@@ -894,12 +914,12 @@ mod tests {
             assert_eq!(shown(name, e), (want.to_string(), md(want)), "{name} {e}");
         }
         let en = I18n::new("en");
-        let (id, detail) = job_failed("a.png", "No space left on device (os error 28)");
+        let (id, detail) = job_failed("a.png", FULL);
         assert_eq!(en.error(id, &detail), "a.png: no space left on the disk");
         let (id, detail) = job_failed("c.mp4", "Conversion failed!");
         assert_eq!(en.error(id, &detail), "c.mp4: unexpected error");
         // As it was sent before: the kind recognised, the name lost.
-        assert!(!it.error("batch-failed", "a.png: No space left on device (os error 28)").contains("a.png"));
+        assert!(!it.error("batch-failed", &format!("a.png: {FULL}")).contains("a.png"));
     }
 
     /// Convert…'s preview that could not be made (Piero, 7/12, 17:42): ours and a refusal of the
@@ -909,7 +929,7 @@ mod tests {
         let it = I18n::new("it");
         let shown = |e: &str| it.told_plainly("convert-error", e, "convert-error-other");
         assert_eq!(shown(&said(crate::heic_write::NO_FFMPEG, "")), "Impossibile convertire: Nessun FFmpeg su questo computer sa salvare in HEIC.");
-        assert_eq!(shown("No space left on device (os error 28)"), "Impossibile convertire: sul disco non c'è più spazio");
+        assert_eq!(shown(FULL), "Impossibile convertire: sul disco non c'è più spazio");
         assert_eq!(shown("VP8_ENC_ERROR_BAD_DIMENSION"), "Impossibile convertire l'immagine in questo formato.");
         assert_eq!(I18n::new("en").told_plainly("convert-error", "Format error encoding Tiff", "convert-error-other"), "The image cannot be converted to this format.");
     }
