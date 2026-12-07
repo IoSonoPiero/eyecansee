@@ -97,7 +97,7 @@ mod tests {
         let phone = Phone::new("eyecansee-test-no-phone");
         let known = ["S/DCIM/a.jpg", "S/DCIM/b.jpg", "S/Pictures/", "S/Pictures/B.JPG", "S/Pictures/old/"];
         phone.handles.lock().unwrap().extend(known.iter().enumerate().map(|(i, p)| (p.to_string(), ObjectHandle(i as u64 + 1))));
-        phone.complete.lock().unwrap().insert("S/Pictures/".to_string());
+        phone.read_whole("S/Pictures/", std::time::Duration::ZERO);
         super::super::cache::LISTED.with(|n| n.set(0));
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let clash = |path: &str, dir: &str| rt.block_on(phone.clash(path, dir));

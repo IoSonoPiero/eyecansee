@@ -1,19 +1,18 @@
 //! How long a folder of a phone stays "read whole" (`Phone::complete`), so that a paste checks there
 //! whether a name is still free without listing the folder for every file (#90). The memory holds
 //! only while the phone tells what changes on it (`events.rs`): after a silence of its events
-//! (`Quiet`) a folder is read again, and on a phone that tells nothing a folder read whole stays so
-//! only for a short while (#422).
+//! (`Quiet`) a folder is read again (#422). And a folder read whole stays so only for a short
+//! while, events or not: a change made on the phone while a file is written to it may tell
+//! nothing (Redmi Note 9 Pro, 7/12; 212C).
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use super::Phone;
 
-/// How long at least a folder read whole stays so on a phone that tells no changes.
+/// How long at least a folder read whole stays so.
 const UNTOLD_WHOLE: Duration = Duration::from_secs(10);
 
-/// Whether a folder of a phone that tells no changes, read whole `age` ago by a listing that took
-/// `took`, still counts as read whole: for 10 s, and for at least ten times its listing, so that
+/// Whether a folder read whole `age` ago by a listing that took `took` still counts as read whole: for 10 s, and for at least ten times its listing, so that
 /// reading it again takes at most a tenth of a paste.
 fn still_whole(age: Duration, took: Duration) -> bool {
     age < UNTOLD_WHOLE.max(took.saturating_mul(10))
@@ -27,16 +26,15 @@ impl Phone {
     }
 
     /// Whether `dir` is read whole, once the objects added meanwhile are told from ours (`settle`):
-    /// while the phone tells its changes, until one says otherwise; on a phone that tells none,
-    /// only shortly after its listing (`still_whole`).
+    /// until a change told says otherwise, and only shortly after its listing (`still_whole`), also
+    /// while the phone tells its changes (212C).
     pub(super) fn whole(&self, dir: &str) -> bool {
         self.settle();
         let mut complete = self.complete.lock().unwrap();
         if !complete.contains(dir) {
             return false;
         }
-        let untold = self.untold.load(Ordering::Relaxed);
-        let fresh = !untold || self.read_at.lock().unwrap().get(dir).is_some_and(|(at, took)| still_whole(at.elapsed(), *took));
+        let fresh = self.read_at.lock().unwrap().get(dir).is_some_and(|(at, took)| still_whole(at.elapsed(), *took));
         if !fresh {
             complete.remove(dir);
         }
@@ -81,8 +79,9 @@ mod tests {
         }
     }
 
-    /// #422: on a phone that tells no changes (no events, or their task ended) a folder read whole
-    /// stays so for 10 s, or ten times its listing if that is longer; then it is read again.
+    /// #422: on a phone that tells no changes (no events, or their task ended), and since 212C on
+    /// one that tells them too, a folder read whole stays so for 10 s, or ten times its listing if
+    /// that is longer; then it is read again.
     #[test]
     fn i422_without_events_a_folder_holds_for_a_short_while() {
         let s = Duration::from_secs;
@@ -94,9 +93,7 @@ mod tests {
         let ago = |secs| (Instant::now().checked_sub(s(secs)).expect("a clock that old"), Duration::from_millis(70));
         phone.complete.lock().unwrap().extend(["S/old/", "S/new/"].map(String::from));
         phone.read_at.lock().unwrap().extend([("S/old/".to_string(), ago(11)), ("S/new/".to_string(), ago(1))]);
-        assert!(phone.whole("S/old/") && phone.whole("S/new/"), "events on: both hold");
-        phone.untold.store(true, Ordering::Relaxed);
-        assert_eq!((phone.whole("S/old/"), phone.whole("S/new/")), (false, true), "events off: (old, new)");
+        assert_eq!((phone.whole("S/old/"), phone.whole("S/new/")), (false, true), "(old, new)");
         assert!(!phone.complete.lock().unwrap().contains("S/old/"), "the old one is read again at its next use");
     }
 
