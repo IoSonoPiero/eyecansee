@@ -12,8 +12,8 @@ video-no-mpv = Per i video manca libmpv: installa mpv-libs (Fedora), libmpv2 (De
 video-component-title = Motore video
 video-component-restart-needed = Il motore video è scaricato, ma non è stato possibile avviarlo. Di solito basta riavviare EyeCanSee.
 video-component-restart = Riavvia EyeCanSee
-video-component-ask = Per guardare i video EyeCanSee ha bisogno del motore video (mpv), da scaricare una volta sola: { $size }.
-video-component-ask-update = Il motore video scaricato è di una versione precedente: aggiornalo per guardare i video ({ $size }).
+video-component-ask = Per guardare i video serve il motore video, da scaricare una volta sola: { $size }.
+video-component-ask-update = Il motore video che hai è vecchio: aggiornalo per guardare i video ({ $size }).
 video-component-button = Scarica il motore video ({ $size })
 video-component-update-button = Aggiorna il motore video ({ $size })
 video-copying = Lettura dal telefono: { $done } di { $total }
@@ -920,7 +920,8 @@ opt-log-private = Il registro contiene i nomi delle cartelle e dei file che apri
 opt-log-variable = La variabile d'ambiente EYECANSEE_LOG è impostata: decide lei dove va il registro, e questo interruttore non ha effetto.
 opt-log-now = Questa sessione scrive il registro in { $file }
 opt-log-folder = Apri la cartella dei registri
-opt-addons-text = Parti di EyeCanSee che si scaricano solo se le vuoi. Ognuna viene proposta anche la prima volta che serve.
+opt-addons-text = Si scaricano solo se li vuoi.
+    Ognuno ti viene proposto anche quando serve.
 opt-under-thumbs = Sotto le miniature
 opt-under-thumbs-hint = I dati scelti vanno su una riga sotto il nome. Con le miniature piccole resta solo il nome.
 opt-under-name = Nome
@@ -1242,14 +1243,14 @@ model-export-left-out-why = { $n ->
    *[other] Hanno più di 64 immagini: EyeCanSee legge le prime 64, e salva quelle.
 }
 model-export-solids-heading = { $n ->
-    [one] 1 modello esportato con i suoi punti e le sue linee come piccoli solidi:
-   *[other] { $n } modelli esportati con i loro punti e le loro linee come piccoli solidi:
+    [one] 1 modello esportato con punti e linee trasformati in triangoli:
+   *[other] { $n } modelli esportati con punti e linee trasformati in triangoli:
 }
 model-export-solids-why = { $n ->
-    [one] EyeCanSee disegna punti e linee come piccoli solidi, e li salva così: ognuno diventa qualche triangolo.
-        I programmi per le nuvole di punti non lo leggono più come una nuvola.
-   *[other] EyeCanSee disegna punti e linee come piccoli solidi, e li salva così: ognuno diventa qualche triangolo.
-        I programmi per le nuvole di punti non li leggono più come nuvole.
+    [one] Nel file nuovo, al posto di ogni punto e di ogni linea c'è una piccola forma fatta di triangoli.
+        Si vede come prima, ma un programma per le nuvole di punti non lo apre più come una nuvola.
+   *[other] Nei file nuovi, al posto di ogni punto e di ogni linea c'è una piccola forma fatta di triangoli.
+        Si vedono come prima, ma un programma per le nuvole di punti non li apre più come nuvole.
 }
 model-export-running = Esportazione dei modelli 3D
 model-export-counts = Modello { $n } di { $total }
@@ -1332,15 +1333,15 @@ hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la propo
 keys-double-grid = torna alla griglia
 keys-double-full = entra ed esce dallo schermo intero
 cad-engine-title = Motore CAD
-cad-engine-ask = Per aprire i modelli STEP, IGES e BREP dei programmi CAD EyeCanSee ha bisogno del motore CAD (Open CASCADE), da scaricare una volta sola: { $size }.
-cad-engine-ask-update = Il motore CAD scaricato è di una versione precedente: aggiornalo per aprire i modelli STEP, IGES e BREP ({ $size }).
+cad-engine-ask = Per aprire i modelli CAD (STEP, IGES, BREP) serve il motore CAD, da scaricare una volta sola: { $size }.
+cad-engine-ask-update = Il motore CAD che hai è vecchio: aggiornalo per aprire i modelli STEP, IGES e BREP ({ $size }).
 cad-engine-button = Scarica il motore CAD ({ $size })
 cad-engine-update-button = Aggiorna il motore CAD ({ $size })
 cad-engine-missing = Manca il motore CAD.
 cad-engine-missing-brief = manca il motore CAD
 pdf-engine-missing = Manca il motore PDF.
 magick-ask = Per aprire questo file servono i formati aggiuntivi, da scaricare una volta sola: { $size }.
-magick-ask-update = I formati aggiuntivi scaricati sono di una versione precedente: aggiornali per aprire questo file ({ $size }).
+magick-ask-update = I formati aggiuntivi che hai sono vecchi: aggiornali per aprire questo file ({ $size }).
 magick-button = Scarica i formati aggiuntivi ({ $size })
 magick-update-button = Aggiorna i formati aggiuntivi ({ $size })
 magick-missing = Mancano i formati aggiuntivi.
@@ -1348,48 +1349,51 @@ magick-missing-brief = mancano i formati aggiuntivi
 addon-video = Motore video
 addon-video-about = Riproduce video e file audio.
 addon-ffmpeg = FFmpeg
-addon-ffmpeg-about = Converte i video, salva quelli ruotati e salva le foto in HEIC.
+addon-ffmpeg-about = Converte i video, salva i video ruotati e le foto in HEIC.
 addon-cad = Motore CAD
-addon-cad-about = Apre i modelli STEP, IGES e BREP dei programmi CAD.
+addon-cad-about = Apre i modelli 3D dei programmi CAD (STEP, IGES, BREP).
 addon-magick = Formati aggiuntivi
-addon-magick-about = Apre altri formati, come PSB (Photoshop di grandi dimensioni), XCF (GIMP) e DPX.
+addon-magick-about = Apre formati meno comuni, come PSB (Photoshop) e XCF (GIMP).
 # PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
 addon-pdf = Motore PDF
 addon-pdf-about = Mostra le pagine dei documenti PDF.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
-pdf-engine-ask = Per mostrare le pagine dei documenti PDF EyeCanSee ha bisogno del motore PDF, da scaricare una volta sola: { $size }.
-pdf-engine-download = Scarica il motore PDF
+pdf-engine-title = Motore PDF
+pdf-engine-ask = Per vedere i documenti PDF serve il motore PDF, da scaricare una volta sola: { $size }.
+pdf-engine-ask-update = Il motore PDF che hai è vecchio: aggiornalo per vedere i documenti PDF ({ $size }).
+pdf-engine-button = Scarica il motore PDF ({ $size })
+pdf-engine-update-button = Aggiorna il motore PDF ({ $size })
 addon-download = Scarica
 addon-update = Aggiorna
 addon-downloaded = Scaricato.
-addon-older = La versione scaricata è precedente: finché non la aggiorni non viene usata.
+addon-older = Hai una versione vecchia: finché non la aggiorni non viene usata.
 addon-on-system = Già presente su questo computer: { $version }.
-addon-system-only = Non scaricato: in Strumenti > Opzioni… > Video è scelto di usare solo quello del sistema.
+addon-system-only = Non si scarica: in Opzioni > Video hai scelto "Sempre di sistema".
 first-start-welcome = Benvenuto in EyeCanSee
 first-start-welcome-text = Scegli la lingua e i colori.
 first-start-welcome-later = In Strumenti > Opzioni… puoi cambiarli quando vuoi.
 first-start-addons = Componenti aggiuntivi
-first-start-addons-text = Queste parti sono grandi e non servono a tutti.
-    Spunta quelle che vuoi scaricare adesso.
-first-start-addons-later = Le altre vengono proposte la prima volta che servono.
-    Sono sempre in Strumenti > Opzioni… > Componenti aggiuntivi.
+first-start-addons-text = Sono grandi e non servono a tutti.
+    Spunta quelli che vuoi scaricare adesso.
+first-start-addons-later = Gli altri ti vengono proposti quando servono.
+    Li trovi tutti in Strumenti > Opzioni… > Componenti aggiuntivi.
 first-start-addons-why = { $what ->
     [update] { $n ->
-        [one] Questa versione di EyeCanSee usa una versione nuova di un componente che hai scaricato.
+        [one] C'è una versione nuova di un componente che hai scaricato.
             Spuntalo se vuoi aggiornarlo adesso.
-       *[other] Questa versione di EyeCanSee usa versioni nuove di { $n } componenti che hai scaricato.
+       *[other] Ci sono versioni nuove di { $n } componenti che hai scaricato.
             Spunta quelli che vuoi aggiornare adesso.
     }
-    [both] Questa versione di EyeCanSee porta componenti aggiuntivi nuovi e versioni nuove di quelli che hai scaricato.
+    [both] Ci sono componenti nuovi, e versioni nuove di quelli che hai scaricato.
         Spunta quelli che vuoi scaricare adesso.
    *[new] { $n ->
-        [one] Questa versione di EyeCanSee porta un componente aggiuntivo nuovo.
+        [one] C'è un componente nuovo.
             Spuntalo se vuoi scaricarlo adesso.
-       *[other] Questa versione di EyeCanSee porta { $n } componenti aggiuntivi nuovi.
+       *[other] Ci sono { $n } componenti nuovi.
             Spunta quelli che vuoi scaricare adesso.
     }
 }
-first-start-addons-alone-later = Tutti i componenti aggiuntivi sono sempre in Strumenti > Opzioni… > Componenti aggiuntivi.
+first-start-addons-alone-later = Trovi tutti i componenti in Strumenti > Opzioni… > Componenti aggiuntivi.
 first-start-count = { $n } di { $of }
 first-start-back = Indietro
 first-start-next = Avanti
@@ -2593,7 +2597,7 @@ batch-video-small = File piccolo
 batch-video-audio = Mantieni l'audio
 batch-video-meta = Mantieni i metadati (data, posizione, fotocamera)
 batch-video-checking = Controllo quali codificatori funzionano su questo computer…
-batch-video-need-ffmpeg = Per convertire i video EyeCanSee ha bisogno di FFmpeg, che su questo computer non c'è, da scaricare una volta sola: { $size }.
+batch-video-need-ffmpeg = Per convertire i video serve FFmpeg, da scaricare una volta sola: { $size }.
 batch-video-download = Scarica FFmpeg ({ $size })
 batch-video-update = Aggiorna FFmpeg ({ $size })
 batch-video-better-ffmpeg = Qui l'FFmpeg di sistema lascia al processore una parte del lavoro della scheda video. Quello che scarica EyeCanSee ({ $size }) lo lascia alla scheda.

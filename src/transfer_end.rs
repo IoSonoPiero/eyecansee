@@ -532,11 +532,11 @@ mod tests {
         use super::{Done, ended_lines};
         let said = |lang: &str, d: Done| plain(&ended_lines(&crate::i18n::I18n::new(lang), &d, "/to/"));
         let copy = Done { files: 3, bytes: 3 << 20, secs: 30.0, ..Done::default() };
-        assert_eq!(said("en", copy), "3 files copied to /to/.\n3.0 MB in 30 s, 102 KB/s on average.");
-        assert_eq!(said("it", copy), "3 file copiati in /to/.\n3,0 MB in 30 s, in media 102 KB/s.");
+        assert_eq!(said("en", copy), "3 files copied to /to/.\n3.0\u{a0}MB in 30 s, 102\u{a0}KB/s on average.");
+        assert_eq!(said("it", copy), "3 file copiati in /to/.\n3,0\u{a0}MB in 30 s, in media 102\u{a0}KB/s.");
         let one = Done { cut: true, files: 1, bytes: 1 << 30, secs: 75.4, ..Done::default() };
-        assert_eq!(said("en", one), "1 file moved to /to/.\n1.0 GB in 1 min 15 s, 13.6 MB/s on average.");
-        assert_eq!(said("it", one), "1 file spostato in /to/.\n1,0 GB in 1 min 15 s, in media 13,6 MB/s.");
+        assert_eq!(said("en", one), "1 file moved to /to/.\n1.0\u{a0}GB in 1 min 15 s, 13.6\u{a0}MB/s on average.");
+        assert_eq!(said("it", one), "1 file spostato in /to/.\n1,0\u{a0}GB in 1 min 15 s, in media 13,6\u{a0}MB/s.");
         let folders = Done { cut: true, folders: 2, ..Done::default() };
         assert_eq!(said("en", folders), "2 folders moved to /to/.");
         assert_eq!(said("it", folders), "2 cartelle spostate in /to/.");
@@ -584,7 +584,7 @@ mod tests {
         let p = two_of_three();
         *p.failed.lock().unwrap() = vec![("a/c.jpg".to_string(), ("error-detail", "timeout".to_string()))];
         let n = super::transfer_notice(&crate::i18n::I18n::new("en"), false, "/in/", &Ok(()), &p).unwrap();
-        assert!(plain(&n.text).starts_with("2 files copied to /in/.\n2.0 MB in "), "{}", n.text);
+        assert!(plain(&n.text).starts_with("2 files copied to /in/.\n2.0\u{a0}MB in "), "{}", n.text);
         assert!(plain(&n.text).contains("/s on average.\n\n1 file not read:\n"), "{}", n.text);
         assert!(n.text.starts_with(&format!("**2 files** copied to **{}**", md("/in/"))), "{}", n.text);
         // Stopped at an error: the files done before it, and why (audit F.6 (b) of 27/11).

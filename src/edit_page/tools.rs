@@ -538,8 +538,8 @@ mod tests {
         let bytes = 41 * 1_048_576 / 2;
         let en = copy_too_large(&I18n::new("en"), bytes);
         let it = copy_too_large(&I18n::new("it"), bytes);
-        assert!(en.contains("(20.5 MB, at most 16 MB)"), "{en}");
-        assert!(it.contains("(20,5 MB, massimo 16 MB)"), "{it}");
+        assert!(en.contains("(20.5\u{a0}MB, at most 16 MB)"), "{en}");
+        assert!(it.contains("(20,5\u{a0}MB, massimo 16 MB)"), "{it}");
     }
 
     /// The warning that Blur and Pixelate are no cover is in both languages.

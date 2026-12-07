@@ -685,7 +685,9 @@ mod tests {
     #[test]
     fn sizes_in_the_guide_are_the_ones_shown() {
         let (os, i18n) = (if cfg!(windows) { "Windows" } else { "Linux" }, crate::i18n::I18n::new);
-        let said = |lang: &str, c: Option<super::Component>, on: &str| format!("{} {on} {os}", crate::human::size(&i18n(lang), c.unwrap().size));
+        // The pages have a plain space where the program keeps number and unit together (CAC).
+        let shown = |lang: &str, c: Option<super::Component>| crate::human::size(&i18n(lang), c.unwrap().size).replace(crate::human::NBSP, " ");
+        let said = |lang: &str, c: Option<super::Component>, on: &str| format!("{} {on} {os}", shown(lang, c));
         for (page, text) in [("README.md", include_str!("../README.md")), ("docs/video-formats.md", include_str!("../docs/video-formats.md"))] {
             assert!(text.contains(&said("en", super::FFMPEG, "on")), "{page}: FFmpeg is {}", said("en", super::FFMPEG, "on"));
         }
@@ -694,7 +696,7 @@ mod tests {
         let engine = said("it", super::OCCT, "su");
         assert!(include_str!("../docs/help/it/formats.md").contains(&engine), "it/formats.md: the CAD engine is {engine}");
         #[cfg(not(windows))]
-        assert!(include_str!("../README.md").contains(&format!("its video engine ({})", crate::human::size(&i18n("en"), super::VIDEO.unwrap().size))));
+        assert!(include_str!("../README.md").contains(&format!("its video engine ({})", shown("en", super::VIDEO))));
     }
 
     /// Piero, 23/11/2026: with an older version downloaded, the buttons say Update, not Download;
@@ -713,12 +715,12 @@ mod tests {
     }
 
     /// Audit C.6: next to an Update button the line above it says the engine is there but older,
-    /// not "downloaded once"; the same `button_id` picks it (`video.rs`, `cad_engine.rs`).
+    /// not "downloaded once"; the same `button_id` picks it (`video.rs`, `cad_engine.rs`, `pdf_view.rs`).
     #[test]
     fn update_has_its_own_line() {
         for (lang, ftl, once) in [("en", include_str!("../locales/en.ftl"), "once"), ("it", include_str!("../locales/it.ftl"), "una volta")] {
             let text = |id: &str| ftl.lines().find_map(|l| l.strip_prefix(&format!("{id} = "))).map(str::to_owned);
-            for (download, update) in [("video-component-ask", "video-component-ask-update"), ("cad-engine-ask", "cad-engine-ask-update")] {
+            for (download, update) in [("video-component-ask", "video-component-ask-update"), ("cad-engine-ask", "cad-engine-ask-update"), ("pdf-engine-ask", "pdf-engine-ask-update")] {
                 assert!(text(download).is_some(), "{lang}: {download}");
                 let line = text(update).unwrap_or_else(|| panic!("{lang}: no {update}"));
                 assert!(!line.contains(once) && line.contains("{ $size }"), "{lang}: {update} = {line}");

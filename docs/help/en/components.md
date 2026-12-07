@@ -1,6 +1,6 @@
 # Add-ons
 
-Some parts of EyeCanSee are large and not everybody needs them, so they are not in the package: EyeCanSee downloads them the first time they are needed, once, after asking you.
+Some add-ons of EyeCanSee are large and not everybody needs them, so they are not in the package: EyeCanSee downloads them the first time they are needed, once, after asking you.
 
 ## The add-ons
 

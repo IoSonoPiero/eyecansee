@@ -600,14 +600,14 @@ mod tests {
         let f = crate::source::File { path: "DCIM/Camera/a rather long holiday name.jpg".into(), size: 4_089_123, modified: String::new() };
         let en = I18n::new("en");
         let row = |label: &str, value: &str| (label.to_string(), value.to_string());
-        assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9 MB (4,089,123 bytes)")]);
+        assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9\u{a0}MB (4,089,123 bytes)")]);
         let meta = Meta { fields: vec![(Group::Image, "meta-width", "4000".into()), (Group::Image, "meta-height", "3000".into())], gps: None };
         let it = I18n::new("it");
         let dated = crate::source::File { modified: "1776333600".into(), ..f };
         let rows = super::file_hint(&it, &dated, Some(&meta));
         assert_eq!(rows.len(), 4, "{rows:?}");
         assert_eq!(rows[0], row("Nome", "a rather long holiday name.jpg"));
-        assert_eq!(rows[1], row("Dimensione", "3,9 MB (4.089.123 byte)"));
+        assert_eq!(rows[1], row("Dimensione", "3,9\u{a0}MB (4.089.123 byte)"));
         assert!(rows[2].0 == "Data del file" && rows[2].1.contains("/2026 "), "{:?}", rows[2]);
         assert_eq!(rows[3], row("Pixel", "4000 × 3000 px"));
     }

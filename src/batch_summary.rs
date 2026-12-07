@@ -271,7 +271,7 @@ mod tests {
         let i18n = I18n::new("en");
         let s = summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), "/p/converted".into());
         assert_eq!(s.title, "Convert");
-        assert_eq!(s.text, "**3 files** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0 MB before, 1.0 MB after (25%).");
+        assert_eq!(s.text, "**3 files** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         assert_eq!(s.open.as_deref(), Some("/p/converted"));
         let failed = [("skip-not-picture", "a.txt".to_string())];
         let s = summary(&i18n, "batch-title", &outcome(&failed, 1, 5, 9), String::new());
@@ -282,9 +282,9 @@ mod tests {
         let s = summary(&i18n, "batch-title", &outcome(&[], 0, 0, 0), String::new());
         assert!(s.text.starts_with("No file was saved.\n\n"), "{}", s.text);
         // Nothing left out: Copy takes the text as it reads.
-        assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0 MB before, 1.0 MB after (25%).");
+        assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         let it = summary(&I18n::new("it"), "batch-title", &outcome(&[], 2, 2, 2), String::new());
-        assert!(it.text.starts_with("**2 file** salvati in **\\/p\\/converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0 MB prima, 1,0 MB dopo (25%)."), "{}", it.text);
+        assert!(it.text.starts_with("**2 file** salvati in **\\/p\\/converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0\u{a0}MB prima, 1,0\u{a0}MB dopo (25%)."), "{}", it.text);
     }
 
     /// The files that do not decode, as Convert… leaves them out, in the order of their names: a

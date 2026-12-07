@@ -665,12 +665,12 @@ mod tests {
         let none: crate::model::Sibling = &|_| None;
         assert_eq!(crate::decode::decode_full_noted(&glb, "a.glb", none).unwrap_err(), e);
         assert_eq!(crate::model_export::export_file(&glb, "a.glb", none, crate::model_export::Kind::Stl, &|_| true, &crate::model_export::Beside { stem: "b", free: &|n| n.to_string() }).unwrap_err(), e);
-        assert_eq!(en, "The file is incomplete: it should be 12.4 MB but it is 3.1 MB.\nPerhaps the download or the copy stopped: try downloading or copying it again.");
-        assert_eq!(it, "Il file è incompleto: dovrebbe essere di 12,4 MB ma è di 3,1 MB.\nForse lo scaricamento o la copia si è interrotta: prova a scaricarlo o copiarlo di nuovo.");
-        assert_eq!(converted(&glb, "a b.glb"), "The file is incomplete (a b.glb): it should be 12.4 MB but it is 3.1 MB.\nPerhaps the download or the copy stopped: try downloading or copying it again.");
+        assert_eq!(en, "The file is incomplete: it should be 12.4\u{a0}MB but it is 3.1\u{a0}MB.\nPerhaps the download or the copy stopped: try downloading or copying it again.");
+        assert_eq!(it, "Il file è incompleto: dovrebbe essere di 12,4\u{a0}MB ma è di 3,1\u{a0}MB.\nForse lo scaricamento o la copia si è interrotta: prova a scaricarlo o copiarlo di nuovo.");
+        assert_eq!(converted(&glb, "a b.glb"), "The file is incomplete (a b.glb): it should be 12.4\u{a0}MB but it is 3.1\u{a0}MB.\nPerhaps the download or the copy stopped: try downloading or copying it again.");
         let job = crate::batch::Job { format: Some(crate::encode::Format::Png), ..Default::default() };
         let (id, detail) = crate::batch::convert(&glb, "a.glb", &job).unwrap_err();
-        let sizes = crate::save_dialogs::md("it should be 12.4 MB but it is 3.1 MB");
+        let sizes = crate::save_dialogs::md("it should be 12.4\u{a0}MB but it is 3.1\u{a0}MB");
         assert!(crate::i18n::I18n::new("en").error_md(id, &detail).contains(&sizes));
     }
 

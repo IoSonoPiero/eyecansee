@@ -483,7 +483,7 @@ mod same_words_tests {
         let size = [("size", "1 MB"), ("found", "1"), ("required", "2"), ("missing", "HEVC")];
         for (lang, asks, again, folder) in [("en", "downloaded once: 1 MB.", "once (1 MB)", "data folder"), ("it", "da scaricare una volta sola: 1 MB.", "una volta sola (1 MB)", "cartella dei dati")] {
             let i18n = I18n::new(lang);
-            for id in ["video-component-ask", "cad-engine-ask", "magick-ask", "batch-video-need-ffmpeg"] {
+            for id in ["video-component-ask", "cad-engine-ask", "pdf-engine-ask", "magick-ask", "batch-video-need-ffmpeg"] {
                 let text = i18n.t_args(id, &size);
                 assert!(text.ends_with(asks), "{lang} {id}: {text}");
             }
@@ -498,14 +498,14 @@ mod same_words_tests {
     /// and FFmpeg's in Convert and FFmpeg needed too; the cards' own ids without it are gone.
     #[test]
     fn every_download_button_says_its_size() {
-        let ids = ["video-component-button", "video-component-update-button", "batch-video-download", "batch-video-update", "magick-button", "magick-update-button", "cad-engine-button", "cad-engine-update-button"];
+        let ids = ["video-component-button", "video-component-update-button", "batch-video-download", "batch-video-update", "magick-button", "magick-update-button", "cad-engine-button", "cad-engine-update-button", "pdf-engine-button", "pdf-engine-update-button"];
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
             for id in ids {
                 let text = i18n.t_args(id, &[("size", "1 MB")]);
                 assert!(text.ends_with("(1 MB)"), "{lang} {id}: {text}");
             }
-            for gone in ["video-component-download", "video-component-update", "cad-engine-download", "cad-engine-update"] {
+            for gone in ["video-component-download", "video-component-update", "cad-engine-download", "cad-engine-update", "pdf-engine-download"] {
                 assert_eq!(i18n.t(gone), gone, "{lang}");
             }
         }

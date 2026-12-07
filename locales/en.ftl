@@ -13,8 +13,8 @@ video-no-mpv = Videos need libmpv, which is missing: install mpv-libs (Fedora), 
 video-component-title = Video engine
 video-component-restart-needed = The video engine is downloaded, but it could not be started. Starting EyeCanSee again usually solves it.
 video-component-restart = Restart EyeCanSee
-video-component-ask = To play videos EyeCanSee needs the video engine (mpv), downloaded once: { $size }.
-video-component-ask-update = The downloaded video engine is from an earlier version: update it to play videos ({ $size }).
+video-component-ask = Playing videos needs the video engine, downloaded once: { $size }.
+video-component-ask-update = The video engine you have is an older version: update it to play videos ({ $size }).
 video-component-button = Download the video engine ({ $size })
 video-component-update-button = Update the video engine ({ $size })
 video-copying = Reading from the phone: { $done } of { $total }
@@ -922,7 +922,8 @@ opt-log-private = The log contains the names of the folders and files you open, 
 opt-log-variable = The EYECANSEE_LOG environment variable is set: it decides where the log goes, and this switch has no effect.
 opt-log-now = This session writes its log to { $file }
 opt-log-folder = Open the logs folder
-opt-addons-text = Parts of EyeCanSee that are downloaded only if you want them. Each one is also offered the first time it is needed.
+opt-addons-text = Downloaded only if you want them.
+    Each one is also offered when needed.
 opt-under-thumbs = Under the thumbnails
 opt-under-thumbs-hint = The details chosen go on one line under the name. With small thumbnails only the name stays.
 opt-under-name = Name
@@ -1232,14 +1233,14 @@ model-export-left-out-why = { $n ->
    *[other] They have more than 64 pictures: EyeCanSee reads the first 64, and saves those.
 }
 model-export-solids-heading = { $n ->
-    [one] 1 model exported with its points and lines as small solids:
-   *[other] { $n } models exported with their points and lines as small solids:
+    [one] 1 model exported with its points and lines turned into triangles:
+   *[other] { $n } models exported with their points and lines turned into triangles:
 }
 model-export-solids-why = { $n ->
-    [one] EyeCanSee draws points and lines as small solids, and saves them so: each one becomes a few triangles.
-        Programs for point clouds no longer read it as a cloud.
-   *[other] EyeCanSee draws points and lines as small solids, and saves them so: each one becomes a few triangles.
-        Programs for point clouds no longer read them as clouds.
+    [one] In the new file, each point and each line is replaced by a small shape made of triangles.
+        It looks as before, but a program for point clouds no longer opens it as a cloud.
+   *[other] In the new files, each point and each line is replaced by a small shape made of triangles.
+        They look as before, but a program for point clouds no longer opens them as clouds.
 }
 model-export-running = Exporting 3D models
 model-export-counts = Model { $n } of { $total }
@@ -1319,15 +1320,15 @@ hint-address = Tab: write the folder proposed in grey | Esc: take the proposal a
 keys-double-grid = back to the grid
 keys-double-full = enter and leave full screen
 cad-engine-title = CAD engine
-cad-engine-ask = To open STEP, IGES and BREP models of CAD programs EyeCanSee needs the CAD engine (Open CASCADE), downloaded once: { $size }.
-cad-engine-ask-update = The downloaded CAD engine is from an earlier version: update it to open STEP, IGES and BREP models ({ $size }).
+cad-engine-ask = Opening CAD models (STEP, IGES, BREP) needs the CAD engine, downloaded once: { $size }.
+cad-engine-ask-update = The CAD engine you have is an older version: update it to open STEP, IGES and BREP models ({ $size }).
 cad-engine-button = Download the CAD engine ({ $size })
 cad-engine-update-button = Update the CAD engine ({ $size })
 cad-engine-missing = The CAD engine is missing.
 cad-engine-missing-brief = the CAD engine is missing
 pdf-engine-missing = The PDF engine is missing.
 magick-ask = Opening this file needs the additional formats, downloaded once: { $size }.
-magick-ask-update = The downloaded additional formats are from an earlier version: update them to open this file ({ $size }).
+magick-ask-update = The additional formats you have are an older version: update them to open this file ({ $size }).
 magick-button = Download the additional formats ({ $size })
 magick-update-button = Update the additional formats ({ $size })
 magick-missing = The additional formats are missing.
@@ -1335,48 +1336,51 @@ magick-missing-brief = the additional formats are missing
 addon-video = Video engine
 addon-video-about = Plays videos and audio files.
 addon-ffmpeg = FFmpeg
-addon-ffmpeg-about = Converts videos, saves the rotated ones and saves photos as HEIC.
+addon-ffmpeg-about = Converts videos, saves rotated videos and photos as HEIC.
 addon-cad = CAD engine
-addon-cad-about = Opens the STEP, IGES and BREP models of CAD programs.
+addon-cad-about = Opens 3D models from CAD programs (STEP, IGES, BREP).
 addon-magick = Additional formats
-addon-magick-about = Opens more formats, such as PSB (large Photoshop documents), XCF (GIMP) and DPX.
+addon-magick-about = Opens less common formats, such as PSB (Photoshop) and XCF (GIMP).
 # PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
 addon-pdf = PDF engine
 addon-pdf-about = Shows the pages of PDF documents.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
-pdf-engine-ask = To show the pages of PDF documents EyeCanSee needs the PDF engine, downloaded once: { $size }.
-pdf-engine-download = Download the PDF engine
+pdf-engine-title = PDF engine
+pdf-engine-ask = Viewing PDF documents needs the PDF engine, downloaded once: { $size }.
+pdf-engine-ask-update = The PDF engine you have is an older version: update it to view PDF documents ({ $size }).
+pdf-engine-button = Download the PDF engine ({ $size })
+pdf-engine-update-button = Update the PDF engine ({ $size })
 addon-download = Download
 addon-update = Update
 addon-downloaded = Downloaded.
-addon-older = The downloaded version is an earlier one: it is not used until you update it.
+addon-older = You have an older version: it is not used until you update it.
 addon-on-system = Already on this computer: { $version }.
-addon-system-only = Not downloaded: Tools > Options… > Video says to use the system's only.
+addon-system-only = Not downloaded: Options > Video is set to "Always the system's".
 first-start-welcome = Welcome to EyeCanSee
 first-start-welcome-text = Choose your language and colours.
 first-start-welcome-later = In Tools > Options… you can change them at any time.
 first-start-addons = Add-ons
-first-start-addons-text = These parts are large and not everybody needs them.
+first-start-addons-text = They are large and not everybody needs them.
     Tick the ones you want to download now.
-first-start-addons-later = The others are offered the first time they are needed.
-    They are always in Tools > Options… > Add-ons.
+first-start-addons-later = The others are offered when you need them.
+    You can find them all in Tools > Options… > Add-ons.
 first-start-addons-why = { $what ->
     [update] { $n ->
-        [one] This version of EyeCanSee uses a newer version of an add-on you downloaded.
+        [one] There is a new version of an add-on you downloaded.
             Tick it if you want to update it now.
-       *[other] This version of EyeCanSee uses newer versions of { $n } add-ons you downloaded.
+       *[other] There are new versions of { $n } add-ons you downloaded.
             Tick the ones you want to update now.
     }
-    [both] This version of EyeCanSee brings new add-ons and newer versions of add-ons you downloaded.
+    [both] There are new add-ons, and new versions of the ones you downloaded.
         Tick the ones you want to download now.
    *[new] { $n ->
-        [one] This version of EyeCanSee brings a new add-on.
+        [one] There is a new add-on.
             Tick it if you want to download it now.
-       *[other] This version of EyeCanSee brings { $n } new add-ons.
+       *[other] There are { $n } new add-ons.
             Tick the ones you want to download now.
     }
 }
-first-start-addons-alone-later = All the add-ons are always in Tools > Options… > Add-ons.
+first-start-addons-alone-later = You can find all the add-ons in Tools > Options… > Add-ons.
 first-start-count = { $n } of { $of }
 first-start-back = Back
 first-start-next = Next
@@ -2580,7 +2584,7 @@ batch-video-small = Small file
 batch-video-audio = Keep the audio
 batch-video-meta = Keep the metadata (date, place, camera)
 batch-video-checking = Checking which encoders work on this computer…
-batch-video-need-ffmpeg = To convert videos EyeCanSee needs FFmpeg, which is not on this computer, downloaded once: { $size }.
+batch-video-need-ffmpeg = Converting videos needs FFmpeg, downloaded once: { $size }.
 batch-video-download = Download FFmpeg ({ $size })
 batch-video-update = Update FFmpeg ({ $size })
 batch-video-better-ffmpeg = Here the system's FFmpeg leaves part of the graphics card's work to the processor. The one EyeCanSee downloads ({ $size }) keeps it on the card.

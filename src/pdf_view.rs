@@ -53,11 +53,14 @@ impl App {
         }
     }
 
-    /// In the viewer, on a PDF without the engine: "The PDF engine is missing." and its download.
+    /// In the viewer, on a PDF without the engine: the card in the CAD engine's form, with Update
+    /// over an older engine (Fable, 7/12: it said "Download … once" there before).
     pub(crate) fn pdf_engine_card(&mut self, ui: &mut egui::Ui) {
         let Some(c) = crate::component::PDF else { return };
         let state = self.pdf_engine_state(ui.ctx());
-        if self.offer_card(ui, &c, &state, ["pdf-engine-missing", "pdf-engine-ask", "pdf-engine-download"]) {
+        let ask = crate::component::button_id(&c, "pdf-engine-ask", "pdf-engine-ask-update");
+        let button = crate::component::button_id(&c, "pdf-engine-button", "pdf-engine-update-button");
+        if self.offer_card(ui, &c, &state, ["pdf-engine-title", ask, button]) {
             self.downloads.start(c, ui.ctx());
         }
     }

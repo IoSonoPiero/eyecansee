@@ -1049,6 +1049,7 @@ mod tests {
     #[test]
     fn empty_questions_say_gb() {
         for (lang, size) in [("en", "2.0 GB"), ("it", "2,0 GB")] {
+            let size = size.replace(' ', &crate::human::NBSP.to_string());
             let i18n = crate::i18n::I18n::new(lang);
             let said = crate::human::size(&i18n, 2 << 30);
             assert_eq!(said, size);

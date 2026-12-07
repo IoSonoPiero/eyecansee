@@ -23,6 +23,7 @@ mod audio_job;
 mod app_dialogs;
 mod app_new;
 mod argument;
+mod balanced;
 mod batch;
 mod batch_files;
 mod batch_page;

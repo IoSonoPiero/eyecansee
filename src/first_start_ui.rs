@@ -488,10 +488,11 @@ fn addons(ui: &mut egui::Ui, rows: &mut [(Addon, Have, bool)], downloads: &crate
         ui.add_space(24.0);
         ui.label(title(i18n.t("first-start-addons")));
         ui.add_space(6.0);
-        ui.add(egui::Label::new(text).wrap());
+        // Centred with even lines, as the last lines and the question (CAC).
+        crate::balanced::label(ui, text);
     });
     ui.add_space(18.0);
-    let later = egui::Label::new(egui::RichText::new(later).weak()).wrap();
+    let later = egui::RichText::new(later).weak();
     // Rows past the room (four on Windows after the welcome page, #389) are reached by
     // scrolling, with a bar that shows it without the pointer over it, as in Options.
     let mut list = |ui: &mut egui::Ui| {
@@ -511,14 +512,14 @@ fn addons(ui: &mut egui::Ui, rows: &mut [(Addon, Have, bool)], downloads: &crate
         // From the bottom: the last lines, then the rows in what is left above them.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.add_space(16.0);
-            ui.add(later);
+            crate::balanced::label(ui, later);
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), list);
         });
     } else {
         list(ui);
         ui.add_space(14.0);
-        ui.vertical_centered(|ui| ui.add(later));
+        ui.vertical_centered(|ui| crate::balanced::label(ui, later));
         ui.add_space(16.0);
     }
 }
@@ -655,7 +656,7 @@ fn ask(ctx: &egui::Context, q: &Question) -> Option<Answer> {
                 ui.add_space(16.0);
                 ui.label(title(q.title.clone()).size(18.0));
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(&q.text).wrap());
+                crate::balanced::label(ui, q.text.as_str());
                 ui.add_space(26.0);
             });
         });
