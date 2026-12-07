@@ -193,6 +193,13 @@ impl Picture {
         Self::new(ctx, name, image, halves)
     }
 
+    /// The picture and its halved copies, the largest first: a copy kept on its own (a PDF page's
+    /// small copy, `pdf_column::small_copy`) stays on the graphics card when the picture goes.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn copies(&self) -> impl Iterator<Item = &TextureHandle> {
+        std::iter::once(&self.tex).chain(&self.halves)
+    }
+
     /// The texture to draw at `scale` screen pixels per pixel of the picture.
     pub(crate) fn id_at(&self, scale: f32) -> TextureId {
         self.texture_at(scale).id()

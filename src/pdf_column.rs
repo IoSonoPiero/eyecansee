@@ -39,6 +39,12 @@ const AHEAD_SIDE: u32 = crate::pdf::PAGE_SIDE;
 pub(crate) const MEMORY: usize = 512 << 20;
 /// Pages farther than this from the one shown go even within `MEMORY`.
 const FAR: usize = 8;
+/// The memory the small copies of the pages drawn may take (`small_copy`), apart from `MEMORY`:
+/// about 450 pages of A4 drawn at 100% on a screen of 1 pixel per point (320 × 226 pixels, 290 KB
+/// each), 10 drawn at the largest (`SMALL_SIDE`, 1 MB each) still about 120.
+pub(crate) const SMALL_MEMORY: usize = 128 << 20;
+/// The longest side of a page's small copy, in pixels.
+const SMALL_SIDE: usize = 512;
 /// Millimetres in a PDF point (1/72 inch).
 const MM: f32 = 25.4 / 72.0;
 /// The shortest thumb of a scroll bar, in screen points: a PDF of 600 pages still has one to see
@@ -453,17 +459,58 @@ pub(crate) fn next_ask(wanted: &[(usize, bool)], need: impl Fn(usize, bool) -> u
 /// The drawn pages to let go, of `held` (page and bytes): never those `kept` (`wanted`); the
 /// others farther than `FAR` from `shown`, and the farthest while all take more than `budget`.
 pub(crate) fn to_drop(held: &[(usize, usize)], kept: &[usize], shown: usize, budget: usize) -> Vec<usize> {
+    farthest(held, kept, shown, budget, FAR)
+}
+
+/// The small copies to let go, of `held` (page and bytes): never those `kept`, the farthest from
+/// `shown` while all take more than `SMALL_MEMORY`; not for being far, as the drawn pages.
+pub(crate) fn small_to_drop(held: &[(usize, usize)], kept: &[usize], shown: usize) -> Vec<usize> {
+    farthest(held, kept, shown, SMALL_MEMORY, usize::MAX)
+}
+
+/// Of `held` (page and bytes), all but those `kept`: those farther than `far` from `shown`, and the
+/// farthest while all take more than `budget`.
+fn farthest(held: &[(usize, usize)], kept: &[usize], shown: usize, budget: usize, far: usize) -> Vec<usize> {
     let mut total: usize = held.iter().map(|(_, b)| b).sum();
     let mut others: Vec<(usize, usize)> = held.iter().copied().filter(|(p, _)| !kept.contains(p)).collect();
     others.sort_by_key(|(p, _)| std::cmp::Reverse(p.abs_diff(shown)));
     let mut out = Vec::new();
     for (page, bytes) in others {
-        if total > budget || page.abs_diff(shown) > FAR {
+        if total > budget || page.abs_diff(shown) > far {
             out.push(page);
             total -= bytes;
         }
     }
     out
+}
+
+/// Which copy of a page just drawn to keep as its small copy (Piero, 7/12): of `sizes`, the page's
+/// and those of its halved copies (`mipmap::halves`, made anyway: nothing is drawn again), the
+/// first about a quarter of the page on each side or smaller, and not longer than `SMALL_SIDE`; the
+/// smallest when none is. While the page is there it takes no memory of its own.
+pub(crate) fn small_copy(sizes: &[[usize; 2]]) -> usize {
+    let long = |s: &[usize; 2]| s[0].max(s[1]);
+    let most = sizes.first().map_or(0, |s| (long(s) / 4).min(SMALL_SIDE));
+    sizes.iter().position(|s| long(s) <= most).unwrap_or(sizes.len().saturating_sub(1))
+}
+
+/// What a page of the column shows (Piero, 7/12): drawn; its small copy stretched to the page,
+/// blurred, until it is drawn again, as when coming back to a page let go; a grey sheet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Look {
+    Sharp,
+    Small,
+    Grey,
+}
+
+impl Look {
+    pub(crate) fn of(sharp: bool, small: bool) -> Self {
+        match (sharp, small) {
+            (true, _) => Look::Sharp,
+            (false, true) => Look::Small,
+            (false, false) => Look::Grey,
+        }
+    }
 }
 
 /// The thumb of a scroll bar `track` long, for a window `view` long over a column `content`
