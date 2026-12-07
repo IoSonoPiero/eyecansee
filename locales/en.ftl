@@ -2695,11 +2695,11 @@ tip-servers-title = A NAS or a server
 tip-servers-text = EyeCanSee opens folders on FTP, FTPS and SFTP servers like the folders of the computer. Type the address in the address bar, for example `sftp://anna@nas.lan/Photos`, or save the server once in **File > Server manager…**: it then opens with one click from the panel on the left.
 tip-viewer-title = Looking at photos
 tip-viewer-text =
-    Double-click a thumbnail, or press **Enter**: the picture fills the window.
+    Double-click a thumbnail, or press **Enter**: the image fills the window.
     - **→** and **←** go to the next and the previous one.
     - The mouse wheel zooms in and out.
     - **Enter** goes back to the grid; so does a double click, unless the Options set it to go to full screen.
-    - **F11** shows only the picture, at full screen.
+    - **F11** shows only the image, at full screen.
 tip-video-title = Videos and audio
 tip-video-text =
     Videos and audio files play in the viewer.
@@ -2876,8 +2876,8 @@ tip-subtitles-text =
 tip-new-window-title = More than one window
 tip-new-window-text =
     Choose **File > New window** for another EyeCanSee window on the folder you are looking at, with its own grid, viewer and editor.
-    - Copy an area of a picture in one window and paste it into the editor of the other.
-    - A picture opened from another program appears in the window you used last that is not editing one, or in a new window.
+    - Copy an area of an image in one window and paste it into the editor of the other.
+    - An image opened from another program appears in the window you used last that is not editing one, or in a new window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
 pdf-error-read = The PDF cannot be read ({ $detail }).
