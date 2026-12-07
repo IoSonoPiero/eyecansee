@@ -34,3 +34,6 @@ as their LICENSE.md files say.
 Drawing (Documents/Drawings): Flat.dxf (this folder), a flat plan drawn for EyeCanSee with ezdxf
 1.4.5, CC0 1.0; the cad scene saves it as Flat.dwg with Export drawing and
 shows the DWG.
+
+PDF (Documents): Brochure.pdf, made by stage.sh with ImageMagick from four of the Holiday photos
+above, on white A4 pages, no words.

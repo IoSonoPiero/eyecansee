@@ -37,6 +37,15 @@ cp "$P/Moth.jpg" "$B/.EyeCanSee-trash/"
 for m in Avocado Lantern ToyCar; do cp "$FILES/3d/gltf/$m.glb" "$D/Documents/3D models/"; done
 # A flat plan of ours (tools/shots/Flat.dxf); the cad scene saves it as DWG with Export drawing.
 cp "$(dirname "$0")/Flat.dxf" "$D/Documents/Drawings/"
+# A PDF of ours for the pdf scene (#396): four of the Holiday photos on white A4 sheets, no words,
+# made with ImageMagick at 150 dpi.
+mkdir -p "$WORK/pdf"
+n=1
+for f in "Quebec City" Denali Orchid Iceberg; do
+    magick -size 1240x1754 xc:white \( "$P/$f.jpg" -resize 1040x1500 \) -gravity center -composite "$WORK/pdf/$n.png"
+    n=$((n + 1))
+done
+magick "$WORK"/pdf/{1,2,3,4}.png -units PixelsPerInch -density 150 "$D/Documents/Brochure.pdf"
 # A photo with its real place for the metadata panel: a phone's raw file from raw.pixls.us (CC0),
 # above Lake Garda, with the GPS position, altitude and date the phone wrote.
 cp "$FILES/formati/RAW/Google - Pixel 6 Pro - 16bit (4-3).dng" "$H/Lake Garda.dng"

@@ -184,6 +184,22 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Esc | Back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid; while measuring it closes an area, and does nothing when there is none to close |
 
+## In the viewer: PDF documents
+
+| Key | Action |
+|---|---|
+| Mouse wheel, Down, Up | Scroll the pages (Down and Up a little) |
+| Page Down, Page Up | The start of the next, the previous page |
+| Home, End | The first, the last page |
+| **Ctrl** + mouse wheel, + and − | Zoom in and out; drag to move |
+| 0 | As wide as the window (100% at most) |
+| 1 | 100%, the real size |
+| →, Space | Next file |
+| ←, Backspace | Previous file |
+| **Ctrl + Home**, **Ctrl + End** | First, last file |
+| Esc | Back to the grid, or closes EyeCanSee as above |
+| Enter | Back to the grid |
+
 ## In the slideshow
 
 | Key | Action |

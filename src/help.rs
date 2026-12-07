@@ -27,7 +27,7 @@ macro_rules! pages {
 
 pages![
     "index", "start", "grid", "folders", "address", "bookmarks", "selection", "viewer", "metadata", "slideshow", "video",
-    "model-3d", "model-export", "cad", "editor", "editor-marquee", "editor-lines", "editor-draw", "editor-text", "editor-lens",
+    "model-3d", "model-export", "cad", "pdf", "editor", "editor-marquee", "editor-lines", "editor-draw", "editor-text", "editor-lens",
     "editor-stamps", "editor-cover", "editor-filters", "editor-crop", "editor-colors", "editor-save", "rotate", "save-as",
     "convert", "convert-video", "copy-move", "rename", "delete", "new-image", "duplicates", "devices", "phone", "servers",
     "server-manager", "passwords", "options", "updates", "components", "keyboard", "formats", "limits",
@@ -50,12 +50,12 @@ images![
     [
         "trash-strip", "phone", "bookmarks-menu", "cad", "convert", "convert-video", "devices", "duplicates", "editor", "editor-crop",
         "editor-props", "metadata-panel", "model-3d", "new-image", "open-location", "options", "save-as", "server-manager",
-        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles",
+        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles", "pdf",
     ],
     "it": [
         "trash-strip", "phone", "bookmarks-menu", "cad", "convert", "convert-video", "devices", "duplicates", "editor", "editor-crop",
         "editor-props", "metadata-panel", "model-3d", "new-image", "open-location", "options", "save-as", "server-manager",
-        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles",
+        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles", "pdf",
     ],
 ];
 
@@ -715,7 +715,7 @@ mod tests {
     fn pages_and_points() {
         let ids = |lang| PAGES.iter().filter(|p| p.0 == lang).map(|p| p.1).collect::<Vec<_>>();
         assert_eq!(ids("en"), ids("it"));
-        assert_eq!(ids("en").len(), 46);
+        assert_eq!(ids("en").len(), 47);
         assert_eq!(page_id("help:editor-crop"), Some("editor-crop"));
         assert_eq!(page_id("grid"), Some("grid"));
         // Built at run time: a "help:…" literal must name a real page (help_check).

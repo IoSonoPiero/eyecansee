@@ -1,0 +1,10 @@
+# PDF documents (#396): the brochure in the viewer with its pages one under the other, zoomed out
+# twice, at the start of page 2 with page 3 under it, the bar with the page at the bottom. Needs
+# the PDF engine (see tools/shots.sh).
+open /home/demo/Documents
+2 open Brochure.pdf
+3.5 key Minus
+4 key Minus
+5 key PageDown
+7 shot
+7.5 end

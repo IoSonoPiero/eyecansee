@@ -27,7 +27,7 @@ const CONTRACT: &[Area] = &[
     Area { names: ["Browsing", "Navigare"], ids: &["grid", "folders", "address", "bookmarks", "selection"] },
     Area {
         names: ["Viewing", "Guardare"],
-        ids: &["viewer", "metadata", "slideshow", "video", "model-3d", "model-export", "cad"],
+        ids: &["viewer", "metadata", "slideshow", "video", "model-3d", "model-export", "cad", "pdf"],
     },
     Area {
         names: ["Editing", "Modificare"],

@@ -42,6 +42,10 @@
 #   magick <name>.png -strip -quality 82 -define webp:method=6 docs/screenshots/<name>.webp
 # (docs/screenshots/servers.png stays a PNG, as the README shows it: the first command only.)
 #
+# The pdf scenes (pdf, tips/pdf) need EyeCanSee built with the features `shots,pdf` (then
+# EYECANSEE_SHOTS_NOBUILD=1) and the PDF engine, EYECANSEE_PDF_ENGINE=<its program>, outside /home
+# (the namespace replaces it): for example a copy of the add-on's folder in /tmp.
+#
 # A scene with the line `ftp-server` has a real FTP server behind the made-up "Home NAS"
 # (nas.example.com, user demo, the 13 photos in Photos), started in the namespace for that scene
 # only: it needs pyftpdlib, taken from the Python of EYECANSEE_SHOTS_PYTHON (default python3), for

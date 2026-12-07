@@ -21,6 +21,7 @@
 - [3D models](model-3d.md)
 - [Exporting 3D models](model-export.md)
 - [CAD drawings](cad.md)
+- [PDF documents](pdf.md)
 
 ## Editing
 

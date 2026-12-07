@@ -184,6 +184,22 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia; mentre misuri chiude un'area, e non fa niente quando non ce n'è una da chiudere |
 
+## Nel visore: documenti PDF
+
+| Tasto | Azione |
+|---|---|
+| Rotellina, Giù, Su | Scorrono le pagine (Giù e Su di poco) |
+| Pag↓, Pag↑ | L'inizio della pagina successiva, della precedente |
+| Inizio, Fine | La prima, l'ultima pagina |
+| **Ctrl** + rotellina, + e − | Ingrandire e rimpicciolire; trascina per spostare |
+| 0 | Larga come la finestra (al massimo 100%) |
+| 1 | 100%, la misura vera |
+| →, Spazio | File successivo |
+| ←, Backspace | File precedente |
+| **Ctrl + Inizio**, **Ctrl + Fine** | Primo, ultimo file |
+| Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
+| Invio | Torna alla griglia |
+
 ## Nel carosello
 
 | Tasto | Azione |
