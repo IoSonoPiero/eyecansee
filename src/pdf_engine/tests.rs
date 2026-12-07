@@ -11,13 +11,14 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A pretend engine: says hello, reads each request (its path in `$path`) and runs `body`.
+/// A pretend engine: says hello, reads each request (its path in `$path`, after the query for
+/// `find`; its first number in `$a`) and runs `body`.
 #[cfg(unix)]
 fn fake(name: &str, hello: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let script = scratch(name).join("engine");
     let text = format!(
-        "#!/bin/sh\n[ -n \"$1\" ] && exit 0\necho '{hello}'\nwhile read -r cmd a b c; do\n  case $cmd in pages|sizes) len=$a;; *) len=$c;; esac\n  path=$(head -c \"$len\")\n  {body}\ndone\n"
+        "#!/bin/sh\n[ -n \"$1\" ] && exit 0\necho '{hello}'\nwhile read -r cmd rest; do\n  a=${{rest%% *}}; len=${{rest##* }}\n  path=$(head -c \"$len\")\n  {body}\ndone\n"
     );
     std::fs::write(&script, text).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -104,6 +105,39 @@ fn an_older_engine_does_not_know_sizes() {
     assert_eq!(e.pid(), Some(pid));
     assert_eq!(e.draw(&program, file, 0, 100).unwrap().dimensions(), (2, 1));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// An engine before 1.2 (add-on 8193-2) has no text: it says so and goes on, not started again.
+#[cfg(unix)]
+#[test]
+fn an_older_engine_has_no_text() {
+    let program = fake("old-text", HELLO, OLD);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.count(&program, file).unwrap(), 3);
+    let pid = e.pid().unwrap();
+    assert_eq!(e.chars(&program, file, 0), Ok(None));
+    assert_eq!(e.text(&program, file, (0, 0), (2, 0)), Ok(None));
+    assert_eq!(e.find(&program, file, 0, 50, 7, "perché"), Ok(None));
+    assert_eq!(e.pid(), Some(pid));
+    assert_eq!(e.count(&program, file).unwrap(), 3, "the query was read with the path");
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// `find` sends its query before the path, counted in the length; too long, it is not sent.
+#[cfg(unix)]
+#[test]
+fn the_query_goes_before_the_path() {
+    let program = fake("query", HELLO, r#"echo "error read [$cmd $a $path]""#);
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/a b/c.pdf");
+    let said = e.find(&program, file, 4, 50, 7, "l'è").unwrap_err();
+    assert_eq!(said, ("pdf-error-read".to_string(), "[find 4 l'è/a b/c.pdf]".to_string()));
+    let starts = e.starts.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(e.find(&program, file, 0, 50, 7, &"x".repeat(1025)).unwrap_err().0, "pdf-error-read");
+    let long = PathBuf::from(format!("/{}", "p".repeat(65_000)));
+    assert_eq!(e.find(&program, &long, 0, 50, 7, &"x".repeat(1000)).unwrap_err().1, "query or path too long");
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), starts, "not sent");
 }
 
 #[cfg(unix)]
@@ -292,6 +326,50 @@ fn what_the_engine_says_is_read() {
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(why)) if why.contains("cut short")));
 }
 
+/// The engine's answers about the text, as its `text_answers_are_written` writes them.
+const TEXT_ANSWERS: &str = "chars 3 1 595 841.89\n65 0 10 20.13 17.33 44\n32 1 17.5 30 17.5 30\n2 2 0 0 1000 2\nchars 0 0 100 50\n\
+                            text 2 0\n3 8\nperché\n4 0\nfound 2 9\n7 120 2\n3 5 1 2 3 4 5.5 6 7 8.25\n40 2\n8 0 0\n";
+
+#[test]
+fn text_answers_are_read() {
+    use crate::pdf_text::{FoundBlock, FoundPage, Hit, PageText, TextBlock, TextChar};
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\n{TEXT_ANSWERS}").as_bytes(), &tx);
+    let said: Vec<Said> = rx.try_iter().collect();
+    assert_eq!(said.len(), 6, "hello, four answers, the end");
+    let ch = |code, flags, rect| TextChar { code, flags, rect };
+    let chars = vec![ch(65, 0, [10.0, 20.13, 17.33, 44.0]), ch(32, 1, [17.5, 30.0, 17.5, 30.0]), ch(2, 2, [0.0, 0.0, 1000.0, 2.0])];
+    assert!(matches!(&said[1], Said::Answer(Answer::Chars(p)) if *p == PageText { copy: true, size: [595.0, 841.89], chars }));
+    assert!(matches!(&said[2], Said::Answer(Answer::Chars(p)) if *p == PageText { copy: false, size: [100.0, 50.0], chars: Vec::new() }));
+    let text = TextBlock { copy: false, pages: vec![(3, "perché\n".into()), (4, String::new())] };
+    assert!(matches!(&said[3], Said::Answer(Answer::Text(t)) if *t == text));
+    let hits = vec![Hit { first: 3, count: 5, boxes: vec![[1.0, 2.0, 3.0, 4.0], [5.5, 6.0, 7.0, 8.25]] }, Hit { first: 40, count: 2, boxes: Vec::new() }];
+    let found = FoundBlock { pages: vec![FoundPage { page: 7, chars: 120, hits }, FoundPage { page: 8, chars: 0, hits: Vec::new() }], total: 9 };
+    assert!(matches!(&said[4], Said::Answer(Answer::Found(f)) if *f == found));
+    assert!(matches!(&said[5], Said::Gone(_)));
+}
+
+/// Answers about the text that are not in the protocol end the engine, as wrong sizes do.
+#[test]
+fn wrong_text_answers_end_the_engine() {
+    let wrong: [&[u8]; 9] = [
+        b"chars 1 1 10 10\nx 0 1 2 3 4\n",
+        b"chars 1 2 10 10\n65 0 1 2 3 4\n",
+        b"chars 1 1 10 10\n65 0 1 2 inf 4\n",
+        b"chars 2 1 10 10\n65 0 1 2 3 4\n",
+        b"text 1 1\n0 99\nab",
+        b"text 1 1\n0 2\n\xff\xfe",
+        b"found 1 3\n0 5 1\n1 2 3\n",
+        b"found 1 3\n0 5 10001\n",
+        b"found x 3\n",
+    ];
+    for w in wrong {
+        let (tx, rx) = std::sync::mpsc::channel();
+        listen(&[format!("{HELLO}\n").as_bytes(), w].concat()[..], &tx);
+        assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(_))), "{:?}", String::from_utf8_lossy(w));
+    }
+}
+
 /// A PDF of `n` A4 pages, blank.
 fn blank_pdf(n: usize) -> Vec<u8> {
     pdf_of(&vec![(595.0, 842.0, 0); n])
@@ -303,6 +381,23 @@ fn pdf_of(pages: &[(f32, f32, u32)]) -> Vec<u8> {
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + i)).collect();
     let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" "))];
     objects.extend(pages.iter().map(|(w, h, r)| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {r} >>")));
+    pdf_from(&objects)
+}
+
+/// A PDF of one page, 600 × 800 points, with these lines `(x, y, text)` in Helvetica of 20 points.
+fn text_pdf(lines: &[(f32, f32, &str)]) -> Vec<u8> {
+    let content: String = lines.iter().map(|(x, y, t)| format!("BT /F1 20 Tf {x} {y} Td ({t}) Tj ET\n")).collect();
+    pdf_from(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+    ])
+}
+
+/// A PDF of these objects, numbered from 1, the first its catalog.
+fn pdf_from(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objects.iter().enumerate() {
@@ -316,6 +411,36 @@ fn pdf_of(pages: &[(f32, f32, u32)]) -> Vec<u8> {
     }
     pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
     pdf
+}
+
+/// The text through the engine 1.2 (#425): the characters with their boxes, the text to copy
+/// (the same as `pdf_text::text` says of the characters), what `find` finds.
+#[test]
+#[ignore = "needs the PDF engine 1.2 built from pdf-engine/: EYECANSEE_PDF_ENGINE=<its program>"]
+fn pdf_engine_text_live() {
+    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else {
+        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
+        return;
+    };
+    let pdf = scratch("text-live").join("words.pdf");
+    std::fs::write(&pdf, text_pdf(&[(72.0, 700.0, "La cooperazione inter-"), (72.0, 676.0, "nazionale \\350 Perch\\351 no"), (72.0, 652.0, "fine")])).unwrap();
+    let e = engine(WAIT, IDLE);
+    let page = e.chars(&program, &pdf, 0).unwrap().expect("engine 1.2");
+    assert!(page.copy);
+    assert_eq!(page.size, [600.0, 800.0]);
+    let whole = "La cooperazione internazionale è Perché no\nfine";
+    assert_eq!(page.text(0..page.chars.len()), whole);
+    let text = e.text(&program, &pdf, (0, 0), (0, u32::MAX)).unwrap().unwrap();
+    assert_eq!(text.pages, [(0, whole.to_string())], "the engine's text and ours");
+    assert_eq!(page.text(page.word_at(18)), "internazionale");
+    let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "INTERNAZIONALE").unwrap().unwrap();
+    assert_eq!(found.total, 1);
+    let hit = &found.pages[0].hits[0];
+    assert_eq!(page.text(hit.first as usize..(hit.first + hit.count) as usize), "internazionale");
+    assert_eq!(hit.boxes.len(), 2, "on two lines");
+    let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "perche").unwrap().unwrap();
+    assert_eq!(found.pages[0].hits.len(), 1, "accents and case ignored");
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -360,7 +485,7 @@ fn pdf_engine_live() {
 }
 
 #[test]
-#[ignore = "needs the PDF engine 1.0 (add-on 8193-1): EYECANSEE_PDF_ENGINE_OLD=<its program>"]
+#[ignore = "needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2): EYECANSEE_PDF_ENGINE_OLD=<its program>"]
 fn pdf_engine_old_live() {
     let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE_OLD").map(PathBuf::from) else {
         crate::test_skip::skip("no EYECANSEE_PDF_ENGINE_OLD");
@@ -370,7 +495,12 @@ fn pdf_engine_old_live() {
     let pdf = dir.join("two pages.pdf");
     std::fs::write(&pdf, blank_pdf(2)).unwrap();
     let e = engine(WAIT, IDLE);
-    assert_eq!(e.sizes(&program, &pdf), Ok(None));
+    // 1.0 does not know the sizes, 1.1 does; neither the text (#425).
+    let sizes = e.sizes(&program, &pdf).unwrap();
+    assert!(sizes.as_ref().is_none_or(|s| s.len() == 2), "{sizes:?}");
+    assert_eq!(e.chars(&program, &pdf, 0), Ok(None));
+    assert_eq!(e.text(&program, &pdf, (0, 0), (1, 0)), Ok(None));
+    assert_eq!(e.find(&program, &pdf, 0, 2, 7, "perché"), Ok(None));
     assert_eq!(e.count(&program, &pdf).unwrap(), 2);
     assert_eq!(e.draw(&program, &pdf, 1, 300).unwrap().dimensions(), (212, 300));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);

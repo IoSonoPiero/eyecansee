@@ -1,0 +1,109 @@
+//! The text of a page without the engine: a page of characters as `fake::chars` writes them.
+
+use super::*;
+
+/// "ab cd" on a line, "inter-" broken, "national" on the next, ten points a character.
+fn page() -> PageText {
+    let mut chars = Vec::new();
+    let mut push = |code: u32, flags: u8, x: f32, y: f32| {
+        let w = if flags & GENERATED != 0 { 0.0 } else { 10.0 };
+        chars.push(TextChar { code, flags, rect: [x, y, x + w, y + 16.0] });
+    };
+    for (i, c) in "ab cd".chars().enumerate() {
+        push(c as u32, 0, 10.0 * i as f32, 0.0);
+    }
+    push(13, GENERATED, 50.0, 0.0);
+    push(10, GENERATED, 50.0, 0.0);
+    for (i, c) in "inter".chars().enumerate() {
+        push(c as u32, 0, 10.0 * i as f32, 20.0);
+    }
+    push(2, HYPHEN, 50.0, 20.0);
+    for (i, c) in "national".chars().enumerate() {
+        push(c as u32, 0, 10.0 * i as f32, 40.0);
+    }
+    PageText { copy: true, size: [100.0, 60.0], chars }
+}
+
+#[test]
+fn the_character_under_a_point_and_the_nearest() {
+    let p = page();
+    assert_eq!(p.char_at([12.0, 5.0]), Some(1));
+    assert_eq!(p.char_at([95.0, 5.0]), None);
+    // Past the end of the first line: its last letter, not one of the line below.
+    assert_eq!(p.nearest([95.0, 5.0]), Some(4));
+    assert_eq!(p.nearest([5.0, 55.0]), Some(13));
+    assert_eq!(PageText::default().nearest([1.0, 1.0]), None);
+}
+
+#[test]
+fn a_word_broken_at_the_end_of_a_line_is_whole() {
+    let p = page();
+    assert_eq!(p.word_at(0), 0..2);
+    assert_eq!(p.word_at(2), 2..3, "a space alone");
+    let broken = p.word_at(8);
+    assert_eq!(p.text(broken.clone()), "international");
+    assert_eq!(p.word_at(15), broken);
+}
+
+#[test]
+fn text_to_copy_and_its_boxes() {
+    let p = page();
+    assert_eq!(p.text(0..p.chars.len()), "ab cd\ninternational");
+    assert_eq!(p.text(3..9), "cd\nin");
+    assert_eq!(p.text(40..90), "", "past the end");
+    // One box for each line, the broken word on two.
+    assert_eq!(p.boxes(0..p.chars.len()), vec![[0.0, 0.0, 50.0, 16.0], [0.0, 20.0, 60.0, 36.0], [0.0, 40.0, 80.0, 56.0]]);
+}
+
+#[test]
+fn screen_and_page() {
+    let rect = [100.0, 50.0, 300.0, 110.0];
+    assert_eq!(to_page([150.0, 80.0], rect, [100.0, 60.0]), [25.0, 30.0]);
+    assert_eq!(to_screen([25.0, 30.0, 50.0, 60.0], rect, [100.0, 60.0]), [150.0, 80.0, 200.0, 110.0]);
+}
+
+#[test]
+fn a_query_too_long_is_cut_at_a_character() {
+    let q = "è".repeat(600);
+    assert_eq!(query(&q).len(), 1024);
+    assert_eq!(query("abc"), "abc");
+}
+
+#[test]
+fn requests_one_at_a_time() {
+    let mut t = Texts::default();
+    t.ask(TextAsk::Find { first: 0, count: 50, query: "x".into() });
+    t.want_chars(&[3, 4]);
+    t.want_chars(&[3]);
+    assert_eq!(t.next(), Some(TextAsk::Chars(3)), "the pages on screen first");
+    assert_eq!(t.next(), None, "one at a time");
+    let page = page();
+    t.arrived(&TextAsk::Chars(3), &TextAnswer::Chars(Some(page.clone())), &[3]);
+    assert_eq!(t.copy, Some(true));
+    t.want_chars(&[3]);
+    assert_eq!(t.next(), Some(TextAsk::Chars(4)));
+    // Not answered: not asked again by itself.
+    t.not_answered(&TextAsk::Chars(4));
+    t.want_chars(&[4]);
+    assert!(matches!(t.next(), Some(TextAsk::Find { .. })));
+    // An engine before 1.2: nothing more asked.
+    t.arrived(&TextAsk::Find { first: 0, count: 50, query: "x".into() }, &TextAnswer::Found(None), &[]);
+    assert!(t.old_engine);
+    t.want_chars(&[5]);
+    assert_eq!(t.next(), None);
+}
+
+#[test]
+fn the_pages_on_screen_are_kept() {
+    let mut t = Texts::default();
+    let shown: Vec<u32> = (0..30).collect();
+    for p in 0..30 {
+        t.arrived(&TextAsk::Chars(p), &TextAnswer::Chars(Some(page())), &shown);
+    }
+    assert_eq!(t.pages.len(), 30, "all on screen, all kept");
+    for p in 30..40 {
+        t.arrived(&TextAsk::Chars(p), &TextAnswer::Chars(Some(page())), &[35]);
+    }
+    assert_eq!(t.pages.len(), KEPT_PAGES);
+    assert!(t.pages.contains_key(&35) && !t.pages.contains_key(&0));
+}

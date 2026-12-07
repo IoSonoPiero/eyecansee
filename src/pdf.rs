@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use eframe::egui::ColorImage;
 
+use crate::pdf_text::{TextAnswer, TextAsk};
+
 /// Long side of a page in the viewer (an A4 page 2172 × 3072, about 27 MB): sharp on a 4K
 /// screen fitted to the window; past 100% it grows as a picture does.
 pub(crate) const PAGE_SIDE: u32 = 3072;
@@ -100,6 +102,21 @@ impl OnDisk {
         crate::pdf_engine::render(&self.path, page, side).map_err(said)
     }
 
+    /// What the viewer asks of its text (#425): `None` inside from an engine before 1.2.
+    pub(crate) fn text(&self, ask: &TextAsk) -> Result<TextAnswer, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::text(&self.path, ask).map_err(said);
+        }
+        let path = &self.path;
+        Ok(match ask {
+            TextAsk::Chars(page) => TextAnswer::Chars(crate::pdf_engine::page_chars(path, *page).map_err(said)?),
+            TextAsk::Text { from, to } => TextAnswer::Text(crate::pdf_engine::page_text(path, *from, *to).map_err(said)?),
+            TextAsk::Find { first, count, query } => TextAnswer::Found(crate::pdf_engine::find(path, *first, *count, query).map_err(said)?),
+        })
+    }
+
     /// The first page for the viewer, and the PDF with its pages and their sizes. Sizes the engine
     /// cannot say (an older engine, an error) do not stop the PDF: they are guessed (`page_sizes`).
     pub(crate) fn opened(self) -> Result<(ColorImage, Doc), String> {
@@ -167,6 +184,8 @@ pub(crate) enum Got {
     Doc(String, Arc<Doc>),
     /// A page asked by the viewer at a side (`Loader::pdf_page`), with its smaller copies.
     Page { path: String, page: u32, side: u32, image: Result<crate::mipmap::Halved, String> },
+    /// The answer to a request about the text (`Loader::pdf_text`, #425), with the request.
+    Text { path: String, ask: TextAsk, answer: Result<TextAnswer, String> },
 }
 
 #[cfg(test)]
@@ -195,10 +214,13 @@ impl Drop for Pretend {
 
 /// A stand-in for the engine, for the tests: a "PDF" written by `file` has the pages it says, each
 /// of its own colour (`colour`) and of its own size (`file_sized`, 300 × 400 points otherwise); a
-/// page it marks as broken gives an error.
+/// page it marks as broken gives an error. Each page has the text `TEXT` (`chars`), and `find`
+/// finds a query in it letter for letter, case aside; an engine before 1.1 (`old`) has no text.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::path::Path;
+
+    use crate::pdf_text::{FoundBlock, FoundPage, GENERATED, HYPHEN, Hit, PageText, TextAnswer, TextAsk, TextBlock, TextChar};
 
     /// Set in the process of a test of the whole app (`own_folder_with`), whose PDFs are read on
     /// the loader's threads: the stand-in for all of them, there only.
@@ -276,6 +298,67 @@ pub(crate) mod fake {
         let long = side.min(80) as f32;
         let px = |v: f32| ((v / w.max(h) * long).round() as u32).max(1);
         Ok(image::RgbaImage::from_pixel(px(w), px(h), image::Rgba(colour(page))))
+    }
+
+    /// The text of every page, `{p}` its number from 1: `\u{2}` is a hyphen that breaks a word at
+    /// the end of a line, `\n` PDFium's line end (`\r\n`, generated).
+    pub(crate) const TEXT: &str = "Page {p} of a fake inter\u{2}national text\nSecond line, café";
+
+    /// The characters of page `page`, ten points wide and sixteen high, lines twenty points apart
+    /// from 20, 30; `None` from an engine before 1.1.
+    pub(crate) fn chars(path: &Path, page: u32) -> Result<Option<PageText>, (String, String)> {
+        let f = read(path)?;
+        if page >= f.pages || f.broken == Some(page) {
+            return Err(("pdf-fake-page".to_string(), page.to_string()));
+        }
+        let Some(sizes) = f.sizes else { return Ok(None) };
+        let (mut x, mut y, mut chars) = (20.0, 30.0, Vec::new());
+        for c in TEXT.replace("{p}", &(page + 1).to_string()).chars() {
+            let rect = [x, y, x + 10.0, y + 16.0];
+            match c {
+                '\n' => {
+                    let end = [x, y, x, y + 16.0];
+                    chars.extend([13, 10].map(|code| TextChar { code, flags: GENERATED, rect: end }));
+                }
+                '\u{2}' => chars.push(TextChar { code: 2, flags: HYPHEN, rect }),
+                c => chars.push(TextChar { code: c as u32, flags: 0, rect }),
+            }
+            (x, y) = if matches!(c, '\n' | '\u{2}') { (20.0, y + 20.0) } else { (x + 10.0, y) };
+        }
+        Ok(Some(PageText { copy: true, size: sizes[page as usize], chars }))
+    }
+
+    /// `ask` answered as the engine would.
+    pub(crate) fn text(path: &Path, ask: &TextAsk) -> Result<TextAnswer, (String, String)> {
+        Ok(match ask {
+            TextAsk::Chars(page) => TextAnswer::Chars(chars(path, *page)?),
+            TextAsk::Text { from, to } => {
+                let last = page_count(path)?.saturating_sub(1).min(to.0);
+                let mut pages = Vec::new();
+                for p in from.0..=last {
+                    let Some(t) = chars(path, p)? else { return Ok(TextAnswer::Text(None)) };
+                    let start = if p == from.0 { from.1 as usize } else { 0 };
+                    let end = if p == to.0 { to.1 as usize } else { usize::MAX };
+                    pages.push((p, t.text(start..end)));
+                }
+                TextAnswer::Text(Some(TextBlock { copy: true, pages }))
+            }
+            TextAsk::Find { first, count, query } => {
+                let total = page_count(path)?;
+                let q: Vec<char> = query.to_lowercase().chars().collect();
+                let mut pages = Vec::new();
+                for p in *first..first.saturating_add(*count).min(total) {
+                    let Some(t) = chars(path, p)? else { return Ok(TextAnswer::Found(None)) };
+                    let letters: Vec<char> = t.chars.iter().map(|c| char::from_u32(c.code).unwrap_or('\0').to_lowercase().next().unwrap_or('\0')).collect();
+                    let hits = (0..letters.len().saturating_sub(q.len() - 1))
+                        .filter(|&i| !q.is_empty() && letters[i..i + q.len()] == q[..])
+                        .map(|i| Hit { first: i as u32, count: q.len() as u32, boxes: t.boxes(i..i + q.len()) })
+                        .collect();
+                    pages.push(FoundPage { page: p, chars: t.chars.len() as u32, hits });
+                }
+                TextAnswer::Found(Some(FoundBlock { pages, total }))
+            }
+        })
     }
 }
 

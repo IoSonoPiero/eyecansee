@@ -61,7 +61,13 @@ impl App {
         // The box of the copies left to a phone has a control too (Close), not a job's.
         let boxed = self.phone_left_box.is_some();
         let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
-        typing.then_some("hint-address").into_iter().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
+        // Ctrl+F's box on a PDF (#425): its Enter and Esc.
+        #[cfg(feature = "pdf")]
+        let finding = self.pdf_find_open();
+        #[cfg(not(feature = "pdf"))]
+        let finding = false;
+        let first = [typing.then_some("hint-address"), finding.then_some("hint-pdf-find")];
+        first.into_iter().flatten().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
     }
 
     /// The groups of the keys window: first "Now" with the lists `now`, only when it has a key
@@ -665,7 +671,7 @@ mod tests {
     /// The lists of a screen without groups of its own: every `hint-*` text but the grid's, those
     /// of "Now" and the editor's common keys, which come after a tool's.
     fn screen_lists() -> Vec<&'static str> {
-        let now = ["hint-address", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
+        let now = ["hint-address", "hint-pdf-find", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
         let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
         ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !now.contains(id) && *id != "hint-edit-common").collect()
     }

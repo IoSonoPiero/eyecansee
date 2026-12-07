@@ -33,6 +33,11 @@ pub(crate) enum Act {
     DesktopIcon,
     /// Ctrl+A in the grid.
     SelectAll,
+    /// The right-click menu of a PDF in the viewer (#425): Copy the text, Select all the text.
+    #[cfg(feature = "pdf")]
+    PdfCopyText,
+    #[cfg(feature = "pdf")]
+    PdfSelectAll,
     /// Edit > Undo, Ctrl+Z in the grid: the last move or copy of files (#377).
     UndoFiles,
     /// Save as… of Rotate and crop, from the message saying it cannot save over the original.
@@ -182,6 +187,8 @@ impl Act {
             Act::RotateCrop(_) => Line::Crop,
             Act::Edit(_) => Line::Edit,
             Act::EditCopy | Act::Copy(_) => Line::Copy,
+            #[cfg(feature = "pdf")]
+            Act::PdfCopyText => Line::Copy,
             Act::EditCut => Line::Cut,
             Act::EditPaste(_) => Line::Paste,
             Act::Save => Line::Save,
@@ -360,6 +367,10 @@ impl App {
             Act::Restore(path) => self.ask_restore(path),
             Act::UndoFiles => self.undo_files(ctx),
             Act::Copy(path) => self.clip(ctx, path, false),
+            #[cfg(feature = "pdf")]
+            Act::PdfCopyText => self.pdf_copy_text(ctx),
+            #[cfg(feature = "pdf")]
+            Act::PdfSelectAll => self.pdf_select_all(),
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),
             Act::PasteNow(dir) => self.paste(dir),

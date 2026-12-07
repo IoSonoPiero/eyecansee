@@ -33,6 +33,8 @@ impl App {
         let now = ui.input(|i| i.time);
         let mut input = column_input(ui, response, view);
         input.zooming.ask = self.zoom_bar.ask.take();
+        // Over the text the pointer selects it (#425): dragging there does not move the pages.
+        let selecting = self.pdf_select_pointer(ui, response, &path);
         // The pages drawn of the PDFs next to it go: only the one on screen keeps its pages.
         for (p, open) in self.pdf.docs.iter_mut().filter(|(p, _)| **p != path) {
             if !open.pages.is_empty() {
@@ -54,7 +56,7 @@ impl App {
         if place.zoom_by(&f, input.zooming) {
             open.zoomed = now;
         }
-        if response.dragged() {
+        if response.dragged() && !selecting {
             let d = response.drag_delta();
             place.go(&f, Move::By([-d.x, -d.y]));
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -69,6 +71,9 @@ impl App {
         (self.zoom_shown, self.zoom_bar.range, self.zoom_of) = (place.zoom(&f), [b.low, b.max], Some(current));
         self.pdf.places.insert(path.clone(), place);
         self.pdf_paint(ui, view, &path, current, &l, [top, left]);
+        // Over the pages: what Ctrl+F found, then the text selected (#425).
+        self.pdf_find_paint(ui, view, &path);
+        self.pdf_select_paint(ui, view, &path);
         self.pdf_ask(ui.ctx(), &path, &l, top, window[1], now);
         true
     }
@@ -85,9 +90,11 @@ impl App {
         let Some(open) = self.pdf.docs.get_mut(path) else { return };
         let mut drawing = false;
         let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        open.on_screen.clear();
         for page in l.visible(top, view.height()) {
             let min = view.min + egui::vec2(l.left_of(page, view.width()) - left, l.tops[page] - top);
             let dest = egui::Rect::from_min_size(min, l.sizes[page].into());
+            open.on_screen.push((page, dest));
             let drawn = open.pages.get(&page);
             let picture = drawn.and_then(|d| d.picture.as_ref()).or(if page == 0 { first.as_ref() } else { None });
             let small = drawn.and_then(|d| d.small.as_ref());
@@ -135,10 +142,18 @@ impl App {
             let Open { column: col, pages, .. } = &*open;
             let need = |p: usize, on| column::need(column::side(col.sizes[p], l.scale, ppp), on);
             let asked = |p| pages.get(&p).filter(|d| d.is_asked()).map(|d| if d.failed.is_some() { column::MOST } else { d.asked });
-            if let (Some((page, side)), Some(loader)) = (column::next_ask(&wanted, need, asked, still >= SHARPEN), &self.loader) {
+            let ask = column::next_ask(&wanted, need, asked, still >= SHARPEN);
+            if let (Some((page, side)), Some(loader)) = (ask, &self.loader) {
                 open.pages.entry(page).or_default().asked = side;
                 open.asking = Some((page, side));
                 loader.pdf_page(path.to_string(), open.doc.clone(), page as u32, side);
+            } else if let Some(loader) = &self.loader {
+                // No page to draw: the text (#425), the characters of the pages on screen first.
+                let on_screen: Vec<u32> = open.on_screen.iter().map(|(p, _)| *p as u32).collect();
+                open.text.want_chars(&on_screen);
+                if let Some(ask) = open.text.next() {
+                    loader.pdf_text(path.to_string(), open.doc.clone(), ask);
+                }
             }
         }
         let held: Vec<(usize, usize)> = open.pages.iter().filter(|(_, d)| d.picture.is_some()).map(|(p, d)| (*p, d.bytes)).collect();

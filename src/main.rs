@@ -213,6 +213,16 @@ mod pdf_column_view;
 #[cfg(feature = "pdf")]
 mod pdf_engine;
 #[cfg(feature = "pdf")]
+mod pdf_find;
+#[cfg(feature = "pdf")]
+mod pdf_find_view;
+#[cfg(feature = "pdf")]
+mod pdf_select;
+#[cfg(feature = "pdf")]
+mod pdf_select_view;
+#[cfg(feature = "pdf")]
+mod pdf_text;
+#[cfg(feature = "pdf")]
 mod pdf_view;
 mod presets;
 mod process_end;

@@ -73,4 +73,15 @@ impl Loader {
             ctx.request_repaint();
         });
     }
+
+    /// `ask` about the text of the PDF `doc` open in the viewer at `path` (#425), answered as
+    /// `Got::Text`, ahead of the thumbnails as its pages.
+    pub(crate) fn pdf_text(&self, path: String, doc: Arc<Doc>, ask: crate::pdf_text::TextAsk) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn_blocking(move || {
+            let answer = crate::pdf_engine::for_viewer(|| doc.file.text(&ask));
+            let _ = tx.send(Msg::Pdf(Got::Text { path, ask, answer }));
+            ctx.request_repaint();
+        });
+    }
 }

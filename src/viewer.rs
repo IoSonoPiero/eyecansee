@@ -407,8 +407,13 @@ impl App {
             self.pdf_bar(ui, rect);
             self.motion_bar(ui, rect);
             self.pano_bar(ui, rect);
+            // On a PDF's text a double click selects a word (#425), it is not the viewer's.
+            #[cfg(feature = "pdf")]
+            let on_text = self.pdf_takes_double_click();
+            #[cfg(not(feature = "pdf"))]
+            let on_text = false;
             // While measuring a double click closes an area; not while the drawing is read (again).
-            if response.double_clicked() {
+            if response.double_clicked() && !on_text {
                 self.viewer_double_click(ui.ctx(), self.measure_in_use());
             }
             response.context_menu(|ui| {

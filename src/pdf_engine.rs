@@ -20,6 +20,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::pdf_text::{FoundBlock, PageText, TextBlock};
+
+mod text;
+
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
 /// The engine did not start, ended halfway or answered nonsense.
@@ -31,6 +35,9 @@ const HELLO: &str = "eyecansee-pdf-engine 1";
 /// How an engine answers a request it has not got (`error request unknown request …`): an engine
 /// older than the request, which goes on working.
 const UNKNOWN_REQUEST: &str = "unknown request";
+/// The longest request's last part (path, or query and path) an engine reads (its
+/// `protocol::MAX_PATH`): past it an older engine would take the rest for requests.
+const MAX_PATH: usize = 64 * 1024;
 /// The longest side of a page the engine draws (its `pages::MAX_SIDE`): a larger answer is wrong.
 const MAX_SIDE: u32 = 8192;
 /// The errors about the file itself: the engine is fine and stays open.
@@ -140,6 +147,29 @@ pub(crate) fn page_sizes(path: &Path) -> Result<Option<Vec<PageSize>>, (String, 
     engine().sizes(&program, path)
 }
 
+/// The characters of page `page` of the PDF at `path`, with their boxes (#425). `Ok(None)`: an
+/// engine older than 1.2 (add-on 8193-2 or before), which has no text; it stays open.
+pub(crate) fn page_chars(path: &Path, page: u32) -> Result<Option<PageText>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().chars(&program, path, page)
+}
+
+/// The text to copy from character `from.1` of page `from.0` to character `to.1` (not included)
+/// of page `to.0`: fewer pages than asked when the engine stopped, ask again from the next.
+/// `Ok(None)`: an engine older than 1.2.
+pub(crate) fn page_text(path: &Path, from: (u32, u32), to: (u32, u32)) -> Result<Option<TextBlock>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().text(&program, path, from, to)
+}
+
+/// `query` in `count` pages from `first`, case, accents and broken words as Piero chose them
+/// (`pdf_text::FIND_FLAGS`): fewer pages than asked when the engine stopped, ask again from the
+/// next. `Ok(None)`: an engine older than 1.2.
+pub(crate) fn find(path: &Path, first: u32, count: u32, query: &str) -> Result<Option<FoundBlock>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().find(&program, path, first, count, crate::pdf_text::FIND_FLAGS, crate::pdf_text::query(query))
+}
+
 /// Page `page` (from 0) of the PDF at `path`, at most `max_side` pixels on its longer side.
 pub(crate) fn render(path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
     let program = program().ok_or_else(missing)?;
@@ -164,6 +194,10 @@ enum Answer {
     Pages(u32),
     Image(image::RgbaImage),
     Sizes(Vec<PageSize>),
+    /// From engine 1.2 (`text`).
+    Chars(PageText),
+    Text(TextBlock),
+    Found(FoundBlock),
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
 }
@@ -221,12 +255,47 @@ impl Engine {
         }
     }
 
+    fn chars(&'static self, program: &Path, path: &Path, page: u32) -> Result<Option<PageText>, (String, String)> {
+        match self.ask(program, &format!("chars {page}"), path)? {
+            Answer::Chars(c) => Ok(Some(c)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the characters of a page")),
+        }
+    }
+
+    fn text(&'static self, program: &Path, path: &Path, from: (u32, u32), to: (u32, u32)) -> Result<Option<TextBlock>, (String, String)> {
+        match self.ask(program, &format!("text {} {} {} {}", from.0, from.1, to.0, to.1), path)? {
+            Answer::Text(t) => Ok(Some(t)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the text of pages")),
+        }
+    }
+
+    /// `query` (at most `pdf_text::MAX_QUERY` bytes) in `count` pages from `first`, with `flags`.
+    /// Query and path together within `MAX_PATH`, which an older engine reads past: refused
+    /// before they are sent.
+    fn find(&'static self, program: &Path, path: &Path, first: u32, count: u32, flags: u32, query: &str) -> Result<Option<FoundBlock>, (String, String)> {
+        if query.len() > crate::pdf_text::MAX_QUERY || query.len() + path_bytes(path)?.len() > MAX_PATH {
+            return Err(("pdf-error-read".to_string(), "query or path too long".to_string()));
+        }
+        match self.ask_with(program, &format!("find {first} {count} {flags} {}", query.len()), query.as_bytes(), path)? {
+            Answer::Found(f) => Ok(Some(f)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not what was found")),
+        }
+    }
+
     /// Sends `words` and `path` to the engine `program` (started if needed) and waits for its
     /// answer. An engine that ended between two requests is started again and asked again; one
     /// that ends on this request is not (the same file would end it again): the next request
     /// starts it.
     fn ask(&'static self, program: &Path, words: &str, path: &Path) -> Result<Answer, (String, String)> {
-        let raw = path_bytes(path)?;
+        self.ask_with(program, words, b"", path)
+    }
+
+    /// `ask` with `before` sent ahead of the path, counted in the length (`find`'s query).
+    fn ask_with(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+        let raw = [before, &path_bytes(path)?].concat();
         let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another program (the add-on was updated) or an engine that has ended: a new one.
         if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
@@ -400,6 +469,7 @@ fn next(output: &mut impl BufRead) -> Said {
             Some(n) => sizes(output, n),
             None => Said::Gone(format!("bad answer {line:?}")),
         },
+        "chars" | "text" | "found" => text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
         "error" => {
             let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
             Said::Error(code.to_string(), detail.to_string())

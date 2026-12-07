@@ -45,6 +45,13 @@ impl App {
         crate::address_complete::keys(ctx, raw_input, &mut self.address);
         self.first_start_keys(ctx, raw_input);
         self.viewer_bar_keys(ctx, raw_input);
+        // A PDF in the viewer (#425): Esc and Enter of Ctrl+F's box, which egui would take from it
+        // (Esc drops its focus, Enter too even with Shift); Ctrl+C of the text selected, not the file.
+        #[cfg(feature = "pdf")]
+        {
+            self.pdf_find_input(ctx, raw_input);
+            self.pdf_select_input(ctx, raw_input);
+        }
         // Save as, Find duplicates and the slideshow cover the grid: Tab, copy and paste are not its (#311).
         let page = self.convert.is_some() || self.dup_page_shown() || self.show.is_some();
         if page || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || self.rename.is_some() || self.new_folder.is_some() {

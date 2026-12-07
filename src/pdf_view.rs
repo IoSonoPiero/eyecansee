@@ -20,6 +20,9 @@ pub(crate) struct State {
     /// Where the viewer was in each PDF seen, by path: kept while EyeCanSee stays open, nothing
     /// on disk (choice 11); not dropped with the PDFs (`clear`, `keep_only`).
     pub(crate) places: HashMap<String, Place>,
+    /// Ctrl+F's search (`pdf_find`, #425).
+    #[allow(dead_code, reason = "searching the text of a PDF, still to come (#425)")]
+    pub(crate) find: crate::pdf_find::Find,
 }
 
 impl State {
@@ -49,6 +52,14 @@ pub(crate) struct Open {
     pub(crate) drawing: bool,
     /// When the zoom last changed (egui's time): the pages are drawn again sharp once it stops.
     pub(crate) zoomed: f64,
+    /// The pages on screen in the last pass with where they were drawn, top first: for the
+    /// pointer over the text and what is painted over the pages (#425).
+    pub(crate) on_screen: Vec<(usize, egui::Rect)>,
+    /// The text of the pages and the requests about it (#425).
+    pub(crate) text: crate::pdf_text::Texts,
+    /// The text selected (`pdf_select`, #425).
+    #[allow(dead_code, reason = "selecting the text of a PDF, still to come (#425)")]
+    pub(crate) select: crate::pdf_select::Selection,
 }
 
 /// A page of the column: drawn, still being drawn, or not drawn.
@@ -83,7 +94,19 @@ impl Open {
         let column = Column::new(doc.sizes.clone(), doc.guessed.clone());
         // The first page is the viewer's picture of the file (`Loader::load_full`), as large.
         let first = Drawn { asked: crate::pdf::PAGE_SIDE, ..Drawn::default() };
-        Open { doc, column, pages: HashMap::from([(0, first)]), asking: None, moves: Vec::new(), shown: 0, drawing: false, zoomed: f64::NEG_INFINITY }
+        Open {
+            doc,
+            column,
+            pages: HashMap::from([(0, first)]),
+            asking: None,
+            moves: Vec::new(),
+            shown: 0,
+            drawing: false,
+            zoomed: f64::NEG_INFINITY,
+            on_screen: Vec::new(),
+            text: Default::default(),
+            select: Default::default(),
+        }
     }
 }
 
@@ -135,7 +158,26 @@ impl App {
                 self.pdf.docs.insert(path, Open::new(doc));
             }
             Got::Page { path, page, side, image } => self.pdf_page_arrived(ctx, &path, page as usize, side, image),
+            Got::Text { path, ask, answer } => self.pdf_text_arrived(&path, &ask, answer),
         }
+    }
+
+    /// The answer about the text of the PDF at `path` (#425): the characters of a page kept, an
+    /// older engine taken note of; then to selecting and to finding, each takes what it asked.
+    fn pdf_text_arrived(&mut self, path: &str, ask: &crate::pdf_text::TextAsk, answer: Result<crate::pdf_text::TextAnswer, String>) {
+        let Some(open) = self.pdf.docs.get_mut(path) else { return };
+        match &answer {
+            Ok(a) => {
+                let shown: Vec<u32> = open.on_screen.iter().map(|(p, _)| *p as u32).collect();
+                open.text.arrived(ask, a, &shown);
+            }
+            Err(e) => {
+                log!("pdf: {ask:?} of {path:?} not answered: {e}");
+                open.text.not_answered(ask);
+            }
+        }
+        self.pdf_select_got(path, ask, &answer);
+        self.pdf_find_got(path, ask, &answer);
     }
 
     /// A page drawn for the column, or why it could not be: kept for its place in the column.
@@ -175,6 +217,9 @@ impl App {
         if self.pdf_open().is_none() {
             return;
         }
+        // Ctrl+F, and Ctrl+A on the text (#425).
+        self.pdf_find_keys(ctx);
+        self.pdf_select_keys(ctx);
         let keys = [(Key::PageDown, Move::Page(1)), (Key::PageUp, Move::Page(-1)), (Key::Home, Move::First), (Key::End, Move::Last), (Key::ArrowDown, Move::Arrow(1)), (Key::ArrowUp, Move::Arrow(-1))];
         let moves: Vec<Move> = ctx.input_mut(|i| keys.iter().flat_map(|&(key, mv)| std::iter::repeat_n(mv, i.count_and_consume_key(Modifiers::NONE, key))).collect());
         self.pdf_move(ctx, moves);
@@ -209,6 +254,8 @@ impl App {
     /// spinner, and why the page shown could not be drawn.
     pub(crate) fn pdf_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(path) = self.pdf_open() else { return };
+        // Ctrl+F's box, also on a PDF of one page (#425).
+        self.pdf_find_box(ui, rect);
         let Some((id, (n, pages))) = self.pdf_status(&path) else { return };
         let Some(open) = self.pdf.docs.get(&path) else { return };
         let failed = open.pages.get(&open.shown).and_then(|d| d.failed.as_ref()).map(|e| self.i18n.load_error(e));
@@ -441,5 +488,38 @@ mod tests {
         h.app.close_viewer();
         h.until(|a| a.thumbs.get(&1).is_some_and(|r| !matches!(r, Err(e) if crate::pdf::is_missing(e))), "the thumbnail asked for again");
         assert_eq!(h.app.files().len(), 2);
+    }
+
+    /// #425: the characters of the pages on screen are read once they are drawn, one request at a
+    /// time; a search asked goes after them; an engine before 1.2 (here 1.0) has no text and is
+    /// not asked again. The right-click menu has Copy the text and Select all the text.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_text_of_the_pages_on_screen() {
+        if own_folder_with("pdf_view::tests::the_text_of_the_pages_on_screen", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-425", &[]);
+        std::fs::write(dir.join("a.pdf"), fake::file(3, None)).unwrap();
+        std::fs::write(dir.join("b.pdf"), fake::file_sized(2, None, "old")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(0);
+        let a = h.app.files()[0].path.clone();
+        h.until(|app| app.pdf.docs.get(&a).is_some_and(|o| o.text.pages.contains_key(&0) && o.text.pages.contains_key(&1)), "the text of pages 1 and 2");
+        let open = &h.app.pdf.docs[&a];
+        let first = &open.text.pages[&0];
+        assert_eq!(first.text(0..first.chars.len()), "Page 1 of a fake international text\nSecond line, café");
+        assert_eq!(open.text.copy, Some(true));
+        let menu: Vec<String> = h.app.viewer_menu(false).into_iter().flatten().map(|i| i.0).collect();
+        assert_eq!(menu[2..4], [h.app.i18n.t("pdf-ctx-copy-text"), h.app.i18n.t("pdf-ctx-select-all")]);
+        let find = crate::pdf_text::TextAsk::Find { first: 0, count: 3, query: "FAKE".into() };
+        h.app.pdf.docs.get_mut(&a).unwrap().text.ask(find);
+        h.until(|app| app.pdf.docs[&a].text.asking.is_none() && app.pdf.docs[&a].text.queue.is_empty(), "the search answered");
+
+        h.app.close_viewer();
+        h.app.activate(1);
+        let b = h.app.files()[1].path.clone();
+        h.until(|app| app.pdf.docs.get(&b).is_some_and(|o| o.text.old_engine), "an engine without text");
+        assert!(h.app.pdf.docs[&b].text.pages.is_empty());
     }
 }
