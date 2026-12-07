@@ -548,6 +548,61 @@ mod tests {
         assert_eq!(theirs, vec![nas]);
     }
 
+    /// P26 (7/12) step by step, two windows on the same files: the second unlocks as `unlock` does
+    /// (the key derived from the password and the file). The first changes the master password:
+    /// a server saved in the second is refused, the file stays as the first wrote it, the second is
+    /// locked, and only the new password opens the three servers. Then the other changes made
+    /// elsewhere: a master password set while this window reads plain text, and one removed while
+    /// this window still has the key, also when this window removes it too.
+    #[test]
+    fn p26_two_windows_never_undo_each_other() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-vault-p26-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let server = |name: &str| Saved { name: name.into(), scheme: "ftp".into(), host: format!("{name}.invalid"), ..Default::default() };
+        let three = vec![server("uno"), server("due"), server("tre")];
+        let (first_key, second_key) = (std::sync::Mutex::new(None), std::sync::Mutex::new(None));
+        let first = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &first_key };
+        let second = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &second_key };
+        let (a, b) = ("Tramonto-viola-sul-Gran-Sasso-1976", "Un-altra-frase-lunga-per-il-NAS-2026");
+        let unlock = |files: &super::Files, password: &str| {
+            let (key, _) = super::vault::open(password, &std::fs::read(&vault).unwrap()).unwrap();
+            *files.key.lock().unwrap() = Some(key);
+        };
+        first.save(&three).unwrap();
+        // A master password set in the first window while the second reads plain text.
+        first.set_password(a).unwrap();
+        let plain_window = second.save(&[server("quattro")]).map_err(|e| e.to_string());
+        assert_eq!(plain_window, Err("srv-locked\u{1}".into()), "the second window wrote over a master password set elsewhere");
+        unlock(&second, a);
+        assert_eq!(second.load_now().unwrap(), three);
+        // P26: the first window changes it, the second saves "Prova quattro" with the old key.
+        first.set_password(b).unwrap();
+        let sealed = std::fs::read(&vault).unwrap();
+        let mut four = three.clone();
+        four.push(server("quattro"));
+        let saved = second.load_now().and_then(|_| second.save(&four)).map_err(|e| e.to_string());
+        let (now, locked) = (std::fs::read(&vault).unwrap(), second.locked());
+        let old_opens = super::vault::open(a, &now).is_ok();
+        let new_opens = super::vault::open(b, &now).map(|(_, p)| serde_json::from_slice::<Vec<Saved>>(&p).unwrap()).ok();
+        // The master password removed in the first window while the second still has the key; then
+        // the second removes it too.
+        unlock(&second, b);
+        first.remove_password().unwrap();
+        let removed_twice = second.remove_password().map_err(|e| e.to_string());
+        let (after, still_locked) = (first.load(), second.locked());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved, Err("srv-locked\u{1}".into()), "saved with the old master password");
+        assert_eq!(now, sealed, "the file the first window wrote changed");
+        assert!(locked, "the second window not locked until the new password");
+        assert!(!old_opens, "the old master password opens the file");
+        assert_eq!(new_opens, Some(three.clone()), "the new master password does not open the three servers");
+        assert_eq!(removed_twice, Ok(()), "removed in both windows: an error");
+        assert_eq!(after, three);
+        assert!(!still_locked);
+    }
+
     #[test]
     fn kept_from_open_location() {
         let home = Saved { name: "Home".into(), scheme: "sftp".into(), host: "nas.lan".into(), port: Some(2222), user: "me".into(), password: "old".into(), key_file: "~/.ssh/id".into(), ..Default::default() };
