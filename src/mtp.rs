@@ -151,7 +151,9 @@ fn error(e: mtp_rs::Error) -> Error {
         // mtp-rs 0.36: refused before anything is sent (upload, new folder, rename); MTP names
         // hold 254 UTF-16 units, an emoji counts as two.
         mtp_rs::Error::NameTooLong { units } => return ("error-name-too-long", units.to_string()),
-        mtp_rs::Error::Timeout => "error-phone-timeout",
+        // mtp-rs 0.40: an upload the phone took whole but never answered, which 0.38 gave as
+        // `Timeout`: said as before.
+        mtp_rs::Error::Timeout | mtp_rs::Error::NoAnswerAfterData => "error-phone-timeout",
         // The phone answered DeviceBusy: Windows Photos importing from it (POCO X7 Pro, 2026-11-08).
         mtp_rs::Error::Busy => "error-phone-busy",
         // The storage is full, or the file is too big for it: the phone says the same for both
@@ -829,6 +831,15 @@ mod tests {
     #[test]
     fn a_file_the_storage_does_not_take_is_said_in_the_users_language() {
         assert_eq!(super::error(mtp_rs::Error::StorageFull).0, "error-phone-full");
+    }
+
+    /// mtp-rs 0.40 says with `NoAnswerAfterData` an upload the phone took whole and never
+    /// answered, which 0.38 said with `Timeout`: the same words in the user's language, not
+    /// mtp-rs's English.
+    #[test]
+    fn an_upload_never_answered_is_said_as_a_phone_that_stopped_answering() {
+        assert_eq!(super::error(mtp_rs::Error::NoAnswerAfterData).0, "error-phone-timeout");
+        assert_eq!(super::error(mtp_rs::Error::Timeout).0, "error-phone-timeout");
     }
 
     #[test]

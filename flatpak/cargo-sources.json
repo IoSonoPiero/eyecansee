@@ -5475,14 +5475,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/mtp-rs/mtp-rs-0.38.1.crate",
-        "sha256": "0b85f4c2595077769722d07772af222e518e59810c0dbeb52fbb2fd4584cef13",
-        "dest": "cargo/vendor/mtp-rs-0.38.1"
+        "url": "https://static.crates.io/crates/mtp-rs/mtp-rs-0.41.0.crate",
+        "sha256": "b6fcc623a9a1f3b4c2d9fa4a663b0c9ff83c6ffa6ccf2c0b18b56e17d3b50661",
+        "dest": "cargo/vendor/mtp-rs-0.41.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"0b85f4c2595077769722d07772af222e518e59810c0dbeb52fbb2fd4584cef13\", \"files\": {}}",
-        "dest": "cargo/vendor/mtp-rs-0.38.1",
+        "contents": "{\"package\": \"b6fcc623a9a1f3b4c2d9fa4a663b0c9ff83c6ffa6ccf2c0b18b56e17d3b50661\", \"files\": {}}",
+        "dest": "cargo/vendor/mtp-rs-0.41.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
