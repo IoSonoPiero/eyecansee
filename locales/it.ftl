@@ -2404,6 +2404,7 @@ batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di q
 batch-skip-inside = { $detail }: animata o con più pagine; il file nuovo avrebbe solo la prima.
 batch-failed = { $detail }
 batch-failed-other = errore imprevisto
+batch-failed-unreadable = il file è rovinato o non si legge
 # L'FFmpeg di una conversione che è finito con un errore senza scrivere niente (un crash, o fermato
 # da fuori); $code è il suo codice di uscita, "none" quando non ce l'ha.
 ffmpeg-stopped-silent = { $code ->

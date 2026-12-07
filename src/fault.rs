@@ -84,7 +84,7 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 48] = [
+pub(crate) const TOLD: [(&str, &str); 49] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-stopped", ""),
@@ -105,6 +105,7 @@ pub(crate) const TOLD: [(&str, &str); 48] = [
     ("fault-in-use-brief", ""),
     ("fault-bad-name-brief", ""),
     (JOB_FAILED_OTHER, ""),
+    (JOB_UNREADABLE, ""),
     ("update-no-file", "tag"),
     ("update-incomplete-file", "tag"),
     ("update-no-sha", "name"),
@@ -148,18 +149,37 @@ pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
 /// What a file of a job that failed says when its error is not recognised (`job_failed`).
 pub(crate) const JOB_FAILED_OTHER: &str = "batch-failed-other";
 
+/// What a file of a job says when FFmpeg could not read it (`ffmpeg_said`).
+pub(crate) const JOB_UNREADABLE: &str = "batch-failed-unreadable";
+
 /// The error of a file `name` of a job (Convert…, Resize…, a video turned) that failed with the
 /// text `e`, as "name: id\u{1}value" (`failed_told` says it): ours as they are; a refusal of the
-/// system (`recognise`) in brief, the name kept; anything else, a library's or FFmpeg's English,
-/// `JOB_FAILED_OTHER` (Piero, 7/12: "il dettaglio grezzo va nel registro"). The raw text to the log.
+/// system (`recognise`, or as FFmpeg says it, `ffmpeg_said`) in brief, the name kept; anything
+/// else, a library's or FFmpeg's English, `JOB_FAILED_OTHER` (Piero, 7/12: "il dettaglio grezzo
+/// va nel registro"). The raw text to the log.
 pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
     let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
     if TOLD.iter().any(|(k, _)| *k == id) {
         return ("batch-failed", format!("{name}: {id}\u{1}{value}"));
     }
     log!("job: {name} failed: {e}");
-    let id = recognise(e).map_or(JOB_FAILED_OTHER, |(kind, _)| kind.brief_id());
+    let id = recognise(e).map(|(kind, _)| kind.brief_id()).or_else(|| ffmpeg_said(e)).unwrap_or(JOB_FAILED_OTHER);
     ("batch-failed", format!("{name}: {id}\u{1}"))
+}
+
+/// The common errors of FFmpeg's last lines (`ffmpeg::run`), which give the system's words without
+/// its code ("Error opening output files: Permission denied"): always in English, whatever the
+/// language of the system. Tried by FFmpeg 7 on 7/12: a file that is not a video, a folder that
+/// cannot be written, a folder that is not there.
+fn ffmpeg_said(e: &str) -> Option<&'static str> {
+    const SAID: [(&str, &str); 5] = [
+        ("Invalid data found when processing input", JOB_UNREADABLE),
+        ("No space left on device", "fault-no-space-brief"),
+        ("Permission denied", "fault-denied-brief"),
+        ("Read-only file system", "fault-read-only-brief"),
+        ("No such file or directory", "fault-not-found-brief"),
+    ];
+    SAID.iter().find(|(words, _)| e.contains(words)).map(|(_, id)| *id)
 }
 
 /// The words in brief of a refusal of the system the user can act on (no permission, a disk
@@ -863,6 +883,10 @@ mod tests {
             ("b.jpg", "PermissionDenied (permanent) at write, context: { service: fs, path: x/b.jpg } => permission denied", "b.jpg: accesso negato"),
             ("c.mp4", "Error opening output file /tmp/x.mkv.", "c.mp4: errore imprevisto"),
             ("d.webp", "VP8_ENC_ERROR_OUT_OF_MEMORY", "d.webp: errore imprevisto"),
+            // FFmpeg's last lines, as FFmpeg 7 wrote them (`ffmpeg::run`).
+            ("g.mp4", "[in#0 @ 0x5] Error opening input: Invalid data found when processing input\nError opening input file /tmp/g.mp4.\nError opening input files: Invalid data found when processing input", "g.mp4: il file è rovinato o non si legge"),
+            ("h.mp4", "[out#0/matroska @ 0x5] Error opening output /tmp/x/out.mkv: Permission denied\nError opening output file /tmp/x/out.mkv.\nError opening output files: Permission denied", "h.mp4: accesso negato"),
+            ("i.mp4", "av_interleaved_write_frame(): No space left on device", "i.mp4: sul disco non c'è più spazio"),
             ("e.heic", &said(crate::heic_write::NO_FFMPEG, ""), "e.heic: Nessun FFmpeg su questo computer sa salvare in HEIC."),
             ("f.mp4", crate::mpv::CANNOT_PLAY, "f.mp4: Il motore video non riesce a riprodurre questo file."),
         ];
@@ -874,6 +898,8 @@ mod tests {
         assert_eq!(en.error(id, &detail), "a.png: no space left on the disk");
         let (id, detail) = job_failed("c.mp4", "Conversion failed!");
         assert_eq!(en.error(id, &detail), "c.mp4: unexpected error");
+        // As it was sent before: the kind recognised, the name lost.
+        assert!(!it.error("batch-failed", "a.png: No space left on device (os error 28)").contains("a.png"));
     }
 
     /// Convert…'s preview that could not be made (Piero, 7/12, 17:42): ours and a refusal of the

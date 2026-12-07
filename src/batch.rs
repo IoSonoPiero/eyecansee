@@ -662,7 +662,8 @@ async fn picture(op: &Store, path: &str, name: String, job: &Job, p: Arc<Progres
     job.shown = job.layers.get(path).cloned();
     let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
     let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
-    let made = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || p.cancel.load(Ordering::Relaxed), || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref())))).await.unwrap_or_else(|e| Err(("batch-failed", e.to_string())));
+    let who = name.clone();
+    let made = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || p.cancel.load(Ordering::Relaxed), || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref())))).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(&who, e.to_string())));
     made.map(|(name, data, left)| (name, data, before, left))
 }
 
