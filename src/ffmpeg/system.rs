@@ -121,6 +121,11 @@ pub fn program() -> Option<PathBuf> {
     }
 }
 
+/// The version of the system's FFmpeg; `None` without one or without a number (a git build).
+pub(crate) fn system_version() -> Option<(u32, u32)> {
+    system()?.version
+}
+
 /// The `ffmpeg` for the jobs that copy the streams as they are, decoding and encoding nothing
 /// ("Same as the original", `audio_job`): `program`, else with "Automatic" the system's that only
 /// lacks the phones' decoders (`engine::pick_copy`).
