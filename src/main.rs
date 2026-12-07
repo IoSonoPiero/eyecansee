@@ -696,6 +696,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    new_window::from_env();
     // Before the first line of the log: where it goes (Options > Diagnostics, #189).
     logging::start(settings::log_switch());
     mpv_load::search_safely();

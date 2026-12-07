@@ -651,7 +651,9 @@ pub fn restart() -> Result<(), String> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        powershell(&format!("Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath {}", quote(&exe)))
+        // With other windows open, a window of its own again, not handed to one of them (#130).
+        let var = if crate::other_windows::alone() { String::new() } else { format!("$env:{} = '1'; ", crate::new_window::VAR) };
+        powershell(&format!("{var}Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath {}", quote(&exe)))
     }
     #[cfg(not(windows))]
     {
@@ -662,8 +664,12 @@ pub fn restart() -> Result<(), String> {
         unsafe {
             libc::close_range(3, u32::MAX, libc::CLOSE_RANGE_CLOEXEC as i32);
         }
-        std::process::Command::new("sh")
-            .args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#, "sh"])
+        // With other windows open, a window of its own again, not handed to one of them (#130).
+        let mut sh = std::process::Command::new("sh");
+        if !crate::other_windows::alone() {
+            sh.env(crate::new_window::VAR, "1");
+        }
+        sh.args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#, "sh"])
             .arg(pid.to_string())
             .arg(&exe)
             .spawn()

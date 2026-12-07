@@ -15,11 +15,22 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const VAR: &str = "EYECANSEE_NEW_WINDOW";
+pub(crate) const VAR: &str = "EYECANSEE_NEW_WINDOW";
+
+static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// First thing in `main`: whether this process was started by File > New window (or restarted,
+/// `update::restart`), read once; then the variable is taken out of the environment, so the
+/// programs this window starts do not inherit it.
+pub(crate) fn from_env() {
+    let _ = ASKED.set(std::env::var_os(VAR).is_some_and(|v| v == "1"));
+    // SAFETY: the first line of `main`, before any other thread is started.
+    unsafe { std::env::remove_var(VAR) };
+}
 
 /// Whether this process was started by File > New window.
 pub(crate) fn asked() -> bool {
-    std::env::var_os(VAR).is_some_and(|v| v == "1")
+    ASKED.get().copied().unwrap_or(false)
 }
 
 /// How this copy runs: what starts another one.
@@ -79,6 +90,9 @@ fn spawn(way: &Way, address: &str, token: Option<&str>) -> std::io::Result<u32> 
     let (program, args, vars) = command_line(way, address, token);
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).envs(vars).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // The pictures of the guide: the new window does not play the scene again.
+    #[cfg(feature = "shots")]
+    cmd.env_remove("EYECANSEE_SHOTS_SCENE");
     // Not this window's token (it is spent), nor its start's.
     cmd.env_remove("DESKTOP_STARTUP_ID");
     if token.is_none() {
