@@ -56,6 +56,7 @@ mod cad_text;
 mod cad_units;
 mod cad_view;
 mod component;
+mod download_fault;
 mod downloads;
 mod ask_look;
 mod confirm;

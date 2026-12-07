@@ -423,7 +423,7 @@ impl App {
             Ok(false) => {}
             Err(e) => {
                 log!("update: ERROR {e}");
-                self.error = Some(self.i18n.t_args("update-failed", &[("detail", &self.i18n.told(&e))]));
+                self.error = Some(self.i18n.t_args("update-failed", &[("detail", &update::error_detail(&self.i18n, &e))]));
                 // Refused and removed (changed since it arrived): no button for a file that is
                 // gone, and the update looked for again, to be downloaded anew (S8 of 28/11).
                 if !self.update.as_ref().is_some_and(update::Ready::still_there) {

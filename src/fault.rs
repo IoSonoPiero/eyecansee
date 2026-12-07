@@ -84,14 +84,27 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 38] = [
+pub(crate) const TOLD: [(&str, &str); 48] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
-    ("download-too-large", "size"),
-    ("download-sha-mismatch", ""),
-    ("download-archive-damaged", ""),
-    ("download-file-missing", "file"),
     ("download-stopped", ""),
+    // Why a download failed, by the kind of the error (`download_fault`, CAE).
+    (crate::download_fault::NO_CONNECTION, ""),
+    (crate::download_fault::NO_ANSWER, ""),
+    (crate::download_fault::DAMAGED, ""),
+    (crate::download_fault::TRY_LATER, ""),
+    ("fault-denied-brief", ""),
+    ("fault-read-only-brief", ""),
+    ("fault-no-space-brief", ""),
+    // A file of a job that failed, said after its name (`job_failed`): the others in brief, and
+    // what is not recognised.
+    ("fault-no-space-replace-brief", ""),
+    ("fault-too-large-brief", ""),
+    ("fault-not-found-brief", ""),
+    ("fault-exists-brief", ""),
+    ("fault-in-use-brief", ""),
+    ("fault-bad-name-brief", ""),
+    (JOB_FAILED_OTHER, ""),
     ("update-no-file", "tag"),
     ("update-incomplete-file", "tag"),
     ("update-no-sha", "name"),
@@ -132,6 +145,29 @@ pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
     format!("{id}\u{1}{value}")
 }
 
+/// What a file of a job that failed says when its error is not recognised (`job_failed`).
+pub(crate) const JOB_FAILED_OTHER: &str = "batch-failed-other";
+
+/// The error of a file `name` of a job (Convert…, Resize…, a video turned) that failed with the
+/// text `e`, as "name: id\u{1}value" (`failed_told` says it): ours as they are; a refusal of the
+/// system (`recognise`) in brief, the name kept; anything else, a library's or FFmpeg's English,
+/// `JOB_FAILED_OTHER` (Piero, 7/12: "il dettaglio grezzo va nel registro"). The raw text to the log.
+pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
+    let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
+    if TOLD.iter().any(|(k, _)| *k == id) {
+        return ("batch-failed", format!("{name}: {id}\u{1}{value}"));
+    }
+    log!("job: {name} failed: {e}");
+    let id = recognise(e).map_or(JOB_FAILED_OTHER, |(kind, _)| kind.brief_id());
+    ("batch-failed", format!("{name}: {id}\u{1}"))
+}
+
+/// The words in brief of a refusal of the system the user can act on (no permission, a disk
+/// read-only or full), as ids of `TOLD`, for an error that travels as text (`download_fault`).
+pub(crate) fn io_brief(e: &std::io::Error) -> Option<&'static str> {
+    Kind::of_io(e.kind()).filter(|k| matches!(k, Kind::Denied | Kind::ReadOnly | Kind::NoSpace)).map(Kind::brief_id)
+}
+
 /// What went wrong, as the user can act on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -161,6 +197,21 @@ impl Kind {
             Kind::Exists => "fault-exists",
             Kind::InUse => "fault-in-use",
             Kind::BadName => "fault-bad-name",
+        }
+    }
+
+    /// The Fluent id of its few words (`I18n::brief`), as an id of `TOLD`.
+    fn brief_id(self) -> &'static str {
+        match self {
+            Kind::Denied => "fault-denied-brief",
+            Kind::ReadOnly => "fault-read-only-brief",
+            Kind::NoSpace => "fault-no-space-brief",
+            Kind::NoSpaceToReplace => "fault-no-space-replace-brief",
+            Kind::TooLarge => "fault-too-large-brief",
+            Kind::NotFound => "fault-not-found-brief",
+            Kind::Exists => "fault-exists-brief",
+            Kind::InUse => "fault-in-use-brief",
+            Kind::BadName => "fault-bad-name-brief",
         }
     }
 
@@ -359,6 +410,24 @@ impl I18n {
         }
     }
 
+    /// An error that travelled as text, when it can be said in the user's language: ours
+    /// (`told`), or a refusal of the system in brief (`recognise`); `None` for a library's or the
+    /// system's other words, never shown (Piero, 7/12). Nothing logged: called at every frame.
+    pub(crate) fn told_known(&self, e: &str) -> Option<String> {
+        let said = self.told(e);
+        if said != e {
+            return Some(said);
+        }
+        recognise(e).map(|(kind, _)| self.t(kind.brief_id()))
+    }
+
+    /// The sentence `id` with the error `e` (`told_known`) as its detail, or the sentence `other`
+    /// alone when it cannot be said: never the English of a library under it (`convert-error`,
+    /// Piero 7/12, 17:42). The raw text is in the log, written where the error was made.
+    pub(crate) fn told_plainly(&self, id: &str, e: &str, other: &str) -> String {
+        self.told_known(e).map_or_else(|| self.t(other), |said| self.t_args(id, &[("detail", &said)]))
+    }
+
     /// The sentence `id` with the error `e` that travelled as text: ours (`told`) in the sentence,
     /// the system's own text under it as the detail (`error_bar::with_detail`).
     pub(crate) fn told_in(&self, id: &str, e: &str) -> String {
@@ -442,24 +511,15 @@ impl I18n {
         under(self.cannot_load_apart(file, e))
     }
 
-    /// `not_opened` in one text, as `cannot_load`: the sentence, and the library's text under it
-    /// as the detail. For an error about a file that did not open said in the error bar (two
-    /// drawings that could not be compared, `compare_failed`).
-    pub(crate) fn not_opened_told(&self, name: &str, raw: &str) -> String {
-        under(self.not_opened(name, raw))
-    }
-
     /// Why two drawings were not compared (`e`: the name of the one that did not open and the
     /// text of its library, `name\u{1}raw`, or what else went wrong), for the error bar: the
-    /// drawing said as the viewer says a file that does not open, the library's text under it as
-    /// the detail, not in the sentence ("…: rotto.dwg: Unsupported CAD version: "Questo"", R13
-    /// of 2026-11-21).
+    /// drawing said as the viewer says a file that does not open ("…: rotto.dwg: Unsupported CAD
+    /// version: "Questo"", R13 of 2026-11-21). Without the library's text, which the log has
+    /// (`on_compared`): never English under the sentence (Piero, 7/12, 17:42); anything else is
+    /// the sentence alone.
     pub(crate) fn compare_failed(&self, e: &str) -> String {
-        let why = match e.split_once('\u{1}') {
-            Some((name, raw)) => self.not_opened_told(name, raw),
-            None => under((String::new(), Some(e.trim().to_string()))).trim_start().to_string(),
-        };
-        self.t_args("compare-failed", &[("error", &why)])
+        let why = e.split_once('\u{1}').map(|(name, raw)| self.not_opened(name, raw).0).unwrap_or_default();
+        self.t_args("compare-failed", &[("error", &why)]).trim_end().to_string()
     }
 
     /// `cannot_load` in two parts: the sentence, with why said plainly under it when it is
@@ -659,8 +719,9 @@ mod tests {
 
     /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21), with the error as the
     /// CAD library gives it: the bar says that the drawings were not compared and which one did
-    /// not open, as the viewer says it; the library's English stays out of the sentence, under
-    /// it as the detail. A drawing that is gone is said plainly; an error without a file too.
+    /// not open, as the viewer says it; the library's English stays out, in the log only (Piero,
+    /// 7/12, 17:42). A drawing that is gone is said plainly; an error without a file, the
+    /// sentence alone.
     #[test]
     fn drawings_not_compared() {
         let none: crate::model::Sibling = &|_| None;
@@ -668,11 +729,10 @@ mod tests {
         for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", "Impossibile aprire rotto.dwg"), ("en", "The drawings could not be compared", "Cannot open rotto.dwg")] {
             let i18n = I18n::new(lang);
             let text = i18n.compare_failed(&format!("rotto.dwg\u{1}{raw}"));
-            assert_eq!(text, format!("{lead}\n{open}\n({raw})"));
-            assert_eq!(text, format!("{lead}\n{}", i18n.cannot_load("rotto.dwg", &raw)), "as the viewer says it");
+            assert_eq!(text, format!("{lead}\n{open}"));
             let p = crate::error_bar::bar_parts(&text);
-            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", vec![open], vec![format!("({raw})").as_str()]));
-            assert_eq!(i18n.compare_failed("task 7 panicked"), format!("{lead}\n(task 7 panicked)"));
+            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", vec![open], Vec::<&str>::new()));
+            assert_eq!(i18n.compare_failed("task 7 panicked"), lead);
         }
         let gone = "NotFound (permanent) at read, context: { service: fs, path: disegni/a.dxf } => entry not found";
         let it = I18n::new("it");
@@ -784,6 +844,48 @@ mod tests {
         let en = I18n::new("en");
         assert_eq!(failed_told(&en, "batch-failed", "a.mp4: x\u{1}y"), None);
         assert_eq!(failed_told(&en, "error-detail", &said(crate::ffmpeg::SILENT, 1)), None);
+    }
+
+    /// Blocco 4, voce 10: a file of a job that failed (`job_failed`) keeps its name in the
+    /// summary; a refusal of the system is said in brief after it, ours as they are, and a
+    /// library's or FFmpeg's English never: "unexpected error", the raw text in the log. Before,
+    /// a full disk lost the name ("Sul disco non c'è più spazio: …" for which file?).
+    #[test]
+    fn job_errors_said_with_the_name() {
+        let it = I18n::new("it");
+        let shown = |name: &str, e: &str| {
+            let (id, detail) = job_failed(name, e);
+            (it.error(id, &detail), it.error_md(id, &detail))
+        };
+        let cases = [
+            ("a.png", "No space left on device (os error 28)", "a.png: sul disco non c'è più spazio"),
+            ("clip: 1.mp4", "Permission denied (os error 13)", "clip: 1.mp4: accesso negato"),
+            ("b.jpg", "PermissionDenied (permanent) at write, context: { service: fs, path: x/b.jpg } => permission denied", "b.jpg: accesso negato"),
+            ("c.mp4", "Error opening output file /tmp/x.mkv.", "c.mp4: errore imprevisto"),
+            ("d.webp", "VP8_ENC_ERROR_OUT_OF_MEMORY", "d.webp: errore imprevisto"),
+            ("e.heic", &said(crate::heic_write::NO_FFMPEG, ""), "e.heic: Nessun FFmpeg su questo computer sa salvare in HEIC."),
+            ("f.mp4", crate::mpv::CANNOT_PLAY, "f.mp4: Il motore video non riesce a riprodurre questo file."),
+        ];
+        for (name, e, want) in cases {
+            assert_eq!(shown(name, e), (want.to_string(), md(want)), "{name} {e}");
+        }
+        let en = I18n::new("en");
+        let (id, detail) = job_failed("a.png", "No space left on device (os error 28)");
+        assert_eq!(en.error(id, &detail), "a.png: no space left on the disk");
+        let (id, detail) = job_failed("c.mp4", "Conversion failed!");
+        assert_eq!(en.error(id, &detail), "c.mp4: unexpected error");
+    }
+
+    /// Convert…'s preview that could not be made (Piero, 7/12, 17:42): ours and a refusal of the
+    /// system in the sentence, anything else the sentence of its own, never a library's English.
+    #[test]
+    fn convert_error_without_english() {
+        let it = I18n::new("it");
+        let shown = |e: &str| it.told_plainly("convert-error", e, "convert-error-other");
+        assert_eq!(shown(&said(crate::heic_write::NO_FFMPEG, "")), "Impossibile convertire: Nessun FFmpeg su questo computer sa salvare in HEIC.");
+        assert_eq!(shown("No space left on device (os error 28)"), "Impossibile convertire: sul disco non c'è più spazio");
+        assert_eq!(shown("VP8_ENC_ERROR_BAD_DIMENSION"), "Impossibile convertire l'immagine in questo formato.");
+        assert_eq!(I18n::new("en").told_plainly("convert-error", "Format error encoding Tiff", "convert-error-other"), "The image cannot be converted to this format.");
     }
 
     #[test]

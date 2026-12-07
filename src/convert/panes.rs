@@ -114,7 +114,8 @@ impl App {
                 };
             }
             Some(Err(e)) => {
-                crate::error_bar::inline(ui, &i18n.told_in("convert-error", e));
+                // Never a library's English (Piero, 7/12, 17:42): logged by `convert_encoded`.
+                crate::error_bar::inline(ui, &i18n.told_plainly("convert-error", e, "convert-error-other"));
             }
             None => {
                 ui.label(" ");

@@ -266,8 +266,10 @@ impl Engine {
     }
 }
 
-/// The Fluent id of the engine's error `code`.
+/// The Fluent id of the engine's error `code`. The engine's words go to the log: a PDF that
+/// does not open is said without them (PDFE, Piero 7/12: "PdfiumLibraryInternalError(FormatError)").
 fn error_id(code: &str, detail: String) -> (String, String) {
+    log!("pdf engine: error {code}: {detail}");
     let id = match code {
         "read" => "pdf-error-read",
         "password" => "pdf-error-password",

@@ -967,14 +967,14 @@ update-check-failed = Impossibile controllare gli aggiornamenti: { $detail }
 # Dopo "Scaricamento non riuscito:" o "Impossibile controllare gli aggiornamenti:".
 download-stalled = dal server non arriva più nulla da un minuto. Riprova più tardi.
 download-no-data-folder = questo sistema non ha una cartella per i dati dei programmi
-download-too-large = il file è più grande del previsto: oltre { $size }
-download-sha-mismatch = il file non è quello atteso (SHA-256 diverso)
-download-archive-damaged = l'archivio è rovinato
-download-file-missing = nello scaricamento manca { $file }
+download-no-connection = controlla la connessione a internet.
+download-no-answer = il server non risponde.
+download-damaged = il file è arrivato rovinato.
+download-try-later = riprova più tardi.
 download-stopped = lo scaricamento si è fermato all'improvviso
 update-no-file = la versione { $tag } non ha un file per questa copia
 update-incomplete-file = un file della versione { $tag } è incompleto
-update-no-sha = { $name } non ha lo SHA-256 su GitHub
+update-no-sha = su GitHub manca il codice di controllo (SHA-256) di { $name }
 update-no-signature = la versione { $tag } non ha la firma di questo file
 update-bad-signature = la firma di { $name } non è valida
 update-not-our-key = { $name } non è firmato con una chiave di EyeCanSee
@@ -991,6 +991,7 @@ convert-working = Conversione in corso…
 convert-no-preview = Per questo formato non c'è l'anteprima: il file si può salvare lo stesso.
 convert-calculating = Calcolo della dimensione in corso…
 convert-error = Impossibile convertire: { $detail }
+convert-error-other = Impossibile convertire l'immagine in questo formato.
 convert-actual = 100% (trascina le immagini per spostarti)
 convert-pixels = { $w } × { $h } pixel
 convert-frame-at = fotogramma a { $time }
@@ -2402,6 +2403,7 @@ batch-skip-same-size = { $detail }: ha già questa misura, o è più piccola e n
 batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; esclusa.
 batch-skip-inside = { $detail }: animata o con più pagine; il file nuovo avrebbe solo la prima.
 batch-failed = { $detail }
+batch-failed-other = errore imprevisto
 # L'FFmpeg di una conversione che è finito con un errore senza scrivere niente (un crash, o fermato
 # da fuori); $code è il suo codice di uscita, "none" quando non ce l'ha.
 ffmpeg-stopped-silent = { $code ->
@@ -2854,9 +2856,9 @@ tip-new-window-text =
     - Copia una zona di una foto in una finestra e incollala nell'editor dell'altra.
     - Una foto aperta da un altro programma compare nella finestra usata per ultima in cui non ne stai modificando una, o in una finestra nuova.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
-pdf-engine-failed = Il motore PDF ha smesso di funzionare: { $detail }
-pdf-error-read = Non si riesce a leggere il PDF: { $detail }
-pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF ({ $detail }).
+pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
+pdf-error-read = Non si riesce a leggere il PDF ({ $detail }).
+pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.
 pdf-error-page = Questa pagina non c'è nel PDF.
 pdf-error-timeout = La pagina del PDF ci ha messo troppo a comparire.

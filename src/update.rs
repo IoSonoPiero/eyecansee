@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::download_fault as dl;
 use crate::fault::said;
 
 const LATEST: &str = "https://api.github.com/repos/IoSonoPiero/eyecansee/releases/latest";
@@ -313,8 +314,8 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
         return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new(), sha: String::new() }));
     }
     let agent = agent();
-    let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| e.to_string())?;
-    let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
+    let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| dl::other("update: the release", e))?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
     let version = tag.trim_start_matches('v');
     match (parse(version), parse(current)) {
@@ -340,9 +341,9 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
         .get(signature_url(assets, name, tag)?)
         .call()
         .and_then(|mut r| r.body_mut().read_to_string())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| dl::request("update: the signature", &e))?;
     let signed = |path: &Path| {
-        let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut f = std::fs::File::open(path).map_err(|e| dl::local("update", &e))?;
         verify_signature(&mut f, &minisig, name, version, PUBLIC_KEYS)
     };
     let file = match &kind {
@@ -356,7 +357,7 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).map_err(|e| dl::local("update", &e))?;
     }
     // Only hex digits: the file's SHA-256 matched it (`download`).
     Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig, sha: sha.to_string() }))
@@ -371,8 +372,8 @@ fn store_update() -> Result<bool, String> {
     let updates = StoreContext::GetDefault()
         .and_then(|c| c.GetAppAndOptionalStorePackageUpdatesAsync())
         .and_then(|op| op.join())
-        .map_err(|e| format!("Microsoft Store: {e}"))?;
-    Ok(updates.Size().map_err(|e| e.to_string())? > 0)
+        .map_err(|e| dl::other("update: Microsoft Store", e))?;
+    Ok(updates.Size().map_err(|e| dl::other("update: Microsoft Store", e))? > 0)
 }
 
 /// Opens EyeCanSee's page in the Microsoft Store app.
@@ -431,7 +432,7 @@ fn verify_signature(reader: &mut impl Read, minisig: &str, name: &str, version: 
         .ok_or_else(|| said("update-not-our-key", name))?;
     let mut buf = vec![0; 1 << 16];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = reader.read(&mut buf).map_err(|e| dl::local("update", &e))?;
         if n == 0 {
             break;
         }
@@ -462,15 +463,12 @@ fn sha256_of(reader: &mut impl Read) -> Result<String, String> {
 /// The error of a download that stalled (`STALL`): the Fluent id of its words (`error_detail`).
 pub(crate) const STALLED: &str = "download-stalled";
 
-/// What a failed read of a download says: `STALLED` for a stall, anything else as it is.
-pub(crate) fn read_error(e: std::io::Error) -> String {
-    let timeout = e.get_ref().and_then(|x| x.downcast_ref::<ureq::Error>()).is_some_and(|x| matches!(x, ureq::Error::Timeout(_)));
-    if timeout || e.kind() == std::io::ErrorKind::TimedOut { STALLED.into() } else { e.to_string() }
-}
-
-/// The error of a download (update or component) as the windows show it: a stall in words.
+/// The error of a download (update or component) as the windows show it: ours in words
+/// (`download_fault`), a refusal of the system in brief, and any other text not as it is (its raw
+/// text is in the log where it was made, CAE) but as "try again later". Called at every frame:
+/// nothing logged here.
 pub(crate) fn error_detail(i18n: &crate::i18n::I18n, e: &str) -> String {
-    i18n.told(e)
+    i18n.told_known(e).unwrap_or_else(|| i18n.t(dl::TRY_LATER))
 }
 
 /// One download of an update at a time: the check at start and Help > Check for updates wrote
@@ -501,31 +499,30 @@ fn download(
 ) -> Result<(), String> {
     let part = file.with_extension("part");
     let r = (|| {
-        let mut body = agent.get(url).call().map_err(|e| e.to_string())?.into_body().into_reader();
-        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut body = agent.get(url).call().map_err(|e| dl::request("update", &e))?.into_body().into_reader();
+        let mut out = std::fs::File::create(&part).map_err(|e| dl::local("update", &e))?;
         let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
         let mut buf = vec![0; 1 << 16];
         let mut total = 0u64;
         loop {
-            let n = body.read(&mut buf).map_err(read_error)?;
+            let n = body.read(&mut buf).map_err(|e| dl::read("update", &e))?;
             if n == 0 {
                 break;
             }
             total += n as u64;
             if total > max {
-                return Err(said("download-too-large", max));
+                return Err(dl::damaged("update", format_args!("larger than expected: more than {max} bytes")));
             }
             ctx.update(&buf[..n]);
-            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            out.write_all(&buf[..n]).map_err(|e| dl::local("update", &e))?;
         }
         let got: String = ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
         if got != sha {
-            log!("update: SHA-256 {got}, expected {sha}");
-            return Err(said("download-sha-mismatch", ""));
+            return Err(dl::damaged("update", format_args!("SHA-256 {got}, expected {sha}")));
         }
         drop(out);
         signed(&part)?;
-        std::fs::rename(&part, file).map_err(|e| e.to_string())
+        std::fs::rename(&part, file).map_err(|e| dl::local("update", &e))
     })();
     if r.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -542,7 +539,7 @@ fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     let checked = std::fs::File::open(&ready.file)
-        .map_err(|e| e.to_string())
+        .map_err(|e| dl::local("update", &e))
         .and_then(|mut f| verify_signature(&mut f, &ready.minisig, &ready.name, &ready.version, keys));
     if let Err(e) = &checked {
         log!("update: {:?} not installed: {e}", ready.file);
@@ -555,7 +552,7 @@ fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
 /// The caller then closes the window.
 pub fn apply(ready: &Ready) -> Result<(), String> {
     before_install(ready, PUBLIC_KEYS)?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| dl::local("update", &e))?;
     let pid = std::process::id();
     match &ready.kind {
         Kind::AppImage(path) => {
@@ -567,12 +564,12 @@ pub fn apply(ready: &Ready) -> Result<(), String> {
             unsafe {
                 libc::close_range(3, u32::MAX, libc::CLOSE_RANGE_CLOEXEC as i32);
             }
-            appimage_helper(pid, &ready.file, path, &ready.sha).spawn().map(drop).map_err(|e| e.to_string())
+            appimage_helper(pid, &ready.file, path, &ready.sha).spawn().map(drop).map_err(|e| dl::local("update", &e))
         }
-        Kind::Installer { all_users } => powershell(&installer_script(pid, &ready.file, &ready.sha, *all_users, &exe)),
+        Kind::Installer { all_users } => powershell(&installer_script(pid, &ready.file, &ready.sha, *all_users, &exe)).map_err(|e| dl::local("update", &e)),
         Kind::Zip => {
             let dir = exe.parent().ok_or_else(|| said("update-no-folder", ""))?;
-            powershell(&zip_script(pid, &ready.file, &ready.sha, &ready.file.with_extension("unpacked"), dir, &exe))
+            powershell(&zip_script(pid, &ready.file, &ready.sha, &ready.file.with_extension("unpacked"), dir, &exe)).map_err(|e| dl::local("update", &e))
         }
         // `Act::Update` opens the Store page instead (`in_store`).
         #[cfg(windows)]
@@ -653,7 +650,7 @@ pub fn restart() -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         // With other windows open, a window of its own again, not handed to one of them (#130).
         let var = if crate::other_windows::alone() { String::new() } else { format!("$env:{} = '1'; ", crate::new_window::VAR) };
-        powershell(&format!("{var}Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath {}", quote(&exe)))
+        powershell(&format!("{var}Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath {}", quote(&exe))).map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
@@ -694,7 +691,7 @@ fn quote(path: &Path) -> String {
     quoted
 }
 
-fn powershell(script: &str) -> Result<(), String> {
+fn powershell(script: &str) -> std::io::Result<()> {
     let mut cmd = std::process::Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
     #[cfg(windows)]
@@ -703,7 +700,7 @@ fn powershell(script: &str) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.spawn().map(drop).map_err(|e| e.to_string())
+    cmd.spawn().map(drop)
 }
 
 #[cfg(test)]
@@ -1211,7 +1208,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let _ = std::fs::remove_dir_all(&dir);
         // Said in the user's language (audit 2.30, Q30), as the windows show it.
         let it = crate::i18n::I18n::new("it");
-        assert_eq!(r.map_err(|e| error_detail(&it, &e)), Err("il file è più grande del previsto: oltre 1 KB".into()));
+        assert_eq!(r.map_err(|e| error_detail(&it, &e)), Err("il file è arrivato rovinato.".into()));
         assert!(!left, "a download beyond the ceiling left a file");
         assert_eq!(ok, Ok(()));
         assert_eq!(got.as_deref(), Some(&body[..]));

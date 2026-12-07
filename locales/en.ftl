@@ -969,14 +969,14 @@ update-check-failed = Cannot check for updates: { $detail }
 # After "The download failed:" or "Cannot check for updates:".
 download-stalled = nothing has arrived from the server for a minute. Try again later.
 download-no-data-folder = this system has no folder for the app's data
-download-too-large = the file is larger than expected: more than { $size }
-download-sha-mismatch = the file is not the one expected (different SHA-256)
-download-archive-damaged = the archive is damaged
-download-file-missing = { $file } is missing from the download
+download-no-connection = check your internet connection.
+download-no-answer = the server is not answering.
+download-damaged = the file arrived damaged.
+download-try-later = try again later.
 download-stopped = the download stopped unexpectedly
 update-no-file = release { $tag } has no file for this copy
 update-incomplete-file = a file of release { $tag } is incomplete
-update-no-sha = { $name } has no SHA-256 on GitHub
+update-no-sha = GitHub has no checksum (SHA-256) for { $name }
 update-no-signature = release { $tag } has no signature for this file
 update-bad-signature = the signature of { $name } is not valid
 update-not-our-key = { $name } is not signed with an EyeCanSee key
@@ -993,6 +993,7 @@ convert-working = Converting…
 convert-no-preview = There is no preview for this format: the file can be saved all the same.
 convert-calculating = Working out the size…
 convert-error = Cannot convert: { $detail }
+convert-error-other = The image cannot be converted to this format.
 convert-actual = 100% (drag the images to move around)
 convert-pixels = { $w } × { $h } pixels
 convert-frame-at = frame at { $time }
@@ -2389,6 +2390,7 @@ batch-skip-same-size = { $detail }: already of this size, or smaller and not enl
 batch-skip-too-large = { $detail }: it would need more than half of the memory of this computer; left out.
 batch-skip-inside = { $detail }: animated or with several pages; the new file would have only the first one.
 batch-failed = { $detail }
+batch-failed-other = unexpected error
 # A conversion's FFmpeg that ended with an error and wrote nothing about it (a crash, or stopped
 # from outside); $code is its exit code, "none" when it has none.
 ffmpeg-stopped-silent = { $code ->
@@ -2841,9 +2843,9 @@ tip-new-window-text =
     - Copy an area of a picture in one window and paste it into the editor of the other.
     - A picture opened from another program appears in the window you used last that is not editing one, or in a new window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
-pdf-engine-failed = The PDF engine stopped working: { $detail }
-pdf-error-read = The PDF cannot be read: { $detail }
-pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF ({ $detail }).
+pdf-engine-failed = The PDF engine stopped working ({ $detail }).
+pdf-error-read = The PDF cannot be read ({ $detail }).
+pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.
 pdf-error-password = The PDF is protected by a password.
 pdf-error-page = This page is not in the PDF.
 pdf-error-timeout = The PDF page took too long to draw.

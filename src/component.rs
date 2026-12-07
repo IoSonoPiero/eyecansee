@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::download_fault as dl;
 use crate::fault::said;
 
 #[derive(Clone, Copy)]
@@ -290,7 +291,8 @@ impl Presence {
 
 /// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
 fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let what = format!("component {}", c.kind);
+    std::fs::create_dir_all(dir).map_err(|e| dl::local(&what, &e))?;
     // One window at a time (#130): two downloads of the same component would share the folder
     // aside. The one waiting finds it there once the other is done; one that did not load here
     // (`broken`) is downloaded again all the same.
@@ -303,11 +305,11 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     let staging = staging(dir, c);
     let gz = staging.with_extension("gz");
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&staging).map_err(|e| dl::local(&what, &e))?;
     let r = fetch(c, agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
         let target = dir.join(folder(c));
         let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+        std::fs::rename(&staging, &target).map_err(|e| dl::local(&what, &e))?;
         remove_old(dir, c);
         mend(c.kind);
         Ok(())
@@ -321,49 +323,50 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
 /// `c.size` or another SHA-256 is an error, before anything is unpacked: a file that is not ours
 /// never expands on the disk.
 fn fetch(c: &Component, agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
-    let body = agent.get(c.url).call().map_err(|e| e.to_string())?.into_body().into_reader();
+    let what = format!("component {}", c.kind);
+    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, &e))?.into_body().into_reader();
     // One byte more than expected is enough to know it is too large.
     let mut hashed = Hashed { inner: body.take(c.size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
-    let mut out = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let mut out = std::fs::File::create(to).map_err(|e| dl::local(&what, &e))?;
     let mut buf = vec![0; 1 << 16];
     let mut total = 0;
     loop {
-        let n = hashed.read(&mut buf).map_err(crate::update::read_error)?;
+        let n = hashed.read(&mut buf).map_err(|e| dl::read(&what, &e))?;
         if n == 0 {
             break;
         }
         total += n as u64;
         if total > c.size {
-            return Err(said("download-too-large", c.size));
+            return Err(dl::damaged(&what, format_args!("larger than expected: more than {} bytes", c.size)));
         }
-        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        out.write_all(&buf[..n]).map_err(|e| dl::local(&what, &e))?;
     }
     let got: String = hashed.ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
     if got != c.sha256 {
-        log!("component {}: SHA-256 {got}, expected {}", c.kind, c.sha256);
-        return Err(said("download-sha-mismatch", ""));
+        return Err(dl::damaged(&what, format_args!("SHA-256 {got}, expected {}", c.sha256)));
     }
     Ok(())
 }
 
 /// The checked download `gz` unpacked into `staging`.
 fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
-    let file = std::fs::File::open(gz).map_err(|e| e.to_string())?;
+    let what = format!("component {}", c.kind);
+    let file = std::fs::File::open(gz).map_err(|e| dl::local(&what, &e))?;
     let mut gz = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
     if c.archive {
-        untar(&mut gz, staging)?;
+        untar(&mut gz, staging, &what)?;
     } else {
-        let mut out = std::fs::File::create(staging.join(c.file)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut gz, &mut out).map_err(|e| e.to_string())?;
+        let mut out = std::fs::File::create(staging.join(c.file)).map_err(|e| dl::local(&what, &e))?;
+        std::io::copy(&mut gz, &mut out).map_err(|e| dl::unpacked(&what, &e))?;
     }
     if !staging.join(c.file).is_file() {
-        return Err(said("download-file-missing", c.file));
+        return Err(dl::damaged(&what, format_args!("{} is missing from the download", c.file)));
     }
     // A program (FFmpeg) must be executable; tar's modes are not kept by `untar`.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(staging.join(c.file), std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(staging.join(c.file), std::fs::Permissions::from_mode(0o755)).map_err(|e| dl::local(&what, &e))?;
     }
     Ok(())
 }
@@ -415,20 +418,17 @@ fn remove_old(dir: &Path, c: &Component) {
 }
 
 /// The plain files of a tar into `into`, by their bare name: no folders, no links, nothing
-/// outside `into`.
+/// outside `into`. `what`: the component, for the log.
 // ponytail: ustar names up to 100 bytes, no GNU long names; enough for our own archives
-fn untar(tar: &mut impl Read, into: &Path) -> Result<(), String> {
+fn untar(tar: &mut impl Read, into: &Path, what: &str) -> Result<(), String> {
     let mut header = [0u8; 512];
     loop {
-        tar.read_exact(&mut header).map_err(|e| e.to_string())?;
+        tar.read_exact(&mut header).map_err(|e| dl::unpacked(what, &e))?;
         if header.iter().all(|&b| b == 0) {
             return Ok(()); // end of the archive
         }
         let text = |r: std::ops::Range<usize>| String::from_utf8_lossy(&header[r]).trim_matches(|c| c == '\0' || c == ' ').to_string();
-        let size = u64::from_str_radix(&text(124..136), 8).map_err(|e| {
-            log!("component: tar: {e}");
-            said("download-archive-damaged", "")
-        })?;
+        let size = u64::from_str_radix(&text(124..136), 8).map_err(|e| dl::damaged(what, format_args!("tar: {e}")))?;
         let name = text(0..100);
         let name = name.trim_start_matches("./");
         let mut body = tar.take(size.div_ceil(512) * 512);
@@ -437,10 +437,10 @@ fn untar(tar: &mut impl Read, into: &Path) -> Result<(), String> {
         let bare = matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None));
         let plain = matches!(header[156], b'0' | 0) && bare && !name.contains(['/', '\\']);
         if plain {
-            let mut out = std::fs::File::create(into.join(name)).map_err(|e| e.to_string())?;
-            std::io::copy(&mut (&mut body).take(size), &mut out).map_err(|e| e.to_string())?;
+            let mut out = std::fs::File::create(into.join(name)).map_err(|e| dl::local(what, &e))?;
+            std::io::copy(&mut (&mut body).take(size), &mut out).map_err(|e| dl::unpacked(what, &e))?;
         }
-        std::io::copy(&mut body, &mut std::io::sink()).map_err(|e| e.to_string())?;
+        std::io::copy(&mut body, &mut std::io::sink()).map_err(|e| dl::unpacked(what, &e))?;
     }
 }
 
@@ -481,6 +481,9 @@ fn begin(kind: &'static str, work: impl FnOnce(&AtomicU64) -> Result<(), String>
     let ends = Ends(d.clone());
     crate::logging::spawn_named("component-download", move || {
         let r = work(&ends.0.done);
+        if let Err(e) = &r {
+            log!("component {kind}: not downloaded: {e:?}");
+        }
         *ends.0.result.lock().unwrap() = Some(r);
         repaint();
     });
@@ -875,7 +878,7 @@ mod tests {
         std::fs::write(dir.join("src/sub/nested"), b"no").unwrap();
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let tar = std::process::Command::new("tar").args(["-C", "src", "-cf", "-", "."]).current_dir(&dir).output().unwrap().stdout;
-        untar(&mut &tar[..], &dir.join("out")).unwrap();
+        untar(&mut &tar[..], &dir.join("out"), "test").unwrap();
         assert_eq!(std::fs::read(dir.join("out/libx.so.2")).unwrap(), vec![7u8; 1000]);
         assert!(!dir.join("out/nested").exists() && !dir.join("out/sub").exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -927,10 +930,10 @@ mod tests {
         tar.extend(tar_entry("folder", b'5', "", b""));
         tar.extend(tar_entry("./libok.so", b'0', "", b"the plain file"));
         tar.extend([0u8; 1024]);
-        let whole = super::untar(&mut &tar[..], &out);
+        let whole = super::untar(&mut &tar[..], &out, "test");
         let found = (names_in(&dir), names_in(&beside), names_in(&out));
         let plain = std::fs::read(out.join("libok.so")).ok();
-        let cut = super::untar(&mut &tar[..512 + 300], &out);
+        let cut = super::untar(&mut &tar[..512 + 300], &out, "test");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(whole, Ok(()));
         assert_eq!(found, (vec!["a".to_string()], vec!["out".to_string()], vec!["libok.so".to_string()]), "(above, beside, inside) the folder");
@@ -953,7 +956,7 @@ mod tests {
         let mut tar = tar_entry(&name, b'0', "", b"outside");
         tar.extend(tar_entry("libok.dll", b'0', "", b"the plain file"));
         tar.extend([0u8; 1024]);
-        let whole = super::untar(&mut &tar[..], &dir);
+        let whole = super::untar(&mut &tar[..], &dir, "test");
         let outside = std::path::Path::new(&name).exists();
         let _ = std::fs::remove_file(&name);
         let inside = names_in(&dir);
@@ -1173,8 +1176,8 @@ mod tests {
         c.size -= 1;
         let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
         // Said in the user's language (audit 2.30, Q30), as the windows show it.
-        let size = crate::human::size(&crate::i18n::I18n::new("it"), c.size);
-        assert_eq!(r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e)), Err(format!("il file è più grande del previsto: oltre {size}")));
+        // The precise case in the log, "the file arrived damaged" for the user (componenti 14).
+        assert_eq!(r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e)), Err("il file è arrivato rovinato.".into()));
         assert!(listing(&dir).is_empty(), "{:?}", listing(&dir));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1237,26 +1240,31 @@ mod tests {
         let left = listing(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         let said = r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e));
-        assert_eq!(said, Err("il file non è quello atteso (SHA-256 diverso)".into()));
+        assert_eq!(said, Err("il file è arrivato rovinato.".into()));
         assert_eq!(peak, 0, "bytes unpacked before the SHA-256 was compared");
         assert!(left.is_empty(), "{left:?}");
     }
 
-    /// Audit 2.30 (Q30): an archive without the component's file, and one whose header is
-    /// damaged, are said in the user's language; they were "lib.bin missing from the download"
-    /// and "tar: invalid digit found in string" under "Scaricamento non riuscito:".
+    /// Audit 2.30 (Q30): an archive without the component's file, one whose header is damaged and
+    /// one cut short are said in the user's language; they were "lib.bin missing from the download"
+    /// and "tar: invalid digit found in string" under "Scaricamento non riuscito:". The same words
+    /// for all, the precise case in the log (componenti 14).
     #[test]
     fn q30_bad_archives_said() {
         let it = crate::i18n::I18n::new("it");
         let mut damaged = vec![0u8; 512];
         damaged[..5].copy_from_slice(b"x.bin");
         damaged[124..126].copy_from_slice(b"zz");
-        for (name, tar, said) in [("empty", vec![0u8; 1024], "nello scaricamento manca lib.bin"), ("damaged", damaged, "l'archivio è rovinato")] {
+        let mut cut = vec![0u8; 512];
+        cut[..7].copy_from_slice(b"lib.bin");
+        cut[124..135].copy_from_slice(b"00000001750");
+        cut[156] = b'0';
+        for (name, tar) in [("empty", vec![0u8; 1024]), ("damaged", damaged), ("cut", cut)] {
             let dir = scratch(name);
             let c = served(name, "lib.bin", true, gzip(|gz| gz.write_all(&tar).unwrap()), usize::MAX, std::time::Duration::ZERO);
             let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
             std::fs::remove_dir_all(dir).unwrap();
-            assert_eq!(r.map_err(|e| crate::update::error_detail(&it, &e)), Err(said.to_string()), "{name}");
+            assert_eq!(r.map_err(|e| crate::update::error_detail(&it, &e)), Err("il file è arrivato rovinato.".to_string()), "{name}");
         }
     }
 

@@ -186,7 +186,7 @@ pub(crate) async fn replace(op: &crate::source::Store, path: &str, quarters: u8,
     }
     let r = match written {
         Ok(()) => crate::replace::replace_with_file(op, path, &output, how).await,
-        Err(e) => Err(("batch-failed", format!("{name}: {e}"))),
+        Err(e) => Err(crate::ffmpeg_files::failed(&name, e)),
     };
     let _ = std::fs::remove_file(&output);
     r

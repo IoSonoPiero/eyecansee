@@ -254,6 +254,24 @@ fn engine_errors_become_ids() {
     assert_eq!(error_id("size", String::new()), ("pdf-error-open".to_string(), "size".to_string()));
 }
 
+/// PDFE (Piero 7/12): a PDF that does not open is said without the engine's words, which go to
+/// the log; the engine stopped and a PDF not read keep theirs in brackets (blocco 4, voce 9).
+#[test]
+fn pdfe_damaged_pdf_said_without_the_engine_words() {
+    let raw = "PDFium: PdfiumLibraryInternalError(FormatError)";
+    let (id, detail) = error_id("open", raw.into());
+    for lang in ["en", "it"] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let shown = i18n.cannot_load("broken-truncated.pdf", &format!("{id}\u{1}{detail}"));
+        assert!(shown.contains("broken-truncated.pdf") && shown.contains(&i18n.t("pdf-error-open")), "{lang}: {shown}");
+        assert!(!shown.contains("Pdfium") && !shown.contains("open:"), "{lang}: {shown}");
+    }
+    let it = crate::i18n::I18n::new("it");
+    assert_eq!(it.error("pdf-error-open", &detail), "Il PDF non si apre: forse è rovinato, o non è un PDF.");
+    assert_eq!(it.error("pdf-engine-failed", "the engine ended"), "Il motore PDF ha smesso di funzionare (the engine ended).");
+    assert_eq!(it.error("pdf-error-read", "gone"), "Non si riesce a leggere il PDF (gone).");
+}
+
 #[test]
 fn what_the_engine_says_is_read() {
     let (tx, rx) = std::sync::mpsc::channel();
