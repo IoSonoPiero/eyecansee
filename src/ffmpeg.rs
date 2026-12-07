@@ -13,6 +13,15 @@ use std::time::{Duration, Instant};
 use crate::batch::Size;
 use crate::transform::Turn;
 
+mod system;
+
+#[cfg(test)]
+pub(crate) use system::WAITED;
+#[cfg(test)]
+use system::{MIN_VERSION, parse_version, system, version_text};
+pub(crate) use system::{downloaded, system_known, system_path};
+pub use system::{copier, program, status};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Codec {
     H264,
@@ -374,139 +383,6 @@ pub(crate) fn command(program: &Path) -> Command {
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     c
-}
-
-/// The oldest FFmpeg EyeCanSee works with. `force_divisible_by` of the `scale` filter (`scale`
-/// above) arrived in FFmpeg 4.3 (June 2020); `-progress`, `-map_metadata`, `-movflags
-/// use_metadata_tags` and the encoders' options are older. Encoders a build lacks are found out
-/// by the probe (SVT-AV1 came with 4.4, the graphics card ones depend on the build), not by the
-/// version. Oldest one tried: 4.4 of Ubuntu 22.04, in a container (2026-10-27).
-pub const MIN_VERSION: (u32, u32) = (4, 3);
-pub const MIN_TEXT: &str = "4.3";
-
-/// The system's `ffmpeg`: where, its version (`None` for a git build without a number, taken as
-/// recent), the version as its first line prints it and its video decoders (`None` when the list
-/// could not be read).
-struct System {
-    path: PathBuf,
-    version: Option<(u32, u32)>,
-    text: String,
-    decoders: Option<Vec<String>>,
-}
-
-impl System {
-    /// Whether "Automatic" takes it: recent enough and able to read the phones' videos (issue #67:
-    /// the ffmpeg-free of Fedora has no H.264 and HEVC decoders, so their conversion fails).
-    fn fit(&self) -> crate::engine::Fit {
-        crate::engine::fit(self.version.is_none_or(|v| v >= MIN_VERSION), self.decoders.as_deref())
-    }
-}
-
-/// Looked for once: `system_path`, then `ffmpeg -decoders`, which prints the version first (on the
-/// error output, as `-version` does on the normal one) and then the decoders: one run, as before.
-/// Waits for that run: not for the thread of the window (`WAITED`).
-fn system() -> Option<&'static System> {
-    #[cfg(test)]
-    WAITED.with(|w| w.set(w.get() + 1));
-    SYSTEM
-        .get_or_init(|| {
-            let path = system_path()?;
-            let out = command(&path).arg("-decoders").output().ok()?;
-            let text = version_text(&String::from_utf8_lossy(&out.stderr));
-            let list = String::from_utf8_lossy(&out.stdout);
-            let decoders = list.contains("------").then(|| parse_list(&list, 'V'));
-            log!("ffmpeg {path:?}: version {text:?}, without {:?}", decoders.as_deref().map(crate::engine::lacking));
-            Some(System { path, version: parse_version(&text), text, decoders })
-        })
-        .as_ref()
-}
-
-/// "ffmpeg version 8.1.3 Copyright …" → "8.1.3" (BtbN's builds: "n9.0-20261026", git: "N-121000-g…").
-fn version_text(output: &str) -> String {
-    output.lines().next().unwrap_or_default().split_whitespace().nth(2).unwrap_or_default().to_string()
-}
-
-/// Major and minor of "8.1.3", "n9.0-20261026", "7.1"; `None` for a git build ("N-121000-g…").
-pub fn parse_version(text: &str) -> Option<(u32, u32)> {
-    let mut parts = text.trim_start_matches('n').split(|c: char| !c.is_ascii_digit());
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
-    Some((major, minor))
-}
-
-/// The downloaded component, when it is there.
-pub(crate) fn downloaded() -> Option<PathBuf> {
-    crate::component::FFMPEG.as_ref().and_then(crate::component::on_disk)
-}
-
-static SYSTEM: OnceLock<Option<System>> = OnceLock::new();
-static LOOKING: AtomicBool = AtomicBool::new(false);
-
-/// Whether `system` is known, so `program`, `copier` and `status` answer at once: the window
-/// asks this first, and while it is not, `system` runs in the background and `done` is called
-/// once it is (#398).
-pub(crate) fn system_known(done: impl FnOnce() + Send + 'static) -> bool {
-    if SYSTEM.get().is_some() {
-        return true;
-    }
-    if !LOOKING.swap(true, Ordering::Relaxed) {
-        crate::logging::spawn_named("ffmpeg-system", move || {
-            system();
-            done();
-        });
-    }
-    false
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The times `system` was asked for on this thread (#398).
-    pub(crate) static WAITED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// The system's `ffmpeg` in `PATH`, whatever it can do (HEIC needs an encoder, not the phones'
-/// decoders): looked for once, without running it, so the window can ask (Save as…, #398).
-pub(crate) fn system_path() -> Option<PathBuf> {
-    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    PATH.get_or_init(|| {
-        let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
-    })
-    .clone()
-}
-
-/// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).
-pub fn program() -> Option<PathBuf> {
-    let fits = system().map(|s| s.fit() == crate::engine::Fit::Yes);
-    match crate::engine::pick(crate::engine::choice(), fits, downloaded().is_some())? {
-        crate::engine::Source::System => system().map(|s| s.path.clone()),
-        crate::engine::Source::Downloaded => downloaded(),
-    }
-}
-
-/// The `ffmpeg` for the jobs that copy the streams as they are, decoding and encoding nothing
-/// ("Same as the original", `audio_job`): `program`, else with "Automatic" the system's that only
-/// lacks the phones' decoders (`engine::pick_copy`).
-pub fn copier() -> Option<PathBuf> {
-    let fit = system().map(System::fit);
-    match crate::engine::pick_copy(crate::engine::choice(), fit.as_ref(), downloaded().is_some())? {
-        crate::engine::Source::System => system().map(|s| s.path.clone()),
-        crate::engine::Source::Downloaded => downloaded(),
-    }
-}
-
-/// For the conversion page and the Options.
-pub fn status() -> crate::engine::Status {
-    let version = || crate::component::FFMPEG.map(|c| c.version.to_string()).unwrap_or_default();
-    // Kept by "Automatic" after the probe (`start_probe`).
-    if probed().is_some_and(|p| Some(&p.program) == downloaded().as_ref()) {
-        return crate::engine::Status::Ready(crate::engine::Source::Downloaded, version());
-    }
-    let found = system().map(|s| (s.fit(), s.text.clone()));
-    crate::engine::status(crate::engine::choice(), found, downloaded().is_some(), MIN_TEXT, |src| match src {
-        crate::engine::Source::System => system().map(|s| s.text.clone()).unwrap_or_default(),
-        crate::engine::Source::Downloaded => version(),
-    })
 }
 
 /// What FFmpeg can do on this computer.
