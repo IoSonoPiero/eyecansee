@@ -207,6 +207,7 @@ mod pdf_engine;
 #[cfg(feature = "pdf")]
 mod pdf_view;
 mod presets;
+mod process_end;
 mod psd;
 mod quit_convert;
 mod quit_phone;
@@ -776,6 +777,12 @@ fn main() -> eframe::Result {
     );
     if let Err(e) = &result {
         gpu_start::no_window(language.as_deref(), e);
+    }
+    // EyeCanSee has finished (`at_exit`, then `Drop for App`): threads left inside libheif must
+    // not meet its objects destroyed by `exit`.
+    #[cfg(unix)]
+    if result.is_ok() {
+        process_end::now(0);
     }
     result
 }

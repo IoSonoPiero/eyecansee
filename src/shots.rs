@@ -241,7 +241,7 @@ impl crate::App {
         // Not a close of the window: with an edited image it would ask first.
         if run.end && run.pending.load(Ordering::Relaxed) == 0 {
             log!("shots: done");
-            quit();
+            crate::process_end::now(0);
         }
         RUN.with_borrow_mut(|r| *r = Some(run));
         ctx.request_repaint();
@@ -297,18 +297,6 @@ fn fake_date(path: &std::path::Path) {
     let when = jiff::civil::datetime(2025, 7, 14, 18, 30, 0, 0).to_zoned(jiff::tz::TimeZone::system()).expect("shots: date");
     let file = std::fs::File::options().write(true).open(path).unwrap_or_else(|e| panic!("shots: date {}: {e}", path.display()));
     file.set_modified(when.timestamp().into()).expect("shots: date");
-}
-
-/// Ends the process at once. On Linux without the exit handlers: libmpv's, with a video open,
-/// crashed there.
-fn quit() -> ! {
-    #[cfg(unix)]
-    // SAFETY: the pictures are written; nothing else needs to be finished.
-    unsafe {
-        libc::_exit(0)
-    }
-    #[cfg(not(unix))]
-    std::process::exit(0)
 }
 
 /// Asks egui for the window's pixels; the picture is written when they arrive.

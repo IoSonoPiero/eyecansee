@@ -44,7 +44,7 @@ impl App {
         log!("debug screenshot saved: closing");
         eframe::App::on_exit(self);
         #[cfg(not(test))]
-        std::process::exit(0);
+        crate::process_end::now(0);
         #[cfg(test)]
         LEFT.store(true, Ordering::Relaxed);
     }
