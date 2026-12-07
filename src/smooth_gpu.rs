@@ -615,7 +615,7 @@ mod tests {
     }
 
     /// Rings closer and closer from the centre (a zone plate, as `anelli.png`) shown at 25%, with the
-    /// three filters of Options > Look. Where the rings are finer than the screen's pixels the right
+    /// three filters of Options > Appearance. Where the rings are finer than the screen's pixels the right
     /// result is an even grey: what is left there are false rings. From the whole picture they are
     /// fewer than from the halved copies; the real rings near the centre stay with all three.
     #[test]

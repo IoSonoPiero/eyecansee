@@ -715,12 +715,12 @@ opt-graphics-directx12 = DirectX 12
 opt-graphics-vulkan = Vulkan
 vulkan-failed-title = Vulkan did not start
 vulkan-failed-text = The last start with Vulkan did not get as far as showing the window: EyeCanSee now draws with DirectX 12.
-    You can change it in Tools > Options… > Look.
+    You can change it in Tools > Options… > Appearance.
 graphics-broken-title = The graphics card's driver does not work
 graphics-broken-text = A start with Vulkan ended before showing the window, and the graphics card cannot draw with DirectX 12.
     EyeCanSee now draws without the graphics card, more slowly.
     Update the driver from the website of the computer's maker or of the graphics card's maker.
-    Then, to try the card again, choose Vulkan in Tools > Options… > Look.
+    Then, to try the card again, choose Vulkan in Tools > Options… > Appearance.
 graphics-no-window = EyeCanSee could not open its window: the graphics card's driver does not work.
     Update it from the website of the computer's maker or of the graphics card's maker, then start EyeCanSee again.
 graphics-no-window-linux = EyeCanSee could not open its window with this graphics card.
@@ -919,7 +919,7 @@ opt-remote-delete = Deleting on phones and servers (they have no trash):
 opt-remote-delete-folder = Move to the hidden .EyeCanSee-trash folder next to the file
 opt-remote-delete-permanent = Delete for good
 opt-tab-general = General
-opt-tab-look = Look
+opt-tab-look = Appearance
 opt-tab-viewer = Viewer
 opt-tab-pdf = PDF
 opt-tab-deleting = Deleting

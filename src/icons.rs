@@ -210,7 +210,7 @@ pub enum Line {
     /// The star lit: the place is a bookmark, a click takes it away.
     StarFilled,
     Bookmark,
-    /// The tabs Look and Add-ons of the Options window.
+    /// The tabs Appearance and Add-ons of the Options window.
     Palette,
     Puzzle,
     /// Back and forward in the guide's history (Lucide's arrow-left and arrow-right).
@@ -332,7 +332,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// The icons that only the tabs of the Options window have (Look, Add-ons), Lucide's.
+/// The icons that only the tabs of the Options window have (Appearance, Add-ons), Lucide's.
 fn tab_svg(icon: Line) -> &'static str {
     if icon == Line::Palette { lucide!("palette") } else { lucide!("puzzle") }
 }

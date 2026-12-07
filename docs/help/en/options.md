@@ -4,7 +4,7 @@ The options change how EyeCanSee starts, looks, moves between images, deletes, s
 
 ## Opening the options
 
-Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Look**, **Viewer**, **Slideshow**, **Video**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
+Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
 
 Every change is saved at once in `settings.json`: in `~/.config/eyecansee` on Linux and in `%APPDATA%\eyecansee` on Windows. It is a text file you can also edit by hand. If EyeCanSee cannot read it (for example because it was saved as UTF-16 or is not valid JSON), the file is set aside as `settings.json.bad` and EyeCanSee starts with the default settings. If the file is there but cannot be opened (for example while another program holds it), EyeCanSee starts with the default settings, leaves the file as it is and saves nothing over it until the next start. If it can read the file but does not know one of the values, that setting takes its default and the others are kept; a copy of the file as it was goes to `settings.json.bad`.
 
@@ -24,7 +24,7 @@ On Windows, **Tools > Create desktop icon**, just above **Options…**, puts an 
 
 The copy from the installer also adds **Open with EyeCanSee** to the menu of a right click on the files EyeCanSee opens, whatever program opens them by default: on Windows 11 it is under **Show more options**. Uninstalling EyeCanSee takes away the entry and removes EyeCanSee from Default apps.
 
-## Look
+## Appearance
 
 - **Colours**: **Same as the system** (light or dark as the system, and it follows it when it changes), **Light** or **Dark**. The change applies at once.
 - **Smooth images shown below 100%** (on): an image shown smaller than its own pixels is filtered, so edges stay smooth and fine details (grass, hair, thin lines) do not turn into grain or stripes; in the viewer, the slideshow, the editor and the thumbnails. When off, images are shown as up to version 0.76, a little sharper but with jagged edges and grain. Above 100% nothing changes. The change applies at once. Under it, the filter: **Precise** (the default), with almost no false patterns on very fine details, but more work for the graphics card; **Fast**, the lightest for the graphics card, where faint patterns that are not in the image may remain on very fine patterns; **Soft**, like Precise, but with less halo around edges and a little less sharp.
