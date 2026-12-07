@@ -290,6 +290,14 @@ fn search_in(h: &mut Harness, name: &str, query: &str, secs: u64) -> (Said, std:
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     h.key_with(Key::F, Modifiers::COMMAND);
+    // The box is drawn, and takes the keyboard, once the first page is shown: typed before, the
+    // query went nowhere and the search never started.
+    let wait = crate::test_wait::Wait::within(60);
+    while !focused(h) {
+        wait.check(|| format!("the box of {name} with the keyboard"));
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let start = std::time::Instant::now();
     h.frame(vec![egui::Event::Text(query.into())]);
     let (mut first, mut counts) = (None, std::collections::BTreeSet::new());
