@@ -11,6 +11,7 @@ use quick_xml::events::{BytesStart, BytesText, Event};
 use quick_xml::name::{PrefixDeclaration, ResolveResult};
 use quick_xml::reader::NsReader;
 
+use crate::binary::{find, rfind};
 use crate::encode::texts::Field;
 
 pub(crate) const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
@@ -168,8 +169,6 @@ pub fn fit_keeping_video(xmp: &[u8], w: u32, h: u32) -> Vec<u8> {
 // ponytail: by text, with the prefixes the phones write (Pixel); an item written as elements
 // (`<Item:Semantic>MotionPhoto</Item:Semantic>`) stays.
 fn without_video_item(xmp: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
-    let rfind = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).rposition(|w| w == needle);
     let Some(at) = find(xmp, b"Item:Semantic=\"MotionPhoto\"") else { return xmp.into() };
     let (Some(open), Some(close)) = (rfind(&xmp[..at], b"<rdf:li"), find(&xmp[at..], b"</rdf:li>")) else { return xmp.into() };
     let start = open - xmp[..open].iter().rev().take_while(|c| c.is_ascii_whitespace()).count();

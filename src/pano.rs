@@ -62,9 +62,8 @@ fn xmp_of(bytes: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
         return crate::meta_write::jpeg_xmp_whole(bytes).map(std::borrow::Cow::Owned);
     }
     let head = &bytes[..bytes.len().min(16 << 20)];
-    let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
-    let start = find(head, b"<x:xmpmeta")?;
-    let end = start + find(&head[start..], b"</x:xmpmeta>")? + b"</x:xmpmeta>".len();
+    let start = crate::binary::find(head, b"<x:xmpmeta")?;
+    let end = start + crate::binary::find(&head[start..], b"</x:xmpmeta>")? + b"</x:xmpmeta>".len();
     Some(std::borrow::Cow::Borrowed(&head[start..end]))
 }
 

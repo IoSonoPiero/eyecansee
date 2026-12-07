@@ -132,7 +132,7 @@ pub(crate) fn metadata(decoder: &dyn rawler::decoders::Decoder, src: &RawSource)
 /// RAF): found by its text, as the XMP specification allows ("packet scanning"). The metadata
 /// panel reads that of any image so (`meta::read_file_with`).
 pub(crate) fn xmp(bytes: &[u8]) -> Option<Vec<u8>> {
-    let find = |from: usize, what: &[u8]| bytes.get(from..)?.windows(what.len()).position(|w| w == what).map(|i| from + i);
+    let find = |from: usize, what: &[u8]| crate::binary::find(bytes.get(from..)?, what).map(|i| from + i);
     // The largest packet: a Hasselblad FFF has an empty one before the real one.
     let mut packets = Vec::new();
     let mut from = 0;

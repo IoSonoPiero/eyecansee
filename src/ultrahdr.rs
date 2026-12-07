@@ -7,6 +7,7 @@
 
 use image::DynamicImage;
 
+use crate::binary::find;
 use crate::encode::{Format, Options, Original};
 use crate::rotate::{Crop, Edit};
 use crate::transform::{self, Turn};
@@ -429,10 +430,6 @@ fn set_xmp_length(b: &mut Vec<u8>, len: usize) -> Result<(), String> {
     segment.extend_from_slice(&new_body);
     b.splice(s..e, segment);
     Ok(())
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 fn read_u16(b: &[u8], at: usize, little: bool) -> Option<u16> {

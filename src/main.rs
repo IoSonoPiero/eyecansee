@@ -28,6 +28,7 @@ mod batch_files;
 mod batch_page;
 mod batch_summary;
 mod batch_video;
+mod binary;
 mod bar_rows;
 mod bookmark_panel;
 mod bookmarks;

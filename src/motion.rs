@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use crate::binary::{find, rfind};
+
 /// Where the video starts in a Motion Photo: from the XMP container directory (`Item:Length` of
 /// the `MotionPhoto` item, the last part of the file), from the older `GCamera:MicroVideoOffset`
 /// (bytes from the video's start to the end of the file), or after Samsung's `MotionPhoto_Data`.
@@ -23,7 +25,7 @@ pub fn video_start(b: &[u8]) -> Option<usize> {
     };
     let micro = || number(head, b"GCamera:MicroVideoOffset=\"").and_then(from_end);
     // Samsung's trailer ends with `SEFT`.
-    let samsung = || b.ends_with(b"SEFT").then(|| find_last(b, b"MotionPhoto_Data")).flatten().map(|at| at + b"MotionPhoto_Data".len());
+    let samsung = || b.ends_with(b"SEFT").then(|| rfind(b, b"MotionPhoto_Data")).flatten().map(|at| at + b"MotionPhoto_Data".len());
     let video = |s: &usize| *s > 0 && b.get(s + 4..s + 8) == Some(b"ftyp");
     container().filter(video).or_else(|| micro().filter(video)).or_else(|| samsung().filter(video))
 }
@@ -51,14 +53,6 @@ fn number(hay: &[u8], key: &[u8]) -> Option<usize> {
     let at = find(hay, key)? + key.len();
     let digits = hay[at..].iter().take_while(|c| c.is_ascii_digit()).count();
     std::str::from_utf8(&hay[at..at + digits]).ok()?.parse().ok()
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
-fn find_last(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).rposition(|w| w == needle)
 }
 
 #[cfg(test)]
@@ -116,16 +110,5 @@ mod tests {
         assert_eq!(v.read(4, 4).unwrap(), b"ftyp");
         assert_eq!(v.read(MP4.len() as u64 - 2, 100).unwrap().len(), 2);
         assert!(v.read(1000, 4).unwrap().is_empty());
-    }
-
-    /// `find` and `find_last`: the first and the last place of the bytes, at the edges too and
-    /// overlapping; none when they are missing or longer than where they are looked for.
-    #[test]
-    fn find_first_and_last() {
-        assert_eq!((find(b"abcabc", b"bc"), find_last(b"abcabc", b"bc")), (Some(1), Some(4)));
-        assert_eq!((find(b"abc", b"abc"), find_last(b"abc", b"abc")), (Some(0), Some(0)));
-        assert_eq!((find(b"aaa", b"aa"), find_last(b"aaa", b"aa")), (Some(0), Some(1)));
-        assert_eq!((find(b"ab", b"abc"), find_last(b"ab", b"abc")), (None, None));
-        assert_eq!((find(b"", b"a"), find(b"abc", b"x")), (None, None));
     }
 }
