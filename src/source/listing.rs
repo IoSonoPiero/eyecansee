@@ -67,7 +67,7 @@ pub struct Listing {
     /// leaves them by name, as the folder pickers want them).
     pub dirs: Vec<String>,
     /// The date of each folder of `dirs`, by its path, as the source gives it (as
-    /// `File::modified`); one without a date is not in it. For the sorting by date (Piero, 7/12).
+    /// `File::modified`); one without a date (or dated the first second of 1970) is not in it. For the sorting by date (Piero, 7/12).
     pub dir_dates: HashMap<String, String>,
     pub files: Vec<File>,
     /// The trash folder in this folder, if any: kept out of `dirs`, it opens from its own button
@@ -132,7 +132,8 @@ impl Listing {
             return;
         }
         if is_dir {
-            if !modified.is_empty() {
+            // An FTP server that gives no date gives the first second of 1970 (`ftp::Server::list`).
+            if !modified.is_empty() && modified != "0" {
                 self.dir_dates.insert(path.clone(), modified);
             }
             self.dirs.push(path);
@@ -264,7 +265,7 @@ mod tests {
     #[test]
     fn folders_by_date() {
         let mut l = Listing::default();
-        for (name, modified) in [("p/Old", "1600000000"), ("p/none 2", ""), ("p/new", "2026-11-01T10:00:00Z"), ("p/None 10", ""), ("p/mid", "2025-03-01T08:00:00"), ("p/same", "1600000000")] {
+        for (name, modified) in [("p/Old", "1600000000"), ("p/none 2", ""), ("p/new", "2026-11-01T10:00:00Z"), ("p/None 10", ""), ("p/mid", "2025-03-01T08:00:00"), ("p/same", "1600000000"), ("p/epoch", "0")] {
             l.add(format!("{name}/"), name.rsplit('/').next().unwrap(), true, 0, modified.into(), true);
         }
         l.add("p/z.jpg".into(), "z.jpg", false, 5, "1500000000".into(), true);
@@ -273,19 +274,19 @@ mod tests {
         l.sort();
         let dirs = |l: &Listing| l.dirs.iter().map(|d| d.trim_start_matches("p/").trim_end_matches('/').to_string()).collect::<Vec<_>>();
         let files = |l: &Listing| l.files.iter().map(|f| f.path.trim_start_matches("p/").to_string()).collect::<Vec<_>>();
-        assert_eq!(dirs(&l), ["mid", "new", "none 2", "None 10", "Old", "same"]);
+        assert_eq!(dirs(&l), ["epoch", "mid", "new", "none 2", "None 10", "Old", "same"]);
         l.sort_items(SortBy::Date, false);
-        assert_eq!(dirs(&l), ["Old", "same", "mid", "new", "none 2", "None 10"]);
+        assert_eq!(dirs(&l), ["Old", "same", "mid", "new", "epoch", "none 2", "None 10"]);
         assert_eq!(files(&l), ["z.jpg", "a.jpg"]);
         l.sort_items(SortBy::Date, true);
-        assert_eq!(dirs(&l), ["new", "mid", "Old", "same", "none 2", "None 10"]);
+        assert_eq!(dirs(&l), ["new", "mid", "Old", "same", "epoch", "none 2", "None 10"]);
         assert_eq!(files(&l), ["a.jpg", "z.jpg"]);
         // The files after the folders, whatever their dates: the first file is the item after the last folder.
         assert_eq!(crate::listing::place(&l, "p/a.jpg"), Some(l.dirs.len()));
         assert_eq!(crate::listing::place(&l, "p/new/"), Some(0));
         for (by, desc) in [(SortBy::Name, false), (SortBy::Name, true), (SortBy::Size, true), (SortBy::Type, false)] {
             l.sort_items(by, desc);
-            assert_eq!(dirs(&l), ["mid", "new", "none 2", "None 10", "Old", "same"], "{} desc {desc}", by.label());
+            assert_eq!(dirs(&l), ["epoch", "mid", "new", "none 2", "None 10", "Old", "same"], "{} desc {desc}", by.label());
         }
     }
 
