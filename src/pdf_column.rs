@@ -18,9 +18,9 @@ pub(crate) const REAL: f32 = 96.0 / 72.0;
 /// The thin dark strip above the first page, between two pages and under the last, in screen
 /// points whatever the zoom (choice 3).
 pub(crate) const GAP: f32 = 6.0;
-/// The scroll bars' width, at the right of the window (and at the bottom when the column is wider):
-/// the column is laid out beside the right one.
-pub(crate) const BAR: f32 = 12.0;
+/// The scroll bars' width, at the right of the window (and at the bottom when the column is wider),
+/// as a system's: the column is laid out beside the right one.
+pub(crate) const BAR: f32 = 14.0;
 /// Screen points one line of the mouse wheel scrolls, as egui counts a line (`viewer::notches`).
 pub(crate) const LINE: f32 = 50.0;
 /// The share of the window an arrow key scrolls (choice 7).
@@ -39,8 +39,9 @@ const AHEAD_SIDE: u32 = crate::pdf::PAGE_SIDE;
 pub(crate) const MEMORY: usize = 512 << 20;
 /// Pages farther than this from the one shown go even within `MEMORY`.
 const FAR: usize = 8;
-/// The shortest thumb of a scroll bar, in screen points: a PDF of 600 pages still has one to grab.
-const THUMB: f32 = 24.0;
+/// The shortest thumb of a scroll bar, in screen points: a PDF of 600 pages still has one to see
+/// and grab (24 was hardly seen, Piero 7/12).
+const THUMB: f32 = 48.0;
 
 /// The pages of a PDF: their sizes in PDF points.
 #[derive(Clone, Debug, PartialEq)]
