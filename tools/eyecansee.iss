@@ -51,29 +51,34 @@ Source: "{#Pkg}\LICENSE.txt"; DestDir: "{app}"
 Source: "{#Pkg}\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"
 
 [InstallDelete]
-; ImageMagick came next to the exe up to 0.78.0; from 0.79.0 it is an add-on downloaded on request
-; into the components' folder (#389). An update over an older installation removes what it left:
-; its libraries, coders (modules\), settings and the Microsoft runtime that came with it. Only
-; these names: nothing else of the folder. Only where EyeCanSee's exe already is (OwnFolder, audit
-; 6/12 C.7): chosen by mistake, a folder of other programs keeps its modules\ and its runtime.
-Type: filesandordirs; Name: "{app}\modules"; Check: OwnFolder
-Type: files; Name: "{app}\CORE_RL_*.dll"; Check: OwnFolder
-Type: files; Name: "{app}\mfc140u.dll"; Check: OwnFolder
-Type: files; Name: "{app}\msvcp140*.dll"; Check: OwnFolder
-Type: files; Name: "{app}\vcomp140.dll"; Check: OwnFolder
-Type: files; Name: "{app}\vcruntime140*.dll"; Check: OwnFolder
-Type: files; Name: "{app}\sRGB.icc"; Check: OwnFolder
-Type: files; Name: "{app}\colors.xml"; Check: OwnFolder
-Type: files; Name: "{app}\configure.xml"; Check: OwnFolder
-Type: files; Name: "{app}\delegates.xml"; Check: OwnFolder
-Type: files; Name: "{app}\english.xml"; Check: OwnFolder
-Type: files; Name: "{app}\locale.xml"; Check: OwnFolder
-Type: files; Name: "{app}\log.xml"; Check: OwnFolder
-Type: files; Name: "{app}\mime.xml"; Check: OwnFolder
-Type: files; Name: "{app}\policy.xml"; Check: OwnFolder
-Type: files; Name: "{app}\thresholds.xml"; Check: OwnFolder
-Type: files; Name: "{app}\type-ghostscript.xml"; Check: OwnFolder
-Type: files; Name: "{app}\type.xml"; Check: OwnFolder
+; ImageMagick came next to the exe from 0.27.0 to 0.78.0; from 0.79.0 it is an add-on downloaded on
+; request into the components' folder (#389). An update over an installation of those versions
+; removes what their installer put there: its libraries, coders and filters (modules\), settings and
+; the Microsoft runtime that came with it. Only these names, and only where one of those installers
+; installed EyeCanSee (OldMagick, IN1): never in a folder of other programs, not even at an update
+; (eyecansee.exe there proves nothing), and in modules\ only ImageMagick's own files.
+Type: files; Name: "{app}\modules\coders\IM_MOD_RL_*.dll"; Check: OldMagick
+Type: files; Name: "{app}\modules\filters\FILTER_*.dll"; Check: OldMagick
+Type: dirifempty; Name: "{app}\modules\coders"; Check: OldMagick
+Type: dirifempty; Name: "{app}\modules\filters"; Check: OldMagick
+Type: dirifempty; Name: "{app}\modules"; Check: OldMagick
+Type: files; Name: "{app}\CORE_RL_*.dll"; Check: OldMagick
+Type: files; Name: "{app}\mfc140u.dll"; Check: OldMagick
+Type: files; Name: "{app}\msvcp140*.dll"; Check: OldMagick
+Type: files; Name: "{app}\vcomp140.dll"; Check: OldMagick
+Type: files; Name: "{app}\vcruntime140*.dll"; Check: OldMagick
+Type: files; Name: "{app}\sRGB.icc"; Check: OldMagick
+Type: files; Name: "{app}\colors.xml"; Check: OldMagick
+Type: files; Name: "{app}\configure.xml"; Check: OldMagick
+Type: files; Name: "{app}\delegates.xml"; Check: OldMagick
+Type: files; Name: "{app}\english.xml"; Check: OldMagick
+Type: files; Name: "{app}\locale.xml"; Check: OldMagick
+Type: files; Name: "{app}\log.xml"; Check: OldMagick
+Type: files; Name: "{app}\mime.xml"; Check: OldMagick
+Type: files; Name: "{app}\policy.xml"; Check: OldMagick
+Type: files; Name: "{app}\thresholds.xml"; Check: OldMagick
+Type: files; Name: "{app}\type-ghostscript.xml"; Check: OldMagick
+Type: files; Name: "{app}\type.xml"; Check: OldMagick
 
 [Icons]
 Name: "{autoprograms}\EyeCanSee"; Filename: "{app}\eyecansee.exe"
@@ -847,11 +852,94 @@ Type: filesandordirs; Name: "{localappdata}\EyeCanSee\components"
 Filename: "{app}\eyecansee.exe"; Description: "{cm:LaunchProgram,EyeCanSee}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// [InstallDelete] only in a folder that holds EyeCanSee already (an update, or 0.78.0's zip
-// unpacked there), checked before the new exe arrives (audit 6/12 C.7).
-function OwnFolder: Boolean;
+// IN1 (Piero, 7/12/2026): the installer touches only what is EyeCanSee's, at the first
+// installation and at every update. eyecansee.exe in the folder proves nothing: from the second
+// installation on, a folder of other programs holds it too (audit 6/12 C.7 and S.2 protected such
+// a folder only the first time; seen in the Windows VM on 7/12). Decided at ssInstall, before
+// [InstallDelete] and the files, while the folder and the uninstall key are as they were found:
+// - OldMagickHere: an installer of 0.27.0-0.78.x, which put ImageMagick next to the exe, installed
+//   EyeCanSee in this very folder (its uninstall key says so); only then [InstallDelete] runs;
+// - Own: the folder is EyeCanSee's own (FolderIsOurs), recorded in the uninstall key for updates.
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1';
+  // What EyeCanSee's installers put in its folder, and ImageMagick's part up to 0.78.x (the same
+  // names as [InstallDelete]; src/old_magick.rs checks them).
+  OurNames = 'eyecansee.exe|LICENSE.txt|THIRD-PARTY-LICENSES.txt|unins000.exe|unins000.dat|unins000.msg';
+  MagickNames = 'CORE_RL_*.dll|mfc140u.dll|msvcp140*.dll|vcomp140.dll|vcruntime140*.dll|sRGB.icc|colors.xml|configure.xml|delegates.xml|english.xml|locale.xml|log.xml|mime.xml|policy.xml|thresholds.xml|type-ghostscript.xml|type.xml|modules';
+
+var
+  OldMagickHere, Own, SetRights: Boolean;
+
+// Check of [InstallDelete].
+function OldMagick: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{app}\eyecansee.exe'));
+  Result := OldMagickHere;
+end;
+
+// The version that an installation of EyeCanSee in Dir wrote in its uninstall key under Root
+// (HKLM for all users, HKCU for one); '' if there is none or it names another folder.
+function InstalledVersionIn(Root: Integer; Dir: String): String;
+var
+  Key, Path, Version: String;
+begin
+  Result := '';
+  Key := ExpandConstant(UninstallKey);
+  if RegQueryStringValue(Root, Key, 'Inno Setup: App Path', Path) and
+    (CompareText(RemoveBackslashUnlessRoot(Path), RemoveBackslashUnlessRoot(Dir)) = 0) and
+    RegQueryStringValue(Root, Key, 'DisplayVersion', Version) then
+    Result := Version;
+end;
+
+// Whether Version ('0.78.0') is one whose installer put ImageMagick next to the exe (#389).
+function CarriedMagick(Version: String): Boolean;
+var
+  Dot, Minor: Integer;
+begin
+  Result := False;
+  if Copy(Version, 1, 2) <> '0.' then
+    Exit;
+  Delete(Version, 1, 2);
+  Dot := Pos('.', Version);
+  if Dot > 0 then
+  begin
+    Minor := StrToIntDef(Copy(Version, 1, Dot - 1), -1);
+    Result := (Minor >= 27) and (Minor <= 78);
+  end;
+end;
+
+// How many files and folders of Dir match Pattern.
+function CountIn(Dir, Pattern: String): Integer;
+var
+  Find: TFindRec;
+begin
+  Result := 0;
+  if FindFirst(Dir + '\' + Pattern, Find) then
+  try
+    repeat
+      if (Find.Name <> '.') and (Find.Name <> '..') then
+        Result := Result + 1;
+    until not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+// Whether everything in Dir matches one of Patterns ('|' between them); a folder not there holds
+// nothing.
+function HoldsOnly(Dir, Patterns: String): Boolean;
+var
+  Bar, Matched: Integer;
+begin
+  Matched := 0;
+  while Patterns <> '' do
+  begin
+    Bar := Pos('|', Patterns);
+    if Bar = 0 then
+      Bar := Length(Patterns) + 1;
+    Matched := Matched + CountIn(Dir, Copy(Patterns, 1, Bar - 1));
+    Delete(Patterns, 1, Bar);
+  end;
+  Result := Matched = CountIn(Dir, '*');
 end;
 
 // #210: the desktop icons made by Tools > Create desktop icon ("EyeCanSee", "EyeCanSee (2)"...)
@@ -880,14 +968,11 @@ begin
   end;
 end;
 
-// Audit 6/12 S.2: installed for all users in a folder outside Program Files (DC1), the program
-// folder took the permissions of the folder above it (C:\ lets every user change what is made in
-// it). It gets those of Program Files: administrators and the system change it, the users read
-// and run it. Only a folder made by this installation or already holding EyeCanSee: a folder of
-// other programs, chosen by mistake, is left as it is. Program Files has them already.
-var
-  LockFolder: Boolean;
-
+// Audit 6/12 S.2 and IN1: installed for all users in a folder outside Program Files (DC1), the
+// program folder took the permissions of the folder above it (C:\ lets every user change what is
+// made in it). A folder of EyeCanSee's own gets those of Program Files, at every installation; in
+// a folder of other programs, chosen by mistake, only EyeCanSee's files get them, and the folder
+// and the rest stay as they were. Program Files has them already.
 function UnderProgramFiles(Dir: String): Boolean;
 begin
   Dir := Lowercase(AddBackslash(Dir));
@@ -895,23 +980,96 @@ begin
     (Pos(Lowercase(AddBackslash(ExpandConstant('{commonpf32}'))), Dir) = 1);
 end;
 
+// Whether App is EyeCanSee's own folder, whose rights the installer may set:
+// - as the installation of EyeCanSee in it recorded (OwnFolder, from 0.79.0 on);
+// - a folder not there yet, made by this installation;
+// - after an older installer of EyeCanSee in it, which recorded nothing (0.78.0 and before): only
+//   if it holds nothing but what those installers put there.
+// A folder found with anything else in it is not: one of other programs.
+function FolderIsOurs(App: String): Boolean;
+var
+  Root: Integer;
+  Recorded, Names: String;
+begin
+  Root := HKCU;
+  if IsAdminInstallMode then
+    Root := HKLM;
+  Recorded := '';
+  if InstalledVersionIn(Root, App) <> '' then
+    Recorded := GetPreviousData('OwnFolder', '');
+  if Recorded <> '' then
+    Result := Recorded = '1'
+  else if not DirExists(App) then
+    Result := True
+  else if (InstalledVersionIn(HKLM, App) <> '') or (InstalledVersionIn(HKCU, App) <> '') then
+  begin
+    Names := OurNames;
+    if OldMagickHere then
+      Names := Names + '|' + MagickNames;
+    Result := HoldsOnly(App, Names) and HoldsOnly(App + '\modules', 'coders|filters') and
+      HoldsOnly(App + '\modules\coders', 'IM_MOD_RL_*.dll') and HoldsOnly(App + '\modules\filters', 'FILTER_*.dll');
+  end
+  else
+    Result := False;
+end;
+
+// The rights of Program Files on Target: administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) full
+// control, users (S-1-5-32-545) read and run, nothing from the folder above. Flags '(OI)(CI)' for
+// a folder: everything in it gets them too.
+procedure Restrict(Target, Flags: String);
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Log('icacls on ' + Target + ' failed: ' + IntToStr(Code));
+end;
+
+// In a folder of other programs: EyeCanSee's files only, the exe, the licences, the uninstaller
+// and its log (which the uninstaller, run as administrator, trusts). Each update writes them anew.
+procedure RestrictOurFiles(App: String);
+var
+  Uninst: String;
+begin
+  Restrict(App + '\eyecansee.exe', '');
+  Restrict(App + '\LICENSE.txt', '');
+  Restrict(App + '\THIRD-PARTY-LICENSES.txt', '');
+  Uninst := ExpandConstant('{uninstallexe}');
+  Restrict(Uninst, '');
+  Restrict(ChangeFileExt(Uninst, '.dat'), '');
+  if FileExists(ChangeFileExt(Uninst, '.msg')) then
+    Restrict(ChangeFileExt(Uninst, '.msg'), '');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App: String;
-  Code: Integer;
 begin
   App := ExpandConstant('{app}');
-  // ssInstall: before [InstallDelete] and the files, so the folder is still as it was found.
   if CurStep = ssInstall then
-    LockFolder := IsAdminInstallMode and not UnderProgramFiles(App) and
-      (not DirExists(App) or FileExists(App + '\eyecansee.exe'))
-  else if (CurStep = ssPostInstall) and LockFolder then
   begin
-    // Administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) full control, Users (S-1-5-32-545)
-    // read and run, inherited by everything in the folder; nothing from the folder above.
-    if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + App + '" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      Log('icacls on ' + App + ' failed: ' + IntToStr(Code));
+    OldMagickHere := CarriedMagick(InstalledVersionIn(HKLM, App)) or CarriedMagick(InstalledVersionIn(HKCU, App));
+    Own := FolderIsOurs(App);
+    SetRights := IsAdminInstallMode and not UnderProgramFiles(App);
+  end
+  else if (CurStep = ssPostInstall) and SetRights then
+  begin
+    if Own then
+      Restrict(App, '(OI)(CI)')
+    else
+      RestrictOurFiles(App);
   end;
+end;
+
+// Whose the folder is, kept for the updates (IN1): "Inno Setup CodeFile: OwnFolder" in the
+// uninstall key, gone with it.
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+var
+  Value: String;
+begin
+  Value := '0';
+  if Own then
+    Value := '1';
+  SetPreviousData(PreviousDataKey, 'OwnFolder', Value);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

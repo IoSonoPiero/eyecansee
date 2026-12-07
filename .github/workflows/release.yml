@@ -115,10 +115,14 @@ jobs:
           $setup = "EyeCanSee-$env:VER-windows-x64-setup.exe"
           $dir = "$env:LOCALAPPDATA\Programs\EyeCanSee"
           $key = "HKCU:\Software\Classes\EyeCanSee.Image"
-          # As an installation up to 0.78.0 left ImageMagick next to the exe: the update removes it (#389).
-          # The fake eyecansee.exe too: the update cleans only a folder that already holds it (C.7).
+          # As the installer of 0.78.0 left its folder, ImageMagick next to the exe: the update removes it (#389).
+          # Only where an installer of 0.27.0-0.78.x put it, which its uninstall key says (C.7, IN1).
           New-Item -ItemType Directory -Force "$dir\modules\coders" | Out-Null
           "x" > "$dir\modules\coders\IM_MOD_RL_dpx_.dll"; "x" > "$dir\CORE_RL_MagickWand_.dll"; "x" > "$dir\policy.xml"; "x" > "$dir\eyecansee.exe"
+          $old = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}_is1"
+          New-Item -Force $old | Out-Null
+          New-ItemProperty -Force -LiteralPath $old -Name "Inno Setup: App Path" -Value $dir | Out-Null
+          New-ItemProperty -Force -LiteralPath $old -Name DisplayVersion -Value "0.78.0" | Out-Null
           Start-Process -Wait -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART"
           if ((Test-Path "$dir\modules") -or (Test-Path "$dir\policy.xml")) { "::error::the old ImageMagick files not removed"; exit 1 }
           # The real exe replaces the fake one (ignoreversion), so its size tells it was installed.
@@ -137,6 +141,101 @@ jobs:
           if (Test-Path $key) { "::error::$key still there after uninstalling"; exit 1 }
           if (Test-Path $components) { "::error::$components still there after uninstalling"; exit 1 }
           if (-not (Test-Path $settings)) { "::error::$settings removed by uninstalling"; exit 1 }
+      - name: Installer test, folders of other programs
+        run: |
+          # IN1 (Piero, 7/12): the installer touches only EyeCanSee's files, at the first installation and at
+          # the updates (the installer run again on the same folder). Files of other programs stay as they
+          # were, rights included; installed for all users outside Program Files, EyeCanSee's files get the
+          # rights of Program Files, and a folder of its own all of it (audit 6/12 S.2).
+          $setup = "EyeCanSee-$env:VER-windows-x64-setup.exe"
+          $theirs = "tool.exe", "sub\cfg.txt", "modules\x.txt", "vcruntime140.dll", "policy.xml"
+          function Install($dir, $who) {
+            Start-Process -Wait -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /$who /DIR=$dir"
+            if ((Get-Item "$dir\eyecansee.exe").Length -lt 1MB) { "::error::eyecansee.exe not installed in $dir"; exit 1 }
+          }
+          function Uninstall($dir) {
+            Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+            # The uninstaller restarts itself from a temporary copy, so -Wait can return before it is done.
+            foreach ($i in 1..30) { if (-not (Test-Path "$dir\eyecansee.exe")) { break }; Start-Sleep 1 }
+            if (Test-Path "$dir\eyecansee.exe") { "::error::eyecansee.exe still in $dir after uninstalling"; exit 1 }
+          }
+          function Fill($dir, $files) { foreach ($f in $files) { New-Item -Force -ItemType File "$dir\$f" -Value "theirs" | Out-Null } }
+          function Kept($dir, $files) {
+            foreach ($f in $files) { if (-not (Test-Path "$dir\$f") -or (Get-Content -Raw "$dir\$f") -ne "theirs") { "::error::$dir\$f changed or removed"; exit 1 } }
+          }
+          # Every rule on $p (who by SID, rights, inherited or not), and on each file of the others.
+          function Rules($p) {
+            $a = Get-Acl -LiteralPath $p
+            "$p protected=$($a.AreAccessRulesProtected)"
+            $a.Access | ForEach-Object { "$($_.IdentityReference.Translate([Security.Principal.SecurityIdentifier])) $($_.FileSystemRights) $($_.InheritanceFlags) $($_.IsInherited)" } | Sort-Object
+          }
+          function AllRules($dir, $files) { (@($dir) + ($files | ForEach-Object { "$dir\$_" }) | ForEach-Object { Rules $_ }) -join "`n" }
+          # Administrators, SYSTEM and users only; with $alone, nothing from the folder above either.
+          function Locked($p, $alone) {
+            $a = Get-Acl -LiteralPath $p
+            $others = $a.Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin "S-1-5-32-544", "S-1-5-18", "S-1-5-32-545" }
+            if ($others -or ($alone -and -not $a.AreAccessRulesProtected)) { "::error::$p without the rights of Program Files"; icacls $p; exit 1 }
+          }
+          function LockedFiles($dir) { foreach ($f in "eyecansee.exe", "LICENSE.txt", "THIRD-PARTY-LICENSES.txt", "unins000.exe", "unins000.dat") { Locked "$dir\$f" $true } }
+          # As the installer of 0.78.0 left a folder: ImageMagick next to the exe, the uninstall key (all users).
+          $magick = "CORE_RL_MagickCore_.dll", "vcruntime140_1.dll", "colors.xml", "modules\coders\IM_MOD_RL_png_.dll", "modules\filters\FILTER_analyze_.dll"
+          function Old($dir) {
+            foreach ($f in @("eyecansee.exe") + $magick) { New-Item -Force -ItemType File "$dir\$f" -Value "0.78.0" | Out-Null }
+            $k = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}_is1"
+            New-Item -Force $k | Out-Null
+            New-ItemProperty -Force -LiteralPath $k -Name "Inno Setup: App Path" -Value $dir | Out-Null
+            New-ItemProperty -Force -LiteralPath $k -Name DisplayVersion -Value "0.78.0" | Out-Null
+          }
+          function MagickGone($dir) { foreach ($f in $magick) { if (Test-Path "$dir\$f") { "::error::$dir\$f of 0.78.0 not removed"; exit 1 } } }
+
+          # For the current user, installed twice: the others' files stay.
+          $tools = "$env:RUNNER_TEMP\Tools"
+          Fill $tools $theirs
+          Install $tools CURRENTUSER; Install $tools CURRENTUSER
+          Kept $tools $theirs
+          Uninstall $tools; Kept $tools $theirs
+
+          # For all users, installed twice: the others' files and the folder keep their rights.
+          $tools = "C:\ToolsIN1"
+          Fill $tools $theirs
+          $before = AllRules $tools $theirs
+          Install $tools ALLUSERS; Install $tools ALLUSERS
+          Kept $tools $theirs
+          $after = AllRules $tools $theirs
+          if ($before -ne $after) { "::error::rights changed in $tools"; $before; "---"; $after; exit 1 }
+          LockedFiles $tools
+          Uninstall $tools; Kept $tools $theirs
+
+          # A folder of its own, made by the installation: all of it gets the rights, at the update too.
+          $own = "C:\EyeCanSeeIN1"
+          Install $own ALLUSERS; Install $own ALLUSERS
+          Locked $own $true; Locked "$own\eyecansee.exe" $false; Locked "$own\unins000.dat" $false
+          Uninstall $own
+
+          # An update of 0.78.0 in a folder of its own: ImageMagick goes, the folder gets the rights.
+          $own = "C:\EyeCanSeeOldIN1"
+          Old $own
+          Install $own ALLUSERS
+          MagickGone $own
+          if (Test-Path "$own\modules") { "::error::$own\modules left"; exit 1 }
+          Locked $own $true
+          Uninstall $own
+
+          # An update of 0.78.0 in a folder shared with other programs: only 0.78.0's ImageMagick goes
+          # (their modules\x.txt stays), their files keep their rights. A runtime or policy.xml of theirs with
+          # the names of 0.78.0's would go: 0.78.0's installer had written over it (it is in its uninstall log).
+          $tools = "C:\ToolsOldIN1"
+          $theirs = "tool.exe", "sub\cfg.txt", "modules\x.txt"
+          Fill $tools $theirs
+          Old $tools
+          $before = AllRules $tools $theirs
+          Install $tools ALLUSERS
+          MagickGone $tools
+          Kept $tools $theirs
+          $after = AllRules $tools $theirs
+          if ($before -ne $after) { "::error::rights changed in $tools"; $before; "---"; $after; exit 1 }
+          LockedFiles $tools
+          Uninstall $tools; Kept $tools $theirs
       - name: MSIX
         run: .\tools\msix.ps1 -Pkg pkg -Version $env:VER -Out "EyeCanSee-$env:VER-windows-x64.msix"
       - name: MSIX test
