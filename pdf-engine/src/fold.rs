@@ -43,9 +43,10 @@ impl Ch {
     }
 }
 
-/// PDFium's characters as `Ch`: `(code, generated, hyphen)` for each. On Windows PDFium's unit is
-/// UTF-16 [Unverified]: a pair becomes the whole character in the first and `CONTINUED` (code 0)
-/// in the second; half a pair, or a code that is not a character, U+FFFD.
+/// PDFium's characters as `Ch`: `(code, generated, hyphen)` for each. PDFium's unit is UTF-16, also
+/// on Linux (PDFium 8193, 7/12/2026; Windows [Unverified]): a pair becomes the whole character in
+/// the first and `CONTINUED` (code 0) in the second; half a pair, or a code that is not a
+/// character, U+FFFD.
 pub fn from_pdfium(raw: &[(u32, bool, bool)]) -> Vec<Ch> {
     let mut out = Vec::with_capacity(raw.len());
     let mut i = 0;

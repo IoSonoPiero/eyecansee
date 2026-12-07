@@ -4,7 +4,7 @@
 //! `test-files`, never copied into the repository).
 
 use super::*;
-use crate::fold::{GENERATED, HYPHEN, Options};
+use crate::fold::{CONTINUED, GENERATED, HYPHEN, Options};
 use crate::protocol::CharBox;
 
 const ALL: Options = Options { ignore_case: true, ignore_accents: true, join_hyphens: true, whole_words: false };
@@ -175,4 +175,133 @@ fn copy_forbidden_by_the_owner() {
     let doc = lib.load_pdf_from_file(&owner, None).unwrap();
     assert_eq!(doc.permissions().can_extract_text_and_graphics().ok(), Some(true), "pdfium-render changed: read again");
     assert!(!text::copy_allowed(lib, &doc, &owner));
+}
+
+/// AES-256 with only the owner's password, R6 and R5 (`enc-aes256-r*-owner-*.pdf`, made by the
+/// collection's `pdf/genera_pdf.py`): the text, its boxes and the search as in a file not
+/// encrypted, the page drawn; copying as the owner says, by bit 5 of /P alone (the file that
+/// allows it forbids printing and changing; the one that forbids it keeps bit 10, the one
+/// pdfium-render reads for revisions 3 and 4).
+#[test]
+#[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
+fn aes_256_with_only_the_owners_password() {
+    let Some(files) = collection() else { return };
+    let mut pages = pdfium();
+    for (name, allowed) in [("r6-owner-nocopy", false), ("r6-owner-copy", true), ("r5-owner-nocopy", false), ("r5-owner-copy", true)] {
+        let pdf = files.join(format!("pdf/enc-aes256-{name}.pdf"));
+        assert!(pdf.is_file(), "{} is missing: made by pdf/genera_pdf.py", pdf.display());
+        let (copy, size, c) = chars(&mut pages, &pdf, 0);
+        assert_eq!((copy, size), (allowed, (612.0, 792.0)), "{name}");
+        // «H» at x 72, its line holding the base line 92 points from the top (y 700 of 792).
+        let h = box_of(&c, 'H');
+        assert!((h[0] - 72.0).abs() < 1.5 && h[1] < 92.0 && h[3] > 92.0 && h[1] > 62.0, "{name}: {h:?}");
+        assert!(c.iter().all(|b| inside(b.bounds, size)), "{name}: {c:?}");
+        let Answer::Text { copy, pages: text } = pages.text(&pdf, (0, 0), (1, u32::MAX)) else { panic!("{name}") };
+        assert_eq!(copy, allowed, "{name}");
+        assert!(text[0].1.starts_with("Hello world\nLa cooperazione internazionale è Perché no\nPagina 1."), "{name}: {text:?}");
+        assert!(text[1].1.starts_with("Seconda pagina, perche no\n"), "{name}: {text:?}");
+        let Answer::Found { pages: found, total: 2 } = pages.find(&pdf, 0, 9, ALL, "internazionale") else { panic!("{name}") };
+        let (first, count, boxes) = &found[0].hits[0];
+        assert_eq!((found[0].hits.len(), text_of(&c, *first, *count).as_str(), boxes.len()), (1, "inter\u{2}nazionale", 2), "{name}");
+        assert!(boxes[0][3] <= boxes[1][1] + 1.0, "{name}: {boxes:?}");
+        let Answer::Found { pages: found, .. } = pages.find(&pdf, 0, 9, ALL, "perche") else { panic!("{name}") };
+        assert_eq!(found.iter().map(|p| p.hits.len()).collect::<Vec<_>>(), [1, 1], "{name}");
+        assert!(matches!(pages.render(&pdf, 0, 300), Answer::Image { engine: "pdfium", .. }), "{name}");
+        // pdfium-render does not know revisions 5 and 6: `copy_allowed` asks PDFium itself.
+        let lib = pages.pdfium.unwrap();
+        let doc = lib.load_pdf_from_file(&pdf, None).unwrap();
+        assert!(doc.permissions().security_handler_revision().is_err(), "pdfium-render knows R{}: read copy_allowed again", &name[1..2]);
+        assert_eq!(text::copy_allowed(lib, &doc, &pdf), allowed, "{name}");
+    }
+}
+
+/// A file that needs a password to open (AES-256 R6 and R5, RC4 of 40 bits): every request says
+/// so, also with hayro behind PDFium.
+#[test]
+#[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
+fn a_password_to_open_is_said() {
+    let Some(files) = collection() else { return };
+    let mut pages = pdfium();
+    for name in ["enc-aes256-r6-user", "enc-aes256-r5-user", "enc-aes256-user", "enc-rc4-40-user"] {
+        let pdf = files.join(format!("pdf/{name}.pdf"));
+        assert!(pdf.is_file(), "{} is missing: made by pdf/genera_pdf.py", pdf.display());
+        let answers = [pages.count(&pdf), pages.sizes(&pdf), pages.render(&pdf, 0, 300), pages.chars(&pdf, 0), pages.text(&pdf, (0, 0), (0, u32::MAX)), pages.find(&pdf, 0, 9, ALL, "a")];
+        for a in answers {
+            assert!(matches!(a, Answer::Error(Code::Password, _)), "{name}: {a:?}");
+        }
+    }
+}
+
+/// Characters past U+FFFF (an emoji, a mathematical letter, two CJK ideographs of extension B):
+/// PDFium 8193 gives each as a UTF-16 pair, also on Linux (seen on 7/12/2026), and the engine
+/// marks the second half (flag 4). The text has them whole, the search finds them, a range
+/// ending between the halves has the whole character.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn characters_past_the_basic_plane() {
+    let dir = Dir::new("text-astral");
+    let mut pages = pdfium();
+    let pdf = dir.file("astral.pdf", &astral_pdf());
+    let (_, size, c) = chars(&mut pages, &pdf, 0);
+    let rare = c.iter().filter(|b| b.ch.code() > 0xFFFF).count();
+    let halves: Vec<_> = c.iter().enumerate().filter(|(_, b)| b.ch.flags() & CONTINUED != 0).map(|(i, _)| i).collect();
+    eprintln!("{rare} characters past U+FFFF, {} given as two by PDFium", halves.len());
+    assert_eq!(rare, 6, "{c:?}");
+    assert!(halves.is_empty() || halves.len() == rare, "some pairs and not others: {c:?}");
+    #[cfg(not(windows))]
+    assert_eq!(halves.len(), rare, "PDFium gave them as pairs on Linux on 7/12/2026");
+    for &i in &halves {
+        assert!(c[i].ch.code() == 0 && c[i - 1].ch.code() > 0xFFFF && c[i].bounds == c[i - 1].bounds, "{:?} {:?}", c[i - 1], c[i]);
+    }
+    assert!(c.iter().all(|b| inside(b.bounds, size)), "{c:?}");
+    let Answer::Text { pages: text, .. } = pages.text(&pdf, (0, 0), (0, u32::MAX)) else { panic!() };
+    assert_eq!(text[0].1, "A😀B x𝐀y 𠀀𩸽 💩💩 end");
+    let smile = c.iter().position(|b| b.ch.code() == 0x1F600).unwrap() as u32;
+    let Answer::Text { pages: one, .. } = pages.text(&pdf, (0, smile), (0, smile + 1)) else { panic!() };
+    assert_eq!(one[0].1, "😀", "a range ending between the halves");
+    let hits = |pages: &mut Pages, q: &str| match pages.find(&pdf, 0, 1, ALL, q) {
+        Answer::Found { pages: f, .. } => f[0].hits.iter().map(|h| text_of(&c, h.0, h.1)).collect::<Vec<_>>(),
+        a => panic!("{a:?}"),
+    };
+    let pair = |s: &str| if halves.is_empty() { s.to_string() } else { s.chars().flat_map(|ch| [Some(ch), (ch as u32 > 0xFFFF).then_some('\0')]).flatten().collect() };
+    assert_eq!(hits(&mut pages, "😀"), [pair("😀")]);
+    assert_eq!(hits(&mut pages, "a😀b"), [pair("A😀B")]);
+    // Letters are compared taken apart (NFKD), whatever the flags, as ligatures and wide letters:
+    // the mathematical 𝐀 is an «A», and «A» finds it.
+    assert_eq!(hits(&mut pages, "𝐀"), ["A".to_string(), pair("𝐀")]);
+    let Answer::Found { pages: exact, .. } = pages.find(&pdf, 0, 1, Options::default(), "A") else { panic!() };
+    assert_eq!(exact[0].hits.iter().map(|h| text_of(&c, h.0, h.1)).collect::<Vec<_>>(), ["A".to_string(), pair("𝐀")]);
+    assert_eq!(hits(&mut pages, "𠀀𩸽"), [pair("𠀀𩸽")]);
+    assert_eq!(hits(&mut pages, "💩"), [pair("💩"), pair("💩")], "two, one after the other");
+}
+
+/// One page with the line of `characters_past_the_basic_plane`: Helvetica, not embedded, its
+/// codes 128 to 132 read through a /ToUnicode as characters past U+FFFF (drawn as bullets).
+fn astral_pdf() -> Vec<u8> {
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Adobe-Identity-UCS def /CMapType 2 def\n\
+        1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfrange <20> <7E> <0020> endbfrange\n\
+        5 beginbfchar\n<80> <D83DDE00>\n<81> <D835DC00>\n<82> <D840DC00>\n<83> <D867DE3D>\n<84> <D83DDCA9>\nendbfchar\n\
+        endcmap CMapName currentdict /CMap defineresource pop end end\n";
+    let content = "BT /F1 24 Tf 72 700 Td (A\\200B x\\201y \\202\\203 \\204\\204 end) Tj ET\n";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [128 /bullet /bullet /bullet /bullet /bullet] >> /ToUnicode 6 0 R >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+        format!("<< /Length {} >>\nstream\n{cmap}endstream", cmap.len()),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    pdf
 }

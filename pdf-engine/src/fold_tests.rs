@@ -51,7 +51,7 @@ fn the_text_to_copy() {
 
 #[test]
 fn pairs_of_halves_are_one_character() {
-    // 𝐀 (U+1D400) as UTF-16, as PDFium on Windows may give it [Unverified], then half a pair.
+    // 𝐀 (U+1D400) as UTF-16, as PDFium gives it (`characters_past_the_basic_plane`), then half a pair.
     let raw = [(0xD835, false, false), (0xDC00, false, false), (b'x' as u32, false, false), (0xD835, false, false), (0x110000, false, false)];
     let p = from_pdfium(&raw);
     assert_eq!(p.len(), 5, "one for each of PDFium's characters");

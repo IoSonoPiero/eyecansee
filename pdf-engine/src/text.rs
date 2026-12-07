@@ -225,7 +225,8 @@ fn copy(lib: Option<&Pdfium>, doc: &mut Doc) -> bool {
 /// and 6. pdfium-render 0.9.7 keeps its handle of the document to itself: an encrypted file is
 /// opened a second time, raw, for `FPDF_GetDocPermissions`. A file not encrypted, or one that
 /// cannot be asked, is allowed. Tried on 7/12/2026: AES-128 (R4) owner-only of the collection,
-/// RC4 R2 and R3 made by hand, with and without copying; R5 and R6 (AES-256) [Unverified].
+/// RC4 R2 and R3 made by hand, with and without copying; AES-256 R5 and R6 of the collection
+/// (`aes_256_with_only_the_owners_password`), which pdfium-render does not know (an error).
 pub fn copy_allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> bool {
     if matches!(doc.permissions().security_handler_revision(), Ok(PdfSecurityHandlerRevision::Unprotected)) {
         return true;
