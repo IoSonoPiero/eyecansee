@@ -5,10 +5,18 @@
 //! followed by the path itself (raw bytes on Linux, UTF-8 on Windows: a path can hold a line end):
 //! - `pages <len>\n<path>`: answered by `pages <n>\n`;
 //! - `render <page> <max_side> <len>\n<path>`: page from 0, at most `max_side` pixels on its longer
-//!   side; answered by `image <width> <height> <engine>\n` and width × height × 4 bytes of RGBA.
+//!   side; answered by `image <width> <height> <engine>\n` and width × height × 4 bytes of RGBA;
+//! - `sizes <len>\n<path>` (from engine 1.1, add-on 8193-2): the size of every page without drawing
+//!   it, answered by `sizes <n>\n` and then a line `<width> <height>\n` for each of the n pages, in
+//!   points, turned by the page's /Rotate as `render` draws it (`0 0`: a size not known).
 //!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
+//!
+//! Requests are only ever added, and `HELLO` stays the same, so that an older EyeCanSee keeps
+//! working with a newer engine (it checks `HELLO` word for word). A newer EyeCanSee knows an older
+//! engine by its answer to a request it has not got: `error request unknown request …`, after which
+//! the engine goes on (the path, whose length is the last word, has been read).
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -23,6 +31,7 @@ const MAX_PATH: usize = 64 * 1024;
 pub enum Request {
     Pages(PathBuf),
     Render { path: PathBuf, page: u32, max_side: u32 },
+    Sizes(PathBuf),
 }
 
 /// Why a request was not answered with what it asked.
@@ -65,6 +74,8 @@ impl Code {
 pub enum Answer {
     Pages(u32),
     Image { width: u32, height: u32, engine: &'static str, rgba: Vec<u8> },
+    /// Width and height of each page, in points.
+    Sizes(Vec<(f32, f32)>),
     Error(Code, String),
 }
 
@@ -92,6 +103,7 @@ pub fn read_request(input: &mut impl BufRead) -> Option<Result<Request, String>>
     let num = |s: &str| s.parse::<u32>().map_err(|_| format!("bad number {s:?}"));
     Some(match args {
         ["pages"] => Ok(Request::Pages(path)),
+        ["sizes"] => Ok(Request::Sizes(path)),
         ["render", page, side] => (|| Ok(Request::Render { path, page: num(page)?, max_side: num(side)? }))(),
         _ => Err(format!("unknown request {line:?}")),
     })
@@ -115,6 +127,15 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Image { width, height, engine, rgba } => {
             writeln!(out, "image {width} {height} {engine}")?;
             out.write_all(rgba)?;
+        }
+        Answer::Sizes(sizes) => {
+            // Into memory first: one write for thousands of lines.
+            let mut text = format!("sizes {}\n", sizes.len());
+            for &(w, h) in sizes {
+                let known = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+                text.push_str(&format!("{} {}\n", known(w), known(h)));
+            }
+            out.write_all(text.as_bytes())?;
         }
         Answer::Error(code, detail) => writeln!(out, "error {} {}", code.word(), one_line(detail))?,
     }
