@@ -117,8 +117,12 @@ if [[ "${2:-}" == "--check" ]]; then
     # A sound output, which a container lacks: without one mpv drops a file with sound only, and
     # the tests of a video with sound never see it play. PulseAudio with no card makes a null
     # output that takes the sound at the pace it plays; ALSA's null device takes it all at once
-    # (a 5 s sound "played" in 0.3 s, tried in an Ubuntu 22.04 container on 7/12/2026).
-    pulseaudio -D --exit-idle-time=-1
+    # (a 5 s sound "played" in 0.3 s, tried in an Ubuntu 22.04 container on 7/12/2026). Its socket
+    # takes anyone, named in PULSE_SERVER: the tests run in their own folder
+    # (src/audit_family_1/harness.rs) have another XDG_CONFIG_HOME, where the usual cookie is not.
+    pulseaudio -D -n --exit-idle-time=-1 -L module-null-sink \
+        -L "module-native-protocol-unix auth-anonymous=1 socket=/tmp/eyecansee-pulse"
+    export PULSE_SERVER=unix:/tmp/eyecansee-pulse
     export EYECANSEE_NO_SKIP=1
     # Each test that skips itself is also written to this file, printed at the end: without
     # --nocapture its "skipped" would be hidden (audit P.2).
