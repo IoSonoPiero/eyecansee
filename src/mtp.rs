@@ -122,13 +122,21 @@ fn phone_modified(m: mtp_rs::DateTime) -> String {
 }
 
 /// `t` as the date of a file sent to a phone: in UTC ("Z"), which Android reads as such whatever
-/// its zone (Redmi Note 9 Pro, internal storage and SD card, 6/12/2026). `None`, so the file goes
-/// without a date (today's), for one MTP cannot write (before year 0 or after 9999), which would
-/// fail the whole upload.
+/// its zone (Redmi Note 9 Pro, internal storage and SD card, 6/12/2026), and which mtp-rs (0.39)
+/// gives Windows (WPD) as that instant in the computer's zone. `None`, so the file goes without a
+/// date (today's), for one that would fail the whole upload: before `FIRST_WIRE_DATE`, which WPD
+/// refuses, or after 9999, which MTP cannot write.
 fn wire_date(t: std::time::SystemTime) -> Option<mtp_rs::DateTime> {
     let secs = jiff::Timestamp::try_from(t).ok()?.as_second();
+    if secs < FIRST_WIRE_DATE {
+        return None;
+    }
     mtp_rs::DateTime::from_unix_seconds(secs, mtp_rs::UtcOffset::UTC)
 }
+
+/// 2/1/1900 0:00 UTC: WPD takes a date as an OLE date, which begins after 30/12/1899 in the
+/// computer's zone (mtp-rs `datetime_to_ole_date`), and refuses one before.
+const FIRST_WIRE_DATE: i64 = -2_208_902_400;
 
 /// Whether `e` says the phone is gone: the cable pulled, the phone locked or switched off "File
 /// transfer". Windows (WPD) says it with ERROR_OPERATION_ABORTED when the phone goes away during
@@ -741,7 +749,8 @@ impl Phone {
     /// Writes a file of `size` bytes from a stream, replacing one with the same name, deleted
     /// first (MTP has no replace: Android refuses the name, other devices [Unverified]). A partial
     /// file left by an error is deleted. `modified`: the date the phone gives the file (a copy
-    /// keeps its original's, DT), which MTP takes only with it; `None`: today.
+    /// keeps its original's, DT), which MTP takes only with it, on Windows too (mtp-rs 0.39,
+    /// MT41); `None`: today.
     pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
     where
         S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
@@ -831,6 +840,21 @@ mod tests {
     #[test]
     fn a_file_the_storage_does_not_take_is_said_in_the_users_language() {
         assert_eq!(super::error(mtp_rs::Error::StorageFull).0, "error-phone-full");
+    }
+
+    /// MT41: a copy to a phone carries its original's date in UTC, on Linux and on Windows, where
+    /// mtp-rs 0.39 gives it to WPD; a date WPD refuses (before 1900) goes as none, so the copy is
+    /// made, dated today, instead of failing.
+    #[test]
+    fn a_copy_carries_its_date_in_utc_but_none_windows_refuses() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let at = |s: i64| if s >= 0 { UNIX_EPOCH + Duration::from_secs(s as u64) } else { UNIX_EPOCH - Duration::from_secs(s.unsigned_abs()) };
+        let d = super::wire_date(at(1_752_574_830)).unwrap();
+        assert_eq!((d.year, d.month, d.day, d.hour, d.minute, d.second), (2025, 7, 15, 10, 20, 30));
+        assert_eq!(d.offset, Some(mtp_rs::UtcOffset::UTC));
+        assert!(super::wire_date(at(-2_208_988_800)).is_none(), "1/1/1900: WPD refuses it");
+        assert!(super::wire_date(at(-2_208_902_400)).is_some(), "2/1/1900");
+        assert!(super::wire_date(at(253_402_300_800)).is_none(), "year 10000");
     }
 
     /// mtp-rs 0.40 says with `NoAnswerAfterData` an upload the phone took whole and never
