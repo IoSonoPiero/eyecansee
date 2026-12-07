@@ -215,9 +215,10 @@ impl Drop for Pretend {
 /// A stand-in for the engine, for the tests: a "PDF" written by `file` has the pages it says, each
 /// of its own colour (`colour`) and of its own size (`file_sized`, 300 × 400 points otherwise); a
 /// page it marks as broken gives an error. Each page has the text `TEXT` (`chars`), and `find`
-/// finds a query in it letter for letter, case aside (not the engine's accents nor its words
-/// broken at the end of a line: «cafe» finds nothing here); an engine before 1.1 (`old`) has no
-/// text.
+/// finds a query in it as the engine with `FIND_FLAGS` does, for the letters of `TEXT`: case and
+/// the accents of `fold` aside, a line end as a space, a word broken at the end of a line whole;
+/// it looks through `FIND_PAGES` pages at most, as the engine stops after about 2 s. An engine
+/// before 1.1 (`old`) has no text.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::path::Path;
@@ -330,6 +331,42 @@ pub(crate) mod fake {
         Ok(Some(PageText { copy: true, size: sizes[page as usize], chars }))
     }
 
+    /// The most pages one `find` looks through, as the engine stops after about 2 s.
+    pub(crate) const FIND_PAGES: u32 = 2;
+
+    /// The letters of a page as `find` compares them, each with its character: the hyphen that
+    /// breaks a word at the end of a line and the line end after it left out, the line end `\r\n`
+    /// one space.
+    fn page_letters(t: &PageText) -> Vec<(char, usize)> {
+        let mut out = Vec::new();
+        let mut joined = false;
+        for (i, c) in t.chars.iter().enumerate() {
+            match (c.flags & HYPHEN != 0, c.code) {
+                (true, _) => joined = true,
+                (false, 13) if !joined => out.push((' ', i)),
+                (false, 10 | 13) => {}
+                (false, code) => {
+                    joined = false;
+                    out.push((char::from_u32(code).unwrap_or('\0'), i));
+                }
+            }
+        }
+        out
+    }
+
+    /// Letters without case nor the accents of `TEXT` (the engine folds them all).
+    fn folded(letters: impl IntoIterator<Item = (char, usize)>) -> Vec<(char, usize)> {
+        let plain = |c: char| match c {
+            'à' | 'á' => 'a',
+            'è' | 'é' => 'e',
+            'ì' | 'í' => 'i',
+            'ò' | 'ó' => 'o',
+            'ù' | 'ú' => 'u',
+            c => c,
+        };
+        letters.into_iter().map(|(c, i)| (plain(c.to_lowercase().next().unwrap_or(c)), i)).collect()
+    }
+
     /// `ask` answered as the engine would.
     pub(crate) fn text(path: &Path, ask: &TextAsk) -> Result<TextAnswer, (String, String)> {
         Ok(match ask {
@@ -347,17 +384,22 @@ pub(crate) mod fake {
             }
             TextAsk::Find { first, count, query } => {
                 let total = page_count(path)?;
-                let q: Vec<char> = query.to_lowercase().chars().collect();
+                let q: Vec<char> = folded(query.chars().map(|c| (c, 0))).into_iter().map(|(c, _)| c).collect();
                 let mut pages = Vec::new();
-                for p in *first..first.saturating_add(*count).min(total) {
+                for p in *first..first.saturating_add((*count).min(FIND_PAGES)).min(total) {
                     let Some(t) = chars(path, p)? else { return Ok(TextAnswer::Found(None)) };
-                    let letters: Vec<char> = t.chars.iter().map(|c| char::from_u32(c.code).unwrap_or('\0').to_lowercase().next().unwrap_or('\0')).collect();
+                    let letters = folded(page_letters(&t));
                     // An empty query finds nothing, as the engine.
                     let starts = if q.is_empty() { 0 } else { (letters.len() + 1).saturating_sub(q.len()) };
-                    let hits = (0..starts)
-                        .filter(|&i| letters[i..i + q.len()] == q[..])
-                        .map(|i| Hit { first: i as u32, count: q.len() as u32, boxes: t.boxes(i..i + q.len()) })
-                        .collect();
+                    let mut hits: Vec<Hit> = Vec::new();
+                    for i in 0..starts {
+                        let from = letters[i].1;
+                        if letters[i..i + q.len()].iter().map(|l| l.0).ne(q.iter().copied()) || hits.last().is_some_and(|h| (h.first + h.count) as usize > from) {
+                            continue;
+                        }
+                        let to = letters[i + q.len() - 1].1 + 1;
+                        hits.push(Hit { first: from as u32, count: (to - from) as u32, boxes: t.boxes(from..to) });
+                    }
                     pages.push(FoundPage { page: p, chars: t.chars.len() as u32, hits });
                 }
                 TextAnswer::Found(Some(FoundBlock { pages, total }))

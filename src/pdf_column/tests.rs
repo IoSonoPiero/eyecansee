@@ -314,3 +314,33 @@ fn small_copies_kept_and_shown() {
     assert_eq!(Look::of(false, true), Look::Small);
     assert_eq!(Look::of(false, false), Look::Grey);
 }
+
+/// A result of Ctrl+F (#425): far down the column, it comes to the middle of the window; already
+/// in sight, nothing moves; under the box of the search at the top, it comes down; zoomed in, a
+/// word at the right edge of a page comes sideways into the window.
+#[test]
+fn a_result_brought_into_view() {
+    let c = column(&[A4; 10]);
+    let f = frame(&c);
+    let mut p = Place::default();
+    let word = [100.0, 400.0, 160.0, 416.0];
+    p.go(&f, Move::Show { page: 6, rect: word });
+    let l = p.layout(&f);
+    let middle = l.tops[6] + 408.0 * l.scale - p.top(&l);
+    assert!((middle - WINDOW[1] / 2.0).abs() < 1.0, "in the middle: {middle}");
+    assert_eq!(p.shown(&l, WINDOW[1]), 6);
+    let before = p;
+    p.go(&f, Move::Show { page: 6, rect: [100.0, 450.0, 160.0, 466.0] });
+    assert_eq!(p, before, "in sight: nothing moves");
+    let at_top = (p.top(&l) - l.tops[6]) / l.scale + 5.0;
+    p.go(&f, Move::Show { page: 6, rect: [100.0, at_top, 160.0, at_top + 16.0] });
+    assert!(p.top(&l) < before.top(&l), "under the box of the search: brought down");
+
+    let mut z = Place { zoom: Some(4.0), ..Place::default() };
+    z.go(&f, Move::Show { page: 0, rect: [560.0, 100.0, 590.0, 116.0] });
+    let l = z.layout(&f);
+    let x = l.left_of(0, WINDOW[0]) + 575.0 * l.scale - z.left(&l, WINDOW[0]);
+    assert!(x > 0.0 && x < WINDOW[0], "sideways into the window: {x}");
+    z.go(&f, Move::Show { page: 99, rect: word });
+    assert_eq!(z.page, 0, "no such page: nothing moves");
+}

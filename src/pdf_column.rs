@@ -50,6 +50,9 @@ const MM: f32 = 25.4 / 72.0;
 /// The shortest thumb of a scroll bar, in screen points: a PDF of 600 pages still has one to see
 /// and grab (24 was hardly seen, Piero 7/12).
 const THUMB: f32 = 48.0;
+/// Screen points at the window's top and bottom where a result of Ctrl+F is not left
+/// (`Move::Show`): the box of the search covers the top, the bar of the pages the bottom.
+const SHOW_MARGIN: f32 = 60.0;
 
 /// The pages of a PDF: their sizes in PDF points.
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +260,9 @@ pub(crate) enum Move {
     /// A scroll bar dragged: the window's top, or its left, in the column.
     Top(f32),
     Left(f32),
+    /// A result of Ctrl+F (#425): the box `rect` of page `page`, in points of the page, in sight;
+    /// when it is not, in the middle of the window.
+    Show { page: usize, rect: [f32; 4] },
 }
 
 /// What a pass asks of the zoom (`Place::zoom_by`), as `zoom::Input` for a picture.
@@ -367,6 +373,26 @@ impl Place {
                 self.aim = None;
             }
             Move::Left(x) => self.set_left(&l, x, width),
+            Move::Show { page, rect } => self.show(&l, page, rect, f.window),
+        }
+    }
+
+    /// `Move::Show`: the box in sight, clear of the box of Ctrl+F at the window's top and of the
+    /// bar of the pages at its bottom (`SHOW_MARGIN`); otherwise brought to the middle.
+    fn show(&mut self, l: &Layout, page: usize, rect: [f32; 4], [width, height]: [f32; 2]) {
+        let Some(&page_top) = l.tops.get(page) else { return };
+        let (y0, y1) = (page_top + rect[1] * l.scale, page_top + rect[3] * l.scale);
+        let top = self.top(l);
+        let margin = SHOW_MARGIN.min(height / 4.0);
+        if y0 < top + margin || y1 > top + height - margin {
+            self.set_top(l, (y0 + y1 - height) / 2.0, height);
+            self.aim = None;
+        }
+        let page_left = l.left_of(page, width);
+        let (x0, x1) = (page_left + rect[0] * l.scale, page_left + rect[2] * l.scale);
+        let left = self.left(l, width);
+        if x0 < left || x1 > left + width {
+            self.set_left(l, (x0 + x1 - width) / 2.0, width);
         }
     }
 

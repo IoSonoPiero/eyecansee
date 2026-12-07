@@ -140,11 +140,16 @@ impl PageText {
         out
     }
 
-    /// Some of the box `r` is on the page (a page of unknown size: always).
+    /// Some of the box `r` is on the page (`on_page`).
     fn on_page(&self, r: &[f32; 4]) -> bool {
-        let [w, h] = self.size;
-        w <= 0.0 || h <= 0.0 || (r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h)
+        on_page(r, self.size)
     }
+}
+
+/// Some of the box `r` is on a page of `size` points (a page of unknown size: always): PDFium gives
+/// some characters a box far from where they are drawn (selecting, and the results of `find`).
+pub(crate) fn on_page(r: &[f32; 4], [w, h]: [f32; 2]) -> bool {
+    w <= 0.0 || h <= 0.0 || (r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h)
 }
 
 /// The box `r` follows `prev` on its line, whichever way the line runs: they overlap across the

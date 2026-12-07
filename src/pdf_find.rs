@@ -1,8 +1,259 @@
 //! Ctrl+F in a PDF (PDF22, #425), without the interface: the search under way, its results and the
-//! one shown. To be written; the interface is in `pdf_find_view.rs`, the engine's answers in
-//! `pdf_text.rs` (`FoundBlock`, asked as `TextAsk::Find`).
-#![allow(dead_code, reason = "searching the text of a PDF, still to come (#425)")]
+//! one shown. The interface is in `pdf_find_view.rs`, the engine's answers in `pdf_text.rs`
+//! (`FoundBlock`, asked as `TextAsk::Find`, with `FIND_FLAGS`: case and accents ignored, a word
+//! broken at the end of a line found whole, Piero's choices 8 and 9 of 7/12).
+//!
+//! The search goes through the document a block of pages at a time (`BLOCK`; the engine stops
+//! sooner after about 2 s or 10,000 results, and the next block starts after the last page it
+//! looked through), from the page shown when the query was typed to the end, then from the first
+//! page back to it: the first result shown is the first from where the reader is. The results are
+//! kept in the order of the document, the count grows as the blocks come.
 
-/// The search in the PDF open in the viewer (`pdf_view::State::find`): nothing yet.
+use crate::pdf_text::{Hit, TextAnswer, TextAsk};
+
+/// Pages asked of the engine at a time: a block of text read for the first time takes about
+/// 0.2 s (the study of 7/12, `us-budget-1224p`), so the pages waiting to be drawn are not held up
+/// for long; the engine stops sooner by itself.
+pub(crate) const BLOCK: u32 = 40;
+
+/// What the box says next to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Said {
+    /// Nothing typed.
+    Nothing,
+    /// No result yet, page `page` (from 1) of `pages` being looked through.
+    Searching { page: u32, pages: u32 },
+    /// Result `n` (from 1) of the `total` found so far; `searching`: more may come.
+    Count { n: usize, total: usize, searching: bool },
+    /// The whole document looked through, nothing found.
+    NoResults,
+    /// The document has no text (`pdf-no-text`): an engine before 1.2, or no page with characters.
+    NoText,
+}
+
+/// The search in the PDF open in the viewer (`pdf_view::State::find`).
 #[derive(Default)]
-pub(crate) struct Find {}
+pub(crate) struct Find {
+    /// The box is open, on the PDF at `path`.
+    pub(crate) open: bool,
+    pub(crate) path: String,
+    /// The pages of that PDF.
+    pages: u32,
+    /// What is typed in the box.
+    pub(crate) query: String,
+    /// The search of what is typed, under way or done.
+    search: Option<Search>,
+    /// The PDF has no text: its engine is before 1.2, or a search found no page with characters.
+    no_text: bool,
+    /// The box takes the keyboard in the next pass (Ctrl+F, Enter, its arrows), with all its text
+    /// selected (`select`, Ctrl+F).
+    pub(crate) focus: bool,
+    pub(crate) select: bool,
+    /// Esc closed the box and has not been let go: its repeats are not the viewer's (they would
+    /// close it, `window_close::on_esc`).
+    pub(crate) esc_held: bool,
+}
+
+/// One search: of `query` (as the engine takes it, `pdf_text::query`), from page `start`.
+#[derive(Debug)]
+struct Search {
+    query: String,
+    start: u32,
+    /// The next page to look through.
+    next: u32,
+    /// Past the last page: from the first page back to `start`.
+    wrapped: bool,
+    done: bool,
+    /// A page with characters looked through.
+    text: bool,
+    /// The engine could not answer: the search stopped there.
+    failed: bool,
+    /// The results, in the order of the document, each with its page.
+    hits: Vec<(u32, Hit)>,
+    /// The result shown, an index in `hits`.
+    current: Option<usize>,
+    /// The result shown changed: to bring into view (`take_show`).
+    show: bool,
+}
+
+impl Search {
+    fn new(query: &str, start: u32) -> Self {
+        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, hits: Vec::new(), current: None, show: false }
+    }
+
+    /// Where this round of pages ends: the last page, or back at `start`.
+    fn end(&self, pages: u32) -> u32 {
+        if self.wrapped { self.start } else { pages }
+    }
+
+    /// After a block: past the last page, round to the first; back at the start, done.
+    fn turn(&mut self, pages: u32) {
+        if self.next >= self.end(pages) {
+            if self.wrapped || self.start == 0 {
+                self.done = true;
+            } else {
+                (self.wrapped, self.next) = (true, 0);
+            }
+        }
+    }
+
+    /// The results of a block of pages from `first`, in their place in the document; the one
+    /// shown stays the same, or is the first from `start` once there is one.
+    fn add(&mut self, first: u32, hits: Vec<(u32, Hit)>) {
+        if hits.is_empty() {
+            return;
+        }
+        let at = self.hits.partition_point(|(p, _)| *p < first);
+        let added = hits.len();
+        self.hits.splice(at..at, hits);
+        match &mut self.current {
+            Some(c) if *c >= at => *c += added,
+            Some(_) => {}
+            None => {
+                let from = self.hits.partition_point(|(p, _)| *p < self.start);
+                self.current = Some(if from < self.hits.len() { from } else { 0 });
+                self.show = true;
+            }
+        }
+    }
+}
+
+impl Find {
+    /// Ctrl+F on the PDF at `path`, of `pages` pages: the box open with its text selected; on
+    /// another PDF than the last, a new search.
+    pub(crate) fn open_on(&mut self, path: &str, pages: u32) {
+        if self.path != path {
+            (self.path, self.search, self.no_text) = (path.to_string(), None, false);
+        }
+        self.pages = pages.max(1);
+        (self.open, self.focus, self.select) = (true, true, true);
+    }
+
+    /// Esc or its ✕: the box closed, the results no longer painted. What was typed and found stays
+    /// for Ctrl+F on the same PDF.
+    pub(crate) fn close(&mut self) {
+        (self.open, self.focus, self.select) = (false, false, false);
+    }
+
+    /// The box open on the PDF at `path`.
+    pub(crate) fn open_at(&self, path: &str) -> bool {
+        self.open && self.path == path
+    }
+
+    /// `query` typed, the page `shown` (from 0) on screen: a new search from there; nothing to
+    /// look for in spaces alone.
+    pub(crate) fn typed(&mut self, query: &str, shown: u32) {
+        self.query = query.to_string();
+        let q = crate::pdf_text::query(query);
+        self.search = (!q.trim().is_empty()).then(|| Search::new(q, shown.min(self.pages.saturating_sub(1))));
+    }
+
+    /// The engine of this PDF is before 1.2: no text to look through.
+    pub(crate) fn old_engine(&mut self) {
+        self.no_text = true;
+        if let Some(s) = &mut self.search {
+            s.done = true;
+        }
+    }
+
+    /// The next block to ask of the engine, while the search is not done.
+    pub(crate) fn ask(&self) -> Option<TextAsk> {
+        let s = self.search.as_ref().filter(|s| !s.done && !self.no_text)?;
+        let count = s.end(self.pages).saturating_sub(s.next).min(BLOCK);
+        (count > 0).then(|| TextAsk::Find { first: s.next, count, query: s.query.clone() })
+    }
+
+    /// The engine's `answer` to `ask`: taken when it is the block the search waits for (not one of
+    /// a query typed before, nor of another PDF); true then. A block of no pages or an error stop
+    /// the search; an engine before 1.2 has no text. The boxes wholly off their page (`size` of
+    /// each, `pdf_text::on_page`) are left out: PDFium gives some characters a box far from where
+    /// they are drawn (Arabic, CJK in `chrome-print.pdf`, 7/12).
+    pub(crate) fn got(&mut self, ask: &TextAsk, answer: &Result<TextAnswer, String>, size: impl Fn(u32) -> Option<[f32; 2]>) -> bool {
+        let TextAsk::Find { first, count, query } = ask else { return false };
+        let Some(s) = self.search.as_mut().filter(|s| !s.done && s.query == *query && s.next == *first) else { return false };
+        match answer {
+            Ok(TextAnswer::Found(None)) => {
+                self.no_text = true;
+                s.done = true;
+            }
+            Ok(TextAnswer::Found(Some(block))) => {
+                if block.total > 0 {
+                    self.pages = block.total;
+                }
+                let Some(last) = block.pages.iter().map(|p| p.page).max().filter(|l| *l >= *first) else {
+                    log!("pdf: the search of {count} pages from {first}: no page looked through");
+                    (s.done, s.failed) = (true, true);
+                    return true;
+                };
+                s.text |= block.pages.iter().any(|p| p.chars > 0);
+                let seen = |page: u32, h: &Hit| {
+                    let size = size(page).unwrap_or_default();
+                    Hit { boxes: h.boxes.iter().copied().filter(|b| crate::pdf_text::on_page(b, size)).collect(), ..h.clone() }
+                };
+                s.add(*first, block.pages.iter().flat_map(|p| p.hits.iter().map(|h| (p.page, seen(p.page, h)))).collect());
+                s.next = last + 1;
+                s.turn(self.pages);
+            }
+            Ok(_) | Err(_) => {
+                log!("pdf: the search of {count} pages from {first} not answered: {answer:?}");
+                (s.done, s.failed) = (true, true);
+            }
+        }
+        if s.done && !s.text && !s.failed && s.hits.is_empty() {
+            self.no_text = true;
+        }
+        true
+    }
+
+    /// Enter (1) and Shift+Enter (-1), and the box's arrows: the next or the previous result, round
+    /// from the last to the first.
+    pub(crate) fn step(&mut self, by: i32) {
+        let Some(s) = self.search.as_mut().filter(|s| !s.hits.is_empty()) else { return };
+        let len = s.hits.len() as i64;
+        let at = s.current.map_or(if by > 0 { -1 } else { 0 }, |c| c as i64);
+        s.current = Some((at + i64::from(by)).rem_euclid(len) as usize);
+        s.show = true;
+    }
+
+    /// What the box says.
+    pub(crate) fn said(&self) -> Said {
+        if self.no_text {
+            return Said::NoText;
+        }
+        let Some(s) = &self.search else { return Said::Nothing };
+        match (s.hits.len(), s.done) {
+            (0, false) => Said::Searching { page: s.next + 1, pages: self.pages },
+            (0, true) => Said::NoResults,
+            (total, done) => Said::Count { n: s.current.map_or(0, |c| c + 1), total, searching: !done },
+        }
+    }
+
+    /// The search is going through the pages.
+    pub(crate) fn searching(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| !s.done) && !self.no_text
+    }
+
+    /// The results on page `page`, each with whether it is the one shown.
+    pub(crate) fn hits_on(&self, page: u32) -> impl Iterator<Item = (&Hit, bool)> {
+        let s = self.search.as_ref();
+        let hits = s.map_or(&[][..], |s| &s.hits[..]);
+        let from = hits.partition_point(|(p, _)| *p < page);
+        let to = hits.partition_point(|(p, _)| *p <= page);
+        let current = s.and_then(|s| s.current);
+        hits[from..to].iter().enumerate().map(move |(i, (_, h))| (h, current == Some(from + i)))
+    }
+
+    /// The result shown changed: its page and its first box (in points), to bring into view; once.
+    pub(crate) fn take_show(&mut self) -> Option<(u32, [f32; 4])> {
+        let s = self.search.as_mut()?;
+        if !std::mem::take(&mut s.show) {
+            return None;
+        }
+        let (page, hit) = &s.hits[s.current?];
+        Some((*page, *hit.boxes.first()?))
+    }
+}
+
+#[cfg(test)]
+#[path = "pdf_find_tests.rs"]
+mod tests;

@@ -1,0 +1,208 @@
+//! The search of Ctrl+F without the interface (#425): blocks of pages from the page shown round to
+//! it, the count as it grows, the next and the previous result round the ends, the answers of a
+//! query typed before left out, the stops (no pages, an error, an engine before 1.2), a document
+//! without text; and with the stand-in engine, case and accents aside and a word broken at the end
+//! of a line found whole.
+
+use super::*;
+use crate::pdf_text::{FoundBlock, FoundPage};
+
+/// The size of every page of the tests, in points.
+fn size(_: u32) -> Option<[f32; 2]> {
+    Some([300.0, 400.0])
+}
+
+/// A result of one character on `page`, at character `first`.
+fn hit(first: u32) -> Hit {
+    Hit { first, count: 1, boxes: vec![[first as f32, 10.0, first as f32 + 5.0, 20.0]] }
+}
+
+/// The engine's answer to `ask` over a document of `total` pages, at most `most` pages looked
+/// through, with `hits(page)` results on each and characters on all.
+fn answer(ask: &TextAsk, total: u32, most: u32, hits: impl Fn(u32) -> u32) -> Result<TextAnswer, String> {
+    let TextAsk::Find { first, count, .. } = ask else { panic!("{ask:?}") };
+    let pages = (*first..(first + count.min(&most)).min(total)).map(|page| FoundPage { page, chars: 100, hits: (0..hits(page)).map(hit).collect() }).collect();
+    Ok(TextAnswer::Found(Some(FoundBlock { pages, total })))
+}
+
+/// The search done as the engine answers, each block asked once; the blocks asked.
+fn run(f: &mut Find, total: u32, most: u32, hits: impl Fn(u32) -> u32 + Copy) -> Vec<(u32, u32)> {
+    let mut asked = Vec::new();
+    while let Some(ask) = f.ask() {
+        let TextAsk::Find { first, count, .. } = &ask else { unreachable!() };
+        asked.push((*first, *count));
+        assert!(f.got(&ask, &answer(&ask, total, most, hits), size), "{ask:?} not taken");
+        assert!(asked.len() < 1000, "the search does not end");
+    }
+    asked
+}
+
+fn found(f: &Find) -> Vec<(u32, u32)> {
+    f.search.as_ref().map(|s| s.hits.iter().map(|(p, h)| (*p, h.first)).collect()).unwrap_or_default()
+}
+
+/// From the page shown to the end in blocks of `BLOCK` (shorter when the engine stops), then from
+/// the first page back to it; the first result shown is the first from the page shown, and stays
+/// the one shown as the results of the pages before come in front of it.
+#[test]
+fn blocks_from_the_page_shown_round_to_it() {
+    let mut f = Find::default();
+    f.open_on("a.pdf", 100);
+    f.typed("x", 70);
+    assert_eq!(f.said(), Said::Searching { page: 71, pages: 100 });
+    // Pages 10 and 80 have a result each, page 90 two.
+    let hits = |p: u32| match p {
+        10 | 80 => 1,
+        90 => 2,
+        _ => 0,
+    };
+    let asked = run(&mut f, 100, 25, hits);
+    assert_eq!(asked, [(70, 30), (95, 5), (0, 40), (25, 40), (50, 20)], "blocks of at most 25 pages answered");
+    assert_eq!(found(&f), [(10, 0), (80, 0), (90, 0), (90, 1)], "in the order of the document");
+    assert_eq!(f.said(), Said::Count { n: 2, total: 4, searching: false }, "page 80's still shown");
+    assert_eq!(f.take_show(), Some((80, [0.0, 10.0, 5.0, 20.0])), "brought into view, once");
+    assert_eq!(f.take_show(), None);
+
+    f.step(1);
+    f.step(1);
+    assert_eq!(f.said(), Said::Count { n: 4, total: 4, searching: false });
+    f.step(1);
+    assert_eq!(f.said(), Said::Count { n: 1, total: 4, searching: false }, "after the last, the first");
+    f.step(-1);
+    assert_eq!(f.said(), Said::Count { n: 4, total: 4, searching: false }, "before the first, the last");
+    assert_eq!(f.take_show().map(|s| s.0), Some(90));
+    assert_eq!(f.hits_on(90).map(|(h, shown)| (h.first, shown)).collect::<Vec<_>>(), [(0, false), (1, true)]);
+    assert_eq!(f.hits_on(50).count(), 0);
+}
+
+/// The count grows as the blocks come; from the first page, one round only; only results before
+/// the page shown: the first of the document.
+#[test]
+fn the_count_grows() {
+    let mut f = Find::default();
+    f.open_on("a.pdf", 200);
+    f.typed("x", 0);
+    let first = f.ask().unwrap();
+    assert_eq!(first, TextAsk::Find { first: 0, count: BLOCK, query: "x".into() });
+    f.got(&first, &answer(&first, 200, 200, |_| 1), size);
+    assert_eq!(f.said(), Said::Count { n: 1, total: BLOCK as usize, searching: true });
+    let rest = run(&mut f, 200, 200, |_| 1);
+    assert_eq!(rest.len(), 4, "{rest:?}");
+    assert_eq!(f.said(), Said::Count { n: 1, total: 200, searching: false });
+
+    let mut g = Find::default();
+    g.open_on("a.pdf", 50);
+    g.typed("x", 30);
+    run(&mut g, 50, 50, |p| u32::from(p == 3));
+    assert_eq!(g.said(), Said::Count { n: 1, total: 1, searching: false });
+    assert_eq!(g.take_show().map(|s| s.0), Some(3), "round to the first page");
+}
+
+/// A query typed again starts again: the block of the one before, answered late, is left out; so
+/// is one of another PDF's search (the same `Find` follows the PDF shown). Spaces alone, nothing
+/// to look for.
+#[test]
+fn an_answer_of_a_query_typed_before_left_out() {
+    let mut f = Find::default();
+    f.open_on("a.pdf", 10);
+    f.typed("ca", 0);
+    let before = f.ask().unwrap();
+    f.typed("caf", 0);
+    assert!(!f.got(&before, &answer(&before, 10, 10, |_| 3), size), "taken");
+    assert_eq!(f.said(), Said::Searching { page: 1, pages: 10 });
+    assert_eq!(f.ask(), Some(TextAsk::Find { first: 0, count: 10, query: "caf".into() }));
+    f.typed("   ", 0);
+    assert_eq!((f.said(), f.ask()), (Said::Nothing, None));
+    f.open_on("b.pdf", 3);
+    assert_eq!(f.said(), Said::Nothing, "another PDF: a new search");
+    let long = "é".repeat(600);
+    f.typed(&long, 0);
+    let Some(TextAsk::Find { query, .. }) = f.ask() else { panic!() };
+    assert_eq!(query.len(), crate::pdf_text::MAX_QUERY, "cut to what the engine takes");
+}
+
+/// A block of no pages, an error and an engine before 1.2 each stop the search, never asked
+/// again; nothing found then is not "no text", but an engine before 1.2 and a document whose
+/// pages have no characters are.
+#[test]
+fn the_search_stops() {
+    let start = || {
+        let mut f = Find::default();
+        f.open_on("a.pdf", 10);
+        f.typed("x", 0);
+        let ask = f.ask().unwrap();
+        (f, ask)
+    };
+    let (mut f, ask) = start();
+    f.got(&ask, &Ok(TextAnswer::Found(Some(FoundBlock { pages: vec![], total: 10 }))), size);
+    assert_eq!((f.ask(), f.said()), (None, Said::NoResults), "no pages");
+    let (mut f, ask) = start();
+    f.got(&ask, &Err("engine gone".into()), size);
+    assert_eq!((f.ask(), f.said()), (None, Said::NoResults), "an error");
+    let (mut f, ask) = start();
+    f.got(&ask, &Ok(TextAnswer::Found(None)), size);
+    assert_eq!((f.ask(), f.said()), (None, Said::NoText), "an engine before 1.2");
+    let (mut f, _) = start();
+    f.old_engine();
+    assert_eq!((f.ask(), f.said()), (None, Said::NoText), "known before asking");
+
+    let (mut f, ask) = start();
+    let none = FoundBlock { pages: (0..10).map(|page| FoundPage { page, chars: 0, hits: vec![] }).collect(), total: 10 };
+    f.got(&ask, &Ok(TextAnswer::Found(Some(none))), size);
+    assert_eq!(f.said(), Said::NoText, "a scan: no page with characters");
+    f.typed("y", 0);
+    assert_eq!(f.said(), Said::NoText, "still, for another query");
+    let (mut f, ask) = start();
+    let mixed = FoundBlock { pages: (0..10).map(|page| FoundPage { page, chars: u32::from(page == 4), hits: vec![] }).collect(), total: 10 };
+    f.got(&ask, &Ok(TextAnswer::Found(Some(mixed))), size);
+    assert_eq!(f.said(), Said::NoResults, "some text: no results");
+    f.step(1);
+    assert_eq!(f.take_show(), None, "nothing to go to");
+}
+
+/// With the stand-in engine (the engine's `FIND_FLAGS`): «CAFE» finds «café» on each page, the
+/// word broken by a hyphen at the end of a line is found whole, its boxes on two lines; a word
+/// that is not there, nothing.
+#[test]
+fn case_accents_and_a_broken_word_with_the_stand_in() {
+    let dir = std::env::temp_dir().join(format!("eyecansee-pdf-find-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = dir.join("a.pdf");
+    std::fs::write(&pdf, crate::pdf::fake::file(5, None)).unwrap();
+    let search = |q: &str| {
+        let mut f = Find::default();
+        f.open_on("a.pdf", 5);
+        f.typed(q, 0);
+        let mut blocks = 0;
+        while let Some(ask) = f.ask() {
+            f.got(&ask, &crate::pdf::fake::text(&pdf, &ask).map_err(|e| e.0), size);
+            blocks += 1;
+        }
+        assert_eq!(blocks, 3, "the stand-in looks through two pages at a time");
+        f
+    };
+    let f = search("CAFE");
+    assert_eq!(f.said(), Said::Count { n: 1, total: 5, searching: false });
+    let f = search("international");
+    let hits: Vec<_> = f.hits_on(2).collect();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].0.boxes.len(), 2, "on two lines");
+    assert_eq!(search("fake international text second").said(), Said::Count { n: 1, total: 5, searching: false }, "a line end as a space");
+    assert_eq!(search("nowhere").said(), Said::NoResults);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A box PDFium puts wholly off the page (a CJK character of `chrome-print.pdf` at y −199) is not
+/// painted nor brought into view; one partly on the page is.
+#[test]
+fn boxes_off_the_page_left_out() {
+    let mut f = Find::default();
+    f.open_on("a.pdf", 1);
+    f.typed("x", 0);
+    let ask = f.ask().unwrap();
+    let hits = vec![Hit { first: 0, count: 2, boxes: vec![[10.0, -199.0, 20.0, -183.0], [1400.0, 50.0, 1420.0, 66.0], [290.0, 50.0, 310.0, 66.0]] }];
+    let block = FoundBlock { pages: vec![FoundPage { page: 0, chars: 5, hits }], total: 1 };
+    f.got(&ask, &Ok(TextAnswer::Found(Some(block))), size);
+    assert_eq!(f.hits_on(0).map(|(h, _)| h.boxes.clone()).collect::<Vec<_>>(), [vec![[290.0, 50.0, 310.0, 66.0]]]);
+    assert_eq!(f.take_show(), Some((0, [290.0, 50.0, 310.0, 66.0])));
+}

@@ -21,7 +21,6 @@ pub(crate) struct State {
     /// on disk (choice 11); not dropped with the PDFs (`clear`, `keep_only`).
     pub(crate) places: HashMap<String, Place>,
     /// Ctrl+F's search (`pdf_find`, #425).
-    #[allow(dead_code, reason = "searching the text of a PDF, still to come (#425)")]
     pub(crate) find: crate::pdf_find::Find,
 }
 
