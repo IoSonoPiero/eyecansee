@@ -57,7 +57,7 @@ impl App {
             // bar that went after six seconds.
             Err(e) => {
                 log!("eyedropper: ERROR {e}");
-                self.error = Some(self.i18n.t_args("edit-pick-failed", &[("detail", &e)]));
+                self.error = Some(self.i18n.told_inside("edit-pick-failed", &e));
             }
         }
     }

@@ -84,7 +84,7 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 34] = [
+pub(crate) const TOLD: [(&str, &str); 38] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-too-large", "size"),
@@ -119,6 +119,11 @@ pub(crate) const TOLD: [(&str, &str); 34] = [
     (crate::ffmpeg::SILENT, "code"),
     (crate::heic_write::TOO_LARGE, ""),
     (crate::heic_write::NO_FFMPEG, ""),
+    // The system's eyedropper and udisks: said in the user's language, not as our English (7/12).
+    ("edit-pick-no-answer", ""),
+    ("edit-pick-no-colour", ""),
+    ("edit-pick-not-here", ""),
+    ("mount-not-allowed", ""),
 ];
 
 /// The error `id` of `TOLD`, with its value, as it travels.
@@ -288,6 +293,48 @@ const BRIEF: [&str; 7] = [
     SERVER_CUT,
 ];
 
+/// Ids whose sentence says all the user can act on (Fable's reading of the texts, 7/12): the
+/// text the phone, the server, the trash or the system gave, in English, is not shown under it
+/// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
+/// language, when it can be (`I18n::said_plainly`).
+const ALONE: [&str; 11] = [
+    "error-phone-disconnected",
+    "error-phone-timeout",
+    "error-phone-name-taken",
+    "error-no-device",
+    "error-not-ready",
+    "error-no-storage",
+    "error-device-kde",
+    "error-device-kde-back",
+    "error-use-mount",
+    "error-no-sftp",
+    "error-trash-failed",
+];
+
+/// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
+/// as a window draws its error at every frame.
+fn log_alone(id: &str, detail: &str) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let line = format!("error {id}, said without its detail: {detail}");
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != line {
+        log!("{line}");
+        *last = line;
+    }
+}
+
+/// `said`, the text of an error as it is shown, and `raw`, its detail: when nothing better than
+/// the raw text could be said, the raw text in brackets, as the detail (`kept`: as it is kept in
+/// the text, `md` in a message window). For a sentence that ends where the error starts on a
+/// line of its own (`save-failed`, `kept-failed-phone`).
+fn apart(said: String, raw: &str, kept: &str) -> String {
+    let raw = raw.trim();
+    if said.trim() != kept.trim() || raw.is_empty() || raw.starts_with('(') || raw.contains('\n') {
+        return said;
+    }
+    format!("({})", kept.trim())
+}
+
 /// A sentence and, apart, a library's text: the text under the sentence as its detail, in
 /// brackets on a line of its own (`error_bar::with_detail`); as it is when it has more lines or
 /// its own brackets.
@@ -323,6 +370,9 @@ impl I18n {
     /// The text of an error, said plainly when its detail is recognised (`recognise`); its raw
     /// text goes to the log.
     pub(crate) fn error(&self, id: &str, detail: &str) -> String {
+        if ALONE.contains(&id) {
+            return self.alone(id, detail, false);
+        }
         // A GLB cut short, with the two sizes written as the program writes them (#178).
         if let Some(text) = crate::model_gltf::cut_text(self, id, detail) {
             return text;
@@ -468,6 +518,9 @@ impl I18n {
     /// words (`plain` of it is `error`), with the name, the folder or the server in bold where the
     /// message has it so (Piero, 28/11), and the detail protected.
     pub(crate) fn error_md(&self, id: &str, detail: &str) -> String {
+        if ALONE.contains(&id) {
+            return self.alone(id, detail, true);
+        }
         if id == NAME_NOT_HERE {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
         }
@@ -492,9 +545,54 @@ impl I18n {
         if WRAPPERS.contains(&id) { said } else { self.t_args(id, &[("detail", &said)]) }
     }
 
-    /// "Cannot save: …", with the error said plainly.
+    /// "Cannot save.", with the error said plainly under it; a text not recognised in brackets,
+    /// as the detail (it was in the sentence: "Cannot save: timeout", Fable 7/12).
     pub(crate) fn save_failed(&self, (id, detail): &source::Error) -> String {
-        self.t_args("save-failed", &[("detail", &self.error(id, detail))])
+        self.t_args("save-failed", &[("detail", &apart(self.error(id, detail), detail, detail))])
+    }
+
+    /// `error_md`, for a message where the error stands on a line of its own (`kept-failed-phone`):
+    /// a text not recognised in brackets, as the detail.
+    pub(crate) fn error_md_apart(&self, id: &str, detail: &str) -> String {
+        apart(self.error_md(id, detail), detail, &md(detail.trim()))
+    }
+
+    /// An error that travelled as text, to go inside a sentence's brackets (`srv-save-failed`,
+    /// `edit-pick-failed`): ours in the user's language (`told`), what the system said in a few
+    /// words (`recognise`: "Permission denied (os error 13)" was shown as it is, Fable 7/12); any
+    /// other text as it is.
+    pub(crate) fn told_inside(&self, id: &str, e: &str) -> String {
+        let said = self.told(e);
+        let why = match recognise(e) {
+            Some((kind, _)) if said == e => self.t(&format!("{}-brief", kind.id())),
+            _ => said,
+        };
+        self.t_args(id, &[("detail", &why)])
+    }
+
+    /// Why an error happened, in the user's language when it can be: ours (`TOLD`) or what the
+    /// system said (`recognise`); `None` for any other text. `bold`: for a message window.
+    fn said_plainly(&self, detail: &str, bold: bool) -> Option<String> {
+        let said = self.told(detail);
+        if said != detail {
+            return Some(said);
+        }
+        let (kind, name) = recognise(detail)?;
+        Some(match bold {
+            true => self.t_args(kind.id(), &[("known", if name.is_some() { "yes" } else { "no" }), ("name", &md(name.as_deref().unwrap_or_default()))]),
+            false => self.fault(kind, name.as_deref()),
+        })
+    }
+
+    /// An error of `ALONE`: its sentence, and under it in brackets why, when it can be said
+    /// plainly; the raw detail to the log.
+    fn alone(&self, id: &str, detail: &str, bold: bool) -> String {
+        log_alone(id, detail);
+        let text = if bold { self.t(id) } else { self.t_plain(id, &[]) };
+        match self.said_plainly(detail, bold) {
+            Some(why) => format!("{text}\n({why})"),
+            None => text,
+        }
     }
 
     /// The sentence of `kind`, with the file's name when it is known.
@@ -928,4 +1026,65 @@ mod tests {
         }
     }
 
+
+    /// Fable's reading of the texts (7/12, block 1, 13): the errors whose sentence says it all
+    /// show no raw text of the phone, the server or the trash under it, in either language and in
+    /// a message window; why stays when it can be said plainly, and no sentence waits for a detail.
+    #[test]
+    fn fable_alone_without_the_raw_detail() {
+        let ftl = [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")];
+        for id in ALONE {
+            for text in ftl {
+                let start = text.find(&format!("\n{id} =")).unwrap_or_else(|| panic!("{id} missing"));
+                let entry: String = text[start + 1..].lines().enumerate().take_while(|(i, l)| *i == 0 || l.starts_with("    ")).map(|(_, l)| l).collect();
+                assert!(!entry.contains("$detail"), "{entry}");
+            }
+            for lang in ["en", "it"] {
+                let i18n = I18n::new(lang);
+                assert_eq!(i18n.error(id, "device disconnected"), i18n.t_plain(id, &[]), "{lang} {id}");
+                assert_eq!(i18n.error_md(id, "device disconnected"), i18n.t(id), "{lang} {id}");
+                let denied = i18n.error(id, DENIED);
+                assert_eq!(denied, format!("{}\n({})", i18n.t_plain(id, &[]), i18n.fault(Kind::Denied, Some("Orchid (modificata).jpg"))), "{lang} {id}");
+                assert!(!denied.contains("PermissionDenied"), "{denied}");
+            }
+        }
+        // The trash's refusal as `replace::trash_failed` sends it now: the system's text alone.
+        let trash = I18n::new("it").error("error-trash-failed", DENIED);
+        assert!(trash.starts_with("Non è stato possibile spostare l'originale nel cestino") && trash.contains("Accesso negato a \"Orchid (modificata).jpg\""), "{trash}");
+    }
+
+    /// Fable, 7/12 (block 3, 1-2): "Cannot save." and why under it, said plainly; a text not
+    /// recognised in brackets as the detail, no longer inside the sentence ("Cannot save: timeout").
+    /// The same in the window of an image kept on this computer.
+    #[test]
+    fn fable_save_failed_apart() {
+        for (lang, cannot) in [("en", "Cannot save."), ("it", "Impossibile salvare.")] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.save_failed(&("error-detail", "timeout".into())), format!("{cannot}\n(timeout)"), "{lang}");
+            let denied = i18n.save_failed(&("error-detail", DENIED.into()));
+            assert_eq!(denied, format!("{cannot}\n{}", i18n.fault(Kind::Denied, Some("Orchid (modificata).jpg"))), "{lang}");
+            // A sentence of ours with its own detail stays as it is said.
+            let source = i18n.save_failed(&("error-source", "boom 42".into()));
+            assert_eq!(source, format!("{cannot}\n{}", i18n.error("error-source", "boom 42")), "{lang}");
+            assert_eq!(i18n.error_md_apart("error-detail", "a_b*c"), format!("({})", md("a_b*c")), "{lang}");
+            assert_eq!(i18n.error_md_apart("error-detail", DENIED), i18n.error_md("error-detail", DENIED), "{lang}");
+        }
+    }
+
+    /// Fable, 7/12 (block 3, 3-4; block 4, 8): inside a sentence's brackets, ours in the user's
+    /// language and what the system said in a few words; the file of the servers said damaged in
+    /// plain words.
+    #[test]
+    fn fable_told_inside() {
+        let en = I18n::new("en");
+        let denied = "PermissionDenied (permanent) at write, context: { service: fs, path: servers.json } => permission denied";
+        assert_eq!(en.told_inside("srv-save-failed", denied), "The servers could not be saved (access denied).");
+        assert_eq!(en.told_inside("srv-save-failed", &said("srv-read-back", "")), "The servers could not be saved (the servers file was not written correctly: try again).");
+        assert_eq!(en.told_inside("srv-save-failed", "boom"), "The servers could not be saved (boom).");
+        let it = I18n::new("it");
+        assert_eq!(it.told_inside("srv-save-failed", denied), "Non è stato possibile salvare i server (accesso negato).");
+        assert_eq!(it.told_inside("edit-pick-failed", &said("edit-pick-no-answer", "")), "Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.\n(il desktop non ha risposto)");
+        assert_eq!(it.told_in("vault-unreadable", &said("vault-damaged-header", "")), "Il file dei server non si legge: è rovinato");
+        assert_eq!(en.told_in("error-mount", &said("mount-not-allowed", "")), "Cannot open the disk.\n(the system did not give permission)");
+    }
 }

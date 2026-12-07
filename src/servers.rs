@@ -124,7 +124,7 @@ pub(crate) fn load_now() -> std::io::Result<Vec<Saved>> {
 /// Every change, at once: encrypted with the master password's key when there is one,
 /// otherwise in plain text.
 pub(crate) fn save(servers: &[Saved]) -> std::io::Result<()> {
-    Files::config().save(servers)
+    Files::config().save(servers).inspect_err(|e| log!("servers: save ERROR {e}"))
 }
 
 /// A new master password (also in place of the old one, or to encrypt the plain file): the

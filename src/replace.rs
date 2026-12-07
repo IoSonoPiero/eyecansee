@@ -326,9 +326,12 @@ async fn leave(op: &Store, path: &str, old: &str, how: source::Deletion, strict:
     }
 }
 
-/// The original could not go to the trash: said plainly, what went wrong (id and detail) at the end.
+/// The original could not go to the trash: said plainly, with why when the system's text says it
+/// in the user's language (`fault::recognise`); the id and the raw text to the log ("(error-detail:
+/// …)" reached the user, Fable 7/12).
 fn trash_failed(e: source::Error) -> source::Error {
-    ("error-trash-failed", format!("{}: {}", e.0, e.1))
+    log!("trash refused the original: {} {}", e.0, e.1);
+    ("error-trash-failed", e.1)
 }
 
 /// The new image, already under the original's name, leaves it again; the original, waiting as

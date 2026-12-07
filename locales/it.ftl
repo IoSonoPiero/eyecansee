@@ -101,7 +101,6 @@ error-key-failed-open = La chiave salvata per **{ $detail }** non si apre: la pa
 error-permission = Permesso negato: { $detail }
 error-no-sftp = Il server risponde in SSH ma non ha il servizio SFTP.
     Su un NAS, attiva SFTP nelle sue impostazioni.
-    ({ $detail })
 error-host-unknown = **{ $detail }** non è mai stato usato da questo computer: conferma la sua chiave per collegarti.
 error-cert-unknown = Il certificato di **{ $detail }** non è firmato da un'autorità riconosciuta: confermalo per collegarti.
 error-ftp-listing-too-big = Il server ha mandato un elenco di **{ $detail }** più grande di 64 MB: EyeCanSee ha smesso di leggerlo.
@@ -152,7 +151,6 @@ sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
 
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: l'originale è intatto.
-    ({ $detail })
 error-replaced-trash = **"{ $name }"**, già presente, non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** ha caratteri che EyeCanSee non sa leggere.
@@ -169,31 +167,22 @@ error-device-busy =
     Chiudi il file manager e gli altri programmi che lo usano, poi premi F5.
     Se non basta, scollega il dispositivo, ricollegalo (sul telefono scegli Trasferimento file) e aprilo prima in EyeCanSee.
 error-device-kde-back = KDE ha ripreso il telefono: chiudi Dolphin e premi di nuovo Libera il telefono.
-    ({ $detail })
-error-device-kde = Il telefono è in uso da KDE (il suo servizio kiod).
+error-device-kde = KDE sta usando il telefono (con il suo servizio kiod).
     Premi F5 per aprirlo comunque in EyeCanSee.
-    ({ $detail })
 error-no-device = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
     EyeCanSee riprova da solo ogni 2 secondi.
-    ({ $detail })
 error-phone-disconnected = Il telefono è stato scollegato.
-    ({ $detail })
 error-phone-busy =
     Il telefono è occupato con un altro programma, per esempio un'importazione di foto.
     Aspetta che finisca o chiudilo, poi premi F5.
 error-phone-timeout = Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato.
-    ({ $detail })
 error-phone-name-taken = Il telefono ha rifiutato la copia: nella cartella c'è già un file con quel nome.
     Non è cambiato niente.
-    ({ $detail })
 error-not-ready = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
     EyeCanSee riprova da solo ogni 2 secondi.
-    ({ $detail })
 error-use-mount = L'accesso diretto al dispositivo non è riuscito.
-    ({ $detail })
 error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
     EyeCanSee riprova da solo ogni 2 secondi.
-    ({ $detail })
 
 menu-file = File
 menu-new-window = Nuova finestra
@@ -647,7 +636,7 @@ status-clip-from = { $cut ->
 }
 status-temp-copy = Copia temporanea fatta da Windows, non l'originale: per tenere le modifiche usa Salva come…
 status-taken-from-gvfs = Il telefono ora è aperto in EyeCanSee. Per aprirlo nel file manager, chiudi EyeCanSee.
-status-through-mount = Il telefono è aperto tramite il file manager, che è più lento ({ $detail })
+status-through-mount = Il telefono è aperto tramite il file manager, che è più lento
 status-marked = Selezionati: { $n } ({ $size })
 decimal-separator = ,
 date-format = %d/%m/%Y %H:%M
@@ -716,6 +705,7 @@ this-computer = Questo computer
 device-mount-hint = Non montata ({ $device }): clic per montarla e aprirla
 error-mount = Impossibile aprire il disco.
     ({ $detail })
+mount-not-allowed = il sistema non ha dato il permesso
 opt-purge = Svuota la cache miniature…
 opt-purge-confirm = Eliminare { $n } miniature ({ $size })?
 
@@ -1691,8 +1681,11 @@ edit-pick-three = 3×3
 edit-pick-five = 5×5
 edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Scegli il punto dello schermo nella finestra del sistema.
-edit-pick-failed = Impossibile prendere il colore dallo schermo.
+edit-pick-failed = Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.
     ({ $detail })
+edit-pick-no-answer = il desktop non ha risposto
+edit-pick-no-colour = il desktop non ha mandato un colore
+edit-pick-not-here = su questo sistema non si può
 edit-result-failed = Non è stato possibile creare l'immagine modificata: { $detail }
 edit-result-failed-alone = Non è stato possibile creare l'immagine modificata.
 edit-tip-pick = Clic sull'immagine per prenderne il colore; Esc annulla.
@@ -1892,7 +1885,8 @@ save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 
     L'originale viene eliminato **definitivamente**.
 save-yes = Salva
-save-failed = Impossibile salvare: { $detail }
+save-failed = Impossibile salvare.
+    { $detail }
 ## Errors said plainly (src/fault.rs). $known is "yes" when the file's name is known, then in $name.
 fault-denied = { $known ->
     [yes] Accesso negato a **"{ $name }"**: il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.
@@ -1963,18 +1957,22 @@ sftp-rsa-title = Meglio cambiare questa chiave RSA
 edit-overwrite-title = Sovrascrivi l'originale
 dup-ask-title = Cerca duplicati
 vault-plain-title = Server salvati in chiaro
-kept-failed-phone = **{ $name }** non è stato salvato sul telefono: { $error }
+kept-failed-phone = **{ $name }** non è stato salvato sul telefono.
+
+    { $error }
 
     L'originale sul telefono è intatto.
 
-    L'immagine modificata resta su questo computer finché non viene salvata lì, in:
+    L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul telefono:
 
     { $folder }
-kept-failed-server = **{ $name }** non è stato salvato sul server: { $error }
+kept-failed-server = **{ $name }** non è stato salvato sul server.
+
+    { $error }
 
     L'originale sul server è intatto.
 
-    L'immagine modificata resta su questo computer finché non viene salvata lì, in:
+    L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul server:
 
     { $folder }
 kept-retry = Riprova
@@ -2155,7 +2153,7 @@ vault-wrong = Password sbagliata.
 vault-unreadable = Il file dei server non si legge: { $detail }
 vault-no-random = il sistema non ha dato numeri casuali
 vault-encrypt-failed = cifratura non riuscita
-vault-damaged-header = la sua intestazione è rovinata
+vault-damaged-header = è rovinato
 vault-not-vault = non è un file cifrato di EyeCanSee
 vault-on = 🔒 Password principale attiva: l'elenco dei server è cifrato.
 vault-on-hint = Ogni modifica viene scritta subito, cifrata. EyeCanSee chiede la password una volta per finestra, al primo server che apri, e la ricorda finché la finestra resta aperta.
@@ -2197,9 +2195,9 @@ srv-empty = Nessun server salvato: compila i campi e premi Salva.
 srv-file = Salvati in { $path }, password in chiaro.
 srv-file-vault = Salvati cifrati in { $path }.
 srv-delete-ask = Eliminare "{ $name }" dai server salvati?
-srv-save-failed = Impossibile salvare i server: { $detail }
+srv-save-failed = Non è stato possibile salvare i server ({ $detail }).
 srv-locked = i server salvati sono bloccati: sbloccali con la password principale
-srv-read-back = il file scritto, riletto, non è uguale
+srv-read-back = il file dei server non è stato scritto bene: riprova
 kiod-ask = KDE tiene il telefono con il suo servizio kiod, quello che Dolphin usa per i telefoni.
 
     Per aprire il telefono, EyeCanSee deve chiudere quel servizio.

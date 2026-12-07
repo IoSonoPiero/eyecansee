@@ -119,7 +119,8 @@ impl App {
         let text = match self.listings.get(&self.dir)? {
             Err(e) => e.clone(),
             Ok(l) if l.dirs.is_empty() && l.files.is_empty() && self.dir.is_empty() => {
-                self.i18n.t_args("error-no-storage", &[("detail", &self.phone_root(&self.dir)?.name)])
+                // The phone's name goes to the log only, as the system's detail (Fable, 7/12).
+                self.i18n.error("error-no-storage", &self.phone_root(&self.dir)?.name)
             }
             Ok(_) => return None,
         };
@@ -332,7 +333,7 @@ mod tests {
         assert_eq!(tree_line(&long), format!("{}: rest", "è".repeat(91)));
         assert_eq!(tree_line(""), "");
         let it = I18n::new("it");
-        let device = it.t_args("error-no-device", &[("detail", "USB 3-2: no MTP device")]);
+        let device = it.error("error-no-device", "USB 3-2: no MTP device");
         assert_eq!(tree_line(&device), "Il dispositivo non è stato trovato");
     }
 
@@ -393,13 +394,15 @@ mod tests {
     #[test]
     fn real_messages() {
         let it = I18n::new("it");
-        let fault = it.fault(crate::fault::Kind::NoSpaceToReplace, Some("x.jpg"));
-        let trash = it.t_args("error-trash-failed", &[("detail", &fault)]);
+        let fault = it.fault(crate::fault::Kind::Denied, Some("x.jpg"));
+        let trash = it.error("error-trash-failed", "PermissionDenied (permanent) at write, context: { service: fs, path: x.jpg } => permission denied");
+        assert!(trash.ends_with(&format!("\n({fault})")), "{trash}");
         let p = bar_parts(&trash);
-        assert_eq!((p.lead, p.lines.len(), p.detail.len()), ("Non è stato possibile spostare l'originale nel cestino", 0, 2), "{trash}");
-        let device = it.t_args("error-no-device", &[("detail", "USB 3-2: no MTP device")]);
+        assert_eq!((p.lead, p.lines.len(), p.detail.len()), ("Non è stato possibile spostare l'originale nel cestino", 0, 1), "{trash}");
+        // The phone's own text in English to the log only (Fable, 7/12).
+        let device = it.error("error-no-device", "USB 3-2: no MTP device");
         let device = bar_parts(&device);
-        assert_eq!((device.lead, device.lines.len(), device.detail), ("Il dispositivo non è stato trovato", 1, vec!["(USB 3-2: no MTP device)"]));
+        assert_eq!((device.lead, device.lines.len(), device.detail.len()), ("Il dispositivo non è stato trovato", 1, 0));
         let host = it.error("error-host-changed", "nas.local (known_hosts, line 12)");
         let host = bar_parts(&host);
         assert_eq!((host.lead, host.lines.len(), host.detail.len()), ("La chiave di nas.local (known_hosts, line 12) è cambiata", 2, 0));

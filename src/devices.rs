@@ -144,10 +144,21 @@ pub fn mount(block: String, tx: Sender<Msg>, ctx: Context) {
         };
         // Mounted meanwhile by the desktop (a disk just plugged in, clicked while still dimmed):
         // it is open all the same (2026-10-27).
-        let r = r.or_else(|e| already_mounted(&e).ok_or(e));
+        let r = r.or_else(|e| already_mounted(&e).ok_or(e)).map_err(not_allowed);
         let _ = tx.send(Msg::Mounted(r));
         ctx.request_repaint();
     });
+}
+
+/// UDisks2's refusal for want of the password ("NotAuthorizedDismissed": the system's dialog
+/// closed) said in the user's language (`fault::said`), its raw text to the log; any other error
+/// as it is.
+fn not_allowed(error: String) -> String {
+    if !error.contains("org.freedesktop.UDisks2.Error.NotAuthorized") {
+        return error;
+    }
+    log!("mount refused: {error}");
+    crate::fault::said("mount-not-allowed", "")
 }
 
 /// The mount point in UDisks2's "already mounted" error.
@@ -725,6 +736,17 @@ mod tests {
         let e = "Error mounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.AlreadyMounted: Device /dev/sdb1 is already mounted at `/run/media/me/SD CARD'.";
         assert_eq!(already_mounted(e).as_deref(), Some("/run/media/me/SD CARD"));
         assert_eq!(already_mounted("Error mounting /dev/sdb1: not authorized"), None);
+    }
+
+    /// The password dialog of the system closed: said in the user's language (Fable, 7/12), not
+    /// UDisks2's English; another error as it is.
+    #[test]
+    fn mount_not_allowed_said() {
+        let e = "Error mounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedDismissed: Not authorized to perform operation";
+        assert_eq!(not_allowed(e.into()), crate::fault::said("mount-not-allowed", ""));
+        assert_eq!(not_allowed("Error mounting /dev/sdb1: wrong fs type".into()), "Error mounting /dev/sdb1: wrong fs type");
+        let it = crate::i18n::I18n::new("it");
+        assert_eq!(it.told_in("error-mount", &not_allowed(e.into())), "Impossibile aprire il disco.\n(il sistema non ha dato il permesso)");
     }
 
     #[test]

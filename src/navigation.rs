@@ -236,7 +236,9 @@ impl App {
     pub(crate) fn use_mount(&mut self, ctx: &egui::Context, dir: &str, r: &Result<source::Listing, source::Error>) -> bool {
         let Err((id @ ("error-device-busy" | "error-use-mount"), detail)) = r else { return false };
         let Some(mounted) = self.mounted_twin() else { return false };
-        let note = (*id == "error-use-mount").then(|| self.i18n.t_args("status-through-mount", &[("detail", detail)]));
+        // The reason, the phone's own text in English, to the log only (Fable, 7/12).
+        log!("phone through the desktop's mount ({id}): {detail}");
+        let note = (*id == "error-use-mount").then(|| self.i18n.t("status-through-mount"));
         // The phone cannot be read directly: its turns not saved could not be saved there.
         self.turn = Default::default();
         self.open_source(ctx, &format!("{mounted}{dir}"));

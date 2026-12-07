@@ -401,8 +401,8 @@ mod tests {
         assert_eq!(m[2].copied, ["Cannot open A\\.png \\(cut\\)", "Cannot open b\\.png \\(cut\\)"]);
         assert_eq!(g[2].items, ["e\\.png\\: broken"]);
         // A reason said on several lines stays one item of the list.
-        let trash = groups(&i18n, &[("error-trash-failed", "f.jpg: busy".to_string())], false);
-        assert!(!trash[0].items[0].contains('\n') && trash[0].items[0].contains("unchanged. (f"), "{:?}", trash[0].items);
+        let trash = groups(&i18n, &[("error-trash-failed", "PermissionDenied (permanent) at delete, context: { service: fs, path: f.jpg } => permission denied".to_string())], false);
+        assert!(!trash[0].items[0].contains('\n') && trash[0].items[0].contains("unchanged. (Access denied"), "{:?}", trash[0].items);
         assert_eq!(groups(&i18n, &failed[4..], true)[0].heading, "1 file in a format EyeCanSee cannot write; Resize > Custom… can save it in another one:");
         let large = [(SKIP_TOO_LARGE, "a.cr3".to_string()), (SKIP_TOO_LARGE, "b.tif".to_string())];
         assert_eq!(groups(&i18n, &large, false)[0].heading, "2 images too large for the memory of this computer, left out:");

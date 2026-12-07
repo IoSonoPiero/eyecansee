@@ -480,7 +480,7 @@ impl App {
             }
             Err(e) => {
                 log!("mount failed: {e}");
-                self.error = Some(self.i18n.t_args("error-mount", &[("detail", &e)]));
+                self.error = Some(self.i18n.told_in("error-mount", &e));
             }
         }
     }
