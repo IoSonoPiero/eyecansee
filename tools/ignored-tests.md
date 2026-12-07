@@ -160,6 +160,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `save_live_trash_leftover` (src/loader.rs): uses the real system trash
 - `save_live_trash` (src/loader.rs): uses the real system trash
 - `save_live` (src/edit/save/tests.rs): files of your own: EYECANSEE_SAMPLES
+- `select_and_copy_with_the_engine_live` (src/pdf_select_view_tests.rs): needs the PDF engine 1.2 and the private collection (#425), to select and copy the text in the whole app, a word broken by a hyphen, copying forbidden and a character past the basic plane: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `sftp_key_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
 - `sftp_key_refused_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
 - `shx_live` (src/cad_text.rs): SHX fonts of your own: EYECANSEE_SHX
