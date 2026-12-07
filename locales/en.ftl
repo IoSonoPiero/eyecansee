@@ -498,6 +498,9 @@ key-enter = Enter
 key-backspace = Backspace
 key-home = Home
 key-end = End
+# On a PDF in the viewer, where Home and End go to its first and last page (PDF35).
+key-ctrl-home = Ctrl + Home
+key-ctrl-end = Ctrl + End
 
 tb-up = Parent folder (Backspace)
 tb-address-hint = Folder, ftp://… or sftp://…
@@ -666,6 +669,8 @@ opt-wheel = Mouse wheel in the viewer:
 opt-wheel-zoom = Zooms in and out
 opt-wheel-next = Shows the next or previous image
 opt-wheel-hint = Holding Ctrl, the wheel always zooms.
+# Under the two choices, with the PDF pages only (PDF35, choice 9): a draft for Piero.
+opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
 opt-double = Double click in the viewer:
 opt-double-grid = Goes back to the grid
 opt-double-full = Goes to full screen
@@ -1300,7 +1305,7 @@ hint-edit-crop = Drag a side or corner: crop | Drag inside: move the crop | Drag
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop) | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the result, paste an image (with Selection: as above) | Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the bar and of the tools | F1: guide
 hint-image = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-pano = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat photo | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
-hint-pdf = Page Down, Page Up: next, previous page (then the next, previous file) | →, Space: next file | ←, Backspace: previous file | Home, End: first, last file | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes file) | Drag: move a zoomed page | 0: fit the window | 1: 100% | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-pdf = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page | Ctrl + wheel, pinch, + and −: zoom | Drag: move | 0: as wide as the window (100% at most) | 1: 100%, the real size | →, Space: next file | ←, Backspace: previous file | Ctrl + Home, Ctrl + End: first, last file | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-grid-move = Arrows: move | Home, End: first, last | Enter: open | Backspace: parent folder | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices and the folders
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark or a device: open it
 hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then take everything out of the copy

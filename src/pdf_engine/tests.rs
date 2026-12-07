@@ -375,3 +375,36 @@ fn pdf_engine_old_live() {
     assert_eq!(e.draw(&program, &pdf, 1, 300).unwrap().dimensions(), (212, 300));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// PDF35: a thumbnail waits while a page of the viewer is asked for, and goes once it is answered;
+/// a request of the viewer that panics does not leave the thumbnails waiting.
+#[test]
+fn the_viewer_s_pages_before_the_thumbnails() {
+    let ahead: &'static Ahead = Box::leak(Box::new(Ahead::new()));
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (asking, asked) = std::sync::mpsc::channel::<()>();
+    let viewer = std::thread::spawn(move || {
+        ahead.first(|| {
+            asking.send(()).unwrap();
+            wait.recv().unwrap();
+        })
+    });
+    asked.recv().unwrap();
+    let start = Instant::now();
+    let thumbnail = std::thread::spawn(move || {
+        ahead.after(Duration::from_secs(20));
+        start.elapsed()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!thumbnail.is_finished(), "the thumbnail before the viewer's page");
+    go.send(()).unwrap();
+    viewer.join().unwrap();
+    let waited = thumbnail.join().unwrap();
+    assert!(waited >= Duration::from_millis(200) && waited < Duration::from_secs(10), "{waited:?}");
+
+    let failed = std::thread::spawn(move || ahead.first(|| panic!("a request that fails")));
+    assert!(failed.join().is_err());
+    let start = Instant::now();
+    ahead.after(Duration::from_secs(20));
+    assert!(start.elapsed() < Duration::from_secs(1), "a thumbnail waiting for a request gone");
+}

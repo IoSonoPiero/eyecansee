@@ -177,6 +177,16 @@ impl App {
         partial_note(ui, fit == Some(false), &self.i18n);
     }
 
+    /// The keys of the first and the last file: Home and End, on a PDF in the viewer Ctrl + Home and
+    /// Ctrl + End, as Home and End go to its first and last page there (PDF35, choice 6).
+    fn first_last_keys(&self) -> [&'static str; 2] {
+        #[cfg(feature = "pdf")]
+        if self.pdf_open().is_some() {
+            return ["key-ctrl-home", "key-ctrl-end"];
+        }
+        ["key-home", "key-end"]
+    }
+
     fn view_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
         let viewing = self.viewing.is_some();
@@ -191,8 +201,9 @@ impl App {
         // Moving around (once a menu of its own, "Go", with only these).
         entry(ui, act, self.go_off(), item(t("menu-next"), "→".into()), Act::Go(Go::Next));
         entry(ui, act, self.go_off(), item(t("menu-prev"), "←".into()), Act::Go(Go::Prev));
-        entry(ui, act, self.go_off(), item(t("menu-first"), t("key-home")), Act::Go(Go::First));
-        entry(ui, act, self.go_off(), item(t("menu-last"), t("key-end")), Act::Go(Go::Last));
+        let [home, end] = self.first_last_keys();
+        entry(ui, act, self.go_off(), item(t("menu-first"), t(home)), Act::Go(Go::First));
+        entry(ui, act, self.go_off(), item(t("menu-last"), t(end)), Act::Go(Go::Last));
         entry(ui, act, self.parent_off(), item(t("menu-parent"), t("key-backspace")), Act::Up);
         ui.separator();
         entry(ui, act, None, item(t("menu-refresh"), "F5".into()), Act::Refresh);

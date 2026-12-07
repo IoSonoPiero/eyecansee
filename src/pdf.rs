@@ -1,8 +1,9 @@
 //! PDFs (#396), seen only: shown in the grid with their first page as the thumbnail, and in the
-//! viewer one page at a time, drawn by the PDF engine (`pdf_engine`, an add-on); without it they
-//! are in the grid all the same, with no preview, and the viewer offers the engine. Without the interface: the engine reads files on this
-//! computer, so one from a phone or a server goes to a temporary copy (`OnDisk`), kept while the
-//! PDF is open in the viewer, and where the viewer is in a PDF (`Place`).
+//! viewer with their pages one under the other (`pdf_column`), drawn by the PDF engine
+//! (`pdf_engine`, an add-on); without it they are in the grid all the same, with no preview, and
+//! the viewer offers the engine. Without the interface: the engine reads files on this computer, so
+//! one from a phone or a server goes to a temporary copy (`OnDisk`), kept while the PDF is open in
+//! the viewer, and the size of every page (`page_sizes`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -77,6 +78,18 @@ impl OnDisk {
         crate::pdf_engine::page_count(&self.path).map_err(said)
     }
 
+    /// The size of every page in PDF points, without drawing them; `None` from an engine before
+    /// 1.1 (add-on 8193-1), which does not know the request.
+    pub(crate) fn sizes(&self) -> Result<Option<Vec<[f32; 2]>>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::sizes(&self.path).map_err(said);
+        }
+        let sizes = crate::pdf_engine::page_sizes(&self.path).map_err(said)?;
+        Ok(sizes.map(|s| s.into_iter().map(|p| [p.width, p.height]).collect()))
+    }
+
     /// Page `page` (from 0), its long side `side` at most.
     pub(crate) fn page(&self, page: u32, side: u32) -> Result<image::RgbaImage, String> {
         ready()?;
@@ -87,11 +100,17 @@ impl OnDisk {
         crate::pdf_engine::render(&self.path, page, side).map_err(said)
     }
 
-    /// The first page for the viewer, and the PDF with its pages to turn them.
+    /// The first page for the viewer, and the PDF with its pages and their sizes. Sizes the engine
+    /// cannot say (an older engine, an error) do not stop the PDF: they are guessed (`page_sizes`).
     pub(crate) fn opened(self) -> Result<(ColorImage, Doc), String> {
         let pages = self.pages()?;
+        let sizes = self.sizes().unwrap_or_else(|e| {
+            log!("pdf: no page sizes: {e}");
+            None
+        });
         let first = self.page(0, PAGE_SIDE)?;
-        Ok((picture(first), Doc { file: Arc::new(self), pages }))
+        let (sizes, guessed) = page_sizes(sizes, pages, [first.width(), first.height()]);
+        Ok((picture(first), Doc { file: Arc::new(self), pages, sizes, guessed }))
     }
 }
 
@@ -112,74 +131,42 @@ pub(crate) fn ready() -> Result<(), String> {
     if engine_there() { Ok(()) } else { Err(missing()) }
 }
 
+/// The long side of a page whose size nothing says: an A4 page's, in PDF points.
+const GUESSED_SIDE: f32 = 842.0;
+
+/// The size in PDF points of each of `pages` pages, from what the engine said (`got`, `None` for an
+/// older engine, `0 0` for a page it could not measure), and which of them were guessed: as large
+/// as the first page, itself as long as an A4 page with the shape of its picture, `first` pixels,
+/// when the engine did not say it.
+pub(crate) fn page_sizes(got: Option<Vec<[f32; 2]>>, pages: u32, first: [u32; 2]) -> (Vec<[f32; 2]>, Vec<bool>) {
+    let got = got.unwrap_or_default();
+    let known = |i: usize| got.get(i).copied().filter(|s| s[0] > 0.0 && s[1] > 0.0);
+    let long = first[0].max(first[1]).max(1) as f32;
+    let shape = [first[0].max(1) as f32 / long * GUESSED_SIDE, first[1].max(1) as f32 / long * GUESSED_SIDE];
+    let one = known(0).unwrap_or(shape);
+    (0..pages.max(1) as usize).map(|i| (known(i).unwrap_or(one), i > 0 && known(i).is_none())).unzip()
+}
+
 /// A page for the screen.
 pub(crate) fn picture(page: image::RgbaImage) -> ColorImage {
     ColorImage::from_rgba_unmultiplied([page.width() as usize, page.height() as usize], page.as_raw())
 }
 
-/// A PDF open in the viewer (or next to it): its file, kept while it is there, and its pages.
+/// A PDF open in the viewer (or next to it): its file, kept while it is there, and its pages with
+/// their sizes in PDF points (`page_sizes`).
 pub(crate) struct Doc {
     pub(crate) file: Arc<OnDisk>,
     pub(crate) pages: u32,
+    pub(crate) sizes: Vec<[f32; 2]>,
+    pub(crate) guessed: Vec<bool>,
 }
 
 /// What the loader sends of a PDF for the viewer (`Msg::Pdf`).
 pub(crate) enum Got {
     /// Read with its first page (in `Msg::Loaded`): the path and the PDF.
     Doc(String, Arc<Doc>),
-    /// A page asked by the viewer (`Loader::pdf_page`).
-    Page { path: String, page: u32, image: Result<ColorImage, String> },
-}
-
-/// Where the viewer is in a PDF: the page shown, the one asked and still being drawn, and why the
-/// one shown could not be drawn.
-#[derive(Default, Debug, PartialEq)]
-pub(crate) struct Place {
-    pub(crate) at: u32,
-    pub(crate) wanted: Option<u32>,
-    pub(crate) failed: Option<String>,
-}
-
-/// What a turn of the page asks (`Place::turn`).
-#[derive(Debug, PartialEq)]
-pub(crate) enum Turn {
-    /// This page, to be drawn.
-    Draw(u32),
-    /// Back to the page shown, while another one was being drawn: nothing to draw.
-    Back,
-}
-
-impl Place {
-    /// The page the viewer is going to: the one being drawn, or the one shown.
-    pub(crate) fn going(&self) -> u32 {
-        self.wanted.unwrap_or(self.at)
-    }
-
-    /// Page Down (`down`) or Page Up, from the page asked last, among `pages`; `None` past the
-    /// first or the last, where those keys go to another file as without pages.
-    pub(crate) fn turn(&mut self, pages: u32, down: bool) -> Option<Turn> {
-        let from = self.going();
-        let to = if down { from + 1 } else { from.checked_sub(1)? };
-        if to >= pages {
-            return None;
-        }
-        if to == self.at && self.failed.is_none() {
-            self.wanted = None;
-            return Some(Turn::Back);
-        }
-        self.wanted = Some(to);
-        Some(Turn::Draw(to))
-    }
-
-    /// Page `page` drawn (`Ok`) or not: true when it is the one asked last, now the page of the
-    /// viewer. One asked before it, late, is dropped.
-    pub(crate) fn arrived(&mut self, page: u32, r: Result<(), String>) -> bool {
-        if self.wanted != Some(page) {
-            return false;
-        }
-        (self.at, self.wanted, self.failed) = (page, None, r.err());
-        true
-    }
+    /// A page asked by the viewer at a side (`Loader::pdf_page`), with its smaller copies.
+    Page { path: String, page: u32, side: u32, image: Result<crate::mipmap::Halved, String> },
 }
 
 #[cfg(test)]
@@ -207,7 +194,8 @@ impl Drop for Pretend {
 }
 
 /// A stand-in for the engine, for the tests: a "PDF" written by `file` has the pages it says, each
-/// of its own colour (`colour`); a page it marks as broken gives an error.
+/// of its own colour (`colour`) and of its own size (`file_sized`, 300 × 400 points otherwise); a
+/// page it marks as broken gives an error.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::path::Path;
@@ -216,6 +204,9 @@ pub(crate) mod fake {
     /// the loader's threads: the stand-in for all of them, there only.
     pub(crate) const VAR: &str = "EYECANSEE_FAKE_PDF";
 
+    /// A page's size when the file does not say it, in PDF points.
+    pub(crate) const SIZE: [f32; 2] = [300.0, 400.0];
+
     /// The stand-in is the engine: on this thread (`pretend_engine`), or in this process (`VAR`).
     pub(crate) fn on() -> bool {
         super::FAKE.get() || std::env::var_os(VAR).is_some()
@@ -223,14 +214,42 @@ pub(crate) mod fake {
 
     /// The bytes of a fake PDF of `pages` pages, page `broken` not drawn.
     pub(crate) fn file(pages: u32, broken: Option<u32>) -> Vec<u8> {
-        format!("%PDF-fake {pages} {}", broken.map_or(-1, i64::from)).into_bytes()
+        file_sized(pages, broken, "")
     }
 
-    fn read(path: &Path) -> Result<(u32, Option<u32>), (String, String)> {
+    /// `file` with the sizes of its pages: `old`, an engine before 1.1 that cannot say them; or
+    /// `WxH` of each page, comma separated (`0x0`: a page the engine could not measure; the last
+    /// for the pages after it).
+    pub(crate) fn file_sized(pages: u32, broken: Option<u32>, sizes: &str) -> Vec<u8> {
+        format!("%PDF-fake {pages} {} {sizes}", broken.map_or(-1, i64::from)).trim_end().as_bytes().to_vec()
+    }
+
+    struct Fake {
+        pages: u32,
+        broken: Option<u32>,
+        /// `None`: an engine before 1.1.
+        sizes: Option<Vec<[f32; 2]>>,
+    }
+
+    fn bad() -> (String, String) {
+        ("pdf-fake-broken".to_string(), String::new())
+    }
+
+    fn read(path: &Path) -> Result<Fake, (String, String)> {
         let text = std::fs::read_to_string(path).map_err(|e| ("error-detail".to_string(), e.to_string()))?;
-        let mut words = text.strip_prefix("%PDF-fake ").ok_or(("pdf-fake-broken".to_string(), String::new()))?.split(' ');
-        let mut next = || words.next().and_then(|w| w.parse::<i64>().ok()).ok_or(("pdf-fake-broken".to_string(), String::new()));
-        Ok((next()? as u32, u32::try_from(next()?).ok()))
+        let mut words = text.strip_prefix("%PDF-fake ").ok_or_else(bad)?.split(' ');
+        let mut next = || words.next().and_then(|w| w.parse::<i64>().ok()).ok_or_else(bad);
+        let (pages, broken) = (next()? as u32, u32::try_from(next()?).ok());
+        let sizes = match words.next() {
+            Some("old") => None,
+            None | Some("") => Some(vec![super::fake::SIZE; pages as usize]),
+            Some(list) => {
+                let size = |s: &str| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]));
+                let given: Vec<[f32; 2]> = list.split(',').map(size).collect::<Option<_>>().ok_or_else(bad)?;
+                Some((0..pages as usize).map(|i| given[i.min(given.len() - 1)]).collect())
+            }
+        };
+        Ok(Fake { pages, broken, sizes })
     }
 
     /// The colour of page `page`.
@@ -239,17 +258,24 @@ pub(crate) mod fake {
     }
 
     pub(crate) fn page_count(path: &Path) -> Result<u32, (String, String)> {
-        read(path).map(|(pages, _)| pages)
+        read(path).map(|f| f.pages)
     }
 
-    /// A page as tall as `side` (at most 80 pixels), three quarters as wide.
+    pub(crate) fn sizes(path: &Path) -> Result<Option<Vec<[f32; 2]>>, (String, String)> {
+        read(path).map(|f| f.sizes)
+    }
+
+    /// A page with the shape of its size, its long side `side` and at most 80 pixels.
     pub(crate) fn render(path: &Path, page: u32, side: u32) -> Result<image::RgbaImage, (String, String)> {
-        let (pages, broken) = read(path)?;
-        if page >= pages || broken == Some(page) {
+        let f = read(path)?;
+        if page >= f.pages || f.broken == Some(page) {
             return Err(("pdf-fake-page".to_string(), page.to_string()));
         }
-        let h = side.min(80);
-        Ok(image::RgbaImage::from_pixel(h * 3 / 4, h, image::Rgba(colour(page))))
+        let [w, h] = f.sizes.as_ref().map_or(SIZE, |s| s[page as usize]);
+        let [w, h] = if w > 0.0 && h > 0.0 { [w, h] } else { SIZE };
+        let long = side.min(80) as f32;
+        let px = |v: f32| ((v / w.max(h) * long).round() as u32).max(1);
+        Ok(image::RgbaImage::from_pixel(px(w), px(h), image::Rgba(colour(page))))
     }
 }
 
@@ -322,26 +348,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Page Down and Page Up go from the page asked last, not from the one shown, so pressed fast
-    /// they go on; past the ends nothing (another file, as without pages); a page drawn late,
-    /// asked before the last, is dropped.
+    /// The sizes of the pages: as the engine says them; a page it could not measure as the first
+    /// one, guessed; with an engine before 1.1 all as the first page, itself the shape of its
+    /// picture and as long as an A4 page.
     #[test]
-    fn turning_the_pages() {
-        let mut p = Place::default();
-        assert_eq!(p.turn(3, false), None, "before the first");
-        assert_eq!(p.turn(3, true), Some(Turn::Draw(1)));
-        assert_eq!(p.turn(3, true), Some(Turn::Draw(2)));
-        assert_eq!(p.turn(3, true), None, "past the last");
-        assert_eq!(p.going(), 2);
-        assert!(!p.arrived(1, Ok(())), "late: dropped");
-        assert_eq!(p.at, 0);
-        assert!(p.arrived(2, Ok(())));
-        assert_eq!(p, Place { at: 2, wanted: None, failed: None });
-        assert_eq!(p.turn(3, false), Some(Turn::Draw(1)));
-        assert_eq!(p.turn(3, true), Some(Turn::Back), "back on the page shown: nothing to draw");
-        assert_eq!(p, Place { at: 2, wanted: None, failed: None });
-        assert_eq!(p.turn(3, false), Some(Turn::Draw(1)));
-        assert!(p.arrived(1, Err("broken".into())));
-        assert_eq!(p, Place { at: 1, wanted: None, failed: Some("broken".into()) });
+    fn the_sizes_of_the_pages() {
+        let said = Some(vec![[595.0, 842.0], [0.0, 0.0], [842.0, 595.0]]);
+        let (sizes, guessed) = page_sizes(said, 3, [100, 141]);
+        assert_eq!(sizes, [[595.0, 842.0], [595.0, 842.0], [842.0, 595.0]]);
+        assert_eq!(guessed, [false, true, false]);
+        let (sizes, guessed) = page_sizes(None, 2, [300, 150]);
+        assert_eq!(sizes, [[842.0, 421.0], [842.0, 421.0]]);
+        assert_eq!(guessed, [false, true]);
+        assert_eq!(page_sizes(Some(vec![[10.0, 20.0]]), 2, [1, 2]).0, [[10.0, 20.0], [10.0, 20.0]], "fewer sizes than pages");
+
+        let dir = folder("sizes");
+        let (mixed, old) = (dir.join("mixed.pdf"), dir.join("old.pdf"));
+        std::fs::write(&mixed, fake::file_sized(3, None, "600x800,0x0,800x600")).unwrap();
+        std::fs::write(&old, fake::file_sized(2, None, "old")).unwrap();
+        let _engine = pretend_engine();
+        let doc = OnDisk::local(mixed).opened().unwrap().1;
+        assert_eq!((doc.sizes, doc.guessed), (vec![[600.0, 800.0], [600.0, 800.0], [800.0, 600.0]], vec![false, true, false]));
+        assert_eq!(OnDisk::local(dir.join("mixed.pdf")).page(2, 40).unwrap().dimensions(), (40, 30));
+        let (first, doc) = OnDisk::local(old).opened().unwrap();
+        assert_eq!(first.size, [60, 80]);
+        assert_eq!((doc.sizes, doc.guessed), (vec![[631.5, 842.0], [631.5, 842.0]], vec![false, true]));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

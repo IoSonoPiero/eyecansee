@@ -496,6 +496,9 @@ key-enter = Invio
 key-backspace = Backspace
 key-home = Inizio
 key-end = Fine
+# Su un PDF nel visore, dove Inizio e Fine vanno alla prima e all'ultima pagina (PDF35).
+key-ctrl-home = Ctrl + Inizio
+key-ctrl-end = Ctrl + Fine
 
 tb-up = Cartella superiore (Backspace)
 tb-address-hint = Cartella, ftp://… o sftp://…
@@ -664,6 +667,8 @@ opt-wheel = Rotellina del mouse nel visore:
 opt-wheel-zoom = Ingrandisce e rimpicciolisce
 opt-wheel-next = Mostra l'immagine successiva o precedente
 opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
+# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9): bozza per Piero.
+opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
 opt-double = Doppio clic nel visore:
 opt-double-grid = Torna alla griglia
 opt-double-full = Va a schermo intero
@@ -1313,7 +1318,7 @@ hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: s
 hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della barra e degli strumenti | F1: guida
 hint-image = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pano = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-pdf = Pag↓, Pag↑: pagina successiva, precedente (poi il file successivo, precedente) | →, Spazio: file successivo | ←, Backspace: file precedente | Inizio, Fine: primo, ultimo file | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare una pagina ingrandita | 0: adatta alla finestra | 1: 100% | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-pdf = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina | Ctrl + rotellina, pizzico, + e −: zoom | Trascinare: spostare | 0: larga come la finestra (al massimo 100%) | 1: 100%, la misura vera | →, Spazio: file successivo | ←, Backspace: file precedente | Ctrl + Inizio, Ctrl + Fine: primo, ultimo file | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-grid-move = Frecce: sposta | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnalibri, i dispositivi e le cartelle
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un segnalibro o un dispositivo: lo apre
 hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi toglie tutto dalla copia

@@ -1,5 +1,6 @@
 //! PDFs read in the background (#396): the first page for a thumbnail and for the viewer, the
-//! other pages when the viewer turns to them. The engine blocks: called on blocking threads.
+//! pages of the viewer's column as it asks for them, at the size it shows them (PDF35), ahead of
+//! the thumbnails (`pdf_engine::for_viewer`). The engine blocks: called on blocking threads.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::sync::mpsc::Sender;
 use eframe::egui::{ColorImage, Context};
 
 use super::{Loader, Msg, THUMB_SIDE, with_id};
-use crate::pdf::{Doc, Got, OnDisk, PAGE_SIDE, picture};
+use crate::pdf::{Doc, Got, OnDisk, picture};
 use crate::source::{File, Store};
 
 /// What the engine is given of the PDF at `path`: the file of this computer where it is (not
@@ -35,7 +36,7 @@ pub(super) async fn first_page(op: &Store, path: &str, tx: &Sender<Msg>, ctx: &C
     let read = read(op, path).await.map_err(with_id)?;
     let (tx, ctx, path) = (tx.clone(), ctx.clone(), path.to_string());
     tokio::task::spawn_blocking(move || {
-        let (first, doc) = for_engine(read)?.opened()?;
+        let (first, doc) = crate::pdf_engine::for_viewer(|| for_engine(read)?.opened())?;
         let _ = tx.send(Msg::Pdf(Got::Doc(path, Arc::new(doc))));
         ctx.request_repaint();
         Ok(first)
@@ -52,6 +53,7 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
     let read = read(op, &file.path).await.map_err(|(_, detail)| format!("{}{detail}", crate::thumb_queue::NOT_TRIED))?;
     let base = base.to_string();
     tokio::task::spawn_blocking(move || {
+        crate::pdf_engine::after_viewer();
         let img = image::DynamicImage::ImageRgba8(for_engine(read)?.page(0, THUMB_SIDE)?);
         crate::thumbcache::save(&base, &file, &img);
         Ok(crate::decode::to_color_image(img))
@@ -61,12 +63,13 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
 }
 
 impl Loader {
-    /// Page `page` of the PDF `doc` open in the viewer at `path`, sent as `Got::Page`.
-    pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32) {
+    /// Page `page` of the PDF `doc` open in the viewer at `path`, its long side `side` at most,
+    /// sent as `Got::Page` with its smaller copies.
+    pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32, side: u32) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn_blocking(move || {
-            let image = doc.file.page(page, PAGE_SIDE).map(picture);
-            let _ = tx.send(Msg::Pdf(Got::Page { path, page, image }));
+            let image = crate::pdf_engine::for_viewer(|| doc.file.page(page, side)).map(|p| crate::mipmap::Halved::of(picture(p)));
+            let _ = tx.send(Msg::Pdf(Got::Page { path, page, side, image }));
             ctx.request_repaint();
         });
     }
