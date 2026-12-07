@@ -84,3 +84,21 @@ fn mnt_d_ftp_name_not_given_back_is_given_at_the_next_listing() {
     assert_eq!(names, ["a.jpg"], "still hidden");
     assert_eq!(names_on(&seen, "stuck"), ["a.jpg"]);
 }
+
+/// (d) An original remembered as left aside (`Store::left_aside`: its first rename answered an
+/// error and its folder could not be read), whose rename was in fact not made: a listing of its
+/// folder shows no hidden name, so it is forgotten. Remembered for ever, an original of that name
+/// put aside later by another computer's move would have been given its name back at once,
+/// halfway through that move, instead of after 5 minutes.
+#[test]
+fn mnt_d_ftp_left_aside_forgotten_once_a_listing_shows_it_is_not() {
+    let (target, _seen) = fake::start();
+    let server = Store::Ftp(crate::ftp::Server::shared(target));
+    let hidden = crate::trash::moving_name("loop/a.jpg");
+    server.left_aside(&hidden);
+    assert!(server.left_aside_remembered(&hidden), "remembered");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listed = rt.block_on(server.list("loop/")).unwrap();
+    assert!(listed.leftovers.is_empty(), "no hidden name in loop/");
+    assert!(!server.left_aside_remembered(&hidden), "still remembered after a listing without it");
+}

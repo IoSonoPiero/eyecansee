@@ -41,12 +41,14 @@ const QUIET: Duration = Duration::from_secs(5 * 60);
 /// when this process first saw them so.
 static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
-/// Originals of a move this process put aside (`moving_name`) and could not give their name back
-/// (`transfer::originals`), by server and path (`Store::shared_key`): theirs is no other
-/// computer's move on its way, so `Store::quiet` answers at once for them, and the next listing of
-/// their folder gives the name back instead of one 5 minutes later (`QUIET`). Each stays until
-/// its name is given back.
-static LEFT_ASIDE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Originals of a move this process may have left under their hidden name (`moving_name`,
+/// `transfer::originals`), by server and path (`Store::aside_key`), each with the key of its
+/// folder: theirs is no other computer's move on its way, so `Store::quiet` answers at once for
+/// them, and the next listing of their folder gives the name back instead of one 5 minutes later
+/// (`QUIET`). Each is forgotten as soon as a listing of its folder does not show it (its name
+/// given back, or the rename never made): remembered for ever, the original of another
+/// computer's move with that name would have been given its name back at once, halfway through.
+static LEFT_ASIDE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 /// Whether `file` (`key`: its server and path) was seen with the same size and date at least
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
@@ -322,9 +324,6 @@ impl Store {
                 continue;
             };
             log!("recover {path:?}: {r:?}");
-            if r.is_ok() && own.ends_with(MOVING) {
-                self.forget_aside(file);
-            }
             touched = true;
         }
         touched
@@ -333,17 +332,27 @@ impl Store {
     /// The original of a move this process put aside at `path` (`moving_name`) and could not give
     /// its name back: remembered for `quiet` (`LEFT_ASIDE`).
     pub(crate) fn left_aside(&self, path: &str) {
-        if let Some(key) = self.aside_key(path) {
-            log!("move: {path:?} left aside, its name given back at the next listing");
-            LEFT_ASIDE.lock().unwrap().insert(key);
+        if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
+            log!("move: {path:?} may be left aside, its name given back at the next listing");
+            LEFT_ASIDE.lock().unwrap().insert(key, folder);
         }
     }
 
-    /// `file`, an original a move put aside, has its name back: no longer `left_aside`.
-    fn forget_aside(&self, file: &File) {
-        if let Some(key) = self.aside_key(&file.path) {
-            LEFT_ASIDE.lock().unwrap().remove(&key);
+    /// Whether the original at `path` is remembered as `left_aside` (for the tests).
+    #[cfg(test)]
+    pub(crate) fn left_aside_remembered(&self, path: &str) -> bool {
+        self.aside_key(path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k))
+    }
+
+    /// A listing of `dir` read, with its hidden files `leftovers`: the originals `left_aside` in
+    /// it that it does not show are not hidden there (any longer), and are forgotten.
+    pub(crate) fn seen_aside(&self, dir: &str, leftovers: &[File]) {
+        if LEFT_ASIDE.lock().unwrap().is_empty() {
+            return;
         }
+        let Some(folder) = self.aside_key(dir) else { return };
+        let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
+        LEFT_ASIDE.lock().unwrap().retain(|key, f| *f != folder || shown.contains(key));
     }
 
     /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its
@@ -358,7 +367,7 @@ impl Store {
     /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
     fn quiet(&self, file: &File, now: Instant) -> bool {
         let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
-        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains(&k)) {
+        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
             return true;
         }
         let mut seen = SEEN_NEW.lock().unwrap();
