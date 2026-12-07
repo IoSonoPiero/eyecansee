@@ -128,8 +128,8 @@ impl Options {
 }
 
 /// Text made comparable: letters taken apart (NFKD, so the ligature «ﬁ» is «fi» and «é» is «e»
-/// and its accent), then lower case and accents out when asked; every run of spaces, tabs and line
-/// ends one space. `from[k]` is the character of the page `text[k]` comes from.
+/// and its accent), typographic punctuation as typed (`typed`), then lower case and accents out
+/// when asked; every run of spaces, tabs and line ends one space. `from[k]` is the character of the page `text[k]` comes from.
 #[derive(Default)]
 struct Folded {
     text: Vec<char>,
@@ -157,8 +157,8 @@ impl Folded {
         if c == '\u{AD}' {
             return;
         }
-        for d in std::iter::once(c).nfkd() {
-            if o.ignore_accents && is_combining_mark(d) {
+        for d in std::iter::once(c).nfkd().map(typed) {
+            if o.ignore_accents && is_accent(d) {
                 continue;
             }
             if !o.ignore_case {
@@ -166,13 +166,32 @@ impl Folded {
                 continue;
             }
             for l in d.to_lowercase() {
-                if !(o.ignore_accents && is_combining_mark(l)) {
+                if !(o.ignore_accents && is_accent(l)) {
                     // The Greek final sigma is a sigma.
                     self.push(if l == 'ς' { 'σ' } else { l }, at);
                 }
             }
         }
     }
+}
+
+/// The punctuation a keyboard types for the typographic one of a page, always: «dell'» finds
+/// «dell’» (U+2019, nearly every apostrophe of the Italian PDFs of the collection), «"» the curly
+/// quotes, «-» the dashes and the minus sign.
+fn typed(c: char) -> char {
+    match c {
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' | '\u{02BC}' => '\'',
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' => '"',
+        '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}' | '\u{2212}' => '-',
+        c => c,
+    }
+}
+
+/// An accent of the Latin, Greek and Cyrillic letters, taken apart by NFKD (the blocks of the
+/// combining diacritical marks). The other marks stay, also when accents are ignored: they make
+/// other letters (the dakuten of «が», the vowel signs of Indian scripts).
+fn is_accent(c: char) -> bool {
+    matches!(c as u32, 0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
 fn is_space(c: char) -> bool {

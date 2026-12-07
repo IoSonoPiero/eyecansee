@@ -47,7 +47,9 @@
 //!   2 ignore accents («perche» finds «perché»), 4 a word broken by a hyphen at the end of a line
 //!   found whole, 8 whole words only (`fold::Options`); a flag this engine does not know is
 //!   answered `error request unknown request flags …`. Runs of spaces and line ends count as one
-//!   space; ligatures (ﬁ) as their letters. Answered by `found <n> <pages>\n` (`pages`: of the whole
+//!   space; ligatures (ﬁ) as their letters; curly apostrophes and quotes, dashes and the minus
+//!   sign as the keyboard types them (`'`, `"`, `-`); the accents ignored are those of Latin,
+//!   Greek and Cyrillic letters (the dakuten of kana and the vowel signs of Indian scripts stay). Answered by `found <n> <pages>\n` (`pages`: of the whole
 //!   document), and for each of n pages from `first_page` on a line `<page> <chars> <hits>\n`
 //!   (`chars` 0: no text on that page) followed by `hits` lines
 //!   `<first> <count> <left> <top> <right> <bottom> [<left> <top> <right> <bottom> …]\n`: the
@@ -62,8 +64,10 @@
 //! Requests are only ever added, and `HELLO` stays the same, so that an older EyeCanSee keeps
 //! working with a newer engine (it checks `HELLO` word for word). A newer EyeCanSee knows an older
 //! engine by its answer to a request it has not got: `error request unknown request …`, after which
-//! the engine goes on (the bytes, whose length is the last word, have been read). Engines 1.0 and
-//! 1.1 answer `chars`, `text` and `find` so (tested on 7/12/2026 with the 1.1 program).
+//! the engine goes on (the bytes, whose length is the last word, have been read). Engine 1.1
+//! answers `chars`, `text` and `find` so (tried on 7/12/2026 with its program); 1.0 reads requests
+//! the same way (its source). A last number over `MAX_PATH` they do not read past: the bytes after
+//! it would be taken for requests, hence the limits of `find`.
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};

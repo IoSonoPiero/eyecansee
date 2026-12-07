@@ -148,3 +148,22 @@ fn other_writings() {
     // The final sigma is a sigma.
     assert_eq!(found(&p, "οδος", ALL), ["ΟΔΟΣ", "οδος"]);
 }
+
+#[test]
+fn punctuation_as_typed() {
+    let p = page("dell\u{2019}anno \u{201C}uno\u{201D} 1990\u{2013}2000 \u{2212}5");
+    assert_eq!(found(&p, "dell'anno", NONE), ["dell\u{2019}anno"]);
+    assert_eq!(found(&p, "\"uno\"", NONE), ["\u{201C}uno\u{201D}"]);
+    assert_eq!(found(&p, "1990-2000", NONE).len(), 1);
+    assert_eq!(found(&p, "-5", NONE).len(), 1);
+}
+
+#[test]
+fn marks_that_are_not_accents_stay() {
+    // The dakuten makes «が» from «か»: not an accent.
+    let p = page("がぎ かき");
+    assert_eq!(find(&p, "かき", ALL, 9), [(3, 2)]);
+    assert_eq!(find(&p, "がぎ", ALL, 9), [(0, 2)]);
+    // A vowel sign of Devanagari is part of the word.
+    assert!(find(&page("कि"), "क", Options { whole_words: true, ..ALL }, 9).is_empty());
+}
