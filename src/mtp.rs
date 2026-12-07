@@ -32,6 +32,7 @@ mod events;
 mod left;
 #[cfg(test)]
 mod probe;
+mod refused;
 mod storages;
 pub(crate) mod turn;
 mod undo;
@@ -779,12 +780,7 @@ impl Phone {
                 self.handles.lock().unwrap().insert(path.to_string(), h);
                 Ok(())
             }
-            Err(e) => {
-                if let Some(h) = e.partial {
-                    let _ = self.queued("delete", path, storage.delete(h)).await;
-                }
-                Err(error(e.source))
-            }
+            Err(e) => Err(self.not_uploaded(&storage, path, e).await),
         }
     }
 
