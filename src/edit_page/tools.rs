@@ -1,8 +1,7 @@
-//! The editor's bars: the tools at the top (drawing tools, Crop, the quarter turns, Resize, Undo and
-//! Redo; on the right Copy, Close and Save copy with its menu), the properties under them (the
-//! style of the object being drawn or selected, or Rotate and crop's controls) and the status bar
-//! at the bottom (name, size, the tool's hint, zoom). Laid out as Snagit, ShareX and Satty (user,
-//! 2026-11-05).
+//! The editor's bars: at the top Undo, Redo and the properties (the style of the object being
+//! drawn or selected, or Rotate and crop's controls), on the right Copy, Close and Save copy with
+//! its menu; the status bar at the bottom (name, size, the tool's hint, zoom). The tools are in
+//! their column (`column`, #423). Laid out as Snagit, ShareX and Satty (user, 2026-11-05).
 
 use eframe::egui::{self, Color32, Key};
 
@@ -13,7 +12,6 @@ use crate::actions::Act;
 use crate::edit::geom::Kind;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
-use crate::transform::Op;
 use crate::zoom::Ask as ZoomAsk;
 
 /// The tools: icon, name, key (alone, no Ctrl).
@@ -65,16 +63,23 @@ pub(super) fn bar_button(ui: &mut egui::Ui, button: egui::Button, tip: String, o
 }
 
 impl App {
-    /// The bar at the top; what its buttons ask for. When the window is too narrow for one row
-    /// the tools wrap, and Copy, Close and Save copy go at the right end of their last row, or of
-    /// a row of their own when there is no room there (`bar_fit`).
-    pub(super) fn edit_toolbar(&mut self, ui: &mut egui::Ui, w: &mut Window) -> Option<Ask> {
-        let (mut ask, mut copy) = (None, false);
+    /// The bar at the top; what its buttons ask for. Undo, Redo and the properties wrap onto more
+    /// rows when they do not fit; Copy, Close and Save copy stay at the right end of the first
+    /// (`bar_fit::split`).
+    pub(super) fn edit_top_bar(&mut self, ui: &mut egui::Ui, w: &mut Window) -> Option<Ask> {
         let parts = BarParts::measure(ui, self.i18n.t(bar_label(self.main_save_of(w).1)), w.copying);
-        ui.horizontal_wrapped(|ui| {
-            tools_row(ui, w, &self.i18n);
-            bar_fit::right_end(ui, parts, |ui| (ask, copy) = self.right_row(ui, w));
-        });
+        let mut both = (&mut *self, &mut *w);
+        let (ask, copy) = bar_fit::split(
+            ui,
+            parts,
+            &mut both,
+            |ui, (app, w)| {
+                undo_redo_buttons(ui, w, &app.i18n);
+                ui.add(egui::Separator::default().spacing(SEPARATOR));
+                app.props_row(ui, w);
+            },
+            |ui, (app, w)| app.right_row(ui, w),
+        );
         if copy {
             self.act = Some(Act::EditCopy);
         }
@@ -161,38 +166,36 @@ impl App {
         main_save(w.new, self.main_overwrites(w), w.copy.done.is_some())
     }
 
-    /// The bar under the tools: Rotate and crop's controls, or the style of the object.
-    pub(super) fn props_bar(&mut self, ui: &mut egui::Ui, w: &mut Window) {
+    /// The properties, after Undo and Redo in the bar's row, which wraps (with the border and the
+    /// fill of a rectangle they may not fit in one row): Rotate and crop's controls, or the style
+    /// of the object.
+    fn props_row(&mut self, ui: &mut egui::Ui, w: &mut Window) {
         let i18n = &self.i18n;
-        // Wrapped: with the border and the fill of a rectangle it may not fit in one row.
-        ui.horizontal_wrapped(|ui| {
-            ui.set_min_height(icons::BUTTON.y);
-            if w.tool == Tool::Crop {
-                if super::crop::controls(ui, w, i18n) {
-                    w.refit();
-                }
-                w.doc.fill = (!w.transparent).then(|| [w.color.r(), w.color.g(), w.color.b()]);
-                ui.separator();
-                let apply = crate::theme::main_button(ui, i18n.t("rc-apply"));
-                if bar_button(ui, apply, format!("{} ({})\n{}", i18n.t("rc-apply"), i18n.t("key-enter"), i18n.t("rc-apply-hint")), None) {
-                    w.apply_crop();
-                }
-            } else if w.tool == Tool::Marquee {
-                if let Some(act) = marquee_bar(ui, w, i18n) {
-                    self.act = Some(act);
-                }
-            } else if super::style_bar::style_bar(ui, w, i18n) && !w.screen_picking {
-                // The desktop's picker, in the background: its answer comes as `Msg::EditPicked`.
-                w.screen_picking = true;
-                let (tx, ctx) = (self.tx.clone(), ui.ctx().clone());
-                self.rt.spawn(async move {
-                    let r = crate::eyedropper::pick().await;
-                    log!("eyedropper: {r:?}");
-                    let _ = tx.send(crate::loader::Msg::EditPicked(r));
-                    ctx.request_repaint();
-                });
+        if w.tool == Tool::Crop {
+            if super::crop::controls(ui, w, i18n) {
+                w.refit();
             }
-        });
+            w.doc.fill = (!w.transparent).then(|| [w.color.r(), w.color.g(), w.color.b()]);
+            ui.separator();
+            let apply = crate::theme::main_button(ui, i18n.t("rc-apply"));
+            if bar_button(ui, apply, format!("{} ({})\n{}", i18n.t("rc-apply"), i18n.t("key-enter"), i18n.t("rc-apply-hint")), None) {
+                w.apply_crop();
+            }
+        } else if w.tool == Tool::Marquee {
+            if let Some(act) = marquee_bar(ui, w, i18n) {
+                self.act = Some(act);
+            }
+        } else if super::style_bar::style_bar(ui, w, i18n) && !w.screen_picking {
+            // The desktop's picker, in the background: its answer comes as `Msg::EditPicked`.
+            w.screen_picking = true;
+            let (tx, ctx) = (self.tx.clone(), ui.ctx().clone());
+            self.rt.spawn(async move {
+                let r = crate::eyedropper::pick().await;
+                log!("eyedropper: {r:?}");
+                let _ = tx.send(crate::loader::Msg::EditPicked(r));
+                ctx.request_repaint();
+            });
+        }
     }
 
     /// At the bottom: name and size of the result, the remote line, notes; the tool's hint; zoom.
@@ -324,26 +327,8 @@ fn status_hint(picking: bool, tool: Tool) -> &'static str {
     if picking { "edit-tip-pick" } else { hint_id(tool) }
 }
 
-/// The tools, the quarter turns, Resize, Filters, Undo and Redo.
-pub(super) fn tools_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
-    for (n, &(tool, icon, id, key)) in TOOLS.iter().enumerate() {
-        if n == TOOLS.len() - 1 {
-            ui.add(egui::Separator::default().spacing(SEPARATOR));
-        }
-        if bar_button(ui, icons::toggle(ui, w.tool == tool, icon), tip(i18n, id, key.name()), None) {
-            w.choose(tool);
-        }
-    }
-    for (op, icon, id, key) in [(Op::Ccw, Line::RotateCcw, "tf-rotate-ccw", "key-rotate-ccw"), (Op::Cw, Line::RotateCw, "tf-rotate-cw", "key-rotate-cw")] {
-        if bar_button(ui, icons::button(ui, icon), tip(i18n, id, &i18n.t(key)), None) {
-            w.turn(op);
-        }
-    }
-    if bar_button(ui, icons::button(ui, Line::Batch), format!("{}\n{}", tip(i18n, "edit-resize", &i18n.t("key-edit-resize")), i18n.t("edit-resize-hint")), None) {
-        w.ask_resize();
-    }
-    filters_menu(ui, w, i18n);
-    ui.add(egui::Separator::default().spacing(SEPARATOR));
+/// Undo and Redo.
+fn undo_redo_buttons(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     let (can_undo, can_redo) = undo_redo(w);
     if bar_button(ui, icons::button(ui, Line::Undo), tip(i18n, "edit-undo", &i18n.t("key-undo")), (!can_undo).then(|| i18n.t("edit-off-undo"))) {
         w.undo();
@@ -354,7 +339,7 @@ pub(super) fn tools_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
 }
 
 /// The Filters menu: on the part chosen with Selection, or on the whole image.
-fn filters_menu(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
+pub(super) fn filters_menu(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     let (r, _) = egui::containers::menu::MenuButton::from_button(icons::button(ui, Line::Filters)).ui(ui, |ui| {
         // Readable at once: where the filter goes (the faint line was not read).
         ui.set_max_width(300.0);
@@ -486,8 +471,7 @@ mod tests {
         in_both_languages(&["edit-overwrite-short"]);
     }
 
-    /// The tools: Select first, Crop last after its separator (as `bar_fit` sums the bar), each
-    /// with its own key, none of them I (the eyedropper), each named in both languages.
+    /// The tools: Select first, Crop last in a group of its own (`column`), each with its own key, none of them I (the eyedropper), each named in both languages.
     #[test]
     fn tools_listed() {
         assert_eq!(TOOLS[0].0, Tool::Select);

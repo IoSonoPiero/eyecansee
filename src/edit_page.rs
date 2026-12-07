@@ -4,7 +4,7 @@
 //! the view change, the pasted pieces each a picture of its own on the GPU (`layers`). Every
 //! change goes into the document (`edit::doc`); once an operation is over (no button held, no
 //! field being typed in) it becomes a step of the history (`edit::history`).
-//! The bars (tools, properties, status) are in `tools`, the style of the objects in the properties
+//! The bars (properties, status) are in `tools`, the tools' column in `column`, the style of the objects in the properties
 //! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas`, the questions
 //! before saving or closing in `save`, the page opened in `open`, its keys in `keys`, the previews
 //! of the filters in `previews`, Resize in `resize`.
@@ -25,6 +25,7 @@ mod bar_fit;
 mod cancel;
 mod canvas;
 mod clip;
+mod column;
 mod crop;
 #[cfg(test)]
 mod defects;
@@ -245,6 +246,8 @@ pub struct Window {
     /// The properties bar: the window width it was measured at and its tallest height there
     /// (`props_floor`).
     props_tallest: (f32, f32),
+    /// The tools' column: its drag under way (#423).
+    column: column::Drag,
     /// Rotate and crop: the drag under way: what, the crop and the view when it started, where the pointer was.
     drag: Option<(Grab, Crop, (Vec2, f32), Pos2)>,
     /// Straighten is on: a drag draws a line, which becomes level when let go.
@@ -335,6 +338,7 @@ impl Window {
             view: None,
             shown: (Vec2::ZERO, 1.0),
             props_tallest: (0.0, 0.0),
+            column: Default::default(),
             drag: None,
             straighten: false,
             line_end: None,

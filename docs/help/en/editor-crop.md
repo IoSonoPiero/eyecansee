@@ -11,7 +11,7 @@ With this tool the whole image is shown, with the crop frame over it and the par
 - **Rotation**: use the slider, or type the degrees in the box next to it, from -180° to 180° in tenths of a degree, with a mark every 45°. Both a dot and a comma work.
 - Hold Shift and turn the mouse wheel over the image: 0.1° per notch. Handy for lining up a horizon with the thirds lines.
 - **Back to 0°** sets the angle back to 0°.
-- ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) in the toolbar (**Ctrl + Shift + R**, **Ctrl + R**) rotate the image by a quarter turn, together with what is drawn on it and the crop.
+- ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) in the tools column (**Ctrl + Shift + R**, **Ctrl + R**) rotate the image by a quarter turn, together with what is drawn on it and the crop.
 
 ## Straighten
 

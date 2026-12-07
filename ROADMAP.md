@@ -17,6 +17,7 @@ Being finished and tested:
 - A file of a server or a phone opened again comes from a copy on this computer when it has not changed; the space for the copies chosen in the Options ([#357](https://github.com/IoSonoPiero/eyecansee/issues/357)).
 - Grid: type the first letters of a name to jump to that file or folder ([#350](https://github.com/IoSonoPiero/eyecansee/issues/350)).
 - Bookmarks in the left panel, as well as in the menu and the toolbar ([#351](https://github.com/IoSonoPiero/eyecansee/issues/351)).
+- Image editor: the tools in a column on the left, which can be detached and moved over the picture ([#423](https://github.com/IoSonoPiero/eyecansee/issues/423)).
 - Menus: the menu bar opened from the keyboard (Alt, F10, Alt + letter), as in other desktop apps ([#322](https://github.com/IoSonoPiero/eyecansee/issues/322)).
 - Windows: EyeCanSee in Default apps with all its formats, a button to open that page, and "Open with EyeCanSee" in the right-click menu ([#325](https://github.com/IoSonoPiero/eyecansee/issues/325)).
 - Undo the last move or copy of files between folders on this computer's disks, with Ctrl+Z or the Edit menu ([#377](https://github.com/IoSonoPiero/eyecansee/issues/377)).

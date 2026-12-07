@@ -1,6 +1,6 @@
 # Filtri
 
-Il menu ![Filtri](icon://wand-sparkles) **Filtri** nella barra degli strumenti cambia l'aspetto della foto, su tutta l'immagine o su una sua parte.
+Il menu ![Filtri](icon://wand-sparkles) **Filtri** nella colonna degli strumenti cambia l'aspetto della foto, su tutta l'immagine o su una sua parte.
 
 ## Aggiungere un filtro
 

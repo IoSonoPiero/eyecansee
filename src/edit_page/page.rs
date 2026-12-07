@@ -1,5 +1,6 @@
-//! The editor's page once its picture is read: the tools and the properties at the top, the
-//! status at the bottom, the canvas in the middle, and what their buttons and keys asked for.
+//! The editor's page once its picture is read: Undo, Redo and the properties at the top, the
+//! status at the bottom, the tools' column on the left or over the picture, the canvas in the
+//! middle, and what their buttons and keys asked for.
 //! Moved out of `App::edit_page` (audit 5.16).
 
 use eframe::egui;
@@ -13,10 +14,9 @@ impl App {
         let mut close = false;
         w.refresh_previews(ui.input(|i| i.pointer.any_down()));
         let mut ask = self.edit_keys(ui.ctx(), w);
-        egui::Panel::top("edit-tools").show(ui, |ui| ask = self.edit_toolbar(ui, w).or(ask.take()));
         let floor = w.props_floor(ui.available_width(), None);
-        let props = egui::Panel::top("edit-props").min_size(floor).show(ui, |ui| self.props_bar(ui, w));
-        w.props_floor(ui.available_width(), Some(props.response.rect.height()));
+        let top = egui::Panel::top("edit-tools").min_size(floor).show(ui, |ui| ask = self.edit_top_bar(ui, w).or(ask.take()));
+        w.props_floor(ui.available_width(), Some(top.response.rect.height()));
         // I where the bar has no eyedropper (Select with nothing selected, a filter, Crop):
         // dropped, or it turned the eyedropper on later with a drawing tool, and a second I off
         // again ("only the +").
@@ -37,8 +37,11 @@ impl App {
             Some(Ok((_, tex, _))) => tex.clone(),
             _ => tex,
         };
+        let column = self.tools_column(ui, w);
+        let area = ui.available_rect_before_wrap();
         let stage = egui::Frame::NONE.fill(crate::theme::stage(ui.visuals()));
         egui::CentralPanel::default().frame(stage).show(ui, |ui| canvas(ui, w, &tex, ui.available_size()));
+        self.tools_palette(ui.ctx(), w, area, column);
         self.resize_window(ui.ctx(), w);
         match if std::mem::take(&mut w.save_as) { Some(Ask::SaveAs) } else { ask } {
             Some(Ask::Save) => self.edit_prepare(ui.ctx(), w, false),

@@ -1,6 +1,6 @@
 # Filters
 
-The ![Filters](icon://wand-sparkles) **Filters** menu in the toolbar changes the look of the photo, on the whole image or on a part of it.
+The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column changes the look of the photo, on the whole image or on a part of it.
 
 ## Adding a filter
 

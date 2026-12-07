@@ -470,6 +470,27 @@ fn an_arrow_onto_the_zoom_slider_stays_in_the_guide() {
     }
 }
 
+/// #423: the guide (F1) open over the editor with its tools detached, a panel over the picture
+/// on a layer above the page: Tab and the arrows stay in the guide, they do not go to the panel.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tab_stays_in_the_guide_over_the_detached_tools() {
+    if own_folder("window_keys::tab_stays_in_the_guide_over_the_detached_tools") {
+        return;
+    }
+    let mut h = on_grid("keys-guide-tools");
+    h.app.settings.edit_tools = crate::settings::ToolsPlace::Detached([300.0, 100.0]);
+    let a = h.app.files()[0].path.clone();
+    h.app.open_editor(Some(a), crate::edit_page::Tool::Select);
+    h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    h.key(Key::F1);
+    assert!(h.app.help.open, "F1 did not open the guide");
+    tab_and_arrows(&mut h, modal("help-window"), &|a: &App| a.help.open && a.editor.is_some(), 3, true);
+}
+
 /// The viewer open on b.png of three in the folder `name`, the guide over it with the keyboard on
 /// one of its controls that is not its search field.
 fn guide_over_the_viewer(name: &str) -> Harness {

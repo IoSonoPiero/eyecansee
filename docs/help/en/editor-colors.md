@@ -1,6 +1,6 @@
 # Colours, lines and the eyedropper
 
-The properties bar, under the toolbar, holds the style of what you draw: colour, width, opacity and the kind of line. It changes with the tool.
+The properties bar, at the top, holds the style of what you draw: colour, width, opacity and the kind of line. It changes with the tool.
 
 ![Colours, lines and the eyedropper](../img/editor-props.webp)
 

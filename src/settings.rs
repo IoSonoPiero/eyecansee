@@ -98,6 +98,8 @@ pub struct Settings {
     /// The editor's main button and Ctrl+S overwrite the original instead of saving a copy, where
     /// overwriting is possible (issue #96).
     pub edit_main_overwrite: bool,
+    /// Where the editor's tools are (#423): the column on the left, or detached over the picture.
+    pub edit_tools: ToolsPlace,
     /// Bookmarks > places to go back to (`bookmarks.rs`), in the menu's order.
     pub bookmarks: Vec<crate::bookmarks::Bookmark>,
     /// The sizes of Resize (`presets`); `None`: the first ones, named in the language shown.
@@ -119,6 +121,18 @@ pub struct Settings {
     /// start leaves it alone and does not save over it. Never in the file.
     #[serde(skip)]
     pub(crate) not_read: bool,
+}
+
+/// Where the editor's tools are (#423): in the column attached to the left edge of the page, or
+/// detached, a small panel over the picture with its top left corner at a point, in points from
+/// the top left corner of the picture's area. A point that is no number or outside the area when
+/// the editor opens counts as attached (`edit_page::column::opened`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolsPlace {
+    #[default]
+    Attached,
+    Detached([f32; 2]),
 }
 
 /// After Save copy, Update copy or Overwrite in the editor (issue #95): the page stays open (as
@@ -329,6 +343,7 @@ impl Default for Settings {
             edit_after_save: AfterSave::Stay,
             // Overwriting an original is the risky choice: a copy unless asked.
             edit_main_overwrite: false,
+            edit_tools: ToolsPlace::Attached,
             bookmarks: Vec::new(),
             resize_presets: None,
             // On at the very first start, and for who updates (the key missing): issue #113.
@@ -634,7 +649,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
@@ -667,6 +682,27 @@ mod tests {
         assert_eq!(s.window_start, WindowStart::Maximized);
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    /// The place of the editor's tools (#423): attached in a file without the key; detached at its
+    /// point written and read back; a value of the wrong kind (a word that is no place, a point
+    /// that is not two numbers) attached again, the other keys of the file kept.
+    #[test]
+    fn place_of_the_editor_tools() {
+        let s: Settings = serde_json::from_str(r#"{"thumb_cache_mb": 50}"#).unwrap();
+        assert_eq!(s.edit_tools, ToolsPlace::Attached);
+        let s = Settings { edit_tools: ToolsPlace::Detached([120.5, 48.0]), ..Settings::default() };
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains(r#""edit_tools":{"detached":[120.5,48.0]}"#), "{text}");
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), s);
+        let dir = test_dir("tools-place");
+        let path = dir.join("settings.json");
+        for wrong in [r#""sideways""#, r#"{"detached": [1]}"#, r#"{"detached": "here"}"#, r#"{"detached": [null, 3]}"#] {
+            std::fs::write(&path, format!(r#"{{"thumb_cache_mb": 50, "edit_tools": {wrong}}}"#)).unwrap();
+            let s = Settings::load_from(&path);
+            assert_eq!((s.edit_tools, s.thumb_cache_mb), (ToolsPlace::Attached, 50), "{wrong}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder of its own for a test's settings.json, empty.

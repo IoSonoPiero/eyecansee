@@ -1,6 +1,6 @@
 # Colori, linee e contagocce
 
-La barra delle proprietà, sotto gli strumenti, contiene lo stile di ciò che disegni: colore, spessore, opacità e tipo di tratto. Cambia con lo strumento.
+La barra delle proprietà, in alto, contiene lo stile di ciò che disegni: colore, spessore, opacità e tipo di tratto. Cambia con lo strumento.
 
 ![Colori, linee e contagocce](../img/editor-props.webp)
 

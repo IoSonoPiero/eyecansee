@@ -144,7 +144,8 @@ if [[ $(gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gno
     echo "the screen is locked or off: the pictures would come out empty" >&2; exit 1
 fi
 
-(cd "$ROOT" && cargo build --release --features shots)
+# EYECANSEE_SHOTS_NOBUILD=1: already built (in $TARGET), for example through a queue of builds.
+[[ -n ${EYECANSEE_SHOTS_NOBUILD:-} ]] || (cd "$ROOT" && cargo build --release --features shots)
 # Outside /home, which the namespace replaces with the demo home.
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/eyecansee-shots.XXXXXX")
 [[ $WORK != /home/* ]] || { echo "TMPDIR must be outside /home" >&2; exit 1; }

@@ -4,7 +4,7 @@ width 1000
 2 open Iceberg.jpg
 3.5 act edit
 6 key C
-7 click 253 49
+7 click 351 16
 7.5 key ctrl A
 7.7 type 4
 8 key Enter
