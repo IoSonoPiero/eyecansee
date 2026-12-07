@@ -329,7 +329,9 @@ impl App {
         log!("menu {act:?}");
         match act {
             Act::Address => self.open_address = Some(AddressForm::new()),
-            Act::Servers if crate::servers::locked() => self.ask_master(crate::vault_page::Then::Manager),
+            // Also when another window changed the master password: this window's key no longer
+            // opens the file, and the manager would open on an empty list (#130).
+            Act::Servers if crate::servers::locked() || crate::servers::load_now().is_err() => self.ask_master(crate::vault_page::Then::Manager),
             Act::Servers => self.server_manager = Some(AddressForm::manager()),
             Act::Options => self.options = true,
             Act::DesktopIcon => self.desktop_icon(),

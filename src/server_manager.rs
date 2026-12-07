@@ -304,4 +304,34 @@ mod tests {
         h.key(Key::Enter);
         assert!(!crate::servers::encrypted(), "Tab and Enter did not remove the master password");
     }
+
+    /// #130: the master password changed in another window while this one still has the old key,
+    /// nothing saved here in between: File > Server manager asks for the password, as when the
+    /// servers are locked, and does not open on an empty list.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn server_manager_after_a_master_password_changed_elsewhere() {
+        if own_folder("server_manager::tests::server_manager_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = Harness::new(&folder("srv-elsewhere", &["a.jpg"]));
+        let nas = crate::servers::Saved { name: "nas".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
+        crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        let vault = std::path::PathBuf::from(crate::servers::file());
+        let ours = std::fs::read(&vault).unwrap();
+        // The other window: the same servers sealed with its new password; this one keeps the old key.
+        crate::servers::set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        let theirs = std::fs::read(&vault).unwrap();
+        std::fs::write(&vault, &ours).unwrap();
+        crate::servers::unlock("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        std::fs::write(&vault, &theirs).unwrap();
+        for _ in 0..10 {
+            h.frame(Vec::new());
+        }
+        let ctx = h.ctx.clone();
+        h.app.run(&ctx, crate::actions::Act::Servers);
+        let servers = h.app.server_manager.as_ref().map(|f| f.servers.len());
+        assert!(h.app.unlock.is_some() && servers.is_none(), "opened with {servers:?} servers, not asking the new master password");
+    }
 }
