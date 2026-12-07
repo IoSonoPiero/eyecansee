@@ -770,6 +770,7 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod move_told;
     mod pool;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is

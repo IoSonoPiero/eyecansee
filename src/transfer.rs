@@ -17,6 +17,8 @@ mod dated_phone;
 mod free_taken;
 #[cfg(test)]
 mod kept_inside;
+#[cfg(test)]
+mod move_told;
 mod names;
 mod originals;
 mod progress;

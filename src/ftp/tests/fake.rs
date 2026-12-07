@@ -28,6 +28,12 @@
 //!   `DIALECTS` as pyftpdlib lists them: `/list-refused/` (`a.jpg` and `link`), whose LIST is
 //!   refused ("425"), and `/list-unread/` (`sub/b.jpg` and `link`), whose LIST writes the line of
 //!   the link with a date no client reads (`ls --time-style=long-iso`);
+//! - for the checks of a move before anything moves (MNT, #424), each folder with a fault of its
+//!   rename of an original put aside (`.name.eyecansee-moving`): in `/refuse/` (`free.jpg`,
+//!   `taken.jpg`) the rename aside is always refused ("550"); in `/hush/` (`a.jpg`) the first
+//!   rename aside is made, then the server closes the connection without an answer, and so in
+//!   `/hush-back/` (`b.jpg`) the first rename back; in `/stuck/` (`a.jpg`) the first rename back
+//!   is refused. `/refuse-to/` and `/hush-to/` hold other files with those names (`ELSE`).
 //!
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented";
@@ -55,6 +61,8 @@ const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
 const UNO: &[u8] = b"the first photo, longer than the path of a link";
+/// Another file with the name of one moved (MNT, #424).
+pub const ELSE: &[u8] = b"another file, already there";
 
 /// The folder listed as SFTPGo does (its MLSD and LIST as seen on a Storage Box, 2026-11-21):
 /// MLSD tells a link as the file it is on the disk ("Type=file;Size=1" for a link to "."), LIST
@@ -165,7 +173,31 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     (UNREAD, "sub", Kind::Dir),
     ("list-unread/sub", "b.jpg", Kind::File(PHOTO)),
     (UNREAD, "link", Kind::Link("target")),
+    ("", "refuse", Kind::Dir),
+    ("refuse", "free.jpg", Kind::File(PHOTO)),
+    ("refuse", "taken.jpg", Kind::File(PHOTO)),
+    ("", "refuse-to", Kind::Dir),
+    ("refuse-to", "taken.jpg", Kind::File(ELSE)),
+    ("", "hush", Kind::Dir),
+    ("hush", "a.jpg", Kind::File(PHOTO)),
+    ("", "hush-back", Kind::Dir),
+    ("hush-back", "b.jpg", Kind::File(PHOTO)),
+    ("", "hush-to", Kind::Dir),
+    ("hush-to", "a.jpg", Kind::File(ELSE)),
+    ("hush-to", "b.jpg", Kind::File(ELSE)),
+    ("", "stuck", Kind::Dir),
+    ("stuck", "a.jpg", Kind::File(PHOTO)),
+    ("", "stuck-to", Kind::Dir),
+    ("stuck-to", "a.jpg", Kind::File(ELSE)),
 ];
+
+/// What the rename of an original put aside meets in the folders of MNT (`fault`).
+enum Fault {
+    /// "550 not renamed".
+    Refused,
+    /// Renamed, then the connection closed without an answer.
+    HungUp,
+}
 
 /// An item as `ITEMS` has it: its real folder and its name.
 type Key = (String, String);
@@ -191,6 +223,8 @@ pub struct Seen {
     pub disk: Mutex<Option<std::path::PathBuf>>,
     /// Control connections the client opened.
     pub connections: AtomicUsize,
+    /// The folders of MNT whose fault came once already (`fault`).
+    faulted: Mutex<HashSet<&'static str>>,
 }
 
 impl Seen {
@@ -370,6 +404,22 @@ impl Seen {
             Some(from) if self.rename(&from, path) => "250 renamed",
             _ => "550 not renamed",
         }
+    }
+
+    /// The fault RNTO `to` meets after RNFR `from` in the folders of MNT (#424), aside: the name
+    /// `to` that of an original put aside; back: the name `from` that one.
+    fn fault(&self, from: &str, to: &str) -> Option<Fault> {
+        let aside = |p: &str| p.ends_with(".eyecansee-moving");
+        let folder = |p: &str| p.trim_start_matches('/').split('/').next().unwrap_or("").to_string();
+        let (always, once) = match folder(to).as_str() {
+            "refuse" if aside(to) => (true, Fault::Refused),
+            "hush" if aside(to) => (false, Fault::HungUp),
+            "hush-back" if aside(from) => (false, Fault::HungUp),
+            "stuck" if aside(from) => (false, Fault::Refused),
+            _ => return None,
+        };
+        let key = ["refuse", "hush", "hush-back", "stuck"].into_iter().find(|f| *f == folder(to))?;
+        (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 
     /// RNFR `from`, RNTO `to`: whether it was renamed. A file at `to` is replaced, a folder is not.
@@ -563,13 +613,33 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 Some(size) => say(&format!("213 {size}"))?,
                 None => say("550 no such file")?,
             },
-            "RNFR" => say(seen.rename_from(path, &mut renaming))?,
-            "RNTO" => say(seen.rename_to(path, &mut renaming))?,
+            "RNFR" | "RNTO" => if renamed(seen, command, path, &mut renaming, &mut say)? { return Ok(()) },
             "DELE" | "RMD" => say(if seen.delete(path, command.eq_ignore_ascii_case("RMD")) { "250 deleted" } else { "550 not deleted" })?,
             _ => say("500 unknown command")?,
         }
     }
     Ok(())
+}
+
+/// RNFR `path`, or RNTO `path` after it (`renaming`), with the faults of MNT (`Seen::fault`):
+/// whether the server closes the connection now, without an answer.
+fn renamed(seen: &Seen, command: &str, path: &str, renaming: &mut Option<String>, say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<bool> {
+    if command.eq_ignore_ascii_case("RNFR") {
+        say(seen.rename_from(path, renaming))?;
+        return Ok(false);
+    }
+    match renaming.as_deref().and_then(|from| seen.fault(from, path)) {
+        Some(Fault::Refused) => {
+            *renaming = None;
+            say("550 not renamed")?;
+        }
+        Some(Fault::HungUp) => {
+            seen.rename_to(path, renaming);
+            return Ok(true);
+        }
+        None => say(seen.rename_to(path, renaming))?,
+    }
+    Ok(false)
 }
 
 /// Connections `/meet.jpg` waits for, and for how long at most.
