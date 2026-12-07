@@ -222,4 +222,30 @@ mod tests {
         assert_eq!(get(&out, Tag::Make).unwrap(), "\"Maker name\"");
         assert!(placed(b"not a tiff", ((0.0, 0.0), None)).is_none());
     }
+
+    /// A block cut in every place, in both byte orders: no panic. Cut just after the main
+    /// directory's entries, before its "next" offset: written when it already points to a GPS
+    /// directory (the pointer changes in place), not when a new main directory is needed.
+    #[test]
+    fn cut_blocks() {
+        for little in [true, false] {
+            let ascii = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
+            let with_gps = crate::meta::write_exif(&[field(Tag::Make, ascii("Maker name")), field(Tag::GPSLatitudeRef, ascii("N"))], little).unwrap();
+            let without = crate::meta::write_exif(&[field(Tag::Make, ascii("Maker name"))], little).unwrap();
+            for t in [&with_gps, &without] {
+                for cut in 0..t.len() {
+                    let _ = placed(&t[..cut], ((1.0, 2.0), Some(3.0)));
+                }
+            }
+            let entries_end = |t: &[u8]| {
+                let n = |b: &[u8]| if little { u32::from_le_bytes(b.try_into().unwrap()) } else { u32::from_be_bytes(b.try_into().unwrap()) } as usize;
+                let ifd = n(&t[4..8]);
+                let count = if little { u16::from_le_bytes([t[ifd], t[ifd + 1]]) } else { u16::from_be_bytes([t[ifd], t[ifd + 1]]) } as usize;
+                ifd + 2 + 12 * count
+            };
+            assert!(placed(&with_gps[..entries_end(&with_gps)], ((1.0, 2.0), None)).is_some(), "little {little}");
+            assert!(placed(&without[..entries_end(&without)], ((1.0, 2.0), None)).is_none(), "little {little}");
+            assert!(placed(&without[..entries_end(&without) + 4], ((1.0, 2.0), None)).is_some(), "little {little}");
+        }
+    }
 }

@@ -117,4 +117,15 @@ mod tests {
         assert_eq!(v.read(MP4.len() as u64 - 2, 100).unwrap().len(), 2);
         assert!(v.read(1000, 4).unwrap().is_empty());
     }
+
+    /// `find` and `find_last`: the first and the last place of the bytes, at the edges too and
+    /// overlapping; none when they are missing or longer than where they are looked for.
+    #[test]
+    fn find_first_and_last() {
+        assert_eq!((find(b"abcabc", b"bc"), find_last(b"abcabc", b"bc")), (Some(1), Some(4)));
+        assert_eq!((find(b"abc", b"abc"), find_last(b"abc", b"abc")), (Some(0), Some(0)));
+        assert_eq!((find(b"aaa", b"aa"), find_last(b"aaa", b"aa")), (Some(0), Some(1)));
+        assert_eq!((find(b"ab", b"abc"), find_last(b"ab", b"abc")), (None, None));
+        assert_eq!((find(b"", b"a"), find(b"abc", b"x")), (None, None));
+    }
 }

@@ -943,6 +943,29 @@ pub(crate) mod tests {
         assert_eq!(thumbnail(&png, "x.png", 2).unwrap().width(), 2);
     }
 
+    /// The three ways an SVG becomes pixels (a picture, the app's icon, an interface icon) give
+    /// the colours unmultiplied: a half-transparent orange square stays orange, half covering.
+    #[test]
+    fn svg_pixels_come_unmultiplied() {
+        let half = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff8000" fill-opacity="0.5"/></svg>"##;
+        let near = |got: [u8; 4], what: &str| assert!(got.iter().zip([255u8, 128, 0, 128]).all(|(&g, w)| g.abs_diff(w) <= 2), "{what}: {got:?}");
+        let img = svg(half.as_bytes()).unwrap().to_rgba8();
+        near(img.get_pixel(img.width() / 2, img.height() / 2).0, "picture");
+        near(crate::icons::render(half, 8).pixels[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
+        // The app's icon: its pixels as tiny-skia draws them, each one unmultiplied.
+        let side = 48;
+        let tree = usvg::Tree::from_data(crate::test_copy::ICON_SVG, &usvg_plain()).unwrap();
+        let scale = side as f32 / tree.size().width().max(tree.size().height());
+        let mut pixmap = tiny_skia::Pixmap::new(side, side).unwrap();
+        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+        let want: Vec<u8> = pixmap.pixels().iter().flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        }).collect();
+        let icon = app_icon(side).unwrap();
+        assert_eq!((icon.dimensions(), icon.into_raw()), ((side, side), want));
+    }
+
     /// An SVG under another picture's name is recognised by its content and drawn by resvg, as
     /// under its own name (at `SVG_SIDE`): ImageMagick may not read SVGs (`magick_reads`).
     #[test]

@@ -729,6 +729,12 @@ mod tests {
         // The largest of two packets.
         let two = b"<x:xmpmeta/></x:xmpmeta> <x:xmpmeta><rdf>real</rdf></x:xmpmeta>";
         assert!(super::xmp(two).unwrap().windows(4).any(|w| w == b"real"));
+        // A packet never closed ends the search: the one before it is taken, alone none.
+        let open = b"<x:xmpmeta>first</x:xmpmeta><x:xmpmeta> a much longer packet, never closed";
+        assert!(super::xmp(open).unwrap().windows(5).any(|w| w == b"first"));
+        assert_eq!(super::xmp(b"<x:xmpmeta> never closed"), None);
+        assert_eq!(super::xmp(b"</x:xmpmeta><x:xmpmeta>"), None);
+        assert_eq!(super::xmp(b""), None);
     }
 
     /// Audit DS4: the sensor size a MEF declares, refused one row over the ceiling, accepted at it.
@@ -779,6 +785,35 @@ mod tests {
         tif[..8].copy_from_slice(b"II*\0\xF0\xFF\xFF\x7F");
         assert_eq!(dng_pixels(&tif), None);
         assert_eq!(dng_pixels(b"II"), None);
+    }
+
+    /// Degrees, minutes and seconds as the RAW copy (`placed`) and the other photos'
+    /// (`exif_place::placed`) write them: the same numbers, a second in thousandths, the side
+    /// apart; a value that rounds to 60 seconds is written so.
+    #[test]
+    fn degrees_minutes_seconds_written_alike() {
+        let rationals = |v: &Value| match v {
+            Value::Rational(r) => r.iter().map(|r| (r.num, r.denom)).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let cases = [
+            (40.351131, [(40, 1), (21, 1), (4072, 1000)]),
+            (-18.175, [(18, 1), (10, 1), (30000, 1000)]),
+            (0.0, [(0, 1), (0, 1), (0, 1000)]),
+            (-0.0, [(0, 1), (0, 1), (0, 1000)]),
+            (10.99999999, [(10, 1), (59, 1), (60000, 1000)]),
+            (179.5, [(179, 1), (30, 1), (0, 1000)]),
+        ];
+        for (v, want) in cases {
+            let mut fields = Vec::new();
+            placed(&mut fields, ((v, v), None));
+            let raw = |t: Tag| rationals(&fields.iter().find(|f| f.tag == t).unwrap().value);
+            assert_eq!((raw(Tag::GPSLatitude), raw(Tag::GPSLongitude)), (want.to_vec(), want.to_vec()), "RAW, {v}");
+            let t = crate::exif_place::placed(&tiff(&[field(Tag::Make, ascii("M"))]), ((v, v), None)).unwrap();
+            let exif = exif::Reader::new().read_raw(t).unwrap();
+            let other = |t: Tag| rationals(&exif.get_field(t, In::PRIMARY).unwrap().value);
+            assert_eq!((other(Tag::GPSLatitude), other(Tag::GPSLongitude)), (want.to_vec(), want.to_vec()), "other photos, {v}");
+        }
     }
 
     /// The sidecar's position takes the place of the camera's (#24), as EXIF writes it.

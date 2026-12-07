@@ -301,4 +301,25 @@ mod tests {
         let with_icc = Original { icc: Some(rgb), ..Original::with_meta(img, &png) };
         assert!(!kinds(&Options { format: Format::Png, ..Default::default() }, &with_icc).contains(b"gAMA"));
     }
+
+    /// The chunks read for the texts: every one up to IEND, those after the pixels too, from the
+    /// eighth byte whatever the first eight are; a chunk longer than the file ends the list.
+    #[test]
+    fn chunks_up_to_iend() {
+        let chunk = |kind: &[u8; 4], data: &[u8]| {
+            let mut c = Vec::new();
+            crate::meta_write::chunk(&mut c, kind, data);
+            c
+        };
+        let sig = b"\x89PNG\r\n\x1a\n".as_slice();
+        let kinds = |b: &[u8]| chunks(b).into_iter().map(|(kind, data)| (kind, data.to_vec())).collect::<Vec<_>>();
+        let png = [sig, &chunk(b"IHDR", &[0; 13]), &chunk(b"IDAT", b"xy"), &chunk(b"tEXt", b"c\0d"), &chunk(b"IEND", b""), &chunk(b"tEXt", b"e\0f")].concat();
+        assert_eq!(kinds(&png), [(*b"IHDR", vec![0; 13]), (*b"IDAT", b"xy".to_vec()), (*b"tEXt", b"c\0d".to_vec())]);
+        let other = [b"8 bytes!".as_slice(), &png[8..]].concat();
+        assert_eq!(kinds(&other), kinds(&png));
+        let long = [sig, &chunk(b"tEXt", b"a\0b"), &[0xFF, 0xFF, 0xFF, 0xFF], b"tEXt", b"short", &chunk(b"tEXt", b"c\0d")].concat();
+        assert_eq!(kinds(&long), [(*b"tEXt", b"a\0b".to_vec())]);
+        assert_eq!(kinds(&png[..8 + 25 + 9]), [(*b"IHDR", vec![0; 13])], "IDAT cut in its data");
+        assert_eq!(kinds(&png[..7]), []);
+    }
 }

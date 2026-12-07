@@ -634,4 +634,20 @@ pub(crate) mod tests {
         let alone = String::from_utf8(alone(xmp.as_bytes(), 8, 6)).unwrap();
         assert!(!alone.contains("Container:") && !alone.contains("hdrgm:Version") && alone.contains("Ann"), "{alone}");
     }
+
+    /// The Motion Photo's item goes from the container with the blanks before it; without the
+    /// item, or with no `<rdf:li` before it or `</rdf:li>` after it, the packet stays as it was.
+    #[test]
+    fn video_item_found_by_its_text() {
+        let video = r#"<rdf:li><Container:Item Item:Semantic="MotionPhoto" Item:Length="40"/></rdf:li>"#;
+        let gain = r#"<rdf:li><Container:Item Item:Semantic="GainMap"/></rdf:li>"#;
+        let both = format!("<rdf:Seq>{gain}\n  {video}</rdf:Seq>");
+        assert_eq!(&*without_video_item(both.as_bytes()), format!("<rdf:Seq>{gain}</rdf:Seq>").as_bytes());
+        // The `<rdf:li` taken is the last one before the item.
+        let first = format!("<rdf:Seq>{video} {gain}</rdf:Seq>");
+        assert_eq!(&*without_video_item(first.as_bytes()), format!("<rdf:Seq> {gain}</rdf:Seq>").as_bytes());
+        for same in [gain.to_string(), r#"<Container:Item Item:Semantic="MotionPhoto"/></rdf:li>"#.into(), r#"<rdf:li><Container:Item Item:Semantic="MotionPhoto"/>"#.into(), String::new()] {
+            assert_eq!(&*without_video_item(same.as_bytes()), same.as_bytes());
+        }
+    }
 }

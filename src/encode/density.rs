@@ -536,6 +536,56 @@ mod tests {
         assert_eq!(of_exif(&open(&webp, Format::Webp).exif.unwrap()), Some(DPI600));
     }
 
+    /// The resolution in a new main directory at the end of the block, in both byte orders, the
+    /// old entries kept; a block cut before the old directory's "next" offset is not written.
+    #[test]
+    fn exif_with_in_both_orders_and_cut() {
+        for little in [true, false] {
+            let fields: Vec<exif::Field> = [(Tag::Make, Value::Ascii(vec![b"Cam".to_vec()])), (Tag::XResolution, rational(72, 1)), (Tag::Software, Value::Ascii(vec![b"S".to_vec()]))]
+                .into_iter()
+                .map(|(tag, value)| exif::Field { tag, ifd_num: In::PRIMARY, value })
+                .collect();
+            let t = crate::meta::write_exif(&fields, little).unwrap();
+            let out = exif_with(&t, DPI600).unwrap();
+            assert_eq!((&out[..4], of_exif(&out)), (&t[..4], Some(DPI600)), "little {little}");
+            assert!(out.len() % 2 == 0 && out[8..t.len()] == t[8..], "past the header the old bytes stay, little {little}");
+            let e = exif::Reader::new().read_raw(out).unwrap();
+            assert_eq!(e.get_field(Tag::Software, In::PRIMARY).unwrap().display_value().to_string(), "\"S\"");
+            let b: [u8; 4] = t[4..8].try_into().unwrap();
+            let ifd = if little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) } as usize;
+            let entries = if little { u16::from_le_bytes([t[ifd], t[ifd + 1]]) } else { u16::from_be_bytes([t[ifd], t[ifd + 1]]) } as usize;
+            let next_end = ifd + 6 + 12 * entries;
+            for cut in 0..t.len() {
+                assert_eq!(exif_with(&t[..cut], DPI600).is_some(), cut >= next_end, "cut at {cut}, little {little}");
+            }
+        }
+        assert_eq!(exif_with(b"II+\0\x08\0\0\0\0\0\0\0\0\0", DPI600), None);
+    }
+
+    /// The chunks up to the first IDAT, that one included, each with its start: none without the
+    /// signature; a chunk longer than the file ends the list; without an IDAT, every chunk, those
+    /// after IEND too.
+    #[test]
+    fn png_chunks_to_the_pixels() {
+        let chunk = |kind: &[u8; 4], data: &[u8]| {
+            let mut c = Vec::new();
+            crate::meta_write::chunk(&mut c, kind, data);
+            c
+        };
+        let sig = b"\x89PNG\r\n\x1a\n".as_slice();
+        let kinds = |b: &[u8]| png_chunks(b).into_iter().map(|(at, kind, data)| (at, kind.to_vec(), data.len())).collect::<Vec<_>>();
+        let png = [sig, &chunk(b"IHDR", &[0; 13]), &chunk(b"tEXt", b"a\0b"), &chunk(b"IDAT", b"xy"), &chunk(b"tEXt", b"c\0d"), &chunk(b"IEND", b"")].concat();
+        assert_eq!(kinds(&png), [(8, b"IHDR".to_vec(), 13), (33, b"tEXt".to_vec(), 3), (48, b"IDAT".to_vec(), 2)]);
+        assert_eq!(kinds(&png[1..]), []);
+        assert_eq!(kinds(&png[..48 + 9]), [(8, b"IHDR".to_vec(), 13), (33, b"tEXt".to_vec(), 3)], "IDAT cut in its data");
+        assert_eq!(kinds(&png[..48 + 10]), [(8, b"IHDR".to_vec(), 13), (33, b"tEXt".to_vec(), 3), (48, b"IDAT".to_vec(), 2)], "IDAT without its checksum");
+        let none = [sig, &chunk(b"IHDR", &[0; 13]), &chunk(b"IEND", b""), &chunk(b"tEXt", b"e\0f")].concat();
+        assert_eq!(kinds(&none), [(8, b"IHDR".to_vec(), 13), (33, b"IEND".to_vec(), 0), (45, b"tEXt".to_vec(), 3)]);
+        let long = [sig, &chunk(b"IHDR", &[0; 13]), &[0xFF, 0xFF, 0xFF, 0xFF], b"tEXt", b"short"].concat();
+        assert_eq!(kinds(&long), [(8, b"IHDR".to_vec(), 13)]);
+        assert_eq!(kinds(sig), []);
+    }
+
     /// Without "Keep the metadata" no density is written, as no other metadata; an original
     /// with a density alone has metadata to keep (Save in another format lets it be left out).
     #[test]
