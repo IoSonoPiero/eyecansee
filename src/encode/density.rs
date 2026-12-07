@@ -519,7 +519,7 @@ mod tests {
             let t = crate::meta::write_exif(&fields, little).unwrap();
             let out = exif_with(&t, DPI600).unwrap();
             assert_eq!((&out[..4], of_exif(&out)), (&t[..4], Some(DPI600)), "little {little}");
-            assert!(out.len() % 2 == 0 && out[8..t.len()] == t[8..], "past the header the old bytes stay, little {little}");
+            assert!(out.len().is_multiple_of(2) && out[8..t.len()] == t[8..], "past the header the old bytes stay, little {little}");
             let e = exif::Reader::new().read_raw(out).unwrap();
             assert_eq!(e.get_field(Tag::Software, In::PRIMARY).unwrap().display_value().to_string(), "\"S\"");
             let b: [u8; 4] = t[4..8].try_into().unwrap();
