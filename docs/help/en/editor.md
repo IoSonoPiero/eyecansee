@@ -89,7 +89,7 @@ Good to know:
 
 ## Moving around the image
 
-- Mouse wheel (or **Ctrl + wheel**, or a pinch): zoom around the pointer.
+- Mouse wheel (or **Ctrl + wheel**): zoom around the pointer.
 - **+** and **−**: zoom around the middle. **0** or a double click: everything in view.
 - In the status bar, click the percentage and type another (for example **37** and **Enter**; **Esc** leaves it as it was), or drag the slider beside it, with marks on round zooms (10%, 25%, 50%, 100%, 200%…), as in the [viewer](viewer.md).
 - Drag with the right or middle button to move the view. With Select, dragging on an empty spot moves the view too.

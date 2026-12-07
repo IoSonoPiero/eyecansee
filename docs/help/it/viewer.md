@@ -52,7 +52,7 @@ Un panorama più grande di 8192 pixel si vede ridotto a 8192 (vedi Immagini molt
 
 ## Ingrandire
 
-- La **rotellina del mouse** ingrandisce e rimpicciolisce attorno al puntatore; **+** e **−** attorno al centro della finestra. Sul touchpad, avvicina o allontana due dita.
+- La **rotellina del mouse** ingrandisce e rimpicciolisce attorno al puntatore (come impostato nelle [Opzioni](options.md), e sempre con **Ctrl**); **+** e **−** attorno al centro della finestra.
 - **0** adatta di nuovo la foto alla finestra; **1** la mostra al 100%, un pixel della foto per ogni pixel dello schermo. Le percentuali contano i pixel del file, anche per una foto molto grande mostrata ridotta e per un disegno SVG (alla grandezza che dichiara).
 - A destra nella barra di stato, accanto a **Tasti**: ![Riduci](icon://zoom-out) e ![Ingrandisci](icon://zoom-in) fanno come **−** e **+**; fai clic sulla percentuale e scrivine un'altra (per esempio **37** e **Invio**; **Esc** la lascia com'era), oppure trascina il cursore accanto: le sue tacche stanno su zoom tondi (10%, 25%, 50%, 100%, 200%…), e più è a sinistra, più la foto è piccola.
 - Trascina una foto ingrandita per spostarla.

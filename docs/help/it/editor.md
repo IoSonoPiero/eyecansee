@@ -89,7 +89,7 @@ Da sapere:
 
 ## Muoversi nell'immagine
 
-- Rotellina del mouse (o **Ctrl + rotellina**, o il pizzico): ingrandisce intorno al puntatore.
+- Rotellina del mouse (o **Ctrl + rotellina**): ingrandisce intorno al puntatore.
 - **+** e **−**: ingrandiscono intorno al centro. **0** o un doppio clic: tutto in vista.
 - Nella barra di stato, fai clic sulla percentuale e scrivine un'altra (per esempio **37** e **Invio**; **Esc** la lascia com'era), oppure trascina il cursore accanto, con le tacche su zoom tondi (10%, 25%, 50%, 100%, 200%…), come nel [visore](viewer.md).
 - Trascina col tasto destro o centrale per spostare la vista. Con Seleziona, anche trascinare su un punto vuoto sposta la vista.

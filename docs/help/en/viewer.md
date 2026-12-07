@@ -52,7 +52,7 @@ A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large imag
 
 ## Zooming
 
-- The **mouse wheel** zooms in and out around the pointer; **+** and **−** around the middle of the window. On a touchpad, pinch.
+- The **mouse wheel** zooms in and out around the pointer (as set in the [Options](options.md), and always with **Ctrl**); **+** and **−** around the middle of the window.
 - **0** fits the photo to the window again; **1** shows it at 100%, one pixel of the photo for each pixel of the screen. The percentages count the pixels of the file, even for a very large photo shown reduced and for an SVG drawing (at the size it declares).
 - At the right of the status bar, beside **Keys**: ![Zoom out](icon://zoom-out) and ![Zoom in](icon://zoom-in) do the same as **−** and **+**; click the percentage and type another (for example **37** and **Enter**; **Esc** leaves it as it was), or drag the slider beside it: its marks are at round zoom levels (10%, 25%, 50%, 100%, 200%…), and the closer to the left, the smaller the photo.
 - Drag a zoomed photo to move it.
