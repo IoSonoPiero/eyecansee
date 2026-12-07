@@ -8,6 +8,18 @@ use crate::vault_page::Change;
 use crate::App;
 use crate::confirm::FollowArea;
 
+/// Save and Save and connect: `Ok` when they can be pressed; `Err` greyed out, with the id of the
+/// text shown on them, when there is one. Greyed out with a text while the fields of a new master
+/// password are open (Piero, 7/12, from P26: Save of the servers pressed in place of "Save the
+/// master password", and the new one lost at the close without a word); without one while the
+/// fields do not make a server.
+pub(crate) fn can_save(f: &AddressForm) -> Result<(), Option<&'static str>> {
+    if matches!(f.master, Change::New { .. }) {
+        return Err(Some("srv-master-first"));
+    }
+    f.saved().map(|_| ()).ok_or(None)
+}
+
 impl App {
     pub(crate) fn server_manager_window(&mut self, ctx: &egui::Context) {
         let Some(mut f) = self.server_manager.clone() else { return };
@@ -103,14 +115,22 @@ impl App {
     fn server_buttons(&self, ui: &mut egui::Ui, f: &mut AddressForm, mut close: bool) -> (bool, Option<String>) {
         let t = |id| self.i18n.t(id);
         let mut connect = None;
-        let can_save = f.saved().is_some();
+        let save = can_save(f);
+        let why = save.err().flatten().map(t);
+        let button = |ui: &mut egui::Ui, label: String| {
+            let r = ui.add_enabled(save.is_ok(), egui::Button::new(label));
+            match &why {
+                Some(why) => r.on_disabled_hover_text(why),
+                None => r,
+            }
+        };
         ui.horizontal(|ui| {
-            if ui.add_enabled(can_save, egui::Button::new(t("srv-connect"))).clicked() {
+            if button(ui, t("srv-connect")).clicked() {
                 log!("server manager: save and connect");
                 f.store();
                 connect = f.chosen.and_then(|i| f.servers.get(i)).and_then(|s| s.address()).filter(|_| f.error.is_none());
             }
-            if ui.add_enabled(can_save, egui::Button::new(t("srv-save"))).clicked() {
+            if button(ui, t("srv-save")).clicked() {
                 log!("server manager: save");
                 f.store();
             }
@@ -144,7 +164,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Key;
+    use eframe::egui::{self, Key};
 
     use crate::address::AddressForm;
     use crate::audit_family_1::{Harness, folder, own_folder};
@@ -170,6 +190,76 @@ mod tests {
         h.focus_somewhere();
         question(h.app.server_manager.as_mut().unwrap());
         h.frame(Vec::new());
+    }
+
+    /// The middle of the button `label` painted in the last frame (`keep_painted`).
+    fn button_at(h: &Harness, label: &str) -> egui::Pos2 {
+        h.painted.iter().find(|(s, _)| s == label).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{label:?} not painted"))
+    }
+
+    /// Save and Save and connect, from the fields of the server and of a new master password.
+    #[test]
+    fn save_greyed_out_while_a_new_master_password_is_typed() {
+        let server = AddressForm { host: "nas.invalid".into(), ..Default::default() };
+        let typing = Change::New { first: "violet-harbor-lantern-93".into(), again: String::new() };
+        let cases = [
+            (Change::None, true, Ok(())),
+            (Change::None, false, Err(None)),
+            (Change::Remove, true, Ok(())),
+            (Change::Remove, false, Err(None)),
+            (typing.clone(), true, Err(Some("srv-master-first"))),
+            (typing, false, Err(Some("srv-master-first"))),
+        ];
+        for (master, filled, want) in cases {
+            let f = if filled { AddressForm { master: master.clone(), ..server.clone() } } else { AddressForm { master: master.clone(), ..Default::default() } };
+            assert_eq!(super::can_save(&f), want, "server filled in {filled}");
+        }
+    }
+
+    /// Piero, 7/12 (P26): the fields of a new master password open, Save and Save and connect of
+    /// the servers are greyed out, say why under the pointer, and save nothing; the new password
+    /// stays typed. Cancelled, Save saves again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_and_connect_wait_for_the_new_master_password() {
+        if own_folder("server_manager::tests::save_and_connect_wait_for_the_new_master_password") {
+            return;
+        }
+        let mut h = manager("srv-grey");
+        let typed = Change::New { first: "violet-harbor-lantern-93".into(), again: "violet-harbor-lantern-93".into() };
+        {
+            let f = h.app.server_manager.as_mut().unwrap();
+            f.name = "changed".into();
+            f.master = typed.clone();
+        }
+        h.keep_painted = true;
+        // Until the window has faded in.
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let t = |h: &Harness, id: &str| h.app.i18n.t(id);
+        let (save, connect, why) = (t(&h, "srv-save"), t(&h, "srv-connect"), t(&h, "srv-master-first"));
+        for label in [&save, &connect] {
+            let at = button_at(&h, label);
+            h.click(at);
+            assert!(h.app.server_manager.is_some(), "{label}: the window closed");
+            assert!(form(&h).master == typed, "{label}: the new master password went");
+            assert_eq!(form(&h).servers[0].name, "nas", "{label}: the server was saved");
+            // egui shows no tooltip right after a click: the pointer out and back, then still.
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            h.frame(vec![egui::Event::PointerMoved(at)]);
+            for _ in 0..60 {
+                h.frame(Vec::new());
+            }
+            assert!(h.visible(&why), "{label}: no {why:?} under the pointer");
+        }
+        // The pointer away first: the tooltip would cover Save.
+        h.app.server_manager.as_mut().unwrap().master = Change::None;
+        h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        h.frame(Vec::new());
+        let at = button_at(&h, &save);
+        h.click(at);
+        assert_eq!(form(&h).servers[0].name, "changed", "Save, the new master password cancelled: not saved");
     }
 
     /// #311: "Delete this server?" opens on Cancel: Enter keeps the server; Tab goes to Delete,

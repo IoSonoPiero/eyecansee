@@ -12,7 +12,7 @@ The yellow box at the top of **File > Server manager…**, with the warning tria
 2. In the box at the top click **Set a master password…**.
 3. Type it in **New master password** and again in **Type it again**.
 4. The bar shows how strong it is, from red (**Very weak**) to green (**Very strong**). At least **Strong** is needed: a longer password, for example several unrelated words, is stronger.
-5. Click **Save the master password**.
+5. Click **Save the master password**. Until then the **Save** and **Save and connect** buttons of the servers are greyed out.
 
 From then on the whole list of servers is encrypted, in the file `servers.vault`, and every change is written at once, encrypted. The box says **Master password on: the list of servers is encrypted.**
 

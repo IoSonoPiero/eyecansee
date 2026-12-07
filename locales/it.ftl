@@ -2222,6 +2222,7 @@ srv-title = Gestione server
 srv-new = Nuovo server
 srv-connect = Salva e connetti
 srv-save = Salva
+srv-master-first = Prima salva o annulla la nuova password principale.
 srv-delete = Elimina
 srv-close = Chiudi
 srv-empty = Nessun server salvato: compila i campi e premi Salva.

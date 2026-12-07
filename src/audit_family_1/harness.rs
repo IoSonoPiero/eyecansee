@@ -330,6 +330,15 @@ impl Harness {
     pub fn focus_somewhere(&mut self) {
         self.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("the button that opened it")));
     }
+
+    /// A click of the left button at `at`, the pointer left there.
+    pub fn click(&mut self, at: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(Vec::new());
+    }
 }
 
 /// #311: a window with fields open over the grid (`open`), nothing focused (a click on its

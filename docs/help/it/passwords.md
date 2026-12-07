@@ -12,7 +12,7 @@ Il riquadro giallo in cima a **File > Gestione server…**, con il triangolo di 
 2. Nel riquadro in alto fai clic su **Imposta una password principale…**.
 3. Scrivila in **Nuova password principale** e di nuovo in **Scrivila di nuovo**.
 4. La barra mostra quanto è robusta, dal rosso (**Molto debole**) al verde (**Molto forte**). Serve almeno **Forte**: una password più lunga, per esempio più parole senza legame tra loro, è più robusta.
-5. Fai clic su **Salva la password principale**.
+5. Fai clic su **Salva la password principale**. Fino ad allora i pulsanti **Salva** e **Salva e connetti** dei server sono grigi.
 
 Da quel momento tutto l'elenco dei server è cifrato, nel file `servers.vault`, e ogni modifica viene scritta subito, cifrata. Il riquadro dice **Password principale attiva: l'elenco dei server è cifrato.**
 

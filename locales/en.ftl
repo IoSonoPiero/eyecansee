@@ -2209,6 +2209,7 @@ srv-title = Server manager
 srv-new = New server
 srv-connect = Save and connect
 srv-save = Save
+srv-master-first = Save or cancel the new master password first.
 srv-delete = Delete
 srv-close = Close
 srv-empty = No saved servers: fill in the fields and press Save.

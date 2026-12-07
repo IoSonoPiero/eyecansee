@@ -22,6 +22,8 @@ Choose **File > Server manager…** (![Server manager…](icon://server)). If th
 - **Delete**: asks "Delete … from the saved servers?" in place of the buttons; **Delete** removes it, **Cancel** keeps it.
 - **Close** (or **Esc**): closes the window.
 
+While the fields of a new master password are open (**Set a master password…** or **Change the master password…**), **Save and connect** and **Save** are greyed out: save or cancel the new master password first.
+
 ## How a saved server logs in
 
 A saved server logs in **only** with the password and key saved here, never with the SSH agent or the system's keys in `~/.ssh`. If the key cannot be opened (wrong passphrase, missing file), the login fails and the server manager opens on that server so you can fix it. The message is shown inside the window, above the fields of that server, until you save it; it does not also appear in the bar at the bottom. If the server manager was already open, the message asks you to fix the key in **File > Server manager…**.
