@@ -279,9 +279,10 @@ impl Presence {
 fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // One window at a time (#130): two downloads of the same component would share the folder
-    // aside. The one waiting finds it there once the other is done.
+    // aside. The one waiting finds it there once the other is done; one that did not load here
+    // (`broken`) is downloaded again all the same.
     let _lock = lock(dir, c);
-    if dir.join(folder(c)).join(c.file).is_file() {
+    if !broken(c.kind) && dir.join(folder(c)).join(c.file).is_file() {
         log!("component: {} already downloaded by another window", c.kind);
         return Ok(());
     }
