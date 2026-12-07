@@ -1,15 +1,14 @@
 //! PDFs in the viewer (#396): their pages one under the other (PDF35, `pdf_column_view`, logic in
 //! `pdf_column`); here what the viewer keeps of each PDF, the pages the loader brings, the keys,
-//! the page in the status bar and the bar over the bottom with its arrows, and the PDF engine's
-//! card. The engine is in `pdf.rs` and `pdf_engine.rs`.
+//! the page for the status bar (drawn by `pdf_page`, with its arrows and its field) and the PDF
+//! engine's card. The engine is in `pdf.rs` and `pdf_engine.rs`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers};
 
 use crate::App;
-use crate::icons::Line;
 use crate::pdf::{Doc, Got};
 use crate::pdf_column::{Column, Move, Place};
 
@@ -43,15 +42,12 @@ pub(crate) struct Open {
     /// The page asked of the engine and not come yet, with its side: one at a time, as the engine
     /// answers one request at a time and one waiting cannot be taken back.
     pub(crate) asking: Option<(usize, u32)>,
-    /// The keys and the bar's arrows, for the next pass of the column.
+    /// The keys and the status bar's arrows and field, for the next pass of the column.
     pub(crate) moves: Vec<Move>,
     /// The page shown in the last pass (`Place::shown`), for the number.
     pub(crate) shown: usize,
-    /// A page on screen still being drawn in the last pass: the bar's spinner.
+    /// A page on screen still being drawn in the last pass: the status bar's spinner.
     pub(crate) drawing: bool,
-    /// The pages wider than the window in the last pass: the bar goes above the scroll bar at the
-    /// bottom (PDF-P5).
-    pub(crate) wide: bool,
     /// When the zoom last changed (egui's time): the pages are drawn again sharp once it stops.
     pub(crate) zoomed: f64,
     /// The pages on screen in the last pass with where they were drawn, top first: for the
@@ -105,7 +101,6 @@ impl Open {
             shown: 0,
             drawing: false,
             zoomed: f64::NEG_INFINITY,
-            wide: false,
             on_screen: Vec::new(),
             text: Default::default(),
             select: Default::default(),
@@ -228,8 +223,8 @@ impl App {
         self.pdf_move(ctx, moves);
     }
 
-    /// `moves` for the next pass of the column of the PDF open: from its keys (`pdf_keys`) and from
-    /// the View menu's first and last page (`Act::Page`).
+    /// `moves` for the next pass of the column of the PDF open: from its keys (`pdf_keys`), from
+    /// the View menu's first and last page (`Act::Page`) and from the status bar (`pdf_page`).
     pub(crate) fn pdf_move(&mut self, ctx: &egui::Context, moves: Vec<Move>) {
         let Some(path) = self.pdf_open() else { return };
         if let Some(open) = self.pdf.docs.get_mut(&path).filter(|_| !moves.is_empty()) {
@@ -238,8 +233,8 @@ impl App {
         }
     }
 
-    /// The page of the PDF open, for the status bar and the bar over it: the page shown (from 1,
-    /// choice 4) and how many there are; none for a PDF of one page.
+    /// The page of the PDF open, for the status bar (`pdf_page`): the page shown (from 1, choice 4)
+    /// and how many there are; none for a PDF of one page.
     pub(crate) fn pdf_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
         let open = self.pdf.docs.get(path).filter(|_| self.pdf_open().as_deref() == Some(path))?;
         (open.doc.pages > 1).then_some(("frames-page", (open.shown + 1, open.doc.pages as usize)))
@@ -250,51 +245,6 @@ impl App {
     pub(crate) fn pdf_page_mm(&self, path: &str) -> Option<[u32; 2]> {
         let open = self.pdf.docs.get(path).filter(|_| self.pdf_open().as_deref() == Some(path))?;
         open.column.page_mm(open.shown)
-    }
-
-    /// The bar over the bottom of the open PDF, as the one of a TIFF's pages: the arrows (the start
-    /// of the page before and after, choice 4), the page, while a page on screen is drawn a
-    /// spinner, and why the page shown could not be drawn.
-    pub(crate) fn pdf_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        let Some(path) = self.pdf_open() else { return };
-        // Ctrl+F's box, also on a PDF of one page (#425).
-        self.pdf_find_box(ui, rect);
-        let Some((id, (n, pages))) = self.pdf_status(&path) else { return };
-        let Some(open) = self.pdf.docs.get(&path) else { return };
-        let failed = open.pages.get(&open.shown).and_then(|d| d.failed.as_ref()).map(|e| self.i18n.load_error(e));
-        let drawing = open.drawing;
-        let above = 12.0 + if open.wide { crate::pdf_column::BAR } else { 0.0 };
-        let light = Color32::from_gray(225);
-        let area = egui::Area::new(egui::Id::unique("pdf-bar")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(rect.center().x, rect.bottom() - above));
-        let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).corner_radius(6.0).inner_margin(6.0);
-        let i18n = &self.i18n;
-        let turn = area
-            .show(ui.ctx(), |ui| {
-                frame
-                    .show(ui, |ui| {
-                        crate::theme::on_dark(ui);
-                        ui.horizontal(|ui| {
-                            let button = |ui: &mut egui::Ui, icon, tip: &str, on: bool| ui.add_enabled(on, egui::Button::image(crate::icons::line_in(ui.ctx(), icon, 18.0, light)).fill(Color32::TRANSPARENT)).on_hover_text(i18n.t(tip)).clicked();
-                            let back = button(ui, Line::Back, "frames-page-prev", n > 1);
-                            crate::frames_view::counter(ui, i18n, id, (n, pages), |s| egui::RichText::new(s).color(light).monospace());
-                            let on = button(ui, Line::Forward, "frames-page-next", n < pages);
-                            if drawing {
-                                ui.add(egui::Spinner::new().color(light));
-                            }
-                            if let Some(e) = &failed {
-                                ui.label(egui::RichText::new(e).color(light));
-                            }
-                            if back { Some(-1) } else { on.then_some(1) }
-                        })
-                        .inner
-                    })
-                    .inner
-            })
-            .inner;
-        if let (Some(by), Some(open)) = (turn, self.pdf.docs.get_mut(&path)) {
-            open.moves.push(Move::Page(by));
-            ui.ctx().request_repaint();
-        }
     }
 }
 

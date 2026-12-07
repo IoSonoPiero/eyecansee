@@ -39,8 +39,8 @@ fn page_down_goes_through_every_page_once() {
     assert_eq!(pages_down(&column(&[A4, A4, A4, [595.0, 200.0]]), None), all(4), "a short last page");
 }
 
-/// Page Up comes back the same way; the bar's arrows are Page Down and Page Up; past the first
-/// page the start of the column.
+/// Page Up comes back the same way; the status bar's arrows are Page Down and Page Up; past the
+/// first page the start of the column.
 #[test]
 fn page_up_comes_back() {
     for (sizes, zoom) in [(vec![A4; 6], None), (vec![A4; 6], Some(0.2)), (vec![A4, A4_WIDE, A5, A3, A4, [595.0, 200.0]], None)] {
@@ -313,6 +313,23 @@ fn small_copies_kept_and_shown() {
     assert_eq!(Look::of(true, true), Look::Sharp);
     assert_eq!(Look::of(false, true), Look::Small);
     assert_eq!(Look::of(false, false), Look::Grey);
+}
+
+/// The page typed in the status bar: its start at the window's top, and the page shown; past the
+/// last page, the last.
+#[test]
+fn the_page_typed_in_the_status_bar() {
+    let c = column(&[A4; 10]);
+    let f = frame(&c);
+    let mut p = Place::default();
+    p.go(&f, Move::To(6));
+    let l = p.layout(&f);
+    assert!((p.top(&l) - l.start_of(6)).abs() < 0.5, "the start of page 7: {}", p.top(&l));
+    assert_eq!(p.shown(&l, WINDOW[1]), 6);
+    p.go(&f, Move::To(99));
+    assert_eq!(p.shown(&p.layout(&f), WINDOW[1]), 9, "past the last page: the last");
+    p.go(&f, Move::To(0));
+    assert_eq!((p.shown(&p.layout(&f), WINDOW[1]), p.top(&p.layout(&f))), (0, 0.0));
 }
 
 /// A result of Ctrl+F (#425): far down the column, it comes to the middle of the window; already

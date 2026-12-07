@@ -133,6 +133,9 @@ impl App {
                     // The keys of the viewer: listed while the button is pointed at, or until it is
                     // clicked again.
                     let ([keys, layers, copy], zoom_asked) = status.inner;
+                    // The arrows and the field of a PDF's page in the bar.
+                    #[cfg(feature = "pdf")]
+                    self.pdf_page_asked(ctx);
                     if zoom_asked.is_some() {
                         self.zoom_bar.ask = zoom_asked;
                     }

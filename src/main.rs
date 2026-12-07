@@ -219,6 +219,8 @@ mod pdf_find;
 #[cfg(feature = "pdf")]
 mod pdf_find_view;
 #[cfg(feature = "pdf")]
+mod pdf_page;
+#[cfg(feature = "pdf")]
 mod pdf_select;
 #[cfg(feature = "pdf")]
 mod pdf_select_view;

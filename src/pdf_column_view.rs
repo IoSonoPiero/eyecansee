@@ -65,7 +65,6 @@ impl App {
         // The zoom of this pass may have made the pages wider than the window, or no longer.
         f.window = column::window(size, place.layout(&f).wide(f.window[0]));
         let window = f.window;
-        open.wide = window[1] < size[1];
         let view = egui::Rect::from_min_size(rect.min, window.into());
         if let Some(mv) = scroll_bars(ui, rect, &place.layout(&f), &place, window) {
             place.go(&f, mv);

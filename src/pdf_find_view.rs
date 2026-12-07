@@ -2,7 +2,7 @@
 //! Shift+Enter, Esc, what was found painted over the pages and the result shown brought into view.
 //! The box is small and stays as it is whatever it says (`find_box`; Piero, 7/12: it was too wide,
 //! it grew and shrank as its text changed, and the message of a scan could not be read).
-//! Called from the bar of the PDF (`pdf_view::pdf_bar`), its keys (`pdf_keys`), the keyboard
+//! Called from the viewer (`viewer`, over the pages), the PDF's keys (`pdf_keys`), the keyboard
 //! before egui (`input_hook`), the column (`pdf_column_view`) and the Keys list ("Now",
 //! `keys_list`). The logic is in `pdf_find.rs`.
 //!

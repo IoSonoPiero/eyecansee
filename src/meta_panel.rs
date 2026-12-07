@@ -258,14 +258,17 @@ impl App {
         });
     }
 
-    /// The frame or page shown of the open file, for the status bar: an animation's, a TIFF's or
-    /// a PDF's (#396).
-    fn place_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
+    /// The frame or page shown of the open file, in the status bar: of a PDF with the arrows and
+    /// the number to type over (`pdf_page`, #396); an animation's or a TIFF's as a text.
+    fn place_status(&self, ui: &mut Ui, path: &str) {
         #[cfg(feature = "pdf")]
-        if let Some(place) = self.pdf_status(path) {
-            return Some(place);
+        if self.pdf_page_status(ui, path) {
+            return;
         }
-        self.frames_status(path)
+        if let Some((id, place)) = self.frames_status(path) {
+            ui.separator();
+            crate::frames_view::counter(ui, &self.i18n, id, place, egui::RichText::new);
+        }
     }
 
     /// The size in the viewer's status bar: of a PDF the page shown, in millimetres (#396; not the
@@ -333,10 +336,7 @@ impl App {
                 ui.separator();
                 ui.label(self.size_text(&f.path, size));
                 zoom_on = true;
-                if let Some((id, place)) = self.place_status(&f.path) {
-                    ui.separator();
-                    crate::frames_view::counter(ui, &self.i18n, id, place, egui::RichText::new);
-                }
+                self.place_status(ui, &f.path);
             }
             if let Some([w, h]) = self.video_size() {
                 ui.separator();

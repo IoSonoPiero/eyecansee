@@ -53,8 +53,7 @@ const MM: f32 = 25.4 / 72.0;
 /// and grab (24 was hardly seen, Piero 7/12).
 const THUMB: f32 = 48.0;
 /// Screen points at the window's top and bottom where a result of Ctrl+F is not left
-/// (`Move::Show`): the box of the search covers the top (two rows, `pdf_find_view::find_box`), the
-/// bar of the pages the bottom.
+/// (`Move::Show`): the box of the search covers the top (two rows, `pdf_find_view::find_box`).
 pub(crate) const SHOW_MARGIN: f32 = 88.0;
 
 /// The pages of a PDF: their sizes in PDF points.
@@ -274,20 +273,23 @@ pub(crate) struct Place {
     pub(crate) into: f32,
     /// PDF points from the middle of the column to the window's middle.
     pub(crate) x: f32,
-    /// The page Page Down, Page Up, Home, End or the bar's arrows went to: the page shown while
-    /// it is on screen, also at the end of the column, where the window cannot bring it to the top.
+    /// The page Page Down, Page Up, Home, End, the status bar's arrows or its field went to: the
+    /// page shown while it is on screen, also at the end of the column, where the window cannot
+    /// bring it to the top.
     pub(crate) aim: Option<usize>,
 }
 
 /// What moves the view (`Place::go`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Move {
-    /// Page Down (1) and Page Up (-1), and the bar's arrows: the start of the page after or before
-    /// the one shown (choices 4 and 5); past the last page the end of the column (choice 1).
+    /// Page Down (1) and Page Up (-1), and the status bar's arrows: the start of the page after or
+    /// before the one shown (choices 4 and 5); past the last page the end of the column (choice 1).
     Page(i32),
     /// Home and End: the first page, the last (choice 6).
     First,
     Last,
+    /// The page typed in the status bar (from 0; past the last, the last): its start.
+    To(usize),
     /// Down (1) and Up (-1): a tenth of the window (choice 7).
     Arrow(i32),
     /// The wheel, two fingers on a touchpad, dragging: screen points, positive down and right.
@@ -396,8 +398,12 @@ impl Place {
                 self.set_top(&l, y, height);
                 self.aim = Some(to);
             }
-            Move::First | Move::Last => {
-                let to = if mv == Move::First { 0 } else { page(last) };
+            Move::First | Move::Last | Move::To(_) => {
+                let to = match mv {
+                    Move::First => 0,
+                    Move::To(to) => page(to as i64),
+                    _ => page(last),
+                };
                 self.set_top(&l, l.start_of(to), height);
                 self.aim = Some(to);
             }
@@ -412,8 +418,8 @@ impl Place {
         }
     }
 
-    /// `Move::Show`: the box in sight, clear of the box of Ctrl+F at the window's top and of the
-    /// bar of the pages at its bottom (`SHOW_MARGIN`); otherwise brought to the middle.
+    /// `Move::Show`: the box in sight, clear of the box of Ctrl+F at the window's top
+    /// (`SHOW_MARGIN`, as far from the bottom too); otherwise brought to the middle.
     fn show(&mut self, l: &Layout, page: usize, rect: [f32; 4], [width, height]: [f32; 2]) {
         let Some(&page_top) = l.tops.get(page) else { return };
         let (y0, y1) = (page_top + rect[1] * l.scale, page_top + rect[3] * l.scale);

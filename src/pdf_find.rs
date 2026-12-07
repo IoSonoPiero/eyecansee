@@ -58,8 +58,9 @@ pub(crate) struct Find {
     /// selected (`select`, Ctrl+F).
     pub(crate) focus: bool,
     pub(crate) select: bool,
-    /// Esc closed the box and has not been let go: its repeats are not the viewer's (they would
-    /// close it, `window_close::on_esc`).
+    /// Esc closed the box, or left the field of the page in the status bar (`pdf_page`), and has
+    /// not been let go: its repeats are not the viewer's (they would close it,
+    /// `window_close::on_esc`).
     pub(crate) esc_held: bool,
 }
 

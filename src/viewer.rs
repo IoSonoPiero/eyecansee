@@ -403,8 +403,9 @@ impl App {
                 self.zoom_view(ui, &response, &tex, current, held);
             }
             self.frames_bar(ui, rect);
+            // Ctrl+F's box on a PDF (#425); its page is in the status bar (`pdf_page`).
             #[cfg(feature = "pdf")]
-            self.pdf_bar(ui, rect);
+            self.pdf_find_box(ui, rect);
             self.motion_bar(ui, rect);
             self.pano_bar(ui, rect);
             // On a PDF's text a double click selects a word (#425), it is not the viewer's.
