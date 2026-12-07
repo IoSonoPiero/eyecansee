@@ -513,6 +513,19 @@ mod tests {
 
     /// What a move left in its folders (#194): counted and named as the names left out, in one
     /// window with them when both happened.
+    /// MNT (#424, Piero, 7/12): a move stopped by `error-move-not-told` stops before anything is
+    /// moved, deleted or made (`transfer::checked`), so nothing is counted ("N of M"): where it
+    /// went, then what stopped it, in two lines; in Italian and English.
+    #[test]
+    fn a_move_not_told_says_nothing_moved() {
+        let p = crate::transfer::Progress::default();
+        let not_told = ("error-move-not-told", "a.jpg".to_string());
+        let it = super::stopped_lines(&crate::i18n::I18n::new("it"), true, "/arrivo/", &not_told, &p);
+        assert_eq!(plain(&it), "In /arrivo/\nSpostamento fermato prima di copiare a.jpg: è rimasto dove era.\nEyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.");
+        let en = super::stopped_lines(&crate::i18n::I18n::new("en"), true, "/in/", &not_told, &p);
+        assert_eq!(plain(&en), "To /in/\nMove stopped before copying a.jpg: it stayed where it was.\nEyeCanSee could not tell whether the item to replace and the original were the same.");
+    }
+
     #[test]
     fn left_by_a_move_told() {
         let one = end("it", true, "/arrivo/", Ok(()), [&[], &[], &["DCIM/Camera/late.jpg"]], &[]).unwrap();

@@ -461,8 +461,8 @@ error-phone-full = Il telefono non ha accettato il file: la memoria è piena, op
 error-phone-space = Non c'è abbastanza spazio libero sul telefono per **{ $detail }**.
 error-move-same-item = Spostamento fermato: nella destinazione c'è già **{ $detail }**, ed è lo stesso elemento, raggiunto da un altro indirizzo o da un collegamento.
     È rimasto com'era.
-error-move-not-told = Spostamento fermato prima di cancellare **{ $detail }**: è stato copiato ed è rimasto anche dove era.
-    EyeCanSee non poteva sapere se l'elemento da sostituire era lo stesso.
+error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è rimasto dove era.
+    EyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.
 error-paste-inside = Una cartella non può andare dentro se stessa: **{ $detail }**
 error-cancelled = Annullato.
 error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**

@@ -417,8 +417,8 @@ transfer-links-why-moved = Links to folders stay where they were, with the folde
 notice-guide = More in the guide (F1).
 error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
     It stayed as it was.
-error-move-not-told = Move stopped before deleting **{ $detail }**: it was copied, and it also stayed where it was.
-    EyeCanSee could not tell whether the item it would replace is the same one.
+error-move-not-told = Move stopped before copying **{ $detail }**: it stayed where it was.
+    EyeCanSee could not tell whether the item to replace and the original were the same.
 error-paste-inside = A folder cannot go inside itself: **{ $detail }**
 error-name-too-long = The name is too long for the phone: { $detail } characters, while a phone takes at most 254 (an emoji counts as two).
     Shorten it and try again; nothing was copied.
