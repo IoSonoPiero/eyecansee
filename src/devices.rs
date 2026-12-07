@@ -353,7 +353,7 @@ fn unescape_udev(s: &str) -> String {
 // ponytail: no network drives (a server that is off would block the scan) and no CD/DVD
 #[cfg(windows)]
 fn drives() -> Vec<Device> {
-    use windows_sys::Win32::Storage::FileSystem::{BusTypeMmc, BusTypeSd, BusTypeUsb, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
     const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_FIXED: u32 = 3;
     const DRIVE_RAMDISK: u32 = 6;
@@ -393,11 +393,40 @@ fn drives() -> Vec<Device> {
         let label = String::from_utf16_lossy(&label[..len]);
         // Like File Explorer: "Backup (D:)", just "D:" without a label.
         let name = if label.is_empty() { format!("{letter}:") } else { format!("{label} ({letter}:)") };
-        let external = kind == DRIVE_REMOVABLE
-            || (kind == DRIVE_FIXED && drive_bus(letter).is_some_and(|b| [BusTypeUsb, BusTypeSd, BusTypeMmc].contains(&b)));
+        let disk = if kind == DRIVE_FIXED { drive_disk(letter) } else { None };
+        let external = drive_external(kind == DRIVE_REMOVABLE, kind == DRIVE_FIXED, disk);
         drives.push(Device { name, path: root, phone: false, serial: None, block: None, internal: !external });
     }
     drives
+}
+
+/// The bus of the disk under a Windows drive, as `IOCTL_STORAGE_QUERY_PROPERTY` tells it
+/// (`STORAGE_BUS_TYPE`); only the buses that decide whether the drive is external.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Bus {
+    Usb,
+    Sd,
+    Mmc,
+    Other,
+}
+
+/// The disk under a Windows drive: its bus, and whether its media can be taken out
+/// (`STORAGE_DEVICE_DESCRIPTOR.RemovableMedia`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct DriveDisk {
+    bus: Bus,
+    removable_media: bool,
+}
+
+/// Is a Windows drive external? `removable` and `fixed` are its kind (`GetDriveTypeW`), `disk`
+/// what the disk under it tells (`None` if it does not answer). External: removable drives (USB
+/// sticks, cards) and fixed ones on USB, SD or MMC, like USB SSDs that Windows considers fixed.
+// On Linux only its test uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drive_external(removable: bool, fixed: bool, disk: Option<DriveDisk>) -> bool {
+    removable || (fixed && disk.is_some_and(|d| matches!(d.bus, Bus::Usb | Bus::Sd | Bus::Mmc)))
 }
 
 /// "C:" as Windows APIs take it: UTF-16 ending in a zero.
@@ -406,11 +435,14 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-/// Bus of the disk holding the drive; opened without access rights, enough for the query.
+/// The disk holding the drive (bus and removable media); opened without access rights, enough
+/// for the query.
 #[cfg(windows)]
-fn drive_bus(letter: char) -> Option<windows_sys::Win32::Storage::FileSystem::STORAGE_BUS_TYPE> {
+fn drive_disk(letter: char) -> Option<DriveDisk> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Ioctl::{
         IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
@@ -450,7 +482,16 @@ fn drive_bus(letter: char) -> Option<windows_sys::Win32::Storage::FileSystem::ST
             std::ptr::null_mut(),
         );
         CloseHandle(handle);
-        (ok != 0).then_some(desc.BusType)
+        if ok == 0 {
+            return None;
+        }
+        let bus = match desc.BusType {
+            BusTypeUsb => Bus::Usb,
+            BusTypeSd => Bus::Sd,
+            BusTypeMmc => Bus::Mmc,
+            _ => Bus::Other,
+        };
+        Some(DriveDisk { bus, removable_media: desc.RemovableMedia })
     }
 }
 
