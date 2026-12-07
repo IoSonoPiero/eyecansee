@@ -494,12 +494,10 @@ fn drive_disk(letter: char) -> Option<DriveDisk> {
         if ok == 0 {
             return None;
         }
-        let bus = match desc.BusType {
-            BusTypeUsb => Bus::Usb,
-            BusTypeSd => Bus::Sd,
-            BusTypeMmc => Bus::Mmc,
-            _ => Bus::Other,
-        };
+        let bus = [(BusTypeUsb, Bus::Usb), (BusTypeSd, Bus::Sd), (BusTypeMmc, Bus::Mmc)]
+            .into_iter()
+            .find(|&(kind, _)| kind == desc.BusType)
+            .map_or(Bus::Other, |(_, bus)| bus);
         Some(DriveDisk { bus, removable_media: desc.RemovableMedia })
     }
 }
