@@ -94,13 +94,8 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
         out.extend(values.into_iter().flat_map(long));
         at
     };
-    let dms = |v: f64| {
-        let v = v.abs();
-        let (d, m) = (v.trunc(), (v.fract() * 60.0).trunc());
-        let s = ((v * 3600.0 - d * 3600.0 - m * 60.0) * 1000.0).round().max(0.0);
-        vec![d as u32, 1, m as u32, 1, s as u32, 1000]
-    };
-    let (lat_at, lon_at) = (data(dms(lat)), data(dms(lon)));
+    let degrees = |v: f64| dms(v).into_iter().flat_map(|(n, d)| [n, d]).collect();
+    let (lat_at, lon_at) = (data(degrees(lat)), data(degrees(lon)));
     let alt_at = alt.map(|a| data(vec![(a.abs() * 100.0).round() as u32, 100]));
     let entry = |tag: u16, ty: u16, count: u32, value: [u8; 4]| [&short(tag)[..], &short(ty), &long(count), &value].concat();
     let side = |v: f64, plus: u8, minus: u8| [if v < 0.0 { minus } else { plus }, 0, 0, 0];
@@ -138,6 +133,15 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Degrees, minutes and seconds of `v` (its side apart) as EXIF writes them, each a numerator
+/// and a denominator: seconds in thousandths. `raw_meta::placed` writes them so too.
+pub(crate) fn dms(v: f64) -> [(u32, u32); 3] {
+    let v = v.abs();
+    let (d, m) = (v.trunc(), (v.fract() * 60.0).trunc());
+    let s = ((v * 3600.0 - d * 3600.0 - m * 60.0) * 1000.0).round().max(0.0);
+    [(d as u32, 1), (m as u32, 1), (s as u32, 1000)]
 }
 
 /// The place of the XMP of a `sidecar`, as `placed` takes it; `None` without a position.

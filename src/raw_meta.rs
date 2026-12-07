@@ -75,12 +75,7 @@ pub fn read_placed(bytes: &[u8], place: Option<Place>) -> Option<RawMeta> {
 fn placed(fields: &mut Vec<Field>, ((lat, lon), alt): Place) {
     let gone = |t: Tag| [Tag::GPSLatitude, Tag::GPSLatitudeRef, Tag::GPSLongitude, Tag::GPSLongitudeRef].contains(&t) || (alt.is_some() && [Tag::GPSAltitude, Tag::GPSAltitudeRef].contains(&t));
     fields.retain(|f| !gone(f.tag));
-    let dms = |v: f64| {
-        let v = v.abs();
-        let (d, m) = (v.trunc(), (v.fract() * 60.0).trunc());
-        let s = ((v * 3600.0 - d * 3600.0 - m * 60.0) * 1000.0).round().max(0.0);
-        Value::Rational(vec![Rational { num: d as u32, denom: 1 }, Rational { num: m as u32, denom: 1 }, Rational { num: s as u32, denom: 1000 }])
-    };
+    let dms = |v: f64| Value::Rational(crate::exif_place::dms(v).map(|(num, denom)| Rational { num, denom }).to_vec());
     let side = |v: f64, plus: &str, minus: &str| Value::Ascii(vec![if v < 0.0 { minus } else { plus }.as_bytes().to_vec()]);
     fields.extend([
         field(Tag::GPSLatitudeRef, side(lat, "N", "S")),
