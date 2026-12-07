@@ -12,8 +12,9 @@ use crate::settings::{AfterSave, Graphics, RemoteDelete, Settings, SmoothFilter,
 const PAGE: f32 = 572.0;
 const GAP: f32 = 14.0;
 /// Its height, the column of the tabs' (taller than the longest tab, General, since Diagnostics
-/// came, #189), the same for every tab: changing tab does not resize the window.
-pub(crate) const OPTIONS_HEIGHT: f32 = 357.0;
+/// came, #189), the same for every tab: changing tab does not resize the window. 357 points, a row
+/// more with the PDFs' tab.
+pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + if cfg!(feature = "pdf") { crate::options_tabs::ONE_MORE } else { 0.0 };
 
 impl App {
     /// Every change is saved immediately.
@@ -51,6 +52,8 @@ impl App {
                         OptTab::General => make_default = general_tab(ui, s, i18n, languages),
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
+                        #[cfg(feature = "pdf")]
+                        OptTab::Pdf => pdf_tab(ui, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -378,6 +381,13 @@ fn look_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     }
 }
 
+/// All that is of the PDFs (Piero, 7/12): today that the wheel always scrolls their pages (PDF35,
+/// choice 9), once under the wheel of the Viewer tab.
+#[cfg(feature = "pdf")]
+fn pdf_tab(ui: &mut egui::Ui, i18n: &I18n) {
+    ui.weak(i18n.t("opt-wheel-pdf"));
+}
+
 fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let t = |id| i18n.t(id);
     ui.checkbox(&mut s.wrap_around, t("opt-wrap-around")).on_hover_text(t("opt-wrap-around-hint"));
@@ -387,9 +397,6 @@ fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.label(t("opt-wheel")).on_hover_text(&wheel_hint);
     ui.radio_value(&mut s.wheel_zoom, true, t("opt-wheel-zoom")).on_hover_text(&wheel_hint);
     ui.radio_value(&mut s.wheel_zoom, false, t("opt-wheel-next")).on_hover_text(&wheel_hint);
-    // The wheel always scrolls a PDF's pages (PDF35, choice 9).
-    #[cfg(feature = "pdf")]
-    ui.weak(t("opt-wheel-pdf"));
     ui.add_space(6.0);
     let double_hint = t("opt-double-hint");
     ui.label(t("opt-double")).on_hover_text(&double_hint);
@@ -752,7 +759,11 @@ mod tests {
         }
         let mut h = options("opt-round");
         // Every page: its first and last controls differ (lists, fields, buttons greyed out).
-        for tab in [OptTab::General, OptTab::Look, OptTab::Viewer, OptTab::Slideshow, OptTab::Video, OptTab::Editor, OptTab::Resize, OptTab::Deleting, OptTab::Thumbnails, OptTab::Diagnostics, OptTab::Addons] {
+        #[allow(unused_mut)]
+        let mut tabs = vec![OptTab::General, OptTab::Look, OptTab::Viewer, OptTab::Slideshow, OptTab::Video, OptTab::Editor, OptTab::Resize, OptTab::Deleting, OptTab::Thumbnails, OptTab::Diagnostics, OptTab::Addons];
+        #[cfg(feature = "pdf")]
+        tabs.push(OptTab::Pdf);
+        for tab in tabs {
             h.app.options_tab = tab;
             h.blur();
             crate::audit_family_1::focus_stays_in_window(&mut h);

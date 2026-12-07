@@ -911,6 +911,7 @@ opt-remote-delete-permanent = Elimina definitivamente
 opt-tab-general = Generale
 opt-tab-look = Aspetto
 opt-tab-viewer = Visore
+opt-tab-pdf = PDF
 opt-tab-deleting = Eliminazione
 opt-tab-thumbnails = Miniature
 opt-tab-addons = Componenti aggiuntivi

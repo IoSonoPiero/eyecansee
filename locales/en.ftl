@@ -913,6 +913,7 @@ opt-remote-delete-permanent = Delete for good
 opt-tab-general = General
 opt-tab-look = Look
 opt-tab-viewer = Viewer
+opt-tab-pdf = PDF
 opt-tab-deleting = Deleting
 opt-tab-thumbnails = Thumbnails
 opt-tab-addons = Add-ons
