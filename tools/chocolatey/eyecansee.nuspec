@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>eyecansee</id>
+    <version>0.78.0</version>
+    <packageSourceUrl>https://github.com/IoSonoPiero/eyecansee/tree/main/tools/chocolatey</packageSourceUrl>
+    <owners>IoSonoPiero</owners>
+    <title>EyeCanSee</title>
+    <authors>Pierluigi Montinaro</authors>
+    <projectUrl>https://eyecansee.app/</projectUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/IoSonoPiero/eyecansee@v0.78.0/assets/eyecansee.png</iconUrl>
+    <copyright>2026 Pierluigi Montinaro</copyright>
+    <licenseUrl>https://github.com/IoSonoPiero/eyecansee/blob/v0.78.0/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/IoSonoPiero/eyecansee</projectSourceUrl>
+    <docsUrl>https://github.com/IoSonoPiero/eyecansee#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/IoSonoPiero/eyecansee/issues</bugTrackerUrl>
+    <tags>eyecansee image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
+    <summary>Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor.</summary>
+    <description><![CDATA[EyeCanSee is a viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate copies and converts them to other formats. The editor annotates images and covers private data in them. Free and open source (GPL-3.0-or-later).
+
+- No import and no database: you open a folder and the photos are there.
+- Folders, disks, SFTP and FTP servers and Android phones are browsed the same way.
+- Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
+- Photo and video conversion, on the graphics card when it can.
+- An image editor to annotate images and cover private data, also on phones and servers.
+- An illustrated guide inside the program: F1 opens the page of what is on screen.
+
+Almost all of EyeCanSee is written with Claude Code, an AI coding agent, on the author's instructions: see "Use of AI" in the README.
+
+### Package notes
+
+- The package downloads the official installer from the GitHub release, checks its SHA-256 and installs EyeCanSee silently for all users in `C:\Program Files\EyeCanSee`.
+- The installer adds a Start menu entry, a desktop shortcut and "Open with" entries for images and videos; the default programs stay as they are. Without the desktop shortcut: `choco install eyecansee --install-arguments="'/MERGETASKS=!desktopicon'"`
+- The video engine, FFmpeg and the CAD engine are optional components that EyeCanSee downloads from GitHub only when asked. Uninstalling removes them; settings (`%APPDATA%\EyeCanSee`) and thumbnails (`%LOCALAPPDATA%\EyeCanSee`) stay.
+- EyeCanSee can also check for updates by itself (it can be turned off in Options); `choco upgrade eyecansee` keeps the package up to date.
+]]></description>
+    <releaseNotes>https://github.com/IoSonoPiero/eyecansee/releases/tag/v0.78.0</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
