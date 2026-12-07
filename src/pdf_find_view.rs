@@ -1,5 +1,7 @@
 //! Ctrl+F in a PDF in the viewer (PDF22, #425): its box at the top right of the viewer, Enter and
 //! Shift+Enter, Esc, what was found painted over the pages and the result shown brought into view.
+//! The box is small and stays as it is whatever it says (`find_box`; Piero, 7/12: it was too wide,
+//! it grew and shrank as its text changed, and the message of a scan could not be read).
 //! Called from the bar of the PDF (`pdf_view::pdf_bar`), its keys (`pdf_keys`), the keyboard
 //! before egui (`input_hook`), the column (`pdf_column_view`) and the Keys list ("Now",
 //! `keys_list`). The logic is in `pdf_find.rs`.
@@ -34,6 +36,19 @@ pub(crate) const CLOSE: &str = "pdf-find-close";
 const HIT: Color32 = Color32::from_rgba_premultiplied(110, 95, 0, 110);
 const SHOWN: Color32 = Color32::from_rgba_premultiplied(170, 80, 0, 170);
 
+/// The box: its width (narrower, down to `NARROWEST`, only in a window without the room), the
+/// room around its rows, how far it is from the viewer's top and from its scroll bar, the room
+/// between its controls and its rows, the side of its buttons (and the height of its field), the
+/// side of the lens in the field and the height of the line under the field.
+const WIDTH: f32 = 300.0;
+const NARROWEST: f32 = 180.0;
+const MARGIN: f32 = 8.0;
+const EDGE: f32 = 10.0;
+const GAP: f32 = 4.0;
+const BUTTON: f32 = 26.0;
+const LENS: f32 = 14.0;
+const LINE: f32 = 2.0;
+
 /// The id of the box's field.
 pub(crate) fn field_id() -> egui::Id {
     egui::Id::unique("pdf-find-field")
@@ -50,6 +65,8 @@ struct Clicked {
 /// What the box shows in a pass: taken from the search by `Shown::of`, drawn by `find_box`.
 struct Shown {
     said: Said,
+    /// While the search goes through the pages: how much of the document it has looked through.
+    progress: Option<f32>,
     /// The field takes the keyboard in this pass, with all its text selected (`select`).
     focus: bool,
     select: bool,
@@ -58,8 +75,32 @@ struct Shown {
 impl Shown {
     /// What the box shows of `find` in this pass; the keyboard it asked for is given once.
     fn of(find: &mut Find) -> Self {
-        Shown { said: find.said(), focus: std::mem::take(&mut find.focus), select: std::mem::take(&mut find.select) }
+        Shown { said: find.said(), progress: find.progress(), focus: std::mem::take(&mut find.focus), select: std::mem::take(&mut find.select) }
     }
+
+    /// The box saying `said`, for the tests of where it is drawn.
+    #[cfg(test)]
+    fn saying(said: Said) -> Self {
+        let progress = matches!(said, Said::Searching { .. } | Said::Count { searching: true, .. }).then_some(0.4);
+        Shown { said, progress, focus: false, select: false }
+    }
+}
+
+/// Where the box and its controls were drawn in the last pass, for the tests: they stay still
+/// whatever the box says (Piero, 7/12).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placed {
+    whole: egui::Rect,
+    field: egui::Rect,
+    prev: egui::Rect,
+    next: egui::Rect,
+    close: egui::Rect,
+}
+
+#[cfg(test)]
+thread_local! {
+    static PLACED: std::cell::Cell<Option<Placed>> = const { std::cell::Cell::new(None) };
 }
 
 impl App {
@@ -233,18 +274,43 @@ impl App {
     }
 }
 
-/// The box at the top right of the viewer's rectangle `view`, with `query` in its field.
+/// The box at the top right of the viewer's rectangle `view`, with `query` in its field: always as
+/// wide (`WIDTH`; narrower only in a window without the room) and, but for the message of a
+/// document without text, as tall, whatever it says: the field and its buttons in a row, a line as
+/// wide as the box, and under it a row of its own for what the box says, each text whole.
 fn find_box(ctx: &egui::Context, view: egui::Rect, i18n: &I18n, query: &mut String, shown: &Shown) -> Clicked {
-    let pos = egui::pos2(view.right() - crate::pdf_column::BAR - 10.0, view.top() + 10.0);
-    let area = egui::Area::new(egui::Id::unique("pdf-find")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(pos).constrain_to(view);
-    area.show(ctx, |ui| egui::Frame::popup(ui.style()).show(ui, |ui| find_row(ui, i18n, query, shown)).inner).inner
+    let right = view.right() - crate::pdf_column::BAR - EDGE;
+    let width = WIDTH.min(right - view.left() - EDGE - 2.0 * MARGIN).max(NARROWEST);
+    let area = egui::Area::new(egui::Id::unique("pdf-find")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(egui::pos2(right, view.top() + EDGE)).constrain_to(view);
+    let drawn = area.show(ctx, |ui| {
+        // Over the viewer, dark in both themes.
+        crate::theme::on_dark(ui);
+        let frame = egui::Frame::popup(ui.style()).inner_margin(MARGIN);
+        frame.show(ui, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+            ui.spacing_mut().button_padding = egui::Vec2::splat((BUTTON - icons::ICON) / 2.0);
+            let clicked = find_row(ui, i18n, query, shown);
+            progress_line(ui, shown.progress);
+            says(ui, i18n, shown.said);
+            clicked
+        })
+        .inner
+    });
+    #[cfg(test)]
+    PLACED.with(|p| p.set(p.get().map(|placed| Placed { whole: drawn.response.rect, ..placed })));
+    drawn.inner
 }
 
-/// The box's row: the field, what it says, the arrows to the previous and the next result, ✕.
+/// The box's first row: the field, as wide as what the buttons leave, the arrows to the previous
+/// and the next result, ✕.
 fn find_row(ui: &mut egui::Ui, i18n: &I18n, query: &mut String, shown: &Shown) -> Clicked {
     let mut clicked = Clicked::default();
     ui.horizontal(|ui| {
-        let field = ui.add(egui::TextEdit::singleline(query).id(field_id()).hint_text(i18n.t(HINT)).desired_width(220.0));
+        let size = egui::vec2(ui.available_width() - 3.0 * (BUTTON + GAP), BUTTON);
+        let lens = icons::line_in(ui.ctx(), Line::Lens, LENS, ui.visuals().weak_text_color());
+        let edit = egui::TextEdit::singleline(query).id(field_id()).hint_text(i18n.t(HINT)).prefix(lens);
+        let field = ui.add_sized(size, edit.desired_width(f32::INFINITY).align(egui::Align2::LEFT_CENTER));
         if shown.focus {
             field.request_focus();
         }
@@ -253,41 +319,63 @@ fn find_row(ui: &mut egui::Ui, i18n: &I18n, query: &mut String, shown: &Shown) -
         }
         clicked.changed = field.changed();
         let found = matches!(shown.said, Said::Count { .. } | Said::Stopped { total: 1.., .. });
-        match shown.said {
-            Said::Nothing => {}
-            Said::Searching { page, pages } => {
-                ui.label(i18n.t_args(SEARCHING, &[("page", &page.to_string()), ("pages", &pages.to_string())]));
-                ui.spinner();
-            }
-            Said::Count { n, total, searching } => {
-                crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
-                if searching {
-                    ui.spinner();
-                }
-            }
-            Said::NoResults => {
-                ui.label(i18n.t(NONE));
-            }
-            Said::Stopped { n, total } => {
-                if total > 0 {
-                    crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
-                }
-                ui.label(i18n.t(STOPPED));
-            }
-            Said::NoText => {
-                ui.label(i18n.t(crate::pdf_select_view::NO_TEXT));
-            }
-            Said::OldEngine => {
-                ui.label(i18n.t(crate::pdf_select_view::OLD_ENGINE));
-            }
-        }
-        let prev = ui.add_enabled(found, icons::button(ui, Line::ChevronUp)).on_hover_text(i18n.t(PREV));
-        let next = ui.add_enabled(found, icons::button(ui, Line::Down)).on_hover_text(i18n.t(NEXT));
-        let close = ui.add(icons::small(ui, Line::Close)).on_hover_text(i18n.t(CLOSE));
+        let prev = ui.add_enabled(found, tool(ui, Line::ChevronUp)).on_hover_text(i18n.t(PREV));
+        let next = ui.add_enabled(found, tool(ui, Line::Down)).on_hover_text(i18n.t(NEXT));
+        let close = ui.add(tool(ui, Line::Close)).on_hover_text(i18n.t(CLOSE));
+        #[cfg(test)]
+        PLACED.with(|p| p.set(Some(Placed { whole: egui::Rect::NOTHING, field: field.rect, prev: prev.rect, next: next.rect, close: close.rect })));
         clicked.step = i32::from(next.clicked()) - i32::from(prev.clicked());
         clicked.close = close.clicked();
     });
     clicked
+}
+
+/// A button of the box: a line icon, framed only under the pointer.
+fn tool(ui: &egui::Ui, icon: Line) -> egui::Button<'static> {
+    egui::Button::image(icons::line(ui, icon, icons::ICON)).frame_when_inactive(false).min_size(egui::Vec2::splat(BUTTON))
+}
+
+/// The line under the field, as wide as the box: while the search goes through the pages, the part
+/// of the document it has looked through (`progress`, 0 to 1) in the accent colour.
+fn progress_line(ui: &mut egui::Ui, progress: Option<f32>) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), LINE), egui::Sense::hover());
+    let v = ui.visuals();
+    ui.painter().rect_filled(rect, LINE / 2.0, v.widgets.noninteractive.bg_stroke.color);
+    if let Some(done) = progress {
+        // A piece from the start: the search is seen going before its first block is back.
+        let part = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * done.clamp(0.04, 1.0), LINE));
+        ui.painter().rect_filled(part, LINE / 2.0, crate::theme::accent(v));
+    }
+}
+
+/// The box's last row, what it says, in a room as wide as the box and one line tall also when it
+/// says nothing: the count, the pages looked through (fainter), no results (in the colour of a
+/// warning). A text wider than the box goes on to the next line, as the messages of a document
+/// without text, of an engine that cannot read the text and of a search stopped, each with its
+/// triangle: nothing is cut. A search stopped after some results says their count above it.
+fn says(ui: &mut egui::Ui, i18n: &I18n, said: Said) {
+    let count = |n: usize, total: usize| i18n.t_args(COUNT, &[("n", &n.to_string()), ("total", &total.to_string())]);
+    if let Said::Stopped { n, total: total @ 1.. } = said {
+        ui.label(egui::RichText::new(count(n, total)).color(ui.visuals().text_color()));
+    }
+    let v = ui.visuals();
+    let (text, colour) = match said {
+        Said::Nothing => (String::new(), v.text_color()),
+        Said::Searching { page, pages } => (i18n.t_args(SEARCHING, &[("page", &page.to_string()), ("pages", &pages.to_string())]), crate::theme::faint(v)),
+        Said::Count { n, total, .. } => (count(n, total), v.text_color()),
+        Said::NoResults => (i18n.t(NONE), v.warn_fg_color),
+        Said::Stopped { .. } => (i18n.t(STOPPED), v.text_color()),
+        Said::NoText => (i18n.t(crate::pdf_select_view::NO_TEXT), v.text_color()),
+        Said::OldEngine => (i18n.t(crate::pdf_select_view::OLD_ENGINE), v.text_color()),
+    };
+    let line = ui.text_style_height(&egui::TextStyle::Body);
+    ui.horizontal_top(|ui| {
+        ui.set_min_height(line);
+        if matches!(said, Said::NoText | Said::OldEngine | Said::Stopped { .. }) {
+            crate::theme::warning_icon(ui, line);
+        }
+        ui.add(egui::Label::new(egui::RichText::new(text).color(colour)).wrap());
+    });
 }
 
 /// All the text of the box selected, as Ctrl+F in a browser leaves it: typing replaces it.

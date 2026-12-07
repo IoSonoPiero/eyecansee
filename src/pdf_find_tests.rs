@@ -75,6 +75,28 @@ fn blocks_from_the_page_shown_round_to_it() {
     assert_eq!(f.hits_on(50).count(), 0);
 }
 
+/// How much of the document the search has looked through, for the line under the field: it grows
+/// with each block, past the last page and round from the first one too, and is no more once the
+/// search is done, with nothing typed, or in a document without text.
+#[test]
+fn the_progress_of_the_search() {
+    let mut f = Find::default();
+    f.open_on("a.pdf", 100);
+    assert_eq!(f.progress(), None, "nothing typed");
+    f.typed("x", 70);
+    let mut seen = vec![f.progress().unwrap()];
+    while let Some(ask) = f.ask() {
+        assert!(f.got(&ask, &answer(&ask, 100, 25, |_| 0), size));
+        seen.extend(f.progress());
+    }
+    assert_eq!(seen, [0.0, 0.25, 0.3, 0.55, 0.8], "from page 71 to the end, then from the first page");
+    assert_eq!((f.progress(), f.said()), (None, Said::NoResults), "done");
+    f.typed("y", 0);
+    assert_eq!(f.progress(), Some(0.0));
+    f.old_engine();
+    assert_eq!(f.progress(), None, "no text");
+}
+
 /// The count grows as the blocks come; from the first page, one round only; only results before
 /// the page shown: the first of the document.
 #[test]

@@ -1,12 +1,13 @@
 //! Ctrl+F in the viewer of a PDF (#425), the whole app without a screen: with the stand-in engine,
-//! and `#[ignore]` with the engine 1.2.
+//! and `#[ignore]` with the engine 1.2; and the box alone, where it is drawn whatever it says.
 
 use eframe::egui::{self, Key, Modifiers};
 
-use super::{SHOWN, field_id};
+use super::{PLACED, Placed, SHOWN, Shown, field_id, find_box};
 use crate::App;
 use crate::audit_family_1::{Harness, folder, own_folder_with};
 use crate::pdf::fake;
+use crate::i18n::I18n;
 use crate::pdf_find::Said;
 
 fn key(key: Key, pressed: bool, repeat: bool, modifiers: Modifiers) -> egui::Event {
@@ -126,8 +127,117 @@ fn ctrl_f_in_the_viewer_of_a_pdf() {
     assert!(!h.app.pdf.find.open, "the box stayed open on a picture");
 }
 
-/// An engine before 1.2: the box says the engine cannot read the text (`pdf-text-old-engine`),
-/// not that the document may be a scan (PM.1, audit 8/12).
+/// The widest the box may be, in points: it was 420 to 780 as it said more (Piero, 7/12: too wide).
+const WIDEST: f32 = 340.0;
+
+/// One pass of the box alone in a window of `size`, `query` typed and saying `said`: where the
+/// box and its controls were drawn.
+fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said: Said) -> Placed {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut query = query.to_string();
+    PLACED.with(|p| p.set(None));
+    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+        find_box(ui.ctx(), screen, i18n, &mut query, &Shown::saying(said));
+    });
+    // No painter: the textures are dropped as handled.
+    out.textures_delta.clear();
+    PLACED.with(|p| p.get()).expect("the box drawn")
+}
+
+/// Piero, 7/12 («Si muove! le dimensioni cambiano!»): the box, its field and its buttons are in the
+/// same place and of the same size whatever the box says and whatever is typed, from the very pass
+/// in which that changes: nothing typed, the pages looked through (also 9999 of them), a count
+/// (also of 17228 and of 888888 results, with more to come or not), no results; in English and in
+/// Italian, in a wide window and in one of 700 points. It is no wider than `WIDEST` and inside the
+/// window. With the message of a document without text only its bottom is lower.
+#[test]
+fn the_box_stays_still_whatever_it_says() {
+    let count = |n, total, searching| Said::Count { n, total, searching };
+    let says = [
+        Said::Searching { page: 1, pages: 600 },
+        Said::Searching { page: 9999, pages: 9999 },
+        count(1, 5, true),
+        count(1, 5, false),
+        count(3, 17228, true),
+        count(17228, 17228, false),
+        count(888_888, 888_888, false),
+        Said::NoResults,
+        Said::Nothing,
+    ];
+    for lang in ["en", "it"] {
+        for size in [egui::vec2(1280.0, 800.0), egui::vec2(700.0, 500.0)] {
+            let (ctx, i18n) = (egui::Context::default(), I18n::new(lang));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            // The first pass of an area only measures it.
+            placed(&ctx, size, &i18n, "", Said::Nothing);
+            let first = placed(&ctx, size, &i18n, "", Said::Nothing);
+            assert!(screen.contains_rect(first.whole), "{lang} {size:?}: the box {:?} off the window", first.whole);
+            assert!(first.whole.width() <= WIDEST, "{lang} {size:?}: the box is {} points wide", first.whole.width());
+            assert!(first.whole.bottom() <= crate::pdf_column::SHOW_MARGIN, "{lang} {size:?}: a result brought into view could stay under the box, down to {}", first.whole.bottom());
+            for r in [first.field, first.prev, first.next, first.close] {
+                assert!(first.whole.contains_rect(r) && r.width() > 10.0, "{lang} {size:?}: {r:?} not in the box {:?}", first.whole);
+            }
+            for said in says {
+                for query in ["p", "pagina", "pagina pagina pagina pagina pagina pagina pagina pagina"] {
+                    assert_eq!(placed(&ctx, size, &i18n, query, said), first, "{lang} {size:?}: moved with {query:?}, saying {said:?}");
+                }
+            }
+            let scan = placed(&ctx, size, &i18n, "p", Said::NoText);
+            let top = |p: Placed| (p.whole.left(), p.whole.right(), p.whole.top(), p.field, p.prev, p.next, p.close);
+            assert_eq!(top(scan), top(first), "{lang} {size:?}: moved with the message of a document without text");
+            assert!(screen.contains_rect(scan.whole), "{lang} {size:?}: the box {:?} off the window", scan.whole);
+            assert_eq!(placed(&ctx, size, &i18n, "p", Said::NoResults), first, "{lang} {size:?}: not back after the message");
+        }
+    }
+}
+
+/// The same in the whole app, with the stand-in engine: from Ctrl+F through each letter typed, the
+/// pages looked through, the count and «No results», the box is where it was in every pass.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn typing_and_searching_do_not_move_the_box() {
+    if own_folder_with("pdf_find_view::tests::typing_and_searching_do_not_move_the_box", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, ..) = open_pdf("pdf-find-still");
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    let first = PLACED.with(|p| p.get()).expect("the box drawn");
+    // One pass with `events`: the box where it was; what it says.
+    let pass = |h: &mut Harness, events: Vec<egui::Event>| {
+        PLACED.with(|p| p.set(None));
+        h.frame(events);
+        let what = h.app.pdf.find.said();
+        assert_eq!(PLACED.with(|p| p.get()), Some(first), "the box moved, {:?} typed, saying {what:?}", h.app.pdf.find.query);
+        what
+    };
+    let mut said = std::collections::BTreeSet::new();
+    // Passes until the box says `end`, each with the box where it was.
+    let mut until = |h: &mut Harness, end: Said| {
+        let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+        loop {
+            let what = pass(h, Vec::new());
+            said.insert(format!("{:?}", std::mem::discriminant(&what)));
+            if what == end {
+                break;
+            }
+            wait.check(|| format!("the box saying {end:?}: {what:?}"));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    for letter in ["C", "A", "F", "E"] {
+        pass(&mut h, vec![egui::Event::Text(letter.into())]);
+    }
+    until(&mut h, Said::Count { n: 1, total: 5, searching: false });
+    pass(&mut h, vec![egui::Event::Text("x".into())]);
+    until(&mut h, Said::NoResults);
+    assert!(said.len() >= 2, "the box said only {said:?}");
+}
+
+/// An engine before 1.2: the box says the engine cannot read the text (`pdf-text-old-engine`), not
+/// that the document may be a scan (PM.1, audit 8/12); one message, whole: in a window of 700
+/// points too, in Italian and in English, every word of it is inside the window and inside the box,
+/// not cut short (Piero, 7/12: on a scan the message could not be read).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_pdf_without_text() {
@@ -143,10 +253,26 @@ fn a_pdf_without_text() {
     h.key_with(Key::F, Modifiers::COMMAND);
     h.frame(vec![egui::Event::Text("x".into())]);
     h.keep_painted = true;
-    h.frame(Vec::new());
-    assert_eq!(h.app.pdf.find.said(), Said::OldEngine);
-    assert!(h.visible(&h.app.i18n.t(crate::pdf_select_view::OLD_ENGINE)), "the message not shown");
-    assert!(!h.visible(&h.app.i18n.t(crate::pdf_select_view::NO_TEXT)), "not as a scan");
+    for (lang, width) in [("it", 1280.0), ("it", 700.0), ("en", 700.0), ("en", 1280.0)] {
+        (h.app.i18n, h.size) = (I18n::new(lang), egui::vec2(width, 800.0));
+        // The window resized, then the box measured and placed.
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.pdf.find.said(), Said::OldEngine);
+        let message = h.app.i18n.t(crate::pdf_select_view::OLD_ENGINE);
+        assert!(h.visible(&message), "{lang} {width}: the message not shown");
+        assert!(!h.visible(&h.app.i18n.t(crate::pdf_select_view::NO_TEXT)), "{lang} {width}: said as a scan");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, h.size);
+        let whole = PLACED.with(|p| p.get()).expect("the box drawn").whole;
+        assert!(screen.contains_rect(whole) && whole.width() <= WIDEST, "{lang} {width}: the box {whole:?}");
+        let texts = h.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(t) } else { None });
+        let drawn: Vec<_> = texts.filter(|t| t.galley.text() == message).collect();
+        assert_eq!(drawn.len(), 1, "{lang} {width}: the message drawn {} times", drawn.len());
+        let (galley, rect) = (&drawn[0].galley, drawn[0].visual_bounding_rect());
+        assert!(!galley.elided, "{lang} {width}: the message cut short");
+        assert!(screen.contains_rect(rect) && whole.contains_rect(rect), "{lang} {width}: the message at {rect:?}, the box {whole:?}");
+    }
 }
 
 /// The PDF ending in `name` of the folder open, shown in the viewer, the box open and `query`

@@ -249,6 +249,14 @@ impl Find {
         self.search.as_ref().is_some_and(|s| !s.done) && !self.no_text && !self.old_engine
     }
 
+    /// While the search goes through the pages: how much of the document it has looked through,
+    /// from 0 to 1 (from the page it started at to the end, then from the first page back to it).
+    pub(crate) fn progress(&self) -> Option<f32> {
+        let s = self.search.as_ref().filter(|s| !s.done && !self.no_text && !self.old_engine)?;
+        let looked = if s.wrapped { self.pages.saturating_sub(s.start) + s.next } else { s.next.saturating_sub(s.start) };
+        Some((looked as f32 / self.pages.max(1) as f32).min(1.0))
+    }
+
     /// The results on page `page`, each with whether it is the one shown.
     pub(crate) fn hits_on(&self, page: u32) -> impl Iterator<Item = (&Hit, bool)> {
         let s = self.search.as_ref();

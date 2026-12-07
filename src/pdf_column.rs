@@ -53,8 +53,9 @@ const MM: f32 = 25.4 / 72.0;
 /// and grab (24 was hardly seen, Piero 7/12).
 const THUMB: f32 = 48.0;
 /// Screen points at the window's top and bottom where a result of Ctrl+F is not left
-/// (`Move::Show`): the box of the search covers the top, the bar of the pages the bottom.
-const SHOW_MARGIN: f32 = 60.0;
+/// (`Move::Show`): the box of the search covers the top (two rows, `pdf_find_view::find_box`), the
+/// bar of the pages the bottom.
+pub(crate) const SHOW_MARGIN: f32 = 88.0;
 
 /// The pages of a PDF: their sizes in PDF points.
 #[derive(Clone, Debug)]
