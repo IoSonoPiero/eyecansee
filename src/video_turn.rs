@@ -44,8 +44,9 @@ pub fn turned(rotation: f64, quarters: u8) -> i32 {
 
 /// The arguments of ffmpeg: every stream copied with the new rotation, the metadata kept.
 /// `data` false leaves out the data tracks, which MP4 cannot always take as they are (as in
-/// `audio_job::strip_args`). FFmpeg 7 and later (`-display_rotation`); `old` uses the "rotate"
-/// tag of the FFmpegs before it, clockwise.
+/// `audio_job::strip_args`). FFmpeg 6.1 and later take `-display_rotation`; `old` uses the
+/// "rotate" tag of the FFmpegs before it (4.4 and 5.1), which takes the same counter-clockwise
+/// degrees from 0 to 359 (FFmpeg 4.4: "rotate=270" is read back as -90).
 pub fn args(input: &str, output: &str, rotation: i32, data: bool, old: bool) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"].map(String::from).to_vec();
     if !old {
@@ -57,7 +58,7 @@ pub fn args(input: &str, output: &str, rotation: i32, data: bool, old: bool) -> 
     }
     a.extend(["-c".into(), "copy".into()]);
     if old {
-        a.extend(["-metadata:s:v:0".into(), format!("rotate={}", (-rotation).rem_euclid(360))]);
+        a.extend(["-metadata:s:v:0".into(), format!("rotate={}", rotation.rem_euclid(360))]);
     }
     a.extend(["-map_metadata", "0", "-movflags", "+use_metadata_tags", output].map(String::from));
     a
@@ -70,14 +71,20 @@ fn read_rotation(program: &Path, file: &Path) -> Result<f64, String> {
     Ok(rotation_of(&String::from_utf8_lossy(&out.stderr)))
 }
 
+/// The tries of `write`, as `(data, old)` of `args`: the new option first, then the old tag
+/// (FFmpeg 4.4 and 5.1), each with the data tracks and then without them (FFmpeg 4.4 refuses
+/// to copy the timecode track of an MP4 into an MP4).
+const TRIES: [(bool, bool); 4] = [(true, false), (false, false), (true, true), (false, true)];
+
 /// The local `input` written into `output` turned by `quarters` clockwise quarter turns: its
 /// rotation read first, then copied with the new one; again without the data tracks, then with
-/// the old tag, when FFmpeg refuses or the new file does not have it.
+/// the old tag, with and without the data tracks, when FFmpeg refuses or the new file does not
+/// have it.
 pub fn write(program: &Path, input: &Path, output: &Path, quarters: u8, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
     let rotation = turned(read_rotation(program, input)?, quarters);
     let (from, to) = (input.to_string_lossy(), output.to_string_lossy());
     let mut r = Err(String::new());
-    for (data, old) in [(true, false), (false, false), (true, true)] {
+    for (data, old) in TRIES {
         let a = args(&from, &to, rotation, data, old);
         log!("ffmpeg {a:?}");
         r = crate::ffmpeg::run(program, &a, &progress, cancel).and_then(|()| match read_rotation(program, output) {
@@ -209,12 +216,33 @@ mod tests {
         let a = args("in.mp4", "out.mp4", -90, true, false).join(" ");
         assert!(a.contains("-display_rotation:v:0 -90 -i in.mp4 -map 0 -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
         let a = args("in.mp4", "out.mp4", -90, false, true).join(" ");
-        assert!(a.contains("-i in.mp4 -map 0 -map -0:d -c copy -metadata:s:v:0 rotate=90 -map_metadata 0"), "{a}");
+        assert!(a.contains("-i in.mp4 -map 0 -map -0:d -c copy -metadata:s:v:0 rotate=270 -map_metadata 0"), "{a}");
+        // The "rotate" tag takes the same counter-clockwise degrees (FFmpeg 4.4).
+        for (rotation, tag) in [(90, "rotate=90 "), (180, "rotate=180 "), (0, "rotate=0 ")] {
+            let a = args("in.mp4", "out.mp4", rotation, true, true).join(" ");
+            assert!(a.contains(tag), "{rotation}: {a}");
+        }
         assert!(!a.contains("display_rotation"), "{a}");
         use crate::transform::Op;
         assert!(turned_by("a.mp4", Op::Cw) && turned_by("a.webm", Op::Half) && !turned_by("a.mp4", Op::FlipH));
         assert!(!turned_by("a.avi", Op::Cw) && !turned_by("a.jpg", Op::Cw) && !turned_by("a.mp3", Op::Cw));
         assert!(holds_rotation("a.MP4") && holds_rotation("b.mov") && holds_rotation("c.webm") && !holds_rotation("d.avi"));
+    }
+
+    /// VR1: with an old FFmpeg (no `-display_rotation`) and an MP4 with a data track it refuses,
+    /// the old tag was tried only with the data tracks, so Save failed. Every way is tried, the
+    /// new option before the old tag, with the data tracks before without.
+    #[test]
+    fn every_way_is_tried() {
+        for data in [true, false] {
+            for old in [false, true] {
+                assert!(TRIES.contains(&(data, old)), "({data}, {old}) is not tried");
+            }
+        }
+        assert_eq!(TRIES.len(), 4);
+        let at = |t: (bool, bool)| TRIES.iter().position(|&x| x == t).unwrap();
+        assert!(at((false, false)) < at((true, true)), "the new option first");
+        assert!(at((true, true)) < at((false, true)) && at((true, false)) < at((false, false)), "with the data tracks first");
     }
 
     /// `cargo test video_turn_live -- --ignored --nocapture`: a clip of every container made,
