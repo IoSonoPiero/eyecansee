@@ -41,6 +41,13 @@ const QUIET: Duration = Duration::from_secs(5 * 60);
 /// when this process first saw them so.
 static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
+/// Originals of a move this process put aside (`moving_name`) and could not give their name back
+/// (`transfer::originals`), by server and path (`Store::shared_key`): theirs is no other
+/// computer's move on its way, so `Store::quiet` answers at once for them, and the next listing of
+/// their folder gives the name back instead of one 5 minutes later (`QUIET`). Each stays until
+/// its name is given back.
+static LEFT_ASIDE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
 /// Whether `file` (`key`: its server and path) was seen with the same size and date at least
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
 /// since, is remembered from `now`. Its date is never compared with this computer's clock: it is
@@ -315,16 +322,45 @@ impl Store {
                 continue;
             };
             log!("recover {path:?}: {r:?}");
+            if r.is_ok() && own.ends_with(MOVING) {
+                self.forget_aside(file);
+            }
             touched = true;
         }
         touched
     }
 
+    /// The original of a move this process put aside at `path` (`moving_name`) and could not give
+    /// its name back: remembered for `quiet` (`LEFT_ASIDE`).
+    pub(crate) fn left_aside(&self, path: &str) {
+        if let Some(key) = self.aside_key(path) {
+            log!("move: {path:?} left aside, its name given back at the next listing");
+            LEFT_ASIDE.lock().unwrap().insert(key);
+        }
+    }
+
+    /// `file`, an original a move put aside, has its name back: no longer `left_aside`.
+    fn forget_aside(&self, file: &File) {
+        if let Some(key) = self.aside_key(&file.path) {
+            LEFT_ASIDE.lock().unwrap().remove(&key);
+        }
+    }
+
+    /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its
+    /// last "/".
+    fn aside_key(&self, path: &str) -> Option<String> {
+        let file = File { path: path.trim_end_matches('/').to_string(), size: 0, modified: String::new() };
+        self.shared_key(&file, crate::devices::on_network)
+    }
+
     /// Whether a save's new file `file` may be touched: at once where only this computer writes
     /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
-    /// (`settled`).
+    /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
     fn quiet(&self, file: &File, now: Instant) -> bool {
         let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
+        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains(&k)) {
+            return true;
+        }
         let mut seen = SEEN_NEW.lock().unwrap();
         let quiet = settled(&mut seen, &key, file, now);
         if quiet {

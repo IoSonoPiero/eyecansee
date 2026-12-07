@@ -93,24 +93,74 @@ pub(super) async fn not_the_same(from: &Store, src: &str, to: &Store, dest: &str
     r
 }
 
-/// `not_the_same`, the original held.
+/// `not_the_same`, the original held. Each rename checked on the names of its folder (`renamed`):
+/// one made whose answer was lost goes on; an original that may be left under its hidden name is
+/// remembered, for the next listing of its folder to give its name back (`Store::left_aside`).
 async fn aside_and_back(from: &Store, src: &str, to: &Store, dest: &str) -> Result<(), Error> {
     let own = name(src);
-    let aside = from.rename(src, name(&crate::trash::moving_name(src))).await.map_err(|e| {
-        log!("move: {src:?} not put aside to tell it from {dest:?}: {e:?}");
-        ("error-move-not-told", own.to_string())
-    })?;
+    let hidden = crate::trash::moving_name(src);
+    let aside = match renamed(from, src, name(&hidden)).await {
+        Ok(aside) => aside,
+        Err(not) => {
+            log!("move: {src:?} not put aside to tell it from {dest:?}: {:?}", not.error);
+            if !not.read {
+                from.left_aside(&hidden);
+            }
+            return Err(not_told(own, not));
+        }
+    };
     let still = to.names(&parent(dest)).await.map(|n| n.contains(name(dest)));
     let shut = matches!(still, Ok(true)) && dest.ends_with('/') && !to.is_dir(dest).await;
-    let back = from.rename(&aside, own).await;
-    log!("move: {src:?} aside, {dest:?} still there: {still:?}, not to be entered: {shut}; back: {back:?}");
-    back?;
+    let back = renamed(from, &aside, own).await;
+    log!("move: {src:?} aside, {dest:?} still there: {still:?}, not to be entered: {shut}; back: {:?}", back.as_ref().map_err(|n| &n.error));
+    if let Err(not) = back {
+        from.left_aside(&aside);
+        return Err(not.error);
+    }
     match still {
         Ok(true) if shut && to.is_dir(dest).await => Err(("error-move-same-item", own.to_string())),
         Ok(true) => Ok(()),
         Ok(false) => Err(("error-move-same-item", own.to_string())),
         Err(e) => Err(e),
     }
+}
+
+/// A rename that answered an error and was not made, as far as the names of its folder tell
+/// (`renamed`).
+struct NotRenamed {
+    error: Error,
+    /// Whether the folder could be read: if not, where the item is cannot be told.
+    read: bool,
+}
+
+/// `path` renamed `new_name` in its folder (`Store::rename`): the new path. An error is checked on
+/// the names of the folder, read anew: a server or a phone that renamed and lost its answer (a
+/// connection closed before it; on a server tried again on a new connection, which then found
+/// nothing to rename) said an error for a rename made. The new name there and the old one gone:
+/// made.
+async fn renamed(from: &Store, path: &str, new_name: &str) -> Result<String, NotRenamed> {
+    let error = match from.rename(path, new_name).await {
+        Ok(to) => return Ok(to),
+        Err(e) => e,
+    };
+    let dir = parent(path);
+    match from.names(&dir).await {
+        Ok(names) if names.contains(new_name) && !names.contains(name(path)) => {
+            log!("move: {path:?} renamed {new_name:?}, its answer lost: {error:?}");
+            Ok(format!("{dir}{new_name}{}", if path.ends_with('/') { "/" } else { "" }))
+        }
+        Ok(_) => Err(NotRenamed { error, read: true }),
+        Err(e) => {
+            log!("move: {path:?} not renamed {new_name:?} ({error:?}), and its folder not read: {e:?}");
+            Err(NotRenamed { error, read: false })
+        }
+    }
+}
+
+/// What a move says when its original `own` could not be put aside to tell it from the item there
+/// (`aside_and_back`): it stops before anything is copied.
+fn not_told(own: &str, _not: NotRenamed) -> Error {
+    ("error-move-not-told", own.to_string())
 }
 
 /// Deletes the original `src` of an item moved between devices. `copied`: what of it was copied
