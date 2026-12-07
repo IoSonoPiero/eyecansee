@@ -115,6 +115,12 @@ pub(crate) fn load() -> Vec<Saved> {
     Files::config().load()
 }
 
+/// The saved servers as the files have them now, for a change of the server manager (#130): an
+/// error, never an empty list, when they cannot be read with this window's key.
+pub(crate) fn load_now() -> std::io::Result<Vec<Saved>> {
+    Files::config().load_now()
+}
+
 /// Every change, at once: encrypted with the master password's key when there is one,
 /// otherwise in plain text.
 pub(crate) fn save(servers: &[Saved]) -> std::io::Result<()> {
@@ -143,9 +149,7 @@ impl Files<'_> {
 
     fn load(&self) -> Vec<Saved> {
         if self.encrypted() {
-            let key = self.key.lock().unwrap().clone();
-            let plain = key.zip(self.vault.as_ref().and_then(|p| std::fs::read(p).ok())).and_then(|(k, data)| vault::open_with(&k, &data));
-            return plain.and_then(|p| serde_json::from_slice(&p).ok()).unwrap_or_default();
+            return self.open_vault().ok().and_then(|p| serde_json::from_slice(&p).ok()).unwrap_or_default();
         }
         let Some(path) = &self.plain else { return Vec::new() };
         let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
@@ -155,11 +159,40 @@ impl Files<'_> {
         })
     }
 
+    /// `load`, but an error when the encrypted file cannot be opened.
+    fn load_now(&self) -> std::io::Result<Vec<Saved>> {
+        if self.encrypted() {
+            return Ok(serde_json::from_slice(&self.open_vault()?).unwrap_or_default());
+        }
+        Ok(self.load())
+    }
+
+    /// The encrypted file opened with the key. One the key does not open was sealed by another
+    /// window with a new master password (#130): the key is let go, and the servers are locked
+    /// until the new one is typed.
+    fn open_vault(&self) -> std::io::Result<Vec<u8>> {
+        let mut key = self.key.lock().unwrap();
+        let k = key.clone().ok_or_else(locked_error)?;
+        let data = std::fs::read(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
+        vault::open_with(&k, &data).ok_or_else(|| {
+            log!("servers: the master password changed in another window, locked");
+            *key = None;
+            locked_error()
+        })
+    }
+
     fn save(&self, servers: &[Saved]) -> std::io::Result<()> {
         let text = serde_json::to_vec_pretty(servers)?;
         let key = self.key.lock().unwrap().clone();
         match key {
-            Some(key) => self.write_vault(&key, &text),
+            // Never over a file this key does not open (#130: sealed by another window).
+            Some(_) if self.encrypted() && self.open_vault().is_err() => Err(locked_error()),
+            Some(key) if self.encrypted() => self.write_vault(&key, &text),
+            // The master password removed in another window (#130): in plain text, as it chose.
+            Some(_) => {
+                *self.key.lock().unwrap() = None;
+                write_safely(self.plain.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &text, |_| true)
+            }
             None if self.encrypted() => Err(locked_error()),
             None => write_safely(self.plain.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &text, |_| true),
         }
@@ -171,7 +204,7 @@ impl Files<'_> {
         if self.locked() {
             return Err(locked_error());
         }
-        let servers = self.load();
+        let servers = self.load_now()?;
         let key = vault::new_key(password).map_err(std::io::Error::other)?;
         self.write_vault(&key, &serde_json::to_vec_pretty(&servers)?)?;
         *self.key.lock().unwrap() = Some(key);
@@ -182,7 +215,7 @@ impl Files<'_> {
         if self.locked() {
             return Err(locked_error());
         }
-        let servers = self.load();
+        let servers = self.load_now()?;
         write_safely(self.plain.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &serde_json::to_vec_pretty(&servers)?, |_| true)?;
         std::fs::remove_file(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
         *self.key.lock().unwrap() = None;
@@ -481,6 +514,38 @@ mod tests {
         assert!(removed.is_err(), "no master password while locked");
         assert_eq!(now.as_deref(), Some(&sealed[..]), "the encrypted file changed");
         assert!(!plain_made, "an empty plain list written");
+    }
+
+    /// #130: another window changes the master password. This window's key no longer opens the
+    /// file: its servers read as an error, not as an empty list; a save, or a new master password,
+    /// is refused and the file stays as the other window wrote it; the servers are locked until
+    /// the new password is typed.
+    #[test]
+    fn a_master_password_changed_in_another_window() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-vault-two-windows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let nas = Saved { name: "NAS".into(), scheme: "ftp".into(), host: "nas.lan".into(), ..Default::default() };
+        let (this_key, other_key) = (std::sync::Mutex::new(None), std::sync::Mutex::new(None));
+        let this = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &this_key };
+        let other = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &other_key };
+        this.save(std::slice::from_ref(&nas)).unwrap();
+        this.set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        *other_key.lock().unwrap() = this_key.lock().unwrap().clone();
+        other.set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        let sealed = std::fs::read(&vault).unwrap();
+        let read = this.load_now().map_err(|_| ());
+        let saved = this.save(&[]);
+        let set = this.set_password("Una-terza-frase-lunga-per-il-NAS");
+        let (now, locked) = (std::fs::read(&vault).unwrap(), this.locked());
+        let theirs = other.load();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read, Err(()), "read as an empty list");
+        assert!(saved.is_err() && set.is_err(), "written with the old key");
+        assert_eq!(now, sealed, "the other window's file changed");
+        assert!(locked, "not locked until the new password");
+        assert_eq!(theirs, vec![nas]);
     }
 
     #[test]

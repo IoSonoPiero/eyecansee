@@ -171,8 +171,7 @@ impl AddressForm {
     /// shown as saved (trimmed).
     pub(crate) fn store(&mut self) {
         let Some(s) = self.saved() else { return };
-        self.change(Some(s));
-        let error = servers::save(&self.servers).err().map(|e| e.to_string());
+        let error = self.change(Some(s)).err().map(|e| e.to_string());
         self.choose(self.chosen);
         (self.error, self.key_problem) = (error, None);
     }
@@ -180,8 +179,7 @@ impl AddressForm {
     /// The chosen server deleted, the fields emptied for a new one.
     pub(crate) fn remove(&mut self) {
         if self.chosen.is_some_and(|i| i < self.servers.len()) {
-            self.change(None);
-            let error = servers::save(&self.servers).err().map(|e| e.to_string());
+            let error = self.change(None).err().map(|e| e.to_string());
             self.choose(None);
             self.error = error;
         }
@@ -189,11 +187,14 @@ impl AddressForm {
 
     /// The chosen server changed to `now` (`None`: removed; no server chosen: `now` added), on the
     /// servers as the file has them now: another window may have saved some since this one read
-    /// them (#130). Locked, the file reads as empty: the list read when the manager opened.
-    fn change(&mut self, now: Option<Saved>) {
+    /// them (#130); then written. Not readable (locked, or the master password changed in another
+    /// window): nothing changed, the error said.
+    fn change(&mut self, now: Option<Saved>) -> std::io::Result<()> {
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
-        let fresh = if servers::locked() { std::mem::take(&mut self.servers) } else { servers::load() };
-        (self.servers, self.chosen) = servers::changed(fresh, was.as_ref(), now);
+        let (list, chosen) = servers::changed(servers::load_now()?, was.as_ref(), now);
+        servers::save(&list)?;
+        (self.servers, self.chosen) = (list, chosen);
+        Ok(())
     }
 }
 
