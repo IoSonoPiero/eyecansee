@@ -2142,7 +2142,7 @@ vault-encrypt-failed = encryption failed
 vault-damaged-header = its header is damaged
 vault-not-vault = it is not an encrypted file of EyeCanSee
 vault-on = 🔒 Master password on: the list of servers is encrypted.
-vault-on-hint = Every change is written at once, encrypted. EyeCanSee asks for the password once per session, at the first server.
+vault-on-hint = Every change is written at once, encrypted. EyeCanSee asks for the password once per window, at the first server you open, and remembers it while the window stays open.
 vault-off = No master password: passwords and passphrases are saved in plain text.
 vault-off-hint =
     Anyone who can read your files can read these passwords too.

@@ -1,6 +1,6 @@
 # Password salvate
 
-Le password e le passphrase delle chiavi dei server salvati si possono proteggere con una password principale: l'elenco dei server viene cifrato, ed EyeCanSee chiede la password principale una volta per sessione. Senza password principale, sono salvate in chiaro.
+Le password e le passphrase delle chiavi dei server salvati si possono proteggere con una password principale: l'elenco dei server viene cifrato, ed EyeCanSee chiede la password principale una volta per finestra. Senza password principale, sono salvate in chiaro.
 
 ## Senza password principale
 
@@ -18,7 +18,7 @@ Da quel momento tutto l'elenco dei server è cifrato, nel file `servers.vault`, 
 
 ## Usare i server salvati
 
-EyeCanSee chiede la password principale una volta per sessione, la prima volta che apri un server salvato o la gestione server. Finché l'elenco è bloccato, la sezione **Server** del pannello mostra **Sblocca i server salvati…**. Scrivi la password nella finestra **Server salvati** e fai clic su **Sblocca** (o premi **Invio**). Resta in memoria finché EyeCanSee non si chiude.
+EyeCanSee chiede la password principale una volta per finestra, la prima volta che apri un server salvato o la gestione server. Finché l'elenco è bloccato, la sezione **Server** del pannello mostra **Sblocca i server salvati…**. Scrivi la password nella finestra **Server salvati** e fai clic su **Sblocca** (o premi **Invio**). Resta in memoria finché quella finestra non si chiude.
 
 ## Cambiarla o toglierla
 

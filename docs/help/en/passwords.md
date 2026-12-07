@@ -1,6 +1,6 @@
 # Saved passwords
 
-The passwords and key passphrases of the saved servers can be protected with a master password: the list of servers is then encrypted, and EyeCanSee asks for the master password once per session. Without a master password, they are saved in plain text.
+The passwords and key passphrases of the saved servers can be protected with a master password: the list of servers is then encrypted, and EyeCanSee asks for the master password once per window. Without a master password, they are saved in plain text.
 
 ## Without a master password
 
@@ -18,7 +18,7 @@ From then on the whole list of servers is encrypted, in the file `servers.vault`
 
 ## Using the saved servers
 
-EyeCanSee asks for the master password once per session, the first time you open a saved server or the server manager. While the list is locked, the **Servers** section of the panel shows **Unlock the saved servers…**. Type the password in the **Saved servers** window and click **Unlock** (or press **Enter**). It stays in memory until EyeCanSee is closed.
+EyeCanSee asks for the master password once per window, the first time you open a saved server or the server manager. While the list is locked, the **Servers** section of the panel shows **Unlock the saved servers…**. Type the password in the **Saved servers** window and click **Unlock** (or press **Enter**). It stays in memory until that window is closed.
 
 ## Changing or removing it
 

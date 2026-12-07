@@ -2155,7 +2155,7 @@ vault-encrypt-failed = cifratura non riuscita
 vault-damaged-header = la sua intestazione è rovinata
 vault-not-vault = non è un file cifrato di EyeCanSee
 vault-on = 🔒 Password principale attiva: l'elenco dei server è cifrato.
-vault-on-hint = Ogni modifica viene scritta subito, cifrata. EyeCanSee chiede la password una volta per sessione, al primo server.
+vault-on-hint = Ogni modifica viene scritta subito, cifrata. EyeCanSee chiede la password una volta per finestra, al primo server che apri, e la ricorda finché la finestra resta aperta.
 vault-off = Nessuna password principale: password e passphrase sono salvate in chiaro.
 vault-off-hint =
     Chiunque possa leggere i tuoi file può leggere anche queste password.
