@@ -172,7 +172,7 @@ impl App {
     }
 
     /// EyeCanSee ends (`eframe::App::on_exit`): the settings saved, the phones let go, the player
-    /// closed, the video copies removed, the copies of files opened from a phone or a server fitted
+    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
     /// to their space, and what a copy through this computer left removed.
     pub(crate) fn at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
@@ -188,6 +188,8 @@ impl App {
         // The player first, so that mpv lets its files go before the copies are removed.
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
+        // Out of libheif before the process closes it; its FFmpeg is killed within 0.1 s.
+        crate::heic_write::stop_probe(std::time::Duration::from_secs(1));
         crate::video_read::forget_copies();
         crate::open_copy::at_exit();
         crate::transfer::remove_left(true);

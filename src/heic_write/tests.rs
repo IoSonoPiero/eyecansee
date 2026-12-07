@@ -42,6 +42,30 @@ fn save_as_waits_for_no_ffmpeg() {
     assert!(start.elapsed() < Duration::from_secs(15), "Save as… open in {:?}", start.elapsed());
 }
 
+/// HP1: closing EyeCanSee while the probe ran left it in libheif, which the end of the process
+/// closes: a crash on the way out. `stop_probe` kills its FFmpeg (here a fake one that sleeps 30
+/// seconds, beyond `ffmpeg::PROBE_LIMIT`) and the probe ends at once, keeping nothing.
+#[test]
+#[cfg(all(unix, feature = "heif"))]
+fn the_probe_stops_at_once() {
+    use crate::audit_family_1::own_folder_with_slow_ffmpeg;
+    use std::time::{Duration, Instant};
+    if own_folder_with_slow_ffmpeg("heic_write::tests::the_probe_stops_at_once") {
+        return;
+    }
+    static DONE: AtomicBool = AtomicBool::new(false);
+    start_probe(|| DONE.store(true, Ordering::Relaxed));
+    assert!(PROBING.load(Ordering::Relaxed), "the probe started");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(state(), State::Checking, "the fake FFmpeg still sleeps");
+    let start = Instant::now();
+    assert!(stop_probe(Duration::from_secs(5)), "the probe still runs");
+    assert!(start.elapsed() < Duration::from_secs(2), "stopped in {:?}", start.elapsed());
+    assert_eq!(state(), State::Checking, "a stopped probe keeps nothing: it is tried again");
+    assert!(!PROBE_STOP.load(Ordering::Relaxed), "a later probe is not stopped");
+    assert!(!DONE.load(Ordering::Relaxed), "a stopped probe says nothing: the window may be gone");
+}
+
 #[test]
 fn states() {
     use EngineChoice::*;

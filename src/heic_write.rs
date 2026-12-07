@@ -86,6 +86,8 @@ struct Probed {
 
 static PROBED: Mutex<Option<Probed>> = Mutex::new(None);
 static PROBING: AtomicBool = AtomicBool::new(false);
+/// Raised by `stop_probe`: the probe kills its FFmpeg and leaves libheif.
+static PROBE_STOP: AtomicBool = AtomicBool::new(false);
 
 /// The FFmpeg that writes HEIC, when `start_probe` found one for the FFmpegs there are now.
 pub fn ready() -> Option<Arc<Ready>> {
@@ -135,19 +137,40 @@ pub fn start_probe(done: impl Fn() + Send + 'static) {
         return;
     }
     crate::logging::spawn_named("heic-probe", move || {
-        let ready = probe(&now).map(Arc::new);
-        log!("heic: {now:?} → {ready:?}");
-        if let Ok(mut p) = PROBED.lock() {
+        let ready = stopping_when(|| PROBE_STOP.load(Ordering::Relaxed), || probe(&now)).map(Arc::new);
+        // Stopped: nothing found, nothing to keep; tried again by the next `start_probe`.
+        let stopped = PROBE_STOP.load(Ordering::Relaxed);
+        log!("heic: {now:?} → {ready:?}{}", if stopped { " (stopped)" } else { "" });
+        if !stopped && let Ok(mut p) = PROBED.lock() {
             *p = Some(Probed { candidates: now, ready });
         }
         PROBING.store(false, Ordering::Relaxed);
-        done();
+        if !stopped {
+            done();
+        }
     });
+}
+
+/// Stops the probe of `start_probe` and waits for it, at most `limit`: it uses libheif, which the
+/// end of the process closes, and a probe still in it then crashed EyeCanSee on the way out.
+/// `true` when no probe runs any more (then a later `start_probe` tries again).
+pub(crate) fn stop_probe(limit: std::time::Duration) -> bool {
+    PROBE_STOP.store(true, Ordering::Relaxed);
+    let start = std::time::Instant::now();
+    while PROBING.load(Ordering::Relaxed) {
+        if start.elapsed() > limit {
+            log!("heic: the probe still runs after {limit:?}");
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    PROBE_STOP.store(false, Ordering::Relaxed);
+    true
 }
 
 /// The first of `candidates` that writes a HEIC, with its first encoder that does: a small
 /// picture with odd sides written as a real one is (the same options), within
-/// `ffmpeg::PROBE_LIMIT`; then 10 bits.
+/// `ffmpeg::PROBE_LIMIT`; then 10 bits. Nothing more once `stop_asked` (`stopping_when`).
 #[cfg(feature = "heif")]
 pub fn probe(candidates: &[PathBuf]) -> Option<Ready> {
     let small = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(17, 9, |x, y| image::Rgb([(x * 15) as u8, (y * 28) as u8, 128])));
@@ -155,11 +178,14 @@ pub fn probe(candidates: &[PathBuf]) -> Option<Ready> {
     let limit = Some(crate::ffmpeg::PROBE_LIMIT);
     for program in candidates {
         for encoder in Encoder::ALL {
+            if stop_asked() {
+                return None;
+            }
             let mut r = Ready { program: program.clone(), encoder, ten_bit: false };
             if encode_with(&small, 50, false, &blocks, &r, &Arc::default(), limit).is_err() {
                 continue;
             }
-            r.ten_bit = encoder == Encoder::X265 && encode_with(&small, 50, true, &blocks, &r, &Arc::default(), limit).is_ok_and(|h| luma_bits(&h) == Some(10));
+            r.ten_bit = encoder == Encoder::X265 && !stop_asked() && encode_with(&small, 50, true, &blocks, &r, &Arc::default(), limit).is_ok_and(|h| !stop_asked() && luma_bits(&h) == Some(10));
             return Some(r);
         }
     }

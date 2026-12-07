@@ -69,7 +69,7 @@ pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], p
         }
         // `--exact` with a wrong name runs nothing and passes.
         if !(out.status.success() && text.contains("1 passed")) {
-            failed.push(format!("{name} in its own folder, phase {phase:?}:\n{text}"));
+            failed.push(format!("{name} in its own folder, phase {phase:?}, {}:\n{text}", out.status));
         }
     }
     let _ = std::fs::remove_dir_all(&run);
@@ -172,6 +172,14 @@ pub(crate) struct Harness {
     pub painted_clip: Vec<egui::Rect>,
     /// With `keep_painted`, every shape of the last frame, in the order painted, groups opened.
     pub shapes: Vec<egui::Shape>,
+}
+
+/// The probe of HEIC stopped and waited for, as EyeCanSee does on the way out (`App::at_exit`): a
+/// probe still in libheif when the test process ends crashed it after "1 passed" (HP1).
+impl Drop for Harness {
+    fn drop(&mut self) {
+        crate::heic_write::stop_probe(std::time::Duration::from_secs(5));
+    }
 }
 
 impl Harness {
