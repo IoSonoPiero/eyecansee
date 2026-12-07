@@ -309,8 +309,11 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-slideshow"],
             &["menu-next"],
             &["menu-prev"],
-            &["menu-first"],
-            &["menu-last"],
+            // On a PDF First and Last are First file and Last file, with the same letter; its
+            // First page and Last page have none (in Italian the View menu has more entries than
+            // letters in their texts), and are reached with the arrows.
+            &["menu-first", "menu-first-file"],
+            &["menu-last", "menu-last-file"],
             &["menu-parent"],
             &["menu-refresh"],
             &["menu-redo-thumbs"],

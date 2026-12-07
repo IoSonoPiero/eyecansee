@@ -148,9 +148,18 @@ impl App {
     /// page (choice 1); Home and End without Ctrl (with it, the first and the last file); Up and
     /// Down. Left, right, Space and Backspace stay to the files (choice 8).
     pub(crate) fn pdf_keys(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.pdf_open() else { return };
+        if self.pdf_open().is_none() {
+            return;
+        }
         let keys = [(Key::PageDown, Move::Page(1)), (Key::PageUp, Move::Page(-1)), (Key::Home, Move::First), (Key::End, Move::Last), (Key::ArrowDown, Move::Arrow(1)), (Key::ArrowUp, Move::Arrow(-1))];
         let moves: Vec<Move> = ctx.input_mut(|i| keys.iter().flat_map(|&(key, mv)| std::iter::repeat_n(mv, i.count_and_consume_key(Modifiers::NONE, key))).collect());
+        self.pdf_move(ctx, moves);
+    }
+
+    /// `moves` for the next pass of the column of the PDF open: from its keys (`pdf_keys`) and from
+    /// the View menu's first and last page (`Act::Page`).
+    pub(crate) fn pdf_move(&mut self, ctx: &egui::Context, moves: Vec<Move>) {
+        let Some(path) = self.pdf_open() else { return };
         if let Some(open) = self.pdf.docs.get_mut(&path).filter(|_| !moves.is_empty()) {
             open.moves.extend(moves);
             ctx.request_repaint();
@@ -221,11 +230,32 @@ mod tests {
     use crate::App;
     use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
     use crate::pdf::fake;
+    use crate::pdf_column::Move;
 
     /// The PDF open in the viewer ending in `name`: the page shown (from 1) and the place kept.
     fn at(a: &App, name: &str) -> Option<(usize, crate::pdf_column::Place)> {
         let (path, open) = a.pdf.docs.iter().find(|(p, _)| p.ends_with(name))?;
         Some((open.shown + 1, a.pdf.places.get(path).copied().unwrap_or_default()))
+    }
+
+    /// The View menu's entries of the first and the last (`first_last_items`).
+    fn first_last(a: &App) -> Vec<&'static str> {
+        a.first_last_items().into_iter().map(|e| e.0).collect()
+    }
+
+    /// On the PDF `b` (fake pages of 300 × 400 points, on its first page): the status bar says the
+    /// page's size in millimetres, not the pixels its first page was drawn at; the View menu has
+    /// its first and last page, which go there as End and Home, then the first and last file.
+    fn status_and_view_menu(h: &mut Harness, b: &str) {
+        assert_eq!(h.app.pdf_page_mm(b), Some([106, 141]));
+        assert_eq!(first_last(&h.app), ["menu-first-page", "menu-last-page", "menu-first-file", "menu-last-file"], "View on a PDF");
+        for (mv, page) in [(Move::Last, 3), (Move::First, 1)] {
+            let ctx = h.ctx.clone();
+            h.app.run(&ctx, crate::actions::Act::Page(mv));
+            h.frame(Vec::new());
+            assert_eq!(h.app.pdf_status(b), Some(("frames-page", (page, 3))), "View > {mv:?}");
+            assert_eq!(h.app.viewing, Some(1), "View > {mv:?} went to another file");
+        }
     }
 
     fn wheel(h: &mut Harness, y: f32, modifiers: Modifiers) {
@@ -259,6 +289,7 @@ mod tests {
         let b = h.app.files()[1].path.clone();
         assert!(!crate::slideshow::in_show(&b), "a PDF in the slideshow");
         assert_eq!(crate::selection::kind(&b), crate::selection::Kind::Document);
+        assert_eq!(first_last(&h.app), ["menu-first", "menu-last"], "View in the grid");
 
         h.app.activate(1);
         h.until(|a| a.zoom_of == a.viewing && at(a, "b.pdf").is_some(), "the PDF shown");
@@ -268,6 +299,7 @@ mod tests {
         assert_eq!(h.app.keys_hint(1), Some("hint-pdf"));
         assert_eq!(h.app.zoom_shown, 1.0, "300 points wide at the real size in 1280 points");
         h.until(|a| a.pdf.docs[&b].pages.get(&1).is_some_and(|d| d.picture.is_some()), "page 2 drawn, on screen");
+        status_and_view_menu(&mut h, &b);
 
         for (key, page) in [(Key::PageDown, 2), (Key::PageDown, 3), (Key::PageDown, 3), (Key::PageUp, 2), (Key::End, 3), (Key::Home, 1), (Key::PageDown, 2)] {
             h.key(key);
