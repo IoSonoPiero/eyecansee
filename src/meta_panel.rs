@@ -268,6 +268,18 @@ impl App {
         self.frames_status(path)
     }
 
+    /// The size in the viewer's status bar: of a PDF the page shown, in millimetres (#396; not the
+    /// pixels its first page was drawn at); of the others the pixels.
+    fn size_text(&self, path: &str, [w, h]: [u32; 2]) -> String {
+        #[cfg(feature = "pdf")]
+        if let Some([w, h]) = self.pdf_page_mm(path) {
+            return self.i18n.t_args("status-page-mm", &[("w", &w.to_string()), ("h", &h.to_string())]);
+        }
+        #[cfg(not(feature = "pdf"))]
+        let _ = path;
+        self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())])
+    }
+
     /// Status bar of the viewer, like the grid's: name, position, pixels, size on disk, date
     /// taken (or modified, without EXIF or with the metadata boxes closed).
     /// The Keys button (`keys_window`), on a CAD drawing with layers the Layers button, and while
@@ -317,9 +329,9 @@ impl App {
                 // Its own size, as the metadata panel: not the reduced one beyond 8192 px, nor the
                 // 2048 px an SVG is drawn at.
                 let [w, h] = self.own_sizes.get(&f.path).copied().unwrap_or_else(|| tex.size().map(|n| n as u32));
-                let (w, h) = if self.turn.sideways() { (h, w) } else { (w, h) };
+                let size = if self.turn.sideways() { [h, w] } else { [w, h] };
                 ui.separator();
-                ui.label(self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]));
+                ui.label(self.size_text(&f.path, size));
                 zoom_on = true;
                 if let Some((id, place)) = self.place_status(&f.path) {
                     ui.separator();

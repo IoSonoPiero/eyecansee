@@ -39,6 +39,8 @@ const AHEAD_SIDE: u32 = crate::pdf::PAGE_SIDE;
 pub(crate) const MEMORY: usize = 512 << 20;
 /// Pages farther than this from the one shown go even within `MEMORY`.
 const FAR: usize = 8;
+/// Millimetres in a PDF point (1/72 inch).
+const MM: f32 = 25.4 / 72.0;
 /// The shortest thumb of a scroll bar, in screen points: a PDF of 600 pages still has one to see
 /// and grab (24 was hardly seen, Piero 7/12).
 const THUMB: f32 = 48.0;
@@ -64,6 +66,12 @@ impl Column {
 
     pub(crate) fn pages(&self) -> usize {
         self.sizes.len()
+    }
+
+    /// The size of `page` in whole millimetres, for the status bar: as the engine said it, or as
+    /// guessed with an engine before 1.1 and set right once the page is drawn (`drawn`).
+    pub(crate) fn page_mm(&self, page: usize) -> Option<[u32; 2]> {
+        self.sizes.get(page).map(|s| s.map(|pt| (pt * MM).round() as u32))
     }
 
     /// The width the zoom a PDF opens at fits to the window: the middle one of the pages', so that

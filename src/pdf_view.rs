@@ -167,6 +167,13 @@ impl App {
         (open.doc.pages > 1).then_some(("frames-page", (open.shown + 1, open.doc.pages as usize)))
     }
 
+    /// The size of the page shown (the one of the number) of the PDF at `path` open in the viewer,
+    /// in millimetres: the status bar's, in place of the pixels its first page was drawn at.
+    pub(crate) fn pdf_page_mm(&self, path: &str) -> Option<[u32; 2]> {
+        let open = self.pdf.docs.get(path).filter(|_| self.pdf_open().as_deref() == Some(path))?;
+        open.column.page_mm(open.shown)
+    }
+
     /// The bar over the bottom of the open PDF, as the one of a TIFF's pages: the arrows (the start
     /// of the page before and after, choice 4), the page, while a page on screen is drawn a
     /// spinner, and why the page shown could not be drawn.
