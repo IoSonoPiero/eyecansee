@@ -205,6 +205,10 @@ mod pano_view;
 #[cfg(feature = "pdf")]
 mod pdf;
 #[cfg(feature = "pdf")]
+mod pdf_column;
+#[cfg(feature = "pdf")]
+mod pdf_column_view;
+#[cfg(feature = "pdf")]
 mod pdf_engine;
 #[cfg(feature = "pdf")]
 mod pdf_view;

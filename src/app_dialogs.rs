@@ -387,6 +387,9 @@ fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.label(t("opt-wheel")).on_hover_text(&wheel_hint);
     ui.radio_value(&mut s.wheel_zoom, true, t("opt-wheel-zoom")).on_hover_text(&wheel_hint);
     ui.radio_value(&mut s.wheel_zoom, false, t("opt-wheel-next")).on_hover_text(&wheel_hint);
+    // The wheel always scrolls a PDF's pages (PDF35, choice 9).
+    #[cfg(feature = "pdf")]
+    ui.weak(t("opt-wheel-pdf"));
     ui.add_space(6.0);
     let double_hint = t("opt-double-hint");
     ui.label(t("opt-double")).on_hover_text(&double_hint);

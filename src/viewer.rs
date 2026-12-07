@@ -136,7 +136,7 @@ impl App {
         self.measure_keys(ctx);
         // Space on an animation, Page Up and Down on pages: theirs, taken before the keys below.
         self.frames_keys(ctx);
-        // Page Up and Down on a PDF of several pages: its pages (#396).
+        // Page Up and Down, Home and End, up and down on a PDF: its column of pages (PDF35).
         #[cfg(feature = "pdf")]
         self.pdf_keys(ctx);
         // Space on a Motion Photo plays its video, which then has the keys of a video.
@@ -394,7 +394,12 @@ impl App {
         if let Some((tex, held)) = shown {
             let rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-            if held.is_some() || !self.pano_view(ui, &response, &tex, current) {
+            // A PDF: its pages one under the other (PDF35).
+            #[cfg(feature = "pdf")]
+            let column = held.is_none() && self.pdf_column(ui, &response, current);
+            #[cfg(not(feature = "pdf"))]
+            let column = false;
+            if !column && (held.is_some() || !self.pano_view(ui, &response, &tex, current)) {
                 self.zoom_view(ui, &response, &tex, current, held);
             }
             self.frames_bar(ui, rect);
