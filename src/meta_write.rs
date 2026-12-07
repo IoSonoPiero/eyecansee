@@ -162,7 +162,7 @@ fn raw_profile(name: &str, data: &[u8]) -> String {
 /// the Photoshop block with the IPTC (zTXt "Raw profile type iptc") before its image data.
 pub fn png_chunks(png: Vec<u8>, xmp: Option<&[u8]>, irb: Option<&[u8]>) -> Vec<u8> {
     // Chunks walked: the bytes "IDAT" may be inside an EXIF, a profile or a text before it (#219).
-    let Some(at) = crate::encode::density::png_chunks(&png).into_iter().find(|(_, kind, _)| *kind == b"IDAT").map(|(at, ..)| at) else { return png };
+    let Some(at) = crate::encode::png_chunks::up_to_pixels(&png).into_iter().find(|(_, kind, _)| *kind == b"IDAT").map(|(at, ..)| at) else { return png };
     let mut extra = Vec::new();
     if let Some(xmp) = xmp {
         chunk(&mut extra, b"iTXt", &[b"XML:com.adobe.xmp\0\0\0\0\0", xmp].concat());

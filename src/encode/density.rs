@@ -12,6 +12,7 @@
 use exif::{In, Tag, Value};
 
 use super::jfif;
+use super::png_chunks::up_to_pixels;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Unit {
@@ -133,28 +134,9 @@ pub fn to_jfif(d: Density) -> jfif::Density {
     jfif::Density { unit, x: n(x), y: n(y) }
 }
 
-/// The chunks of a PNG up to its first IDAT (included): where each starts, its kind and data.
-pub(crate) fn png_chunks(png: &[u8]) -> Vec<(usize, &[u8], &[u8])> {
-    let mut v = Vec::new();
-    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return v;
-    }
-    let mut i = 8;
-    while let Some(head) = png.get(i..i + 8) {
-        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let Some(data) = png.get(i + 8..i + 8 + len) else { break };
-        v.push((i, &head[4..], data));
-        if &head[4..] == b"IDAT" {
-            break;
-        }
-        i += 12 + len;
-    }
-    v
-}
-
 /// The pHYs chunk of a PNG: dots per metre (unit 1), or only the shape (unit 0).
 fn png(bytes: &[u8]) -> Option<Density> {
-    let (_, _, p) = png_chunks(bytes).into_iter().find(|(_, kind, data)| *kind == b"pHYs" && data.len() == 9)?;
+    let (_, _, p) = up_to_pixels(bytes).into_iter().find(|(_, kind, data)| *kind == b"pHYs" && data.len() == 9)?;
     let (x, y) = (u32::from_be_bytes([p[0], p[1], p[2], p[3]]), u32::from_be_bytes([p[4], p[5], p[6], p[7]]));
     match p[8] {
         0 => Density::new(Unit::Aspect, (x, 1), (y, 1)),
@@ -165,7 +147,7 @@ fn png(bytes: &[u8]) -> Option<Density> {
 
 /// `png` with a pHYs chunk for `d` before its image data (in place of one it had).
 pub fn set_png(png: Vec<u8>, d: Density) -> Vec<u8> {
-    let chunks = png_chunks(&png);
+    let chunks = up_to_pixels(&png);
     let Some(&(at, ..)) = chunks.iter().find(|(_, kind, _)| *kind == b"IDAT") else { return png };
     let old = chunks.iter().find(|(_, kind, _)| *kind == b"pHYs").map(|&(s, _, data)| s..s + 12 + data.len());
     let (x, y, unit) = match d.per_metre_counts() {
@@ -461,8 +443,8 @@ mod tests {
         assert_eq!(jfif::read(&source(Format::Jpeg, Some(CM118))), Some(jfif::Density { unit: 2, x: 118, y: 118 }));
         assert_eq!(jfif::read(&source(Format::Jpeg, Some(WIDE))), Some(jfif::Density { unit: 0, x: 2, y: 1 }));
         let png = source(Format::Png, Some(DPI600));
-        assert_eq!(png_chunks(&png).iter().filter(|c| c.1 == b"pHYs").count(), 1);
-        assert_eq!(png_chunks(&set_png(png.clone(), DPI72)).iter().filter(|c| c.1 == b"pHYs").count(), 1);
+        assert_eq!(up_to_pixels(&png).iter().filter(|c| c.1 == b"pHYs").count(), 1);
+        assert_eq!(up_to_pixels(&set_png(png.clone(), DPI72)).iter().filter(|c| c.1 == b"pHYs").count(), 1);
         assert_eq!(self::png(&set_png(png, DPI72)), Some(DPI72));
         let tiff = source(Format::Tiff, Some(CM118));
         let mut t = tiff::decoder::Decoder::new(std::io::Cursor::new(&tiff)).unwrap();
@@ -549,30 +531,6 @@ mod tests {
             }
         }
         assert_eq!(exif_with(b"II+\0\x08\0\0\0\0\0\0\0\0\0", DPI600), None);
-    }
-
-    /// The chunks up to the first IDAT, that one included, each with its start: none without the
-    /// signature; a chunk longer than the file ends the list; without an IDAT, every chunk, those
-    /// after IEND too.
-    #[test]
-    fn png_chunks_to_the_pixels() {
-        let chunk = |kind: &[u8; 4], data: &[u8]| {
-            let mut c = Vec::new();
-            crate::meta_write::chunk(&mut c, kind, data);
-            c
-        };
-        let sig = b"\x89PNG\r\n\x1a\n".as_slice();
-        let kinds = |b: &[u8]| png_chunks(b).into_iter().map(|(at, kind, data)| (at, kind.to_vec(), data.len())).collect::<Vec<_>>();
-        let png = [sig, &chunk(b"IHDR", &[0; 13]), &chunk(b"tEXt", b"a\0b"), &chunk(b"IDAT", b"xy"), &chunk(b"tEXt", b"c\0d"), &chunk(b"IEND", b"")].concat();
-        assert_eq!(kinds(&png), [(8, b"IHDR".to_vec(), 13), (33, b"tEXt".to_vec(), 3), (48, b"IDAT".to_vec(), 2)]);
-        assert_eq!(kinds(&png[1..]), []);
-        assert_eq!(kinds(&png[..48 + 9]), [(8, b"IHDR".to_vec(), 13), (33, b"tEXt".to_vec(), 3)], "IDAT cut in its data");
-        assert_eq!(kinds(&png[..48 + 10]), [(8, b"IHDR".to_vec(), 13), (33, b"tEXt".to_vec(), 3), (48, b"IDAT".to_vec(), 2)], "IDAT without its checksum");
-        let none = [sig, &chunk(b"IHDR", &[0; 13]), &chunk(b"IEND", b""), &chunk(b"tEXt", b"e\0f")].concat();
-        assert_eq!(kinds(&none), [(8, b"IHDR".to_vec(), 13), (33, b"IEND".to_vec(), 0), (45, b"tEXt".to_vec(), 3)]);
-        let long = [sig, &chunk(b"IHDR", &[0; 13]), &[0xFF, 0xFF, 0xFF, 0xFF], b"tEXt", b"short"].concat();
-        assert_eq!(kinds(&long), [(8, b"IHDR".to_vec(), 13)]);
-        assert_eq!(kinds(sig), []);
     }
 
     /// Without "Keep the metadata" no density is written, as no other metadata; an original

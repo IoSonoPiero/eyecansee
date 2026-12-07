@@ -78,19 +78,7 @@ pub fn read(bytes: &[u8]) -> Texts {
 
 /// Every chunk of a PNG up to IEND: kind and data.
 fn chunks(png: &[u8]) -> Vec<([u8; 4], &[u8])> {
-    let mut v = Vec::new();
-    let mut i = 8;
-    while let Some(head) = png.get(i..i + 8) {
-        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let Some(data) = png.get(i + 8..(i + 8).saturating_add(len)) else { break };
-        let kind = [head[4], head[5], head[6], head[7]];
-        if &kind == b"IEND" {
-            break;
-        }
-        v.push((kind, data));
-        i += 12 + len;
-    }
-    v
+    super::png_chunks::walk(png).map(|(_, kind, data)| ([kind[0], kind[1], kind[2], kind[3]], data)).take_while(|(kind, _)| kind != b"IEND").collect()
 }
 
 fn png(bytes: &[u8]) -> Texts {
@@ -198,7 +186,7 @@ pub fn set_png(png: Vec<u8>, text: &[([u8; 4], Vec<u8>)], color: &[([u8; 4], Vec
     if text.is_empty() && color.is_empty() {
         return png;
     }
-    let Some(at) = super::density::png_chunks(&png).into_iter().find(|(_, kind, _)| *kind == b"IDAT").map(|(at, ..)| at) else { return png };
+    let Some(at) = super::png_chunks::up_to_pixels(&png).into_iter().find(|(_, kind, _)| *kind == b"IDAT").map(|(at, ..)| at) else { return png };
     let mut extra = Vec::new();
     // The colour first: the PNG specification wants it before the palette and the image data.
     for (kind, data) in color.iter().chain(text) {

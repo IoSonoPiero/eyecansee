@@ -6,6 +6,7 @@
 pub mod density;
 pub mod jfif;
 pub mod jpeg_quality;
+pub(crate) mod png_chunks;
 pub mod texts;
 use std::borrow::Cow;
 use std::io::Cursor;
