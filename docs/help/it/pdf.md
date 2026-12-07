@@ -30,7 +30,9 @@ Su un PDF la rotellina scorre sempre le pagine, anche quando nelle [Opzioni](opt
 
 La barra di scorrimento a destra mostra dove sei nel documento; trascinala per andare avanti in fretta. Quando le pagine ingrandite sono più larghe della finestra, una seconda barra in basso le sposta di lato.
 
-La barra in fondo alla finestra mostra la pagina che occupa più finestra (per esempio Pagina 2 / 14), anche nella barra di stato; le sue frecce portano all'inizio della pagina precedente e della successiva. Il pulsante **Tasti** nella barra di stato elenca i tasti.
+La barra in fondo alla finestra mostra la pagina che occupa più finestra (per esempio Pagina 2 / 14), anche nella barra di stato, con la misura di quella pagina in millimetri (per esempio 210 × 297 mm); le sue frecce portano all'inizio della pagina precedente e della successiva. Il pulsante **Tasti** nella barra di stato elenca i tasti.
+
+Su un PDF il menu **Visualizza** ha **Prima pagina** e **Ultima pagina** (Inizio, Fine), poi **Primo file** e **Ultimo file** (**Ctrl + Inizio**, **Ctrl + Fine**).
 
 Tornando a un PDF già guardato, si apre dove l'avevi lasciato, finché EyeCanSee resta aperto.
 

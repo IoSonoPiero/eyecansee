@@ -4,7 +4,7 @@ Le opzioni cambiano come EyeCanSee si avvia, il suo aspetto, come passa da un'im
 
 ## Aprire le opzioni
 
-Scegli **Strumenti > Opzioni…** (![Opzioni…](icon://settings)). La finestra è divisa in schede: **Generale**, **Aspetto**, **Visore**, **Carosello**, **Video**, **Editor**, **Ridimensiona**, **Eliminazione**, **Miniature**, **Diagnosi** e **Componenti aggiuntivi**, in colonna a sinistra. Passando sopra molte opzioni compare una breve spiegazione. **Esc** o la ✕ della finestra la chiudono.
+Scegli **Strumenti > Opzioni…** (![Opzioni…](icon://settings)). La finestra è divisa in schede: **Generale**, **Aspetto**, **Visore**, **Carosello**, **Video**, **PDF**, **Editor**, **Ridimensiona**, **Eliminazione**, **Miniature**, **Diagnosi** e **Componenti aggiuntivi**, in colonna a sinistra. Passando sopra molte opzioni compare una breve spiegazione. **Esc** o la ✕ della finestra la chiudono.
 
 Ogni modifica viene salvata subito in `settings.json`: in `~/.config/eyecansee` su Linux e in `%APPDATA%\eyecansee` su Windows. È un file di testo che puoi anche modificare a mano. Se EyeCanSee non riesce a leggerlo (per esempio perché è stato salvato in UTF-16 o non è JSON valido), il file viene messo da parte come `settings.json.bad` ed EyeCanSee parte con le impostazioni predefinite. Se il file c'è ma non si riesce ad aprirlo (per esempio mentre un altro programma lo tiene aperto), EyeCanSee parte con le impostazioni predefinite, lascia il file com'è e non ci salva sopra fino all'avvio dopo. Se invece riesce a leggerlo ma non conosce uno dei valori, quell'impostazione prende il valore predefinito e le altre restano; una copia del file com'era va in `settings.json.bad`.
 
@@ -34,7 +34,7 @@ La copia dell'installer aggiunge anche **Apri con EyeCanSee** al menu del clic d
 
 - **Dopo l'ultima immagine ricomincia dalla prima** (spenta): e dalla prima immagine, tornando indietro, mostra l'ultima. Spenta, il visore si ferma alla prima e all'ultima immagine.
 - **La ✕ della finestra torna alla griglia** (accesa): la ✕ in alto a destra fa come Esc, un passo alla volta: prima chiude l'editor, poi il visore, poi EyeCanSee. Spenta, la ✕ chiude EyeCanSee anche dal visore e dall'editor, e lo stesso fa **Esc** nel visore (dalla versione 0.78; a schermo intero il primo Esc esce dallo schermo intero, e tenere premuto Esc non chiude EyeCanSee); con modifiche non salvate chiede una volta sola se salvarle. Esc nell'editor chiude comunque solo l'editor, e **Invio** nel visore torna sempre alla griglia.
-- **Rotellina del mouse nel visore**: **Ingrandisce e rimpicciolisce** (predefinita) oppure **Mostra l'immagine successiva o precedente**. Tenendo premuto Ctrl, la rotellina ingrandisce sempre. Su un [documento PDF](pdf.md) la rotellina scorre sempre le pagine.
+- **Rotellina del mouse nel visore**: **Ingrandisce e rimpicciolisce** (predefinita) oppure **Mostra l'immagine successiva o precedente**. Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
 - **Doppio clic nel visore**: **Torna alla griglia** (predefinita) oppure **Va a schermo intero**: allora a schermo intero un altro doppio clic torna alla finestra, come Esc. Mentre misuri, il doppio clic resta della misura.
 - **Ingrandimento massimo nel visore** (2000% come valore predefinito): fin dove la rotellina e **+** possono ingrandire un'immagine, in percentuale dei suoi pixel (per un disegno SVG più piccolo di 2048 pixel, dei 2048 pixel a cui viene disegnato).
 
@@ -55,6 +55,10 @@ Vedi [Carosello](slideshow.md).
 - **Sempre quello scaricato**.
 
 La scheda mostra anche quali sono in uso adesso, con le loro versioni. Una modifica vale dal prossimo avvio di EyeCanSee. Vedi [Componenti aggiuntivi](components.md).
+
+## PDF
+
+Su un [documento PDF](pdf.md) la rotellina scorre sempre le pagine, qualunque cosa dica la scheda Visore; **Ctrl** e la rotellina ingrandiscono.
 
 ## Editor
 

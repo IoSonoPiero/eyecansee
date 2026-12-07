@@ -4,7 +4,7 @@ The options change how EyeCanSee starts, looks, moves between images, deletes, s
 
 ## Opening the options
 
-Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Look**, **Viewer**, **Slideshow**, **Video**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
+Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Look**, **Viewer**, **Slideshow**, **Video**, **PDF**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
 
 Every change is saved at once in `settings.json`: in `~/.config/eyecansee` on Linux and in `%APPDATA%\eyecansee` on Windows. It is a text file you can also edit by hand. If EyeCanSee cannot read it (for example because it was saved as UTF-16 or is not valid JSON), the file is set aside as `settings.json.bad` and EyeCanSee starts with the default settings. If the file is there but cannot be opened (for example while another program holds it), EyeCanSee starts with the default settings, leaves the file as it is and saves nothing over it until the next start. If it can read the file but does not know one of the values, that setting takes its default and the others are kept; a copy of the file as it was goes to `settings.json.bad`.
 
@@ -34,7 +34,7 @@ The copy from the installer also adds **Open with EyeCanSee** to the menu of a r
 
 - **After the last image start again from the first** (off): and from the first image, going back shows the last one. When off, the viewer stops at the first and the last image.
 - **The window's ✕ goes back to the grid** (on): the ✕ at the top right works like Esc, one step at a time: first it closes the editor, then the viewer, then EyeCanSee. When off, the ✕ closes EyeCanSee even from the viewer and the editor, and so does **Esc** in the viewer (from version 0.78; in full screen the first Esc leaves full screen, and holding Esc down does not close EyeCanSee); with changes not saved it asks once whether to save them. Esc in the editor still closes the editor only, and **Enter** in the viewer always goes back to the grid.
-- **Mouse wheel in the viewer**: **Zooms in and out** (the default) or **Shows the next or previous image**. Holding Ctrl, the wheel always zooms. On a [PDF document](pdf.md) the wheel always scrolls the pages.
+- **Mouse wheel in the viewer**: **Zooms in and out** (the default) or **Shows the next or previous image**. Holding Ctrl, the wheel always zooms.
 - **Double click in the viewer**: **Goes back to the grid** (the default) or **Goes to full screen**: then at full screen another double click goes back to the window, as Esc does. While measuring, the double click stays Measure's.
 - **Largest zoom in the viewer** (2000% by default): how far the wheel and **+** can enlarge an image, in percent of its pixels (for an SVG drawing smaller than 2048 pixels, of the 2048 pixels it is drawn at).
 
@@ -55,6 +55,10 @@ See [Slideshow](slideshow.md).
 - **Always the downloaded one**.
 
 The tab also shows which ones are in use now, with their versions. A change applies the next time EyeCanSee starts. See [Add-ons](components.md).
+
+## PDF
+
+On a [PDF document](pdf.md) the mouse wheel always scrolls the pages, whatever the Viewer tab says; **Ctrl** and the wheel zoom.
 
 ## Editor
 

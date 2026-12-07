@@ -30,7 +30,9 @@ On a PDF the mouse wheel always scrolls the pages, also when the [Options](optio
 
 The scroll bar at the right shows where you are in the document; drag it to go further quickly. When the pages are zoomed wider than the window, a second bar at the bottom moves them sideways.
 
-The bar at the bottom of the window shows the page that takes most of the window (for example Page 2 / 14), also in the status bar; its arrows go to the start of the previous and the next page. The **Keys** button in the status bar lists the keys.
+The bar at the bottom of the window shows the page that takes most of the window (for example Page 2 / 14), also in the status bar, with the size of that page in millimetres (for example 210 × 297 mm); its arrows go to the start of the previous and the next page. The **Keys** button in the status bar lists the keys.
+
+On a PDF the **View** menu has **First page** and **Last page** (Home, End), then **First file** and **Last file** (**Ctrl + Home**, **Ctrl + End**).
 
 Going back to a PDF you have already looked at, it opens where you left it, as long as EyeCanSee stays open.
 
