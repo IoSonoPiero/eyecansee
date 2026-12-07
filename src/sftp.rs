@@ -287,8 +287,8 @@ impl Server {
         self.read_within(path, crate::thumb_memory::ram()).await
     }
 
-    /// `read` on a computer with `ram` bytes of memory: up to the size the server gives, or
-    /// without one up to half of `ram`, as FTP (`ftp::read_limit`).
+    /// `read` on a computer with `ram` bytes of memory: up to the size the server gives, nothing
+    /// when it is over `ram`, or without one up to half of `ram`, as FTP (`ftp::read_limit`).
     async fn read_within(&self, path: &str, ram: u64) -> Result<Vec<u8>, Error> {
         retry!(self, path, READ_TRIES, |c| read_whole(c, path, ram).await)?
     }
@@ -620,13 +620,17 @@ async fn open_file(c: &Arc<Conn>, path: &str, flags: OpenFlags) -> Result<Opened
     Ok(Opened { conn: c.clone(), handle })
 }
 
-/// A whole file, on the connection `c`: up to the size the server gives (`read_at` stops there).
+/// A whole file, on the connection `c`: up to the size the server gives (`read_at` stops there),
+/// nothing of a file said to be larger than the memory `ram` (`ftp::over_memory`, audit 6/12 T.3).
 /// Without a size (rare servers), one piece at a time until the end, but no further than half of
 /// the memory `ram`, the line past which EyeCanSee reads no file whole: a hostile server could
 /// send a file without an end (audit 6/12 T.3; FTP stops there too, `ftp::read_limit`).
 async fn read_whole(c: &Arc<Conn>, path: &str, ram: u64) -> Result<Result<Vec<u8>, Error>, SftpError> {
     let f = open_file(c, path, OpenFlags::READ).await?;
     if let Some(size) = c.ask(c.raw.fstat(f.handle.as_str())).await?.attrs.size {
+        if let Some(refused) = crate::ftp::over_memory(path, size, ram) {
+            return Ok(Err(refused));
+        }
         return read_at(&f, 0, size).await.map(Ok);
     }
     let limit = ram / 2;
@@ -944,7 +948,8 @@ mod tests {
     /// Audit 2.17 (a): a file of 10 bytes for which the server declares 2^50 must be read (or
     /// refused) without asking for memory by the declared size. `read_at` made the list of all
     /// the pieces first: 2^35 of them, 512 GiB, and the program was closed by the failed
-    /// allocation. Server: `tests/fake.rs`.
+    /// allocation. Server: `tests/fake.rs`. Since audit 6/12 T.3 it is refused, as over the whole
+    /// memory (`ftp::over_memory`), before a byte is read.
     #[test]
     fn audit_2_17_declared_size_huge() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -954,7 +959,7 @@ mod tests {
             println!("reading 10 bytes declared as 2^50");
             let r = server.read("huge.bin").await;
             println!("read: {:?}", r.as_ref().map(|d| d.len()));
-            assert!(r.is_ok_and(|d| d == content));
+            assert_eq!(r.map(|d| d.len()).map_err(|e| e.0), Err(crate::model_limit::MEMORY));
         });
     }
 

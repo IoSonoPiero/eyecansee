@@ -111,3 +111,22 @@ fn a_file_without_a_size_stops_at_half_the_memory() {
         assert_eq!(server.read_within("endless-sized.bin", ram).await.map(|d| d.len()), Ok(data.len()), "no further than the size");
     });
 }
+
+/// Audit 6/12 T.3: a file whose size the server says is over the whole memory (2^50 bytes, and
+/// more each time it is read) is refused before a byte is read, as on FTP (`ftp::over_memory`);
+/// one said larger than half of the memory and smaller than all of it still comes whole (opened
+/// anyway, 28/11), and the connection stays good. `huge.bin`, first, fails at once without the
+/// refusal (read whole, 8 pieces), before the endless one is read.
+#[test]
+fn a_file_said_larger_than_the_memory_is_not_read() {
+    let data = pattern(8 * PIECE);
+    let ram = 4 * PIECE as u64;
+    let files: [(&str, u64, &[u8]); 3] = [("huge.bin", data.len() as u64, &data), ("endless-huge.bin", 1 << 50, b"x"), ("half.bin", 3 * PIECE as u64, &data[..3 * PIECE])];
+    rt().block_on(async {
+        let (server, _world) = fake::start(&files).await;
+        assert_eq!(server.read_within("huge.bin", ram).await.map(|d| d.len()).map_err(|e| e.0), Err(crate::model_limit::MEMORY));
+        let r = tokio::time::timeout(std::time::Duration::from_secs(120), server.read_within("endless-huge.bin", ram)).await;
+        assert_eq!(r.expect("2^50 bytes read").map(|d| d.len()).map_err(|e| e.0), Err(crate::model_limit::MEMORY));
+        assert!(server.read_within("half.bin", ram).await.is_ok_and(|d| d == data[..3 * PIECE]), "over half of the memory, under all of it");
+    });
+}

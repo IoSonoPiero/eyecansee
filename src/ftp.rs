@@ -169,6 +169,18 @@ fn read_limit(size: Option<u64>, ram: u64) -> u64 {
     }
 }
 
+/// A file read whole whose size, as its server gives it, is over the whole memory `ram`: refused
+/// before a byte of it is read, as no computer could hold it (audit 6/12 T.3: a hostile server
+/// could say 2^50 bytes and send without an end). Under it the size is trusted as before: a file
+/// over half of the memory opened anyway comes whole (`read_limit`). Said as a file that would
+/// take too much memory to open (`model_limit::MEMORY`, said without its detail); FTP and SFTP.
+pub(crate) fn over_memory(path: &str, size: u64, ram: u64) -> Option<Error> {
+    (size > ram).then(|| {
+        log!("{path:?}: {size} bytes said by the server, over the memory ({ram} bytes): not read");
+        (crate::model_limit::MEMORY, format!("{path}: {size} bytes"))
+    })
+}
+
 /// A size SIZE gave, unless it is `u32::MAX`, which says it is not known (audit F.11).
 fn known(size: Option<u64>) -> Option<u64> {
     size.filter(|s| *s != u64::from(u32::MAX))
@@ -487,7 +499,8 @@ impl Server {
     }
 
     /// `read` on a computer with `ram` bytes of memory: up to `read_limit` bytes (audit 27/11
-    /// S.10, #183: read to its end, a file without an end filled the memory). The size is asked
+    /// S.10, #183: read to its end, a file without an end filled the memory), nothing of a file
+    /// said to be larger than the memory (`over_memory`). The size is asked
     /// (SIZE) on the connection held, one command more per file, as SFTP asks it (`fstat`). Past
     /// the limit the read stops with an error, the connection, left in the middle of the
     /// transfer, is not used again, and the file is not read again on another one.
@@ -499,6 +512,9 @@ impl Server {
                 Err(FtpError::UnexpectedResponse(_) | FtpError::BadResponse) => None,
                 Err(e) => return Err(e),
             };
+            if let Some(refused) = known(size).and_then(|size| over_memory(path, size, ram)) {
+                return Ok(Err(refused));
+            }
             let limit = read_limit(size, ram);
             let why = match known(size) {
                 Some(size) => (crate::fault::LONGER_THAN_SAID, size),
@@ -1450,6 +1466,22 @@ pub(crate) mod tests {
         }
         assert_eq!(rt.block_on(server.read_within("loop/a.jpg", ram)).unwrap(), b"not a jpeg", "a file as long as its size");
         assert_eq!(rt.block_on(server.read_within("links/zeta.jpg", ram)).unwrap().len(), 47, "a link to a file, its size asked");
+    }
+
+    /// Audit 6/12 T.3: a file whose SIZE is over the whole memory is refused before RETR, nothing
+    /// of it read, said as a file that would take too much memory to open; the connection stays
+    /// good. Scaled: `long/declared.png` says 1 MiB and sends 64 MiB, the computer has 512 KiB.
+    #[test]
+    fn a_file_said_larger_than_the_memory_is_not_read() {
+        let (target, _) = fake::start();
+        let server = super::Server::shared(target);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (r, peak) = crate::test_alloc::peak(|| rt.block_on(server.read_within("long/declared.png", 512 << 10)));
+        assert_eq!(r.map_err(|e| e.0), Err(crate::model_limit::MEMORY));
+        assert!(peak < 1 << 20, "{} KiB taken", peak >> 10);
+        assert_eq!(rt.block_on(server.read_within("loop/a.jpg", 512 << 10)).unwrap(), b"not a jpeg", "the connection after it");
+        let i18n = crate::i18n::I18n::new("it");
+        assert_eq!(i18n.error(crate::model_limit::MEMORY, "long/declared.png: 1048576 bytes"), i18n.t(crate::model_limit::MEMORY), "said without its detail");
     }
 
     /// What a file read whole may bring: its size plus 1/16, at least 1 MiB more; without a size
