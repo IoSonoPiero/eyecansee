@@ -5,6 +5,10 @@
 //! hidden, is moved within the work area of the monitor Windows chose for it, and made smaller
 //! if it does not fit. Everything is in physical pixels of that one monitor: the window does not
 //! change monitor, so its scale (DPI) does not change and nothing is converted.
+//!
+//! A window opened by File > New window (#130) starts instead a step below and to the right of
+//! the window it comes from, as other programs do (`cascade`): centred, it covered that window
+//! exactly. Only when both are on the same monitor; otherwise it is centred as at any start.
 
 /// A rectangle in physical pixels, as Win32 gives it (right and bottom excluded).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +36,44 @@ pub fn fit(work: Area, width: i32, height: i32) -> Area {
     let height = height.clamp(1, work.height().max(1));
     let left = work.left + (work.width() - width) / 2;
     let top = work.top + (work.height() - height) / 2;
+    Area { left, top, right: left + width, bottom: top + height }
+}
+
+/// The step of `cascade` at 100 %, in pixels.
+const STEP: f32 = 32.0;
+
+/// The step of `cascade` in physical pixels, for a monitor at `scale` (1.5 at 150 %).
+pub fn step(scale: f32) -> i32 {
+    (STEP * scale).round().max(1.0) as i32
+}
+
+/// File > New window (#130): the place of the window it comes from and the step, in physical
+/// pixels, as text for the new process (`new_window::PARENT`).
+pub fn parent_text(from: Area, step: i32) -> String {
+    format!("{},{},{},{},{step}", from.left, from.top, from.right, from.bottom)
+}
+
+/// `parent_text` read back; `None` for anything else, an empty window or no step.
+pub fn parent(text: &str) -> Option<(Area, i32)> {
+    let numbers: Vec<i32> = text.split(',').map(|n| n.trim().parse().ok()).collect::<Option<_>>()?;
+    let [left, top, right, bottom, step] = numbers[..] else { return None };
+    let from = Area { left, top, right, bottom };
+    (from.width() > 0 && from.height() > 0 && step > 0).then_some((from, step))
+}
+
+/// Where the new window (title bar and borders included) of `width` × `height` goes in `work`:
+/// `step` below and to the right of the window `from` it comes from, moved back inside `work`
+/// where it would go out, and no larger than `work`. With no room below nor to the right, at
+/// the top left corner of `work`, where Windows starts its own cascade again.
+pub fn cascade(work: Area, from: Area, width: i32, height: i32, step: i32) -> Area {
+    let width = width.clamp(1, work.width().max(1));
+    let height = height.clamp(1, work.height().max(1));
+    let inside = |at: i32, low: i32, high: i32, size: i32| at.min(high - size).max(low);
+    let mut left = inside(from.left + step, work.left, work.right, width);
+    let mut top = inside(from.top + step, work.top, work.bottom, height);
+    if left <= from.left && top <= from.top {
+        (left, top) = (work.left, work.top);
+    }
     Area { left, top, right: left + width, bottom: top + height }
 }
 
@@ -72,7 +114,7 @@ pub fn place(cc: &eframe::CreationContext) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Area, fit};
+    use super::{Area, cascade, fit, parent, parent_text, step};
 
     const fn area(left: i32, top: i32, right: i32, bottom: i32) -> Area {
         Area { left, top, right, bottom }
@@ -114,5 +156,53 @@ mod tests {
     fn never_empty() {
         assert_eq!(fit(area(10, 10, 10, 10), 1216, 839), area(10, 10, 11, 11));
         assert_eq!(fit(area(0, 0, 800, 600), 0, -5), area(399, 299, 400, 300));
+    }
+
+    /// #130, N1: the new window a step below and to the right of the one it comes from, which
+    /// is centred on 1920 × 1080 at 100 % (it was put exactly over it).
+    #[test]
+    fn a_new_window_a_step_below_and_to_the_right() {
+        let work = area(0, 0, 1920, 1032);
+        let from = area(352, 96, 1568, 935);
+        assert_eq!(cascade(work, from, 1216, 839, 32), area(384, 128, 1600, 967));
+        // At 150 %, the step too; a smaller new window (the size of the last window closed).
+        assert_eq!(cascade(work, from, 800, 600, step(1.5)), area(400, 144, 1200, 744));
+    }
+
+    /// #130, N1: a new window that would go out of the work area is moved back inside it.
+    #[test]
+    fn a_new_window_stays_inside_the_screen() {
+        let work = area(0, 0, 1920, 1032);
+        // Near the bottom right corner: as far as it can go, still below and to the right.
+        assert_eq!(cascade(work, area(690, 180, 1906, 1019), 1216, 839, 32), area(704, 193, 1920, 1032));
+        // At the bottom only: to the right, not lower.
+        assert_eq!(cascade(work, area(100, 193, 1316, 1032), 1216, 839, 32), area(132, 193, 1348, 1032));
+        // Dragged partly off the screen: inside it.
+        assert_eq!(cascade(work, area(-400, -20, 816, 819), 1216, 839, 32), area(0, 12, 1216, 851));
+        // Larger than the work area: made smaller, as at any start.
+        assert_eq!(cascade(work, area(0, 0, 1920, 1032), 2400, 1400, 32), area(0, 0, 1920, 1032));
+    }
+
+    /// #130, N1: with no room below nor to the right, the top left corner of the work area.
+    #[test]
+    fn a_new_window_with_no_room_starts_again_at_the_top_left() {
+        let work = area(0, 0, 1920, 1032);
+        assert_eq!(cascade(work, area(704, 193, 1920, 1032), 1216, 839, 32), area(0, 0, 1216, 839));
+        // On a second monitor left of the main one, with the taskbar at the top.
+        let left = area(-2560, 40, 0, 1440);
+        assert_eq!(cascade(left, area(-1888, 276, -672, 1115), 1216, 839, 40), area(-1848, 316, -632, 1155));
+        assert_eq!(cascade(left, area(-1216, 601, 0, 1440), 1216, 839, 40), area(-2560, 40, -1344, 879));
+    }
+
+    /// #130, N1: the place of the window passed to the new process, and nothing else taken.
+    #[test]
+    fn the_place_of_the_window_as_text() {
+        let from = area(-1888, 276, -672, 1115);
+        assert_eq!(parent_text(from, 48), "-1888,276,-672,1115,48");
+        assert_eq!(parent(&parent_text(from, 48)), Some((from, 48)));
+        for bad in ["", "1,2,3", "1,2,3,4,5,6", "0,0,100,100,0", "10,10,10,100,32", "a,0,100,100,32", "0,0,100,100,-1"] {
+            assert_eq!(parent(bad), None, "{bad:?}");
+        }
+        assert_eq!((step(1.0), step(1.25), step(0.0)), (32, 40, 1));
     }
 }

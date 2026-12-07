@@ -10,22 +10,39 @@
 //! - Otherwise (Windows, the RPM, a build): the executable itself.
 //!
 //! On Wayland the new window comes to the front with an activation token asked by this window
-//! (`window_front::new_token`). Without the interface but for `App::new_window`.
+//! (`window_front::new_token`). On Windows it is told where this window is (`PARENT`), to start a
+//! step below and to the right of it (`window_place::cascade`); elsewhere the desktop places it.
+//! Without the interface but for `App::new_window`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub(crate) const VAR: &str = "EYECANSEE_NEW_WINDOW";
+/// Where the window it comes from is (`window_place::parent_text`), on Windows.
+pub(crate) const PARENT: &str = "EYECANSEE_NEW_WINDOW_FROM";
 
 static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+#[cfg(windows)]
+static FROM: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 /// First thing in `main`: whether this process was started by File > New window (or restarted,
 /// `update::restart`), read once; then the variable is taken out of the environment, so the
-/// programs this window starts do not inherit it.
+/// programs this window starts do not inherit it. The same for where the window it comes from is.
 pub(crate) fn from_env() {
     let _ = ASKED.set(std::env::var_os(VAR).is_some_and(|v| v == "1"));
+    #[cfg(windows)]
+    let _ = FROM.set(std::env::var(PARENT).ok());
     // SAFETY: the first line of `main`, before any other thread is started.
-    unsafe { std::env::remove_var(VAR) };
+    unsafe {
+        std::env::remove_var(VAR);
+        std::env::remove_var(PARENT);
+    }
+}
+
+/// Where the window this one comes from was, as `window_place::parent_text` wrote it.
+#[cfg(windows)]
+pub(crate) fn from() -> Option<&'static str> {
+    FROM.get()?.as_deref()
 }
 
 /// Whether this process was started by File > New window.
@@ -50,12 +67,15 @@ fn way() -> std::io::Result<Way> {
 }
 
 /// The program and its arguments for `way`, opening `address`, with the activation token `token`
-/// (Wayland). For Flatpak the variables go through `flatpak-spawn`, which does not pass this
-/// process's on.
-fn command_line(way: &Way, address: &str, token: Option<&str>) -> (PathBuf, Vec<OsString>, Vec<(&'static str, String)>) {
+/// (Wayland) and where this window is (`parent`, Windows). For Flatpak the variables go through
+/// `flatpak-spawn`, which does not pass this process's on.
+fn command_line(way: &Way, address: &str, token: Option<&str>, parent: Option<&str>) -> (PathBuf, Vec<OsString>, Vec<(&'static str, String)>) {
     let mut vars = vec![(VAR, "1".to_string())];
     if let Some(token) = token {
         vars.push(("XDG_ACTIVATION_TOKEN", token.to_string()));
+    }
+    if let Some(parent) = parent {
+        vars.push((PARENT, parent.to_string()));
     }
     match way {
         // No folder open: none given, the new window opens as at a start.
@@ -74,12 +94,13 @@ fn given(address: &str) -> impl Iterator<Item = OsString> {
 }
 
 /// Another window on `address` (the folder as the address bar shows it, never a password), on a
-/// thread of its own: on Wayland it asks the compositor for a token first.
-pub(crate) fn open(address: String, token: impl FnOnce() -> Option<String> + Send + 'static, failed: impl FnOnce() + Send + 'static) {
+/// thread of its own: on Wayland it asks the compositor for a token first. `parent`: where this
+/// window is (Windows).
+pub(crate) fn open(address: String, parent: Option<String>, token: impl FnOnce() -> Option<String> + Send + 'static, failed: impl FnOnce() + Send + 'static) {
     crate::logging::spawn_named("new-window", move || {
         let token = token();
-        log!("new window: activation token {}", if token.is_some() { "given" } else { "not given" });
-        match way().and_then(|way| spawn(&way, &address, token.as_deref())) {
+        log!("new window: activation token {}, from {parent:?}", if token.is_some() { "given" } else { "not given" });
+        match way().and_then(|way| spawn(&way, &address, token.as_deref(), parent.as_deref())) {
             Ok(pid) => log!("new window: process {pid} started"),
             Err(e) => {
                 log!("new window: ERROR not started ({e})");
@@ -89,8 +110,8 @@ pub(crate) fn open(address: String, token: impl FnOnce() -> Option<String> + Sen
     });
 }
 
-fn spawn(way: &Way, address: &str, token: Option<&str>) -> std::io::Result<u32> {
-    let (program, args, vars) = command_line(way, address, token);
+fn spawn(way: &Way, address: &str, token: Option<&str>, parent: Option<&str>) -> std::io::Result<u32> {
+    let (program, args, vars) = command_line(way, address, token, parent);
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).envs(vars).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     // The pictures of the guide: the new window does not play the scene again.
@@ -100,6 +121,9 @@ fn spawn(way: &Way, address: &str, token: Option<&str>) -> std::io::Result<u32> 
     cmd.env_remove("DESKTOP_STARTUP_ID");
     if token.is_none() {
         cmd.env_remove("XDG_ACTIVATION_TOKEN");
+    }
+    if parent.is_none() {
+        cmd.env_remove(PARENT);
     }
     #[cfg(target_os = "linux")]
     {
@@ -129,9 +153,9 @@ impl crate::App {
             ctx.request_repaint();
         };
         #[cfg(target_os = "linux")]
-        open(address, crate::window_front::new_token(), failed);
+        open(address, None, crate::window_front::new_token(), failed);
         #[cfg(not(target_os = "linux"))]
-        open(address, || None, failed);
+        open(address, None, || None, failed);
     }
 }
 
@@ -146,19 +170,22 @@ mod tests {
     /// variables given to it; the token only when there is one.
     #[test]
     fn the_new_window_started_as_this_copy_runs() {
-        let (program, args, vars) = command_line(&Way::AppImage("/home/u/EyeCanSee.AppImage".into()), "/home/u/Pictures/", Some("t1"));
+        let (program, args, vars) = command_line(&Way::AppImage("/home/u/EyeCanSee.AppImage".into()), "/home/u/Pictures/", Some("t1"), None);
         assert_eq!(program, PathBuf::from("/home/u/EyeCanSee.AppImage"));
         assert_eq!(args, [OsString::from("/home/u/Pictures/")]);
         assert_eq!(vars, [("EYECANSEE_NEW_WINDOW", "1".to_string()), ("XDG_ACTIVATION_TOKEN", "t1".to_string())]);
-        let (program, args, vars) = command_line(&Way::Flatpak("/app/bin/eyecansee".into()), "sftp://me@nas/photos/", None);
+        let (program, args, vars) = command_line(&Way::Flatpak("/app/bin/eyecansee".into()), "sftp://me@nas/photos/", None, None);
         assert_eq!(program, PathBuf::from("flatpak-spawn"));
         assert_eq!(args, ["--env=EYECANSEE_NEW_WINDOW=1", "/app/bin/eyecansee", "sftp://me@nas/photos/"].map(OsString::from));
         assert!(vars.is_empty());
-        let (program, args, vars) = command_line(&Way::Exe(r"C:\EyeCanSee\eyecansee.exe".into()), r"D:\Photos", None);
+        let (program, args, vars) = command_line(&Way::Exe(r"C:\EyeCanSee\eyecansee.exe".into()), r"D:\Photos", None, None);
         assert_eq!((program, args), (PathBuf::from(r"C:\EyeCanSee\eyecansee.exe"), vec![OsString::from(r"D:\Photos")]));
         assert_eq!(vars, [("EYECANSEE_NEW_WINDOW", "1".to_string())]);
-        let (_, args, _) = command_line(&Way::Flatpak("/app/bin/eyecansee".into()), "", None);
+        // Windows (N1): where the window it comes from is.
+        let (_, _, vars) = command_line(&Way::Exe(r"C:\EyeCanSee\eyecansee.exe".into()), r"D:\Photos", None, Some("352,96,1568,935,32"));
+        assert_eq!(vars, [("EYECANSEE_NEW_WINDOW", "1".to_string()), ("EYECANSEE_NEW_WINDOW_FROM", "352,96,1568,935,32".to_string())]);
+        let (_, args, _) = command_line(&Way::Flatpak("/app/bin/eyecansee".into()), "", None, None);
         assert_eq!(args, ["--env=EYECANSEE_NEW_WINDOW=1", "/app/bin/eyecansee"].map(OsString::from));
-        assert!(command_line(&Way::Exe("eyecansee".into()), "", None).1.is_empty());
+        assert!(command_line(&Way::Exe("eyecansee".into()), "", None, None).1.is_empty());
     }
 }
