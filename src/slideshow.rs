@@ -570,7 +570,7 @@ mod tests {
 
     /// #209: in the slideshow a video that cannot be opened is passed over as a picture that
     /// cannot be opened (Piero, 20/11): its name said small in the corner, and when no file of
-    /// the slideshow opens it stops with the message in the bar. Skipped without libmpv (the CI).
+    /// the slideshow opens it stops with the message in the bar. Skipped without libmpv (the Windows CI).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn broken_video_skipped_as_a_picture() {

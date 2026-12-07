@@ -1,7 +1,8 @@
 # Clippy (with a limit of 80 lines per function, clippy.toml) and the tests at every push and pull
 # request on main, at every push on a release branch (release-<version>, made at the Thursday
 # freeze), on a branch of a wave of fixes (ondata-<n>, checked before it goes to main) and on the
-# work branch of the next version (lavoro-<version>, kept off main until the freeze), with the same C libraries as the AppImage (tools/build-appimage.sh --check), plus a
+# work branch of the next version (lavoro-<version>, kept off main until the freeze), with the same C libraries as the AppImage (tools/build-appimage.sh --check)
+# and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping, plus a
 # warning for files over 800 lines; the same on Windows, with the libraries of the Windows release
 # (the code under #[cfg(windows)] is compiled only there). rustfmt is not used: the code does not
 # follow its style.

@@ -820,11 +820,11 @@ mod tests {
     /// Audit 6/12 V.2 (#193): subtitles copied from a phone that come while the player chooses its
     /// tracks (held there): in the menu with their name, and on as at opening. They were added
     /// at once, then the tracks read before were written over them and the subtitles set off.
-    /// Skipped without libmpv (the CI).
+    /// Skipped without libmpv (the Windows CI).
     #[test]
     fn subtitles_copied_while_the_tracks_are_chosen() {
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-v2-subs-{}", std::process::id()));
@@ -847,11 +847,11 @@ mod tests {
     /// Audit 6/12 V.3 (#193): a video of a phone opened again before the copy of its subtitles
     /// came: the copies of both openings reach the player, before its tracks are chosen and after.
     /// The file is in the menu once, not once for each copy; all the copies go when it closes.
-    /// Skipped without libmpv (the CI).
+    /// Skipped without libmpv (the Windows CI).
     #[test]
     fn subtitles_copied_twice_are_there_once() {
         if !crate::mpv::available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-v3-subs-{}", std::process::id()));
@@ -889,7 +889,7 @@ mod tests {
     }
 
     /// #211 with the real player: opened at a time, it is there, paused when asked, playing when
-    /// not; at the end, at its end with its last frame. Skipped without libmpv (the CI).
+    /// not; at the end, at its end with its last frame. Skipped without libmpv (the Windows CI).
     #[test]
     fn player_opened_at_a_place() {
         if !crate::mpv::available() {
@@ -942,7 +942,7 @@ mod tests {
     /// #173: a video whose file says to turn it is shown turned from its first frame: the size
     /// the window reads first and every frame drawn in the first second have the turned shape.
     /// The real MP4 of the site turned a quarter in its display matrix (as Save writes it), opened
-    /// 12 times (a race: unturned 3 times in 8 before the fix). Skipped without libmpv (the CI).
+    /// 12 times (a race: unturned 3 times in 8 before the fix). Skipped without libmpv (the Windows CI).
     #[test]
     fn turned_from_the_first_frame() {
         if !crate::mpv::available() {
@@ -1018,7 +1018,7 @@ mod tests {
     /// Audit 6/12 V.1: an MKV whose Duration (a float) says infinite is a video whose length is not
     /// known, 0 as while loading: mpv gives `inf` as it is, which closed the app in the bar's end
     /// time and is no range for the timeline. One saying 1e27 s keeps it, a number. Skipped without
-    /// libmpv (the CI) or ffmpeg.
+    /// libmpv (the Windows CI) or ffmpeg.
     #[test]
     fn length_said_infinite_is_not_known() {
         let ffmpeg = std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status();
@@ -1189,7 +1189,7 @@ mod tests {
 
     /// #276: a video closed while its stream waits 30 s on a slow phone or server: the window's
     /// thread is back at once, and the read is let go at once too; the bounds are wide (audit P.3,
-    /// a busy machine), the wait far past them. Skipped without libmpv (the CI).
+    /// a busy machine), the wait far past them. Skipped without libmpv (the Windows CI).
     #[test]
     fn closed_while_a_read_waits() {
         if !crate::mpv::available() {
@@ -1282,7 +1282,7 @@ mod tests {
     /// #373 (29/11/2026): on Linux mpv is given its decoders without Vulkan, and takes the list.
     /// With `auto-copy-safe` mpv 0.41 tried `vulkan-copy` first for every H.264 or HEVC video,
     /// and two players starting Vulkan at once could crash the system's Vulkan loader. mpv's own
-    /// log says which decoders it tried. Skipped without libmpv (the CI).
+    /// log says which decoders it tried. Skipped without libmpv (the Windows CI).
     #[cfg(target_os = "linux")]
     #[test]
     fn vulkan_is_not_among_the_decoders_tried() {

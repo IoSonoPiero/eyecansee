@@ -3,7 +3,8 @@
 //! so a green CI said nothing about the video player. Two variables:
 //! - `EYECANSEE_SKIPPED=<file>`: each skip adds a line "<test>: <why>" to that file, which the CI
 //!   prints at the end of the tests;
-//! - `EYECANSEE_NO_SKIP=1`: a skip is a failure, where the tools are known to be there.
+//! - `EYECANSEE_NO_SKIP=1`: a skip is a failure, where the tools are known to be there (the
+//!   Linux CI, `tools/build-appimage.sh --check`, with Ubuntu's libmpv and FFmpeg).
 
 use std::io::Write;
 

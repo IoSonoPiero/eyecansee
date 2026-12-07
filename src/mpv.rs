@@ -635,7 +635,7 @@ pub(crate) mod tests {
     /// A good video through a stream (a phone, a server, a motion photo): it plays, and after a
     /// jump to the middle it goes on playing from there, without an error. mpv lets a stream go
     /// (`cancel_fn`, #276) only when it closes, and the tracks turned on after the rotation
-    /// (#173) keep it. Skipped without libmpv (the CI).
+    /// (#173) keep it. Skipped without libmpv (the Windows CI).
     #[test]
     fn stream_plays_and_jumps() {
         if !available() {
@@ -670,7 +670,7 @@ pub(crate) mod tests {
     /// #209: a file mpv cannot play says why instead of a spinner forever: one it does not
     /// recognise (noise, as a file and as a stream), one that opens but has no frame that decodes,
     /// one whose stream fails (its own error); a file with sound only is not an error. Skipped
-    /// without libmpv (the CI).
+    /// without libmpv (the Windows CI).
     #[test]
     fn broken_videos_say_why() {
         if !available() {
@@ -704,7 +704,7 @@ pub(crate) mod tests {
     /// not know; here a Matroska track with a made-up codec). Without sound mpv dropped it, and
     /// the viewer said that no sound output could be opened (#327's message); with sound, the
     /// sound played under a spinner to its end, and nothing was said. Neither is a sound output
-    /// that does not open, and both say so. Skipped without libmpv (the CI) or ffmpeg.
+    /// that does not open, and both say so. Skipped without libmpv (the Windows CI) or ffmpeg.
     #[test]
     fn a_picture_without_a_decoder_says_so() {
         if !available() {
@@ -741,11 +741,11 @@ pub(crate) mod tests {
     /// Audit 27/11 V.2a (#209): a video whose frames all fail to decode, with sound (here a
     /// Matroska H.264 track marked as MPEG-4 Part 2: the decoder opens, no frame comes out). The
     /// sound played under a spinner to the end of the file, and only then was it said. Said a few
-    /// seconds in, and paused. Skipped without libmpv (the CI) or ffmpeg.
+    /// seconds in, and paused. Skipped without libmpv (the Windows CI) or ffmpeg.
     #[test]
     fn sound_under_a_picture_that_does_not_decode() {
         if !available() {
-            println!("skipped: no libmpv");
+            crate::test_skip::skip("no libmpv");
             return;
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}", std::process::id()));
@@ -756,7 +756,7 @@ pub(crate) mod tests {
         let bytes = std::fs::read(&file).ok().filter(|_| made);
         let _ = std::fs::remove_dir_all(&dir);
         let Some(mut bytes) = bytes else {
-            println!("skipped: no ffmpeg");
+            crate::test_skip::skip("no ffmpeg");
             return;
         };
         let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
@@ -784,7 +784,7 @@ pub(crate) mod tests {
     /// #327: a file with sound only, with no sound output that opens, says why instead of a
     /// spinner forever (mpv loads it, then drops it with `AO_INIT_FAILED`). In a child process
     /// whose sound server cannot be reached: the variables are the whole process's, and the
-    /// sound of this computer is not touched. Linux only; skipped without libmpv (the CI).
+    /// sound of this computer is not touched. Linux only; skipped without libmpv.
     #[test]
     #[cfg(target_os = "linux")]
     fn sound_without_an_output_says_why() {
@@ -980,7 +980,7 @@ mod info_tests {
     /// Audit 4.6: a file named as a video whose content points at a web address: an M3U playlist
     /// and an mpv EDL (both read by mpv itself; FFmpeg does not take HLS from a ".mp4" name).
     /// Making its thumbnail, reading what it says about itself, or playing it must not call that
-    /// address. Skipped without libmpv (the CI, Linux and Windows).
+    /// address. Skipped without libmpv (the Windows CI).
     #[test]
     fn audit_4_6_playlist_reference() {
         if !super::available() {

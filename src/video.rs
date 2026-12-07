@@ -632,7 +632,7 @@ mod tests {
     }
 
     /// #211: after Save of a turned video the viewer opens it again (its new rotation) where it
-    /// was, paused as it was, not from 0:00 playing. Skipped without libmpv (the CI).
+    /// was, paused as it was, not from 0:00 playing. Skipped without libmpv (the Windows CI).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn saved_video_stays_where_it_was() {
@@ -675,7 +675,7 @@ mod tests {
 
     /// #209: in the viewer a video mpv cannot play says why, as a picture that cannot be opened
     /// (the start in the middle, the whole message in the bar), instead of a spinner forever: one
-    /// it does not recognise, one with no frame that decodes. Skipped without libmpv (the CI).
+    /// it does not recognise, one with no frame that decodes. Skipped without libmpv (the Windows CI).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn broken_video_said_in_the_viewer() {
@@ -759,7 +759,7 @@ mod tests {
     /// off, and put back as it was at the end. M meanwhile changed the choice and the player, and
     /// the end put the player back as before: the icon said one thing, the sound did the other.
     /// A clip with sound made with ffmpeg; quiet throughout (volume 0, paused). Skipped without
-    /// libmpv or ffmpeg (the CI).
+    /// libmpv or ffmpeg (the Windows CI).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn dc9_m_during_the_frames_back_is_kept() {
@@ -802,7 +802,7 @@ mod tests {
 
     /// RF: a video turned in the viewer and saved over itself (Ctrl+S): frame by frame until the
     /// video opened again is drawn, it is never drawn as before its turn (wide). Skipped without
-    /// libmpv (the CI).
+    /// libmpv (the Windows CI).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn saved_video_never_shows_the_turn_undone() {

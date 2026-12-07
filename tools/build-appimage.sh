@@ -7,7 +7,8 @@
 # LICENSE and THIRD-PARTY-LICENSES.txt go in usr/share/doc/eyecansee/ inside the AppImage.
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
 #        tools/build-appimage.sh --check   (clippy, also with the shots, rpm and pdf features, and the tests
-#                                           with the same libraries, no AppImage; used by check.yml)
+#                                           with the same libraries plus libmpv and FFmpeg for the video
+#                                           tests, no AppImage; used by check.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
 #                                           uses every core; releases always use `dist`)
 # The cache (rustup, cargo, decoders, ImageMagick) is the podman volume eyecansee-appimage-cache, or the
@@ -107,9 +108,15 @@ if [[ "${2:-}" == "--check" ]]; then
     # The PDF pages (#396), off in the packages until they are finished: only the test copy, which
     # the CI never builds, has them on.
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf -- -D warnings
-    # The tests that skip themselves because a tool is missing (libmpv, FFmpeg) are written to
-    # this file and printed at the end: without --nocapture their "skipped" is hidden and they
-    # count as passed (audit P.2, src/test_skip.rs).
+    # The video player's tests need libmpv and FFmpeg (audit P.2): Ubuntu's, here only, not in the
+    # AppImage's build. libmpv 0.34 is the oldest EyeCanSee takes (src/mpv_load.rs, MIN_API), and
+    # has H.264 and HEVC, so it is the one the tests load (not the downloaded video engine); it
+    # brings libasound, libpulse and libfontconfig. With them a test that skips itself because a
+    # tool is missing fails (src/test_skip.rs).
+    apt-get install -y -qq --no-install-recommends libmpv1 ffmpeg >/dev/null
+    export EYECANSEE_NO_SKIP=1
+    # Each test that skips itself is also written to this file, printed at the end: without
+    # --nocapture its "skipped" would be hidden (audit P.2).
     export EYECANSEE_SKIPPED=$CARGO_TARGET_DIR/skipped.txt
     rm -f "$EYECANSEE_SKIPPED"
     r=0
