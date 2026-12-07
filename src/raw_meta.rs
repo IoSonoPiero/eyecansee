@@ -776,7 +776,8 @@ mod tests {
 
     /// Degrees, minutes and seconds as the RAW copy (`placed`) and the other photos'
     /// (`exif_place::placed`) write them: the same numbers, a second in thousandths, the side
-    /// apart; a value that rounds to 60 seconds is written so.
+    /// apart; seconds that round to 60 are a minute more, and minutes that reach 60 a degree
+    /// more (`10° 59' 60"` was written for 10.99999999, `20' 60"` for 10.35).
     #[test]
     fn degrees_minutes_seconds_written_alike() {
         let rationals = |v: &Value| match v {
@@ -788,18 +789,40 @@ mod tests {
             (-18.175, [(18, 1), (10, 1), (30000, 1000)]),
             (0.0, [(0, 1), (0, 1), (0, 1000)]),
             (-0.0, [(0, 1), (0, 1), (0, 1000)]),
-            (10.99999999, [(10, 1), (59, 1), (60000, 1000)]),
+            (10.99999999, [(11, 1), (0, 1), (0, 1000)]),
+            (-10.99999999, [(11, 1), (0, 1), (0, 1000)]),
+            // A whole number of minutes whose fraction falls just under it (20.999999999').
+            (10.35, [(10, 1), (21, 1), (0, 1000)]),
+            (-10.35, [(10, 1), (21, 1), (0, 1000)]),
+            // 59.9999995" is a minute more; 59.9994" stays 59.999".
+            (10.0 + 20.0 / 60.0 + 59.999_999_5 / 3600.0, [(10, 1), (21, 1), (0, 1000)]),
+            (-(10.0 + 20.0 / 60.0 + 59.999_999_5 / 3600.0), [(10, 1), (21, 1), (0, 1000)]),
+            (10.0 + 20.0 / 60.0 + 59.9994 / 3600.0, [(10, 1), (20, 1), (59999, 1000)]),
+            (89.9999999, [(90, 1), (0, 1), (0, 1000)]),
+            (-89.9999999, [(90, 1), (0, 1), (0, 1000)]),
+            (179.9999999, [(180, 1), (0, 1), (0, 1000)]),
+            (-179.9999999, [(180, 1), (0, 1), (0, 1000)]),
             (179.5, [(179, 1), (30, 1), (0, 1000)]),
         ];
+        let text = |v: &Value| match v {
+            Value::Ascii(a) => String::from_utf8_lossy(&a.concat()).into_owned(),
+            other => panic!("{other:?}"),
+        };
         for (v, want) in cases {
+            let sides = if v < 0.0 { ("S", "W") } else { ("N", "E") };
+            let sides = (sides.0.to_string(), sides.1.to_string());
             let mut fields = Vec::new();
             placed(&mut fields, ((v, v), None));
-            let raw = |t: Tag| rationals(&fields.iter().find(|f| f.tag == t).unwrap().value);
+            let found = |t: Tag| fields.iter().find(|f| f.tag == t).unwrap().value.clone();
+            let raw = |t: Tag| rationals(&found(t));
             assert_eq!((raw(Tag::GPSLatitude), raw(Tag::GPSLongitude)), (want.to_vec(), want.to_vec()), "RAW, {v}");
+            assert_eq!((text(&found(Tag::GPSLatitudeRef)), text(&found(Tag::GPSLongitudeRef))), sides, "RAW, {v}");
             let t = crate::exif_place::placed(&tiff(&[field(Tag::Make, ascii("M"))]), ((v, v), None)).unwrap();
             let exif = exif::Reader::new().read_raw(t).unwrap();
-            let other = |t: Tag| rationals(&exif.get_field(t, In::PRIMARY).unwrap().value);
+            let found = |t: Tag| exif.get_field(t, In::PRIMARY).unwrap().value.clone();
+            let other = |t: Tag| rationals(&found(t));
             assert_eq!((other(Tag::GPSLatitude), other(Tag::GPSLongitude)), (want.to_vec(), want.to_vec()), "other photos, {v}");
+            assert_eq!((text(&found(Tag::GPSLatitudeRef)), text(&found(Tag::GPSLongitudeRef))), sides, "other photos, {v}");
         }
     }
 

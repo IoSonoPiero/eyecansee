@@ -122,12 +122,18 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
 }
 
 /// Degrees, minutes and seconds of `v` (its side apart) as EXIF writes them, each a numerator
-/// and a denominator: seconds in thousandths. `raw_meta::placed` writes them so too.
+/// and a denominator: seconds in thousandths. `raw_meta::placed` writes them so too. The whole
+/// value is rounded once, to a thousandth of a second, and then divided: rounding the seconds
+/// alone wrote `10° 59' 60"` for 10.99999999 and `20' 60"` for 10.35, whose minutes are
+/// 20.999999999 as a float.
 pub(crate) fn dms(v: f64) -> [(u32, u32); 3] {
-    let v = v.abs();
-    let (d, m) = (v.trunc(), (v.fract() * 60.0).trunc());
-    let s = ((v * 3600.0 - d * 3600.0 - m * 60.0) * 1000.0).round().max(0.0);
-    [(d as u32, 1), (m as u32, 1), (s as u32, 1000)]
+    const SECOND: u64 = 1000;
+    const MINUTE: u64 = 60 * SECOND;
+    const DEGREE: u64 = 60 * MINUTE;
+    // Not a number is 0, and a value too large stops at the largest: `as` does both.
+    let all = (v.abs() * DEGREE as f64).round() as u64;
+    let d = u32::try_from(all / DEGREE).unwrap_or(u32::MAX);
+    [(d, 1), ((all % DEGREE / MINUTE) as u32, 1), ((all % MINUTE) as u32, 1000)]
 }
 
 /// The place of the XMP of a `sidecar`, as `placed` takes it; `None` without a position.
@@ -211,6 +217,24 @@ mod tests {
         assert_eq!(get(&out, Tag::GPSAltitudeRef).unwrap(), "below sea level");
         assert_eq!(get(&out, Tag::Make).unwrap(), "\"Maker name\"");
         assert!(placed(b"not a tiff", ((0.0, 0.0), None)).is_none());
+    }
+
+    /// Minutes and seconds never reach 60 (a value that rounds up to them is a minute, or a
+    /// degree, more), and the position read back is the one given, to half a thousandth of a
+    /// second: every whole minute, where the fraction often falls just under it, and values
+    /// spread between them, on both sides.
+    #[test]
+    fn minutes_and_seconds_under_sixty() {
+        let whole = (0..180).flat_map(|d| (0..60).map(move |m| f64::from(d) + f64::from(m) / 60.0));
+        let spread = (0..200_000).map(|i| f64::from(i) * 0.000_899_999_7);
+        for v in whole.chain(spread).flat_map(|v| [v, -v]) {
+            let [(d, 1), (m, 1), (s, 1000)] = dms(v) else { panic!("{v}: {:?}", dms(v)) };
+            assert!(m < 60 && s < 60_000, "{v}: {d}° {m}' {s}/1000\"");
+            let read = f64::from(d) + f64::from(m) / 60.0 + f64::from(s) / 3_600_000.0;
+            assert!((read - v.abs()).abs() <= 0.000_501 / 3600.0, "{v} read as {read}");
+        }
+        assert_eq!(dms(10.999_999_99), [(11, 1), (0, 1), (0, 1000)]);
+        assert_eq!(dms(f64::NAN), [(0, 1), (0, 1), (0, 1000)]);
     }
 
     /// A block cut in every place, in both byte orders: no panic. Cut just after the main
