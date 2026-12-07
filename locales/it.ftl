@@ -2180,11 +2180,11 @@ vault-different = Le due password sono diverse.
 vault-forget = Se la dimentichi, i server salvati non si recuperano: conservala in un gestore di password.
 vault-save = Salva la password principale
 vault-plain-warning =
-    Le password e le passphrase dei tuoi server sono scritte **così come sono** nel file dei server.
+    Le password e le passphrase dei tuoi server sono scritte **in chiaro**, cioè leggibili, nel file dei server.
 
     { "**" }Chiunque possa leggere i tuoi file può leggere anche queste password.**
 
-    Per proteggerle imposta una **password principale** in alto in File > Gestione server.
+    Per proteggerle imposta una **password principale** in alto in File > Gestione server….
 
     Questo avviso compare una volta sola.
 srv-title = Gestione server
@@ -2202,11 +2202,13 @@ srv-locked = i server salvati sono bloccati: sbloccali con la password principal
 srv-read-back = il file scritto, riletto, non è uguale
 kiod-ask = KDE tiene il telefono con il suo servizio kiod, quello che Dolphin usa per i telefoni.
 
-    Per aprirlo, EyeCanSee deve chiudere quel servizio.
+    Per aprire il telefono, EyeCanSee deve chiudere quel servizio.
     KDE lo riavvia da solo, ma **dimentica le password delle cartelle di rete** (Samba, SFTP…) aperte in Dolphin e le chiederà di nuovo al prossimo accesso.
 
     Questo **non dipende da EyeCanSee**: KDE tiene i telefoni e quelle password nello stesso servizio, e non permette di liberare solo il telefono.
-kiod-ok = OK
+
+    Premi **Libera il telefono** per continuare.
+kiod-ok = Libera il telefono
 kiod-ask-flatpak =
     Il telefono è tenuto da un servizio di KDE, ed EyeCanSee in versione Flatpak non può prenderlo da solo.
 
@@ -2220,7 +2222,7 @@ kiod-free = Libera il telefono
 menu-duplicates = Trova duplicati…
 dup-ask = Cercare le immagini identiche in **{ $folder }**?
 
-    Identiche vuol dire lo stesso file, byte per byte.
+    Identiche vuol dire lo stesso contenuto, anche con un altro nome.
 dup-sub = Anche nelle sottocartelle
 dup-phone = Sul telefono ci vuole tempo: ogni immagine che potrebbe essere una copia viene letta per intero.
 dup-search = Cerca
@@ -2243,8 +2245,8 @@ dup-summary = Gruppi: { $groups }. Copie da eliminare: { $n }, spazio liberato {
 dup-delete = Elimina le copie segnate…
 dup-none = Nessun duplicato in questa cartella.
 menu-batch = Converti…
-menu-batch-about = Tutti i file selezionati nella griglia insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti (anche ridimensionare, video e disegni), ognuno col suo nome.
-menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi (con le rotazioni non salvate, il lavoro dell'editor, di un video il fotogramma mostrato): scegli tu nome, formato e cartella, con l'anteprima.
+menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
+menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
@@ -2259,7 +2261,7 @@ preset-small = Piccola
 preset-medium = Media
 preset-large = Grande
 preset-half = Metà
-preset-desc-percent = { $a } %
+preset-desc-percent = { $a }%
 preset-desc-fit = entro { $a } × { $b } px
 preset-desc-long = lato lungo { $a } px
 preset-desc-short = lato corto { $a } px
@@ -2268,23 +2270,23 @@ preset-desc-height = altezza { $a } px
 preset-desc-crop = esattamente { $a } × { $b } px, tagliata
 preset-desc-stretch = esattamente { $a } × { $b } px, deformata
 menu-export-drawings = Esporta disegno…
-menu-partial = * Solo su una parte dei file scelti
-menu-partial-hint = Le voci con * lavorano solo sui file dei tipi per cui sono fatte (per esempio Converti… su foto e video); gli altri file scelti vengono esclusi.
+menu-partial = * Solo su una parte dei file selezionati
+menu-partial-hint = Le voci con * lavorano solo sui file dei tipi per cui sono fatte (per esempio Converti… su foto e video); gli altri file selezionati vengono esclusi.
 menu-copy-meta = Copia con i metadati…
 menu-strip-audio = Copia senza audio…
 menu-extract-audio = Salva l'audio in un file…
 batch-title = Converti
 batch-title-strip = Copia senza audio
 batch-title-extract = Salva l'audio in un file
-batch-strip-hint = Crea un video nuovo, uguale all'originale ma senza audio. L'originale non viene toccato. Il video e le sue altre tracce (sottotitoli, capitoli) vengono copiati così come sono, senza l'audio: nessuna ricodifica, nessuna perdita, metadati conservati. Il file nuovo ha il formato dell'originale.
-batch-extract-hint = Salva l'audio del video in un file a parte (per esempio .m4a). Il video non viene toccato. Ogni traccia audio viene copiata così com'è in un file suo, nel formato del suo codec (AAC come .m4a, Opus come .opus, MP3 come .mp3, FLAC come .flac): nessuna ricodifica, nessuna perdita, metadati conservati. Per un altro formato usa Converti…
+batch-strip-hint = Crea un video nuovo, uguale all'originale ma senza audio, nello stesso formato. L'originale non viene toccato. Immagini, sottotitoli, capitoli e metadati vengono copiati così come sono, senza perdere qualità.
+batch-extract-hint = Salva l'audio del video in un file a parte. Il video non viene toccato. Ogni traccia audio viene copiata così com'è in un file suo, senza perdere qualità e con i metadati; il tipo di file dipende dall'audio (AAC diventa .m4a, Opus .opus, MP3 .mp3, FLAC .flac). Per un altro formato usa Converti…
 batch-audio-not-ready = FFmpeg non è ancora pronto.
 batch-images = { $n ->
     [one] **1 file** in **{ $folder }**.
    *[other] **{ $n } file** in **{ $folder }**.
 }
 batch-same-format = Uguale all'originale
-batch-same-format-hint = Ogni immagine nel suo formato, scritta come la scrive Salva (un JPEG con la sua qualità). I formati che EyeCanSee non sa scrivere (HEIC, RAW…) vengono esclusi.
+batch-same-format-hint = Ogni immagine resta nel suo formato (un JPEG resta JPEG, con la qualità che aveva). I formati che EyeCanSee non sa scrivere (HEIC, RAW…) vengono esclusi.
 batch-ultra-hdr-lost = Se tra le foto ce ne sono in Ultra HDR, in questo formato perdono l'HDR: solo JPEG lo tiene.
 batch-size = Dimensioni
 batch-size-same = Invariate
@@ -2298,7 +2300,7 @@ batch-size-width = Larghezza
 batch-size-height = Altezza
 batch-size-crop = Misura esatta, tagliata al centro
 batch-size-stretch = Misura esatta, deformata
-batch-size-images-only = Solo per le immagini: spenta se tra i file scelti ci sono dei video.
+batch-size-images-only = Solo per le immagini: non si può scegliere se tra i file selezionati ci sono dei video.
 batch-enlarge = Ingrandisci anche i file più piccoli
 batch-filter = Filtro
 batch-filter-lanczos = Lanczos (il più nitido)
@@ -2311,23 +2313,23 @@ batch-same-folder = Accanto agli originali
 batch-subfolder = Nella sottocartella
 batch-subfolder-name = convertite
 batch-keep = Gli originali non vengono toccati. Un nome già presente prende " (2)".
-batch-nothing = Scegli un altro formato, altre dimensioni o una rotazione: così le immagini perderebbero solo qualità.
+batch-nothing = Scegli un altro formato, altre dimensioni o una rotazione: senza cambiare niente, le immagini perderebbero solo qualità.
 batch-bad-folder = Scrivi il nome della sottocartella (senza / né \).
 batch-start = Converti
 batch-working = Conversione in corso
 batch-counts = { $n } di { $total } file
 batch-stopping = Mi fermo…
 batch-left-out-kind = { $n ->
-    [one] 1 file scelto è escluso: questa voce non lavora su quel tipo di file.
-   *[other] { $n } file scelti sono esclusi: questa voce non lavora su quei tipi di file.
+    [one] 1 file selezionato è escluso: questa voce non lavora su quel tipo di file.
+   *[other] { $n } file selezionati sono esclusi: questa voce non lavora su quei tipi di file.
 }
 summary-saved = { $n ->
     [one] **1 file** salvato in **{ $folder }**.
    *[other] **{ $n } file** salvati in **{ $folder }**.
 }
 summary-left-out = { $n ->
-    [one] **1 file** lasciato fuori.
-   *[other] **{ $n } file** lasciati fuori.
+    [one] **1 file** escluso.
+   *[other] **{ $n } file** esclusi.
 }
 summary-not-done = { $n ->
     [one] **1 file** non fatto: il lavoro è stato fermato.
@@ -2335,10 +2337,10 @@ summary-not-done = { $n ->
 }
 summary-nothing = Nessun file è stato salvato.
 summary-took = Ci sono voluti { $time }.
-summary-sizes = Dimensione: { $before } prima, { $after } dopo ({ $percent }%).
+summary-sizes = Peso dei file: { $before } prima, { $after } dopo ({ $percent }%).
 summary-kind = { $n ->
-    [one] 1 file di un tipo su cui questo comando non lavora:
-   *[other] { $n } file di un tipo su cui questo comando non lavora:
+    [one] 1 file di un tipo su cui questa voce non lavora:
+   *[other] { $n } file di un tipo su cui questa voce non lavora:
 }
 summary-format = { $n ->
     [one] 1 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:
@@ -2349,12 +2351,12 @@ summary-format-preset = { $n ->
    *[other] { $n } file in un formato che EyeCanSee non sa scrivere; Ridimensiona > Personalizzata… può salvarli in un altro:
 }
 summary-same-size = { $n ->
-    [one] 1 file già di questa dimensione, o più piccolo e non ingrandito:
-   *[other] { $n } file già di questa dimensione, o più piccoli e non ingranditi:
+    [one] 1 file già di questa misura, o più piccolo e non ingrandito:
+   *[other] { $n } file già di questa misura, o più piccoli e non ingranditi:
 }
 summary-inside = { $n ->
-    [one] 1 file animato o con più pagine, che il file nuovo non conterrebbe:
-   *[other] { $n } file animati o con più pagine, che i file nuovi non conterrebbero:
+    [one] 1 file animato o con più pagine, che nel file nuovo avrebbe solo la prima immagine:
+   *[other] { $n } file animati o con più pagine, che nei file nuovi avrebbero solo la prima immagine:
 }
 summary-no-ffmpeg = { $n ->
     [one] 1 video o file audio, e FFmpeg manca:
@@ -2369,37 +2371,37 @@ summary-would-lose = { $n ->
    *[other] { $n } disegni che nell'altro formato perderebbero una parte:
 }
 summary-too-large = { $n ->
-    [one] 1 immagine troppo grande per la memoria di questo computer, lasciata fuori:
-   *[other] { $n } immagini troppo grandi per la memoria di questo computer, lasciate fuori:
+    [one] 1 immagine troppo grande per la memoria di questo computer, esclusa:
+   *[other] { $n } immagini troppo grandi per la memoria di questo computer, escluse:
 }
 summary-meta-left-out = { $n ->
     [one] **1 file** salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG.
    *[other] **{ $n } file** salvati senza una parte dei loro metadati, perché sono troppo grandi per un file JPEG.
 }
 summary-meta-group = { $n ->
-    [one] 1 file salvato senza i metadati tra parentesi, perché sono troppo grandi per un file JPEG:
-   *[other] { $n } file salvati senza i metadati tra parentesi, perché sono troppo grandi per un file JPEG:
+    [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
+   *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
 }
 summary-errors = { $n ->
     [one] 1 errore:
    *[other] { $n } errori:
 }
 summary-no-preview = { $n ->
-    [one] 1 copia salvata senza l'anteprima della videocamera, perché non è stato possibile scriverla:
-   *[other] { $n } copie salvate senza le anteprime della videocamera, perché non è stato possibile scriverle:
+    [one] 1 copia salvata senza l'anteprima fatta dalla fotocamera (la sua miniatura sarà un fotogramma del video):
+   *[other] { $n } copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):
 }
 summary-open-folder = Apri la cartella
-summary-open-covered = Chiudi prima la pagina davanti: le miniature sono sotto.
+summary-open-covered = Chiudi prima la pagina aperta sopra le miniature.
 drawing-title = Esporta disegno
 drawing-start = Esporta
 drawing-side = Lato lungo
 drawing-pixels = pixel
 drawing-side-hint = Il disegno viene ridisegnato a questa misura, quindi resta nitido anche grande.
 drawing-svg-hint = Un disegno che resta nitido a ogni ingrandimento, che si apre nei browser e nei programmi di grafica. Livelli e blocchi non vengono conservati.
-drawing-cad-hint = Tutto il disegno nell'altro formato AutoCAD, nella versione in cui era salvato: livelli, blocchi, layout e stili. Ogni file viene riletto e confrontato con l'originale: se qualcosa andrebbe perso non viene salvato, e il riepilogo lo dice.
+drawing-cad-hint = Tutto il disegno nell'altro formato AutoCAD, nella versione in cui era salvato: livelli, blocchi, layout e stili. Ogni file viene riletto e confrontato con l'originale: un file che perderebbe qualcosa non viene salvato, e il riepilogo lo dice.
 batch-skip-format = { $detail }: EyeCanSee non sa scrivere il suo formato; scegli un altro formato.
 batch-skip-same-size = { $detail }: ha già questa misura, o è più piccola e non viene ingrandita; nessuna copia.
-batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; lasciata fuori.
+batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; esclusa.
 batch-skip-inside = { $detail }: animata o con più pagine; il file nuovo avrebbe solo la prima.
 batch-failed = { $detail }
 # L'FFmpeg di una conversione che è finito con un errore senza scrivere niente (un crash, o fermato
@@ -2439,13 +2441,13 @@ opt-edit-after = Dopo il salvataggio:
 opt-edit-after-stay = Resta nell'editor
 opt-edit-after-back = Torna da dove eri (miniature o visore)
 opt-edit-after-grid = Torna alle miniature
-opt-edit-after-hint = Dopo Salva copia, Aggiorna copia o Sovrascrivi l'originale…: l'editor resta aperto per continuare a modificare; oppure si chiude appena il file è scritto e torni da dove l'avevi aperto (le miniature con l'immagine salvata selezionata, o il visore che la mostra), oppure sempre alle miniature con l'immagine salvata selezionata.
+opt-edit-after-hint = Vale dopo ogni salvataggio dall'editor (Salva copia, Aggiorna copia, Sovrascrivi l'originale…). L'editor può restare aperto, per continuare a modificare. Oppure si chiude appena il file è scritto: torni da dove l'avevi aperto, o sempre alle miniature, con l'immagine salvata selezionata o mostrata.
 opt-edit-main = Pulsante principale di salvataggio (anche Ctrl + S):
 opt-edit-main-overwrite = Sovrascrivi l'originale
-opt-edit-main-hint = L'altro resta nel menu della freccia accanto. Dove l'originale non si può sovrascrivere (un'immagine nuova, HEIC, RAW…) il pulsante principale è Salva copia.
+opt-edit-main-hint = Il comando non scelto resta nel menu della freccia accanto al pulsante. Dove l'originale non si può sovrascrivere (un'immagine nuova, HEIC, RAW…) il pulsante principale è Salva copia.
 opt-engine = Motore video (libmpv) e FFmpeg da usare
-opt-engine-hint = I video li riproduce libmpv e li converte FFmpeg. Entrambi possono venire dal sistema (su Linux i pacchetti della distribuzione, meglio integrati con la scheda video; su Windows una copia accanto al programma) oppure essere scaricati una volta sola da EyeCanSee. A EyeCanSee servono almeno libmpv 1.109 (mpv 0.33) e FFmpeg 4.3. Automatica usa quelli di sistema se abbastanza recenti e capaci di riprodurre H.264 e HEVC (i video dei telefoni), altrimenti quelli scaricati; per FFmpeg anche quello scaricato quando lascia più lavoro alla scheda video.
-opt-engine-system-recent = Automatica: la migliore per questo computer
+opt-engine-hint = I video li riproduce il motore video (libmpv) e li converte FFmpeg. Possono essere quelli già presenti sul computer oppure quelli che EyeCanSee scarica una volta sola. Automatica sceglie da sola: usa quelli del computer se sono abbastanza recenti (libmpv 1.109, FFmpeg 4.3) e leggono i video dei telefoni (H.264 e HEVC), altrimenti quelli scaricati. Per FFmpeg sceglie quello scaricato anche quando fa lavorare di più la scheda video.
+opt-engine-system-recent = Automatica: il migliore per questo computer
 opt-engine-system = Sempre di sistema, qualunque versione sia
 opt-engine-downloaded = Sempre quello scaricato
 opt-engine-restart = Una modifica vale dal prossimo avvio di EyeCanSee.
@@ -2453,10 +2455,10 @@ opt-engine-mpv = Motore video adesso: { $what }
 opt-engine-ffmpeg = FFmpeg adesso: { $what }
 engine-system = di sistema, { $version }
 engine-downloaded = quello scaricato, { $version }
-engine-missing = non trovato; si scarica quando un video ne ha bisogno
-engine-too-old = quello di sistema è troppo vecchio ({ $found }, serve almeno { $required }); lo scaricamento viene proposto quando un video ne ha bisogno
-engine-lacks = quello di sistema ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni; lo scaricamento viene proposto quando un video ne ha bisogno
-engine-system-only = non trovato, ed è permesso solo quello di sistema
+engine-missing = non trovato; EyeCanSee propone di scaricarlo quando un video ne ha bisogno
+engine-too-old = quello di sistema è troppo vecchio ({ $found }, serve almeno { $required }); EyeCanSee propone di scaricarne uno quando un video ne ha bisogno
+engine-lacks = quello di sistema ({ $found }) non sa leggere { $missing }, che i telefoni usano per registrare; lo scaricamento viene proposto quando un video ne ha bisogno
+engine-system-only = non trovato, e nelle Opzioni hai scelto solo quello di sistema
 opt-show-secs = Ogni immagine resta per
 opt-show-fade = Passaggio tra le immagini
 opt-show-loop = Ricomincia dopo l'ultima immagine
@@ -2498,10 +2500,10 @@ bm-remove = Togli dai segnalibri
 bm-file = Salvati in { $path }.
 bm-missing-place = **{ $name }** non si apre: **{ $address }** non esiste più, oppure è su un disco non collegato.
 
-    Il segnalibro resta: collega il disco e sceglilo di nuovo, oppure toglilo in **Segnalibri > Configura…**.
-bm-missing-phone = **{ $name }** non si apre: il telefono di **{ $address }** non è collegato.
+    Il segnalibro resta: collega il disco e riprova, oppure togli il segnalibro in **Segnalibri > Configura…**.
+bm-missing-phone = **{ $name }** non si apre: il suo telefono non è collegato (**{ $address }**).
 
-    Il segnalibro resta: collega il telefono, scegli "Trasferimento file" e sceglilo di nuovo, oppure toglilo in **Segnalibri > Configura…**.
+    Il segnalibro resta: collega il telefono, scegli "Trasferimento file" sul telefono e riprova, oppure togli il segnalibro in **Segnalibri > Configura…**.
 tb-more = Altre operazioni
 tb-off-nothing = Seleziona prima un file o una cartella.
 tb-off-viewer = Non nel visore: torna alla griglia.
@@ -2511,20 +2513,20 @@ tb-off-folder = Qui non si può creare una cartella (cestino, elenco delle memor
 tb-off-no-picture = Seleziona prima una o più immagini.
 tb-off-save = Niente da salvare: prima ruota l'immagine nel visore.
 tb-off-one-picture = Seleziona prima una sola immagine.
-tb-off-busy = Un'elaborazione è già in corso.
+tb-off-busy = Un altro lavoro è già in corso: aspetta che finisca.
 tb-off-batch = Seleziona prima immagini, video o file audio.
 tb-off-no-folder = Apri prima una cartella.
-off-no-picture = Nessuna immagine tra i file scelti.
-off-no-video = Nessun video tra i file scelti.
-off-no-model = Nessun modello 3D tra i file scelti.
-off-no-drawing = Nessun disegno CAD tra i file scelti.
-off-no-played = Nessuna immagine o video tra i file scelti.
-off-no-converted = Nessuna immagine, video o file audio tra i file scelti.
+off-no-picture = Nessuna immagine tra i file selezionati.
+off-no-video = Nessun video tra i file selezionati.
+off-no-model = Nessun modello 3D tra i file selezionati.
+off-no-drawing = Nessun disegno CAD tra i file selezionati.
+off-no-played = Nessuna immagine o video tra i file selezionati.
+off-no-converted = Nessuna immagine, video o file audio tra i file selezionati.
 off-copy-meta-no-video = Serve per i video: le foto hanno già i loro metadati dentro il file.
-off-no-kind = Nessuno dei file scelti è di un tipo su cui questa voce lavora.
+off-no-kind = Nessuno dei file selezionati è di un tipo su cui questa voce lavora.
 off-edit-picture = Modifica immagine e Ruota e ritaglia lavorano solo sulle immagini.
 off-edit-video = I video si ruotano con Ruota di 90° e Ruota di 180°, non nell'editor: Modifica immagine e Ruota e ritaglia lavorano solo sulle immagini.
-off-video-no-rotation = Solo i video MP4, MOV, MKV e WebM tengono una rotazione senza essere ricodificati: gli altri si ruotano con Converti…
+off-video-no-rotation = Solo i video MP4, MOV, MKV e WebM si ruotano così: gli altri si ruotano con Converti…
 off-video-convert = I video AVI, MPEG e gli altri che non tengono una rotazione si riflettono e si ruotano con Converti…
 off-no-turned = Seleziona prima una o più immagini o video.
 off-turn-kind = Si ruotano solo immagini e video.
@@ -2541,13 +2543,13 @@ off-top = Questa è già la cartella più in alto.
 off-not-viewer = Solo nel visore.
 off-no-show = Nessuna immagine o video in questa cartella.
 off-no-file = Seleziona prima uno o più file.
-off-save-model = Un modello 3D non si salva sopra il suo file: Salva come… ne fa un'immagine, Esporta come modello 3D una copia in un altro formato 3D.
-off-save-drawing = Un disegno CAD non si salva sopra il suo file: Salva come… fa un'immagine del layout mostrato, Esporta disegno… una copia come immagine, SVG, DWG o DXF.
+off-save-model = Un modello 3D non si salva sopra il suo file. Usa Salva come… per farne un'immagine, o Esporta come modello 3D… per una copia in un altro formato 3D.
+off-save-drawing = Un disegno CAD non si salva sopra il suo file. Usa Salva come… per un'immagine del layout mostrato, o Esporta disegno… per una copia come immagine, SVG, DWG o DXF.
 off-save-played = Niente da salvare: prima ruota il video; i file audio non si modificano nel visore.
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
 off-undo-nothing = Nessuno spostamento o copia di file da annullare.
-off-undo-remote = Non si può annullare: l'ultima copia o spostamento era con un telefono o un server.
+off-undo-remote = Non si può annullare: l'ultima copia o l'ultimo spostamento riguardava un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
 off-clip-empty = Non c'è niente in copia.
 off-clip-none-chosen = Nessuno dei file selezionati è in copia.
@@ -2560,13 +2562,13 @@ new-folder-ok = Crea
 new-folder-name = Nuova cartella
 
 batch-video = Video
-batch-video-container = Contenitore
+batch-video-container = Formato del file
 batch-video-codec = Codifica
 batch-video-copy = Uguale all'originale (senza ricodifica)
 batch-video-encoder = Codificatore
 batch-video-hw-note = In verde: lavora la scheda video, molto più veloce e senza appesantire il computer.
 batch-video-unavailable = { $codec } (nessun codificatore su questo computer)
-batch-video-none = Su questo computer nessun codificatore funziona per questa codifica.
+batch-video-none = Su questo computer questa codifica non si può usare.
 batch-video-quality = Qualità:
 batch-video-high = Alta
 batch-video-medium = Media
@@ -2579,7 +2581,7 @@ batch-video-download = Scarica FFmpeg ({ $size })
 batch-video-update = Aggiorna FFmpeg ({ $size })
 batch-video-better-ffmpeg = Qui l'FFmpeg di sistema lascia al processore una parte del lavoro della scheda video. Quello che scarica EyeCanSee ({ $size }) lo lascia alla scheda.
 batch-video-old-ffmpeg = L'FFmpeg di questo computer è troppo vecchio: { $found }, mentre a EyeCanSee serve almeno { $required }. EyeCanSee può scaricare il suo, una volta sola ({ $size }).
-batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }).
+batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, che i telefoni usano per registrare. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }).
 ffmpeg-ask-title = Serve FFmpeg
 turn-video-need-ffmpeg = Un video ruotato lo salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }); poi il salvataggio prosegue.
@@ -2587,7 +2589,7 @@ turn-video-old-ffmpeg = L'FFmpeg di questo computer è **troppo vecchio** per sa
     EyeCanSee può **scaricare il suo**, una volta sola ({ $size }); poi il salvataggio prosegue.
 heic-need-ffmpeg = Una foto in HEIC la salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }); poi premi di nuovo **Salva** o **Converti**.
-batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema.
+batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni hai scelto di usare solo quello di sistema.
     Installalo, oppure cambia la scelta in Strumenti > Opzioni… > Video.
 batch-video-not-ready = Scegli come convertire i video.
 batch-skip-video = { $detail }: è un video e manca FFmpeg.
@@ -2615,20 +2617,20 @@ video-codec-vp9 = Senza royalty, per il web (lo usa YouTube); più piccolo di H.
 video-codec-vp8 = Formato web vecchio: solo per i browser vecchi.
 video-codec-mpeg4 = Formato vecchio (epoca DivX, Xvid): solo per lettori vecchi. File grandi.
 video-codec-prores = Per i programmi di montaggio (Final Cut, DaVinci Resolve): qualità massima, file molto grandi.
-video-codec-copy = Video e audio copiati così come sono, in pochi secondi e senza perdere qualità; scrive i metadati (anche la posizione delle dashcam). Rotazione e ridimensionamento non si applicano.
+video-codec-copy = Video e audio copiati così come sono, in pochi secondi e senza perdere qualità; i metadati vengono scritti (anche la posizione delle dashcam). Qui non si può ruotare né ridimensionare.
 video-codec-gif = Immagine animata: niente audio, 256 colori, file molto grandi. Solo per spezzoni brevi.
 video-enc-nvenc = Scheda video NVIDIA: molto veloce e non appesantisce il computer; file un po' più grandi che con il processore a parità di qualità.
 video-enc-qsv = Grafica Intel (Quick Sync): veloce e non appesantisce il computer; file un po' più grandi che con il processore.
 video-enc-amf = Scheda video AMD: veloce e non appesantisce il computer; file un po' più grandi che con il processore.
 video-enc-mf = Il codificatore di Windows, sulla scheda video quando può: veloce; meno opzioni.
 video-enc-vaapi = Scheda video tramite VA-API (Intel, AMD su Linux): veloce e non appesantisce il computer; file un po' più grandi.
-video-enc-x264 = Processore (x264): il miglior H.264 per qualità e peso; più lento della scheda video e usa tutti i core.
-video-enc-x265 = Processore (x265): qualità molto buona e file piccoli; lento, usa tutti i core.
+video-enc-x264 = Processore (x264): il miglior H.264 per qualità e peso; più lento della scheda video e impegna tutto il processore.
+video-enc-x265 = Processore (x265): qualità molto buona e file piccoli; lento, impegna tutto il processore.
 video-enc-svtav1 = Processore (SVT-AV1): file piccoli a buona velocità; il miglior AV1 per quasi tutti gli usi.
 video-enc-aom = Processore (libaom, l'AV1 di riferimento): i file più piccoli, ma molto lento.
-video-enc-rav1e = Processore (rav1e): AV1 scritto in Rust; più lento di SVT-AV1.
+video-enc-rav1e = Processore (rav1e): AV1, più lento di SVT-AV1.
 video-enc-vpx = Processore (libvpx): buona qualità, lento.
-video-enc-openh264 = Processore (OpenH264, di Cisco): H.264 semplice, file più grandi di x264. Spesso l'unico H.264 delle distribuzioni senza codec brevettati.
+video-enc-openh264 = Processore (OpenH264, di Cisco): H.264 semplice, file più grandi di x264. Su alcuni Linux è l'unico H.264 che c'è.
 video-enc-plain = Processore (codificatore interno di FFmpeg).
 frames-frame = Fotogramma { $n } / { $total }
 frames-page = Pagina { $n } / { $total }
@@ -2650,17 +2652,17 @@ tip-welcome-title = Ti diamo il benvenuto in EyeCanSee
 tip-welcome-text =
     EyeCanSee mostra le foto, i video, i modelli 3D e i disegni CAD di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo su questo computer, su dischi e chiavette USB, sui telefoni Android e sui server.
 
-    A sinistra il pannello con dischi, telefoni e server; al centro la cartella in miniature; sotto, le informazioni sul file scelto. **Avanti** mostra gli altri suggerimenti.
+    A sinistra il pannello con dischi, telefoni e server; al centro la cartella in miniature; sotto, le informazioni sul file selezionato. **Avanti** mostra gli altri suggerimenti.
 tip-help-title = F1 apre la guida dove sei
 tip-help-text =
-    Premi **F1** in qualunque momento: la guida si apre sulla pagina di quello che stai facendo, l'editor, un video, un telefono, una finestra. Premi di nuovo **F1** per chiuderla.
+    Premi **F1** in qualunque momento. La guida si apre sulla pagina di quello che stai facendo: l'editor, un video, un telefono, una finestra. Premi di nuovo **F1** per chiuderla.
 
     Il campo in alto a sinistra della guida cerca in tutte le pagine.
 tip-right-click-title = Clic destro su qualunque cosa
 tip-right-click-text =
     Un clic destro su una miniatura, una cartella, uno spazio vuoto della griglia o l'immagine nel visore apre un menu con quello che puoi farci.
 
-    Una voce grigia dice perché, se ci passi sopra col puntatore, come i pulsanti della barra.
+    Se una voce è grigia, passaci sopra col puntatore: dice perché non si può usare. Lo fanno anche i pulsanti della barra.
 tip-phone-title = Le foto di un telefono Android
 tip-phone-text =
     1. Collega il telefono col cavo USB e sbloccalo.
@@ -2699,9 +2701,9 @@ tip-resize-text =
 
     { "**" }Converti…** (**Ctrl + B**) cambia il formato di molte immagini insieme.
 tip-convert-video-title = Convertire i video
-tip-convert-video-text = I video passano dalla stessa finestra **Converti…** delle foto: un altro formato, una misura più piccola, ruotati, o un pezzo breve come GIF. Nel clic destro ci sono anche **Copia senza audio** e **Salva l'audio in un file**. Il lavoro lo fa FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
+tip-convert-video-text = I video passano dalla stessa finestra **Converti…** delle foto: per cambiare formato, rimpicciolirli, ruotarli o fare una GIF di uno spezzone breve. Nel menu del clic destro ci sono anche **Copia senza audio** e **Salva l'audio in un file**. Il lavoro lo fa FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
 tip-bookmarks-title = Segnalibri
-tip-bookmarks-text = La **stella** accanto alla barra degli indirizzi fa della cartella aperta un segnalibro: una cartella del computer, di un telefono o di un server. Il menu a tendina **Segnalibri** lì accanto, il blocco **Segnalibri** in cima al pannello a sinistra, o **Ctrl + Maiusc + D**, ti riporta lì con un clic.
+tip-bookmarks-text = La **stella** accanto alla barra degli indirizzi aggiunge ai segnalibri la cartella aperta: del computer, di un telefono o di un server. Per tornarci: il menu **Segnalibri** lì accanto, il blocco **Segnalibri** in cima al pannello a sinistra, oppure **Ctrl + Maiusc + D**.
 tip-metadata-title = Dove e quando è stata scattata una foto
 tip-metadata-text =
     Sotto la griglia, il pannello dei metadati mostra la fotocamera, la data dello scatto, l'esposizione e il luogo. **Apri sulla mappa** mostra il luogo su OpenStreetMap.
@@ -2711,18 +2713,18 @@ tip-models-title = Modelli 3D e disegni CAD
 tip-models-text =
     I modelli 3D (STL, OBJ, glTF, FBX, IFC, STEP e altri) e i disegni CAD (DWG, DXF) compaiono nella griglia con la loro immagine e si aprono nel visore.
 
-    Trascina o usa le frecce per ruotare un modello, la rotella per ingrandire; un disegno si sposta trascinandolo, e **Ctrl + L** ne accende e spegne i livelli. **M** li misura tutti e due.
+    Trascina o usa le frecce per ruotare un modello, la rotellina per ingrandire; un disegno si sposta trascinandolo, e **Ctrl + L** ne accende e spegne i livelli. Con **M** prendi le misure, sui modelli e sui disegni.
 tip-duplicates-title = Trovare i duplicati
-tip-duplicates-text = **Strumenti > Trova duplicati…** (**Ctrl + D**) trova i file identici, anche con un altro nome o in un'altra cartella, sul computer, su un disco, su un telefono o su un server. Scegli tu le copie da eliminare; una resta sempre.
+tip-duplicates-text = **Strumenti > Trova duplicati…** (**Ctrl + D**) trova le immagini identiche di una cartella, anche con un altro nome o in una sottocartella, sul computer, su un disco, su un telefono o su un server. Scegli tu le copie da eliminare; una resta sempre.
 tip-trash-title = Eliminato per sbaglio?
-tip-trash-text = I file di questo computer vanno nel cestino di sistema. Telefoni e server non hanno un cestino che EyeCanSee possa usare, quindi EyeCanSee ne tiene uno suo in ogni cartella: una striscia in cima alla cartella lo dice, con **Apri il cestino**, da dove puoi ripristinarli.
+tip-trash-text = I file eliminati da questo computer vanno nel cestino di sistema. Telefoni e server non hanno un cestino che EyeCanSee possa usare: EyeCanSee ne tiene uno suo in ogni cartella. Una striscia in cima alla cartella lo dice; con **Apri il cestino** puoi ripristinare i file.
 tip-details-title = Più dati sotto le miniature
 tip-details-text = Sotto ogni miniatura EyeCanSee scrive il nome, le dimensioni in pixel, il peso del file, la data e, per i video, la durata. Scegli cosa vedere in **Strumenti > Opzioni… > Miniature > Sotto le miniature**.
 tip-slideshow-title = Carosello
 tip-slideshow-text =
-    { "**" }Visualizza > Carosello** mostra le foto e i video della cartella uno dopo l'altro a tutto schermo; con più file selezionati, solo quelli.
+    { "**" }Visualizza > Carosello** mostra le foto e i video della cartella uno dopo l'altro a schermo intero; con più file selezionati, solo quelli.
 
-    { "**" }Spazio** mette in pausa, le frecce passano subito alla successiva o alla precedente, **Esc** finisce. Il tempo e il passaggio tra le foto sono in **Strumenti > Opzioni… > Carosello**.
+    { "**" }Spazio** mette in pausa, le frecce passano alla foto successiva o alla precedente, **Esc** chiude il carosello. Il tempo e il passaggio tra le immagini si scelgono in **Strumenti > Opzioni… > Carosello**.
 tip-addons-title = Componenti aggiuntivi
 tip-addons-text =
     { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD e, su Windows, i formati aggiuntivi.
@@ -2740,7 +2742,7 @@ tip-pano-text =
 tip-filter-title = Trovare un file dal nome
 tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia così, **↓** e **↑** per i successivi. **Ctrl + I** mostra solo i file il cui nome contiene ciò che scrivi, o corrisponde a uno schema come `*.jpg`; **Esc** mostra di nuovo tutto.
 tip-drag-title = Trascina i file su una cartella
-tip-drag-text = Trascina i file selezionati su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostati, su un altro vengono copiati. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.
+tip-drag-text = Trascina i file selezionati su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostati, su un altro vengono copiati. Per copiare in ogni caso tieni premuto **Ctrl** mentre lasci i file; per spostare, **Maiusc**.
 tip-player-title = Velocità e capitoli
 tip-player-text =
     La barra sotto un video non serve solo ad avviarlo e fermarlo.

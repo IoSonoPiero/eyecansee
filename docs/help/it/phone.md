@@ -55,7 +55,7 @@ Una copia dentro una memoria del telefono (da una cartella della memoria interna
 
 - Su GNOME e KDE, aprire il telefono in EyeCanSee lo toglie al file manager. Per rivederlo lì, chiudi EyeCanSee e fai clic sul telefono nel file manager, oppure scollegalo e ricollegalo.
 - Una foto del telefono aperta dal file manager (doppio clic nell'app File di GNOME) si apre anch'essa con il collegamento diretto, e la barra di stato lo dice.
-- Su KDE EyeCanSee chiede prima: per prendere il telefono deve chiudere il servizio kiod di KDE, e così si perdono anche le password delle cartelle di rete aperte in Dolphin. **Annulla** lascia il telefono a KDE; **F5** chiede di nuovo.
+- Su KDE EyeCanSee chiede prima: per prendere il telefono deve chiudere il servizio kiod di KDE, e così si perdono anche le password delle cartelle di rete aperte in Dolphin. **Libera il telefono** chiude quel servizio e apre il telefono; **Annulla** lascia il telefono a KDE; **F5** chiede di nuovo.
 - **Flatpak su KDE**: il telefono può restare tenuto da kiod anche dopo aver chiuso Dolphin. EyeCanSee propone **Libera il telefono**: chiudi Dolphin e premilo. Quando EyeCanSee lascia il telefono (alla chiusura, o andando in un'altra cartella), KDE lo rivede.
 
 ## Windows

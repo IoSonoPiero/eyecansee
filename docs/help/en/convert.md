@@ -37,7 +37,7 @@ With a size and a rotation, the name says only the size. A picture left at its s
 
 ## Format
 
-- **Same as the original**: each image stays in its own format and is written as Save writes it (a JPEG keeps its own quality). Images in a format Save cannot write (HEIC, RAW…) are left out.
+- **Same as the original**: each image keeps its own format (a JPEG stays a JPEG, at the quality it had). Images in a format Save cannot write (HEIC, RAW…) are left out.
 - One of the formats of [Save as](save-as.md), HEIC included when FFmpeg can write it. Its options are under **JPEG options** (with the name of the format you chose): click the title to open them. **Metadata** is there too: all, all but the place, or none but the colour profile, as in [Save as](save-as.md).
 - **Ultra HDR** phone photos stay HDR only in JPEG. When JPEG photos are among the files and you choose another format, the window warns you.
 
@@ -55,7 +55,7 @@ With a size and a rotation, the name says only the size. A picture left at its s
 - **Long side**, **Short side**, **Width** or **Height** of a given number of pixels, keeping the proportions: a long side of 1920 makes landscape and portrait photos alike 1920 pixels on their longer side.
 - **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides.
 - **Exactly, stretched**: exactly the size written, with the picture stretched or squeezed to fit.
-- With videos among the files chosen, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for pictures only.
+- With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for pictures only.
 - **Enlarge smaller files too**: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, a picture that would come out the same as the original gets no copy, and the message names it.
 - **Filter**, how the new pixels are worked out: **Lanczos** (sharpest, the default), **Catmull-Rom**, **Gaussian** (soft), **Bilinear** (fast), **Nearest pixel** (keeps the hard edges of pixel art).
 

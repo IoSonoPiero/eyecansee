@@ -19,9 +19,9 @@ I video li converte FFmpeg.
 
 ## Le scelte
 
-- **Contenitore**: MP4 (quello predefinito), MKV, WebM, MOV, AVI o GIF.
-- **Codifica**: quelle che il contenitore accetta, tra H.264 (quella predefinita), HEVC, AV1, VP9, VP8, MPEG-4, ProRes e GIF. Una riga dice a che cosa serve la codifica scelta. Una codifica senza codificatori funzionanti su questo computer è grigia.
-- **Uguale all'originale (senza ricodifica)**: video e audio vengono copiati così come sono, in pochi secondi e senza nessuna perdita, con i metadati. Rotazione e dimensioni non si applicano. All'inizio il contenitore è quello degli originali (un WebM resta WebM), e l'elenco mostra solo i contenitori che possono contenerne le tracce. Video di formati diversi scelti insieme vengono copiati in MKV, che li contiene tutti. Se poi il contenitore scelto non può contenere le tracce di un video, quel video viene copiato in MKV, così la copia non fallisce per questo.
+- **Formato del file**: MP4 (quello predefinito), MKV, WebM, MOV, AVI o GIF.
+- **Codifica**: quelle che il formato del file accetta, tra H.264 (quella predefinita), HEVC, AV1, VP9, VP8, MPEG-4, ProRes e GIF. Una riga dice a che cosa serve la codifica scelta. Una codifica senza codificatori funzionanti su questo computer è grigia.
+- **Uguale all'originale (senza ricodifica)**: video e audio vengono copiati così come sono, in pochi secondi e senza nessuna perdita, con i metadati. Qui non si può ruotare né ridimensionare. All'inizio il formato del file è quello degli originali (un WebM resta WebM), e l'elenco mostra solo i formati che possono contenerne le tracce. Video di formati diversi scelti insieme vengono copiati in MKV, che li contiene tutti. Se poi il formato scelto non può contenere le tracce di un video, quel video viene copiato in MKV, così la copia non fallisce per questo.
 - **Codificatore**: prima quelli della scheda video, in verde (NVIDIA, Intel Quick Sync, AMD, VA-API su Linux), poi quello di Windows e quelli del processore. La scheda video è molto più veloce e lascia libero il computer; il processore fa file un po' più piccoli a parità di qualità. Una riga dice a che cosa serve il codificatore scelto.
 - **Qualità**: **Alta**, **Media** (quella predefinita) o **File piccolo**.
 - **Mantieni l'audio** e **Mantieni i metadati (data, posizione, fotocamera)**, tutte e due accese in modo predefinito.
@@ -40,7 +40,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora su video o file audio,
 
 ## Copia con i metadati
 
-**Strumenti > Copia con i metadati…** (anche nel clic destro) apre la stessa finestra sui video scelti. Qui la finestra si chiama **Copia con i metadati** e il suo pulsante è **Copia**. È già impostata su **Uguale all'originale**, nel contenitore degli originali (MKV per video di formati diversi), senza rotazione né riflessione. Di solito scegli solo dove mettere la copia. Il video viene riscritto in pochi secondi, con i suoi metadati dentro: per dashcam e droni, anche la posizione presa dai file accanto.
+**Strumenti > Copia con i metadati…** (anche nel clic destro) apre la stessa finestra sui video scelti. Qui la finestra si chiama **Copia con i metadati** e il suo pulsante è **Copia**. È già impostata su **Uguale all'originale**, nel formato degli originali (MKV per video di formati diversi), senza rotazione né riflessione. Di solito scegli solo dove mettere la copia. Il video viene riscritto in pochi secondi, con i suoi metadati dentro: per dashcam e droni, anche la posizione presa dai file accanto.
 
 Serve solo per i video: una foto ha già i suoi metadati dentro il file, quindi una copia normale (**Modifica > Copia** e **Incolla**) li conserva. Se insieme ai video scegli foto, file audio o altri file, la voce ha l'**\***: quei file restano fuori e alla fine vengono elencati. Senza nessun video scelto, la voce è grigia; se ci passi sopra col mouse, dice perché.
 

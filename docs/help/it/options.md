@@ -48,9 +48,9 @@ Vedi [Carosello](slideshow.md).
 
 ## Video
 
-**Motore video (libmpv) e FFmpeg da usare**: libmpv riproduce i video, FFmpeg li converte.
+**Motore video (libmpv) e FFmpeg da usare**: libmpv riproduce i video, FFmpeg li converte. Quelli del sistema sono, su Linux, i pacchetti della distribuzione, meglio integrati con la scheda video; su Windows, una copia accanto al programma.
 
-- **Automatica: la migliore per questo computer** (predefinita): quelli del sistema quando sono abbastanza recenti e sanno riprodurre H.264 e HEVC, i formati in cui registrano i telefoni, altrimenti quelli scaricati; per FFmpeg anche quello scaricato quando fa fare più lavoro alla scheda video.
+- **Automatica: il migliore per questo computer** (predefinita): quelli del sistema quando sono abbastanza recenti e sanno riprodurre H.264 e HEVC, i formati in cui registrano i telefoni, altrimenti quelli scaricati; per FFmpeg anche quello scaricato quando fa fare più lavoro alla scheda video.
 - **Sempre di sistema, qualunque versione sia**: non si scarica niente.
 - **Sempre quello scaricato**.
 

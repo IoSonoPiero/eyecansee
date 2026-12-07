@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(first.iter().map(|p| p.label(&en)).collect::<Vec<_>>(), ["Small (long side 1280 px)", "Medium (long side 1920 px)", "Large (long side 2560 px)", "Half (50%)"]);
         let it = I18n::new("it");
         assert_eq!(defaults(&it)[1].label(&it), "Media (lato lungo 1920 px)");
-        assert_eq!(defaults(&it)[3].label(&it), "Metà (50 %)");
+        assert_eq!(defaults(&it)[3].label(&it), "Metà (50%)");
         assert_eq!(Preset { name: " ".into(), size: Size::Crop(800, 600) }.label(&en), "exactly 800 × 600 px, cropped");
     }
 

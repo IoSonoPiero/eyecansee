@@ -2167,11 +2167,11 @@ vault-different = The two passwords are different.
 vault-forget = If you forget it, the saved servers cannot be recovered: keep it in a password manager.
 vault-save = Save the master password
 vault-plain-warning =
-    The passwords and passphrases of your servers are written **as they are** in the file of the servers.
+    The passwords and passphrases of your servers are written **in plain text**, readable by anyone, in the servers file.
 
     { "**" }Anyone who can read your files can read these passwords too.**
 
-    To protect them, set a **master password** at the top of File > Server manager.
+    To protect them, set a **master password** at the top of File > Server manager….
 
     This warning is shown only once.
 srv-title = Server manager
@@ -2180,7 +2180,7 @@ srv-connect = Save and connect
 srv-save = Save
 srv-delete = Delete
 srv-close = Close
-srv-empty = No saved server: fill in the fields and press Save.
+srv-empty = No saved servers: fill in the fields and press Save.
 srv-file = Saved in { $path }, passwords in plain text.
 srv-file-vault = Saved encrypted in { $path }.
 srv-delete-ask = Delete "{ $name }" from the saved servers?
@@ -2189,11 +2189,13 @@ srv-locked = the saved servers are locked: unlock them with the master password
 srv-read-back = the file written, read back, is not the same
 kiod-ask = KDE is holding the phone through its kiod service, the one Dolphin uses for phones.
 
-    To open it, EyeCanSee has to close that service.
+    To open the phone, EyeCanSee has to close that service.
     KDE restarts it by itself, but it **forgets the passwords of network folders** (Samba, SFTP…) opened in Dolphin, and will ask for them again next time.
 
     This **does not depend on EyeCanSee**: KDE keeps phones and those passwords in the same service, and lets nobody release only the phone.
-kiod-ok = OK
+
+    Press **Release the phone** to go on.
+kiod-ok = Release the phone
 kiod-ask-flatpak =
     The phone is held by a KDE service, and the Flatpak version of EyeCanSee cannot take it over by itself.
 
@@ -2207,7 +2209,7 @@ kiod-free = Release the phone
 menu-duplicates = Find duplicates…
 dup-ask = Look for identical images in **{ $folder }**?
 
-    Identical means the same file, byte for byte.
+    Identical means the same content, even under another name.
 dup-sub = Also in subfolders
 dup-phone = On a phone this takes time: every image that could be a copy is read in full.
 dup-search = Search
@@ -2230,8 +2232,8 @@ dup-summary = Groups: { $groups }. Copies to delete: { $n }, freeing { $size }.
 dup-delete = Delete the marked copies…
 dup-none = No duplicates in this folder.
 menu-batch = Convert…
-menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all (also resizing, videos and drawings), each with its own name.
-menu-save-copy-about = One image, the one open or selected, as you see it (with unsaved rotations, the editor's work, of a video the frame shown): you choose the name, the format and the folder, with a preview.
+menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
+menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -2255,23 +2257,23 @@ preset-desc-height = height { $a } px
 preset-desc-crop = exactly { $a } × { $b } px, cropped
 preset-desc-stretch = exactly { $a } × { $b } px, stretched
 menu-export-drawings = Export drawing…
-menu-partial = * Only on some of the files chosen
-menu-partial-hint = The entries marked with * work only on the files of the kinds they are for (for example Convert… on pictures and videos); the other files chosen are left out.
+menu-partial = * Only on some of the selected files
+menu-partial-hint = The entries marked with * work only on the files of the kinds they are for (for example Convert… on photos and videos); the other selected files are left out.
 menu-copy-meta = Copy with the metadata…
 menu-strip-audio = Copy without audio…
 menu-extract-audio = Save the audio to a file…
 batch-title = Convert
 batch-title-strip = Copy without audio
 batch-title-extract = Save the audio to a file
-batch-strip-hint = Makes a new video, the same as the original but without audio. The original is not touched. The video and its other tracks (subtitles, chapters) are copied as they are, without the audio: no re-encoding, no loss, the metadata kept. The new file has the format of the original.
-batch-extract-hint = Saves the audio of the video in a separate file (for example .m4a). The video is not touched. Every audio track is copied as it is into a file of its own, in the format of its codec (AAC as .m4a, Opus as .opus, MP3 as .mp3, FLAC as .flac): no re-encoding, no loss, the metadata kept. For another format, use Convert…
+batch-strip-hint = Makes a new video, the same as the original but without audio, in the same format. The original is not touched. Images, subtitles, chapters and metadata are copied as they are, with no loss of quality.
+batch-extract-hint = Saves the audio of the video in a separate file. The video is not touched. Every audio track is copied as it is into a file of its own, with no loss of quality and with its metadata; the kind of file depends on the audio (AAC becomes .m4a, Opus .opus, MP3 .mp3, FLAC .flac). For another format, use Convert…
 batch-audio-not-ready = FFmpeg is not ready yet.
 batch-images = { $n ->
     [one] **1 file** in **{ $folder }**.
    *[other] **{ $n } files** in **{ $folder }**.
 }
 batch-same-format = Same as the original
-batch-same-format-hint = Each image in its own format, written as Save writes it (a JPEG at its own quality). Formats EyeCanSee cannot write (HEIC, RAW…) are left out.
+batch-same-format-hint = Each image keeps its own format (a JPEG stays a JPEG, at the quality it had). Formats EyeCanSee cannot write (HEIC, RAW…) are left out.
 batch-ultra-hdr-lost = If some photos are Ultra HDR, they lose their HDR in this format: only JPEG keeps it.
 batch-size = Size
 batch-size-same = Unchanged
@@ -2285,7 +2287,7 @@ batch-size-width = Width
 batch-size-height = Height
 batch-size-crop = Exactly, cropped in the middle
 batch-size-stretch = Exactly, stretched
-batch-size-images-only = Pictures only: off while videos are among the files chosen.
+batch-size-images-only = Images only: it cannot be chosen while videos are among the selected files.
 batch-enlarge = Enlarge smaller files too
 batch-filter = Filter
 batch-filter-lanczos = Lanczos (sharpest)
@@ -2305,8 +2307,8 @@ batch-working = Converting
 batch-counts = { $n } of { $total } files
 batch-stopping = Stopping…
 batch-left-out-kind = { $n ->
-    [one] 1 file chosen is left out: this entry does not work on its kind.
-   *[other] { $n } files chosen are left out: this entry does not work on their kind.
+    [one] 1 selected file is left out: this entry does not work on its kind.
+   *[other] { $n } selected files are left out: this entry does not work on their kind.
 }
 summary-saved = { $n ->
     [one] **1 file** saved in **{ $folder }**.
@@ -2322,10 +2324,10 @@ summary-not-done = { $n ->
 }
 summary-nothing = No file was saved.
 summary-took = It took { $time }.
-summary-sizes = Size: { $before } before, { $after } after ({ $percent }%).
+summary-sizes = File size: { $before } before, { $after } after ({ $percent }%).
 summary-kind = { $n ->
-    [one] 1 file of a kind this command does not work on:
-   *[other] { $n } files of a kind this command does not work on:
+    [one] 1 file of a kind this entry does not work on:
+   *[other] { $n } files of a kind this entry does not work on:
 }
 summary-format = { $n ->
     [one] 1 file in a format EyeCanSee cannot write; choose another format:
@@ -2340,8 +2342,8 @@ summary-same-size = { $n ->
    *[other] { $n } files already of this size, or smaller and not enlarged:
 }
 summary-inside = { $n ->
-    [one] 1 file animated or with several pages, which the new file would not hold:
-   *[other] { $n } files animated or with several pages, which the new files would not hold:
+    [one] 1 animated or multi-page file, which would keep only its first image in the new file:
+   *[other] { $n } animated or multi-page files, which would keep only their first image in the new files:
 }
 summary-no-ffmpeg = { $n ->
     [one] 1 video or audio file, and FFmpeg is missing:
@@ -2356,27 +2358,27 @@ summary-would-lose = { $n ->
    *[other] { $n } drawings that would lose a part in the other format:
 }
 summary-too-large = { $n ->
-    [one] 1 picture too large for the memory of this computer, left out:
-   *[other] { $n } pictures too large for the memory of this computer, left out:
+    [one] 1 image too large for the memory of this computer, left out:
+   *[other] { $n } images too large for the memory of this computer, left out:
 }
 summary-meta-left-out = { $n ->
     [one] **1 file** saved without part of its metadata, because it is too large for a JPEG file.
    *[other] **{ $n } files** saved without part of their metadata, because it is too large for a JPEG file.
 }
 summary-meta-group = { $n ->
-    [one] 1 file saved without the metadata in brackets, because it is too large for a JPEG file:
-   *[other] { $n } files saved without the metadata in brackets, because it is too large for a JPEG file:
+    [one] 1 file saved without the metadata named in brackets, too large for a JPEG file:
+   *[other] { $n } files saved without the metadata named in brackets, too large for a JPEG file:
 }
 summary-errors = { $n ->
     [one] 1 error:
    *[other] { $n } errors:
 }
 summary-no-preview = { $n ->
-    [one] 1 copy saved without the camera preview, because it could not be written:
-   *[other] { $n } copies saved without the camera previews, because they could not be written:
+    [one] 1 copy saved without the preview made by the camera (its thumbnail will be a frame of the video):
+   *[other] { $n } copies saved without the preview made by the camera (their thumbnails will be frames of the videos):
 }
 summary-open-folder = Open the folder
-summary-open-covered = Close the page in front first: the thumbnails are under it.
+summary-open-covered = First close the page open over the thumbnails.
 drawing-title = Export drawing
 drawing-start = Export
 drawing-side = Long side
@@ -2421,17 +2423,17 @@ opt-resize-intro = The sizes of Resize, in the right-click menu of the thumbnail
 opt-resize-name = Name
 opt-resize-remove = Remove
 opt-resize-add = Add
-opt-resize-reset = Back to the first ones
+opt-resize-reset = Restore the original ones
 opt-edit-after = After saving:
 opt-edit-after-stay = Stay in the editor
 opt-edit-after-back = Go back to where you were (thumbnails or viewer)
 opt-edit-after-grid = Go back to the thumbnails
-opt-edit-after-hint = After Save copy, Update copy or Overwrite the original…: the editor stays open to go on editing; or it closes once the file is written and you go back to where you opened it (the thumbnails with the saved image selected, or the viewer showing it), or always to the thumbnails with the saved image selected.
+opt-edit-after-hint = Applies after every save from the editor (Save copy, Update copy, Overwrite the original…). The editor can stay open, to go on editing. Or it closes once the file is written: you go back to where you opened it, or always to the thumbnails, with the saved image selected or shown.
 opt-edit-main = Main save button (also Ctrl + S):
 opt-edit-main-overwrite = Overwrite the original
-opt-edit-main-hint = The other one stays in the menu of the arrow next to it. Where the original cannot be overwritten (a new image, HEIC, RAW…) the main button is Save copy.
+opt-edit-main-hint = The command not chosen stays in the menu of the arrow next to the button. Where the original cannot be overwritten (a new image, HEIC, RAW…) the main button is Save copy.
 opt-engine = Video engine (libmpv) and FFmpeg to use
-opt-engine-hint = Videos are played by libmpv and converted by FFmpeg. Both can come from the system (on Linux the distribution's packages, better integrated with the graphics card; on Windows a copy next to the program) or be downloaded once by EyeCanSee. EyeCanSee needs at least libmpv 1.109 (mpv 0.33) and FFmpeg 4.3. Automatic uses the system's when it is recent enough and plays H.264 and HEVC (the phones' videos), otherwise the downloaded one; for FFmpeg also the downloaded one when it leaves more of the work to the graphics card.
+opt-engine-hint = Videos are played by the video engine (libmpv) and converted by FFmpeg. They can be the ones already on the computer, or the ones EyeCanSee downloads once. Automatic chooses by itself: it uses the computer's when they are recent enough (libmpv 1.109, FFmpeg 4.3) and can play phone videos (H.264 and HEVC), otherwise the downloaded ones. For FFmpeg it also picks the downloaded one when that lets the graphics card do more of the work.
 opt-engine-system-recent = Automatic: the best for this computer
 opt-engine-system = Always the system's, whatever its version
 opt-engine-downloaded = Always the downloaded one
@@ -2440,10 +2442,10 @@ opt-engine-mpv = Video engine now: { $what }
 opt-engine-ffmpeg = FFmpeg now: { $what }
 engine-system = the system's, { $version }
 engine-downloaded = the downloaded one, { $version }
-engine-missing = none found; it is downloaded when a video needs it
-engine-too-old = the system's is too old ({ $found }, at least { $required } is needed); the download is offered when a video needs it
-engine-lacks = the system's ({ $found }) cannot read { $missing }, the formats phones record in; the download is offered when a video needs it
-engine-system-only = none found, and only the system's is allowed
+engine-missing = none found; EyeCanSee offers to download it when a video needs it
+engine-too-old = the system's is too old ({ $found }, at least { $required } is needed); EyeCanSee offers to download one when a video needs it
+engine-lacks = the system's ({ $found }) cannot read { $missing }, which phones record in; the download is offered when a video needs it
+engine-system-only = none found, and in the Options you chose the system's only
 opt-show-secs = Each image stays for
 opt-show-fade = Transition between images
 opt-show-loop = Start again after the last image
@@ -2485,33 +2487,33 @@ bm-remove = Remove from the bookmarks
 bm-file = Saved in { $path }.
 bm-missing-place = **{ $name }** cannot be opened: **{ $address }** does not exist any more, or it is on a disk that is not connected.
 
-    The bookmark stays: connect the disk and choose it again, or remove it in **Bookmarks > Configure…**.
-bm-missing-phone = **{ $name }** cannot be opened: the phone of **{ $address }** is not connected.
+    The bookmark stays: connect the disk and try again, or remove the bookmark in **Bookmarks > Configure…**.
+bm-missing-phone = **{ $name }** cannot be opened: its phone is not connected (**{ $address }**).
 
-    The bookmark stays: connect the phone, choose "File transfer" on it and choose the bookmark again, or remove it in **Bookmarks > Configure…**.
+    The bookmark stays: connect the phone, choose "File transfer" on it and try again, or remove the bookmark in **Bookmarks > Configure…**.
 tb-more = More operations
 tb-off-nothing = Select a file or a folder first.
 tb-off-viewer = Not in the viewer: go back to the grid.
 tb-off-paste = Nothing to paste: Copy or Cut first.
-tb-off-paste-here = Nothing can be pasted here (a trash, the list of a phone's storages, or a copy already under way).
-tb-off-folder = No folder can be made here (a trash, the list of a phone's storages).
+tb-off-paste-here = Nothing can be pasted here (a trash, a phone's list of storage areas, or a copy already under way).
+tb-off-folder = No folder can be made here (a trash, a phone's list of storage areas).
 tb-off-no-picture = Select one or more pictures first.
 tb-off-save = Nothing to save: rotate the image in the viewer first.
 tb-off-one-picture = Select one picture first.
-tb-off-busy = A conversion is already under way.
+tb-off-busy = Another job is already under way: wait for it to end.
 tb-off-batch = Select pictures, videos or audio files first.
 tb-off-no-folder = Open a folder first.
-off-no-picture = No picture among the files chosen.
-off-no-video = No video among the files chosen.
-off-no-model = No 3D model among the files chosen.
-off-no-drawing = No CAD drawing among the files chosen.
-off-no-played = No picture or video among the files chosen.
-off-no-converted = No picture, video or audio file among the files chosen.
+off-no-picture = No image among the selected files.
+off-no-video = No video among the selected files.
+off-no-model = No 3D model among the selected files.
+off-no-drawing = No CAD drawing among the selected files.
+off-no-played = No image or video among the selected files.
+off-no-converted = No image, video or audio file among the selected files.
 off-copy-meta-no-video = This is for videos: photos already have their metadata inside the file.
-off-no-kind = None of the files chosen is of a kind this entry works on.
+off-no-kind = None of the selected files is of a kind this entry works on.
 off-edit-picture = Edit image and Rotate and crop work on pictures only.
 off-edit-video = Videos are rotated with Rotate 90° and Rotate 180°, not in the editor: Edit image and Rotate and crop work on pictures only.
-off-video-no-rotation = Only MP4, MOV, MKV and WebM videos keep a rotation without being encoded again: rotate the others with Convert…
+off-video-no-rotation = Only MP4, MOV, MKV and WebM videos can be rotated this way: rotate the others with Convert…
 off-video-convert = AVI, MPEG and the other videos that keep no rotation are flipped and rotated with Convert…
 off-no-turned = Select one or more pictures or videos first.
 off-turn-kind = Only pictures and videos can be rotated.
@@ -2524,18 +2526,18 @@ skip-not-converted = { $detail }: not a picture, a video or an audio file.
 skip-folder = { $detail }: a folder.
 tb-off-trash = Not in the trash.
 off-empty = This folder is empty.
-off-top = This is the top folder already.
+off-top = This is already the top folder.
 off-not-viewer = Only in the viewer.
 off-no-show = No picture or video in this folder.
 off-no-file = Select one or more files first.
-off-save-model = A 3D model is not saved over its file: Save as… makes a picture of it, Export as a 3D model a copy in another 3D format.
-off-save-drawing = A CAD drawing is not saved over its file: Save as… makes a picture of the layout shown, Export drawing… a copy as a picture, SVG, DWG or DXF.
+off-save-model = A 3D model cannot be saved over its file. Use Save as… for an image of it, or Export as a 3D model… for a copy in another 3D format.
+off-save-drawing = A CAD drawing cannot be saved over its file. Use Save as… for an image of the layout shown, or Export drawing… for a copy as an image, SVG, DWG or DXF.
 off-save-played = Nothing to save: rotate the video first; audio files are not changed in the viewer.
 off-save-as-played = Save as… is for pictures and for the frames of videos: audio files are converted with Convert… in the grid.
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
 off-undo-nothing = No move or copy of files to undo.
-off-undo-remote = Cannot undo: the last copy or move was with a phone or a server.
-off-undo-busy = Wait until the copy, move or undo under way ends.
+off-undo-remote = Cannot undo: the last copy or move involved a phone or a server.
+off-undo-busy = Wait for the copy, move or undo in progress to finish.
 off-clip-empty = There is nothing in the copy.
 off-clip-none-chosen = None of the selected files is in the copy.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
@@ -2547,13 +2549,13 @@ new-folder-ok = Create
 new-folder-name = New folder
 
 batch-video = Videos
-batch-video-container = Container
+batch-video-container = File format
 batch-video-codec = Codec
 batch-video-copy = Same as the original (no re-encoding)
 batch-video-encoder = Encoder
 batch-video-hw-note = In green: the graphics card does the work, much faster and lighter on the computer.
 batch-video-unavailable = { $codec } (no encoder on this computer)
-batch-video-none = No encoder for this codec works on this computer.
+batch-video-none = This codec cannot be used on this computer.
 batch-video-quality = Quality:
 batch-video-high = High
 batch-video-medium = Medium
@@ -2566,7 +2568,7 @@ batch-video-download = Download FFmpeg ({ $size })
 batch-video-update = Update FFmpeg ({ $size })
 batch-video-better-ffmpeg = Here the system's FFmpeg leaves part of the graphics card's work to the processor. The one EyeCanSee downloads ({ $size }) keeps it on the card.
 batch-video-old-ffmpeg = The FFmpeg on this computer is too old: { $found }, while EyeCanSee needs at least { $required }. EyeCanSee can download its own, once ({ $size }).
-batch-video-lacks-ffmpeg = The FFmpeg on this computer ({ $found }) cannot read { $missing }, the formats phones record in. EyeCanSee can download its own, which reads them, once ({ $size }).
+batch-video-lacks-ffmpeg = The FFmpeg on this computer ({ $found }) cannot read { $missing }, which phones record in. EyeCanSee can download its own, which reads them, once ({ $size }).
 ffmpeg-ask-title = FFmpeg needed
 turn-video-need-ffmpeg = Saving a rotated video needs FFmpeg, which EyeCanSee does not have here yet.
     It is downloaded once ({ $size }); then saving continues.
@@ -2574,7 +2576,7 @@ turn-video-old-ffmpeg = The FFmpeg on this computer is **too old** to save the r
     EyeCanSee can **download its own**, once ({ $size }); then saving continues.
 heic-need-ffmpeg = Saving a photo as HEIC needs FFmpeg, which EyeCanSee does not have here yet.
     It is downloaded once ({ $size }); then press **Save** or **Convert** again.
-batch-video-system-only = FFmpeg is not on this computer, and the Options say to use the system's only.
+batch-video-system-only = FFmpeg is not on this computer, and in the Options you chose to use the system's only.
     Install it, or change the choice under Tools > Options… > Video.
 batch-video-not-ready = Choose how to convert the videos.
 batch-skip-video = { $detail }: a video, and FFmpeg is missing.
@@ -2602,20 +2604,20 @@ video-codec-vp9 = Free of royalties, for the web (YouTube uses it); smaller than
 video-codec-vp8 = Older web format: only for compatibility with old browsers.
 video-codec-mpeg4 = Old format (DivX, Xvid era): for old players only. Large files.
 video-codec-prores = For editing programs (Final Cut, DaVinci Resolve): best quality, very large files.
-video-codec-copy = Video and audio copied as they are, in seconds and without losing quality; the metadata are written (a dashcam's position too). The rotation and the size do not apply.
+video-codec-copy = Video and audio copied as they are, in seconds and without losing quality; the metadata is written (a dashcam's position too). Rotating and resizing are not possible here.
 video-codec-gif = Animated image: no audio, 256 colours, very large files. Only for short clips.
 video-enc-nvenc = NVIDIA graphics card: very fast and light on the computer; files a little larger than with the processor at the same quality.
 video-enc-qsv = Intel graphics (Quick Sync): fast and light on the computer; files a little larger than with the processor.
 video-enc-amf = AMD graphics card: fast and light on the computer; files a little larger than with the processor.
 video-enc-mf = Windows' own encoder, on the graphics card when it can: fast; fewer options.
 video-enc-vaapi = Graphics card through VA-API (Intel, AMD on Linux): fast and light on the computer; files a little larger.
-video-enc-x264 = Processor (x264): the best H.264 for quality and size; slower than the graphics card and uses every core.
-video-enc-x265 = Processor (x265): very good quality and small files; slow, uses every core.
+video-enc-x264 = Processor (x264): the best H.264 for quality and size; slower than the graphics card and keeps the whole processor busy.
+video-enc-x265 = Processor (x265): very good quality and small files; slow, keeps the whole processor busy.
 video-enc-svtav1 = Processor (SVT-AV1): small files at good speed; the best AV1 for most uses.
 video-enc-aom = Processor (libaom, the reference AV1): the smallest files, but very slow.
-video-enc-rav1e = Processor (rav1e): AV1 written in Rust; slower than SVT-AV1.
+video-enc-rav1e = Processor (rav1e): AV1, slower than SVT-AV1.
 video-enc-vpx = Processor (libvpx): good quality, slow.
-video-enc-openh264 = Processor (OpenH264, Cisco): simple H.264, larger files than x264. Often the only H.264 of distributions without patented codecs.
+video-enc-openh264 = Processor (OpenH264, Cisco): simple H.264, larger files than x264. Often the only H.264 on some Linux systems.
 video-enc-plain = Processor (FFmpeg's own encoder).
 frames-frame = Frame { $n } / { $total }
 frames-page = Page { $n } / { $total }
@@ -2635,19 +2637,19 @@ tip-count = Tip { $n } of { $of }
 tip-guide = Read more in the guide
 tip-welcome-title = Welcome to EyeCanSee
 tip-welcome-text =
-    EyeCanSee shows the pictures, videos, 3D models and CAD drawings of a folder as thumbnails, and opens them one at a time. It works the same way on this computer, on disks and USB sticks, on Android phones and on servers.
+    EyeCanSee shows the photos, videos, 3D models and CAD drawings of a folder as thumbnails, and opens them one at a time. It works the same way on this computer, on disks and USB sticks, on Android phones and on servers.
 
     On the left, the side panel with your disks, phones and servers; in the middle, the folder as thumbnails; under it, the information about the selected file. **Next** shows the other tips.
 tip-help-title = F1 opens the guide where you are
 tip-help-text =
-    Press **F1** at any time: the guide opens on the page about what you are doing, the editor, a video, a phone, a window. Press **F1** again to close it.
+    Press **F1** at any time. The guide opens on the page about what you are doing: the editor, a video, a phone, a window. Press **F1** again to close it.
 
     The field at the top left of the guide searches every page.
 tip-right-click-title = Right-click anything
 tip-right-click-text =
-    A right click on a thumbnail, a folder, an empty space of the grid or the picture in the viewer opens a menu with what you can do with it.
+    A right click on a thumbnail, a folder, an empty space of the grid or the image in the viewer opens a menu with what you can do with it.
 
-    An entry that is greyed out says why when you point at it, as do the toolbar buttons.
+    When an entry is greyed out, point at it: it says why it cannot be used. The toolbar buttons do the same.
 tip-phone-title = Photos on an Android phone
 tip-phone-text =
     1. Connect the phone with its USB cable and unlock it.
@@ -2679,16 +2681,16 @@ tip-cover-title = Hide a number plate or an address
 tip-cover-text =
     In the editor, choose **Cover** (key **B**) and drag over what must be hidden. In the saved file nothing of what was under the box is left.
 
-    Blur and Pixelate are not enough for private text or numbers: they can still be read or worked back.
+    Blur and Pixelate are not enough for private text or numbers: they can still be read or reconstructed.
 tip-resize-title = Smaller copies in one click
 tip-resize-text =
     Select the photos, right-click them and choose **Resize**: Small, Medium, Large or Half. The copies go beside the originals, with their metadata, the size in their names.
 
     { "**" }Convert…** (**Ctrl + B**) changes the format of many pictures at once.
 tip-convert-video-title = Convert videos
-tip-convert-video-text = Videos go through the same **Convert…** window as pictures: another format, a smaller size, rotated, or a short clip as a GIF. The right-click menu also has **Copy without audio** and **Save the audio to a file**. The work is done by FFmpeg: if the computer does not have it, the window offers to download it.
+tip-convert-video-text = Videos go through the same **Convert…** window as photos: to change the format, make them smaller, rotate them, or turn a short clip into a GIF. The right-click menu also has **Copy without audio** and **Save the audio to a file**. The work is done by FFmpeg: if the computer does not have it, the window offers to download it.
 tip-bookmarks-title = Bookmarks
-tip-bookmarks-text = The **star** next to the address bar turns the folder open into a bookmark: a folder of the computer, of a phone or of a server. The **Bookmarks** drop-down beside it, the **Bookmarks** block at the top of the panel on the left, or **Ctrl + Shift + D**, takes you back there with one click.
+tip-bookmarks-text = The **star** next to the address bar adds the open folder to the bookmarks: a folder of the computer, of a phone or of a server. To go back there: the **Bookmarks** menu beside it, the **Bookmarks** block at the top of the panel on the left, or **Ctrl + Shift + D**.
 tip-metadata-title = Where and when a photo was taken
 tip-metadata-text =
     Under the grid, the metadata panel shows the camera, the date the photo was taken, the exposure and the place. **Open on the map** shows the place on OpenStreetMap.
@@ -2696,20 +2698,20 @@ tip-metadata-text =
     Each box closes with its ✕ and comes back from **View > Metadata boxes**.
 tip-models-title = 3D models and CAD drawings
 tip-models-text =
-    3D models (STL, OBJ, glTF, FBX, IFC, STEP and more) and CAD drawings (DWG, DXF) appear in the grid with a picture of them, and open in the viewer.
+    3D models (STL, OBJ, glTF, FBX, IFC, STEP and more) and CAD drawings (DWG, DXF) appear in the grid with an image of them, and open in the viewer.
 
-    Drag or use the arrows to rotate a model, the mouse wheel to zoom; a drawing moves with a drag, and **Ctrl + L** turns its layers on and off. **M** measures both.
+    Drag or use the arrows to rotate a model, the mouse wheel to zoom; a drawing moves with a drag, and **Ctrl + L** turns its layers on and off. **M** takes measurements, on models and on drawings.
 tip-duplicates-title = Find duplicates
-tip-duplicates-text = **Tools > Find duplicates…** (**Ctrl + D**) finds the files that are exactly the same, also under another name or in another folder, on the computer, a disk, a phone or a server. You choose the copies to delete; one always stays.
+tip-duplicates-text = **Tools > Find duplicates…** (**Ctrl + D**) finds the identical images of a folder, even under another name or in a subfolder, on the computer, a disk, a phone or a server. You choose the copies to delete; one always stays.
 tip-trash-title = Deleted by mistake?
-tip-trash-text = Files of this computer go to the system trash. Phones and servers have no trash EyeCanSee can reach, so EyeCanSee keeps one of its own in each folder: a strip at the top of the folder says so, with **Open the trash**, where you can restore them.
+tip-trash-text = Files deleted from this computer go to the system trash. Phones and servers have no trash EyeCanSee can use, so EyeCanSee keeps one of its own in each folder. A strip at the top of the folder says so; **Open the trash** lets you restore the files.
 tip-details-title = More under the thumbnails
-tip-details-text = Under each thumbnail EyeCanSee writes the name, the size in pixels, the weight of the file, the date and, for videos, the duration. Choose what to see in **Tools > Options… > Thumbnails > Under the thumbnails**.
+tip-details-text = Under each thumbnail EyeCanSee writes the name, the size in pixels, the file size, the date and, for videos, the duration. Choose what to see in **Tools > Options… > Thumbnails > Under the thumbnails**.
 tip-slideshow-title = Slideshow
 tip-slideshow-text =
-    { "**" }View > Slideshow** shows the pictures and videos of the folder one after the other at full screen; with several files selected, only those.
+    { "**" }View > Slideshow** shows the photos and videos of the folder one after the other in full screen; with several files selected, only those.
 
-    { "**" }Space** pauses, the arrows move at once, **Esc** ends it. The time and the passage between pictures are in **Tools > Options… > Slideshow**.
+    { "**" }Space** pauses, the arrows go to the next or the previous one, **Esc** ends the slideshow. The time and the transition between images are in **Tools > Options… > Slideshow**.
 tip-addons-title = Add-ons
 tip-addons-text =
     { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine and, on Windows, the additional formats.
@@ -2727,7 +2729,7 @@ tip-pano-text =
 tip-filter-title = Find a file by its name
 tip-filter-text = Type in the grid to go to the first name that starts like that, **↓** and **↑** for the next ones. **Ctrl + I** shows only the files whose name contains what you type, or matches a pattern such as `*.jpg`; **Esc** shows everything again.
 tip-drag-title = Drag files onto a folder
-tip-drag-text = Drag the selected files onto a folder in the grid or in the side panel, also on a disk, a phone or a server: on the same device they are moved, on another one they are copied. Hold **Ctrl** when you let go to copy, **Shift** to move.
+tip-drag-text = Drag the selected files onto a folder in the grid or in the side panel, also on a disk, a phone or a server: on the same device they are moved, on another one they are copied. To copy in any case, hold **Ctrl** as you drop the files; to move, **Shift**.
 tip-player-title = Speed and chapters
 tip-player-text =
     The bar under a video does more than play and pause.

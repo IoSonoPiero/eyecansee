@@ -55,7 +55,7 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 
 - On GNOME and KDE, opening the phone in EyeCanSee takes it away from the file manager. To see it there again, close EyeCanSee and click the phone in the file manager, or unplug it and plug it back in.
 - A phone photo opened from the file manager (a double click in the Files app on GNOME) opens through the direct connection too, and the status bar says so.
-- On KDE, EyeCanSee asks first: to take the phone it has to close KDE's kiod service, and this also clears the passwords of the network folders open in Dolphin. **Cancel** leaves the phone to KDE; **F5** asks again.
+- On KDE, EyeCanSee asks first: to take the phone it has to close KDE's kiod service, and this also clears the passwords of the network folders open in Dolphin. **Release the phone** closes that service and opens the phone; **Cancel** leaves the phone to KDE; **F5** asks again.
 - **Flatpak on KDE**: the phone can stay held by kiod even after Dolphin is closed. EyeCanSee offers **Release the phone**: close Dolphin and press it. When EyeCanSee lets the phone go (closing, or going to another folder), KDE sees it again.
 
 ## Windows

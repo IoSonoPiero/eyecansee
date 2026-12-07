@@ -48,7 +48,7 @@ See [Slideshow](slideshow.md).
 
 ## Video
 
-**Video engine (libmpv) and FFmpeg to use**: libmpv plays the videos, FFmpeg converts them.
+**Video engine (libmpv) and FFmpeg to use**: libmpv plays the videos, FFmpeg converts them. The system's are, on Linux, the distribution's packages, better integrated with the graphics card; on Windows, a copy next to the program.
 
 - **Automatic: the best for this computer** (the default): the system's when it is recent enough and can play H.264 and HEVC, the formats phones record in, otherwise the downloaded one; for FFmpeg also the downloaded one when it does more of the work on the graphics card.
 - **Always the system's, whatever its version**: nothing is downloaded.

@@ -19,9 +19,9 @@ Videos are converted by FFmpeg.
 
 ## The choices
 
-- **Container**: MP4 (the default), MKV, WebM, MOV, AVI or GIF.
-- **Codec**: those the container can hold, among H.264 (the default), HEVC, AV1, VP9, VP8, MPEG-4, ProRes and GIF. A line says what the chosen codec is good for. A codec with no working encoder on this computer is greyed out.
-- **Same as the original (no re-encoding)**: video and audio are copied as they are, in seconds and without any loss, with the metadata. The rotation and the size do not apply. At first the container is the originals' own (a WebM stays WebM), and the list shows only the containers that can hold their streams. Videos of different formats chosen together are copied as MKV, which holds them all. If the chosen container cannot take a video's streams after all, that video is copied as MKV, so the copy does not fail because of that.
+- **File format**: MP4 (the default), MKV, WebM, MOV, AVI or GIF.
+- **Codec**: those the file format can hold, among H.264 (the default), HEVC, AV1, VP9, VP8, MPEG-4, ProRes and GIF. A line says what the chosen codec is good for. A codec with no working encoder on this computer is greyed out.
+- **Same as the original (no re-encoding)**: video and audio are copied as they are, in seconds and without any loss, with the metadata. Rotating and resizing are not possible here. At first the file format is the originals' own (a WebM stays WebM), and the list shows only the formats that can hold their streams. Videos of different formats chosen together are copied as MKV, which holds them all. If the chosen format cannot take a video's streams after all, that video is copied as MKV, so the copy does not fail because of that.
 - **Encoder**: first those of the graphics card, in green (NVIDIA, Intel Quick Sync, AMD, VA-API on Linux), then Windows' own and those of the processor. The graphics card is much faster and leaves the computer free; the processor makes slightly smaller files at the same quality. A line says what the chosen encoder is good for.
 - **Quality**: **High**, **Medium** (the default) or **Small file**.
 - **Keep the audio** and **Keep the metadata (date, place, camera)**, both on by default.
@@ -40,7 +40,7 @@ If you close EyeCanSee (the window's ✕) while it works on videos or audio file
 
 ## Copy with the metadata
 
-**Tools > Copy with the metadata…** (also in the right-click menu) opens the same window on the chosen videos. Here the window is called **Copy with the metadata** and its button is **Copy**. It is already set to **Same as the original**, in the originals' own container (MKV for videos of different formats), with no rotation or flip. Usually you only choose where the copy goes. The video is rewritten in seconds, with its metadata inside: for dashcams and drones, also the position taken from the files beside it.
+**Tools > Copy with the metadata…** (also in the right-click menu) opens the same window on the chosen videos. Here the window is called **Copy with the metadata** and its button is **Copy**. It is already set to **Same as the original**, in the originals' own format (MKV for videos of different formats), with no rotation or flip. Usually you only choose where the copy goes. The video is rewritten in seconds, with its metadata inside: for dashcams and drones, also the position taken from the files beside it.
 
 It is for videos only: a photo already has its metadata inside its file, so a plain copy (**Edit > Copy** and **Paste**) keeps them. If photos, audio files or other files are chosen together with the videos, the entry is marked with **\***: those files are left out and listed at the end. With no video chosen, the entry is greyed out; point at it to see why.
 
