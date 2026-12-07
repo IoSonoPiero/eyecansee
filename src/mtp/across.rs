@@ -171,7 +171,6 @@ impl Quiet<'_> {
         // What the phone made in the silence is in no folder read whole; from now on a folder
         // holds only for a short while (`whole.rs`, #422).
         self.0.complete.lock().unwrap().clear();
-        self.0.untold.store(true, std::sync::atomic::Ordering::Relaxed);
         std::mem::forget(self);
     }
 }
@@ -183,7 +182,7 @@ impl Drop for Quiet<'_> {
         // each is read again at its next use (#422).
         phone.complete.lock().unwrap().clear();
         if let Some((device, _)) = phone.open.get() {
-            let watch = events::Watch { serial: phone.serial.clone(), device: device.clone(), handles: phone.handles.clone(), complete: phone.complete.clone(), own: phone.own.clone(), added: phone.added.clone(), untold: phone.untold.clone() };
+            let watch = events::Watch { serial: phone.serial.clone(), device: device.clone(), handles: phone.handles.clone(), complete: phone.complete.clone(), own: phone.own.clone(), added: phone.added.clone() };
             *phone._events.lock().unwrap() = Some(events::start(watch));
         }
     }

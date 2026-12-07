@@ -68,9 +68,6 @@ pub struct Phone {
     complete: Arc<Mutex<HashSet<String>>>,
     /// When each folder of `complete` was read, and how long its listing took (`whole.rs`).
     read_at: Mutex<HashMap<String, (std::time::Instant, std::time::Duration)>>,
-    /// The phone tells no changes now (`whole.rs`): it announces no events, its events task ended,
-    /// or they stay off (`Quiet::stay`).
-    untold: Arc<AtomicBool>,
     /// Objects added on the phone, told by their events, not known yet as ours (`events::settle`).
     added: events::Added,
     /// One request at a time, in order of arrival. mtp-rs serialises too, but its lock lets the
@@ -218,7 +215,6 @@ impl Phone {
             _events: Mutex::new(None),
             complete: Arc::default(),
             read_at: Mutex::default(),
-            untold: Arc::default(),
             added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
             downloads: tokio::sync::Mutex::const_new(()),
@@ -283,7 +279,7 @@ impl Phone {
                 if storages.is_empty() {
                     return Err(("error-no-storage", self.serial.clone()));
                 }
-                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone(), untold: self.untold.clone() };
+                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone() };
                 *self._events.lock().unwrap() = Some(events::start(watch));
                 Ok::<_, Error>((device, storages))
             })
