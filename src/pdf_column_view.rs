@@ -194,7 +194,8 @@ fn scroll_bars(ui: &egui::Ui, rect: egui::Rect, l: &Layout, place: &Place, windo
 }
 
 /// One scroll bar in `track` along `axis` (1 down, 0 across) for a window `view` long over a column
-/// `content` long at `offset`: the offset it asks for.
+/// `content` long at `offset`: the offset it asks for. Always drawn, in the colours of
+/// `theme::viewer_bar`, the thumb lighter under the pointer and while dragged.
 fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [f32; 3]) -> Option<f32> {
     let along = |r: egui::Rect| if axis == 1 { (r.top(), r.height()) } else { (r.left(), r.width()) };
     let (start, len) = along(track);
@@ -206,9 +207,11 @@ fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [
         egui::Rect::from_min_size(egui::pos2(start + at, track.top() + 2.0), egui::vec2(thumb, track.height() - 4.0))
     };
     let painter = ui.painter();
-    painter.rect_filled(track, 0.0, Color32::from_gray(28));
-    let lit = r.hovered() || r.dragged();
-    painter.rect_filled(thumb_rect, 4.0, Color32::from_gray(if lit { 170 } else { 110 }));
+    let [fill, edge, idle, hover, held] = crate::theme::viewer_bar();
+    painter.rect_filled(track, 0.0, fill);
+    painter.rect_stroke(track, 0.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    let colour = if r.dragged() { held } else if r.hovered() { hover } else { idle };
+    painter.rect_filled(thumb_rect, 4.0, colour);
     let pointer = r.interact_pointer_pos().map(|p| if axis == 1 { p.y } else { p.x });
     if r.dragged() {
         let d = r.drag_delta();
