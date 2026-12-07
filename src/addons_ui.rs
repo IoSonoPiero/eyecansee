@@ -309,7 +309,7 @@ pub(crate) mod tests {
         }
         // The PDF engine, in the test copy only, on Linux for now (#396).
         if cfg!(all(feature = "pdf", not(windows))) {
-            want.push("Motore PDF 1.0");
+            want.push("Motore PDF 1.1");
         }
         assert_eq!(titles, want);
     }

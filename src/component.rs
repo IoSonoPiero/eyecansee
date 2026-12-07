@@ -124,19 +124,22 @@ pub const OCCT: Option<Component> = Some(Component {
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
 /// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
+/// 8193-2 is engine 1.1 (commit e7e9fa05), which also tells the sizes of the pages; 8193-1 (engine
+/// 1.0) stays in the release for the copies that use it.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-1",
+    version: "8193-2",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-2.tar.gz",
     archive: true,
-    sha256: "8ec2c89bc1566d5fc0ce5ca8fbfdfee84d1f248a5eb6c4d524d7eb7c180b7aa4",
-    size: 7_023_559,
-    shown: "1.0",
+    sha256: "8e0f3b3fd02e0dfcf4e7fc32187b3acaf9cd4c3eb50f4fe7d9b30389affaa325",
+    size: 7_026_231,
+    shown: "1.1",
 });
 
-/// Not yet on Windows: `tools/build-pdf-engine-windows.ps1` makes it in winvm, then it goes here.
+/// Not yet on Windows: `tools/build-pdf-engine-windows.ps1 -Build 2` makes it in winvm (engine 1.1,
+/// as on Linux), then it goes here.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = None;
 
