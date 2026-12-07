@@ -1,6 +1,6 @@
 # Converting and resizing images
 
-Converts many pictures at once: into another format, smaller or larger, rotated or flipped, into the same folder, a subfolder or another folder, also on another device. The originals are not changed: the new files are written beside them or where you choose.
+Converts many images at once: into another format, smaller or larger, rotated or flipped, into the same folder, a subfolder or another folder, also on another device. The originals are not changed: the new files are written beside them or where you choose.
 
 Convert works on the files selected in the grid, as they are on disk, all with the same settings. For one image, as you see it in the viewer or the editor, with the name you choose, there is [Save as](save-as.md).
 
@@ -8,11 +8,11 @@ For one image with a live preview use [Save as](save-as.md). Videos go through t
 
 ## Starting
 
-1. In the grid, select the pictures (see [Selecting files](selection.md)). With nothing selected, the image under the cursor is used.
+1. In the grid, select the images (see [Selecting files](selection.md)). With nothing selected, the image under the cursor is used.
 2. Click ![Convert…](icon://scaling) in the toolbar, or choose **Tools > Convert…** (**Ctrl + B**), or right-click one of the selected files and choose **Convert…**. The window opens at the format choice, with the size **Unchanged** and no rotation or flip; **Resize > Custom…** opens it at the size choice (see below).
 3. Make your choices in the window and click **Convert**.
 
-The window works on pictures, videos and audio files (see [Converting videos](convert-video.md)). Other files you selected (3D models, CAD drawings) are left out: the window says how many, the summary at the end which ones. It does not work from the viewer, and only one conversion runs at a time.
+The window works on photos, videos and audio files (see [Converting videos](convert-video.md)). Other files you selected (3D models, CAD drawings) are left out: the window says how many, the summary at the end which ones. It does not work from the viewer, and only one conversion runs at a time.
 
 ![Converting and resizing images](../img/convert.webp)
 
@@ -20,9 +20,9 @@ The window works on pictures, videos and audio files (see [Converting videos](co
 
 To only make smaller copies of photos, without the window: right-click the selected files, or open **Tools**, and choose **Resize** and one of its sizes: **Small (long side 1280 px)**, **Medium (long side 1920 px)**, **Large (long side 2560 px)** or **Half (50%)**. You can change the sizes in **Tools > Options… > Resize** (see [Options](options.md)).
 
-The work starts at once on every picture chosen, with the same box and **Cancel** as below and the summary at the end. The copies go next to the originals, in their format and with their metadata (an **Ultra HDR** photo stays Ultra HDR), with the size in their names: `photo (1920 px).jpg`, `photo (50%).jpg`. A name already taken gets " (2)". Pictures already of that size, or smaller (they are never enlarged), get no copy, and the message names them: so resizing a copy again does not make `photo (1920 px) (1920 px).jpg`. Pictures in a format Save cannot write (HEIC, RAW…) are left out, and the message says why. Videos, 3D models, CAD drawings and audio files are left out too, and the message names them. If some of them are among the files chosen, **Resize** is marked with **\***; if no picture is chosen, it is greyed out.
+The work starts at once on every image chosen, with the same box and **Cancel** as below and the summary at the end. The copies go next to the originals, in their format and with their metadata (an **Ultra HDR** photo stays Ultra HDR), with the size in their names: `photo (1920 px).jpg`, `photo (50%).jpg`. A name already taken gets " (2)". Images already of that size, or smaller (they are never enlarged), get no copy, and the message names them: so resizing a copy again does not make `photo (1920 px) (1920 px).jpg`. Images in a format Save cannot write (HEIC, RAW…) are left out, and the message says why. Videos, 3D models, CAD drawings and audio files are left out too, and the message names them. If some of them are among the files chosen, **Resize** is marked with **\***; if no image is chosen, it is greyed out.
 
-**Resize > Custom…** opens this window on the pictures, at the rotation and size choices. Here the window is called **Resize** and its button is **Resize**; the format is **Same as the original** and the copies go next to the originals. It starts from the size and the rotation of the last Custom… (by default **Long side** 1920 px, no rotation); **Convert…** instead always starts from **Unchanged**, with no rotation or flip. As with the sizes above, the copies of the pictures that are really resized have the size in their names (those only rotated or flipped say what was done), in whatever format and wherever they go:
+**Resize > Custom…** opens this window on the images, at the rotation and size choices. Here the window is called **Resize** and its button is **Resize**; the format is **Same as the original** and the copies go next to the originals. It starts from the size and the rotation of the last Custom… (by default **Long side** 1920 px, no rotation); **Convert…** instead always starts from **Unchanged**, with no rotation or flip. As with the sizes above, the copies of the images that are really resized have the size in their names (those only rotated or flipped say what was done), in whatever format and wherever they go:
 
 | Size | Name of the copy |
 |---|---|
@@ -33,7 +33,7 @@ The work starts at once on every picture chosen, with the same box and **Cancel*
 | Unchanged, rotated (flipped too or not) | `photo (rotated).jpg` |
 | Unchanged, only flipped | `photo (flipped).jpg` |
 
-With a size and a rotation, the name says only the size. A picture left at its size (already smaller than the size asked, not enlarged) keeps its own name: in another format only its extension changes, `photo.png`. A name already taken gets " (2)" after it: `photo (600 px) (2).jpg`, `photo (rotated) (2).jpg`.
+With a size and a rotation, the name says only the size. An image left at its size (already smaller than the size asked, not enlarged) keeps its own name: in another format only its extension changes, `photo.png`. A name already taken gets " (2)" after it: `photo (600 px) (2).jpg`, `photo (rotated) (2).jpg`.
 
 ## Format
 
@@ -54,9 +54,9 @@ With a size and a rotation, the name says only the size. A picture left at its s
 - **Inside** a box of pixels (1920 × 1080 by default): each image is made as large as will fit in the box, keeping its proportions, after the rotation.
 - **Long side**, **Short side**, **Width** or **Height** of a given number of pixels, keeping the proportions: a long side of 1920 makes landscape and portrait photos alike 1920 pixels on their longer side.
 - **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides.
-- **Exactly, stretched**: exactly the size written, with the picture stretched or squeezed to fit.
-- With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for pictures only.
-- **Enlarge smaller files too**: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, a picture that would come out the same as the original gets no copy, and the message names it.
+- **Exactly, stretched**: exactly the size written, with the image stretched or squeezed to fit.
+- With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for images only.
+- **Enlarge smaller files too**: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, an image that would come out the same as the original gets no copy, and the message names it.
 - **Filter**, how the new pixels are worked out: **Lanczos** (sharpest, the default), **Catmull-Rom**, **Gaussian** (soft), **Bilinear** (fast), **Nearest pixel** (keeps the hard edges of pixel art).
 
 If nothing would change (same format, same size, no rotation), **Convert** (or **Resize**) stays off and a red line says so: the images would only lose quality.
@@ -88,8 +88,8 @@ When a copy or a move ends while this summary is open, or ends with something to
 
 ## Things to know
 
-- Animated images and images with several pages are left out: the new file would keep only the first picture.
-- A picture that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is left out, without asking: the summary lists it. A picture you chose to open anyway since EyeCanSee started (in the viewer, the editor, Save as or when saving a rotation) is not left out, nor is a JPEG only rotated or flipped without losing quality, which is not decoded. For a file larger than 32 MB, only the start is read, when the size of the picture is written there.
-- A phone's motion photo keeps its video only when it is just rotated and stays a JPEG; otherwise the new file is the picture alone, and the video stays in the original.
+- Animated images and images with several pages are left out: the new file would keep only the first image.
+- An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is left out, without asking: the summary lists it. An image you chose to open anyway since EyeCanSee started (in the viewer, the editor, Save as or when saving a rotation) is not left out, nor is a JPEG only rotated or flipped without losing quality, which is not decoded. For a file larger than 32 MB, only the start is read, when the size of the image is written there.
+- A phone's motion photo keeps its video only when it is just rotated and stays a JPEG; otherwise the new file is the photo alone, and the video stays in the original.
 - It works on every source: the computer, disks, phones and servers.
 - In the window **Enter** starts the conversion (when no field is being typed in) and **Esc** cancels.

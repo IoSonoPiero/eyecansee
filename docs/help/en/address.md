@@ -1,13 +1,13 @@
 # Address bar and Open location
 
-The address bar, in the toolbar, shows where you are and takes you anywhere: a folder on this computer, a picture, a phone or a server.
+The address bar, in the toolbar, shows where you are and takes you anywhere: a folder on this computer, a photo, a phone or a server.
 
 ## The address bar
 
 Click in the address bar, type an address and press **Enter**. You can type:
 
 - a folder on this computer or on a disk, for example `/home/anna/Pictures` on Linux or `C:\Users\Anna\Pictures` on Windows;
-- a picture, for example `/home/anna/Pictures/beach.jpg`: it opens in the [viewer](viewer.md), with its folder behind it;
+- a photo, for example `/home/anna/Pictures/beach.jpg`: it opens in the [viewer](viewer.md), with its folder behind it;
 - a server: `ftp://…`, `ftps://…` or `sftp://…`, for example `sftp://anna@nas.lan/Photos` or `ftp://nas.lan:2121/Photos` (see [Servers (FTP and SFTP)](servers.md));
 - a folder of a phone, as the bar shows it when the phone is open: `mtp://…` (see [Android phones](phone.md)).
 
@@ -15,7 +15,7 @@ Quotes around the whole address, such as those added by **Copy as path** in Wind
 
 While you type the address of a folder on this computer or on a memory stick, the bar shows in grey, after the cursor, the rest of the first folder whose name starts with what you typed after the last `/` (on Windows `\`), in the order of the grid: right after the `/` the first folder in it, and more letters narrow it. **Tab** writes it with a `/` after it (on Windows `\`, or `/` if that is the one you typed), and the first folder inside it shows in grey at once: type its next letters, or press **Tab** again to go one folder deeper. **Esc** takes the proposal away (a second **Esc** leaves the bar), and **Enter** opens only what you typed. Only folders are proposed, and hidden ones (whose name starts with a dot) only once you have typed the dot. On Linux capitals and small letters count, on Windows they do not. On phones, servers and network drives nothing is proposed. Without a proposal, for example in a folder with no folders in it, **Tab** moves on to the next button, as usual; while a slow folder (a memory stick, say) is still being read, **Tab** waits in the bar for its proposal. A click elsewhere leaves the bar too.
 
-When you change folder, the bar shows the new one. At its end ![Copy the address](icon://copy) copies the address and ![Paste an address](icon://clipboard-paste) puts the copied one in its place, ready for **Enter**; in a narrow window these two buttons go on a row under the bar, with the sorting and the size of the thumbnails. A password is never shown in the bar, even when you typed it there. If the address cannot be opened, a message with a warning triangle at the bottom of the window says why (it goes away when you change folder, or earlier with its ✕), and the bar goes back to the folder you were in. The same message says why a folder, a phone, a picture or a video does not open, and goes away by itself once it opens; ![Copy the message](icon://copy) copies it, detail included. When a window asks what to do (the password of a server that refused the login, a server's key to confirm, KDE holding the phone), the message is only in that window, not at the bottom, not even after **Cancel**.
+When you change folder, the bar shows the new one. At its end ![Copy the address](icon://copy) copies the address and ![Paste an address](icon://clipboard-paste) puts the copied one in its place, ready for **Enter**; in a narrow window these two buttons go on a row under the bar, with the sorting and the size of the thumbnails. A password is never shown in the bar, even when you typed it there. If the address cannot be opened, a message with a warning triangle at the bottom of the window says why (it goes away when you change folder, or earlier with its ✕), and the bar goes back to the folder you were in. The same message says why a folder, a phone, an image or a video does not open, and goes away by itself once it opens; ![Copy the message](icon://copy) copies it, detail included. When a window asks what to do (the password of a server that refused the login, a server's key to confirm, KDE holding the phone), the message is only in that window, not at the bottom, not even after **Cancel**.
 
 ## Open location
 
@@ -43,4 +43,4 @@ To avoid typing the password every time, click **Save and open**, or save the se
 
 ## Starting EyeCanSee on an address
 
-EyeCanSee can be started with a folder, a picture or a server address, for example from another program with "Open with": it opens that place instead of the last folder. If EyeCanSee is already open, the place is shown in the EyeCanSee window you used last that does not have the image editor or the **Save as** page open, or in a new window when every window has one of them open; the image being edited stays where it is (see [Getting started](start.md), "More than one window").
+EyeCanSee can be started with a folder, a photo or a server address, for example from another program with "Open with": it opens that place instead of the last folder. If EyeCanSee is already open, the place is shown in the EyeCanSee window you used last that does not have the image editor or the **Save as** page open, or in a new window when every window has one of them open; the image being edited stays where it is (see [Getting started](start.md), "More than one window").

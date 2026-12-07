@@ -1,6 +1,6 @@
 # Rotating and flipping
 
-A photo taken sideways can be turned upright, and a picture can be flipped as in a mirror. In the viewer you see the change first and save it when you want; in the grid the change is saved straight away, also on many pictures at once.
+A photo taken sideways can be turned upright, and an image can be flipped as in a mirror. In the viewer you see the change first and save it when you want; in the grid the change is saved straight away, also on many photos at once.
 
 ## The commands
 
@@ -11,26 +11,26 @@ They are in the **Image** menu, and in the right-click menu under **Transform**:
 - **Rotate 90° anticlockwise** (**Ctrl + Shift + R**), ![Rotate 90° anticlockwise](icon://rotate-ccw-square) in the toolbar;
 - **Rotate 180°**.
 
-They work on pictures, and the three rotations on videos too (see below); on 3D models and CAD drawings they are greyed out. To turn a picture by any angle, for example to straighten a horizon, use **Image > Rotate and crop…**: see [Rotate and crop](editor-crop.md).
+They work on photos, and the three rotations on videos too (see below); on 3D models and CAD drawings they are greyed out. To turn a photo by any angle, for example to straighten a horizon, use **Image > Rotate and crop…**: see [Rotate and crop](editor-crop.md).
 
 ## In the viewer
 
-1. Open the picture and turn or flip it: you see the result at once, and the status bar says **Changed, not saved**.
+1. Open the photo and turn or flip it: you see the result at once, and the status bar says **Changed, not saved**.
 2. **File > Save** (**Ctrl + S**) saves it over the original, after asking. **File > Save as…** (**Ctrl + Shift + S**) saves a new file in the format you choose, and leaves the original as it is (see [Save as](save-as.md)).
 
-**Ctrl + Z** undoes the last turn or flip not saved yet, and **Ctrl + Y** (or **Ctrl + Shift + Z**) redoes it. When the picture is back as it is on disk, it is no longer marked as changed.
+**Ctrl + Z** undoes the last turn or flip not saved yet, and **Ctrl + Y** (or **Ctrl + Shift + Z**) redoes it. When the photo is back as it is on disk, it is no longer marked as changed.
 
-If you leave the picture without saving (another picture, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save…**, **Save as…**, **Don't save**, or **Cancel** to stay on the picture. Changing the sort order or renaming the picture does not leave it: the viewer stays on it, with its changes.
+If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save…**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
 
 ## In the grid
 
-Select one or more pictures and choose a turn or a flip from the **Image** menu, the toolbar or the right-click menu, or press **Ctrl + R** or **Ctrl + Shift + R**. A window says how many pictures will be saved over and where the originals go; **Save** does it, **Cancel** (or **Esc**) does nothing. **Enter** does not confirm here, so you cannot overwrite many pictures by mistake. The thumbnails are then made again, and a message titled with what was done (for example **Images rotated**) says how many pictures were saved. When some were skipped, it names them: the first ten, then how many more; ![Copy the message](icon://copy) copies the message with every name.
+Select one or more photos and choose a turn or a flip from the **Image** menu, the toolbar or the right-click menu, or press **Ctrl + R** or **Ctrl + Shift + R**. A window says how many photos will be saved over and where the originals go; **Save** does it, **Cancel** (or **Esc**) does nothing. **Enter** does not confirm here, so you cannot overwrite many photos by mistake. The thumbnails are then made again, and a message titled with what was done (for example **Images rotated**) says how many photos were saved. When some were skipped, it names them: the first ten, then how many more; ![Copy the message](icon://copy) copies the message with every name.
 
-Images in a format Save does not write over (HEIC, RAW…) are skipped, and the window says how many. Animated pictures, files with several pages and photos with a depth map (the portrait photos of some phones) are skipped too, because saving over them would lose those parts; phone motion photos are turned with their video, and Ultra HDR phone photos with their HDR. A picture that is still being saved (after a turn made just before, for example) is left out too. If every chosen picture is still being saved, the window says so. When the only picture chosen cannot be saved over itself, the window says why and offers **Save as…**, already turned.
+Images in a format Save does not write over (HEIC, RAW…) are skipped, and the window says how many. Animated images, files with several pages and photos with a depth map (the portrait photos of some phones) are skipped too, because saving over them would lose those parts; phone motion photos are turned with their video, and Ultra HDR phone photos with their HDR. A photo that is still being saved (after a turn made just before, for example) is left out too. If every chosen photo is still being saved, the window says so. When the only photo chosen cannot be saved over itself, the window says why and offers **Save as…**, already turned.
 
 ## Videos
 
-A video is turned as a picture is, in the viewer or in the grid, and saved over the original in the same way, with the original going to the trash. In the viewer it turns at once, and **Ctrl + Z** and **Ctrl + Y** undo and redo a turn not saved yet, as for a picture. Once saved, it stays where it was: at the same time, paused or playing as before. It loses no quality: only the note that tells players how to show it changes, so it takes seconds, and the metadata stays. It works on MP4, MOV, MKV and WebM, and needs FFmpeg (see [Converting videos](convert-video.md)): if EyeCanSee has none to use, or for an MKV or a WebM only an FFmpeg older than 6.1, it offers to download it when you save. A video cannot be flipped this way: to flip it, use **Convert…**. On other videos (AVI, MPEG…) the rotations and the flips are greyed out (in the right-click menu, the whole **Transform** submenu): to flip or turn them, use **Convert…**. **Rotate and crop…** and **Edit image…** work on pictures only: on a video they are greyed out too, and pointing at them says why.
+A video is turned as a photo is, in the viewer or in the grid, and saved over the original in the same way, with the original going to the trash. In the viewer it turns at once, and **Ctrl + Z** and **Ctrl + Y** undo and redo a turn not saved yet, as for a photo. Once saved, it stays where it was: at the same time, paused or playing as before. It loses no quality: only the note that tells players how to show it changes, so it takes seconds, and the metadata stays. It works on MP4, MOV, MKV and WebM, and needs FFmpeg (see [Converting videos](convert-video.md)): if EyeCanSee has none to use, or for an MKV or a WebM only an FFmpeg older than 6.1, it offers to download it when you save. A video cannot be flipped this way: to flip it, use **Convert…**. On other videos (AVI, MPEG…) the rotations and the flips are greyed out (in the right-click menu, the whole **Transform** submenu): to flip or turn them, use **Convert…**. **Rotate and crop…** and **Edit image…** work on images only: on a video they are greyed out too, and pointing at them says why.
 
 ## Saving over the original
 
@@ -38,5 +38,5 @@ A video is turned as a picture is, in the viewer or in the grid, and saved over 
 - A JPEG is turned without losing quality when its width and height are multiples of 16 pixels; otherwise it is saved again at the quality it had. WebP, AVIF and GIF are saved again too, and may lose a little quality. The confirmation says so.
 - The metadata (date, camera, place) stays in the file.
 - Phone photos with Ultra HDR keep their HDR, and motion photos keep their video, shown turned like the photo (the video is not encoded again).
-- A picture that would need more than half of the computer's memory to be saved again (for example a HEIC, a 16-bit TIFF or a PNG of hundreds of megapixels, on a computer with 8 GB) is not saved at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee); the choice holds for that file until EyeCanSee is closed. In the grid such a picture is left out, and the message at the end names it. EyeCanSee never asks this for a JPEG turned without losing quality: it is not decoded.
+- An image that would need more than half of the computer's memory to be saved again (for example a HEIC, a 16-bit TIFF or a PNG of hundreds of megapixels, on a computer with 8 GB) is not saved at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee); the choice holds for that file until EyeCanSee is closed. In the grid such an image is left out, and the message at the end names it. EyeCanSee never asks this for a JPEG turned without losing quality: it is not decoded.
 - On a folder where saving over a file is not safe (for example a network folder opened from the Files app, or a phone opened through the file manager's connection), Save explains why and offers **Save as…**.

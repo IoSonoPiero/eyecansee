@@ -11,14 +11,14 @@ The editor is a page of its own where you draw on one image, cover private detai
 - **File > New image…** (**Ctrl + N**) opens an empty image in the editor. See [New image](new-image.md).
 - **File > Open from clipboard** opens an image copied in another program in the editor. See [New image](new-image.md).
 
-The editor works on one image at a time. With several images selected, these items are off; to rotate several images at once use [Rotating and flipping](rotate.md) or [Converting and resizing images](convert.md). They are also off for an animated image or one with several pages, in the grid as in the viewer, because only the first picture would be saved.
+The editor works on one image at a time. With several images selected, these items are off; to rotate several images at once use [Rotating and flipping](rotate.md) or [Converting and resizing images](convert.md). They are also off for an animated image or one with several pages, in the grid as in the viewer, because only the first image would be saved.
 
-A picture that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is not opened at once: a window says how much memory it needs and offers **Open anyway**. If you open it anyway, the computer may become very slow, or the system may close EyeCanSee. The choice holds for that file until EyeCanSee is closed (see [Viewing images](viewer.md)). **Cancel** is the default (also with **Enter** and **Esc**) and closes the editor.
+An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is not opened at once: a window says how much memory it needs and offers **Open anyway**. If you open it anyway, the computer may become very slow, or the system may close EyeCanSee. The choice holds for that file until EyeCanSee is closed (see [Viewing images](viewer.md)). **Cancel** is the default (also with **Enter** and **Esc**) and closes the editor.
 
 ## The page
 
 - **Tools** (the column on the left): one button per tool, two a row, then ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square), ![Resize](icon://scaling) and ![Filters](icon://wand-sparkles). The tool in use is highlighted. Point at a button to see its name and key; on a button that is off you also see why. In a window too low for the column, it scrolls with the mouse wheel.
-- The column can be detached: drag it by the dots at its top, or click the button beside them, and it becomes a small panel over the picture, which you move by its dots wherever it is handy; it always stays inside the editor. In an editor too low for the panel, it is shown as the column on the left until there is room again, then it goes back where it was. Drag it back to the left edge, or click the button beside its dots, to attach it again. The next time, the editor opens with the column where you left it.
+- The column can be detached: drag it by the dots at its top, or click the button beside them, and it becomes a small panel over the image, which you move by its dots wherever it is handy; it always stays inside the editor. In an editor too low for the panel, it is shown as the column on the left until there is room again, then it goes back where it was. Drag it back to the left edge, or click the button beside its dots, to attach it again. The next time, the editor opens with the column where you left it.
 - **Properties bar** (top): ![Undo](icon://undo-2) and ![Redo](icon://redo-2), then the style of the selected object, or of the next one the tool will draw; with the crop tool, the crop controls. See [Colours, lines and the eyedropper](editor-colors.md). On the right: ![Copy](icon://copy), ![Close](icon://x) and **Save copy** (or **Overwrite…**, short for Overwrite the original…, if chosen in the [Options](options.md)) with its arrow ![More ways to save](icon://chevron-down).
 - **Status bar** (bottom): the file name, the size of the result in pixels, a short hint for the tool, the zoom with its slider, and the **Keys** button. While the editor works on something in the background (resizing the image, copying the chosen part, preparing a pasted image or a save), the status bar says which, in yellow.
 
@@ -82,7 +82,7 @@ What you drew follows the image: arrows, boxes, texts and the widths of the line
 
 Good to know:
 
-- **Undo** (**Ctrl + Z**) takes the image back to the size it had, in one step. Resizing again always starts from the original, so the picture never loses quality twice.
+- **Undo** (**Ctrl + Z**) takes the image back to the size it had, in one step. Resizing again always starts from the original, so the image never loses quality twice.
 - With the image rotated by an angle (see [Rotate and crop](editor-crop.md)) the proportions stay as they are: changing them would distort it.
 - The new size goes into the saved file's metadata; the rest of the metadata is kept. An Ultra HDR photo stays HDR.
 - At most 20000 pixels a side. To resize many images at once use [Converting and resizing images](convert.md).

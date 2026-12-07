@@ -4,7 +4,7 @@ Converts videos into another format or size, rotates them, makes them smaller or
 
 ## Starting
 
-Select the videos in the grid (pictures can be selected too) and choose ![Convert…](icon://scaling) **Convert…** from the toolbar, the **Tools** menu (**Ctrl + B**) or the right-click menu. When there are videos among the files, the window has a **Videos** section. Rotate and flip and the destination work as they do for pictures; of the sizes only **Unchanged**, **Percent of the original** and **Inside** can be chosen: see [Converting and resizing images](convert.md).
+Select the videos in the grid (images can be selected too) and choose ![Convert…](icon://scaling) **Convert…** from the toolbar, the **Tools** menu (**Ctrl + B**) or the right-click menu. When there are videos among the files, the window has a **Videos** section. Rotate and flip and the destination work as they do for images; of the sizes only **Unchanged**, **Percent of the original** and **Inside** can be chosen: see [Converting and resizing images](convert.md).
 
 ## FFmpeg
 
@@ -48,14 +48,14 @@ It is for videos only: a photo already has its metadata inside its file, so a pl
 
 **Tools > Copy without audio…** and **Tools > Save the audio to a file…** (also in the right-click menu) open a short window for the chosen videos. You only choose the destination, which at first is next to the originals, then click **Copy** (or **Save** for the audio).
 
-- **Copy without audio** makes a new video, the same as the original but without its audio. The picture and the other tracks (subtitles, chapters) are copied as they are, with the metadata. The new file gets a name that is not taken yet, for example `video (2).mp4`. The preview that the camera stores inside the video (as a dashcam does) goes into the new file too. If it cannot be written there (for example, because the disk is full), the copy is made again without it, and the summary at the end names that copy.
+- **Copy without audio** makes a new video, the same as the original but without its audio. The image and the other tracks (subtitles, chapters) are copied as they are, with the metadata. The new file gets a name that is not taken yet, for example `video (2).mp4`. The preview that the camera stores inside the video (as a dashcam does) goes into the new file too. If it cannot be written there (for example, because the disk is full), the copy is made again without it, and the summary at the end names that copy.
 - **Save the audio to a file** writes each audio track into a file of its own, copied as it is: AAC as `.m4a`, Opus as `.opus`, MP3 as `.mp3`, FLAC as `.flac`, Vorbis as `.ogg`, AC-3 as `.ac3`, E-AC-3 as `.eac3`, AMR as `.amr`, uncompressed audio mostly as `.wav`, the rarer ones as `.mka`. A video with two tracks gives `video.m4a` and `video-2.m4a`. For another format (for example MP3 from AAC), use Convert… on the new file (see below).
 
 A video without audio is left out and listed at the end.
 
 ## Converting audio files
 
-**Convert…** works on audio files too, even many at once: when there are audio files among the selected files, the window has an **Audio files** section. Choose the **Format** (MP3, AAC (M4A), Opus, FLAC, WAV or Ogg Vorbis; only those that the FFmpeg in use can write are listed) and, except for FLAC and WAV, which lose nothing, the **Quality**. Then the destination, as for pictures, and **Convert**. The originals are not touched: each new file has the original's name with the new extension, for example `song.mp3` from `song.flac`.
+**Convert…** works on audio files too, even many at once: when there are audio files among the selected files, the window has an **Audio files** section. Choose the **Format** (MP3, AAC (M4A), Opus, FLAC, WAV or Ogg Vorbis; only those that the FFmpeg in use can write are listed) and, except for FLAC and WAV, which lose nothing, the **Quality**. Then the destination, as for images, and **Convert**. The originals are not touched: each new file has the original's name with the new extension, for example `song.mp3` from `song.flac`.
 
 The tags (title, artist, album, track…) are kept. The cover is kept too in MP3, M4A and FLAC; Opus, Ogg Vorbis and WAV have no room for it. As with videos, FFmpeg is needed: if the computer does not have it, the window offers to download it.
 

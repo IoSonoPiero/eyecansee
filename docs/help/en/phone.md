@@ -69,6 +69,6 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 - Unplugging the phone while one of its folders is open opens the home folder, and the status bar says which device was unplugged (see [Disks and USB sticks](devices.md)).
 - Deleting on a phone moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
 - A phone accepts file names of at most 254 characters (an emoji counts as two): a longer name is refused, and nothing is copied.
-- On a phone, videos get their thumbnail after the pictures, since a video is often read whole to make it.
-- A picture, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
+- On a phone, videos get their thumbnail after the photos, since a video is often read whole to make it.
+- An image, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
 - A phone can be used by only one program at a time, and by only one EyeCanSee window (see [Getting started](start.md), "More than one window").

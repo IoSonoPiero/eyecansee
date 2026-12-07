@@ -640,7 +640,7 @@ mod tests {
         let said = s.done(None, None).expect("nothing said of the losses");
         assert_eq!((said.pictures.clone(), said.surfaces.clone()), (vec!["avocado.glb".to_string()], vec!["avocado.glb".to_string(), "helmet.glb".to_string()]));
         let text = crate::save_dialogs::plain(&export_notice(&en, &said, None).unwrap().text);
-        assert!(text.starts_with("1 model exported without its pictures:\nIts new format cannot hold pictures"), "{text}");
+        assert!(text.starts_with("1 model exported without its images:\nIts new format cannot hold images"), "{text}");
         assert!(text.contains("\n\n2 models exported without all of their materials:\n") && !text.contains("plain.stl"), "{text}");
         // The materials said as Fable proposed and Piero chose (24/11, #340), in both languages.
         for (lang, line) in [("en", "Their new format cannot hold everything about their materials (how smooth or metallic they are, bumps, shadows in the creases, their own light). glTF (GLB) keeps it all."), ("it", "Il loro nuovo formato non sa contenere tutto dei loro materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.")] {
@@ -652,7 +652,7 @@ mod tests {
         s.start(1);
         s.lost("d/big.glb", &[crate::model_export::LOST_SMALLER]);
         let said = s.done(None, None).unwrap();
-        for (lang, line) in [("en", "1 model exported with smaller pictures:\nEyeCanSee reduces larger images to 2048 pixels"), ("it", "1 modello esportato con immagini più piccole:\nEyeCanSee riduce a 2048 pixel le immagini più grandi")] {
+        for (lang, line) in [("en", "1 model exported with smaller images:\nEyeCanSee reduces larger images to 2048 pixels"), ("it", "1 modello esportato con immagini più piccole:\nEyeCanSee riduce a 2048 pixel le immagini più grandi")] {
             let text = crate::save_dialogs::plain(&export_notice(&I18n::new(lang), &said, None).unwrap().text);
             assert!(text.starts_with(line) && text.ends_with("- big.glb"), "{lang}: {text}");
         }

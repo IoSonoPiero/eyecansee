@@ -76,7 +76,7 @@ video-no-decoder = The video uses a format the video engine cannot read.
 # The errors of a video's frame (a thumbnail, the slideshow), after "Cannot open" and the file's name.
 video-cannot-play = The video engine cannot play this file.
 video-still-timeout = No frame of the video arrived within 20 seconds.
-video-no-picture = The file has no picture to show.
+video-no-picture = The file has no image to show.
 # Why a video's details are not in the metadata panel.
 video-info-timeout = The video's details did not arrive within 20 seconds.
 video-cannot-open = The video engine cannot open this file.
@@ -450,7 +450,7 @@ list-more = { $n ->
     [one] and 1 more
    *[other] and { $n } more
 }
-# The same, in a list of pictures ("immagini" is feminine in Italian).
+# The same, in a list of images ("immagini" is feminine in Italian).
 list-more-images = { $n ->
     [one] and 1 more
    *[other] and { $n } more
@@ -692,7 +692,7 @@ opt-theme = Colours
 opt-theme-system = Same as the system
 opt-theme-light = Light
 opt-theme-dark = Dark
-opt-smooth = Smooth pictures shown below 100%
+opt-smooth = Smooth images shown below 100%
 opt-smooth-hint = Keeps edges and fine details (grass, hair, thin lines) smooth when an image is shown smaller than its real size, in the viewer, the slideshow, the editor and the thumbnails.
     Off: a little sharper, but with jagged edges and grain.
     Above 100% nothing changes.
@@ -735,7 +735,7 @@ opt-purge-confirm = Delete { $n } thumbnails ({ $size })?
     Your images are not touched: thumbnails are created again when needed.
 opt-purge-yes = Empty
 opt-purge-no = Cancel
-opt-copies-hint = A copy of each picture, 3D model or drawing opened from a phone or a server is kept on this computer. When you open it again and it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the copies opened least recently are removed first.
+opt-copies-hint = A copy of each image, 3D model or drawing opened from a phone or a server is kept on this computer. When you open it again and it has not changed, it is read from here instead of being downloaded again. Only you can read the copies; when their space is full, the copies opened least recently are removed first.
 opt-copies-space = Space for the copies of the files opened from phones and servers
 opt-unit-mb = MB
 opt-unit-gb = GB
@@ -1175,7 +1175,7 @@ section-keys = Alt + wheel, comma, full stop: move · X, Y, Z: axis · F: other 
 section-open = not filled: the model is not closed
 cad-model = Model
 cad-units = units
-cad-pictures-left-out = Some pictures of the drawing are not shown: too many to draw
+cad-pictures-left-out = Some images of the drawing are not shown: too many to draw
 keys-button = Keys
 keys-group-now = Now
 keys-group-move = Moving
@@ -1206,12 +1206,12 @@ model-export-ok = Export
 model-export-done-title = Export finished
 model-export-cancelled = Export cancelled
 model-export-pictures-heading = { $n ->
-    [one] 1 model exported without its pictures:
-   *[other] { $n } models exported without their pictures:
+    [one] 1 model exported without its images:
+   *[other] { $n } models exported without their images:
 }
 model-export-pictures-why = { $n ->
-    [one] Its new format cannot hold pictures: their colours were put on the model instead. glTF (GLB) and OBJ keep them.
-   *[other] Their new format cannot hold pictures: their colours were put on the models instead. glTF (GLB) and OBJ keep them.
+    [one] Its new format cannot hold images: their colours were put on the model instead. glTF (GLB) and OBJ keep them.
+   *[other] Their new format cannot hold images: their colours were put on the models instead. glTF (GLB) and OBJ keep them.
 }
 model-export-surfaces-heading = { $n ->
     [one] 1 model exported without all of its materials:
@@ -1222,20 +1222,20 @@ model-export-surfaces-why = { $n ->
    *[other] Their new format cannot hold everything about their materials (how smooth or metallic they are, bumps, shadows in the creases, their own light). glTF (GLB) keeps it all.
 }
 model-export-smaller-heading = { $n ->
-    [one] 1 model exported with smaller pictures:
-   *[other] { $n } models exported with smaller pictures:
+    [one] 1 model exported with smaller images:
+   *[other] { $n } models exported with smaller images:
 }
 model-export-smaller-why = { $n ->
     [one] EyeCanSee reduces larger images to 2048 pixels, and saves them that way.
    *[other] EyeCanSee reduces larger images to 2048 pixels, and saves them that way.
 }
 model-export-left-out-heading = { $n ->
-    [one] 1 model exported without some of its pictures:
-   *[other] { $n } models exported without some of their pictures:
+    [one] 1 model exported without some of its images:
+   *[other] { $n } models exported without some of their images:
 }
 model-export-left-out-why = { $n ->
-    [one] It has more than 64 pictures: EyeCanSee reads the first 64, and saves those.
-   *[other] They have more than 64 pictures: EyeCanSee reads the first 64, and saves those.
+    [one] It has more than 64 images: EyeCanSee reads the first 64, and saves those.
+   *[other] They have more than 64 images: EyeCanSee reads the first 64, and saves those.
 }
 model-export-solids-heading = { $n ->
     [one] 1 model exported with its points and lines turned into triangles:
@@ -1313,7 +1313,7 @@ hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that 
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: take the selected out of the copy | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
 hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
-hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on a picture: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
+hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on an image: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
 hint-video = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | Full stop, comma: one frame forward, back | Shift + comma, full stop: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio on and off | V: subtitles on and off | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as an image | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-audio = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when it has none) | Shift + comma, full stop: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio on and off | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-jobs = F6, then Enter: cancel a job (F6 again: the next one)
@@ -1445,7 +1445,7 @@ convert-lossless = Lossless: the same pixels as the original.
 convert-gif = At most 256 colours.
 convert-keep-meta = Keep the metadata (EXIF, XMP, IPTC, colour profile)
 meta-keep = Metadata
-meta-keep-hint = What the new file keeps of the original's metadata. "All but the place" leaves out the GPS position and the city, state and country, for a photo to share; "None" keeps only the colour profile, which the picture needs to look right.
+meta-keep-hint = What the new file keeps of the original's metadata. "All but the place" leaves out the GPS position and the city, state and country, for a photo to share; "None" keeps only the colour profile, which the image needs to look right.
 meta-keep-all = All (EXIF, XMP, IPTC, colour profile)
 meta-keep-no-place = All but the place (no GPS position)
 meta-keep-nothing = None (only the colour profile)
@@ -1455,7 +1455,7 @@ edit-place-kept =
     Choose "All but the place" to leave it out.
 convert-keep-density = Keep the metadata (resolution only)
 convert-ultra-hdr-lost = This photo is Ultra HDR: it stays HDR only if you save it as JPEG and keep the metadata.
-convert-first-only = This image is animated or has several pages: only the picture shown is saved.
+convert-first-only = This image is animated or has several pages: only the image shown is saved.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
 convert-meta-density-only = This format keeps only the resolution (dpi), when the original has one.
@@ -1752,7 +1752,7 @@ menu-open-clipboard = Open from clipboard
 clip-open-name = Pasted image
 clip-open-title = Open from clipboard
 clip-open-none = The clipboard has no image.
-    Copy one in another program first (a screenshot, a picture from a web page), then choose Open from clipboard again.
+    Copy one in another program first (a screenshot, an image from a web page), then choose Open from clipboard again.
 new-title = New image
 new-name = New image
 new-size = Size
@@ -1832,8 +1832,8 @@ edit-patch-front = Bring to front
 edit-patch-back = Send to back
 edit-select-hint = Select an object to change it, or choose a tool.
 edit-text-hint = Click on the image where the text goes, then type it here.
-edit-animated = **{ $name }** cannot be edited: it is animated or has several pages, and only the first picture would be saved.
-edit-animated-off = This image is animated or has several pages: only the first picture would be saved.
+edit-animated = **{ $name }** cannot be edited: it is animated or has several pages, and only the first image would be saved.
+edit-animated-off = This image is animated or has several pages: only the first image would be saved.
 edit-overwrite = Overwrite the original…
 edit-overwrite-short = Overwrite…
 edit-overwrite-hint = Writes the edited image over the original, after asking; the original goes to the trash, also when deleting for good is chosen in the Options.
@@ -1846,7 +1846,7 @@ edit-loss-8bit = The copy has **8 bits per colour**, fewer than the original: th
 edit-loss-hdr = The copy is a 16-bit PNG: what is **brighter than white** in the original is cut.
 edit-loss-ultra-hdr = The copy is no longer **Ultra HDR**: the HDR part stays only in the original.
 edit-loss-video = The copy has no **video**: the motion photo stays only in the original.
-edit-loss-pictures = The copy is the photo alone: the **depth map** or the other pictures the original carries stay only in the original.
+edit-loss-pictures = The copy is the photo alone: the **depth map** or the other images the original carries stay only in the original.
 edit-loss-other = The copy is the photo alone: the **other data** the original file holds stay only in the original.
 edit-loss-meta = The copy is a JPEG without the original's **{ $parts }** data, because it is too large for a JPEG file.
 edit-overwrite-trash = **{ $name }** is replaced by the edited image.
@@ -1860,7 +1860,7 @@ edit-over-loss-8bit = The new file has **8 bits per colour**, the original more.
 edit-over-loss-hdr = The new file has 16 bits per colour: what is **brighter than white** in the original is cut.
 edit-over-loss-ultra-hdr = The new file is no longer **Ultra HDR**: its HDR part is lost.
 edit-over-loss-video = The new file has no **video**: the motion photo becomes a still photo.
-edit-over-loss-pictures = The new file is the photo alone: the **depth map** or the other pictures the original carries are not kept.
+edit-over-loss-pictures = The new file is the photo alone: the **depth map** or the other images the original carries are not kept.
 edit-over-loss-other = The new file is the photo alone: the **other data** the original file holds are not kept.
 edit-over-loss-meta = The new file is a JPEG without the original's **{ $parts }** data, because it is too large for a JPEG file.
 edit-leave = The changes to **{ $name }** are not saved.
@@ -2042,7 +2042,7 @@ status-saving-n = { $n ->
 save-lossy = This image is **compressed again** and may lose a little quality.
     A JPEG is rotated without loss only when its sides are multiples of 16 pixels; lossy WebP, AVIF and GIF are always compressed again.
 save-skipped = The changes cannot be saved over **{ $detail }**.
-    It is animated, has several pages or carries more than one picture (the video of a motion photo, a depth map): those parts would be lost.
+    It is animated, has several pages or carries more than one image (the video of a motion photo, a depth map): those parts would be lost.
 save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
 save-pages = The changes cannot be saved over **{ $detail }**.
@@ -2523,11 +2523,11 @@ tb-off-viewer = Not in the viewer: go back to the grid.
 tb-off-paste = Nothing to paste: Copy or Cut first.
 tb-off-paste-here = Nothing can be pasted here (a trash, a phone's list of storage areas, or a copy already under way).
 tb-off-folder = No folder can be made here (a trash, a phone's list of storage areas).
-tb-off-no-picture = Select one or more pictures first.
+tb-off-no-picture = Select one or more images first.
 tb-off-save = Nothing to save: rotate the image in the viewer first.
-tb-off-one-picture = Select one picture first.
+tb-off-one-picture = Select one image first.
 tb-off-busy = Another job is already under way: wait for it to end.
-tb-off-batch = Select pictures, videos or audio files first.
+tb-off-batch = Select images, videos or audio files first.
 tb-off-no-folder = Open a folder first.
 off-no-picture = No image among the selected files.
 off-no-video = No video among the selected files.
@@ -2537,29 +2537,29 @@ off-no-played = No image or video among the selected files.
 off-no-converted = No image, video or audio file among the selected files.
 off-copy-meta-no-video = This is for videos: photos already have their metadata inside the file.
 off-no-kind = None of the selected files is of a kind this entry works on.
-off-edit-picture = Edit image and Rotate and crop work on pictures only.
-off-edit-video = Videos are rotated with Rotate 90° and Rotate 180°, not in the editor: Edit image and Rotate and crop work on pictures only.
+off-edit-picture = Edit image and Rotate and crop work on images only.
+off-edit-video = Videos are rotated with Rotate 90° and Rotate 180°, not in the editor: Edit image and Rotate and crop work on images only.
 off-video-no-rotation = Only MP4, MOV, MKV and WebM videos can be rotated this way: rotate the others with Convert…
 off-video-convert = AVI, MPEG and the other videos that keep no rotation are flipped and rotated with Convert…
-off-no-turned = Select one or more pictures or videos first.
-off-turn-kind = Only pictures and videos can be rotated.
-off-flip-kind = Only pictures can be flipped.
-skip-not-picture = { $detail }: not a picture.
+off-no-turned = Select one or more images or videos first.
+off-turn-kind = Only images and videos can be rotated.
+off-flip-kind = Only images can be flipped.
+skip-not-picture = { $detail }: not an image.
 skip-not-video = { $detail }: not a video.
 skip-not-drawing = { $detail }: not a CAD drawing.
-skip-not-played = { $detail }: neither a picture nor a video.
-skip-not-converted = { $detail }: not a picture, a video or an audio file.
+skip-not-played = { $detail }: neither an image nor a video.
+skip-not-converted = { $detail }: not an image, a video or an audio file.
 skip-folder = { $detail }: a folder.
 tb-off-trash = Not in the trash.
 off-empty = This folder is empty.
 off-top = This is already the top folder.
 off-not-viewer = Only in the viewer.
-off-no-show = No picture or video in this folder.
+off-no-show = No image or video in this folder.
 off-no-file = Select one or more files first.
 off-save-model = A 3D model cannot be saved over its file. Use Save as… for an image of it, or Export as a 3D model… for a copy in another 3D format.
 off-save-drawing = A CAD drawing cannot be saved over its file. Use Save as… for an image of the layout shown, or Export drawing… for a copy as an image, SVG, DWG or DXF.
 off-save-played = Nothing to save: rotate the video first; audio files are not changed in the viewer.
-off-save-as-played = Save as… is for pictures and for the frames of videos: audio files are converted with Convert… in the grid.
+off-save-as-played = Save as… is for images and for the frames of videos: audio files are converted with Convert… in the grid.
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
 off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = Cannot undo: the last copy or move involved a phone or a server.
@@ -2649,7 +2649,7 @@ frames-frame = Frame { $n } / { $total }
 frames-page = Page { $n } / { $total }
 frames-page-prev = Previous page (Page Up)
 frames-page-next = Next page (Page Down)
-frames-too-large = Too large to play here: only the first picture is shown
+frames-too-large = Too large to play here: only the first image is shown
 motion-play = Play motion (Space)
 
 ## Tips at startup (issue #113)
@@ -2685,7 +2685,7 @@ tip-phone-text =
     You can view, copy, convert and delete its photos and videos without another program.
 tip-servers-title = A NAS or a server
 tip-servers-text = EyeCanSee opens folders on FTP, FTPS and SFTP servers like the folders of the computer. Type the address in the address bar, for example `sftp://anna@nas.lan/Photos`, or save the server once in **File > Server manager…**: it then opens with one click from the panel on the left.
-tip-viewer-title = Looking at pictures
+tip-viewer-title = Looking at photos
 tip-viewer-text =
     Double-click a thumbnail, or press **Enter**: the picture fills the window.
     - **→** and **←** go to the next and the previous one.
@@ -2698,7 +2698,7 @@ tip-video-text =
     - **Space** plays and pauses.
     - **Ctrl + ←** and **Ctrl + →** go 5 seconds back and forward.
     - **↑** and **↓** change the volume, **M** turns the audio off and on.
-tip-editor-title = Draw on a picture
+tip-editor-title = Draw on a photo
 tip-editor-text =
     { "**" }Image > Edit image…** (**Ctrl + E**) opens the editor: arrows, text, shapes, highlighter, stamps, filters, crop and rotate. Every addition stays movable until you save.
 
@@ -2712,7 +2712,7 @@ tip-resize-title = Smaller copies in one click
 tip-resize-text =
     Select the photos, right-click them and choose **Resize**: Small, Medium, Large or Half. The copies go beside the originals, with their metadata, the size in their names.
 
-    { "**" }Convert…** (**Ctrl + B**) changes the format of many pictures at once.
+    { "**" }Convert…** (**Ctrl + B**) changes the format of many images at once.
 tip-convert-video-title = Convert videos
 tip-convert-video-text = Videos go through the same **Convert…** window as photos: to change the format, make them smaller, rotate them, or turn a short clip into a GIF. The right-click menu also has **Copy without audio** and **Save the audio to a file**. The work is done by FFmpeg: if the computer does not have it, the window offers to download it.
 tip-bookmarks-title = Bookmarks
@@ -2743,7 +2743,7 @@ tip-addons-text =
     { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine and, on Windows, the additional formats.
 
     Each one says what it is for, its size and whether it is already on this computer; **Download** or **Update** gets it.
-pano-flat = Flat picture
+pano-flat = Flat photo
 pano-flat-hint = Shows the panorama flat, like any other photo (P).
 pano-sphere = 360° view
 pano-sphere-hint = Shows the panorama from the inside: drag to look around (P).
@@ -2751,7 +2751,7 @@ tip-pano-title = 360° panoramas
 tip-pano-text =
     A 360° panorama, from a drone or a 360° camera, opens in the viewer seen from the inside: drag to look around, zoom with the wheel or **+** and **−**.
 
-    { "**" }P**, or **Flat picture** at the bottom left, shows it flat; **P** again brings back the 360° view.
+    { "**" }P**, or **Flat photo** at the bottom left, shows it flat; **P** again brings back the 360° view.
 tip-filter-title = Find a file by its name
 tip-filter-text = Type in the grid to go to the first name that starts like that, **↓** and **↑** for the next ones. **Ctrl + I** shows only the files whose name contains what you type, or matches a pattern such as `*.jpg`; **Esc** shows everything again.
 tip-drag-title = Drag files onto a folder

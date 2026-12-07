@@ -9,7 +9,7 @@ What EyeCanSee opens, and what it can save. Everything here works the same on Li
 | Format | Extensions | Read with |
 |---|---|---|
 | JPEG | jpg, jpeg, jfif, jpe | libjpeg-turbo, `image` |
-| MPO, JPS (multi-picture and stereo: the first picture) | mpo, jps | `image` |
+| MPO, JPS (multi-picture and stereo: the first image) | mpo, jps | `image` |
 | PNG (animated: played in the viewer) | png, apng | `image` |
 | WebP (animated: played in the viewer) | webp | `image` |
 | GIF (animated: played in the viewer) | gif | `image` |
@@ -61,20 +61,20 @@ Played by the video engine (see [Playing videos](video.md)):
 
 ### 3D models
 
-Shown in the grid as a picture and in the viewer in 3D, drawn by the graphics card (see [3D models](model-3d.md)).
+Shown in the grid as an image and in the viewer in 3D, drawn by the graphics card (see [3D models](model-3d.md)).
 
 | Format | Extensions | Read with |
 |---|---|---|
 | STL (binary and text) | stl | `stl_io` |
-| OBJ (the colours and pictures of its materials, `.mtl`, or the colours of its vertices) | obj | `tobj` |
+| OBJ (the colours and images of its materials, `.mtl`, or the colours of its vertices) | obj | `tobj` |
 | PLY (text and binary, triangle strips, vertex colours; point clouds as dots) | ply | `ply-rs-bw` |
 | glTF 2.0 (GLB, and .gltf with its data inside or in the files next to it; triangles, strips, fans, lines and points; also compressed with Draco or meshopt, or quantized) | glb, gltf | `gltf`, `draco-oxide`, `meshopt` |
-| 3MF (components, Production extension, colours and pictures) | 3mf | `zip`, `roxmltree` |
+| 3MF (components, Production extension, colours and images) | 3mf | `zip`, `roxmltree` |
 | IFC 2x3, 4 and 4.3 (building models; spaces and nearly invisible parts left out) | ifc | `ifc-lite` |
-| FBX (binary and text, material and vertex colours, pictures) | fbx | `ufbx` |
+| FBX (binary and text, material and vertex colours, images) | fbx | `ufbx` |
 | STEP, IGES, BREP (solids of mechanical CAD programs, colours, assemblies) | step, stp, iges, igs, brep, brp | Open CASCADE 8.0.2 |
 | Collada (also zipped; skinned meshes in their rest pose) | dae, zae | `roxmltree` |
-| 3DS (3D Studio, material colours and pictures) | 3ds | EyeCanSee |
+| 3DS (3D Studio, material colours and images) | 3ds | EyeCanSee |
 | OFF and COFF | off | EyeCanSee |
 | AMF (also zipped, constellations, colours) | amf | `roxmltree` |
 | VRML 97 and X3D (XML and classic, also gzipped; inlined files next to it; line and point sets, texts) | wrl, wrz, x3d, x3dv, x3dz, x3dvz | EyeCanSee, `roxmltree` |
@@ -83,7 +83,7 @@ STEP, IGES and BREP need the CAD engine, an add-on downloaded once (7.5 MB on Wi
 
 ### CAD drawings
 
-Seen from above (the model space, and the layouts with **L**) and shown as a picture, redrawn sharp at every zoom level (see [CAD drawings](cad.md)).
+Seen from above (the model space, and the layouts with **L**) and shown as an image, redrawn sharp at every zoom level (see [CAD drawings](cad.md)).
 
 | Format | Extensions | Read with |
 |---|---|---|
@@ -130,10 +130,10 @@ The metadata (EXIF, XMP, IPTC, colour profile) can be kept in JPEG, PNG, WebP, A
 - The **texts of a PNG** (title, author, description, copyright, comment, and the other texts that programs write in it, such as the settings of an image generator) and its colour information without a profile (gamma, primaries, sRGB, cICP) stay as they were in a PNG copy; in JPEG, WebP, AVIF and TIFF the title, author, description, copyright and comment go into the XMP. The **comment** of a JPEG stays in a JPEG and goes into the XMP of the other formats, like the comment of a GIF. With **None (only the colour profile)** the texts and comments are left out; the colour information stays, as the profile does.
 - The rare formats read through ImageMagick give the EXIF, XMP, IPTC and colour profile ImageMagick finds in them (the profile only when it is RGB, like the pixels written); GIMP files (XCF) only their colour profile, since GIMP keeps the rest in a form of its own.
 - The EXIF orientation is set to upright, since the saved pixels are already turned.
-- The **resolution** (for example 600 dpi, or dots per centimetre) and its unit are kept from any original that has one (JPEG, PNG, TIFF, BMP, PSD, and the EXIF of WebP, HEIC, AVIF, JPEG XL and RAW files) in JPEG, PNG, TIFF, WebP, AVIF and BMP, even when the picture is resized: the pixels change, the resolution stays that of the original. An original without a resolution gives a file without one, and so does saving with **Metadata** on **None** (for a BMP, without **Keep the metadata (resolution only)**; see [Save as](save-as.md)).
+- The **resolution** (for example 600 dpi, or dots per centimetre) and its unit are kept from any original that has one (JPEG, PNG, TIFF, BMP, PSD, and the EXIF of WebP, HEIC, AVIF, JPEG XL and RAW files) in JPEG, PNG, TIFF, WebP, AVIF and BMP, even when the image is resized: the pixels change, the resolution stays that of the original. An original without a resolution gives a file without one, and so does saving with **Metadata** on **None** (for a BMP, without **Keep the metadata (resolution only)**; see [Save as](save-as.md)).
 
 ## Saving videos, 3D models and drawings
 
 - **Videos**: MP4, MKV, WebM, MOV, AVI and GIF, through FFmpeg (see [Converting videos](convert-video.md) and the [video formats](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/video-formats.md)).
-- **3D models**: STL, OBJ, PLY and glTF (GLB), keeping as much of the original as the format holds; animations, cameras and lights are not kept, and pictures larger than 2048 pixels are saved at 2048 (see [Exporting 3D models](model-export.md)).
-- **CAD drawings**: as pictures or SVG (the model space, drawn again at the size chosen), and DWG to DXF or the other way round (the whole drawing; a file that would lose part of the drawing is not saved) (see [CAD drawings](cad.md)).
+- **3D models**: STL, OBJ, PLY and glTF (GLB), keeping as much of the original as the format holds; animations, cameras and lights are not kept, and images larger than 2048 pixels are saved at 2048 (see [Exporting 3D models](model-export.md)).
+- **CAD drawings**: as images or SVG (the model space, drawn again at the size chosen), and DWG to DXF or the other way round (the whole drawing; a file that would lose part of the drawing is not saved) (see [CAD drawings](cad.md)).

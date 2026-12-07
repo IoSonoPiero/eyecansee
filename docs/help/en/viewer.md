@@ -1,34 +1,34 @@
 # Viewing images
 
-The viewer shows one picture at a time, as large as the window allows. From there you move to the next picture, zoom in, rotate the picture, and go back to the grid.
+The viewer shows one photo at a time, as large as the window allows. From there you move to the next photo, zoom in, rotate the photo, and go back to the grid.
 
 ![Viewing images](../img/viewer.webp)
 
 ## Opening and closing the viewer
 
-- Double-click a picture in the grid, or select it and press **Enter** (also **View > Open**).
-- To go back to the grid: **Enter**, **Esc** (unless **The window's ✕ goes back to the grid** is off in the [Options](options.md): then Esc closes EyeCanSee, see [Keyboard shortcuts](keyboard.md)), a double click on the picture (unless it is set to go to full screen in the [Options](options.md)), ![Back to the grid](icon://layout-grid) **Back to the grid** in the toolbar, or **View > Back to the grid**. The picture you were looking at is then selected in the grid.
+- Double-click a photo in the grid, or select it and press **Enter** (also **View > Open**).
+- To go back to the grid: **Enter**, **Esc** (unless **The window's ✕ goes back to the grid** is off in the [Options](options.md): then Esc closes EyeCanSee, see [Keyboard shortcuts](keyboard.md)), a double click on the photo (unless it is set to go to full screen in the [Options](options.md)), ![Back to the grid](icon://layout-grid) **Back to the grid** in the toolbar, or **View > Back to the grid**. The photo you were looking at is then selected in the grid.
 - The window's ✕ also goes back to the grid instead of closing EyeCanSee. You can change this in [Options](options.md).
 
 With several files selected, Enter opens the first of them, and the viewer moves only among them.
 
-## Moving between pictures
+## Moving between photos
 
 | Key | What it does |
 |---|---|
-| →, Space, Page Down | Next picture |
-| ←, Backspace, Page Up | Previous picture |
-| Home, End | First, last picture |
+| →, Space, Page Down | Next photo |
+| ←, Backspace, Page Up | Previous photo |
+| Home, End | First, last photo |
 
-The same items are in the **View** menu (Next, Previous, First, Last). After the last picture the viewer stops; in [Options](options.md) you can make it start again from the first. The pictures around the one shown are read in advance, so moving between them is quick even on a phone or a server.
+The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server.
 
-## Very large pictures
+## Very large images
 
-A picture larger than 8192 pixels on its long side is shown reduced to 8192 pixels; a JPEG is read already reduced, so it takes less memory. A picture that would need more than half of the computer's memory to open (for example a HEIC, a 16-bit TIFF, a Photoshop file or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is not opened at once: in its place the viewer says how much memory it needs and offers **Open anyway**. If you open it anyway, the computer may become very slow, or the system may close EyeCanSee. Once opened anyway, that picture opens without asking (including in the editor, Save as, Convert, Resize and when saving a rotation) until EyeCanSee is closed; when EyeCanSee starts again, the viewer asks again. The arrows go on to the next picture as usual; a picture not opened stays closed, and the viewer says so again when you come back to it. A picture that large is never prepared in advance as a neighbour, even once opened anyway: its file is read whole at once when it is up to 32 MB, and for a larger one only the beginning, when the size of the picture is stored there (a TIFF often has it at the end, and is read whole), and it is not opened; the slideshow does not show it, unless it was opened anyway: then it opens when its turn comes. In the grid it has no thumbnail (see [The thumbnail grid](grid.md)).
+An image larger than 8192 pixels on its long side is shown reduced to 8192 pixels; a JPEG is read already reduced, so it takes less memory. An image that would need more than half of the computer's memory to open (for example a HEIC, a 16-bit TIFF, a Photoshop file or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is not opened at once: in its place the viewer says how much memory it needs and offers **Open anyway**. If you open it anyway, the computer may become very slow, or the system may close EyeCanSee. Once opened anyway, that image opens without asking (including in the editor, Save as, Convert, Resize and when saving a rotation) until EyeCanSee is closed; when EyeCanSee starts again, the viewer asks again. The arrows go on to the next image as usual; an image not opened stays closed, and the viewer says so again when you come back to it. An image that large is never prepared in advance as a neighbour, even once opened anyway: its file is read whole at once when it is up to 32 MB, and for a larger one only the beginning, when the size of the image is stored there (a TIFF often has it at the end, and is read whole), and it is not opened; the slideshow does not show it, unless it was opened anyway: then it opens when its turn comes. In the grid it has no thumbnail (see [The thumbnail grid](grid.md)).
 
 ## Animations and pages
 
-Animated GIF, WebP and PNG (APNG) pictures play in the viewer in a loop. **Space** pauses and resumes them, as does the button in the small bar at the bottom of the picture, which also shows the frame (for example Frame 3 / 20, also in the status bar). The animation stops when you move to another picture and starts again from the first frame when you come back. A very long or very large animation (more than 256 MB once decoded) is not played: the viewer shows its first frame and says why.
+Animated GIF, WebP and PNG (APNG) images play in the viewer in a loop. **Space** pauses and resumes them, as does the button in the small bar at the bottom of the image, which also shows the frame (for example Frame 3 / 20, also in the status bar). The animation stops when you move to another image and starts again from the first frame when you come back. A very long or very large animation (more than 256 MB once decoded) is not played: the viewer shows its first frame and says why.
 
 A TIFF with several pages (a scanned document, a fax) opens on its first page. **Page Down** and **Page Up** turn the pages, as do the arrows in the bar at the bottom, which shows the page (for example Page 2 / 5, also in the status bar); past the last page Page Down goes to the next file, and before the first Page Up to the previous one. Each page is fitted to the window. A TIFF of more than 1000 pages, or of more than 256 MB once decoded, shows only its first page, and the viewer says why.
 
@@ -38,50 +38,50 @@ A motion photo (Google Pixel, Samsung, Xiaomi and other phones) carries a short 
 
 ## 360° panoramas
 
-A 360° panorama (from a drone, a phone or a 360° camera) is a photo of everything around the camera, unrolled into a picture twice as wide as it is tall. When the file says so (the Google Photo Sphere tags in its metadata, which most cameras and apps write), the viewer shows it from the inside, as if you were standing where it was taken:
+A 360° panorama (from a drone, a phone or a 360° camera) is a photo of everything around the camera, unrolled into an image twice as wide as it is tall. When the file says so (the Google Photo Sphere tags in its metadata, which most cameras and apps write), the viewer shows it from the inside, as if you were standing where it was taken:
 
 ![A 360° panorama in the viewer](../img/viewer-360.webp)
 
 - Drag to look around. The **mouse wheel**, **+** and **−** zoom in and out (the wheel as set in [Options](options.md), and always with **Ctrl**); **0** goes back to the starting view, **1** shows the middle at 100%. The percentage in the status bar is that of the middle of the view.
 - A partial panorama (not the whole way round, or not up to the top and the bottom) shows only what it covers, and the view stops at its edges.
-- **P**, or **Flat picture** at the bottom left, shows the picture flat, like any other photo; **P** or **360° view** shows it as a sphere again. The choice holds for the panoramas you open next, until EyeCanSee is closed.
-- Rotated or flipped and not saved yet (see [Rotating and flipping](rotate.md)), or while measuring, a panorama is shown flat. The thumbnails, the slideshow, saving, copying and the editor always use the flat picture.
+- **P**, or **Flat photo** at the bottom left, shows the photo flat, like any other; **P** or **360° view** shows it as a sphere again. The choice holds for the panoramas you open next, until EyeCanSee is closed.
+- Rotated or flipped and not saved yet (see [Rotating and flipping](rotate.md)), or while measuring, a panorama is shown flat. The thumbnails, the slideshow, saving, copying and the editor always use the flat photo.
 - Saved turned upside down or on its side, flipped top to bottom, or cropped, a panorama is no longer one: EyeCanSee removes its Photo Sphere tags, and the rest of its metadata stays. Made smaller or larger, or flipped left to right, it stays a panorama.
 
-A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large pictures above): zooming in a lot shows no more detail.
+A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large images above): zooming in a lot shows no more detail.
 
 ## Zooming
 
 - The **mouse wheel** zooms in and out around the pointer; **+** and **−** around the middle of the window. On a touchpad, pinch.
-- **0** fits the picture to the window again; **1** shows it at 100%, one pixel of the picture for each pixel of the screen. The percentages count the pixels of the file, even for a very large photo shown reduced and for an SVG drawing (at the size it declares).
-- At the right of the status bar, beside **Keys**: ![Zoom out](icon://zoom-out) and ![Zoom in](icon://zoom-in) do the same as **−** and **+**; click the percentage and type another (for example **37** and **Enter**; **Esc** leaves it as it was), or drag the slider beside it: its marks are at round zoom levels (10%, 25%, 50%, 100%, 200%…), and the closer to the left, the smaller the picture.
-- Drag a zoomed picture to move it.
+- **0** fits the photo to the window again; **1** shows it at 100%, one pixel of the photo for each pixel of the screen. The percentages count the pixels of the file, even for a very large photo shown reduced and for an SVG drawing (at the size it declares).
+- At the right of the status bar, beside **Keys**: ![Zoom out](icon://zoom-out) and ![Zoom in](icon://zoom-in) do the same as **−** and **+**; click the percentage and type another (for example **37** and **Enter**; **Esc** leaves it as it was), or drag the slider beside it: its marks are at round zoom levels (10%, 25%, 50%, 100%, 200%…), and the closer to the left, the smaller the photo.
+- Drag a zoomed photo to move it.
 - Below 100% each point of the screen shows the average of the pixels it covers, at every zoom level: edges stay smooth and fine details (grass, hair) do not turn grainy. It can be turned off in **Tools > Options… > Look** (see [Options](options.md)).
 
-A picture opens fitted to the window, and a small picture at its real size, not enlarged. You can make it smaller than fitted, down to 1% (a long panorama stops when its short side is 16 pixels on the screen): zooming out, the wheel and **−** stop once at fitted, then go on; smaller than the window, the picture stays in the middle. An SVG drawing is enlarged to fit the window, even when it is smaller. A CAD drawing is never shown smaller than fitted. The largest zoom (2000% by default) is set in [Options](options.md); for an SVG drawing smaller than 2048 pixels it is based on the 2048 pixels the drawing is rendered at, so its percentage can go much higher. In Options you can also make the wheel change picture instead of zooming: then **Ctrl** and the wheel still zoom. The next picture starts fitted again.
+A photo opens fitted to the window, and a small photo at its real size, not enlarged. You can make it smaller than fitted, down to 1% (a long panorama stops when its short side is 16 pixels on the screen): zooming out, the wheel and **−** stop once at fitted, then go on; smaller than the window, the photo stays in the middle. An SVG drawing is enlarged to fit the window, even when it is smaller. A CAD drawing is never shown smaller than fitted. The largest zoom (2000% by default) is set in [Options](options.md); for an SVG drawing smaller than 2048 pixels it is based on the 2048 pixels the drawing is rendered at, so its percentage can go much higher. In Options you can also make the wheel change photo instead of zooming: then **Ctrl** and the wheel still zoom. The next photo starts fitted again.
 
 ## The status bar of the viewer
 
-At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a picture, the zoom with its buttons and slider (see Zooming, above).
+At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
 
-The **Keys** button on the right lists the keys of what you are looking at (a picture, a video, a 3D model or a CAD drawing), and those to move to another file and to leave; with a window open over it (a job under way, the guide, the Options), that window's keys too, at the top under **Now**, and under them the viewer's own, with the name of what they are for as their title (**Image**, **Video**, **3D model**…). The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
+The **Keys** button on the right lists the keys of what you are looking at (a photo, a video, a 3D model or a CAD drawing), and those to move to another file and to leave; with a window open over it (a job under way, the guide, the Options), that window's keys too, at the top under **Now**, and under them the viewer's own, with the name of what they are for as their title (**Image**, **Video**, **3D model**…). The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
 
 ## The toolbar in the viewer
 
-The toolbar keeps only what works on the picture shown: ![Rename…](icon://text-cursor-input) **Rename…**, ![Delete…](icon://trash) **Delete…**, ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) to rotate it, ![Edit image…](icon://square-pen) **Edit image…**, ![Save](icon://save) **Save** and ![Save as…](icon://file-output) **Save as…**, then the bookmarks and the address bar. New folder, cut, copy, paste and the tools are for the grid; they stay in the menus. On a video or an audio file the buttons for pictures stay in their place, greyed out: hovering over one shows why.
+The toolbar keeps only what works on the photo shown: ![Rename…](icon://text-cursor-input) **Rename…**, ![Delete…](icon://trash) **Delete…**, ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) to rotate it, ![Edit image…](icon://square-pen) **Edit image…**, ![Save](icon://save) **Save** and ![Save as…](icon://file-output) **Save as…**, then the bookmarks and the address bar. New folder, cut, copy, paste and the tools are for the grid; they stay in the menus. On a video or an audio file the buttons for images stay in their place, greyed out: hovering over one shows why.
 
 ## Full screen
 
-**F11**, or **View > Full screen**, shows the picture alone, without menus and bars, on black. The right-click menu has the same entry; at full screen it reads **Leave full screen**. **Esc** first leaves full screen, then goes back to the grid (or closes EyeCanSee, as above).
+**F11**, or **View > Full screen**, shows the photo alone, without menus and bars, on black. The right-click menu has the same entry; at full screen it reads **Leave full screen**. **Esc** first leaves full screen, then goes back to the grid (or closes EyeCanSee, as above).
 
-With **Double click in the viewer** set to **Goes to full screen** in the [Options](options.md), a double click on a picture, a video, a model or a drawing goes to full screen, and another double click comes back to the window. While measuring, the double click is used by Measure.
+With **Double click in the viewer** set to **Goes to full screen** in the [Options](options.md), a double click on a photo, a video, a model or a drawing goes to full screen, and another double click comes back to the window. While measuring, the double click is used by Measure.
 
-A video at full screen fills the screen: its bar appears over the bottom of the picture when the mouse moves, and hides, together with the pointer, once the mouse has been still for 2 seconds (it stays while the pointer is on it).
+A video at full screen fills the screen: its bar appears over the bottom of the image when the mouse moves, and hides, together with the pointer, once the mouse has been still for 2 seconds (it stays while the pointer is on it).
 
 ## What else you can do
 
-- Rotate and flip the picture: see [Rotating and flipping](rotate.md).
+- Rotate and flip the photo: see [Rotating and flipping](rotate.md).
 - Draw on it, crop it, hide parts of it: see [Editing an image](editor.md) (**Ctrl + E**).
 - Save a copy in another format: see [Save as](save-as.md) (**Ctrl + Shift + S**).
-- **F2** renames the picture and **Del** deletes it, as in the grid; after a deletion the next picture appears.
-- A right click on the picture opens a menu with these actions and more.
+- **F2** renames the photo and **Del** deletes it, as in the grid; after a deletion the next photo appears.
+- A right click on the photo opens a menu with these actions and more.

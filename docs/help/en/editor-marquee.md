@@ -24,7 +24,7 @@ The properties bar has three buttons, each with its key:
 
 ## Turning, flipping and sizing a pasted piece
 
-A piece you paste, from here or from another program, is a picture you can arrange as you like. Select it (with Select, or right after pasting) and:
+A piece you paste, from here or from another program, is an image you can arrange as you like. Select it (with Select, or right after pasting) and:
 
 - Drag it to move it.
 - Drag a corner to resize it. It keeps its proportions; hold **Shift** while dragging to change width and height separately.
@@ -48,5 +48,5 @@ With a part chosen, the ![Filters](icon://wand-sparkles) **Filters** menu applie
 ## Good to know
 
 - Without a part chosen, **Ctrl + C** copies the whole result, and **Ctrl + X** does nothing.
-- The part copied is a picture: the objects in it can no longer be changed one by one.
+- The part copied is an image: the objects in it can no longer be changed one by one.
 - On Linux with GNOME or X11, other programs receive a copy of at most 16 MB (a PNG image), about 12 megapixels of a photo. A larger copy pastes only in the window it comes from, and the status bar says so.
