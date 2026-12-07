@@ -88,8 +88,10 @@ fn i422_a_name_taken_with_other_capitals_on_a_phone_is_not_free() {
 /// tells nothing of a file made meanwhile (no ObjectAdded came) the name stays free for the
 /// paste. Android then refuses a file onto that exact name, which stays; the copy stopped with
 /// the phone's "device error: GeneralError" instead of "already exists". Here mtp-rs's virtual
-/// phone, which tells nothing of a file written in its folder, refuses the name as Android does
-/// because the file there is read-only.
+/// phone, which tells nothing of what is written in its folder. It writes a file over a file
+/// there instead of refusing it, and a read-only file does not stop it when the tests run as root
+/// (the CI's container), so the name is taken by a folder: writing a file over it fails for
+/// anyone, and the phone answers GeneralError, as Android does for a name taken.
 #[test]
 fn i212c_a_name_the_phone_refuses_is_said_taken() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -106,27 +108,22 @@ fn i212c_a_name_the_phone_refuses_is_said_taken() {
     let device = register_virtual_device(&config);
     let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
     let theirs = root.join("phone/Download/prova-212/video-40.webm");
+    let inside = theirs.join("a.txt");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let r = rt.block_on(async {
         // As the paste: the folder made, so read whole and empty.
         phone.create_dir("Internal storage/Download/prova-212/").await.unwrap();
-        std::fs::write(&theirs, "x\n").unwrap();
-        let mut ro = std::fs::metadata(&theirs).unwrap().permissions();
-        ro.set_readonly(true);
-        std::fs::set_permissions(&theirs, ro).unwrap();
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::write(&inside, "x\n").unwrap();
         copy_file(&pc, "video-40.webm", (&phone, "Internal storage/Download/prova-212/video-40.webm", Some(false)), 4, &Progress::default()).await
     });
     let r = match r {
         Ok(()) => Ok(()),
         Err(Fail::Stop(e) | Fail::Source(e)) => Err(e),
     };
-    let there = std::fs::read_to_string(&theirs).ok();
-    let mut rw = std::fs::metadata(&theirs).unwrap().permissions();
-    #[allow(clippy::permissions_set_readonly_false)]
-    rw.set_readonly(false);
-    std::fs::set_permissions(&theirs, rw).unwrap();
+    let there = (theirs.is_dir(), std::fs::read_to_string(&inside).ok());
     drop((phone, rt));
     unregister_virtual_device(device.location_id);
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!((r, there), (Err(("error-exists", "video-40.webm".to_string())), Some("x\n".to_string())), "(outcome, the phone's file)");
+    assert_eq!((r, there), (Err(("error-exists", "video-40.webm".to_string())), (true, Some("x\n".to_string()))), "(outcome, (the phone's folder, its file))");
 }
