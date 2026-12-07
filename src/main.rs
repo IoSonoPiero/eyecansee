@@ -314,7 +314,7 @@ use address::AddressForm;
 use fonts::BOLD;
 use i18n::I18n;
 use loader::{Loader, Msg};
-use settings::{Settings, WindowStart};
+use settings::Settings;
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
 pub(crate) use file_dialogs::PasteAsk;
@@ -734,24 +734,10 @@ fn main() -> eframe::Result {
     engine::set_choice(settings.video_engine);
     // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
     let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let mut viewport = window_options::viewport(app_id);
+    let viewport = window_options::started(window_options::viewport(app_id), &settings);
     // Not maximized: on Windows moved inside the screen's free area once made (#109).
     #[cfg(windows)]
-    let fit_window = match settings.window_start {
-        WindowStart::Normal => true,
-        WindowStart::Maximized => false,
-        WindowStart::Remember => !settings.window_maximized,
-    };
-    match settings.window_start {
-        WindowStart::Normal => {}
-        WindowStart::Maximized => viewport = viewport.with_maximized(true),
-        WindowStart::Remember => {
-            if let Some(size) = settings.window_size {
-                viewport = viewport.with_inner_size(size);
-            }
-            viewport = viewport.with_maximized(settings.window_maximized);
-        }
-    }
+    let fit_window = window_options::fits(&settings);
     let mut options = eframe::NativeOptions {
         viewport,
         ..Default::default()

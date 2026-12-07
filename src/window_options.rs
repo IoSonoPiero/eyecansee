@@ -1,11 +1,10 @@
 //! The main window as eframe makes it: its id, first and least size and icon, and the graphics
-//! card and the drivers wgpu draws with. How it starts (normal, maximized, as it was) stays in
-//! `main`, next to the move inside the screen on Windows. Moved out of `main.rs` on 2026-12-04
-//! (audit S3).
+//! card and the drivers wgpu draws with, and how it starts (normal, maximized, as it was). Moved
+//! out of `main.rs` on 2026-12-04 (audit S3), how it starts on 2026-12-07 (#130).
 
 use eframe::{egui, wgpu};
 
-use crate::settings::Graphics;
+use crate::settings::{Graphics, Settings, WindowStart};
 use crate::{decode, frame, render_gpu};
 
 /// The window's id (its .desktop file is matched by it), sizes and icon.
@@ -17,6 +16,31 @@ pub(crate) fn viewport(app_id: String) -> egui::ViewportBuilder {
         viewport = viewport.with_icon(egui::IconData { rgba: icon.into_raw(), width: 256, height: 256 });
     }
     viewport
+}
+
+/// How the window starts: normal, maximized, or as it was at exit.
+pub(crate) fn started(mut viewport: egui::ViewportBuilder, settings: &Settings) -> egui::ViewportBuilder {
+    match settings.window_start {
+        WindowStart::Normal => {}
+        WindowStart::Maximized => viewport = viewport.with_maximized(true),
+        WindowStart::Remember => {
+            if let Some(size) = settings.window_size {
+                viewport = viewport.with_inner_size(size);
+            }
+            viewport = viewport.with_maximized(settings.window_maximized);
+        }
+    }
+    viewport
+}
+
+/// Not maximized: moved inside the screen's free area once made (#109).
+#[cfg(windows)]
+pub(crate) fn fits(settings: &Settings) -> bool {
+    match settings.window_start {
+        WindowStart::Normal => true,
+        WindowStart::Maximized => false,
+        WindowStart::Remember => !settings.window_maximized,
+    }
 }
 
 /// The graphics card chosen in the Options (`render_gpu::adapter_selector`), the device asked for
