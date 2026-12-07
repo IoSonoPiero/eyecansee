@@ -325,10 +325,11 @@ pub(crate) fn drag_spot(on_screen: &OnScreen, pages: &Pages, point: [f32; 2]) ->
     caret(text, to_page(point, rect, text.size)).map(|at| Spot { page, at })
 }
 
-/// The document shows no text to select: an engine without text, or every page read so far
-/// without characters (a scan without OCR, a file only the backup engine opens).
-pub(crate) fn without_text(texts: &Texts) -> bool {
-    texts.old_engine || (!texts.pages.is_empty() && texts.pages.values().all(|p| p.is_empty()))
+/// The document of `pages` pages has no text to select, for certain: an engine without text, or
+/// every one of its pages read and without characters (a scan without OCR, a file only the backup
+/// engine opens). Not for a first page without text alone, as the cover of a book (7/12).
+pub(crate) fn without_text(texts: &Texts, pages: u32) -> bool {
+    texts.old_engine || (texts.pages.len() >= pages as usize && texts.pages.values().all(|p| p.is_empty()))
 }
 
 #[cfg(test)]

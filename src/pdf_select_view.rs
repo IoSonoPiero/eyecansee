@@ -60,7 +60,7 @@ impl App {
             let origin = ui.input(|i| i.pointer.press_origin()).filter(inside);
             match origin.and_then(|o| select::press_spot(&on_screen, pages, o.into())) {
                 Some(spot) => sel.press(spot),
-                None if origin.is_some_and(|o| select::page_at(&on_screen, o.into()).is_some()) && !sel.no_text_told && select::without_text(&open.text) => {
+                None if origin.is_some_and(|o| select::page_at(&on_screen, o.into()).is_some()) && !sel.no_text_told && select::without_text(&open.text, open.doc.pages) => {
                     sel.no_text_told = true;
                     sel.tell(Tell::NoText);
                 }
@@ -155,10 +155,11 @@ impl App {
     }
 
     /// The keyboard is the viewer's: no text box has it, no menu, window or page is over the
-    /// viewer (the same as `input_hook` asks before it copies the files).
+    /// viewer: the guide, the Options or a window that asks (`asking`), Measure's results (the same
+    /// as `input_hook` asks before it copies the files).
     fn pdf_select_has_keys(&self, ctx: &egui::Context) -> bool {
         let over = self.convert.is_some() || self.dup_page_shown() || self.show.is_some() || self.editor.is_some() || self.rename.is_some() || self.new_folder.is_some();
-        let windows = self.help.open || self.options || self.about || self.measure_copies();
+        let windows = self.help.open || self.asking() || self.measure_copies();
         let egui = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
         let label = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
         !(over || windows || egui || label)

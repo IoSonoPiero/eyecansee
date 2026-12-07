@@ -188,13 +188,16 @@ fn select_all_and_a_document_without_text() {
     let ask = s.all(3, None).unwrap();
     assert_eq!(s.got(&ask, &Ok(TextAnswer::Text(Some(TextBlock { copy: true, pages: Vec::new() })))), None);
     assert!(!s.gathering() && s.told() == [Tell::NoText]);
-    // Without text so far: an engine without it, or every page read empty.
+    // Without text for certain: an engine without it, or every page read empty; a first page
+    // without text (a cover) is not enough.
     let mut t = Texts::default();
-    assert!(!without_text(&t), "nothing read yet");
+    assert!(!without_text(&t, 1), "nothing read yet");
     t.pages.insert(0, Arc::new(PageText::default()));
-    assert!(without_text(&t));
+    assert!(without_text(&t, 1));
+    assert!(!without_text(&t, 420), "a cover");
     t.pages.insert(1, Arc::new(page(&["a"])));
-    assert!(!without_text(&t));
+    assert!(!without_text(&t, 2));
+    assert!(without_text(&Texts { old_engine: true, ..Texts::default() }, 420));
 }
 
 #[test]
