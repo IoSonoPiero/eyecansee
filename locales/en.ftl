@@ -2564,6 +2564,8 @@ batch-video-lacks-ffmpeg = The FFmpeg on this computer ({ $found }) cannot read 
 ffmpeg-ask-title = FFmpeg needed
 turn-video-need-ffmpeg = Saving a rotated video needs FFmpeg, which EyeCanSee does not have here yet.
     It is downloaded once ({ $size }); then saving continues.
+turn-video-old-ffmpeg = The FFmpeg on this computer is **too old** to save the rotation of an **MKV** or **WebM** video.
+    EyeCanSee can **download its own**, once ({ $size }); then saving continues.
 heic-need-ffmpeg = Saving a photo as HEIC needs FFmpeg, which EyeCanSee does not have here yet.
     It is downloaded once ({ $size }); then press **Save** or **Convert** again.
 batch-video-system-only = FFmpeg is not on this computer, and the Options say to use the system's only.

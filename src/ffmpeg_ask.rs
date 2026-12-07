@@ -3,7 +3,8 @@
 //! "it is a video and FFmpeg is missing", and nothing said that EyeCanSee can download it: with
 //! "Always the downloaded one" in the Options and FFmpeg not downloaded yet, the turn could not be
 //! saved (Piero, 2026-11-18). The same window offers it where a photo is to be saved as HEIC
-//! (#388), and HEIC is chosen once FFmpeg writes it.
+//! (#388), and HEIC is chosen once FFmpeg writes it, and where the FFmpeg there is too old to write
+//! the rotation of an MKV or a WebM (VR2, Piero 2026-12-07).
 
 use eframe::egui;
 
@@ -23,6 +24,8 @@ pub struct Ask {
     /// Asked before the system's FFmpeg was known: nothing is drawn until it is, then `then` goes
     /// on or the window opens (#398).
     waits: bool,
+    /// There is an FFmpeg, too old to write the rotation of a video turned (`video_turn::program`).
+    old: bool,
 }
 
 /// What was asked when FFmpeg was found missing.
@@ -38,6 +41,19 @@ pub enum Then {
 /// HEIC chosen (from `before` to `after`) while no FFmpeg writes it: the choice waits for FFmpeg.
 fn heic_waits(before: Option<Format>, after: Option<Format>, state: State) -> bool {
     after == Some(Format::Heic) && before != after && state != State::Ready
+}
+
+/// Whether the window opens for videos turned (`turners`: whether each has an FFmpeg that writes
+/// its rotation, `video_turn::program`) where `copier` says there is an FFmpeg that copies: `None`
+/// when it does not, else whether for an FFmpeg there but too old (VR2).
+fn asked(copier: bool, mut turners: impl Iterator<Item = bool>) -> Option<bool> {
+    if !copier {
+        Some(false)
+    } else if turners.all(|t| t) {
+        None
+    } else {
+        Some(true)
+    }
 }
 
 /// The text of the window and whether the download is offered, by what `ffmpeg::status` says:
@@ -64,22 +80,32 @@ impl App {
         // `copier` would wait here for `ffmpeg -decoders` on the thread of the window: the window
         // looks for the system's FFmpeg in the background first (`ffmpeg_waits`, #398).
         if !crate::ffmpeg::system_looked_up() {
-            self.ffmpeg_ask = Some(Ask { then, waits: true });
+            self.ffmpeg_ask = Some(Ask { then, waits: true, old: false });
             return true;
         }
-        if crate::ffmpeg::copier().is_some() {
-            return false;
-        }
-        self.ffmpeg_open(then);
+        let Some(old) = self.ffmpeg_lacks(&then) else { return false };
+        self.ffmpeg_open(then, old);
         true
     }
 
-    /// The window opens: no FFmpeg that can save a turned video.
-    fn ffmpeg_open(&mut self, then: Then) {
-        log!("ffmpeg asked for: {:?}", crate::ffmpeg::status());
+    /// Whether the window opens for `then` (`asked`): no FFmpeg that copies, or one that cannot
+    /// write the rotation of a video turned (`old`, VR2: an MKV with FFmpeg 4.4 or 5.1).
+    fn ffmpeg_lacks(&self, then: &Then) -> Option<bool> {
+        let videos = match then {
+            Then::Save => self.viewing.and_then(|i| self.files().get(i)).map(|f| vec![f.path.clone()]).unwrap_or_default(),
+            Then::Turn(paths, _) => paths.clone(),
+            Then::Heic => Vec::new(),
+        };
+        let turners = videos.iter().filter(|p| crate::decode::is_video(p)).map(|p| crate::video_turn::program(crate::source::name(p)).is_some());
+        asked(crate::ffmpeg::copier().is_some(), turners)
+    }
+
+    /// The window opens: no FFmpeg that can save a turned video, or one too old (`old`).
+    fn ffmpeg_open(&mut self, then: Then, old: bool) {
+        log!("ffmpeg asked for: {:?}, too old {old}", crate::ffmpeg::status());
         // One started from the Convert window and still under way is shown here, not started again.
         crate::downloads::forget_ended(&mut self.downloads.ffmpeg);
-        self.ffmpeg_ask = Some(Ask { then, waits: false });
+        self.ffmpeg_ask = Some(Ask { then, waits: false, old });
     }
 
     /// Asked before the system's FFmpeg was known (`ffmpeg_missing`): true while it is looked for,
@@ -97,11 +123,11 @@ impl App {
             return true;
         }
         let Some(Ask { then, .. }) = self.ffmpeg_ask.take() else { return true };
-        if crate::ffmpeg::copier().is_some() {
+        let Some(old) = self.ffmpeg_lacks(&then) else {
             self.ffmpeg_then(then);
             return true;
-        }
-        self.ffmpeg_open(then);
+        };
+        self.ffmpeg_open(then, old);
         false
     }
 
@@ -130,7 +156,7 @@ impl App {
         }
         log!("ffmpeg asked for: HEIC, {:?}", crate::heic_write::state());
         crate::downloads::forget_ended(&mut self.downloads.ffmpeg);
-        self.ffmpeg_ask = Some(Ask { then: Then::Heic, waits: false });
+        self.ffmpeg_ask = Some(Ask { then: Then::Heic, waits: false, old: false });
         true
     }
 
@@ -165,7 +191,14 @@ impl App {
         }
         let download = &self.downloads.ffmpeg;
         let heic = matches!(self.ffmpeg_ask, Some(Ask { then: Then::Heic, .. }));
-        let (id, offered) = if heic { ("heic-need-ffmpeg", true) } else { text_of(&crate::ffmpeg::status()) };
+        let old = self.ffmpeg_ask.as_ref().is_some_and(|a| a.old);
+        let (id, offered) = if heic {
+            ("heic-need-ffmpeg", true)
+        } else if old {
+            ("turn-video-old-ffmpeg", true)
+        } else {
+            text_of(&crate::ffmpeg::status())
+        };
         let component = crate::component::FFMPEG.filter(|_| offered);
         let i18n = &self.i18n;
         // Esc arrives as `answer` (`raw_input_hook`); Enter and Space press the highlighted button.
@@ -215,6 +248,24 @@ mod tests {
     use super::*;
     use crate::engine::Source;
 
+    /// VR2: an MKV turned with an FFmpeg too old to write its rotation (4.4 of Ubuntu 22.04)
+    /// failed at Save: the window opens, saying the FFmpeg there is too old; without an FFmpeg as
+    /// before, and with one that writes every rotation not at all.
+    #[test]
+    fn asked_for_an_ffmpeg_too_old() {
+        assert_eq!(asked(true, [true, false].into_iter()), Some(true));
+        assert_eq!(asked(true, [false].into_iter()), Some(true));
+        assert_eq!(asked(true, [true, true].into_iter()), None);
+        assert_eq!(asked(true, std::iter::empty()), None);
+        assert_eq!(asked(false, [true].into_iter()), Some(false));
+        assert_eq!(asked(false, std::iter::empty()), Some(false));
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let text = message(&i18n, "turn-video-old-ffmpeg", None);
+            assert!(text.contains("**MKV**") && text.contains("**WebM**") && !text.contains("turn-video-old-ffmpeg"), "{lang}: {text}");
+        }
+    }
+
     /// The download is offered unless the Options say "the system's only", where it would not be
     /// used: there the window says to install FFmpeg or to change the choice.
     #[test]
@@ -249,7 +300,7 @@ mod tests {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
         for (lang, size) in [("en", "(64.2 MB)"), ("it", "(64,2 MB)")] {
             let i18n = crate::i18n::I18n::new(lang);
-            for id in ["heic-need-ffmpeg", "turn-video-need-ffmpeg"] {
+            for id in ["heic-need-ffmpeg", "turn-video-need-ffmpeg", "turn-video-old-ffmpeg"] {
                 let text = message(&i18n, id, Some(c));
                 assert!(text.contains(size), "{lang} {id}: {text}");
                 assert!(text.contains(&crate::human::size(&i18n, c.size)), "{lang} {id}: {text}");
@@ -284,7 +335,7 @@ mod tests {
         h.app.open_batch(Some(a));
         h.frame(Vec::new());
         let format = h.app.batch_form.as_ref().map(|f| f.format);
-        h.app.ffmpeg_ask = Some(Ask { then: Then::Heic, waits: false });
+        h.app.ffmpeg_ask = Some(Ask { then: Then::Heic, waits: false, old: false });
         h.frame(Vec::new());
         h.frame(Vec::new());
         h.key(egui::Key::Escape);
@@ -313,7 +364,7 @@ mod tests {
         let open = |h: &mut Harness| {
             h.frame(Vec::new());
             h.app.downloads.ffmpeg = None;
-            h.app.ffmpeg_ask = Some(Ask { then: Then::Save, waits: false });
+            h.app.ffmpeg_ask = Some(Ask { then: Then::Save, waits: false, old: false });
             h.frame(Vec::new());
             h.frame(Vec::new());
         };

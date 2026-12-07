@@ -2577,6 +2577,8 @@ batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa legge
 ffmpeg-ask-title = Serve FFmpeg
 turn-video-need-ffmpeg = Un video ruotato lo salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }); poi il salvataggio prosegue.
+turn-video-old-ffmpeg = L'FFmpeg di questo computer è **troppo vecchio** per salvare la rotazione di un video **MKV** o **WebM**.
+    EyeCanSee può **scaricare il suo**, una volta sola ({ $size }); poi il salvataggio prosegue.
 heic-need-ffmpeg = Una foto in HEIC la salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }); poi premi di nuovo **Salva** o **Converti**.
 batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema.
