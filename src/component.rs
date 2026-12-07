@@ -138,10 +138,20 @@ pub const PDF: Option<Component> = Some(Component {
     shown: "1.1",
 });
 
-/// Not yet on Windows: `tools/build-pdf-engine-windows.ps1 -Build 2` makes it in winvm (engine 1.1,
-/// as on Linux), then it goes here.
+/// The same engine 1.1 on Windows (commit e7e9fa05), with pdfium.dll next to it, built in winvm
+/// by `tools/build-pdf-engine-windows.ps1 -Build 2` (7/12/2026); also "8193-2", so that the name
+/// means one engine on both systems (there was never a Windows 8193-1).
 #[cfg(all(feature = "pdf", windows))]
-pub const PDF: Option<Component> = None;
+pub const PDF: Option<Component> = Some(Component {
+    kind: "pdf-engine",
+    version: "8193-2",
+    file: "eyecansee-pdf-engine.exe",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-2.tar.gz",
+    archive: true,
+    sha256: "4a672905f2981b74aea682c4393fd0153c0b4d64b2bd5678ac571ea8415539fe",
+    size: 7_126_940,
+    shown: "1.1",
+});
 
 /// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.
 #[cfg(not(feature = "pdf"))]
@@ -712,7 +722,7 @@ mod tests {
         if cfg!(all(windows, feature = "magick")) {
             want.push("magick");
         }
-        if cfg!(all(feature = "pdf", not(windows))) {
+        if cfg!(feature = "pdf") {
             want.push("pdf-engine");
         }
         assert_eq!(kinds, want);
@@ -1024,7 +1034,8 @@ mod tests {
         assert_eq!(sha, c.sha256);
         let into = scratch("pdf-unpacked");
         unpack(&c, Path::new(&gz), &into).unwrap();
-        assert_eq!(listing(&into), ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"]);
+        let want = if cfg!(windows) { ["LICENSES-PDF.txt", "eyecansee-pdf-engine.exe", "pdfium.dll"] } else { ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"] };
+        assert_eq!(listing(&into), want);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
