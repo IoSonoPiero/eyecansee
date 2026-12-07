@@ -1,0 +1,178 @@
+//! The text through PDFium (engine 1.2), on PDFs with text made here and, when given, on the files
+//! of the `test-files` collection. `#[ignore]`: they need PDFium (`EYECANSEE_PDFIUM_DIR`, as
+//! `pdfium_draws_the_pages`); the collection's tests also `EYECANSEE_TEST_FILES` (the folder
+//! `test-files`, never copied into the repository).
+
+use super::*;
+use crate::fold::{GENERATED, HYPHEN, Options};
+use crate::protocol::CharBox;
+
+const ALL: Options = Options { ignore_case: true, ignore_accents: true, join_hyphens: true, whole_words: false };
+
+/// A page with text: its /MediaBox, its /Rotate and lines `(x, y, text)` in Helvetica of 20
+/// points, at those places of the page's own space.
+struct TextPage<'a>([f32; 4], u32, &'a [(f32, f32, &'a str)]);
+
+fn text_pdf(pages: &[TextPage]) -> Vec<u8> {
+    let n = pages.len();
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    for (i, TextPage([x0, y0, x1, y1], rotate, lines)) in pages.iter().enumerate() {
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [{x0} {y0} {x1} {y1}] /Rotate {rotate} /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>", 5 + 2 * i));
+        let content: String = lines.iter().map(|(x, y, t)| format!("BT /F1 20 Tf {x} {y} Td ({t}) Tj ET\n")).collect();
+        objects.push(format!("<< /Length {} >>\nstream\n{content}endstream", content.len()));
+    }
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    pdf
+}
+
+fn pdfium() -> Pages {
+    let lib = std::env::var_os("EYECANSEE_PDFIUM_DIR").expect("EYECANSEE_PDFIUM_DIR");
+    let pages = Pages::new(Some(Path::new(&lib)));
+    assert!(pages.has_pdfium());
+    pages
+}
+
+fn chars(pages: &mut Pages, pdf: &Path, page: u32) -> (bool, (f32, f32), Vec<CharBox>) {
+    match pages.chars(pdf, page) {
+        Answer::Chars { copy, size, chars } => (copy, size, chars),
+        a => panic!("{a:?}"),
+    }
+}
+
+fn string(chars: &[CharBox]) -> String {
+    chars.iter().map(|c| char::from_u32(c.ch.code()).unwrap()).collect()
+}
+
+/// The box of the first character `c` of the page.
+fn box_of(chars: &[CharBox], c: char) -> [f32; 4] {
+    chars.iter().find(|b| b.ch.code() == c as u32).unwrap_or_else(|| panic!("no {c:?} in {:?}", string(chars))).bounds
+}
+
+fn inside(b: [f32; 4], (w, h): (f32, f32)) -> bool {
+    b[0] >= -0.5 && b[1] >= -0.5 && b[2] <= w + 0.5 && b[3] <= h + 0.5 && b[0] <= b[2] && b[1] <= b[3]
+}
+
+/// The same line on three pages: upright, turned by /Rotate 90, and with a /MediaBox that does
+/// not start at 0,0. The boxes are where the page is drawn, as `sizes` measures it.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn boxes_are_in_the_page_as_drawn() {
+    let dir = Dir::new("text-boxes");
+    let mut pages = pdfium();
+    let line: &[(f32, f32, &str)] = &[(100.0, 700.0, "Hello world")];
+    let moved: &[(f32, f32, &str)] = &[(1100.0, 2700.0, "Hello world")];
+    let pdf = dir.file("boxes.pdf", &text_pdf(&[TextPage([0.0, 0.0, 600.0, 800.0], 0, line), TextPage([0.0, 0.0, 600.0, 800.0], 90, line), TextPage([1000.0, 2000.0, 1600.0, 2800.0], 0, moved)]));
+    let (copy, size, upright) = chars(&mut pages, &pdf, 0);
+    assert!(copy);
+    assert_eq!(size, (600.0, 800.0));
+    assert_eq!(string(&upright), "Hello world");
+    // «H» starts at x 100; its line holds the base line, 100 points from the top.
+    let h = box_of(&upright, 'H');
+    assert!((h[0] - 100.0).abs() < 1.5 && h[1] < 100.0 && h[3] > 100.0 && h[1] > 70.0, "{h:?}");
+    assert!(box_of(&upright, 'w')[0] > h[2], "left to right");
+    // Turned a quarter clockwise: the page drawn is 800 × 600 and the line goes down from (700, 100).
+    let (_, size, turned) = chars(&mut pages, &pdf, 1);
+    assert_eq!(size, (800.0, 600.0));
+    let t = box_of(&turned, 'H');
+    assert!((t[1] - 100.0).abs() < 1.5 && t[0] < 701.0 && t[2] > 710.0 && t[2] < 730.0, "{t:?}");
+    assert!(box_of(&turned, 'w')[1] > t[3], "top to bottom");
+    // The page whose box starts at 1000,2000 is drawn as the first.
+    let (_, size, moved) = chars(&mut pages, &pdf, 2);
+    assert_eq!(size, (600.0, 800.0));
+    for (a, b) in upright.iter().zip(&moved) {
+        assert!(a.bounds.iter().zip(b.bounds).all(|(x, y)| (x - y).abs() < 0.05), "{a:?} {b:?}");
+    }
+    for (c, s) in [(&upright, (600.0, 800.0)), (&turned, (800.0, 600.0)), (&moved, (600.0, 800.0))] {
+        assert!(c.iter().all(|b| inside(b.bounds, s)), "{c:?}");
+    }
+    assert!(matches!(pages.chars(&pdf, 3), Answer::Error(Code::Page, _)));
+}
+
+/// A word broken at the end of a line, a page with no text, and the text and search of several
+/// pages.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn text_and_search_through_pdfium() {
+    let dir = Dir::new("text-find");
+    let mut pages = pdfium();
+    let first: &[(f32, f32, &str)] = &[(72.0, 700.0, "La cooperazione inter-"), (72.0, 676.0, "nazionale \\350 Perch\\351 no"), (72.0, 652.0, "fine")];
+    let second: &[(f32, f32, &str)] = &[(72.0, 700.0, "PERCHE la cooperazione")];
+    let pdf = dir.file("words.pdf", &text_pdf(&[TextPage([0.0, 0.0, 600.0, 800.0], 0, first), TextPage([0.0, 0.0, 600.0, 800.0], 0, &[]), TextPage([0.0, 0.0, 600.0, 800.0], 0, second)]));
+    let (_, _, c) = chars(&mut pages, &pdf, 0);
+    let hyphen: Vec<_> = c.iter().filter(|b| b.ch.flags() & HYPHEN != 0).collect();
+    assert_eq!(hyphen.len(), 1, "PDFium marks the hyphen: {:?}", string(&c));
+    assert!(c.iter().any(|b| b.ch.flags() & GENERATED != 0 && b.ch.code() == 10), "PDFium's line end: {:?}", string(&c));
+    let Answer::Text { copy: true, pages: text } = pages.text(&pdf, (0, 0), (2, u32::MAX)) else { panic!() };
+    assert_eq!(text, [(0, "La cooperazione internazionale è Perché no\nfine".to_string()), (1, String::new()), (2, "PERCHE la cooperazione".to_string())]);
+    // The first word on, up to «coop» of the last page.
+    let Answer::Text { pages: part, .. } = pages.text(&pdf, (0, 3), (2, 14)) else { panic!() };
+    assert_eq!(part.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["cooperazione internazionale è Perché no\nfine", "", "PERCHE la coop"]);
+    let Answer::Found { pages: found, total: 3 } = pages.find(&pdf, 0, 9, ALL, "internazionale") else { panic!() };
+    assert_eq!(found.iter().map(|p| (p.page, p.hits.len())).collect::<Vec<_>>(), [(0, 1), (1, 0), (2, 0)]);
+    assert_eq!(found[1].chars, 0, "no text on the empty page");
+    // On two lines: two boxes, one above the other.
+    let (first_char, count, boxes) = &found[0].hits[0];
+    assert_eq!(text_of(&c, *first_char, *count), "inter\u{2}nazionale");
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert!(boxes[0][3] <= boxes[1][1] + 1.0 && boxes.iter().all(|b| inside(*b, (600.0, 800.0))), "{boxes:?}");
+    let Answer::Found { pages: found, .. } = pages.find(&pdf, 0, 9, ALL, "perche") else { panic!() };
+    assert_eq!(found.iter().map(|p| p.hits.len()).sum::<usize>(), 2);
+    let Answer::Found { pages: found, .. } = pages.find(&pdf, 0, 9, Options::default(), "Perche") else { panic!() };
+    assert_eq!(found.iter().map(|p| p.hits.len()).sum::<usize>(), 0, "accents and case counted");
+    let Answer::Found { pages: found, .. } = pages.find(&pdf, 0, 9, Options { join_hyphens: false, ..ALL }, "internazionale") else { panic!() };
+    assert_eq!(found.iter().map(|p| p.hits.len()).sum::<usize>(), 0, "the hyphen as a hyphen");
+    // From page 2 on, and past the end.
+    let Answer::Found { pages: found, .. } = pages.find(&pdf, 2, 9, ALL, "cooperazione") else { panic!() };
+    assert_eq!(found.iter().map(|p| (p.page, p.hits.len())).collect::<Vec<_>>(), [(2, 1)]);
+    assert_eq!(pages.find(&pdf, 5, 9, ALL, "x"), Answer::Found { pages: Vec::new(), total: 3 });
+}
+
+fn text_of(c: &[CharBox], first: u32, count: u32) -> String {
+    string(&c[first as usize..(first + count) as usize])
+}
+
+/// The collection's folder, or nothing (the test says so and passes).
+fn collection() -> Option<PathBuf> {
+    let d = std::env::var_os("EYECANSEE_TEST_FILES").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("EYECANSEE_TEST_FILES not given: nothing to try");
+    }
+    d
+}
+
+/// Copying forbidden by the owner (`enc-owner-only.pdf`: no password to open, copy not allowed,
+/// `pdf/FONTI.md` of the collection) and allowed on a file not encrypted.
+#[test]
+#[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
+fn copy_forbidden_by_the_owner() {
+    let Some(files) = collection() else { return };
+    let mut pages = pdfium();
+    let owner = files.join("pdf/enc-owner-only.pdf");
+    let (copy, _, c) = chars(&mut pages, &owner, 0);
+    assert!(!copy, "the owner forbids copying");
+    assert!(!c.is_empty(), "the text is there, for searching");
+    assert!(matches!(pages.text(&owner, (0, 0), (0, u32::MAX)), Answer::Text { copy: false, .. }));
+    let (copy, ..) = chars(&mut pages, &files.join("pdf/rotate-mix.pdf"), 0);
+    assert!(copy);
+    // pdfium-render's own answer is the wrong one (bit 10 for revisions 3 and 4).
+    let lib = pages.pdfium.unwrap();
+    let doc = lib.load_pdf_from_file(&owner, None).unwrap();
+    assert_eq!(doc.permissions().can_extract_text_and_graphics().ok(), Some(true), "pdfium-render changed: read again");
+    assert!(!text::copy_allowed(lib, &doc, &owner));
+}

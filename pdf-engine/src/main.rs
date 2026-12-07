@@ -1,5 +1,6 @@
 //! EyeCanSee's PDF engine (#396): counts the pages of a PDF, tells their sizes and draws them, for
-//! the grid's thumbnails and the viewer. A program of its own, downloaded as an add-on, so that a
+//! the grid's thumbnails and the viewer; from 1.2 it gives their text, to select, copy and search
+//! (`text`). A program of its own, downloaded as an add-on, so that a
 //! file that crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it
 //! shows PDFs and starts it again if it ends. It reads requests on its input and answers on its
 //! output (`protocol`); no network, no files written.
@@ -9,8 +10,10 @@
 //! takes longer than `LIMIT` is answered as an error and the engine ends, as it cannot stop the
 //! drawing halfway.
 
+mod fold;
 mod pages;
 mod protocol;
+mod text;
 
 use std::io::{BufReader, Write};
 use std::panic::AssertUnwindSafe;
@@ -62,6 +65,9 @@ fn answer(pages: &mut Pages, request: Result<Request, String>) -> Answer {
         Request::Pages(path) => pages.count(path),
         Request::Render { path, page, max_side } => pages.render(path, *page, *max_side),
         Request::Sizes(path) => pages.sizes(path),
+        Request::Chars { path, page } => pages.chars(path, *page),
+        Request::Text { path, from, to } => pages.text(path, *from, *to),
+        Request::Find { path, first, count, options, query } => pages.find(path, *first, *count, *options, query),
     }));
     answer.unwrap_or_else(|p| {
         pages.forget();

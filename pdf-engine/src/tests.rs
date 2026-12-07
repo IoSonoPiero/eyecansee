@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::pages::{MAX_SIDE, fit};
+use crate::protocol::FoundPage;
 use std::path::{Path, PathBuf};
 
 /// A page: its size in points, its /Rotate and the colour that fills it (0 to 1).
@@ -266,3 +267,76 @@ fn a_page_too_long_ends_the_engine() {
     assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
     assert_eq!(out.into_inner().unwrap(), b"error timeout 0 s\n");
 }
+
+#[test]
+fn text_requests_are_read() {
+    let mut input: &[u8] = b"chars 4 5\na.pdftext 1 20 3 40 5\nb.pdffind 2 50 7 7 12\nperch\xc3\xa9c.pdf";
+    let mut next = || protocol::read_request(&mut input);
+    assert_eq!(next(), Some(Ok(Request::Chars { path: "a.pdf".into(), page: 4 })));
+    assert_eq!(next(), Some(Ok(Request::Text { path: "b.pdf".into(), from: (1, 20), to: (3, 40) })));
+    let all = fold::Options { ignore_case: true, ignore_accents: true, join_hyphens: true, whole_words: false };
+    assert_eq!(next(), Some(Ok(Request::Find { path: "c.pdf".into(), first: 2, count: 50, options: all, query: "perché".into() })));
+    assert_eq!(next(), None);
+}
+
+#[test]
+fn bad_find_requests_are_errors_and_the_next_is_read() {
+    // A query longer than all the bytes, a flag not known, a query not in UTF-8, a query too long:
+    // each an error, and the request after each read.
+    let long = vec![b'a'; protocol::MAX_QUERY + 1];
+    let mut input = b"find 0 1 0 9 5\na.pdfpages 1\nx".to_vec();
+    input.extend_from_slice(b"find 0 1 16 1 2\nqzpages 1\ny");
+    input.extend_from_slice(b"find 0 1 0 1 2\n\xffzpages 1\nz");
+    input.extend_from_slice(format!("find 0 1 0 {} {}\n", long.len(), long.len() + 1).as_bytes());
+    input.extend_from_slice(&long);
+    input.extend_from_slice(b"wpages 1\nv");
+    let mut input = input.as_slice();
+    let mut errors = Vec::new();
+    while let Some(r) = protocol::read_request(&mut input) {
+        match r {
+            Ok(Request::Pages(p)) => errors.push(format!("ok {}", p.display())),
+            Ok(r) => panic!("{r:?}"),
+            Err(e) => errors.push(e),
+        }
+    }
+    assert_eq!(errors, ["bad query length 9", "ok x", "unknown request flags 16", "ok y", "query not in UTF-8", "ok z", "bad query length 1025", "ok v"]);
+}
+
+#[test]
+fn text_answers_are_written() {
+    let ch = |c: char, f| fold::Ch::new(c as u32, f);
+    let chars = vec![
+        protocol::CharBox { ch: ch('A', 0), bounds: [10.0, 20.125, 17.333_333, 44.0] },
+        protocol::CharBox { ch: ch(' ', fold::GENERATED), bounds: [17.5, 30.0, 17.5, 30.0] },
+        protocol::CharBox { ch: ch('\u{2}', fold::HYPHEN), bounds: [-0.001, f32::NAN, 1e3, 2.0] },
+    ];
+    let mut out = Vec::new();
+    protocol::write_answer(&mut out, &Answer::Chars { copy: true, size: (595.0, 841.89), chars }).unwrap();
+    protocol::write_answer(&mut out, &Answer::Chars { copy: false, size: (100.0, 50.0), chars: Vec::new() }).unwrap();
+    protocol::write_answer(&mut out, &Answer::Text { copy: false, pages: vec![(3, "perché\n".into()), (4, String::new())] }).unwrap();
+    let hit = |a, b| (a, b, vec![[1.0, 2.0, 3.0, 4.0], [5.5, 6.0, 7.0, 8.25]]);
+    let pages = vec![FoundPage { page: 7, chars: 120, hits: vec![hit(3, 5), (40, 2, Vec::new())] }, FoundPage { page: 8, chars: 0, hits: Vec::new() }];
+    protocol::write_answer(&mut out, &Answer::Found { pages, total: 9 }).unwrap();
+    let want = "chars 3 1 595 841.89\n65 0 10 20.13 17.33 44\n32 1 17.5 30 17.5 30\n2 2 0 0 1000 2\nchars 0 0 100 50\n\
+                text 2 0\n3 8\nperché\n4 0\nfound 2 9\n7 120 2\n3 5 1 2 3 4 5.5 6 7 8.25\n40 2\n8 0 0\n";
+    assert_eq!(String::from_utf8(out).unwrap(), want);
+}
+
+/// A file only hayro opens: no text, an empty answer, and the size of the page.
+#[test]
+fn hayro_has_no_text() {
+    let dir = Dir::new("hayro-text");
+    let mut pages = Pages::new(None);
+    let pdf = dir.file("three.pdf", &three_pages());
+    assert_eq!(pages.chars(&pdf, 2), Answer::Chars { copy: true, size: (842.0, 595.0), chars: Vec::new() });
+    assert!(matches!(pages.chars(&pdf, 3), Answer::Error(Code::Page, _)));
+    assert_eq!(pages.text(&pdf, (0, 0), (9, 0)), Answer::Text { copy: true, pages: vec![(0, String::new()), (1, String::new()), (2, String::new())] });
+    let Answer::Found { pages: found, total: 3 } = pages.find(&pdf, 1, 50, fold::Options::default(), "x") else { panic!() };
+    assert_eq!(found.iter().map(|p| (p.page, p.chars, p.hits.len())).collect::<Vec<_>>(), [(1, 0, 0), (2, 0, 0)]);
+    assert_eq!(pages.find(&pdf, 3, 50, fold::Options::default(), "x"), Answer::Found { pages: Vec::new(), total: 3 });
+    assert!(matches!(pages.chars(&dir.0.join("missing.pdf"), 0), Answer::Error(Code::Read, _)));
+}
+
+#[cfg(test)]
+#[path = "text_tests.rs"]
+mod text_tests;

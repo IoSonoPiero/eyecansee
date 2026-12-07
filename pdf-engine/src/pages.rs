@@ -12,6 +12,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use pdfium_render::prelude::*;
 
 use crate::protocol::{Answer, Code};
+use crate::text::Kept;
 
 /// The longest side of a page drawn, whatever is asked (as EyeCanSee's `decode::MAX_SIDE`).
 pub const MAX_SIDE: u32 = 8192;
@@ -22,21 +23,22 @@ const KEPT: usize = 3;
 
 /// A file, as it was when opened: a file changed since is opened again.
 #[derive(Clone, PartialEq)]
-struct Key {
-    path: PathBuf,
+pub(crate) struct Key {
+    pub(crate) path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
 }
 
-/// An open file: by PDFium, and by hayro once needed.
-struct Doc {
-    key: Key,
-    pdfium: Option<PdfDocument<'static>>,
-    hayro: Option<Pdf>,
+/// An open file: by PDFium, and by hayro once needed; what is kept of its text (`text`).
+pub(crate) struct Doc {
+    pub(crate) key: Key,
+    pub(crate) pdfium: Option<PdfDocument<'static>>,
+    pub(crate) hayro: Option<Pdf>,
+    pub(crate) kept: Kept,
 }
 
 pub struct Pages {
-    pdfium: Option<&'static Pdfium>,
+    pub(crate) pdfium: Option<&'static Pdfium>,
     open: Vec<Doc>,
 }
 
@@ -117,7 +119,7 @@ impl Pages {
     }
 
     /// The file at `path`, opened now or kept from before (moved to the end of `open`).
-    fn doc(&mut self, path: &Path) -> Result<&mut Doc, Answer> {
+    pub(crate) fn doc(&mut self, path: &Path) -> Result<&mut Doc, Answer> {
         let meta = std::fs::metadata(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
         if meta.len() > MAX_FILE {
             return Err(Answer::Error(Code::Size, format!("{} bytes", meta.len())));
@@ -144,7 +146,7 @@ impl Pages {
                 // A file PDFium opens with no pages may have them for hayro (a fuzzed file of
                 // pdf.js, 6/12).
                 Ok(doc) if doc.pages().is_empty() => first = Some(Answer::Error(Code::Open, "PDFium: no pages".into())),
-                Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None }),
+                Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None, kept: Kept::default() }),
                 Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
                     first = Some(Answer::Error(Code::Password, String::new()));
                 }
@@ -153,7 +155,7 @@ impl Pages {
         }
         // PDFium kept the bytes it was given: read again for hayro (rare: PDFium opens nearly all).
         match open_hayro(&key.path) {
-            Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h) }),
+            Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h), kept: Kept::default() }),
             Err(e) => Err(match (first, e) {
                 (Some(f @ Answer::Error(Code::Password, _)), _) | (_, f @ Answer::Error(Code::Password, _)) => f,
                 (Some(f), _) => f,

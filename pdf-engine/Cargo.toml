@@ -4,7 +4,7 @@
 # packages do not see it (the empty [workspace] below keeps cargo from looking further up).
 [package]
 name = "eyecansee-pdf-engine"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -19,6 +19,9 @@ hayro = "=0.9.0"
 # PDFium is loaded at run time from the program's own folder (libpdfium.so, pdfium.dll), the
 # build of bblanchon/pdfium-binaries chromium/8193; API 8179 is the latest this version knows.
 pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+# Letters taken apart (NFKD) for the search that ignores accents: «perche» finds «perché», and «fi»
+# finds the ligature «ﬁ» (engine 1.2).
+unicode-normalization = "0.1"
 
 [profile.release]
 strip = true
