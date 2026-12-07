@@ -157,7 +157,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graph
 widestring = "1.2.1"
 # The Microsoft Store copy asks the Store for a newer version (StoreContext); already built by eframe's accesskit.
 # The desktop icon (#210) reads and writes shortcuts through the shell (Win32_UI_Shell, Win32_System_Com).
-windows = { version = "0.62.2", features = ["ApplicationModel", "Foundation_Collections", "Services_Store", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# Files dragged to other programs (#382, drag_out/ole.rs): OLE, CF_HDROP in global memory, the thumbnail.
+windows = { version = "0.62.2", features = ["ApplicationModel", "Foundation_Collections", "Services_Store", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [target."cfg(windows)".build-dependencies]
 # Icon and version data inside eyecansee.exe (`build.rs`), with rc.exe from the Build Tools.

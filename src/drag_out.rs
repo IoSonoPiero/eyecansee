@@ -4,13 +4,13 @@
 //! items go on as a drag of the system, and the drag inside is over. Always a copy (Piero, 1/12).
 //! Only items of this computer (`Store::local_file`: its disks, and what the desktop mounts with
 //! gvfs), folders too; from a phone connected directly or a server nothing goes out, and the
-//! status bar says to copy them to the computer first. For now only on Linux with Wayland
-//! (`wayland.rs`); on X11 and Windows nothing happens outside the window, as before.
+//! status bar says to copy them to the computer first. On Linux with Wayland (`wayland.rs`) and on
+//! Windows (`ole.rs`); on X11 nothing happens outside the window, as before.
 //!
-//! Brought back over the window, the system's drag is ours again, as in GNOME Files and Dolphin:
-//! the window takes the offer of its own source, and the compositor's positions and drop lead the
-//! drag of #362 (frames, label, springs, scrolling, the drop a `paste_dropped`); out again, it is
-//! still the system's. During it the keyboard is the compositor's (Esc cancels the drag there): Ctrl
+//! On Wayland, brought back over the window, the system's drag is ours again, as in GNOME Files
+//! and Dolphin: the window takes the offer of its own source, and the compositor's positions and
+//! drop lead the drag of #362 (frames, label, springs, scrolling, the drop a `paste_dropped`); out
+//! again, it is still the system's. During it the keyboard is the compositor's (Esc cancels the drag there): Ctrl
 //! and Shift are read when the window has the keyboard back after the drop (winit says the keys held
 //! on `wl_keyboard.enter`), waiting at most `KEYS_WAIT`.
 
@@ -22,6 +22,8 @@ use crate::App;
 use crate::drag::Drag;
 use crate::source::Store;
 
+#[cfg(windows)]
+mod ole;
 #[cfg(target_os = "linux")]
 mod wayland;
 
@@ -173,6 +175,8 @@ pub(crate) fn release_events(pos: Pos2) -> [Event; 2] {
 pub(crate) fn bind(ctx: &egui::Context, frame: &eframe::Frame) {
     #[cfg(target_os = "linux")]
     wayland::bind(ctx, frame);
+    #[cfg(windows)]
+    ole::bind();
     #[cfg(not(target_os = "linux"))]
     let _ = (ctx, frame);
 }
@@ -305,17 +309,33 @@ fn system_back() -> Vec<Back> {
     wayland::take()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn system_ready() -> bool {
+    ole::ready()
+}
+
+#[cfg(windows)]
+fn system_start(files: &[PathBuf]) -> Result<(), String> {
+    ole::start(files)
+}
+
+/// On Windows the drag of the system ends inside `system_start`; its end comes at the next frame.
+#[cfg(windows)]
+fn system_back() -> Vec<Back> {
+    if ole::take_ended() { vec![Back::Ended] } else { Vec::new() }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn system_back() -> Vec<Back> {
     Vec::new()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn system_ready() -> bool {
     false
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn system_start(_: &[PathBuf]) -> Result<(), String> {
     Err("no drag of the system here".into())
 }
@@ -350,7 +370,7 @@ mod tests {
 
     /// #382: only items of this computer go out, folders too; none of a server.
     #[test]
-    #[cfg_attr(windows, ignore = "not tried on Windows, where nothing goes out yet")]
+    #[cfg_attr(windows, ignore = "the folder of the test written the Linux way, not tried on Windows")]
     fn only_files_of_the_computer() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();
@@ -455,8 +475,8 @@ mod tests {
     }
 
     /// #382: photos of a server stay inside: out of the window the status bar says to copy them
-    /// to the computer first, and the drag goes on. Where there is no drag of the system (X11,
-    /// Windows) nothing changes outside the window and nothing is said.
+    /// to the computer first, and the drag goes on. Where there is no drag of the system (X11)
+    /// nothing changes outside the window and nothing is said.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_servers_files_stay_inside() {

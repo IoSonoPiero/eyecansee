@@ -27,13 +27,13 @@ Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su 
 
 ## Trascinare verso altri programmi
 
-Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il file manager, un visualizzatore di immagini o un browser.
+Su Windows e su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il file manager, un visualizzatore di immagini o un browser.
 
 - Comincia a trascinare da una miniatura o dal suo nome, come sopra, ed esci dalla finestra tenendo premuto il tasto: da lì continua l'altro programma. Lascia sopra di esso.
 - L'altro programma riceve sempre una **copia**: gli originali restano dove sono, anche se lasci su una cartella del file manager sullo stesso disco.
 - Escono solo file e cartelle del computer: quelli dei suoi dischi, e quelli di una cartella di rete aperta dal file manager. Da un telefono o da un server, l'etichetta accanto al puntatore e la barra di stato lo dicono: copiali prima sul computer, poi trascinali da lì.
-- Riportato sopra la finestra di EyeCanSee, torna un trascinamento di EyeCanSee: lascia su una cartella per spostare o copiare lì, come sopra, oppure esci di nuovo dalla finestra verso un altro programma. **Ctrl** e **Maiusc** contano quando lasci; fino ad allora l'etichetta dice cosa succede senza tasti.
-- Su X11 e su Windows il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
+- Su Wayland, riportato sopra la finestra di EyeCanSee, torna un trascinamento di EyeCanSee: lascia su una cartella per spostare o copiare lì, come sopra, oppure esci di nuovo dalla finestra verso un altro programma. **Ctrl** e **Maiusc** contano quando lasci; fino ad allora l'etichetta dice cosa succede senza tasti. Su Windows resta il trascinamento degli altri programmi: lasciato sopra EyeCanSee, non succede niente.
+- Su X11 il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
 
 ## Che cosa vedi
 
