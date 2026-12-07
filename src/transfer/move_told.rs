@@ -63,3 +63,33 @@ fn mnt_c_no_folder_made_before_a_move_not_told() {
     assert_eq!(r, Err(("error-move-not-told", "sub".to_string())));
     assert_eq!(there, ["sub"], "a folder made before the check");
 }
+
+/// A move onto an item of the same name, between two sources whose real places cannot be compared
+/// (here two local ones with the comparison off, as a server through SFTP and through FTP), of a
+/// file whose name is too long for its hidden name whole (240 bytes; `trash::moving_name` cuts
+/// it). Put aside under a cut name, it could not be given its name back by a listing while aside
+/// (`Store::recover` finds the original of a cut name only by the names there): it is never put
+/// aside, and the move stops with `error-move-not-told`, the file as it was (Piero, 7/12).
+#[test]
+fn mnt_long_name_not_put_aside() {
+    let dir = std::env::temp_dir().join(format!("eyecansee-mnt-long-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Photos")).unwrap();
+    let long = format!("{}.jpg", "a".repeat(236));
+    assert_eq!(long.len(), 240);
+    std::fs::write(dir.join("Photos").join(&long), b"the only copy").unwrap();
+    let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+    let path = format!("Photos/{long}");
+    let clip = Clip { op: op.clone(), base: "test-sftp://box/".into(), paths: vec![path.clone()], cut: true, text: String::new() };
+    let replace = HashMap::from([(path, Choice::Replace)]);
+    COMPARE_PLACES.with(|c| c.set(false));
+    let (gone, r) = tokio::runtime::Runtime::new().unwrap().block_on(run(&clip, &op, "test-ftp://box/", "Photos/", &replace, &Progress::default()));
+    COMPARE_PLACES.with(|c| c.set(true));
+    let kept = std::fs::read(dir.join("Photos").join(&long)).ok();
+    let names: Vec<String> = std::fs::read_dir(dir.join("Photos")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(r, Err(("error-move-not-told", long.clone())));
+    assert!(gone.is_empty(), "{gone:?}");
+    assert_eq!(kept.as_deref(), Some(&b"the only copy"[..]));
+    assert_eq!(names, [long]);
+}

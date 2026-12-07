@@ -87,6 +87,14 @@ pub fn moving_name(path: &str) -> String {
     format!("{}{}", parent(path), hidden(name(path), MOVING))
 }
 
+/// Whether the hidden name an original `name` of a move steps aside under (`moving_name`) holds
+/// the whole of it: at most 237 bytes. Over that it is cut, and a listing gives such an original
+/// its name back only by the names there (`owner`), never while it is aside: a move does not put
+/// it aside (`transfer::originals`, Piero, 7/12).
+pub fn moving_name_whole(name: &str) -> bool {
+    1 + name.len() + MOVING.len() <= NAME_MAX
+}
+
 /// Whether a folder's name is that of a folder a move put aside (`moving_name`): the only hidden
 /// folder `Store::recover` puts back.
 pub fn moved_aside(name: &str) -> bool {

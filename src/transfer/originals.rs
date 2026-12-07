@@ -96,8 +96,13 @@ pub(super) async fn not_the_same(from: &Store, src: &str, to: &Store, dest: &str
 /// `not_the_same`, the original held. Each rename checked on the names of its folder (`renamed`):
 /// one made whose answer was lost goes on; an original that may be left under its hidden name is
 /// remembered, for the next listing of its folder to give its name back (`Store::left_aside`).
+/// One whose name is too long for its hidden name whole is not put aside: the move stops.
 async fn aside_and_back(from: &Store, src: &str, to: &Store, dest: &str) -> Result<(), Error> {
     let own = name(src);
+    if !crate::trash::moving_name_whole(own) {
+        log!("move: {src:?} not put aside to tell it from {dest:?}: its name too long for a hidden name whole");
+        return Err(("error-move-not-told", own.to_string()));
+    }
     let hidden = crate::trash::moving_name(src);
     let aside = match renamed(from, src, name(&hidden)).await {
         Ok(aside) => aside,
