@@ -117,7 +117,10 @@ pub(crate) fn read(path: &Path) -> Result<Target, String> {
         let name = name.map_err(err)?;
         let parsed = name.to_string().map_err(|e| e.to_string());
         CoTaskMemFree(Some(name.0 as _));
-        // [Unverified] The parsing name of an app in AppsFolder: "<AppsFolder's id>\<AUMID>".
+        // The parsing name of an app in AppsFolder ends with "\<AUMID>": tried with a signed Store
+        // package in the Windows VM on 22/11/2026, where the Tools menu read the shortcut back as
+        // this copy's ("PierluigiMontinaro.EyeCanSee_r68ymzpzys2m8!EyeCanSee"). What comes before
+        // the last "\" was not looked at: only the end is used.
         let parsed = parsed?;
         let aumid = parsed.rsplit('\\').next().filter(|a| a.contains('!')).ok_or_else(|| format!("not an app: {parsed}"))?;
         Ok(Target::App(aumid.to_string()))
@@ -133,8 +136,10 @@ pub(crate) fn write(path: &Path, spec: &Spec) -> Result<(), String> {
         match &spec.target {
             Target::Exe(program) => link.SetPath(PCWSTR(w(program.as_os_str()).as_ptr())).map_err(err)?,
             Target::Script(_) | Target::Unread => return Err("a script is written as PowerShell with its arguments".into()),
-            // [Unverified] The shell item of the app, as the icon dragged from Start has it; the
-            // fallback, if the VM says no: `explorer.exe shell:AppsFolder\<AUMID>` with our icon.
+            // The shell item of the app, with no path: tried with a signed Store package in the
+            // Windows VM on 22/11/2026 (the shortcut written, read back and started by a double
+            // click) and on 6/12/2026 (the one of the first start opens the Store app). Not
+            // compared with a shortcut dragged from Start.
             Target::App(aumid) => {
                 let item = HSTRING::from(format!(r"shell:AppsFolder\{aumid}"));
                 let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
