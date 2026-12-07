@@ -22,7 +22,7 @@ Choose **File > Server manager…** (![Server manager…](icon://server)). If th
 - **Delete**: asks "Delete … from the saved servers?" in place of the buttons; **Delete** removes it, **Cancel** keeps it.
 - **Close** (or **Esc**): closes the window.
 
-While the fields of a new master password are open (**Set a master password…** or **Change the master password…**), **Save and connect** and **Save** are greyed out: save or cancel the new master password first.
+While the fields of a new master password are open (**Set a master password…** or **Change the master password…**), **Save and connect**, **Save** and **Delete** are greyed out: save or cancel the new master password first.
 
 ## How a saved server logs in
 

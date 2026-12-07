@@ -20,6 +20,15 @@ pub(crate) fn can_save(f: &AddressForm) -> Result<(), Option<&'static str>> {
     f.saved().map(|_| ()).ok_or(None)
 }
 
+/// Delete, as `can_save`: greyed out with the same text while the fields of a new master password
+/// are open (Piero, 7/12), without one while no server is chosen.
+pub(crate) fn can_delete(f: &AddressForm) -> Result<(), Option<&'static str>> {
+    if matches!(f.master, Change::New { .. }) {
+        return Err(Some("srv-master-first"));
+    }
+    f.chosen.map(|_| ()).ok_or(None)
+}
+
 impl App {
     /// The server manager (File > Server manager, Edit… of a saved server in the panel, a saved
     /// key that does not open), `prepare`d (a server chosen, the key's problem); first the master
@@ -131,26 +140,25 @@ impl App {
     fn server_buttons(&self, ui: &mut egui::Ui, f: &mut AddressForm, mut close: bool) -> (bool, Option<String>) {
         let t = |id| self.i18n.t(id);
         let mut connect = None;
-        let save = can_save(f);
-        let why = save.err().flatten().map(t);
-        let button = |ui: &mut egui::Ui, label: String| {
-            let r = ui.add_enabled(save.is_ok(), egui::Button::new(label));
-            match &why {
-                Some(why) => r.on_disabled_hover_text(why),
-                None => r,
+        let (save, delete) = (can_save(f), can_delete(f));
+        let button = |ui: &mut egui::Ui, label: String, can: Result<(), Option<&'static str>>| {
+            let r = ui.add_enabled(can.is_ok(), egui::Button::new(label));
+            match can {
+                Err(Some(why)) => r.on_disabled_hover_text(t(why)),
+                _ => r,
             }
         };
         ui.horizontal(|ui| {
-            if button(ui, t("srv-connect")).clicked() {
+            if button(ui, t("srv-connect"), save).clicked() {
                 log!("server manager: save and connect");
                 f.store();
                 connect = f.chosen.and_then(|i| f.servers.get(i)).and_then(|s| s.address()).filter(|_| f.error.is_none());
             }
-            if button(ui, t("srv-save")).clicked() {
+            if button(ui, t("srv-save"), save).clicked() {
                 log!("server manager: save");
                 f.store();
             }
-            if ui.add_enabled(f.chosen.is_some(), egui::Button::new(t("srv-delete"))).clicked() {
+            if button(ui, t("srv-delete"), delete).clicked() {
                 // One question at a time: they share the keys of the window.
                 f.deleting = true;
                 if f.master == Change::Remove {
@@ -237,7 +245,8 @@ mod tests {
         h.painted.iter().find(|(s, _)| s == label).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{label:?} not painted"))
     }
 
-    /// Save and Save and connect, from the fields of the server and of a new master password.
+    /// Save and Save and connect, from the fields of the server and of a new master password;
+    /// Delete, from the server chosen and the fields of a new master password.
     #[test]
     fn save_greyed_out_while_a_new_master_password_is_typed() {
         let server = AddressForm { host: "nas.invalid".into(), ..Default::default() };
@@ -254,15 +263,21 @@ mod tests {
             let f = if filled { AddressForm { master: master.clone(), ..server.clone() } } else { AddressForm { master: master.clone(), ..Default::default() } };
             assert_eq!(super::can_save(&f), want, "server filled in {filled}");
         }
+        let chosen = AddressForm { chosen: Some(0), ..Default::default() };
+        let typing = Change::New { first: String::new(), again: String::new() };
+        for (master, chosen, want) in [(Change::None, &chosen, Ok(())), (Change::Remove, &chosen, Ok(())), (Change::None, &AddressForm::default(), Err(None)), (typing.clone(), &chosen, Err(Some("srv-master-first"))), (typing, &AddressForm::default(), Err(Some("srv-master-first")))] {
+            let f = AddressForm { master, ..chosen.clone() };
+            assert_eq!(super::can_delete(&f), want, "chosen {:?}", f.chosen);
+        }
     }
 
-    /// Piero, 7/12 (P26): the fields of a new master password open, Save and Save and connect of
-    /// the servers are greyed out, say why under the pointer, and save nothing; the new password
-    /// stays typed. Cancelled, Save saves again.
+    /// Piero, 7/12 (P26): the fields of a new master password open, Save, Save and connect and
+    /// Delete of the servers are greyed out, say why under the pointer, and save or delete nothing;
+    /// the new password stays typed. Cancelled, Save saves again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn save_and_connect_wait_for_the_new_master_password() {
-        if own_folder("server_manager::tests::save_and_connect_wait_for_the_new_master_password") {
+    fn server_buttons_wait_for_the_new_master_password() {
+        if own_folder("server_manager::tests::server_buttons_wait_for_the_new_master_password") {
             return;
         }
         let mut h = manager("srv-grey");
@@ -278,13 +293,17 @@ mod tests {
             h.frame(Vec::new());
         }
         let t = |h: &Harness, id: &str| h.app.i18n.t(id);
-        let (save, connect, why) = (t(&h, "srv-save"), t(&h, "srv-connect"), t(&h, "srv-master-first"));
-        for label in [&save, &connect] {
+        let (save, connect, delete, why) = (t(&h, "srv-save"), t(&h, "srv-connect"), t(&h, "srv-delete"), t(&h, "srv-master-first"));
+        for label in [&save, &connect, &delete] {
             let at = button_at(&h, label);
+            // The pointer away first: the tooltip of the button before could cover this one.
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            h.frame(Vec::new());
             h.click(at);
             assert!(h.app.server_manager.is_some(), "{label}: the window closed");
             assert!(form(&h).master == typed, "{label}: the new master password went");
             assert_eq!(form(&h).servers[0].name, "nas", "{label}: the server was saved");
+            assert!(!form(&h).deleting && form(&h).servers.len() == 1, "{label}: Delete asked, or the server deleted");
             // egui shows no tooltip right after a click: the pointer out and back, then still.
             h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
             h.frame(vec![egui::Event::PointerMoved(at)]);

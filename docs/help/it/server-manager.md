@@ -22,7 +22,7 @@ Scegli **File > Gestione server…** (![Gestione server…](icon://server)). Se 
 - **Elimina**: chiede "Eliminare … dai server salvati?" al posto dei pulsanti; **Elimina** lo toglie, **Annulla** lo tiene.
 - **Chiudi** (o **Esc**): chiude la finestra.
 
-Mentre i campi di una nuova password principale sono aperti (**Imposta una password principale…** o **Cambia la password principale…**), **Salva e connetti** e **Salva** sono grigi: prima salva o annulla la nuova password principale.
+Mentre i campi di una nuova password principale sono aperti (**Imposta una password principale…** o **Cambia la password principale…**), **Salva e connetti**, **Salva** ed **Elimina** sono grigi: prima salva o annulla la nuova password principale.
 
 ## Come entra un server salvato
 
