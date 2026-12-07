@@ -47,6 +47,17 @@ fn alone_with(file: &File) -> bool {
     alone
 }
 
+/// This window's name among the others, new at each start: a pid is not one (every Flatpak
+/// sandbox has its own numbers), and a window closed by force leaves its name in files.
+pub(crate) fn id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        // Keys seeded from the system's random source, new for each `RandomState`.
+        format!("{:016x}", std::hash::RandomState::new().build_hasher().finish())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     /// Two windows: neither is alone while the other holds the lock; once it is gone, the one

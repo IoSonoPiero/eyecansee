@@ -10,6 +10,9 @@
 //! when EyeCanSee writes to that file. They stay after EyeCanSee is closed, within the space chosen
 //! in Options (`Settings::copies_bytes`), the least recently opened going first; the ones open now
 //! and around them stay over it while they are open. Options > Thumbnails empties them.
+//! More than one window (#130): each window reads the index again before each change, under a
+//! lock, and writes it with its change; each marks in it the copies it has open (`held`), which
+//! the others never remove to fit the space.
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -39,6 +42,9 @@ struct Entry {
     /// same file. No date: never opened from the copy again (only the saves of this session read it).
     size: u64,
     modified: String,
+    /// The windows that have it among the ones open now (`other_windows::id`, #130).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    held: Vec<String>,
 }
 
 struct Copy {
@@ -55,6 +61,8 @@ struct Copies {
     dir: PathBuf,
     list: Vec<Copy>,
     limit: u64,
+    /// This window (`other_windows::id`).
+    me: String,
 }
 
 static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
@@ -62,13 +70,21 @@ static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
 /// Space for the copies until Options says (`set_limit`): 2 GB.
 const LIMIT: u64 = 2 << 30;
 
-/// `f` on the copies, read from their folder at the first call; `None` without a cache folder.
+/// The lock of the index, beside it: one window at a time reads and writes it (#130).
+const LOCK: &str = "copies.lock";
+
+/// `f` on the copies, read from their folder at the first call, then the index read again as the
+/// other windows left it, all under its lock (#130); `None` without a cache folder.
 fn with<R>(f: impl FnOnce(&mut Copies) -> R) -> Option<R> {
     let mut copies = COPIES.lock().unwrap();
     if copies.is_none() {
         *copies = Some(Copies::open(folder()?, LIMIT));
     }
-    copies.as_mut().map(f)
+    let copies = copies.as_mut()?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(copies.dir.join(LOCK));
+    let _locked = lock.as_ref().ok().filter(|f| f.lock().is_ok());
+    copies.sync();
+    Some(f(copies))
 }
 
 /// Which copy is `path` of `op`: `None` on this computer's disks, where reading again costs
@@ -118,7 +134,53 @@ impl Copies {
         let entries: Vec<Entry> = std::fs::read(dir.join(INDEX)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let whole = |e: &Entry| std::fs::metadata(dir.join(&e.name)).is_ok_and(|m| m.len() == e.len);
         let list = entries.into_iter().filter(whole).map(|entry| Copy { entry, checked: false, owner: None }).collect();
-        Copies { dir, list, limit }
+        Copies { dir, list, limit, me: crate::other_windows::id().to_string() }
+    }
+
+    /// The list as the index has it now: another window may have changed it (#130). What this
+    /// window knows of each copy (checked, its phone or server) stays; a copy no longer in the
+    /// index was removed by the other window. An index that cannot be read leaves the list as it is.
+    fn sync(&mut self) {
+        let entries: Vec<Entry> = match std::fs::read(self.dir.join(INDEX)) {
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(entries) => entries,
+                Err(_) => return,
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => return,
+        };
+        let mut known = std::mem::take(&mut self.list);
+        self.list = entries
+            .into_iter()
+            .map(|entry| match known.iter().position(|c| c.entry.key == entry.key && c.entry.name == entry.name) {
+                Some(at) => {
+                    let c = known.swap_remove(at);
+                    Copy { entry, checked: c.checked, owner: c.owner }
+                }
+                None => Copy { entry, checked: false, owner: None },
+            })
+            .collect();
+    }
+
+    /// This window holds the `OPEN` copies it opened most recently, and no others (#130).
+    fn hold_recent(&mut self) {
+        let mut n = 0;
+        for c in self.list.iter_mut().rev() {
+            let held = c.entry.held.contains(&self.me);
+            if c.checked && n < OPEN {
+                n += 1;
+                if !held {
+                    c.entry.held.push(self.me.clone());
+                }
+            } else if held {
+                c.entry.held.retain(|h| *h != self.me);
+            }
+        }
+    }
+
+    /// Held by a window, this one or another: not removed to fit the space.
+    fn held(&self, at: usize) -> bool {
+        !self.list[at].entry.held.is_empty()
     }
 
     fn save(&self) {
@@ -140,17 +202,23 @@ impl Copies {
 
     /// The least recently opened go until the copies fit the space, except the `open` most
     /// recent ones; first any larger than the space.
+    /// Those a window holds stay (#130): its `OPEN` most recent, over the space while it is open.
     fn trim(&mut self, open: usize) {
         // One larger than the whole space would take every other along: it goes alone.
         for at in (0..self.list.len().saturating_sub(open)).rev() {
-            if self.list[at].entry.len > self.limit {
+            if self.list[at].entry.len > self.limit && !self.held(at) {
                 self.remove(at);
             }
         }
         let mut total: u64 = self.list.iter().map(|c| c.entry.len).sum();
-        while total > self.limit && self.list.len() > open {
-            total -= self.list[0].entry.len;
-            self.remove(0);
+        let mut at = 0;
+        while total > self.limit && at < self.list.len().saturating_sub(open) {
+            if self.held(at) {
+                at += 1;
+                continue;
+            }
+            total -= self.list[at].entry.len;
+            self.remove(at);
         }
     }
 
@@ -176,8 +244,9 @@ impl Copies {
         self.forget(&key);
         // Listed with another size, the file changed between the listing and the read.
         let modified = listed.filter(|f| f.size == len).map(|f| f.modified.clone()).unwrap_or_default();
-        let entry = Entry { key, name, sha, len, size: len, modified };
+        let entry = Entry { key, name, sha, len, size: len, modified, held: Vec::new() };
         self.list.push(Copy { entry, checked: true, owner });
+        self.hold_recent();
         self.trim(OPEN);
         self.save();
     }
@@ -202,20 +271,26 @@ impl Copies {
         let mut c = self.list.remove(at);
         (c.checked, c.owner) = (true, owner);
         self.list.push(c);
+        self.hold_recent();
         self.save();
     }
 
     /// At start: the copies without a date, and the files of the folder not in the list (left by a
     /// copy of EyeCanSee closed by force, or by a version before 0.79), removed. Not fitted to the
     /// space yet: Options are read after (`set_limit`); the next copy and the exit fit them.
+    /// Run only with no other window open (`other_windows::alone`): what windows closed by force
+    /// held is let go.
     fn tidy(&mut self) {
+        for c in &mut self.list {
+            c.entry.held.clear();
+        }
         self.drop_undated();
         let names: std::collections::HashSet<&str> = self.list.iter().map(|c| c.entry.name.as_str()).collect();
         if let Ok(read) = std::fs::read_dir(&self.dir) {
             for e in read.flatten() {
                 let name = e.file_name();
                 let name = name.to_string_lossy();
-                if name != INDEX && !names.contains(name.as_ref()) {
+                if name != INDEX && name != LOCK && !names.contains(name.as_ref()) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -224,8 +299,11 @@ impl Copies {
     }
 
     /// At exit: the copies that can never be opened again removed, and the ones open now fit the
-    /// space too.
+    /// space too; those another window holds stay, and this one lets its own go (#130).
     fn close(&mut self) {
+        for c in &mut self.list {
+            c.entry.held.retain(|h| *h != self.me);
+        }
         self.drop_undated();
         self.trim(0);
         self.save();
@@ -235,7 +313,9 @@ impl Copies {
     fn drop_undated(&mut self) {
         let mut at = 0;
         while at < self.list.len() {
-            if self.list[at].entry.modified.is_empty() {
+            // One another window holds is still read by its saves (#130; at exit this window has
+            // let its own go).
+            if self.list[at].entry.modified.is_empty() && !self.held(at) {
                 self.remove(at);
             } else {
                 at += 1;
@@ -533,6 +613,39 @@ mod tests {
         c.opened(&key2, None);
         assert_eq!(keys(&c), [file(3).0, key1, key2], "not the most recent");
         assert!(c.list[1].checked && c.list[2].checked, "a copy opened not checked: its save downloads it again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #130: two windows on the same copies. Each reads the index again before a change, so
+    /// neither undoes the other's; the copies one has open stay while the other fits the space,
+    /// and go once it has closed.
+    #[test]
+    fn two_windows_share_the_copies() {
+        let mut a = copies("two-windows", 25);
+        let dir = a.dir.clone();
+        let mut b = Copies::open(dir.clone(), 25);
+        b.me = "other window".into();
+        let (key1, f1) = file(1);
+        a.keep(key1.clone(), &[1; 10], Some(&f1), None);
+        b.sync();
+        for n in 2..=OPEN as u8 + 3 {
+            let (key, f) = file(n);
+            b.keep(key, &[n; 10], Some(&f), None);
+        }
+        a.sync();
+        assert!(keys(&a).contains(&key1), "the copy open in the other window removed to fit the space");
+        assert_eq!(keys(&a).len(), OPEN + 1, "{:?}", keys(&a));
+        // Over the space while both are open: each keeps what it has open.
+        let (key9, f9) = file(90);
+        a.keep(key9.clone(), &[9; 10], Some(&f9), None);
+        b.sync();
+        assert!(keys(&b).contains(&key9), "a copy kept by the other window lost from the index");
+        a.close();
+        b.sync();
+        b.close();
+        let mut again = Copies::open(dir.clone(), 25);
+        again.sync();
+        assert_eq!(keys(&again).len(), 2, "not within the space once both closed: {:?}", keys(&again));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
