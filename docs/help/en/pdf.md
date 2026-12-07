@@ -14,7 +14,7 @@ Double-click a PDF, or select it and press **Enter**. It opens with its pages as
 | Down, Up | Scroll a little |
 | Page Down, Page Up | The start of the next, the previous page |
 | Home, End | The first, the last page |
-| **Ctrl** + mouse wheel, pinch on a touchpad | Zoom in and out around the pointer |
+| **Ctrl** + mouse wheel | Zoom in and out around the pointer |
 | + and − | Zoom in and out around the middle of the window |
 | 0 | Back to the zoom it opens at |
 | 1 | 100%: the page at its real size |

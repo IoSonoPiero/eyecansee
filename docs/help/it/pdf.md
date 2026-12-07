@@ -14,7 +14,7 @@ Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le 
 | Giù, Su | Scorrono di poco |
 | Pag↓, Pag↑ | L'inizio della pagina successiva, della precedente |
 | Inizio, Fine | La prima, l'ultima pagina |
-| **Ctrl** + rotellina, pizzico sul touchpad | Ingrandire e rimpicciolire attorno al puntatore |
+| **Ctrl** + rotellina | Ingrandire e rimpicciolire attorno al puntatore |
 | + e − | Ingrandire e rimpicciolire attorno al centro della finestra |
 | 0 | Torna allo zoom di apertura |
 | 1 | 100%: la pagina alla sua misura vera |
