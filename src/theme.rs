@@ -289,6 +289,7 @@ pub fn on_dark(ui: &mut egui::Ui) {
 /// edge, the thumb, the thumb under the pointer and while dragged. Track and edge as the dark
 /// theme's buttons, the thumb as its weak text, lighter as its text and white: the grey thumb of a
 /// few pixels on an almost black track was not seen (Piero, 7/12).
+#[cfg(feature = "pdf")]
 pub fn viewer_bar() -> [Color32; 5] {
     let v = dark();
     let w = &v.widgets;
