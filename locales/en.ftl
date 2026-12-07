@@ -2657,7 +2657,7 @@ frames-page = Page { $n } / { $total }
 frames-page-prev = Previous page (Page Up)
 frames-page-next = Next page (Page Down)
 status-page-mm = { $w } × { $h } mm
-frames-too-large = Too large to play here: only the first image is shown
+frames-too-large = Too large to play here: only the first frame is shown
 motion-play = Play motion (Space)
 
 ## Tips at startup (issue #113)

@@ -2670,7 +2670,7 @@ frames-page = Pagina { $n } / { $total }
 frames-page-prev = Pagina precedente (Pag↑)
 frames-page-next = Pagina successiva (Pag↓)
 status-page-mm = { $w } × { $h } mm
-frames-too-large = Troppo grande da riprodurre qui: si vede solo la prima immagine
+frames-too-large = Troppo grande da riprodurre qui: si vede solo il primo fotogramma
 motion-play = Riproduci il movimento (Spazio)
 
 ## Suggerimenti all'avvio (issue #113)
