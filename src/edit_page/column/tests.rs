@@ -20,6 +20,18 @@ fn place_checked_at_the_opening() {
     assert_eq!(opened(ToolsPlace::Attached, area), ToolsPlace::Attached);
 }
 
+/// The saved place is checked once the panel is measured and has room; attached, at once. Too low
+/// for the panel, or not measured yet, it waits: the place below a low editor is kept.
+#[test]
+fn place_checked_when_the_panel_has_room() {
+    let (size, area, low) = (vec2(90.0, 406.0), vec2(1000.0, 700.0), vec2(1000.0, 220.0));
+    let below = ToolsPlace::Detached([500.0, 300.0]);
+    assert!(checked_now(below, size, area));
+    assert!(!checked_now(below, size, low), "too low: the place kept");
+    assert!(!checked_now(below, Vec2::ZERO, area), "not measured yet");
+    assert!(checked_now(ToolsPlace::Attached, Vec2::ZERO, low));
+}
+
 /// The column always inside the area: moved in from every side, at the top left when it is
 /// larger than the area.
 #[test]
@@ -352,4 +364,69 @@ fn a_low_editor_opens_with_the_detached_tools_attached() {
     let g = grip(&h);
     click(&mut h, pos2(g.right() + 16.0, g.center().y));
     assert_eq!((h.app.settings.edit_tools, saved().edit_tools), (ToolsPlace::Attached, ToolsPlace::Attached));
+}
+
+/// #423 (Piero, 7/12, 17:29: the place saved does not change): the editor closed with the panel in
+/// the bottom right corner and opened again in a window too low for it, its place below the
+/// picture's area there: the column attached, the place kept; the window tall again: the panel
+/// back at its place, whole. The same opened for the first time in a low window. In a tall window a
+/// place out of the editor still attaches the column (BS1).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_low_editor_keeps_a_place_below_it() {
+    if own_folder("edit_page::column::tests::a_low_editor_keeps_a_place_below_it") {
+        return;
+    }
+    let mut h = Harness::new(&white("column-low-reopen"));
+    editor(&mut h, "a.png", Tool::Draw(Kind::Arrow));
+    h.frame(Vec::new());
+    let from = grip(&h).center();
+    let to = h.size.to_pos2() - vec2(2.0, 2.0);
+    drag(&mut h, from, to);
+    let before = whole(&h, "bottom right");
+    let place = h.app.settings.edit_tools;
+    h.app.editor = None;
+    h.frame(Vec::new());
+    h.size = vec2(1280.0, 320.0);
+    h.frame(Vec::new());
+    editor(&mut h, "a.png", Tool::Draw(Kind::Arrow));
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let ToolsPlace::Detached([_, y]) = place else { panic!("{place:?}") };
+    assert!(y > stage(&h).height(), "the place {place:?} not below the low editor {:?}", stage(&h));
+    attached(&h, "opened again in a low window");
+    assert_eq!((h.app.settings.edit_tools, saved().edit_tools), (place, place), "the place kept");
+    h.size = vec2(1280.0, 800.0);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let after = whole(&h, "tall again");
+    assert!((after.min - before.min).length() < 1.0, "{before:?} came back at {after:?}");
+    assert_eq!((h.app.settings.edit_tools, saved().edit_tools), (place, place));
+    // Opened for the first time in a low window, the panel never measured.
+    let mut h = Harness::new(&white("column-low-first"));
+    h.size = vec2(1280.0, 320.0);
+    h.app.settings.edit_tools = place;
+    editor(&mut h, "a.png", Tool::Draw(Kind::Arrow));
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    attached(&h, "opened low for the first time");
+    assert_eq!(h.app.settings.edit_tools, place, "the place kept, never measured");
+    h.size = vec2(1280.0, 800.0);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let first = whole(&h, "tall, after a first opening low");
+    assert!((first.min - before.min).length() < 1.0, "{before:?} came at {first:?}");
+    // BS1 still: in a window with room, a place out of the editor attaches the column.
+    let mut h = Harness::new(&white("column-out-tall"));
+    h.app.settings.edit_tools = ToolsPlace::Detached([1190.0, 900.0]);
+    editor(&mut h, "a.png", Tool::Draw(Kind::Arrow));
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    attached(&h, "a place out of a tall editor");
+    assert_eq!(h.app.settings.edit_tools, ToolsPlace::Attached);
 }

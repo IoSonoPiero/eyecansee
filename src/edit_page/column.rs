@@ -34,7 +34,8 @@ const PALETTE: &str = "edit-tools-palette";
 pub(super) struct Drag {
     /// The pointer from the column's top left corner, while its grip is held.
     grab: Option<Vec2>,
-    /// The saved place was checked against the picture's area (`opened`), in the first frame.
+    /// The saved place was checked against the picture's area (`opened`), in the first frame
+    /// with room for the panel (`checked_now`).
     checked: bool,
     /// The detached panel has no room in the editor in this frame (`has_room`): the column is
     /// shown attached in its place.
@@ -51,6 +52,15 @@ pub(super) fn opened(place: ToolsPlace, area: Vec2) -> ToolsPlace {
         ToolsPlace::Detached([x, y]) if (0.0..area.x).contains(&x) && (0.0..area.y).contains(&y) => place,
         _ => ToolsPlace::Attached,
     }
+}
+
+/// The saved place is checked (`opened`) now, the panel `size` large (zero: not measured yet) and
+/// the picture's area `area` large: attached, there is nothing to check; detached, only once the
+/// panel is measured and has room. In an editor too low for it the panel is shown attached and its
+/// place is kept as saved, even below the area (Piero, 7/12, 17:29), and checked when the room is
+/// back.
+pub(super) fn checked_now(place: ToolsPlace, size: Vec2, area: Vec2) -> bool {
+    place == ToolsPlace::Attached || (size != Vec2::ZERO && has_room(size, area))
 }
 
 /// The top left corner of a column `size` large wanted at `at` in an area `area` large, moved so
@@ -103,15 +113,17 @@ pub(super) fn grip_id() -> Id {
 }
 
 impl App {
-    /// Before the picture takes the rest of the page: in the first frame the saved place checked
-    /// against the room there (`area`); the column attached on the left when it is, or when the
+    /// Before the picture takes the rest of the page: the saved place checked against the room
+    /// there (`area`) once (`checked_now`); the column attached on the left when it is, or when the
     /// detached panel has no room there: then `true`.
     pub(super) fn tools_column(&mut self, ui: &mut egui::Ui, w: &mut Window) -> bool {
         let area = ui.available_rect_before_wrap().size();
-        if !std::mem::replace(&mut w.column.checked, true) {
+        let size = palette_size(ui.ctx());
+        if !w.column.checked && checked_now(self.settings.edit_tools, size, area) {
+            w.column.checked = true;
             self.settings.edit_tools = opened(self.settings.edit_tools, area);
         }
-        w.column.low = !has_room(palette_size(ui.ctx()), area);
+        w.column.low = !has_room(size, area);
         let detached = self.settings.edit_tools != ToolsPlace::Attached;
         if detached && !w.column.low {
             return false;
