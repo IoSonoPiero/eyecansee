@@ -30,6 +30,12 @@ impl Wait {
         Wait { start: Instant::now(), limit: limit(secs) }
     }
 
+    /// The limit is past: for a loop that ends there and leaves the asserts after it to say what
+    /// was not reached (and print what was seen), instead of failing at once as `check` does.
+    pub(crate) fn over(&self) -> bool {
+        self.start.elapsed() >= self.limit
+    }
+
     /// Fails the test, saying `what` was not reached, once the limit is past.
     #[track_caller]
     pub(crate) fn check(&self, what: impl FnOnce() -> String) {
@@ -41,7 +47,9 @@ impl Wait {
 #[test]
 fn the_limit_is_kept() {
     Wait::new().check(|| "in time".into());
+    assert!(!Wait::new().over());
     let late = Wait { start: Instant::now() - limit(SECS), limit: limit(SECS) };
+    assert!(late.over());
     let failed = std::panic::catch_unwind(|| late.check(|| "late".into())).unwrap_err();
     assert!(failed.downcast_ref::<String>().is_some_and(|m| m.ends_with(": late")), "{failed:?}");
 }

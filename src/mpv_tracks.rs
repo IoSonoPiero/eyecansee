@@ -130,6 +130,7 @@ mod tests {
     use super::Choice;
     use crate::mpv::Input;
     use crate::mpv_player::Player;
+    use crate::test_wait::Wait;
     use crate::subtitle_files::Beside;
     use crate::video_tracks::{Kind, Remembered};
 
@@ -193,8 +194,8 @@ mod tests {
         let p = opened(&file, Choice { app: "it".into(), ..Default::default() });
         let at = |p: &Player, time: f64| {
             p.seek(time, true);
-            let t = Instant::now();
-            while (p.seeking() || (p.position() - time).abs() > 0.2) && t.elapsed() < Duration::from_secs(10) {
+            let wait = Wait::new();
+            while (p.seeking() || (p.position() - time).abs() > 0.2) && !wait.over() {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
@@ -230,8 +231,8 @@ mod tests {
 
     /// `p` once its file is loaded and its first frame shown, paused.
     fn settled(p: Player) -> Player {
-        let t = Instant::now();
-        while (p.tracks().is_empty() || p.video_size().is_none()) && t.elapsed() < Duration::from_secs(10) {
+        let wait = Wait::new();
+        while (p.tracks().is_empty() || p.video_size().is_none()) && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         p.pause();

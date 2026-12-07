@@ -929,7 +929,7 @@ mod tests {
     #[test]
     fn closing_lets_a_read_under_way_end() {
         use std::sync::atomic::AtomicBool;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         /// Raises its second flag when dropped before the first is raised: let go half way.
         struct Under(Arc<AtomicBool>, Arc<AtomicBool>);
         impl Drop for Under {
@@ -970,8 +970,8 @@ mod tests {
         assert_eq!(r, Err(said(("error-cancelled", String::new()))));
         assert!(!ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed), "the read ended or was let go at the close");
         release.notify_one();
-        let t = Instant::now();
-        while !ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(10) {
+        let wait = crate::test_wait::Wait::new();
+        while !ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed) && !wait.over() {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!dropped.load(Ordering::Relaxed), "the read was let go half way at the close");

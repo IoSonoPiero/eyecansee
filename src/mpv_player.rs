@@ -717,6 +717,7 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_wait::Wait;
 
     /// A stream whose reads wait until `release` (its `cancel` too) or `limit`: a phone or a
     /// server that stops answering, with no data and no error.
@@ -778,8 +779,8 @@ mod tests {
         }
         let said_at = t.elapsed();
         stuck.release();
-        let r = Instant::now();
-        while player.video_size().is_none() && r.elapsed() < Duration::from_secs(10) {
+        let (r, wait) = (Instant::now(), Wait::new());
+        while player.video_size().is_none() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         println!("stalled at 19 s: {at_19}; said stalled after {said_at:?}; after the answer: size {:?} in {:?}, stalled {}, error {:?}", player.video_size(), r.elapsed(), player.stalled(), player.error());
@@ -807,8 +808,8 @@ mod tests {
 
     /// The subtitle tracks of `p` and the one on, once its first frame is shown and its tracks set.
     fn subtitles_of(p: &Player) -> (Vec<Track>, Option<i64>) {
-        let t = Instant::now();
-        while (p.tracks().is_empty() || p.video_size().is_none()) && t.elapsed() < Duration::from_secs(10) {
+        let wait = Wait::new();
+        while (p.tracks().is_empty() || p.video_size().is_none()) && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         // mpv sets the tracks asked a moment after.
@@ -896,17 +897,17 @@ mod tests {
             return;
         }
         let file = || Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into());
-        // Each case waits for what it checks, 10 s at most (a fixed wait failed under load); what
-        // was seen is said when it does not come.
+        // Each case waits for what it checks, within `Wait`'s limit (a fixed wait failed under
+        // load); what was seen is said when it does not come.
         let reach = |p: &Player, what: &str, done: &dyn Fn(Place) -> bool| {
-            let t = Instant::now();
+            let wait = Wait::new();
             let mut seen = p.place();
-            while !done(seen) && t.elapsed() < Duration::from_secs(10) {
+            while !done(seen) && !wait.over() {
                 std::thread::sleep(Duration::from_millis(20));
                 seen = p.place();
             }
             if !done(seen) {
-                println!("{what}: not reached in 10 s, seen {seen:?}, size {:?}, error {:?}", p.video_size(), p.error());
+                println!("{what}: not reached in time, seen {seen:?}, size {:?}, error {:?}", p.video_size(), p.error());
             }
             seen
         };
@@ -920,8 +921,8 @@ mod tests {
         // The frames shown from the opening on, for a second after the first: all at 4.5 s, none
         // from 0:00 first.
         let p = open(Place { time: 4.5, paused: true, at_end: false });
-        let (t, mut times, mut first) = (Instant::now(), Vec::new(), None);
-        while first.is_none_or(|f: Instant| f.elapsed() < Duration::from_secs(1)) && t.elapsed() < Duration::from_secs(10) {
+        let (wait, mut times, mut first) = (Wait::new(), Vec::new(), None);
+        while first.is_none_or(|f: Instant| f.elapsed() < Duration::from_secs(1)) && !wait.over() {
             if let Some(size) = p.video_size() {
                 p.set_size(crate::mpv::fit(size, 200));
             }
@@ -978,8 +979,8 @@ mod tests {
         use crate::video_times::{chapter_after, chapter_before};
         let file = std::env::var("EYECANSEE_CHAPTERS").map(std::path::PathBuf::from).unwrap_or_else(|_| chaptered(27));
         let p = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
-        let t = Instant::now();
-        while p.chapters().is_empty() && t.elapsed() < Duration::from_secs(10) {
+        let wait = Wait::new();
+        while p.chapters().is_empty() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         let chapters = p.chapters();
@@ -989,8 +990,8 @@ mod tests {
         // Seeks one after the other, each waited for: where the player is once it is there.
         let land = |to: f64| {
             p.seek(to, true);
-            let t = Instant::now();
-            while (p.seeking() || (p.position() - to).abs() > 0.05) && t.elapsed() < Duration::from_secs(10) {
+            let wait = Wait::new();
+            while (p.seeking() || (p.position() - to).abs() > 0.05) && !wait.over() {
                 std::thread::sleep(Duration::from_millis(10));
             }
             p.position()
@@ -1040,9 +1041,9 @@ mod tests {
             let file = dir.join(name);
             std::fs::write(&file, data).unwrap();
             let p = Player::open(Input::File(file), 0, true, || {}).unwrap();
-            let t = Instant::now();
+            let wait = Wait::new();
             let mut raw = None;
-            while raw.is_none() && t.elapsed() < Duration::from_secs(10) {
+            while raw.is_none() && !wait.over() {
                 std::thread::sleep(Duration::from_millis(20));
                 raw = p.mpv.property::<f64>("duration", FORMAT_DOUBLE);
             }
@@ -1202,10 +1203,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(200));
-        let t = Instant::now();
+        let (t, wait) = (Instant::now(), Wait::new());
         drop(player);
         let closed = t.elapsed();
-        while stuck.returned.lock().unwrap().is_none() && t.elapsed() < Duration::from_secs(10) {
+        while stuck.returned.lock().unwrap().is_none() && !wait.over() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let read = stuck.returned.lock().unwrap().map(|r| r.duration_since(t));
