@@ -84,7 +84,7 @@ pub fn cascade(work: Area, from: Area, width: i32, height: i32, step: i32) -> Ar
 pub fn place(cc: &eframe::CreationContext) {
     use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::{HWND, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
 
     let Ok(RawWindowHandle::Win32(handle)) = cc.window_handle().map(|h| h.as_raw()) else {
@@ -106,9 +106,42 @@ pub fn place(cc: &eframe::CreationContext) {
             return;
         }
         let (work, now) = (area(info.rcWork), area(rect));
-        let to = fit(work, now.width(), now.height());
-        log!("window at start: {now:?} in work area {work:?} -> {to:?}");
+        // File > New window (#130): below and to the right of the window it comes from, when
+        // that is on this monitor (the same scale); otherwise centred.
+        let from = crate::new_window::from().and_then(parent).filter(|(from, _)| {
+            let r = RECT { left: from.left, top: from.top, right: from.right, bottom: from.bottom };
+            MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) == monitor
+        });
+        let to = match from {
+            Some((from, step)) => cascade(work, from, now.width(), now.height(), step),
+            None => fit(work, now.width(), now.height()),
+        };
+        log!("window at start: {now:?} in work area {work:?}, from {from:?} -> {to:?}");
         SetWindowPos(hwnd, std::ptr::null_mut(), to.left, to.top, to.width(), to.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/// File > New window (#130): where this window is, for the new one (`new_window::PARENT`).
+/// `None` when it is maximized or at full screen: the new one is then centred, as at any start.
+#[cfg(windows)]
+pub fn here(ctx: &eframe::egui::Context) -> Option<String> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsZoomed};
+
+    let filled = ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true));
+    let hwnd = crate::system_theme::caption::handle();
+    if filled || hwnd.is_null() {
+        return None;
+    }
+    // SAFETY: `hwnd` is this process's main window, alive while the app runs, on its thread;
+    // RECT is plain data.
+    unsafe {
+        let mut rect: RECT = std::mem::zeroed();
+        if IsZoomed(hwnd) != 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+            return None;
+        }
+        let from = Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+        Some(parent_text(from, step(ctx.native_pixels_per_point().unwrap_or(1.0))))
     }
 }
 

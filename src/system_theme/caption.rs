@@ -29,6 +29,11 @@ pub fn remember(cc: &eframe::CreationContext, dark: Option<bool>) {
     }
 }
 
+/// The main window, null before eframe has made it.
+pub fn handle() -> HWND {
+    WINDOW.load(Ordering::SeqCst) as HWND
+}
+
 fn set(hwnd: HWND, dark: bool) {
     let value: i32 = dark.into();
     // SAFETY: `hwnd` is the main window, alive while the app runs; the attribute takes a 4-byte

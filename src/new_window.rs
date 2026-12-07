@@ -147,6 +147,8 @@ impl crate::App {
     pub(crate) fn new_window(&self, ctx: &eframe::egui::Context) {
         let address = if self.loader.is_some() { self.display(&self.dir) } else { String::new() };
         log!("new window on {:?}", crate::address::without_password(&address));
+        #[cfg(windows)]
+        let parent = crate::window_place::here(ctx);
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         let failed = move || {
             let _ = tx.send(crate::loader::Msg::NoNewWindow);
@@ -154,7 +156,9 @@ impl crate::App {
         };
         #[cfg(target_os = "linux")]
         open(address, None, crate::window_front::new_token(), failed);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        open(address, parent, || None, failed);
+        #[cfg(not(any(target_os = "linux", windows)))]
         open(address, None, || None, failed);
     }
 }
