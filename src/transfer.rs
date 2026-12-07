@@ -1461,6 +1461,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// MNT (#424): a move between two sources that merges a folder into one there, whose original
+    /// cannot be put aside to tell the two apart (`originals::not_the_same`), stops with
+    /// `error-move-not-told`. The original it names stays where it was, with the same content,
+    /// and nothing of it was copied: the check comes before any copy. Here the source is a store
+    /// that renames no folders (OpenDAL's memory), as a server that refuses the rename.
+    #[test]
+    fn move_not_told_leaves_the_original_where_it_was() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-not-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Dest/sub")).unwrap();
+        std::fs::write(dir.join("Dest/sub/there.jpg"), b"already there").unwrap();
+        let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        rt.block_on(async {
+            op.write("Photos/sub/b.jpg", b"the only b".to_vec()).await.unwrap();
+            op.write("Photos/sub/deep/c.jpg", b"the only c".to_vec()).await.unwrap();
+            let clip = Clip { op: Store::Dal(op.clone()), base: "test-memory://".into(), paths: vec!["Photos/sub/".into()], cut: true, text: String::new() };
+            let replace = HashMap::from([("Photos/sub/".to_string(), Choice::Replace)]);
+            let (gone, r) = run(&clip, &to, "test-fs://", "Dest/", &replace, &Progress::default()).await;
+            assert_eq!(r.unwrap_err(), ("error-move-not-told", "sub".to_string()));
+            assert!(gone.is_empty(), "{gone:?}");
+            assert_eq!(op.read("Photos/sub/b.jpg").await.unwrap().to_vec(), b"the only b");
+            assert_eq!(op.read("Photos/sub/deep/c.jpg").await.unwrap().to_vec(), b"the only c");
+            let mut left: Vec<String> = op.list_with("Photos/").recursive(true).await.unwrap().into_iter().map(|e| e.path().to_string()).filter(|p| !p.ends_with('/')).collect();
+            left.sort();
+            assert_eq!(left, ["Photos/sub/b.jpg", "Photos/sub/deep/c.jpg"], "nothing put aside");
+        });
+        let mut there: Vec<String> = std::fs::read_dir(dir.join("Dest/sub")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        let kept = std::fs::read(dir.join("Dest/sub/there.jpg")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(there, ["there.jpg"], "nothing copied");
+        assert_eq!(kept, b"already there");
+    }
+
     /// Audit T.1 of 27/11 (#353): a move on one device is a rename for each item, and between the
     /// storages of a phone the phone moves each file itself, minutes for many; on a server
     /// thousands of renames. Cancel stopped nothing: every file went, and the move "finished".
