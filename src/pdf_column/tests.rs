@@ -272,3 +272,18 @@ fn the_scroll_bar() {
     assert_eq!(thumb_to(800.0, 800.0, 8000.0, 360.0, 80.0), 3600.0);
     assert_eq!(thumb_to(800.0, 800.0, 8000.0, 2000.0, 80.0), 7200.0);
 }
+
+/// The status bar's size of a page in whole millimetres: A4 and US Letter as they are printed, the
+/// page asked for among pages of other sizes, none past the last; a guessed page (an engine
+/// before 1.1) as set right once drawn.
+#[test]
+fn the_size_of_a_page_in_millimetres() {
+    let c = Column::new(vec![[595.0, 842.0], [612.0, 792.0], [842.0, 595.0]], vec![]);
+    assert_eq!(c.page_mm(0), Some([210, 297]), "A4");
+    assert_eq!(c.page_mm(1), Some([216, 279]), "US Letter");
+    assert_eq!(c.page_mm(2), Some([297, 210]), "A4 landscape");
+    assert_eq!(c.page_mm(3), None);
+    let mut guessed = Column::new(vec![[595.0, 842.0], [595.0, 842.0]], vec![false, true]);
+    guessed.drawn(1, [3072, 2172]);
+    assert_eq!(guessed.page_mm(1), Some([210, 148]));
+}

@@ -2620,6 +2620,7 @@ frames-frame = Frame { $n } / { $total }
 frames-page = Page { $n } / { $total }
 frames-page-prev = Previous page (Page Up)
 frames-page-next = Next page (Page Down)
+status-page-mm = { $w } × { $h } mm
 frames-too-large = Too large to play here: only the first picture is shown
 motion-play = Play motion (Space)
 
