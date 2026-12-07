@@ -9,7 +9,7 @@
 use eframe::egui::{self, Color32};
 
 use crate::App;
-use crate::pdf_column::{self as column, BAR, Frame, Layout, Move, Place, Zooming};
+use crate::pdf_column::{self as column, BAR, Frame, Layout, Look, Move, Place, Zooming};
 use crate::pdf_view::Open;
 
 /// Seconds the zoom stays still before the pages on screen are drawn again at its size.
@@ -90,11 +90,19 @@ impl App {
             let dest = egui::Rect::from_min_size(min, l.sizes[page].into());
             let drawn = open.pages.get(&page);
             let picture = drawn.and_then(|d| d.picture.as_ref()).or(if page == 0 { first.as_ref() } else { None });
-            if let Some(p) = picture {
-                crate::paint::paint_turned(&painter, p, dest, whole, Default::default());
-                continue;
+            let small = drawn.and_then(|d| d.small.as_ref());
+            match (Look::of(picture.is_some(), small.is_some()), picture, small) {
+                (Look::Sharp, Some(p), _) => {
+                    crate::paint::paint_turned(&painter, p, dest, whole, Default::default());
+                    continue;
+                }
+                (Look::Small, _, Some(t)) => {
+                    painter.image(t.id(), dest, whole, Color32::WHITE);
+                }
+                _ => {
+                    painter.rect_filled(dest, 0.0, Color32::from_gray(205));
+                }
             }
-            painter.rect_filled(dest, 0.0, Color32::from_gray(205));
             let seen = dest.intersect(view);
             match drawn.and_then(|d| d.failed.as_ref()) {
                 Some(e) => {
@@ -126,7 +134,7 @@ impl App {
         if open.asking.is_none() {
             let Open { column: col, pages, .. } = &*open;
             let need = |p: usize, on| column::need(column::side(col.sizes[p], l.scale, ppp), on);
-            let asked = |p| pages.get(&p).map(|d| if d.failed.is_some() { column::MOST } else { d.asked });
+            let asked = |p| pages.get(&p).filter(|d| d.is_asked()).map(|d| if d.failed.is_some() { column::MOST } else { d.asked });
             if let (Some((page, side)), Some(loader)) = (column::next_ask(&wanted, need, asked, still >= SHARPEN), &self.loader) {
                 open.pages.entry(page).or_default().asked = side;
                 open.asking = Some((page, side));
@@ -136,8 +144,17 @@ impl App {
         let held: Vec<(usize, usize)> = open.pages.iter().filter(|(_, d)| d.picture.is_some()).map(|(p, d)| (*p, d.bytes)).collect();
         let kept: Vec<usize> = wanted.iter().map(|(p, _)| *p).collect();
         for page in column::to_drop(&held, &kept, open.shown, column::MEMORY) {
-            open.pages.remove(&page);
+            if let Some(d) = open.pages.get_mut(&page) {
+                d.let_go();
+            }
         }
+        let smalls: Vec<(usize, usize)> = open.pages.iter().filter(|(_, d)| d.small.is_some()).map(|(p, d)| (*p, d.small_bytes)).collect();
+        for page in column::small_to_drop(&smalls, &kept, open.shown) {
+            if let Some(d) = open.pages.get_mut(&page) {
+                d.small = None;
+            }
+        }
+        open.pages.retain(|_, d| d.picture.is_some() || d.small.is_some() || d.is_asked());
     }
 }
 

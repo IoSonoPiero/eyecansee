@@ -287,3 +287,30 @@ fn the_size_of_a_page_in_millimetres() {
     guessed.drawn(1, [3072, 2172]);
     assert_eq!(guessed.page_mm(1), Some([210, 148]));
 }
+
+/// The small copy of a page just drawn (Piero, 7/12): the halved copy a quarter of the page on each
+/// side, never longer than 512 pixels; the smallest of a small page; the page itself without halves.
+#[test]
+fn the_small_copy_of_a_page() {
+    let copies = |long: usize| -> Vec<[usize; 2]> { std::iter::successors(Some(long), |l| (l / 2 >= 128).then_some(l / 2)).map(|l| [l * 7 / 10, l]).collect() };
+    assert_eq!(small_copy(&copies(1280)), 2, "1280: the one of 320");
+    assert_eq!(small_copy(&copies(8192)), 4, "8192: the one of 512");
+    assert_eq!(small_copy(&copies(300)), 1, "300: the smallest, of 150");
+    assert_eq!(small_copy(&[[90, 120]]), 0, "a page without halves: itself");
+    assert_eq!(small_copy(&[]), 0);
+}
+
+/// The small copies let go only past their own memory, the farthest first, never those wanted;
+/// a page shows itself, else its small copy (blurred), else a grey sheet.
+#[test]
+fn small_copies_kept_and_shown() {
+    let held: Vec<(usize, usize)> = (0..600).map(|p| (p, 290 << 10)).collect();
+    let dropped = small_to_drop(&held, &[300], 300);
+    let kept_bytes: usize = held.iter().filter(|(p, _)| !dropped.contains(p)).map(|(_, b)| b).sum();
+    assert!(kept_bytes <= SMALL_MEMORY && kept_bytes + (290 << 10) > SMALL_MEMORY, "{kept_bytes}");
+    assert!(!dropped.contains(&300) && dropped.contains(&0) && !dropped.contains(&310), "the farthest first");
+    assert_eq!(small_to_drop(&held[..20], &[], 0), Vec::<usize>::new(), "far, within the memory: kept");
+    assert_eq!(Look::of(true, true), Look::Sharp);
+    assert_eq!(Look::of(false, true), Look::Small);
+    assert_eq!(Look::of(false, false), Look::Grey);
+}

@@ -60,6 +60,22 @@ pub(crate) struct Drawn {
     pub(crate) failed: Option<String>,
     /// What its picture and its copies take in memory.
     pub(crate) bytes: usize,
+    /// A small copy of the page as last drawn (`pdf_column::small_copy`), kept with its own memory
+    /// (`SMALL_MEMORY`) when the picture goes: shown, blurred, until the page is drawn again.
+    pub(crate) small: Option<egui::TextureHandle>,
+    pub(crate) small_bytes: usize,
+}
+
+impl Drawn {
+    /// Asked of the engine, or said it could not be drawn: not to ask for again.
+    pub(crate) fn is_asked(&self) -> bool {
+        self.asked > 0 || self.failed.is_some()
+    }
+
+    /// The picture let go (past `MEMORY` or far): the small copy stays, the page will be asked again.
+    pub(crate) fn let_go(&mut self) {
+        (self.picture, self.asked, self.bytes) = (None, 0, 0);
+    }
 }
 
 impl Open {
@@ -132,7 +148,12 @@ impl App {
                 let [w, ht] = h.image.size;
                 open.column.drawn(page, [w as u32, ht as u32]);
                 drawn.bytes = (w * ht * 4) + h.halves.iter().map(|c| c.size[0] * c.size[1] * 4).sum::<usize>();
-                drawn.picture = Some(crate::mipmap::Picture::halved(ctx, "pdf page", h));
+                let picture = crate::mipmap::Picture::halved(ctx, "pdf page", h);
+                let copies: Vec<&egui::TextureHandle> = picture.copies().collect();
+                let small = copies[crate::pdf_column::small_copy(&copies.iter().map(|t| t.size()).collect::<Vec<_>>())].clone();
+                drawn.small_bytes = small.size()[0] * small.size()[1] * 4;
+                drawn.small = Some(small);
+                drawn.picture = Some(picture);
                 drawn.failed = None;
             }
             Err(e) => {
@@ -243,10 +264,11 @@ mod tests {
         a.first_last_items().into_iter().map(|e| e.0).collect()
     }
 
-    /// On the PDF `b` (fake pages of 300 × 400 points, on its first page): the status bar says the
-    /// page's size in millimetres, not the pixels its first page was drawn at; the View menu has
+    /// On the PDF `b` (fake pages of 300 × 400 points, on its first page, the second drawn): the
+    /// second has its small copy (Piero, 7/12); the status bar says the page's size in millimetres, not the pixels its first page was drawn at; the View menu has
     /// its first and last page, which go there as End and Home, then the first and last file.
     fn status_and_view_menu(h: &mut Harness, b: &str) {
+        assert!(h.app.pdf.docs[b].pages[&1].small.is_some(), "page 2 drawn without its small copy");
         assert_eq!(h.app.pdf_page_mm(b), Some([106, 141]));
         assert_eq!(first_last(&h.app), ["menu-first-page", "menu-last-page", "menu-first-file", "menu-last-file"], "View on a PDF");
         for (mv, page) in [(Move::Last, 3), (Move::First, 1)] {
