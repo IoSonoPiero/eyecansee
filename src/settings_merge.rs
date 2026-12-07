@@ -71,9 +71,7 @@ pub(crate) fn merged(mine: &Value, base: Option<&Value>, disk: Option<&Value>) -
 /// Held while a window reads, merges and writes `path`: `<name>.lock` beside it, locked for this
 /// process alone. `None` when it cannot be made: the save goes on without it, as before #130.
 pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock")).ok()?;
-    file.lock().ok()?;
-    Some(file)
+    crate::proc_lock::hold(&path.with_extension("lock"))
 }
 
 #[cfg(test)]

@@ -378,9 +378,7 @@ fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
 /// `.lock-<kind>` in `dir`, held by one window at a time while it installs `c`; `None` when it
 /// cannot be made: the install goes on without it, as before #130.
 fn lock(dir: &Path, c: &Component) -> Option<std::fs::File> {
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!(".lock-{}", c.kind))).ok()?;
-    file.lock().ok()?;
-    Some(file)
+    crate::proc_lock::hold(&dir.join(format!(".lock-{}", c.kind)))
 }
 
 fn staging(dir: &Path, c: &Component) -> PathBuf {
