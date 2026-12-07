@@ -331,7 +331,7 @@ impl App {
             Act::Delete(path, permanent) => self.ask_delete(path, permanent),
             Act::Rename(path) => self.ask_rename(path),
             Act::NewFolder(dir) => self.ask_new_folder(dir),
-            Act::NewWindow => self.new_window(),
+            Act::NewWindow => self.new_window(ctx),
             Act::NewImage => self.new_image = Some(crate::new_image::Form::new()),
             Act::OpenClipboard => self.open_clipboard(ctx),
             Act::Convert(path) => self.open_convert(self.save_as_target(path)),

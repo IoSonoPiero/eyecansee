@@ -111,6 +111,8 @@ pub enum Msg {
     KeptSaved(Result<String, source::Error>),
     /// Thumbnails gone from the disk cache (`thumbcache::forget`): their paths.
     Forgotten(Vec<String>),
+    /// File > New window did not start one (#130).
+    NoNewWindow,
     /// The thumbnail cache emptied (`thumbcache::purge`): the open folder makes them again.
     Purged,
     /// Metadata of an image: `None` = no EXIF.

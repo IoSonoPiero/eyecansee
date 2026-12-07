@@ -955,6 +955,7 @@ opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione p
 update-install = Installa la { $version } e riavvia
 update-failed = Impossibile installare l'aggiornamento: { $detail }
 update-close-others = Chiudi prima le altre finestre di EyeCanSee.
+new-window-failed = Impossibile aprire una nuova finestra.
 menu-check-updates = Verifica aggiornamenti
 update-checking = Controllo degli aggiornamenti…
 update-latest = EyeCanSee { $version } è l'ultima versione.

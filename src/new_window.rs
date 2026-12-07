@@ -75,13 +75,16 @@ fn given(address: &str) -> impl Iterator<Item = OsString> {
 
 /// Another window on `address` (the folder as the address bar shows it, never a password), on a
 /// thread of its own: on Wayland it asks the compositor for a token first.
-pub(crate) fn open(address: String, token: impl FnOnce() -> Option<String> + Send + 'static) {
+pub(crate) fn open(address: String, token: impl FnOnce() -> Option<String> + Send + 'static, failed: impl FnOnce() + Send + 'static) {
     crate::logging::spawn_named("new-window", move || {
         let token = token();
         log!("new window: activation token {}", if token.is_some() { "given" } else { "not given" });
         match way().and_then(|way| spawn(&way, &address, token.as_deref())) {
             Ok(pid) => log!("new window: process {pid} started"),
-            Err(e) => log!("new window: ERROR not started ({e})"),
+            Err(e) => {
+                log!("new window: ERROR not started ({e})");
+                failed();
+            }
         }
     });
 }
@@ -117,13 +120,18 @@ fn spawn(way: &Way, address: &str, token: Option<&str>) -> std::io::Result<u32> 
 
 impl crate::App {
     /// File > New window: another window on the folder open here, as the address bar shows it.
-    pub(crate) fn new_window(&self) {
+    pub(crate) fn new_window(&self, ctx: &eframe::egui::Context) {
         let address = if self.loader.is_some() { self.display(&self.dir) } else { String::new() };
         log!("new window on {:?}", crate::address::without_password(&address));
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let failed = move || {
+            let _ = tx.send(crate::loader::Msg::NoNewWindow);
+            ctx.request_repaint();
+        };
         #[cfg(target_os = "linux")]
-        open(address, crate::window_front::new_token());
+        open(address, crate::window_front::new_token(), failed);
         #[cfg(not(target_os = "linux"))]
-        open(address, || None);
+        open(address, || None, failed);
     }
 }
 

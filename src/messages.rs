@@ -120,6 +120,7 @@ impl App {
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::KeptSaved(r) => self.on_kept_saved(r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
+                Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
                 Msg::Purged => {
                     log!("thumbnail cache emptied");
                     self.refresh();
