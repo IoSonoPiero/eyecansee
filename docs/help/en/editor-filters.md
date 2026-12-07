@@ -6,7 +6,7 @@ The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column change
 
 1. To filter only a part, first choose it with ![Selection](icon://square-dashed) **Selection** (M). See [Selecting an area](editor-marquee.md). Without a part chosen, the filter applies to the whole image.
 2. Click ![Filters](icon://wand-sparkles) **Filters** and choose one. The top line of the menu says where it will be applied.
-3. The filter is applied at once and selected. Set its **Amount** in the properties bar.
+3. The filter is applied at once and selected. Set its **Intensity** in the properties bar.
 4. Click **Done** (or press Esc, or click elsewhere) to leave it as it is.
 
 ## The filters

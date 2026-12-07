@@ -1,6 +1,6 @@
 # Colours, lines and the eyedropper
 
-The properties bar, at the top, holds the style of what you draw: colour, width, opacity and the kind of line. It changes with the tool.
+The properties bar, at the top, holds the style of what you draw: colour, thickness, opacity and the kind of line. It changes with the tool.
 
 ![Colours, lines and the eyedropper](../img/editor-props.webp)
 
@@ -11,7 +11,7 @@ The bar starts with one of two labels:
 - **Next object:** nothing is selected. The style is for the next object you draw with this tool.
 - **Selected object:** the changes go to the selected object, and stay for the next ones of the same kind.
 
-EyeCanSee remembers the last style of each kind of object, even after it is closed. Widths are kept in proportion to the image, so a line looks the same on a small and on a large photo.
+EyeCanSee remembers the last style of each kind of object, even after it is closed. Thicknesses are kept in proportion to the image, so a line looks the same on a small and on a large photo.
 
 ## Colours
 
@@ -20,12 +20,12 @@ EyeCanSee remembers the last style of each kind of object, even after it is clos
 - Rectangles, ellipses and speech bubbles have two rows: **Border:** and **Fill:**. The fill can also be none (the white square crossed out in red).
 - A speech bubble also has the colour of its **Letters:**.
 
-## Width, size and opacity
+## Thickness, size and opacity
 
-- **Width**: the thickness of lines and borders, in pixels of the image. For a magnifier, 0 means no border.
+- **Thickness**: how thick lines and borders are, in pixels of the image. For a magnifier, 0 means no border.
 - **Size**: for texts, step numbers and stamps.
 - **Opacity**: from 5% to 100%. For a spotlight the slider is called **Intensity**: how dark the rest gets.
-- The highlighter and the cover box have no width: they are as large as you drag them. The cover box has no opacity: it is always solid.
+- The highlighter and the cover box have no thickness: they are as large as you drag them. The cover box has no opacity: it is always solid.
 
 ## Lines
 
@@ -47,4 +47,4 @@ Esc cancels. With a drawing tool, **Alt + click** takes a colour at once and kee
 - **Linux**: the eyedropper button and **Shift + I** open the system's colour picker, to take a colour from anywhere on the screen. **I** takes it on the image, with the box.
 - **Windows**: the eyedropper takes a colour from the image. To take one from elsewhere on the screen, press the mouse button on the image and release it where the colour is; the box shows the colour under the pointer.
 
-The eyedropper is in the bar only where there is a colour to choose: not with Select when nothing is selected, not for a spotlight, a filter or a pasted part, not with Crop and rotate.
+The eyedropper is in the bar only where there is a colour to choose: not with Select when nothing is selected, not for a spotlight, a filter or a pasted part, not with Rotate and crop.

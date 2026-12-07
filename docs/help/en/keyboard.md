@@ -205,7 +205,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | H, S | Highlighter, Spotlight |
 | T, U, N | Text, Speech bubble, Step numbers |
 | K, Z, B | Stamps, Magnifier, Cover |
-| C | Crop and rotate |
+| C | Rotate and crop |
 | I | Eyedropper on the image |
 | **Shift + I** | Eyedropper anywhere on the screen |
 | **Alt + click** | Take a colour and keep the drawing tool |
@@ -218,11 +218,11 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + V** | Paste the part cut or copied with Selection, or an image copied in another program, as an object |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn right, left |
 | **Ctrl + Alt + I** | Resize the image (see [Editing an image](editor.md)) |
-| **Shift + wheel** | With Crop and rotate: turn by 0.1° |
-| Enter | With Crop and rotate: apply the crop |
+| **Shift + wheel** | With Rotate and crop: turn by 0.1° |
+| Enter | With Rotate and crop: apply the crop |
 | + and − (or the mouse wheel), 0 | Zoom in and out; 0: everything in view |
-| Drag with the right or middle button | Move the view (with Crop and rotate: drag outside the crop, with any button) |
-| Double click | With Crop and rotate: everything in view |
+| Drag with the right or middle button | Move the view (with Rotate and crop: drag outside the crop, with any button) |
+| Double click | With Rotate and crop: everything in view |
 | **Ctrl + S** | Save copy, or Overwrite the original when chosen in the Options (see [Saving an edited image](editor-save.md)) |
 | **Ctrl + Shift + S** | Save as |
 | Esc | One step at a time: stops what is under way, ends the text, deselects; then closes the editor |

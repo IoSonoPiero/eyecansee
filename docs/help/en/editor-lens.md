@@ -12,9 +12,9 @@ Options:
 
 - ![Round](icon://circle) **Round** or ![Square](icon://square) **Square**.
 - **Zoom:** 2×, 3× or 4×.
-- The colour and **Width** of its border. Width 0: no border.
+- The colour and **Thickness** of its border. Thickness 0: no border.
 - **Opacity**.
-- **With the objects**: the lens also shows, magnified, the objects drawn before it. Those drawn after it stay over it at their own size.
+- **Magnify objects too**: the lens also shows, magnified, the objects drawn before it. Those drawn after it stay over it at their own size.
 
 The lens always shows the filters and the cover boxes, wherever they are in the order. So it never shows what a [Cover](editor-cover.md) box hides.
 

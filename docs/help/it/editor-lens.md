@@ -14,7 +14,7 @@ Opzioni:
 - **Ingrandimento:** 2×, 3× o 4×.
 - Colore e **Spessore** del bordo. Spessore 0: nessun bordo.
 - **Opacità**.
-- **Con gli oggetti**: la lente mostra ingranditi anche gli oggetti disegnati prima della lente. Quelli disegnati dopo le restano sopra, alla loro grandezza.
+- **Ingrandisci anche gli oggetti**: la lente mostra ingranditi anche gli oggetti disegnati prima della lente. Quelli disegnati dopo le restano sopra, alla loro grandezza.
 
 La lente mostra sempre i filtri e le coperture, in qualunque punto dell'ordine siano. Così non mostra mai ciò che una [Copertura](editor-cover.md) nasconde.
 

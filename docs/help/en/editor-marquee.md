@@ -15,7 +15,7 @@ A click on the image, or Esc, deselects the part. Esc while a new part is being 
 The properties bar has three buttons, each with its key:
 
 - ![Copy the part](icon://copy) **Copy the part** (**Ctrl + C**): copies the part as you see it, the photo with what is drawn on it. It also goes to the clipboard, so you can paste it into another program.
-- ![Cut the part](icon://scissors) **Cut the part** (**Ctrl + X**): copies the part, then covers it with a solid box. The box takes the colour chosen for the empty corners in [Crop and rotate](editor-crop.md), or white when there is none. As with the [Cover](editor-cover.md) box, nothing of what it hides is left in the saved file.
+- ![Cut the part](icon://scissors) **Cut the part** (**Ctrl + X**): copies the part, then covers it with a solid box. The box takes the colour chosen for the empty corners in [Rotate and crop](editor-crop.md), or white when there is none. As with the [Cover](editor-cover.md) box, nothing of what it hides is left in the saved file.
 - ![Paste](icon://clipboard-paste) **Paste** (**Ctrl + V**): puts the part back as a new object, slightly offset from where it was. It is selected, with the Select tool chosen, so you can drag it into place, resize it and rotate it: see below.
 
 ## Pasting from another program

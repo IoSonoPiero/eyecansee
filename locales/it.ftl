@@ -1471,7 +1471,7 @@ convert-chroma-half = Metà (4:2:2)
 convert-chroma-quarter = Un quarto (4:2:0)
 convert-chroma-grey = Solo grigi
 convert-progressive = Progressivo (si vede prima sfocato mentre si carica)
-convert-optimize = Tabelle di Huffman ottimizzate (più piccolo, stessa qualità)
+convert-optimize = Compressione ottimizzata (più piccolo, stessa qualità)
 convert-arithmetic = Codifica aritmetica (più piccolo, ma molti programmi non lo aprono)
 convert-jpeg-lossless = JPEG senza perdita (molti programmi non lo aprono)
 convert-png-level = Livello di compressione (0 = nessuna)
@@ -1483,9 +1483,9 @@ convert-lossy = Con perdita
 convert-lossless-mode = Senza perdita
 convert-near-lossless = Quasi senza perdita (100 = spento)
 convert-sharp-yuv = Bordi dei colori più nitidi (più lento)
-convert-effort = Sforzo
+convert-effort = Cura della compressione
 convert-alpha-quality = Qualità della trasparenza
-convert-ten-bit = 10 bit per canale
+convert-ten-bit = 10 bit per colore
 convert-heic-needs-ffmpeg = HEIC (serve FFmpeg)
 convert-heic-system-only = L'FFmpeg di sistema non sa salvare in HEIC. In Strumenti > Opzioni… > Video si può scegliere quello scaricato da EyeCanSee.
 error-heic-too-large = Questa immagine è troppo grande per HEIC (al massimo circa 142 milioni di pixel).
@@ -1496,7 +1496,7 @@ convert-deflate-fast = Deflate, veloce
 convert-deflate-best = Deflate, massima
 convert-predictor = Predittore orizzontale (più piccolo con LZW e Deflate)
 convert-gif-quality = Qualità della riduzione dei colori
-convert-tga-rle = Compresso (RLE; pochi programmi vecchi leggono solo i TGA non compressi)
+convert-tga-rle = Compresso (RLE; qualche vecchio programma non lo apre)
 convert-ico-reduced = Un'icona contiene al massimo 256 × 256 pixel: l'immagine viene ridotta.
 convert-on-white = Questo formato non ha la trasparenza: le parti trasparenti diventano bianche.
 menu-image = Immagine
@@ -1513,7 +1513,7 @@ rc-rotation = Rotazione
 rc-reset = Torna a 0°
 rc-straighten = Raddrizza
 rc-straighten-hint = Traccia una linea lungo l'orizzonte, o lungo qualcosa di verticale: l'immagine ruota per metterla dritta.
-rc-one-only = Modifica immagine e Ruota e ritaglia lavorano su una foto alla volta. Per ruotare più foto insieme usa le voci qui sopra o Converti…
+rc-one-only = "Modifica immagine" e "Ruota e ritaglia" lavorano su un'immagine alla volta. Per ruotarne più insieme usa le voci qui sopra o Converti…
 rename-one-only = Rinomina lavora su un file alla volta.
 rc-rotation-hint = Maiusc + rotellina sull'immagine: 0,1° alla volta.
 rc-crop = Ritaglio
@@ -1521,15 +1521,15 @@ rc-free = Proporzioni libere
 rc-original = Come l'originale
 rc-custom = Personalizzate
 rc-swap = Scambia larghezza e altezza
-rc-inside = Solo immagine
+rc-inside = Senza angoli vuoti
 rc-inside-hint = Il ritaglio più grande senza angoli vuoti.
 rc-whole = Tutta l'immagine
 rc-whole-hint = Tutta l'immagine ruotata, con gli angoli vuoti riempiti.
 rc-empty = Angoli vuoti
 rc-transparent = Trasparenti
 rc-color = Colore
-rc-jpeg-white = Il JPEG non ha trasparenza: Salva li rende bianchi.
-rc-save = Salva…
+rc-jpeg-white = Il JPEG non ha la trasparenza: con Salva gli angoli vuoti diventano bianchi.
+rc-save = Salva
 rc-save-hint = Salva una copia accanto all'originale, col suo nome e "(modificata)"; l'originale resta com'è.
 rc-save-as-hint = Salva il risultato in un file nuovo, nel formato che scegli; l'originale resta com'è.
 rc-close = Chiudi
@@ -1553,24 +1553,24 @@ edit-tool-text = Testo
 edit-tool-stamp = Timbri
 edit-tool-lens = Lente
 edit-tool-bubble = Fumetto
-edit-tool-step = Numeri di passaggio
+edit-tool-step = Passaggi numerati
 edit-tool-cover = Copertura
-edit-tool-crop = Ritaglia e ruota
+edit-tool-crop = Ruota e ritaglia
 edit-save-copy = Salva copia
 edit-update-copy = Aggiorna copia
-edit-update-hint = Riscrive la copia salvata prima, dall'originale con tutte le modifiche; se non c'è più o un altro programma l'ha cambiata, ne fa una nuova.
+edit-update-hint = Salva di nuovo la copia di prima, con tutte le modifiche; se non c'è più o un altro programma l'ha cambiata, ne fa una nuova.
 edit-update-confirm = **{ $copy }** viene riscritta con le modifiche.
 
     L'originale resta com'è.
-edit-overwrite-again = **{ $name }**, già sovrascritto, viene riscritto con le modifiche, partendo dall'originale com'era all'apertura.
-    L'originale è già nel cestino: ciò che era stato scritto prima viene sostituito.
+edit-overwrite-again = **{ $name }** è già stato sovrascritto: ora viene riscritto con tutte le modifiche.
+    L'originale resta nel cestino.
 edit-copy-gone = La copia salvata prima non c'è più o è stata cambiata da un altro programma: ne è stata fatta una nuova.
-edit-off-sending = Il salvataggio di prima è ancora in invio.
+edit-off-sending = Il salvataggio di prima è ancora in corso.
 edit-overwrite-busy = Un salvataggio di **{ $name }** è ancora in corso.
     Potrai sovrascriverlo appena quel salvataggio finisce.
 edit-save-more = Altri modi di salvare
 edit-off-unchanged = Nessuna modifica da salvare.
-edit-off-preparing = Il file si sta preparando.
+edit-off-preparing = L'immagine è ancora in preparazione.
 edit-off-undo = Niente da annullare.
 edit-off-redo = Niente da ripetere.
 edit-off-copying = La copia negli appunti è in corso.
@@ -1588,7 +1588,7 @@ edit-col-other = Altro colore
 edit-tip-select = Clic su un oggetto per selezionarlo, trascinalo per spostarlo.
 edit-tip-draw = Trascina sull'immagine per disegnare (con Maiusc un quadrato o un cerchio); trascina il punto di mezzo di una linea o di una freccia per curvarla.
 edit-tip-text = Clic sull'immagine dove va il testo.
-edit-tip-stamp = Clic sull'immagine per mettere il timbro scelto nella barra.
+edit-tip-stamp = Scegli un timbro nella barra, poi clic sull'immagine per metterlo.
 edit-stamp-check = Spunta
 edit-stamp-cross = Croce
 edit-stamp-warning = Avviso
@@ -1616,8 +1616,8 @@ edit-stamp-pin = Luogo
 edit-stamp-target = Bersaglio
 edit-stamp-idea = Idea
 edit-stamp-bell = Campanella
-edit-stamp-lock = Chiuso
-edit-stamp-unlock = Aperto
+edit-stamp-lock = Lucchetto chiuso
+edit-stamp-unlock = Lucchetto aperto
 edit-stamp-eye = Guarda
 edit-stamp-clock = Orologio
 edit-stamp-calendar = Calendario
@@ -1651,8 +1651,8 @@ edit-tip-spotlight = Trascina sull'immagine sopra ciò che deve risaltare: il re
 edit-intensity = Intensità
 edit-tip-lens = Trascina sull'immagine per disegnare una lente: mostra più grande la parte che copre; con Maiusc un quadrato o un cerchio.
 edit-zoom = Ingrandimento:
-edit-lens-objects = Con gli oggetti
-edit-lens-objects-hint = La lente mostra anche gli oggetti disegnati prima di lei (quelli disegnati dopo le restano sopra); coperture e filtri li mostra sempre.
+edit-lens-objects = Ingrandisci anche gli oggetti
+edit-lens-objects-hint = La lente ingrandisce anche gli oggetti disegnati prima (quelli disegnati dopo le restano sopra). Coperture e filtri si vedono sempre.
 edit-round = Rotonda
 edit-square = Quadrata
 edit-tip-bubble = Trascina sull'immagine per disegnare un fumetto, poi scrivine il testo; trascina la punta della coda per orientarla.
@@ -1662,7 +1662,7 @@ edit-bubble-square = Squadrato
 edit-bubble-cloud = Pensiero (nuvola)
 edit-bubble-shout = Urlo
 edit-letters = Lettere:
-edit-tip-step = Clic sull'immagine per mettere il numero seguente (il più alto più uno); il numero si cambia nella barra.
+edit-tip-step = Clic sull'immagine per mettere il numero successivo; puoi cambiarlo nella barra.
 edit-step-number = Numero
 edit-tip-cover = Trascina sopra ciò che va nascosto: nel file salvato non ne resta niente.
 edit-tip-crop = Trascina lati e angoli per ritagliare; Maiusc + rotellina ruota.
@@ -1677,9 +1677,9 @@ edit-head-double = Punta ai due capi
 edit-head-dot = Pallino
 edit-font-default = Predefinito
 edit-font-hint = Passa sopra un font nell'elenco per vederlo sul testo; scegline uno con un clic.
-edit-pick = Contagocce: da qualsiasi punto dello schermo con il selettore del sistema (pulsante, Maiusc + I); I lo prende sull'immagine, disegni compresi, con un riquadro che mostra il colore
+edit-pick = Contagocce: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema (questo pulsante o Maiusc + I). Il tasto I lo prende dall'immagine, disegni compresi
 edit-pick-image = Contagocce: prendi un colore dall'immagine
-edit-picked = Colore preso: { $codes } (il codice esadecimale è negli appunti)
+edit-picked = Colore preso: { $codes } (codice copiato negli appunti)
 edit-pick-size = Un pixel, o la media dei pixel intorno
 # Uguali in ogni lingua oggi (audit 5.16): il tasto di Chiudi, le misure del contagocce, l'ingrandimento della lente.
 key-esc = Esc
@@ -1710,7 +1710,7 @@ edit-off-no-clip = Niente da incollare: prima copia o taglia una zona.
 edit-paste-none = Negli appunti non c'è un'immagine.
 edit-paste-too-big = Non incollata: l'immagine è di { $w } × { $h } pixel, e l'editor ne accetta al massimo { $max } per lato e { $mp } megapixel in tutto.
 edit-crop-max = Il ritaglio non può essere più grande: al massimo { $w } × { $h } pixel, e { $mp } megapixel in tutto.
-edit-copy-too-large = Copia troppo grande per gli altri programmi ({ $size }, massimo 16 MB): Ctrl + V la incolla qui.
+edit-copy-too-large = Copia troppo grande per gli altri programmi ({ $size }, massimo 16 MB): si può incollare solo qui, con Ctrl + V.
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
 edit-filters = Filtri
 edit-tools-grip = Trascina per spostare gli strumenti; lasciali sul bordo sinistro per riattaccarli
@@ -1728,7 +1728,7 @@ edit-filter-contrast = Contrasto
 edit-filter-done = Fatto
 edit-filter-done-hint = Il filtro è già applicato: resta così e finisce nel file con Salva copia. Un clic sul filtro lo riapre per modificarlo.
 edit-filter-amount = Intensità
-edit-filter-not-cover = Per testi o numeri sensibili usa Copertura (B): Sfoca e Pixel grossi non li nascondono davvero.
+edit-filter-not-cover = Per testi o numeri riservati usa Copertura (B): Sfoca e Pixel grossi non li nascondono davvero.
 edit-text-curve = Su una curva
 edit-text-curve-hint = Il testo segue una linea: trascina il punto di mezzo per curvarla, i capi per allungarla o ruotarla.
 edit-outline = Contorno
@@ -1746,7 +1746,7 @@ clip-open-none = Negli appunti non c'è un'immagine.
     Copiane prima una in un altro programma (una schermata, un'immagine da una pagina web), poi scegli di nuovo Apri dagli appunti.
 new-title = Nuova immagine
 new-name = Nuova immagine
-new-size = Misura
+new-size = Dimensione
 new-custom = Personalizzata
 new-width-height = Larghezza × Altezza
 new-swap = Scambia larghezza e altezza
@@ -1757,7 +1757,7 @@ new-white = Bianco
 new-transparent = Trasparente
 new-colour = Colore
 new-pixels = { $w } × { $h } pixel
-new-too-big = { $w } × { $h } pixel, { $mp } megapixel: un'immagine nuova può averne al massimo { $max }.
+new-too-big = { $w } × { $h } pixel, { $mp } megapixel: un'immagine nuova può avere al massimo { $max } megapixel.
 new-create = Crea
 # Uguali in ogni lingua oggi (audit 4.16): unità scritte dopo un numero. Misure e risoluzione di Nuova immagine, fotogrammi al secondo di un video o di un modello 3D, secondi della presentazione, pixel, altitudine, velocità, bit rate e audio del pannello dei metadati.
 unit-px = px
@@ -1784,7 +1784,7 @@ new-letter = Lettera
 new-legal = Legale
 new-square = Quadrata
 new-story = Verticale per le storie
-edit-new-off = È un'immagine nuova: non c'è ancora un file da sovrascrivere. Usa Salva come….
+edit-new-off = È un'immagine nuova: non c'è ancora un file da sovrascrivere. Usa Salva come…
 edit-undo = Annulla
 edit-redo = Ripeti
 edit-resize = Ridimensiona
@@ -1797,7 +1797,7 @@ resize-pixels = { $w } × { $h } pixel
 resize-unit-pixels = pixel
 resize-percent = per cento
 resize-keep = Mantieni le proporzioni
-resize-keep-off = L'immagine è ruotata di un angolo: con altre proporzioni verrebbe storta.
+resize-keep-off = L'immagine è stata ruotata: cambiando le proporzioni verrebbe deformata.
 resize-result = Il risultato sarà
 resize-same = È la dimensione che l'immagine ha già.
 resize-too-big = Troppo grande: al massimo { $max } pixel per lato.
@@ -1811,7 +1811,7 @@ edit-solid = Continuo
 edit-dashed = Tratteggiato
 edit-dotted = Puntinato
 edit-delete = Elimina
-edit-turn-hint = Il suo angolo sullo schermo. Puoi anche trascinare la maniglia tonda sopra l'oggetto; con Maiusc ruota a scatti di 15°.
+edit-turn-hint = Di quanto è ruotato l'oggetto. Puoi anche trascinare la maniglia tonda sopra l'oggetto; con Maiusc ruota a scatti di 15°.
 edit-patch-ccw = Ruota il pezzo di 90° in senso antiorario
 edit-patch-cw = Ruota il pezzo di 90° in senso orario
 edit-patch-flip-h = Rifletti il pezzo orizzontalmente
@@ -1832,13 +1832,13 @@ edit-overwrite-yes = Sovrascrivi
 edit-save-confirm = Una copia di **{ $name }** viene salvata accanto all'originale come **{ $copy }**.
 
     L'originale resta com'è.
-edit-loss-lossy = La copia viene **ricodificata** e può perdere un po' di qualità.
-edit-loss-8bit = La copia ha **8 bit per colore**, l'originale di più: l'originale resta com'è, per ciò che li richiede.
+edit-loss-lossy = La copia viene **compressa di nuovo** e può perdere un po' di qualità.
+edit-loss-8bit = La copia ha **8 bit per colore**, meno dell'originale: le sfumature più fini restano solo nell'originale.
 edit-loss-hdr = La copia è un PNG a 16 bit: ciò che nell'originale è **più luminoso del bianco** viene tagliato.
-edit-loss-ultra-hdr = Senza metadati la copia non è più **Ultra HDR**: niente tiene la sua parte HDR.
+edit-loss-ultra-hdr = La copia non è più **Ultra HDR**: la parte HDR resta solo nell'originale.
 edit-loss-video = La copia non ha il **video**: la foto in movimento resta solo nell'originale.
 edit-loss-pictures = La copia è la sola foto: la **mappa di profondità** o le altre immagini che l'originale contiene restano solo nell'originale.
-edit-loss-other = La copia è la sola foto: gli **altri dati** che l'originale porta dopo la foto restano solo nell'originale.
+edit-loss-other = La copia è la sola foto: gli **altri dati** che il file originale contiene restano solo nell'originale.
 edit-loss-meta = La copia è un JPEG senza i dati **{ $parts }** dell'originale, perché sono troppo grandi per un file JPEG.
 edit-overwrite-trash = **{ $name }** viene sostituito dall'immagine modificata.
 
@@ -1846,13 +1846,13 @@ edit-overwrite-trash = **{ $name }** viene sostituito dall'immagine modificata.
 edit-overwrite-folder = **{ $name }** viene sostituito dall'immagine modificata.
 
     L'originale va nel **Cestino di questa cartella**, da cui si ripristina con **Apri il cestino**.
-edit-over-loss-lossy = Il file nuovo viene **ricodificato** e può perdere un po' di qualità.
+edit-over-loss-lossy = Il file nuovo viene **compresso di nuovo** e può perdere un po' di qualità.
 edit-over-loss-8bit = Il file nuovo ha **8 bit per colore**, l'originale di più.
 edit-over-loss-hdr = Il file nuovo ha 16 bit per colore: ciò che nell'originale è **più luminoso del bianco** viene tagliato.
-edit-over-loss-ultra-hdr = Senza metadati il file nuovo non è più **Ultra HDR**: niente tiene la sua parte HDR.
+edit-over-loss-ultra-hdr = Il file nuovo non è più **Ultra HDR**: la parte HDR si perde.
 edit-over-loss-video = Il file nuovo non ha il **video**: la foto in movimento diventa una foto ferma.
 edit-over-loss-pictures = Il file nuovo è la sola foto: la **mappa di profondità** o le altre immagini che l'originale contiene non vengono tenute.
-edit-over-loss-other = Il file nuovo è la sola foto: gli **altri dati** che l'originale porta dopo la foto non vengono tenuti.
+edit-over-loss-other = Il file nuovo è la sola foto: gli **altri dati** che il file originale contiene non vengono tenuti.
 edit-over-loss-meta = Il file nuovo è un JPEG senza i dati **{ $parts }** dell'originale, perché sono troppo grandi per un file JPEG.
 edit-leave = Le modifiche a **{ $name }** non sono salvate.
 
@@ -1866,7 +1866,7 @@ edit-leave-over = Le modifiche a **{ $name }** non sono salvate.
     { "**" }Non salvare** le perde.
 edit-leave-new = L'immagine nuova **{ $name }** non è ancora salvata.
 
-    { "**" }Salva** e **Salva come…** scelgono dove salvarla e in quale formato.
+    Con **Salva** o **Salva come…** scegli dove salvarla e in quale formato.
     { "**" }Non salvare** la perde.
 edit-temp-copy = Copia temporanea fatta da Windows: scegli dove salvarla, perché Windows potrebbe cancellare ciò che salvi accanto.
 edit-remote-phone = L'immagine si modifica in una copia su questo computer: Salva manda il risultato al telefono.
@@ -1892,8 +1892,8 @@ save-yes = Salva
 save-failed = Impossibile salvare: { $detail }
 ## Errors said plainly (src/fault.rs). $known is "yes" when the file's name is known, then in $name.
 fault-denied = { $known ->
-    [yes] Accesso negato a **"{ $name }"**: la cartella o il file sono protetti e il tuo utente non può scrivere o leggere lì.
-   *[no] Accesso negato: la cartella o il file sono protetti e il tuo utente non può scrivere o leggere lì.
+    [yes] Accesso negato a **"{ $name }"**: il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.
+   *[no] Accesso negato: il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.
 }
 fault-read-only = { $known ->
     [yes] Il disco o la cartella sono in sola lettura: lì non si può scrivere **"{ $name }"**.
@@ -1910,8 +1910,8 @@ fault-no-space-replace = { $known ->
         Libera un po' di spazio e riprova.
 }
 fault-too-large = { $known ->
-    [yes] **"{ $name }"** è troppo grande per questo disco: i dischi FAT32 accettano file fino a 4 GB.
-   *[no] Il file è troppo grande per questo disco: i dischi FAT32 accettano file fino a 4 GB.
+    [yes] **"{ $name }"** è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano file fino a 4 GB.
+   *[no] Il file è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano file fino a 4 GB.
 }
 fault-not-found = { $known ->
     [yes] **"{ $name }"** non c'è più: forse è stato spostato, rinominato o eliminato.
@@ -1922,12 +1922,12 @@ fault-exists = { $known ->
    *[no] Lì c'è già un elemento con questo nome.
 }
 fault-in-use = { $known ->
-    [yes] **"{ $name }"** è in uso da un altro programma: chiudilo e riprova.
-   *[no] Il file è in uso da un altro programma: chiudilo e riprova.
+    [yes] **"{ $name }"** è aperto in un altro programma: chiudi quel programma e riprova.
+   *[no] Il file è aperto in un altro programma: chiudi quel programma e riprova.
 }
 fault-bad-name = { $known ->
-    [yes] Il nome **"{ $name }"** lì non è accettato: è troppo lungo o ha caratteri che questo disco non permette.
-   *[no] Il nome lì non è accettato: è troppo lungo o ha caratteri che questo disco non permette.
+    [yes] Il nome **"{ $name }"** non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
+   *[no] Il nome non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
 }
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = accesso negato
@@ -1937,7 +1937,7 @@ fault-no-space-replace-brief = sul disco non c'è abbastanza spazio
 fault-too-large-brief = troppo grande per questo disco
 fault-not-found-brief = non c'è più
 fault-exists-brief = lì c'è già un elemento con questo nome
-fault-in-use-brief = in uso da un altro programma
+fault-in-use-brief = aperto in un altro programma
 fault-bad-name-brief = nome non accettato lì
 ## Titles of the message and confirmation windows.
 save-title = Salva sopra l'originale
@@ -1978,15 +1978,15 @@ kept-retry = Riprova
 kept-open-folder = Apri la cartella
 kept-saved = Salvata come **{ $path }**.
 
-    La copia su questo computer resta dov'era, finché l'immagine non viene salvata al suo posto.
+    La copia su questo computer resta dov'era, finché l'immagine non viene salvata sul telefono o sul server.
 status-modified = Modificata, non salvata
 status-saving = Salvataggio in corso…
 status-preparing = Preparo il salvataggio…
 edit-working-resize = Ridimensiono l'immagine…
 edit-working-copy = Copio la zona scelta…
 edit-working-paste = Preparo l'immagine incollata…
-zoom-field-hint = Zoom: clic per scrivere una percentuale, poi Invio (Esc: come prima)
-zoom-slider-hint = Zoom: trascina per ingrandire o rimpicciolire la foto
+zoom-field-hint = Zoom: clic per scrivere una percentuale, poi Invio (Esc annulla)
+zoom-slider-hint = Zoom: trascina per ingrandire o rimpicciolire l'immagine
 batch-turn-confirm = { $what ->
     [videos] { $n ->
         [one] **1 video** verrà ruotato e salvato sopra l'originale.
@@ -2001,13 +2001,13 @@ batch-turn-confirm = { $what ->
 batch-originals-trash = Gli originali vanno **nel cestino**.
 batch-originals-folder = Gli originali vanno nel **Cestino di questa cartella**, da cui si ripristinano con **Apri il cestino**.
 batch-originals-permanent = Gli originali vengono eliminati **definitivamente**.
-batch-lossy = I JPEG vengono ruotati senza perdere qualità quando i lati sono multipli di 16 pixel.
-    Gli altri, e i WebP, gli AVIF e i GIF, vengono ricodificati e possono perdere un po' di qualità.
+batch-lossy = I JPEG con i lati multipli di 16 pixel vengono ruotati senza perdere qualità.
+    Gli altri JPEG, i WebP, gli AVIF e i GIF vengono compressi di nuovo e possono perdere un po' di qualità.
 batch-skipped = { $n ->
-    [one] **1 immagine** viene esclusa: il suo formato non si può risalvare (HEIC, RAW…).
-   *[other] **{ $n } immagini** vengono escluse: il loro formato non si può risalvare (HEIC, RAW…).
+    [one] **1 immagine** viene saltata: Salva non riscrive i file in questo formato (HEIC, RAW…).
+   *[other] **{ $n } immagini** vengono saltate: Salva non riscrive i file in questo formato (HEIC, RAW…).
 }
-batch-none = Nessuna di queste **{ $n } immagini** si può risalvare: il loro formato non si può scrivere (HEIC, RAW…).
+batch-none = Nessuna di queste **{ $n } immagini** si può salvare sopra l'originale: Salva non riscrive i file in questo formato (HEIC, RAW…).
 
     Aprile una alla volta e usa **Salva come…**.
 # A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
@@ -2021,9 +2021,12 @@ batch-busy = { $n ->
 }
 batch-save-as-hint = Con **Salva come…** la salvi già ruotata in un file nuovo, nel formato che scegli.
     L'originale resta com'è.
-status-saving-n = Salvataggio in corso: { $n }…
-save-lossy = Questa immagine viene **ricodificata** e può perdere un po' di qualità.
-    Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre ricodificati.
+status-saving-n = { $n ->
+    [one] Salvataggio di 1 file…
+   *[other] Salvataggio di { $n } file…
+}
+save-lossy = Questa immagine viene **compressa di nuovo** e può perdere un po' di qualità.
+    Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre compressi di nuovo.
 save-skipped = Le modifiche non si possono salvare sopra **{ $detail }**.
     È animata, ha più pagine o contiene più di un'immagine (il video di una foto in movimento, una mappa di profondità): queste parti andrebbero perse.
 save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
@@ -2032,25 +2035,25 @@ save-pages = Le modifiche non si possono salvare sopra **{ $detail }**.
     Ha più pagine: salvandoci sopra resterebbe solo la prima.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
-save-temp-copy = Questa immagine **non si può salvare sopra se stessa**: è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo, non il file che sta lì.
+save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.
     Salvarci sopra cambierebbe solo la copia, che Windows può cancellare.
     Usa **Salva come…** per tenere le modifiche.
-save-gvfs = Qui le immagini **non si possono salvare sopra se stesse**.
-    Questa cartella è aperta tramite il file manager (gvfs), dove sostituire un file può far perdere l'originale.
-save-no-rename = Qui le immagini **non si possono salvare sopra se stesse**.
-    Questa sorgente non sa rinominare i file.
-save-video-no-rotation = { $detail }: solo i video MP4, MOV, MKV e WebM tengono una rotazione. Per ruotarlo usa Converti….
-batch-turn-videos = I **video** non vengono ricodificati: cambia solo la rotazione che leggono i lettori, in pochi secondi e senza perdite.
-off-video-flip = Un video qui si può solo ruotare: per rifletterlo usa Converti….
-batch-animated = I file **animati**, **multipagina**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltati: salvandoci sopra quelle parti andrebbero perse.
+save-gvfs = Qui non si può **salvare sopra l'originale**.
+    Questa cartella è su un telefono, una fotocamera o una cartella di rete collegati dal sistema, dove sostituire un file può far perdere l'originale.
+save-no-rename = Qui non si può **salvare sopra l'originale**.
+    Su questo server un file non si può sostituire.
+save-video-no-rotation = { $detail }: così si ruotano solo i video MP4, MOV, MKV e WebM. Per ruotarlo usa Converti…
+batch-turn-videos = I **video** non perdono qualità: cambia solo l'indicazione di come mostrarli, in pochi secondi.
+off-video-flip = Un video qui si può solo ruotare: per rifletterlo usa Converti…
+batch-animated = Le immagini **animate** o **con più pagine**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltate: salvandoci sopra quelle parti andrebbero perse.
     Le foto Ultra HDR vengono ruotate insieme alla loro mappa HDR, e al loro video se sono anche foto in movimento.
 batch-skipped-heading = { $n ->
     [one] 1 immagine saltata:
    *[other] { $n } immagini saltate:
 }
 batch-skipped-why = { $n ->
-    [one] È animata, multipagina, una foto in movimento o con una mappa di profondità: Salva non la riscrive.
-   *[other] Sono animate, multipagina, foto in movimento o con una mappa di profondità: Salva non le riscrive.
+    [one] È animata, ha più pagine, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
+   *[other] Sono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
 }
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
@@ -2111,7 +2114,7 @@ batch-done = { $what ->
     }
 }
 save-psd-flatten = **Questo PSD verrà appiattito**: livelli, testi, effetti e maschere si perdono, resta solo l'immagine come si vede.
-    Per tenerli usa **Salva come…** o modificalo con Photoshop.
+    Per non perderli usa **Salva come…**, che lascia il PSD com'è, o modificalo con Photoshop.
 batch-psd-flatten = I PSD con più livelli, testi o effetti vengono **appiattiti**: resta solo l'immagine come si vede.
 save-format = Le modifiche non si possono salvare sopra **{ $name }**.
     Salva non riscrive i file in questo formato (HEIC, RAW…).
@@ -2133,8 +2136,8 @@ addr-folder = Cartella
 addr-bad-port = La porta deve essere un numero da 1 a 65535.
 addr-open = Apri
 addr-save-open = Salva e apri
-addr-save-open-hint = Salva anche il server con la sua password in File > Gestione server: un server salvato con questo accesso prende la password nuova.
-addr-save-open-local = Si può salvare solo un server.
+addr-save-open-hint = Salva anche il server con la sua password in File > Gestione server. Se c'è già con lo stesso utente, la sua password viene aggiornata.
+addr-save-open-local = Questo indirizzo non è un server: non si può salvare.
 addr-name = Nome
 addr-key = File della chiave
 addr-key-hint = ~/.ssh/id_ed25519
@@ -2160,7 +2163,7 @@ vault-off-hint =
 vault-set = Imposta una password principale…
 vault-change = Cambia la password principale…
 vault-remove = Togli la password principale…
-vault-remove-warning = Senza la password principale il file dei server torna in chiaro: password e passphrase si possono leggere da chiunque legga i tuoi file.
+vault-remove-warning = Senza la password principale il file dei server torna in chiaro: chiunque possa leggere i tuoi file può leggere anche password e passphrase.
 vault-remove-yes = Toglila e salva in chiaro
 vault-new = Nuova password principale
 vault-again = Scrivila di nuovo

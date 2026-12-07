@@ -15,7 +15,7 @@ Un clic sull'immagine, o Esc, deseleziona la zona. Esc mentre disegni una zona n
 La barra delle proprietà ha tre pulsanti, che hanno anche il loro tasto:
 
 - ![Copia la zona](icon://copy) **Copia la zona** (**Ctrl + C**): copia la zona come la vedi, la foto con ciò che ci hai disegnato sopra. Va anche negli appunti, così puoi incollarla in un altro programma.
-- ![Taglia la zona](icon://scissors) **Taglia la zona** (**Ctrl + X**): copia la zona, poi la copre con un riquadro pieno. Il riquadro prende il colore scelto per gli angoli vuoti in [Ritagliare e ruotare](editor-crop.md), o il bianco se non ce n'è uno. Come con il riquadro di [Copertura](editor-cover.md), nel file salvato non resta niente di ciò che nasconde.
+- ![Taglia la zona](icon://scissors) **Taglia la zona** (**Ctrl + X**): copia la zona, poi la copre con un riquadro pieno. Il riquadro prende il colore scelto per gli angoli vuoti in [Ruotare e ritagliare](editor-crop.md), o il bianco se non ce n'è uno. Come con il riquadro di [Copertura](editor-cover.md), nel file salvato non resta niente di ciò che nasconde.
 - ![Incolla](icon://clipboard-paste) **Incolla** (**Ctrl + V**): rimette la zona come oggetto nuovo, un po' spostata rispetto a dov'era. È selezionata, con lo strumento Seleziona scelto, così la trascini al suo posto, la ridimensioni e la ruoti: vedi sotto.
 
 ## Incollare da un altro programma

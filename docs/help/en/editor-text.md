@@ -21,7 +21,7 @@ When selected, a text shows a frame round its letters, as wide as they are in it
 
 - **Colour**, **Size** and **Opacity**.
 - **Outline**: a line round the letters, with its own colour and width, to read them on any photo.
-- **Box**: a box behind the letters, with its colour, opacity, **Margin** and round **Corners**.
+- **Background**: a box behind the letters, with its colour, opacity, **Margin** and round **Corners**.
 
 When the text is selected, the bar also has:
 
@@ -40,7 +40,7 @@ The text wraps at the width of the bubble, and the bubble grows taller to hold i
 Options:
 
 - The shape: ![Rounded](icon://message-square) rounded, ![Oval](icon://message-circle) oval, ![Square](icon://balloon-square) square, ![Thought (cloud)](icon://balloon-cloud) a cloud for thoughts (with round puffs for a tail) or ![Shout](icon://balloon-shout) spiky for a shout.
-- **Border:** its colour and **Width**. **Fill:** a colour, or none. **Opacity**, for the whole bubble.
+- **Border:** its colour and **Thickness**. **Fill:** a colour, or none. **Opacity**, for the whole bubble.
 - **Letters:** their colour and size. When the bubble is selected, also their font.
 
 ## Step numbers

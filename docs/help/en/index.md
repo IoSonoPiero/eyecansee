@@ -33,7 +33,7 @@
 - [Stamps](editor-stamps.md)
 - [Covering parts of an image](editor-cover.md)
 - [Filters](editor-filters.md)
-- [Crop and rotate](editor-crop.md)
+- [Rotate and crop](editor-crop.md)
 - [Colours, lines and the eyedropper](editor-colors.md)
 - [Saving an edited image](editor-save.md)
 - [Rotating and flipping](rotate.md)

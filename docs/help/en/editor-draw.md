@@ -14,7 +14,7 @@ Options: colour, width, opacity and line (solid, dashed or dotted).
 
 Options:
 
-- **Border:** its colour, **Width** and line (solid, dashed or dotted).
+- **Border:** its colour, **Thickness** and line (solid, dashed or dotted).
 - **Fill:** none (the white square crossed out in red) or a colour.
 - **Opacity**, for the whole shape.
 

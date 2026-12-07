@@ -203,9 +203,9 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | A, L, P | Freccia, Linea, Mano libera |
 | R, E | Rettangolo, Ellisse |
 | H, S | Evidenziatore, Riflettore |
-| T, U, N | Testo, Fumetto, Numeri di passaggio |
+| T, U, N | Testo, Fumetto, Passaggi numerati |
 | K, Z, B | Timbri, Lente, Copertura |
-| C | Ritaglia e ruota |
+| C | Ruota e ritaglia |
 | I | Contagocce sull'immagine |
 | **Maiusc + I** | Contagocce in qualsiasi punto dello schermo |
 | **Alt + clic** | Prende un colore e tiene lo strumento di disegno |
@@ -218,11 +218,11 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + V** | Incolla come oggetto la parte tagliata o copiata con Selezione, o un'immagine copiata in un altro programma |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota a destra, a sinistra |
 | **Ctrl + Alt + I** | Ridimensiona l'immagine (vedi [Modificare un'immagine](editor.md)) |
-| **Maiusc + rotellina** | Con Ritaglia e ruota: ruota di 0,1° |
-| Invio | Con Ritaglia e ruota: applica il ritaglio |
+| **Maiusc + rotellina** | Con Ruota e ritaglia: ruota di 0,1° |
+| Invio | Con Ruota e ritaglia: applica il ritaglio |
 | + e − (o la rotellina del mouse), 0 | Ingrandisce e rimpicciolisce; 0: tutto in vista |
-| Trascinare col tasto destro o centrale | Sposta la vista (con Ritaglia e ruota: trascinare fuori dal ritaglio, con qualunque tasto) |
-| Doppio clic | Con Ritaglia e ruota: tutto in vista |
+| Trascinare col tasto destro o centrale | Sposta la vista (con Ruota e ritaglia: trascinare fuori dal ritaglio, con qualunque tasto) |
+| Doppio clic | Con Ruota e ritaglia: tutto in vista |
 | **Ctrl + S** | Salva copia, o Sovrascrivi l'originale se scelto nelle Opzioni (vedi [Salvare un'immagine modificata](editor-save.md)) |
 | **Ctrl + Maiusc + S** | Salva come |
 | Esc | Un passo alla volta: ferma ciò che è in corso, chiude il testo, toglie la selezione; poi chiude l'editor |

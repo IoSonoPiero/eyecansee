@@ -1,10 +1,10 @@
-# Ritagliare e ruotare
+# Ruotare e ritagliare
 
-![Ritaglia e ruota](icon://crop) **Ritaglia e ruota** (C) raddrizza l'immagine, la ruota di qualsiasi angolo e la ritaglia sulla parte che vuoi. **Immagine > Ruota e ritaglia…** apre l'editor con questo strumento già scelto.
+![Ruota e ritaglia](icon://crop) **Ruota e ritaglia** (C) raddrizza l'immagine, la ruota di qualsiasi angolo e la ritaglia sulla parte che vuoi. **Immagine > Ruota e ritaglia…** apre l'editor con questo strumento già scelto.
 
 Con questo strumento si vede tutta l'immagine, con sopra la cornice del ritaglio e le parti fuori scurite. Con gli altri strumenti si vede solo il risultato.
 
-![Ritagliare e ruotare](../img/editor-crop.webp)
+![Ruotare e ritagliare](../img/editor-crop.webp)
 
 ## Ruotare
 
@@ -24,7 +24,7 @@ Con questo strumento si vede tutta l'immagine, con sopra la cornice del ritaglio
 - Trascina un angolo o un lato della cornice per ridimensionarla. Trascina dentro la cornice per spostarla. Trascinare fuori dalla cornice sposta la vista.
 - **Ritaglio**: le proporzioni. **Proporzioni libere**, **Come l'originale**, 1:1, 5:4, 4:3, 3:2, 16:9, o **Personalizzate** con i tuoi numeri. Con proporzioni fisse si trascinano solo gli angoli.
 - ![Scambia larghezza e altezza](icon://arrow-left-right) passa da proporzioni orizzontali a verticali e viceversa.
-- **Solo immagine**: il ritaglio più grande senza angoli vuoti. Segue la rotazione, ed è quello predefinito.
+- **Senza angoli vuoti**: il ritaglio più grande senza angoli vuoti. Segue la rotazione, ed è quello predefinito.
 - **Tutta l'immagine**: tutta l'immagine ruotata, con gli angoli vuoti.
 
 La misura del risultato è nella barra di stato. Il ritaglio si ferma a 20.000 pixel per lato e a 200 megapixel in tutto (o alla misura di una foto più grande), e la barra di stato lo dice.

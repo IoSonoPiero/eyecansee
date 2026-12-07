@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(page_id(&format!("help:{}", "nothing")), None);
         assert_eq!(pages_lang("it"), "it");
         assert_eq!(pages_lang("xx"), "en");
-        assert_eq!(help_search::title(page_text("it", "editor-crop")), "Ritagliare e ruotare");
+        assert_eq!(help_search::title(page_text("it", "editor-crop")), "Ruotare e ritagliare");
         assert_eq!(image_uri("it", "grid"), "bytes://help/it/../img/grid.webp");
         assert!(searched("en").iter().all(|p| p.0 != "index"));
     }
@@ -824,7 +824,7 @@ mod tests {
         let mut g = Guide::default();
         g.language("it");
         g.go("editor-crop");
-        g.query = "ritaglia e ruota".into();
+        g.query = "ruota e ritaglia".into();
         g.search();
         let text = page_text("it", "editor-crop");
         let pictures = help_search::images(text);
@@ -833,7 +833,7 @@ mod tests {
         assert!(ranges.iter().all(|r| !pictures.iter().any(|p| p.contains(&r.start))), "{ranges:?}");
         assert!(g.cache.active_match(&viewer_id()).is_some_and(|i| i < ranges.len()));
         let excerpt = &g.hits.iter().find(|h| h.id == "editor-crop" && h.kind == Kind::Text).unwrap().excerpt;
-        assert!(!excerpt.contains("Ritaglia e ruota Ritaglia e ruota"), "{excerpt}");
+        assert!(!excerpt.contains("Ruota e ritaglia Ruota e ritaglia"), "{excerpt}");
     }
 
     /// Two presses of Esc close the guide only when close together; a third starts again.

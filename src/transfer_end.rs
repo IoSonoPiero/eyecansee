@@ -693,7 +693,7 @@ mod tests {
         let p = crate::transfer::Progress::default();
         let said = |lang: &str, cut: bool, e: Error| plain(&super::quiet_copy(&crate::i18n::I18n::new(lang), cut, "/in/", &Err(e), &p).text);
         assert_eq!(said("en", true, ("error-move-same-item", "al*bum_1".into())), "To /in/\nMove stopped: al*bum_1 would replace itself, reached in another way.\nThe item stayed as it was.");
-        assert_eq!(said("it", false, ("error-source", "PermissionDenied (permanent) at write, context: { service: fs, path: a/b_c.jpg } => permission denied, source: Permission denied (os error 13)".into())), "In /in/\nImpossibile aprire la cartella: Accesso negato a \"b_c.jpg\": la cartella o il file sono protetti e il tuo utente non può scrivere o leggere lì.");
+        assert_eq!(said("it", false, ("error-source", "PermissionDenied (permanent) at write, context: { service: fs, path: a/b_c.jpg } => permission denied, source: Permission denied (os error 13)".into())), "In /in/\nImpossibile aprire la cartella: Accesso negato a \"b_c.jpg\": il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.");
         assert_eq!(said("en", false, ("error-source", "connection reset by peer".into())), "To /in/\nCannot open the folder\n(connection reset by peer)");
         assert_eq!(said("it", true, ("error-phone-disconnected", "device disconnected".into())), "In /in/\nIl telefono è stato scollegato.\n(device disconnected)");
     }

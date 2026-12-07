@@ -182,9 +182,9 @@ mod tests {
         let copy = n.copy.unwrap();
         assert!(copy.starts_with("12 done.\n\n12 pictures too large for the memory of this computer, left out:\n- dir_1/a*1.jpg") && copy.ends_with("- dir_11/a*11.jpg\n- dir_12/a*12.jpg"), "{copy}");
         let both = turned(&it, "Immagini ruotate".into(), "**2 immagini** ruotate.", &["b.gif".into(), "a.tif".into()], &["c.cr3".into()]);
-        assert_eq!(plain(&both.text), "2 immagini ruotate.\n\n2 immagini saltate:\nSono animate, multipagina, foto in movimento o con una mappa di profondità: Salva non le riscrive.\n- a.tif\n- b.gif\n\n1 immagine troppo grande per la memoria di questo computer, lasciata fuori:\n- c.cr3");
+        assert_eq!(plain(&both.text), "2 immagini ruotate.\n\n2 immagini saltate:\nSono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.\n- a.tif\n- b.gif\n\n1 immagine troppo grande per la memoria di questo computer, lasciata fuori:\n- c.cr3");
         let one = turned(&en, String::new(), "x", &["a.gif".into()], &[]);
-        assert_eq!(plain(&one.text), "x\n\n1 picture left out:\nIt is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.\n- a.gif");
+        assert_eq!(plain(&one.text), "x\n\n1 image skipped:\nIt is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.\n- a.gif");
         assert_eq!(plain(&turned(&en, String::new(), "x", &["a.gif".into(), "b.gif".into()], &[]).text).lines().nth(3), Some("They are animated, have several pages, are motion photos or carry a depth map: Save does not write them again."));
         // Pictures in Italian: "e altre", "e un'altra" (Piero, 21/11).
         assert!(turned(&it, String::new(), "x", &names(15), &names(11)).text.ends_with("\n- e un'altra"));

@@ -606,7 +606,7 @@ pub(crate) mod tests {
         };
         assert_eq!(say("en", 1, 1, "tf-rotate-cw"), ("Video rotated".into(), "**1 video** was rotated 90° clockwise and saved over its original.".into()));
         assert_eq!(say("en", 2, 2, "tf-rotate-180").1, "**2 videos** were rotated 180° and saved over their originals.");
-        assert_eq!(say("en", 3, 1, "tf-rotate-ccw"), ("Pictures and videos rotated".into(), "**3 files** (pictures and videos) were rotated 90° anticlockwise and saved over their originals.".into()));
+        assert_eq!(say("en", 3, 1, "tf-rotate-ccw"), ("Images and videos rotated".into(), "**3 files** (images and videos) were rotated 90° anticlockwise and saved over their originals.".into()));
         assert_eq!(say("en", 1, 0, "tf-flip-h"), ("Image flipped".into(), "**1 image** was flipped horizontally and saved over its original.".into()));
         assert_eq!(say("it", 1, 1, "tf-rotate-cw"), ("Video ruotato".into(), "**1 video** è stato ruotato di 90° in senso orario e salvato sopra l'originale.".into()));
         assert_eq!(say("it", 2, 2, "tf-rotate-cw").1, "**2 video** sono stati ruotati di 90° in senso orario e salvati sopra gli originali.");
@@ -675,7 +675,7 @@ pub(crate) mod tests {
     /// on a video, Piero, 2026-11-18), in both languages.
     #[test]
     fn turn_question_names_videos() {
-        for (lang, video, image, mixed) in [("en", "**1 video** will be turned", "**1 image** will be changed", "images and videos"), ("it", "**1 video** verrà ruotato", "**1 immagine** verrà modificata", "immagini e video")] {
+        for (lang, video, image, mixed) in [("en", "**1 video** will be rotated", "**1 image** will be changed", "images and videos"), ("it", "**1 video** verrà ruotato", "**1 immagine** verrà modificata", "immagini e video")] {
             let i18n = crate::i18n::I18n::detect(Some(lang));
             let text = |n: usize, videos: usize| i18n.t_args("batch-turn-confirm", &[("n", &n.to_string()), ("what", super::saved_what(n, videos))]);
             assert!(text(1, 1).starts_with(video), "{}", text(1, 1));

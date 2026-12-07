@@ -7,7 +7,7 @@ The editor is a page of its own where you draw on one image, cover private detai
 ## Opening the editor
 
 - **Image > Edit image…** (**Ctrl + E**), the ![Edit image](icon://square-pen) button on the toolbar, or **Edit image…** in the right-click menu.
-- **Image > Rotate and crop…** opens the same page with the crop tool already chosen. See [Crop and rotate](editor-crop.md).
+- **Image > Rotate and crop…** opens the same page with the crop tool already chosen. See [Rotate and crop](editor-crop.md).
 - **File > New image…** (**Ctrl + N**) opens an empty image in the editor. See [New image](new-image.md).
 - **File > Open from clipboard** opens an image copied in another program in the editor. See [New image](new-image.md).
 
@@ -41,7 +41,7 @@ A picture that would need more than half of the computer's memory once read whol
 | ![Stamps](icon://stamp) Stamps | K | [Stamps](editor-stamps.md) |
 | ![Magnifier](icon://search) Magnifier | Z | [Magnifier and spotlight](editor-lens.md) |
 | ![Cover](icon://eye-off) Cover | B | [Covering parts of an image](editor-cover.md) |
-| ![Crop and rotate](icon://crop) Crop and rotate | C | [Crop and rotate](editor-crop.md) |
+| ![Rotate and crop](icon://crop) Rotate and crop | C | [Rotate and crop](editor-crop.md) |
 
 The tool keys are single letters, without Ctrl. They do nothing while you are typing in a field.
 
@@ -83,7 +83,7 @@ What you drew follows the image: arrows, boxes, texts and the widths of the line
 Good to know:
 
 - **Undo** (**Ctrl + Z**) takes the image back to the size it had, in one step. Resizing again always starts from the original, so the picture never loses quality twice.
-- With the image turned by an angle (see [Crop and rotate](editor-crop.md)) the proportions stay as they are: with other proportions it would come out slanted.
+- With the image rotated by an angle (see [Rotate and crop](editor-crop.md)) the proportions stay as they are: changing them would distort it.
 - The new size goes into the saved file's metadata; the rest of the metadata is kept. An Ultra HDR photo stays HDR.
 - At most 20000 pixels a side. To resize many images at once use [Converting and resizing images](convert.md).
 

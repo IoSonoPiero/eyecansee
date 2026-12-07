@@ -7,7 +7,7 @@ L'editor è una pagina a sé dove disegni su un'immagine, copri i dati sensibili
 ## Aprire l'editor
 
 - **Immagine > Modifica immagine…** (**Ctrl + E**), il pulsante ![Modifica immagine](icon://square-pen) nella barra degli strumenti, oppure **Modifica immagine…** nel menu del clic destro.
-- **Immagine > Ruota e ritaglia…** apre la stessa pagina con lo strumento del ritaglio già scelto. Vedi [Ritagliare e ruotare](editor-crop.md).
+- **Immagine > Ruota e ritaglia…** apre la stessa pagina con lo strumento del ritaglio già scelto. Vedi [Ruotare e ritagliare](editor-crop.md).
 - **File > Nuova immagine…** (**Ctrl + N**) apre un'immagine vuota nell'editor. Vedi [Nuova immagine](new-image.md).
 - **File > Apri dagli appunti** apre nell'editor un'immagine copiata in un altro programma. Vedi [Nuova immagine](new-image.md).
 
@@ -37,11 +37,11 @@ Un'immagine che, letta tutta, chiederebbe più di metà della memoria del comput
 | ![Riflettore](icon://spotlight) Riflettore | S | [Lente e riflettore](editor-lens.md) |
 | ![Testo](icon://type) Testo | T | [Testo, fumetti e passi](editor-text.md) |
 | ![Fumetto](icon://message-circle) Fumetto | U | [Testo, fumetti e passi](editor-text.md) |
-| ![Numeri di passaggio](icon://list-ordered) Numeri di passaggio | N | [Testo, fumetti e passi](editor-text.md) |
+| ![Passaggi numerati](icon://list-ordered) Passaggi numerati | N | [Testo, fumetti e passi](editor-text.md) |
 | ![Timbri](icon://stamp) Timbri | K | [Timbri](editor-stamps.md) |
 | ![Lente](icon://search) Lente | Z | [Lente e riflettore](editor-lens.md) |
 | ![Copertura](icon://eye-off) Copertura | B | [Coprire parti dell'immagine](editor-cover.md) |
-| ![Ritaglia e ruota](icon://crop) Ritaglia e ruota | C | [Ritagliare e ruotare](editor-crop.md) |
+| ![Ruota e ritaglia](icon://crop) Ruota e ritaglia | C | [Ruotare e ritagliare](editor-crop.md) |
 
 I tasti degli strumenti sono lettere sole, senza Ctrl. Mentre scrivi in un campo non fanno niente.
 
@@ -57,7 +57,7 @@ Tutto ciò che disegni resta un oggetto a sé fino al salvataggio: puoi spostarl
 
 Da sapere:
 
-- Con uno strumento di disegno, un clic seleziona solo un oggetto del suo tipo (una freccia con Freccia, un numero con Numeri di passaggio). Altrove lo strumento fa il suo lavoro, anche sopra altri oggetti.
+- Con uno strumento di disegno, un clic seleziona solo un oggetto del suo tipo (una freccia con Freccia, un numero con Passaggi numerati). Altrove lo strumento fa il suo lavoro, anche sopra altri oggetti.
 - Gli angoli e la maniglia tonda dell'oggetto selezionato si trascinano con qualsiasi strumento. Su un oggetto ruotato gli angoli girano con l'oggetto.
 - Una forma, una linea o un fumetto disegnati interamente sulla zona scura intorno all'immagine non restano: resta solo ciò che arriva sull'immagine.
 - Un rettangolo o un'ellisse senza riempimento si prende dal bordo, non dall'interno vuoto.
@@ -83,7 +83,7 @@ Ciò che hai disegnato segue l'immagine: frecce, riquadri, testi e gli spessori 
 Da sapere:
 
 - **Annulla** (**Ctrl + Z**) riporta l'immagine alla dimensione che aveva, in un passo. Ridimensionare di nuovo riparte sempre dall'originale, così l'immagine non perde qualità due volte.
-- Con l'immagine ruotata di un angolo (vedi [Ritagliare e ruotare](editor-crop.md)) le proporzioni restano quelle: con altre proporzioni verrebbe storta.
+- Con l'immagine ruotata di un angolo (vedi [Ruotare e ritagliare](editor-crop.md)) le proporzioni restano quelle: cambiandole verrebbe deformata.
 - La nuova dimensione va nei metadati del file salvato; il resto dei metadati resta. Una foto Ultra HDR resta HDR.
 - Al massimo 20000 pixel per lato. Per ridimensionare molte immagini insieme usa [Convertire e ridimensionare le immagini](convert.md).
 
