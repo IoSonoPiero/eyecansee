@@ -169,6 +169,11 @@ impl Layout {
         self.wide.max(width)
     }
 
+    /// The column wider than a window `width` wide: the scroll bar at the bottom is shown.
+    pub(crate) fn wide(&self, width: f32) -> bool {
+        self.width(width) > width + 0.5
+    }
+
     /// The left of page `page`, in the middle of a column in a window `width` wide.
     pub(crate) fn left_of(&self, page: usize, width: f32) -> f32 {
         (self.width(width) - self.sizes[page][0]) / 2.0
@@ -194,6 +199,12 @@ impl Layout {
         }
         best.0
     }
+}
+
+/// The window of the pages in a viewer `size` big: the viewer less the scroll bar at the right, and
+/// the one at the bottom when the pages are `wide`r than the window.
+pub(crate) fn window([width, height]: [f32; 2], wide: bool) -> [f32; 2] {
+    [width - BAR, height - if wide { BAR } else { 0.0 }]
 }
 
 /// The window, the zoom's largest of the Options and the PDF's pages: what the view is measured

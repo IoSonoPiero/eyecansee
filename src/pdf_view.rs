@@ -50,6 +50,9 @@ pub(crate) struct Open {
     pub(crate) shown: usize,
     /// A page on screen still being drawn in the last pass: the bar's spinner.
     pub(crate) drawing: bool,
+    /// The pages wider than the window in the last pass: the bar goes above the scroll bar at the
+    /// bottom (PDF-P5).
+    pub(crate) wide: bool,
     /// When the zoom last changed (egui's time): the pages are drawn again sharp once it stops.
     pub(crate) zoomed: f64,
     /// The pages on screen in the last pass with where they were drawn, top first: for the
@@ -103,6 +106,7 @@ impl Open {
             shown: 0,
             drawing: false,
             zoomed: f64::NEG_INFINITY,
+            wide: false,
             on_screen: Vec::new(),
             text: Default::default(),
             select: Default::default(),
@@ -260,8 +264,9 @@ impl App {
         let Some(open) = self.pdf.docs.get(&path) else { return };
         let failed = open.pages.get(&open.shown).and_then(|d| d.failed.as_ref()).map(|e| self.i18n.load_error(e));
         let drawing = open.drawing;
+        let above = 12.0 + if open.wide { crate::pdf_column::BAR } else { 0.0 };
         let light = Color32::from_gray(225);
-        let area = egui::Area::new(egui::Id::unique("pdf-bar")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 12.0));
+        let area = egui::Area::new(egui::Id::unique("pdf-bar")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(rect.center().x, rect.bottom() - above));
         let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).corner_radius(6.0).inner_margin(6.0);
         let i18n = &self.i18n;
         let turn = area

@@ -28,10 +28,9 @@ impl App {
     pub(crate) fn pdf_column(&mut self, ui: &egui::Ui, response: &egui::Response, current: usize) -> bool {
         let Some(path) = self.pdf_open() else { return false };
         let rect = response.rect;
-        let view = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - BAR, rect.bottom()));
-        let window = [view.width(), view.height()];
+        let size = [rect.width(), rect.height()];
         let now = ui.input(|i| i.time);
-        let mut input = column_input(ui, response, view);
+        let mut input = column_input(ui, response, egui::Rect::from_min_size(rect.min, column::window(size, false).into()));
         input.zooming.ask = self.zoom_bar.ask.take();
         // Over the text the pointer selects it (#425): dragging there does not move the pages.
         let selecting = self.pdf_select_pointer(ui, response, &path);
@@ -46,7 +45,9 @@ impl App {
         let Some(open) = self.pdf.docs.get_mut(&path) else { return false };
         let pages = open.column.pages();
         let mut place = self.pdf.places.get(&path).copied().unwrap_or_default().within(pages);
-        let f = Frame { column: &open.column, window, max_zoom };
+        // Pages wider than the window leave the strip at the bottom to its scroll bar (PDF-P5).
+        let mut f = Frame { column: &open.column, window: column::window(size, false), max_zoom };
+        f.window = column::window(size, place.layout(&f).wide(f.window[0]));
         for mv in open.moves.drain(..) {
             place.go(&f, mv);
         }
@@ -61,6 +62,11 @@ impl App {
             place.go(&f, Move::By([-d.x, -d.y]));
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
+        // The zoom of this pass may have made the pages wider than the window, or no longer.
+        f.window = column::window(size, place.layout(&f).wide(f.window[0]));
+        let window = f.window;
+        open.wide = window[1] < size[1];
+        let view = egui::Rect::from_min_size(rect.min, window.into());
         if let Some(mv) = scroll_bars(ui, rect, &place.layout(&f), &place, window) {
             place.go(&f, mv);
         }
@@ -217,7 +223,7 @@ fn column_input(ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> I
 /// moves by a window).
 fn scroll_bars(ui: &egui::Ui, rect: egui::Rect, l: &Layout, place: &Place, window: [f32; 2]) -> Option<Move> {
     let [width, height] = window;
-    let wide = l.width(width) > width + 0.5;
+    let wide = l.wide(width);
     let right = egui::Rect::from_min_max(egui::pos2(rect.right() - BAR, rect.top()), egui::pos2(rect.right(), rect.bottom() - if wide { BAR } else { 0.0 }));
     let bottom = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - BAR), egui::pos2(rect.right() - BAR, rect.bottom()));
     let down = bar(ui, right, 1, [height, l.total, place.top(l)]).map(Move::Top);
