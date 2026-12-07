@@ -921,7 +921,7 @@ mod tests {
         assert_eq!(I18n::new("it").load_error("timeout"), "timeout");
         // A picture too large (`pixel_limit`), with its size.
         let e = crate::pixel_limit::check(60000, 60000).unwrap_err();
-        assert_eq!(I18n::new("en").load_error(&e), "The image is too large: 60000 × 60000 pixels.\nEyeCanSee opens images of up to 536,870,912 pixels.");
+        assert_eq!(I18n::new("en").load_error(&e), "The image is too large: 60000 × 60000 pixels.\nEyeCanSee opens images of up to about 537 million pixels.");
         // Also as the detail of another error (a turn saved over the original, `replace::rewritten`).
         assert_eq!(I18n::new("en").error("error-detail", &e), I18n::new("en").load_error(&e));
         assert!(!I18n::new("it").error_md("batch-failed", &e).contains('\u{1}'));

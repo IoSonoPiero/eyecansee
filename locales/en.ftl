@@ -159,7 +159,7 @@ error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
     Rename it in the file manager to open it.
 error-image-too-large = The image is too large: { $detail } pixels.
-    EyeCanSee opens images of up to 536,870,912 pixels.
+    EyeCanSee opens images of up to about 537 million pixels.
 view-too-large-title = Image too large for this computer's memory
 view-too-large-ask =
     The image needs about { $need } of memory, more than half of the { $ram } this computer has.
