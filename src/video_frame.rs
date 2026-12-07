@@ -88,12 +88,10 @@ pub(crate) fn exif(meta: &FrameMeta) -> Option<Vec<u8>> {
     crate::meta::write_exif(&fields, false)
 }
 
-/// Degrees as EXIF writes them: degrees, minutes, seconds (to a ten-thousandth).
+/// Degrees as EXIF writes them: degrees, minutes, seconds (to a ten-thousandth), divided as the
+/// copies of the photos have them (`exif_place::dms_in`: seconds never 60).
 fn dms(v: f64) -> Value {
-    let a = v.abs();
-    let (d, rest) = (a.trunc(), a.fract() * 60.0);
-    let (m, s) = (rest.trunc(), rest.fract() * 60.0);
-    Value::Rational(vec![Rational::from((d as u32, 1)), Rational::from((m as u32, 1)), Rational::from(((s * 10_000.0).round() as u32, 10_000))])
+    Value::Rational(crate::exif_place::dms_in(v, 10_000).map(Rational::from).to_vec())
 }
 
 /// The frame `image` (sent by the player) with the metadata of the video `path`, as Save as…
@@ -213,6 +211,39 @@ mod tests {
         let (lat, lon) = read.gps.unwrap();
         assert!((lat + 33.8568).abs() < 1e-5 && (lon + 151.2153).abs() < 1e-5, "{lat} {lon}");
         assert!(exif(&FrameMeta::default()).is_none());
+    }
+
+    /// The place as degrees, minutes and seconds in ten-thousandths: seconds that round to 60 are
+    /// a minute more, and minutes that reach 60 a degree more (`10° 59' 60"` was written for
+    /// 10.99999999, `20' 60"` for 10.35), on both sides; the other values as they were.
+    #[test]
+    fn seconds_of_the_place_under_sixty() {
+        let at = |d: f64, m: f64, s: f64| d + m / 60.0 + s / 3600.0;
+        let cases = [
+            (10.999_999_99, [(11, 1), (0, 1), (0, 10_000)]),
+            (-10.999_999_99, [(11, 1), (0, 1), (0, 10_000)]),
+            (10.35, [(10, 1), (21, 1), (0, 10_000)]),
+            // 59.99995" is a minute more; 59.99994" stays 59.9999".
+            (at(10.0, 20.0, 59.999_95), [(10, 1), (21, 1), (0, 10_000)]),
+            (at(10.0, 20.0, 59.999_94), [(10, 1), (20, 1), (599_999, 10_000)]),
+            (89.999_999_99, [(90, 1), (0, 1), (0, 10_000)]),
+            (-179.999_999_99, [(180, 1), (0, 1), (0, 10_000)]),
+            (-33.8568, [(33, 1), (51, 1), (244_800, 10_000)]),
+            (0.0, [(0, 1), (0, 1), (0, 10_000)]),
+        ];
+        for (v, want) in cases {
+            let meta = FrameMeta { place: Some((v, v, None)), ..Default::default() };
+            let read = exif::Reader::new().read_raw(exif(&meta).unwrap()).unwrap();
+            let value = |t: Tag| read.get_field(t, In::PRIMARY).unwrap().value.clone();
+            let numbers = |t: Tag| match value(t) {
+                Value::Rational(r) => r.iter().map(|r| (r.num, r.denom)).collect::<Vec<_>>(),
+                other => panic!("{other:?}"),
+            };
+            let side = |t: Tag| value(t).display_as(t).to_string();
+            assert_eq!((numbers(Tag::GPSLatitude), numbers(Tag::GPSLongitude)), (want.to_vec(), want.to_vec()), "{v}");
+            let sides = if v < 0.0 { ("S", "W") } else { ("N", "E") };
+            assert_eq!((side(Tag::GPSLatitudeRef), side(Tag::GPSLongitudeRef)), (sides.0.to_string(), sides.1.to_string()), "{v}");
+        }
     }
 
     /// With libmpv and a real video (`EYECANSEE_FRAME_VIDEO`): paused at 2.5 s and drawn small,
