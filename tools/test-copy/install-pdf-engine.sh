@@ -11,8 +11,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# The Linux PDF engine of component.rs: kind, version, file, url, sha256, size.
-block=$(awk '/^pub const PDF: Option<Component> = Some\(Component \{/,/^\}\);/' src/component.rs)
+# The Linux PDF engine of component.rs (the first PDF block; Windows' comes after it): kind,
+# version, file, url, sha256, size.
+block=$(awk '/^pub const PDF: Option<Component> = Some\(Component \{/{f=1} f{print} f && /^\}\);/{exit}' src/component.rs)
 field() { sed -n "s/^ *$1: \"\{0,1\}\([^\",]*\)\"\{0,1\},$/\1/p" <<<"$block"; }
 kind=$(field kind) version=$(field version) file=$(field file) url=$(field url) sha=$(field sha256)
 size=$(field size | tr -d _)
