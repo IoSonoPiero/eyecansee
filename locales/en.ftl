@@ -900,7 +900,7 @@ delete-confirm-many-permanent = Delete **{ $n } items for good**?
 
     Files: { $size }.{ $folders }
     { "**" }It cannot be undone.**
-delete-many-folders = It also applies to everything the folders contain.
+delete-many-folders = The folders are deleted with everything they contain.
 delete-unseen-found = { $n ->
     [one] This folder contains
    *[other] The folder **{ $folder }** contains

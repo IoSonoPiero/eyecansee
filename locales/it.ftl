@@ -898,7 +898,7 @@ delete-confirm-many-permanent = Eliminare **definitivamente { $n } elementi**?
 
     File: { $size }.{ $folders }
     { "**" }Non si può annullare.**
-delete-many-folders = Vale anche per tutto quello che le cartelle contengono.
+delete-many-folders = Le cartelle vengono eliminate con tutto quello che contengono.
 delete-unseen-found = { $n ->
     [one] Questa cartella contiene
    *[other] La cartella **{ $folder }** contiene
