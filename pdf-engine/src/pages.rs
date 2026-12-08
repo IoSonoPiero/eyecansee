@@ -21,6 +21,10 @@ pub const MAX_SIDE: u32 = 8192;
 pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// Files kept open.
 const KEPT: usize = 3;
+/// The bytes of the files kept open, the one being opened with them (PM.3): each is held whole
+/// in memory, by PDFium, and once more by hayro when it is needed. Two of the largest the engine
+/// opens; more small ones.
+const KEPT_BYTES: u64 = 2 * MAX_FILE;
 /// What the engine says of a path that is not a file.
 const NOT_A_FILE: &str = "not a file";
 
@@ -40,9 +44,18 @@ pub(crate) struct Doc {
     pub(crate) kept: Kept,
 }
 
+impl Doc {
+    /// The bytes it holds in memory: the file, once for each engine that has it open.
+    fn bytes(&self) -> u64 {
+        self.key.len * (u64::from(self.pdfium.is_some()) + u64::from(self.hayro.is_some()))
+    }
+}
+
 pub struct Pages {
     pub(crate) pdfium: Option<&'static Pdfium>,
     open: Vec<Doc>,
+    /// `KEPT_BYTES`, smaller in the tests.
+    kept_bytes: u64,
 }
 
 impl Pages {
@@ -50,7 +63,19 @@ impl Pages {
     /// there or does not load.
     pub fn new(dir: Option<&Path>) -> Self {
         let pdfium = dir.and_then(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)).ok());
-        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new() }
+        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new(), kept_bytes: KEPT_BYTES }
+    }
+
+    /// The files open, oldest first.
+    #[cfg(test)]
+    pub fn open_files(&self) -> Vec<&Path> {
+        self.open.iter().map(|d| d.key.path.as_path()).collect()
+    }
+
+    /// `Pages::new(None)` keeping open files of at most `bytes` together.
+    #[cfg(test)]
+    pub fn keeping(bytes: u64) -> Self {
+        Pages { kept_bytes: bytes, ..Pages::new(None) }
     }
 
     #[cfg(test)]
@@ -136,10 +161,13 @@ impl Pages {
             let d = self.open.remove(i);
             self.open.push(d);
         } else {
-            let d = self.open_doc(key)?;
-            if self.open.len() >= KEPT {
+            // Room first, then the new file: never more than `KEPT` files and `kept_bytes` at once
+            // (before, a fourth file was read while three stayed open).
+            let held = |open: &[Doc]| open.iter().map(Doc::bytes).sum::<u64>();
+            while !self.open.is_empty() && (self.open.len() >= KEPT || held(&self.open).saturating_add(key.len) > self.kept_bytes) {
                 self.open.remove(0);
             }
+            let d = self.open_doc(key)?;
             self.open.push(d);
         }
         Ok(self.open.last_mut().expect("just pushed"))

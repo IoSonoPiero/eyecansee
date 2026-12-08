@@ -242,6 +242,32 @@ fn a_file_is_read_up_to_a_ceiling() {
     assert!(matches!(pages::read_file(&pdf, len - 1), Err(Answer::Error(Code::Size, _))));
 }
 
+/// PM.3: the oldest file open is let go before a new one is read, not after (a fourth file was
+/// read whole with three held in memory); and the files open together hold at most `kept_bytes`.
+#[test]
+fn room_is_made_before_a_file_is_opened() {
+    let dir = Dir::new("room");
+    let files: Vec<PathBuf> = (0..4).map(|i| dir.file(&format!("{i}.pdf"), &three_pages())).collect();
+    let mut pages = Pages::new(None);
+    for f in &files[..3] {
+        assert_eq!(pages.count(f), Answer::Pages(3));
+    }
+    let junk = dir.file("junk.pdf", b"this is not a PDF at all");
+    assert!(matches!(pages.count(&junk), Answer::Error(Code::Open, _)));
+    assert_eq!(pages.open_files(), [files[1].as_path(), files[2].as_path()], "the oldest let go first");
+    // Room for two of them: a third lets the oldest go.
+    let len = std::fs::metadata(&files[0]).unwrap().len();
+    let mut pages = Pages::keeping(2 * len);
+    for f in &files {
+        assert_eq!(pages.count(f), Answer::Pages(3));
+    }
+    assert_eq!(pages.open_files(), [files[2].as_path(), files[3].as_path()]);
+    // One used again is the newest, the other goes first.
+    assert_eq!(pages.count(&files[2]), Answer::Pages(3));
+    assert_eq!(pages.count(&files[0]), Answer::Pages(3));
+    assert_eq!(pages.open_files(), [files[2].as_path(), files[0].as_path()]);
+}
+
 #[test]
 fn requests_are_read() {
     let mut input: &[u8] = b"pages 5\na.pdfrender 2 300 9\nb\nc d.pdfsizes 5\ns.pdfrender x 3 1\nzpages 99999999\n";
