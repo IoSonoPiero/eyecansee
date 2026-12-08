@@ -56,6 +56,11 @@ pub(super) struct Aside {
     /// would paste what the clipboard held before.
     pub copying_part: bool,
     pub paste_after: bool,
+    /// Yes pressed in the confirmation (`.0`) while its file was planned again with the metadata
+    /// chosen (`edit_keep_changed`): the save goes once that plan comes (`.1`, then the
+    /// confirmation of the plan), never on a plan that failed or was lost, nor after the choice
+    /// changed again or No. It did nothing, and nothing said so (audit 8/12 E.2).
+    pub yes: Option<(Arc<Prepared>, bool)>,
 }
 
 impl Window {
@@ -141,7 +146,7 @@ impl Window {
             Job::Resample(scale) if self.aside.resampling == Some(scale) => self.aside.resampling = None,
             Job::Part => (self.aside.copying_part, self.aside.paste_after) = (false, false),
             // The choice of the confirmation back to the one its file was planned with.
-            Job::Plan => self.keep = self.planned_keep().unwrap_or(self.keep),
+            Job::Plan => (self.keep, self.aside.yes) = (self.planned_keep().unwrap_or(self.keep), None),
             Job::Resample(_) | Job::Paste => {}
         }
     }
@@ -232,5 +237,35 @@ mod tests {
         drop(held);
         let objects = h.app.editor.as_ref().unwrap().doc.objects.len();
         assert_eq!(objects, 1, "nothing pasted");
+    }
+
+    /// The plan of the metadata chosen in the confirmation stopped without its result, Yes pressed
+    /// while it was made: the choice back to the confirmation's file, and its Yes dropped, never
+    /// saving that file by itself (audit 8/12 E.2).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_lost_plan_drops_the_yes_waiting() {
+        use crate::audit_family_1::{Harness, own_folder};
+        use crate::meta_strip::Keep;
+        if own_folder("edit_page::work::tests::a_lost_plan_drops_the_yes_waiting") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("work-lost-plan"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        h.app.editor.as_mut().unwrap().doc.turned(crate::transform::Op::Cw);
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+        let ctx = h.ctx.clone();
+        let w = h.app.editor.as_mut().unwrap();
+        let p = w.ready.as_ref().unwrap().0.clone();
+        (w.keep, w.aside.yes) = (Keep::Nothing, Some((p, false)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        w.aside.jobs.push((super::Job::Plan, rx));
+        assert!(w.arrived(&ctx).is_empty());
+        assert_eq!(w.keep, Keep::All);
+        assert!(w.aside.yes.is_none(), "the Yes still waiting");
+        h.frame(Vec::new());
+        assert!(h.app.saving.is_empty());
     }
 }

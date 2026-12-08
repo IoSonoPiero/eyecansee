@@ -170,7 +170,7 @@ pub(crate) fn make(p: &Prepared, name: &str) -> Result<Vec<u8>, source::Error> {
 type Sent = Result<(), (source::Error, Option<Box<crate::kept::Kept>>)>;
 
 /// A save made, waiting for its confirmation.
-pub struct Ready(Arc<Prepared>);
+pub struct Ready(pub(super) Arc<Prepared>);
 
 impl App {
     /// The copy cannot go next to the original: a temporary copy Windows made of a phone's file
@@ -253,6 +253,7 @@ impl App {
         match r {
             Ok(p) => {
                 w.bytes.get_or_insert_with(|| p.bytes.clone());
+                w.aside.yes = None;
                 w.ready = Some(Ready(p));
             }
             Err(e) => {
@@ -352,13 +353,24 @@ impl App {
             self.edit_keep_changed(ctx, w, keep);
             return;
         }
+        // Yes pressed while the file of the choice was planned, the plan now come (audit 8/12 E.2).
+        let answer = match &w.aside.yes {
+            Some((y, true)) if Arc::ptr_eq(y, &p) => Some(true),
+            _ => answer,
+        };
         match answer {
             // Yes waits for the save planned with the metadata chosen: never the file of the
-            // choice before (audit 6/12 E.2).
-            Some(true) if p.keep != w.keep => log!("edit: Yes waits for the save planned again"),
-            Some(true) => self.edit_save_confirmed(ctx, w, &p, how, here),
+            // choice before (audit 6/12 E.2); it goes once that comes (`edit_planned`).
+            Some(true) if p.keep != w.keep => {
+                log!("edit: Yes waits for the save planned again");
+                w.aside.yes = Some((p, false));
+            }
+            Some(true) => {
+                w.aside.yes = None;
+                self.edit_save_confirmed(ctx, w, &p, how, here);
+            }
             Some(false) => {
-                w.ready = None;
+                (w.ready, w.aside.yes) = (None, None);
                 w.closing = false;
             }
             None => {}
@@ -373,8 +385,9 @@ impl App {
         let Some(Ready(p)) = &w.ready else { return };
         let (p, name) = (p.clone(), source::name(&w.path).to_string());
         log!("edit: metadata {keep:?}");
-        // Kept for the next saves of this page: an Update copy must not put the place back.
-        w.keep = keep;
+        // Kept for the next saves of this page: an Update copy must not put the place back. A Yes
+        // pressed for the choice before is dropped.
+        (w.keep, w.aside.yes) = (keep, None);
         w.aside(ctx, "edit-plan", Job::Plan, move || {
             let r = p.keeping(keep, &name).map(Arc::new);
             Done::Planned(keep, p, r)
@@ -391,8 +404,13 @@ impl App {
         if !mine || keep != w.keep {
             return;
         }
+        // A Yes pressed on the confirmation it was planned from: for its plan (`edit_confirm`).
+        let yes = w.aside.yes.take().is_some_and(|(y, _)| Arc::ptr_eq(&y, from));
         match r {
-            Ok(p) => w.ready = Some(Ready(p)),
+            Ok(p) => {
+                w.aside.yes = yes.then(|| (p.clone(), true));
+                w.ready = Some(Ready(p));
+            }
             Err(e) => {
                 w.keep = w.planned_keep().unwrap_or(w.keep);
                 self.save_failed(e, Some(Act::RotateSaveAs));
@@ -743,6 +761,8 @@ mod tests {
         assert!(h.app.saving.is_empty() && h.app.editor.as_ref().unwrap().ready.is_some(), "Yes sent the file of the choice before");
         // No while it is planned: the plan that comes does not open the confirmation again.
         h.app.editor.as_mut().unwrap().keep = Keep::All;
+        h.frame(Vec::new());
+        assert!(h.app.saving.is_empty(), "the Yes waiting went with the choice of the file it waited on");
         change(&mut h, Keep::Nothing);
         h.app.editor.as_mut().unwrap().ready = None;
         h.until(|app| app.editor.as_ref().is_some_and(|w| !w.planning()), "the plan done");
@@ -784,6 +804,84 @@ mod tests {
         let w = h.app.editor.as_ref().unwrap();
         let now = &w.ready.as_ref().expect("the new confirmation closed").0;
         assert!(Arc::ptr_eq(now, &fresh), "the late plan took the place of the new confirmation (over {}, {} objects)", now.over, now.doc.objects.len());
+    }
+
+    /// The confirmation of a photo only turned (its file, returned), its metadata chosen again
+    /// (as `edit_keep_changed` leaves it, the plan held back by the test), and Yes pressed
+    /// meanwhile: nothing sent yet.
+    fn yes_while_planned(name: &str) -> (crate::audit_family_1::Harness, Arc<Prepared>) {
+        use crate::audit_family_1::{Harness, enter};
+        let mut h = Harness::new(&super::super::defects::white(name));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        h.app.editor.as_mut().unwrap().doc.turned(crate::transform::Op::Cw);
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.planned_keep() == Some(Keep::All)), "the confirmation");
+        let w = h.app.editor.as_mut().unwrap();
+        w.keep = Keep::Nothing;
+        let from = w.ready.as_ref().unwrap().0.clone();
+        h.key(enter());
+        assert!(h.app.saving.is_empty() && h.app.editor.as_ref().unwrap().ready.is_some(), "Yes sent the file of the choice before");
+        (h, from)
+    }
+
+    /// The plan `r` of the confirmation `from` comes, with no metadata.
+    fn plan_comes(h: &mut crate::audit_family_1::Harness, from: &Arc<Prepared>, r: Result<Arc<Prepared>, source::Error>) {
+        let mut w = h.app.editor.take().unwrap();
+        h.app.edit_planned(&mut w, (Keep::Nothing, from), r);
+        h.app.editor = Some(w);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+    }
+
+    /// Yes pressed while the file of the metadata chosen is planned again: the save goes once the
+    /// plan comes, with that choice. It did nothing and said nothing: the user had to see it and
+    /// press again (audit 8/12 E.2).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_8_12_e2_yes_saves_once_planned() {
+        if crate::audit_family_1::own_folder("edit_page::save::tests::audit_8_12_e2_yes_saves_once_planned") {
+            return;
+        }
+        let (mut h, from) = yes_while_planned("e2-yes-waits");
+        let planned = Arc::new(from.keeping(Keep::Nothing, "a.png").unwrap());
+        plan_comes(&mut h, &from, Ok(planned.clone()));
+        assert!(h.app.saving.contains(&planned.target), "Yes forgotten");
+        assert!(h.app.editor.as_ref().is_none_or(|w| w.ready.is_none()), "the confirmation still open");
+        h.until(|app| app.saving.is_empty(), "the copy saved");
+        let saved = std::fs::read(crate::audit_family_1::guard().join("e2-yes-waits").join(&planned.plan.name)).unwrap();
+        assert_eq!(saved, make(&planned, "a.png").unwrap(), "the file of the choice before");
+    }
+
+    /// The Yes pressed meanwhile never saves by itself what the user did not choose: a plan that
+    /// failed (the choice back to the file's), the choice changed again, or No (audit 8/12 E.2).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_8_12_e2_yes_waiting_dropped() {
+        if crate::audit_family_1::own_folder("edit_page::save::tests::audit_8_12_e2_yes_waiting_dropped") {
+            return;
+        }
+        // The plan failed: the confirmation stays with its file, nothing saved.
+        let (mut h, from) = yes_while_planned("e2-yes-failed");
+        plan_comes(&mut h, &from, Err(("error-detail", "test".into())));
+        let w = h.app.editor.as_ref().unwrap();
+        assert!(h.app.saving.is_empty() && w.ready.is_some() && w.keep == Keep::All, "saved after the plan failed");
+        // The choice changed again after Yes: the plan of the Yes, then the one of the new choice,
+        // do not save.
+        let (mut h, from) = yes_while_planned("e2-yes-changed");
+        let ctx = h.ctx.clone();
+        let mut w = h.app.editor.take().unwrap();
+        h.app.edit_keep_changed(&ctx, &mut w, Keep::NoPlace);
+        h.app.editor = Some(w);
+        plan_comes(&mut h, &from, Ok(Arc::new(from.keeping(Keep::Nothing, "a.png").unwrap())));
+        h.until(|app| app.editor.as_ref().is_some_and(|w| !w.planning()), "the plan of the new choice");
+        h.frame(Vec::new());
+        assert_eq!(h.app.editor.as_ref().unwrap().planned_keep(), Some(Keep::NoPlace));
+        assert!(h.app.saving.is_empty(), "saved after the choice changed again");
+        // No after Yes: the plan that comes saves nothing.
+        let (mut h, from) = yes_while_planned("e2-yes-no");
+        h.key(egui::Key::Escape);
+        plan_comes(&mut h, &from, Ok(Arc::new(from.keeping(Keep::Nothing, "a.png").unwrap())));
+        assert!(h.app.saving.is_empty() && h.app.editor.as_ref().unwrap().ready.is_none(), "saved after No");
     }
 
     /// One save as the page does it: prepared, sent, and the mark of what was written.
