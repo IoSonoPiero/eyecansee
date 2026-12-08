@@ -100,14 +100,27 @@ async fn prepare(conn: &zbus::Connection, title: &str) -> Result<Option<Chosen>,
     let Some((code, mut results)) = portal_request::ask(conn, PRINT, "PreparePrint", &token, &body).await.map_err(|e| said(&e))? else {
         return Err(Outcome::Failed("the print window gave no answer".into()));
     };
-    match code {
-        0 => {}
-        1 => return Ok(None),
-        _ => return Err(Outcome::Failed(format!("the print window ended ({code})"))),
+    if !window_answer(code)? {
+        return Ok(None);
     }
     let dict = |v: Option<OwnedValue>| v.and_then(|v| HashMap::<String, OwnedValue>::try_from(v).ok()).unwrap_or_default();
     let token = results.get("token").and_then(|v| u32::try_from(v).ok()).ok_or_else(|| Outcome::Failed("the print window gave no token".into()))?;
     Ok(Some(Chosen { settings: dict(results.remove("settings")), page_setup: dict(results.remove("page-setup")), token }))
+}
+
+/// The answer `code` of the print window: true to print, false when closed without printing.
+/// 1 is Cancel; 2 is the window closed with Esc, its X or Alt + F4 on GNOME
+/// (`xdg-desktop-portal-gnome`, `GTK_RESPONSE_DELETE_EVENT`), cancelled too, without a message.
+fn window_answer(code: u32) -> Result<bool, Outcome> {
+    match code {
+        0 => Ok(true),
+        1 => Ok(false),
+        2 => {
+            log!("print: the print window closed (2)");
+            Ok(false)
+        }
+        _ => Err(Outcome::Failed(format!("the print window ended ({code})"))),
+    }
 }
 
 /// `Print` with the token of the window: `file` to the printer. `false` when cancelled.
@@ -187,6 +200,16 @@ pub(super) fn chosen_pages(print_pages: Option<&str>, ranges: Option<&str>, coun
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The print window closed with Esc, its X or Alt + F4 (2 on GNOME) is cancelled, as its
+    /// Cancel: it said "the print window ended (2)" (Piero, 9/12).
+    #[test]
+    fn print_window_closed_is_cancelled() {
+        assert_eq!(window_answer(0), Ok(true));
+        assert_eq!(window_answer(1), Ok(false));
+        assert_eq!(window_answer(2), Ok(false), "closed: cancelled");
+        assert_eq!(window_answer(3), Err(Outcome::Failed("the print window ended (3)".into())));
+    }
 
     /// The pages written in the window come counted from 0: "1-2" are the second and the third.
     #[test]
