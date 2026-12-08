@@ -197,3 +197,6 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `pdfium_draws_the_pages` (pdf-engine/src/tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `text_and_search_through_pdfium` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `pdfium_draws_the_layers_chosen` (pdf-engine/src/layers_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `printing_and_copying_as_the_owner_says` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `pdfium_opens_a_locked_file_with_its_password` (pdf-engine/src/password_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_collection_s_locked_files_open_with_their_password` (pdf-engine/src/password_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES

@@ -125,21 +125,22 @@ pub const OCCT: Option<Component> = Some(Component {
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
 /// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
-/// From engine 1.3 each engine has a name and a version of its own, the old ones kept in the
-/// release (Piero, 8/12/2026): a copy with an older engine offers the update and `remove_old` drops
-/// its folder once the new one is there. 8193-2 and 8193-3 were used on 7/12 and deleted, so not
-/// again. Today it is engine 1.3 of the protocol (commit 04906c48: the layers of a document,
-/// shown and hidden, Refs #428); 8193-1 (engine 1.2) stays in the release. Shown as 1.0 until the
-/// PDF viewer ships (Piero, 8/12): the update is told by the folder's name, not by this number.
+/// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
+/// an older engine offers the update and `remove_old` drops its folder once the new one is there.
+/// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
+/// is engine 1.4 of the protocol (the commits "PDF engine 1.4: …": what the owner allows, printing
+/// and copying, Refs #385, and the password of a PDF, with the layers of 1.3), built from 8bff2c7a
+/// of the branch giorno-pdfpw-motore, the same pdf-engine/ as on main. Shown as 1.0 until the PDF viewer ships (Piero,
+/// 8/12): the update is told by the folder's name, not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-4",
+    version: "8193-5",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-4.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-5.tar.gz",
     archive: true,
-    sha256: "d0a885a58a3ad9783779bbf4ad3064a0d9c63ec741b98ec81ea0065487728138",
-    size: 7_129_451,
+    sha256: "1b74a61c1fd2a5d7e6ef5a3ae916797582cdbb143e0af49c151c0cd734e4a2a9",
+    size: 7_133_282,
     shown: "1.0",
 });
 
@@ -601,7 +602,7 @@ pub enum Have {
 static BROKEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
 /// The add-on `kind`, downloaded, did not load: missing until it is downloaded again.
-#[cfg_attr(not(any(test, all(windows, feature = "magick"))), expect(dead_code, reason = "only the additional formats of Windows load their folder"))]
+#[cfg_attr(not(any(test, feature = "pdf", all(windows, feature = "magick"))), expect(dead_code, reason = "the additional formats of Windows and the PDF engine downloaded again only"))]
 pub(crate) fn broke(kind: &'static str) {
     let mut broken = BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !broken.contains(&kind) {
@@ -789,7 +790,7 @@ mod tests {
     #[test]
     fn the_pdf_engine_updated_by_its_name() {
         let c = PDF.unwrap();
-        // An engine of before with the same number shown (8193-1 on Linux; Windows has it still).
+        // An engine of before with the same number shown (a copy may still have 8193-1 or 8193-4).
         let old = Component { version: "8193-0", ..c };
         assert_eq!((c.shown, old.shown), ("1.0", "1.0"));
         assert_ne!(c.version, old.version);
