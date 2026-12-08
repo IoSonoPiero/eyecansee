@@ -3,7 +3,7 @@
 Each test marked `#[ignore]` says why in its reason; here, which of them to run before each
 release and what they need. The others are measures, or need files of one's own, and run by
 hand when their part of the program changes. `cargo test` checks that every ignored test of
-`src/` is named here (`src/ignored_list.rs`): a new one goes in a group.
+`src/` and `pdf-engine/src/` is named here (`src/ignored_list.rs`): a new one goes in a group.
 
 Run one: `cargo test --release <name> -- --ignored --nocapture` (`--no-default-features --features heif,magick` on Windows).
 
@@ -180,3 +180,15 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `vault_switch_live` (src/servers.rs): writes the configuration: only with a temporary XDG_CONFIG_HOME
 - `video_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
 - `volume_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
+
+## The PDF engine (pdf-engine/), when it changes
+
+Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build-pdf-engine-windows.ps1), with the PDFium it ships. Run one: `cargo test --manifest-path pdf-engine/Cargo.toml <name> -- --ignored --nocapture`.
+
+- `a_password_to_open_is_said` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `aes_256_with_only_the_owners_password` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `boxes_are_in_the_page_as_drawn` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `characters_past_the_basic_plane` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `copy_forbidden_by_the_owner` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `pdfium_draws_the_pages` (pdf-engine/src/tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `text_and_search_through_pdfium` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
