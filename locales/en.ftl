@@ -268,7 +268,7 @@ drag-items = { $n ->
 drag-move = Move to **{ $dir }**
 drag-copy = Copy to **{ $dir }**
 drag-busy = **A copy is in progress**: wait for it to end, then drag again.
-drag-busy-undo = **An undo is under way**: wait for it to end, then drag again.
+drag-busy-undo = **An undo is in progress**: wait for it to end, then drag again.
 drag-out-local = These files are not on the computer: to drag them to another program, **copy them to the computer first**.
 transfer-why-pc = Why does it go through the computer?
 # The title of the section of the guide's page phone.md that `transfer-why-pc` opens: the same words.
