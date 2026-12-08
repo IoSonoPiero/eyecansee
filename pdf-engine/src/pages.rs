@@ -194,7 +194,7 @@ impl Pages {
     /// The layers of the file at `path` (engine 1.3), read from its bytes.
     pub fn layers(&mut self, path: &Path) -> Answer {
         match read_file(path, MAX_FILE) {
-            Ok(data) => Answer::Layers(crate::layers::read(&data)),
+            Ok(data) => Answer::Layers(crate::layers::read(data)),
             Err(e) => e,
         }
     }
@@ -278,7 +278,7 @@ pub(crate) fn read_file(path: &Path, most: u64) -> Result<Vec<u8>, Answer> {
 fn file_bytes(key: &Key) -> Result<Vec<u8>, Answer> {
     let data = read_file(&key.path, MAX_FILE)?;
     let Some(hidden) = &key.hidden else { return Ok(data) };
-    crate::layers::with_hidden(&data, hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))
+    crate::layers::with_hidden(data, hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))
 }
 
 fn open_hayro(key: &Key) -> Result<Pdf, Answer> {

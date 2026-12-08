@@ -105,9 +105,10 @@ fn name_is(n: Option<Name>, what: &[u8]) -> bool {
     n.is_some_and(|n| n.as_ref() == what)
 }
 
-/// The layers of the file `data`; none when it has none, or hayro cannot read it.
-pub fn read(data: &[u8]) -> Layers {
-    let Ok(pdf) = Pdf::new(data.to_vec()) else { return Layers::default() };
+/// The layers of the file `data` (taken, not copied); none when it has none, or hayro cannot read it.
+pub fn read(data: Vec<u8>) -> Layers {
+    let Ok(pdf) = Pdf::new(data) else { return Layers::default() };
+    let data = pdf.data().as_ref();
     let Some(f) = find(&pdf) else { return Layers::default() };
     if f.ocgs.is_empty() {
         return Layers::default();
@@ -204,11 +205,11 @@ fn pdf_doc(c: u8) -> char {
 }
 
 /// The file `data` with the layers `hidden` (places in `/OCGs`) off and all the others on, as an
-/// update added to its bytes; `None` when it cannot be changed.
-pub fn with_hidden(data: &[u8], hidden: &[u32]) -> Option<Vec<u8>> {
-    let pdf = Pdf::new(data.to_vec()).ok()?;
+/// update added to its bytes (taken, not copied); `None` when it cannot be changed.
+pub fn with_hidden(data: Vec<u8>, hidden: &[u32]) -> Option<Vec<u8>> {
+    let pdf = Pdf::new(data).ok()?;
     let f = find(&pdf)?;
-    build(data, &pdf, &f, hidden)
+    build(pdf.data().as_ref(), &pdf, &f, hidden)
 }
 
 /// `with_hidden` of the file `data` read as `pdf`: the layers of the list `hidden` off, the others
