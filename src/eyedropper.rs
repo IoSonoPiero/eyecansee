@@ -15,23 +15,14 @@ use crate::fault::said;
 pub async fn pick() -> Result<[u8; 3], String> {
     use std::collections::HashMap;
 
-    use futures_util::StreamExt;
-    use zbus::zvariant::{OwnedValue, Structure, Value};
+    use zbus::zvariant::{Structure, Value};
 
     let err = |e: zbus::Error| portal_error(&e.to_string());
     let conn = zbus::Connection::session().await.map_err(err)?;
-    // The portal answers on a request object named after us and a token of ours: listened to
-    // before asking, or the answer could come first.
-    let token = format!("eyecansee{}", std::process::id());
-    let sender = conn.unique_name().ok_or_else(|| said(NO_ANSWER, ""))?.trim_start_matches(':').replace('.', "_");
-    let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
-    let request = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", path, "org.freedesktop.portal.Request").await.map_err(err)?;
-    let mut answers = request.receive_signal("Response").await.map_err(err)?;
-    let screenshot = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot").await.map_err(err)?;
+    let token = crate::portal_request::token();
     let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str()))]);
-    let _: zbus::zvariant::OwnedObjectPath = screenshot.call("PickColor", &("", options)).await.map_err(err)?;
-    let answer = answers.next().await.ok_or_else(|| said(NO_ANSWER, ""))?;
-    let (code, results): (u32, HashMap<String, OwnedValue>) = answer.body().deserialize().map_err(err)?;
+    let answer = crate::portal_request::ask(&conn, "org.freedesktop.portal.Screenshot", "PickColor", &token, &("", options)).await.map_err(err)?;
+    let (code, results) = answer.ok_or_else(|| said(NO_ANSWER, ""))?;
     if code != 0 {
         return Err("cancelled".into());
     }
@@ -60,8 +51,7 @@ const NOT_HERE: &str = "edit-pick-not-here";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn portal_error(text: &str) -> String {
     log!("eyedropper: D-Bus {text}");
-    let missing = ["ServiceUnknown", "UnknownMethod", "UnknownInterface", "UnknownObject"].iter().any(|n| text.contains(&format!("org.freedesktop.DBus.Error.{n}")));
-    if missing { said(NOT_HERE, "") } else { text.to_string() }
+    if crate::portal_request::missing(text) { said(NOT_HERE, "") } else { text.to_string() }
 }
 
 /// Can the eyedropper take colours outside the image here, through the desktop's picker?

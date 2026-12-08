@@ -147,6 +147,7 @@ mod meta_strip;
 mod meta_write;
 mod mwg;
 mod pixel_limit;
+mod portal_request;
 mod reduce;
 mod view_memory;
 mod raw_meta;
