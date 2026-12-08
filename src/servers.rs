@@ -480,13 +480,14 @@ fn port(scheme: &str, port: Option<u16>) -> Option<u16> {
 /// may have saved servers since this one read them): `was` (the server as this window read it)
 /// replaced by `now`, or removed with `now` `None`; `now` added at the end when `was` is not there
 /// any more (or is `None`: a new server). With the index of `now`. A server changed meanwhile in
-/// the other window and changed here too is the one server with its name there: it takes this
-/// window's change in its place (audit 8/12 T8.5 (d): it was added at the end, two nearly the
-/// same). None or more with that name, or a server without one: at the end, as before.
-pub(crate) fn changed(mut fresh: Vec<Saved>, was: Option<&Saved>, now: Option<Saved>) -> (Vec<Saved>, Option<usize>) {
+/// the other window and changed here too is the one server there with its name that this window
+/// did not read (`known`): it takes this window's change in its place (audit 8/12 T8.5 (d): it was
+/// added at the end, two nearly the same). None or more such, or a server without a name: at the
+/// end, as before; one this window read is never taken for another.
+pub(crate) fn changed(mut fresh: Vec<Saved>, known: &[Saved], was: Option<&Saved>, now: Option<Saved>) -> (Vec<Saved>, Option<usize>) {
     let at = was.and_then(|w| fresh.iter().position(|s| s == w)).or_else(|| {
         let w = was.filter(|w| now.is_some() && !w.name.is_empty())?;
-        let mut named = fresh.iter().enumerate().filter(|(_, s)| s.name == w.name).map(|(i, _)| i);
+        let mut named = fresh.iter().enumerate().filter(|(_, s)| s.name == w.name && !known.contains(s)).map(|(i, _)| i);
         named.next().filter(|_| named.next().is_none())
     });
     match (at, now) {
@@ -516,26 +517,33 @@ mod tests {
         let server = |name: &str| super::Saved { name: name.into(), host: format!("{name}.lan"), ..Default::default() };
         let (a, b, other) = (server("a"), server("b"), server("other"));
         let fresh = vec![a.clone(), other.clone(), b.clone()];
+        // What this window read: a and b (other was saved meanwhile in the other window).
+        let read = vec![a.clone(), b.clone()];
         let a2 = super::Saved { port: Some(21), ..a.clone() };
-        assert_eq!(super::changed(fresh.clone(), Some(&a), Some(a2.clone())), (vec![a2, other.clone(), b.clone()], Some(0)));
-        assert_eq!(super::changed(fresh.clone(), Some(&b), None), (vec![a.clone(), other.clone()], None));
+        assert_eq!(super::changed(fresh.clone(), &read, Some(&a), Some(a2.clone())), (vec![a2, other.clone(), b.clone()], Some(0)));
+        assert_eq!(super::changed(fresh.clone(), &read, Some(&b), None), (vec![a.clone(), other.clone()], None));
         let new = server("new");
-        assert_eq!(super::changed(fresh.clone(), None, Some(new.clone())), (vec![a.clone(), other.clone(), b.clone(), new.clone()], Some(3)));
+        assert_eq!(super::changed(fresh.clone(), &read, None, Some(new.clone())), (vec![a.clone(), other.clone(), b.clone(), new.clone()], Some(3)));
         // Removed in the other window meanwhile: changed here, it comes back at the end.
-        assert_eq!(super::changed(vec![other.clone()], Some(&a), Some(new.clone())), (vec![other.clone(), new.clone()], Some(1)));
-        assert_eq!(super::changed(vec![other.clone()], Some(&a), None), (vec![other.clone()], None));
+        assert_eq!(super::changed(vec![other.clone()], &read, Some(&a), Some(new.clone())), (vec![other.clone(), new.clone()], Some(1)));
+        assert_eq!(super::changed(vec![other.clone()], &read, Some(&a), None), (vec![other.clone()], None));
         // Audit 8/12 T8.5 (d): changed meanwhile in the other window (here its port), changed here:
         // the one server with its name gets this window's change, in its place; it was added at the
         // end, two servers nearly the same. Two with that name: at the end, as before.
         let theirs = super::Saved { port: Some(2121), ..a.clone() };
-        assert_eq!(super::changed(vec![theirs.clone(), other.clone()], Some(&a), Some(new.clone())), (vec![new.clone(), other.clone()], Some(0)));
+        assert_eq!(super::changed(vec![theirs.clone(), other.clone()], &read, Some(&a), Some(new.clone())), (vec![new.clone(), other.clone()], Some(0)));
         let twice = vec![theirs.clone(), other.clone(), super::Saved { folder: "/x".into(), ..theirs.clone() }];
-        assert_eq!(super::changed(twice.clone(), Some(&a), Some(new.clone())).1, Some(3));
+        assert_eq!(super::changed(twice.clone(), &read, Some(&a), Some(new.clone())).1, Some(3));
         let nameless = super::Saved { name: String::new(), ..a.clone() };
         let theirs_nameless = super::Saved { port: Some(2121), ..nameless.clone() };
-        assert_eq!(super::changed(vec![theirs_nameless], Some(&nameless), Some(new.clone())).1, Some(1), "a server without a name taken for another");
+        assert_eq!(super::changed(vec![theirs_nameless], &read, Some(&nameless), Some(new.clone())).1, Some(1), "a server without a name taken for another");
+        // Two with the name this window knew (a and its namesake y), a deleted in the other window:
+        // a changed here comes back at the end, y stays as it is (the change of a is not y's).
+        let y = super::Saved { folder: "/y".into(), ..a.clone() };
+        let read_both = vec![a.clone(), y.clone()];
+        assert_eq!(super::changed(vec![y.clone(), other.clone()], &read_both, Some(&a), Some(new.clone())), (vec![y, other.clone(), new.clone()], Some(2)));
         // Deleted here: only the server as this window read it, never one changed meanwhile.
-        assert_eq!(super::changed(vec![theirs.clone(), other.clone()], Some(&a), None), (vec![theirs, other], None));
+        assert_eq!(super::changed(vec![theirs.clone(), other.clone()], &read, Some(&a), None), (vec![theirs, other], None));
     }
 
     use super::Saved;

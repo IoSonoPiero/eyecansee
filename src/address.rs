@@ -198,7 +198,7 @@ impl AddressForm {
     fn change(&mut self, now: Option<Saved>) -> std::io::Result<()> {
         let _lock = servers::hold();
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
-        let (list, chosen) = servers::changed(servers::load_now()?, was.as_ref(), now);
+        let (list, chosen) = servers::changed(servers::load_now()?, &self.servers, was.as_ref(), now);
         servers::save(&list)?;
         (self.servers, self.chosen) = (list, chosen);
         Ok(())
