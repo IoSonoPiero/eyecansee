@@ -276,7 +276,6 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-export-3d"],
             &["menu-export-drawings"],
             &["menu-compare"],
-            #[cfg(feature = "print")]
             &["menu-print"],
             &["menu-restore", "menu-restore-all"],
             &["menu-rename"],
@@ -349,9 +348,15 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
 ];
 
 /// The entries of `MENUS` that a menu draws only in some places: Restore in a trash, the desktop
-/// icon on Windows.
+/// icon on Windows, Print… only with the feature `print` (#385; its letter is checked without).
 #[cfg(test)]
-pub(crate) const NOW_AND_THEN: &[&str] = &["menu-restore", "menu-restore-all", "menu-desktop-icon"];
+pub(crate) const NOW_AND_THEN: &[&str] = &[
+    "menu-restore",
+    "menu-restore-all",
+    "menu-desktop-icon",
+    #[cfg(not(feature = "print"))]
+    "menu-print",
+];
 
 #[cfg(test)]
 mod tests {
@@ -515,8 +520,7 @@ mod tests {
                 .map(|(id, c)| (id.trim(), c.trim().chars().next().unwrap().to_ascii_uppercase()))
                 .collect();
             let ids: std::collections::HashSet<&str> = MENUS.iter().flat_map(|m| m.1.iter().flat_map(|s| s.iter().copied())).collect();
-            // Print… (#385) has no letter until Piero chooses it.
-            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id) && **id != "menu-print").collect();
+            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id)).collect();
             let mut extra: Vec<_> = letters.keys().filter(|id| !ids.contains(*id)).collect();
             missing.sort();
             extra.sort();
