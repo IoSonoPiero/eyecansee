@@ -125,20 +125,21 @@ pub const OCCT: Option<Component> = Some(Component {
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
 /// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
-/// Until a published version turns PDFs on, there is one engine, "1.0", rewritten in place in the
-/// release when it changes (Piero, 7/12/2026: versions start with the release that has PDFs); a test
-/// copy that has it already gets the new one once its `pdf-engine-8193-1` folder is removed. Today
-/// it is engine 1.2 of the protocol (commit 60ca4ad8: the text of the pages, finding words).
+/// From engine 1.3 each engine has a name and a version of its own, the old ones kept in the
+/// release (Piero, 8/12/2026): a copy with an older engine offers the update and `remove_old` drops
+/// its folder once the new one is there. 8193-2 and 8193-3 were used on 7/12 and deleted, so not
+/// again. Today it is engine 1.3 of the protocol (commit 04906c48: the layers of a document,
+/// shown and hidden, Refs #428), "1.1" for people; 8193-1 (engine 1.2, "1.0") stays in the release.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-1",
+    version: "8193-4",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-4.tar.gz",
     archive: true,
-    sha256: "799b8fb0e7b1500b7a84174e8ac0e771560bb1c86042be6f16f0e97535cf6b36",
-    size: 7_113_848,
-    shown: "1.0",
+    sha256: "d0a885a58a3ad9783779bbf4ad3064a0d9c63ec741b98ec81ea0065487728138",
+    size: 7_129_451,
+    shown: "1.1",
 });
 
 /// The engine "1.0" on Windows, with pdfium.dll next to it, built in winvm by
