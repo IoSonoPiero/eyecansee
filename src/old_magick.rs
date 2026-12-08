@@ -8,10 +8,14 @@
 
 use std::path::{Path, PathBuf};
 
-/// What 0.78.0's zip put next to the exe: ImageMagick's libraries, coders (`modules`), settings
-/// and the Microsoft runtime that came with them. `*` stands for any text, as in the installer.
+/// What 0.78.0's zip put next to the exe: ImageMagick's libraries, coders and filters (in
+/// `modules`), settings and the Microsoft runtime that came with them. `*` stands for any text, as
+/// in the installer; `\` between folders, as the installer writes them. In `modules` only
+/// ImageMagick's own files: the zip may have been unpacked into a folder shared with other
+/// programs (audit 8/12 C8.1).
 const LEFT: &[&str] = &[
-    "modules",
+    r"modules\coders\IM_MOD_RL_*.dll",
+    r"modules\filters\FILTER_*.dll",
     "CORE_RL_*.dll",
     "mfc140u.dll",
     "msvcp140*.dll",
@@ -31,6 +35,15 @@ const LEFT: &[&str] = &[
     "type.xml",
 ];
 
+/// The folders of `LEFT`, inner ones first: each removed only when nothing is left in it, as the
+/// installer's `dirifempty`.
+const FOLDERS: &[&str] = &[r"modules\coders", r"modules\filters", "modules"];
+
+/// `rel` (folders split by `\`) under `dir`, on any system.
+fn under(dir: &Path, rel: &str) -> PathBuf {
+    rel.split('\\').fold(dir.to_path_buf(), |p, part| p.join(part))
+}
+
 /// Whether `name` is one of `pattern`, with at most one `*`; letters in either case, as Windows
 /// names them.
 fn matches(pattern: &str, name: &str) -> bool {
@@ -48,33 +61,44 @@ fn held_old(dir: &Path) -> bool {
     dir.join("eyecansee.exe").is_file() && dir.join("CORE_RL_MagickCore_.dll").is_file() && dir.join("modules").is_dir() && !dir.join("magick.exe").exists()
 }
 
-/// The files and folders of 0.78.0's ImageMagick in `dir`; none where `held_old` says no.
+/// The files of 0.78.0's ImageMagick in `dir` (never a folder); none where `held_old` says no.
 fn leftovers(dir: &Path) -> Vec<PathBuf> {
     if !held_old(dir) {
         return Vec::new();
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut found: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| LEFT.iter().any(|p| matches(p, n))))
-        .map(|e| e.path())
-        .collect();
+    let mut found = Vec::new();
+    for pattern in LEFT {
+        let (folder, name) = pattern.rsplit_once('\\').unwrap_or(("", pattern));
+        let Ok(entries) = std::fs::read_dir(under(dir, folder)) else { continue };
+        found.extend(
+            entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+                .filter(|e| e.file_name().to_str().is_some_and(|n| matches(name, n)))
+                .map(|e| e.path()),
+        );
+    }
     found.sort();
+    found.dedup();
     found
 }
 
 /// Removes 0.78.0's ImageMagick from `dir`; how many of its files and folders went. One that
-/// cannot be removed (in use) is said in the log and stays until the next start.
+/// cannot be removed (in use) is said in the log and stays until the next start. The folders of
+/// `modules` go only if nothing else is in them.
 fn remove_from(dir: &Path) -> usize {
+    let found = leftovers(dir);
+    if found.is_empty() {
+        return 0;
+    }
     let mut removed = 0;
-    for path in leftovers(dir) {
-        let r = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
-        match r {
+    for path in found {
+        match std::fs::remove_file(&path) {
             Ok(()) => removed += 1,
             Err(e) => log!("old ImageMagick: {} not removed: {e}", path.display()),
         }
     }
-    removed
+    removed + FOLDERS.iter().filter(|f| std::fs::remove_dir(under(dir, f)).is_ok()).count()
 }
 
 /// At start, in the zip copy on Windows: 0.78.0's ImageMagick removed from beside the exe, on a
@@ -163,7 +187,27 @@ mod tests {
         let left = files(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, KEPT, "removed {removed}");
-        assert_eq!(removed, OLD.len() - 1, "the two files of modules go with their folder");
+        assert_eq!(removed, OLD.len() + FOLDERS.len(), "every file, then the three folders of modules, left empty");
+    }
+
+    /// Audit 8/12 C8.1: in `modules` only ImageMagick's coders and filters go, as the installer
+    /// removes them (IN1); another program's files there stay, with the folders that hold them,
+    /// and a folder goes only when nothing is left in it.
+    #[test]
+    fn c8_1_other_files_in_modules_stay() {
+        let dir = scratch("shared");
+        let others = ["modules/altro.txt", "modules/coders/altro.dll"];
+        put(&dir, KEPT);
+        put(&dir, OLD);
+        put(&dir, &others);
+        remove_from(&dir);
+        let left = files(&dir);
+        let filters = dir.join("modules").join("filters").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut expected: Vec<&str> = KEPT.iter().chain(others.iter()).copied().collect();
+        expected.sort_unstable();
+        assert_eq!(left, expected);
+        assert!(!filters, "modules/filters, left empty, goes");
     }
 
     /// Nothing is touched in a folder that is not surely 0.78.0's: without ImageMagick's main
@@ -187,27 +231,35 @@ mod tests {
         }
     }
 
-    /// The names are those the installer removes from its folder (`[InstallDelete]`, where
-    /// `modules` goes by its coders and filters, IN1) and those it counts as 0.78.0's when it
-    /// decides whose the folder is (`MagickNames`).
+    /// The names are those the installer removes from its folder (`[InstallDelete]`: in
+    /// `modules` its coders and filters, then the folders if empty, IN1; audit 8/12 C8.1) and,
+    /// by the first name of each, those it counts as 0.78.0's when it decides whose the folder is
+    /// (`MagickNames`).
     #[test]
     fn c8_the_same_names_as_the_installer() {
         let iss = include_str!("../tools/eyecansee.iss");
         let section = iss.split("[InstallDelete]").nth(1).unwrap().split("\n[").next().unwrap();
-        let mut installer: Vec<&str> = section
-            .lines()
-            .filter(|l| l.starts_with("Type:"))
-            .map(|l| l.split("Name: \"{app}\\").nth(1).and_then(|n| n.split('"').next()).unwrap_or(l))
-            .map(|n| if n.starts_with(r"modules\") { "modules" } else { n })
-            .collect();
-        installer.sort_unstable();
-        installer.dedup();
+        let removed_by = |kind: &str| -> Vec<&str> {
+            let mut names: Vec<&str> = section
+                .lines()
+                .filter(|l| l.starts_with(&format!("Type: {kind};")))
+                .map(|l| l.split("Name: \"{app}\\").nth(1).and_then(|n| n.split('"').next()).unwrap_or(l))
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        let mut here = LEFT.to_vec();
+        here.sort_unstable();
+        assert_eq!(removed_by("files"), here);
+        let mut folders = FOLDERS.to_vec();
+        folders.sort_unstable();
+        assert_eq!(removed_by("dirifempty"), folders);
         let counted = iss.split("MagickNames = '").nth(1).expect("MagickNames").split('\'').next().unwrap();
         let mut counted: Vec<&str> = counted.split('|').collect();
         counted.sort_unstable();
-        let mut here = LEFT.to_vec();
-        here.sort_unstable();
-        assert_eq!(installer, here);
-        assert_eq!(counted, here);
+        let mut first: Vec<&str> = LEFT.iter().map(|p| p.split('\\').next().unwrap()).collect();
+        first.sort_unstable();
+        first.dedup();
+        assert_eq!(counted, first);
     }
 }
