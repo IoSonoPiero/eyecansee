@@ -105,8 +105,11 @@ if [[ "${2:-}" == "--check" ]]; then
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
-    # The PDF pages (#396) and printing (#385), off in the packages until they are finished: only
-    # the test copy, which the CI never builds, has them on; together, as it has them.
+    # The PDF pages (#396) and printing (#385), off in the packages until they are finished: each
+    # alone, as either can be turned on alone, and together, as the test copy has them (the CI never
+    # builds that).
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf -- -D warnings
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features print -- -D warnings
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf,print -- -D warnings
     # The PDF engine (pdf-engine/), a program of its own with its own Cargo.lock, shipped as an
     # add-on: no other build of the CI compiled it (audit 8/12 G.1).
@@ -133,10 +136,10 @@ if [[ "${2:-}" == "--check" ]]; then
     rm -f "$EYECANSEE_SKIPPED"
     r=0
     cargo test --locked "${FEATURES[@]}" || r=$?
-    # The tests of the PDF pages (names with "pdf") and of printing (print_layout) with their
+    # The tests of the PDF pages (names with "pdf") and of printing (names with "print") with their
     # features on, which only the test copy has (audit 8/12 G.1): only EyeCanSee is built again.
     # Those that need the PDF engine are #[ignore].
-    cargo test --locked "${FEATURES[@]}" --features pdf,print -- pdf print_layout || r=$?
+    cargo test --locked "${FEATURES[@]}" --features pdf,print -- pdf print || r=$?
     # The PDF engine's tests; those that need PDFium are #[ignore].
     cargo test --locked --manifest-path pdf-engine/Cargo.toml || r=$?
     if [[ -s $EYECANSEE_SKIPPED ]]; then

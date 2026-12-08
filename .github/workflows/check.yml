@@ -103,10 +103,15 @@ jobs:
             . -> target
             pdf-engine -> target
       # Also with the PDF pages (#396) and printing (#385), off in the packages until they are
-      # finished: their Windows code is compiled by no other build of the CI.
+      # finished: their Windows code is compiled by no other build of the CI. Each alone, as either
+      # can be turned on alone, and together, as the test copy has them.
       - name: Clippy
         run: |
           cargo clippy --locked --all-targets --no-default-features --features heif,magick -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,print -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf,print -- -D warnings
       # The tests find the ImageMagick DLLs on the PATH, its coders through the registry the
@@ -122,9 +127,9 @@ jobs:
           cargo test --locked --no-default-features --features heif,magick
           $r = $LASTEXITCODE
           # The PDF pages (#396) and printing (#385), off in the packages: their tests (names with
-          # "pdf", print_layout) with the features on, which build without the PDF engine; those
-          # that need it are #[ignore].
-          cargo test --locked --no-default-features --features heif,magick,pdf,print -- pdf print_layout
+          # "pdf" or "print") with the features on, which build without the PDF engine; those that
+          # need it are #[ignore].
+          cargo test --locked --no-default-features --features heif,magick,pdf,print -- pdf print
           if ($LASTEXITCODE -ne 0) { $r = $LASTEXITCODE }
           if (Test-Path $env:EYECANSEE_SKIPPED) {
             $skipped = Get-Content $env:EYECANSEE_SKIPPED | Sort-Object
