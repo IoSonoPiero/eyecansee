@@ -33,6 +33,11 @@ pub struct Settings {
     /// A PDF's strip of page thumbnails at the left of its pages is shown (PDF36, F9). Also without
     /// the `pdf` feature, so that a copy without it keeps the choice when it saves the settings.
     pub pdf_strip: bool,
+    /// A PDF whose owner forbids printing is not printed (Options > PDF): on at first. Also without
+    /// the `pdf` feature, as `pdf_strip`.
+    pub pdf_print_rule: bool,
+    /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
+    pub pdf_copy_rule: bool,
     /// Largest zoom in the viewer, in percent of the image's pixels.
     pub max_zoom: u32,
     /// Pictures shown smaller than 100% are filtered (`mipmap`, `smooth_gpu`, #151); off: the
@@ -309,6 +314,8 @@ impl Default for Settings {
             double_click_full: false,
             // Shown, as in GNOME's Document Viewer; F9 hides it.
             pdf_strip: true,
+            pdf_print_rule: true,
+            pdf_copy_rule: true,
             // As GNOME's image viewer (Loupe).
             max_zoom: 2000,
             smooth: true,
@@ -733,13 +740,24 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
         assert!(!s.edit_main_overwrite, "the main save: Save copy unless chosen");
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    /// The rules of PDFs' owners (Options > PDF): kept at first, also in a settings.json written
+    /// before them; turned off, saved off.
+    #[test]
+    fn the_pdf_rules_kept_at_first() {
+        let old: Settings = serde_json::from_str(r#"{"pdf_strip": false}"#).unwrap();
+        assert!(old.pdf_print_rule && old.pdf_copy_rule);
+        let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.pdf_print_rule && !back.pdf_copy_rule);
     }
 
     /// "Size it had when closed" is the default (#221), but a settings.json that holds a choice

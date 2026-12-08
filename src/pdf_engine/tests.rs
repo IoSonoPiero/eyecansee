@@ -339,6 +339,13 @@ fn what_the_engine_says_is_read() {
     assert!(matches!(&said[5], Said::Answer(Answer::Sizes(s)) if s.is_empty()));
     assert!(matches!(&said[6], Said::Gone(why) if why.contains("cut short")));
     assert_eq!(said.len(), 7);
+    // Engine 1.4 (PST): printing allowed or not; anything else is not an answer.
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(&b"eyecansee-pdf-engine 1\npermissions 0 1\npermissions 1 0\npermissions 2 1\n"[..], &tx);
+    let said: Vec<Said> = rx.try_iter().collect();
+    assert!(matches!(said[1], Said::Answer(Answer::Permissions { print: false })));
+    assert!(matches!(said[2], Said::Answer(Answer::Permissions { print: true })));
+    assert!(matches!(&said[3], Said::Gone(why) if why.contains("bad answer")));
     let (tx, rx) = std::sync::mpsc::channel();
     listen(&b"eyecansee-pdf-engine 1\nimage 2 2 x\n\x00"[..], &tx);
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(why)) if why.contains("cut short")));

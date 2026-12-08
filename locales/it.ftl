@@ -673,6 +673,11 @@ opt-wheel-next = Mostra l'immagine successiva o precedente
 opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
 # Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9): bozza per Piero.
 opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
+opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
+opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
+opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
+opt-pdf-engine-again = Scarica di nuovo il motore PDF ({ $size })
+opt-pdf-engine-again-about = Se i PDF non si aprono o il testo non si seleziona, il motore scaricato può essere guasto: scaricalo di nuovo.
 opt-double = Doppio clic nel visore:
 opt-double-grid = Torna alla griglia
 opt-double-full = Va a schermo intero
@@ -2937,7 +2942,7 @@ pdf-strip-hide = Nascondi le miniature delle pagine (F9)
 menu-pdf-strip = Miniature delle pagine
 pdf-no-text = In questo documento non c'è testo da selezionare o cercare: forse è una scansione.
 pdf-text-old-engine = Il motore PDF che hai non sa leggere il testo: va aggiornato o scaricato di nuovo.
-pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo.
+pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo. Per cambiarlo: Strumenti > Opzioni… > PDF.
 pdf-copied = Testo copiato
 pdf-copy-failed = Testo non copiato: il motore PDF non ha risposto.
 pdf-ctx-copy-text = Copia il testo
@@ -2966,6 +2971,11 @@ print-skipped-pdf = { $n ->
 print-skipped-no-engine = { $n ->
     [one] 1 documento PDF lasciato fuori: manca il motore PDF.
    *[other] { $n } documenti PDF lasciati fuori: manca il motore PDF.
+}
+print-off-denied = Chi ha fatto questo documento non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+print-skipped-denied = { $n ->
+    [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+   *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
 }
 print-many-confirm = Stampare { $n } immagini, una per foglio?
 print-many-confirm-pdf = Stampare { $n } fogli, un'immagine o una pagina di PDF per foglio?

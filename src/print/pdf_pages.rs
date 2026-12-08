@@ -54,12 +54,15 @@ pub(crate) fn counted(file: OnDisk) -> Result<Arc<Doc>, String> {
     let got = got.unwrap_or_default();
     let sizes: Vec<[f32; 2]> = (0..pages as usize).map(|i| got.get(i).copied().filter(|s| s[0] > 0.0 && s[1] > 0.0).unwrap_or([0.0; 2])).collect();
     let guessed = sizes.iter().map(|s| s[0] <= 0.0).collect();
-    Ok(Arc::new(Doc { file: Arc::new(file), pages, sizes, guessed }))
+    let print = file.print_allowed();
+    Ok(Arc::new(Doc { file: Arc::new(file), pages, sizes, guessed, print }))
 }
 
-/// What a PDF gives the print: its pages, or one sheet not read.
-pub(crate) fn sheets(doc: &Result<Arc<Doc>, String>) -> Counted {
+/// What a PDF gives the print: its pages, one sheet not read, or nothing when its owner forbids
+/// printing and the rule is kept (`respect`, Options > PDF).
+pub(crate) fn sheets(doc: &Result<Arc<Doc>, String>, respect: bool) -> Counted {
     match doc {
+        Ok(doc) if respect && !doc.print => Counted::Denied,
         Ok(doc) => Counted::Pages(doc.pages),
         Err(_) => Counted::Unreadable,
     }
@@ -142,7 +145,7 @@ mod tests {
         let path = dir.join("mixed.pdf");
         std::fs::write(&path, fake::file_sized(3, Some(2), "600x800,800x600")).unwrap();
         let doc = counted(OnDisk::local(path));
-        assert_eq!(sheets(&doc), Counted::Pages(3));
+        assert_eq!(sheets(&doc, true), Counted::Pages(3));
         let doc = doc.unwrap();
         let first = page(&doc, 0, None).unwrap();
         assert_eq!(first.pixels.get_pixel(0, 0).0, fake::colour(0));
@@ -158,7 +161,14 @@ mod tests {
 
         let broken = dir.join("broken.pdf");
         std::fs::write(&broken, b"not a PDF").unwrap();
-        assert_eq!(sheets(&counted(OnDisk::local(broken))), Counted::Unreadable);
+        assert_eq!(sheets(&counted(OnDisk::local(broken)), true), Counted::Unreadable);
+
+        // Its owner forbids printing (PST): no sheet while the rule is kept, its pages without it.
+        let denied = dir.join("denied.pdf");
+        std::fs::write(&denied, fake::no_print(fake::file(2, None))).unwrap();
+        let doc = counted(OnDisk::local(denied));
+        assert!(!doc.as_ref().unwrap().print);
+        assert_eq!((sheets(&doc, true), sheets(&doc, false)), (Counted::Denied, Counted::Pages(2)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

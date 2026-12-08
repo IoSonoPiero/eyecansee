@@ -46,7 +46,8 @@ pub(crate) enum Counted {
     Pages(u32),
     /// A PDF the engine cannot open (protected by a password, broken): one sheet that cannot be
     /// made, counted among those not read, as an image that cannot be read.
-    Unreadable,
+    Unreadable,    /// A PDF whose owner forbids printing it, with the rule kept (Options > PDF): no sheet, said.
+    Denied,
 }
 
 /// One sheet of a print: of which file (its place among the files) and what.
@@ -67,6 +68,7 @@ pub(crate) fn parts(counted: &[Counted]) -> Vec<Part> {
             Counted::Image => out.push(Part::Image(file)),
             Counted::Pages(n) => out.extend((0..n).map(|page| Part::Page(file, page))),
             Counted::Unreadable => out.push(Part::Unreadable(file)),
+            Counted::Denied => {}
         }
     }
     out
@@ -108,6 +110,8 @@ mod tests {
             [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Page(1, 2), Part::Unreadable(2), Part::Image(3), Part::Page(5, 0)]
         );
         assert_eq!(parts(&[]), []);
+        // A PDF whose owner forbids printing gives no sheet.
+        assert_eq!(parts(&[Counted::Denied, Counted::Image, Counted::Denied]), [Part::Image(1)]);
     }
 
     /// The range written in the print window is of sheets: of an image followed by a PDF of five

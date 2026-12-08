@@ -344,7 +344,7 @@ mod tests {
     fn other_layers_keep_what_is_drawn_until_it_is_drawn_again() {
         let ctx = egui::Context::default();
         let file = std::sync::Arc::new(crate::pdf::OnDisk::local("p70.pdf".into()));
-        let doc = crate::pdf::Doc { file, pages: 2, sizes: vec![[300.0, 400.0]; 2], guessed: vec![false; 2] };
+        let doc = crate::pdf::Doc { file, pages: 2, sizes: vec![[300.0, 400.0]; 2], guessed: vec![false; 2], print: true };
         let mut open = super::Open::new(std::sync::Arc::new(doc));
         let img = || egui::ColorImage::new([4, 4], vec![egui::Color32::RED; 16]);
         let page = open.pages.entry(1).or_default();

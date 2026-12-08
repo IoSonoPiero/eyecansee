@@ -228,6 +228,8 @@ mod pdf_layers;
 #[cfg(feature = "pdf")]
 mod pdf_layers_view;
 #[cfg(feature = "pdf")]
+mod pdf_options;
+#[cfg(feature = "pdf")]
 mod pdf_page;
 #[cfg(feature = "pdf")]
 mod pdf_select;

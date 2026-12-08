@@ -106,6 +106,8 @@ impl App {
     pub(crate) fn pdf_select_paint(&mut self, ui: &egui::Ui, view: egui::Rect, path: &str) {
         if let Some(open) = self.pdf.docs.get_mut(path) {
             open.text.drop_text(open.select.asked());
+            // As chosen in Options > PDF now.
+            open.select.copy_anyway = !self.settings.pdf_copy_rule;
         }
         self.pdf_select_tell(ui.ctx(), path);
         let Some(open) = self.pdf.docs.get(path).filter(|o| !o.select.is_empty()) else { return };

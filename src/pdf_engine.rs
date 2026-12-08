@@ -75,6 +75,13 @@ pub(crate) fn available() -> bool {
     THERE.get(|| program().is_some())
 }
 
+/// The engine stopped, if it runs (Options > PDF, download the engine again, PMB): its folder can
+/// be replaced, also on Windows, where a running program's files cannot be. It starts again at
+/// the next request.
+pub(crate) fn stop() {
+    *engine().running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     ENGINE.get_or_init(|| Engine::new(WAIT, IDLE))
@@ -186,6 +193,17 @@ pub(crate) fn layers(path: &Path) -> Result<Option<crate::pdf_layers::Layers>, (
     engine().layers(&program, path)
 }
 
+/// Whether the owner of the PDF at `path` allows printing it (PST, engine 1.4: bit 3 of /P).
+/// `Ok(None)`: an engine older than 1.4, which does not say.
+pub(crate) fn print_allowed(path: &Path) -> Result<Option<bool>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    match engine().ask(&program, "permissions", path)? {
+        Answer::Permissions { print } => Ok(Some(print)),
+        Answer::Unknown => Ok(None),
+        _ => Err(failed("not the permissions")),
+    }
+}
+
 /// `render` with the layers `hidden` off and the others on (PDF38). `Ok(None)`: an engine older
 /// than 1.3.
 pub(crate) fn render_hiding(path: &Path, page: u32, max_side: u32, hidden: &[u32]) -> Result<Option<image::RgbaImage>, (String, String)> {
@@ -228,6 +246,8 @@ enum Answer {
     Found(FoundBlock),
     /// From engine 1.3 (PDF38).
     Layers(crate::pdf_layers::Layers),
+    /// From engine 1.4 (PST): whether the owner allows printing (copying comes with the text).
+    Permissions { print: bool },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
 }
@@ -521,6 +541,10 @@ fn next(output: &mut impl BufRead) -> Said {
         },
         "chars" | "text" | "found" => text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
         "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
+        "permissions" => match (num(), num()) {
+            (Some(p @ 0..=1), Some(0..=1)) => Said::Answer(Answer::Permissions { print: p == 1 }),
+            _ => Said::Gone(format!("bad answer {line:?}")),
+        },
         "error" => {
             let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
             Said::Error(code.to_string(), detail.to_string())

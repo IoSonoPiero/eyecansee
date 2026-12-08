@@ -33,6 +33,11 @@ pub(crate) struct Job {
     /// The layers hidden in the PDF shown in the viewer (PDF38): its pages print as they are seen.
     #[cfg(feature = "pdf")]
     hidden: Option<Vec<u32>>,
+    /// A PDF whose owner forbids printing stays out (Options > PDF, on at first).
+    #[cfg(feature = "pdf")]
+    respect: bool,
+    /// PDFs left out because their owners forbid printing, once counted.
+    denied: usize,
     /// The sheets, in their order, once counted.
     parts: Vec<Part>,
 }
@@ -42,9 +47,9 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, left_out, no_engine, docs, hidden: None, parts: Vec::new() };
+        return Job { paths, turn, frame, left_out, no_engine, docs, hidden: None, respect: true, denied: 0, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { paths, turn, frame, left_out, no_engine, parts: Vec::new() }
+        Job { paths, turn, frame, left_out, no_engine, denied: 0, parts: Vec::new() }
     }
 
     /// A PDF of the job still to be read and counted, on a thread (`count`).
@@ -61,12 +66,13 @@ impl Job {
             .map(|_i| {
                 #[cfg(feature = "pdf")]
                 if let Some(doc) = &self.docs[_i] {
-                    return super::pdf_pages::sheets(doc);
+                    return super::pdf_pages::sheets(doc, self.respect);
                 }
                 Counted::Image
             })
             .collect();
         self.parts = super::sheets::parts(&counted);
+        self.denied = counted.iter().filter(|c| **c == Counted::Denied).count();
         self
     }
 }
@@ -77,15 +83,16 @@ pub(crate) struct State {
     asking: Option<Job>,
     /// A print under way: Ctrl + P waits for it to end.
     running: bool,
-    /// The files left out of the print under way, and the PDFs for want of the engine.
-    left_out: (usize, usize),
+    /// The files left out of the print under way, the PDFs for want of the engine, and those
+    /// whose owners forbid printing.
+    left_out: (usize, usize, usize),
 }
 
 impl App {
     /// Why File > Print… is off: neither the viewer nor the grid has an image (or a PDF) to print;
-    /// a PDF in the viewer without the PDF engine says so.
+    /// a PDF in the viewer without the PDF engine, or whose owner forbids printing, says so.
     pub(crate) fn print_off(&self) -> Option<String> {
-        self.print_job().err().map(|id| self.i18n.t(if id == text::NO_ENGINE { id } else { text::OFF }))
+        self.print_job().err().map(|id| self.i18n.t(if [text::NO_ENGINE, text::DENIED].contains(&id) { id } else { text::OFF }))
     }
 
     /// How File > Print… fits what is chosen: `Some(false)` with files that do not print among
@@ -109,7 +116,13 @@ impl App {
         if chosen.files.is_empty() {
             return Err(if chosen.no_engine > 0 { text::NO_ENGINE } else { text::NOTHING });
         }
-        Ok(Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine))
+        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
+        let mut job = Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine);
+        #[cfg(feature = "pdf")]
+        {
+            job.respect = self.settings.pdf_print_rule;
+        }
+        Ok(job)
     }
 
     /// The PDF shown in the viewer, as it is there (PST): its pages are counted already, its
@@ -123,9 +136,12 @@ impl App {
             return Err(text::NO_ENGINE);
         }
         let open = self.pdf.docs.get(&path);
+        if self.settings.pdf_print_rule && open.is_some_and(|o| !o.doc.print) {
+            return Err(text::DENIED);
+        }
         let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
         let mut job = Job::new(vec![path], Turn::default(), None, 0, 0);
-        (job.docs[0], job.hidden) = (doc, hidden);
+        (job.docs[0], job.hidden, job.respect) = (doc, hidden, self.settings.pdf_print_rule);
         Ok(job)
     }
 
@@ -181,8 +197,14 @@ impl App {
         self.print_counted(ctx, job.counted());
     }
 
-    /// The question first above `MANY` sheets, then the print.
+    /// The question first above `MANY` sheets, then the print; with only PDFs whose owners forbid
+    /// printing, no print window, said.
     fn print_counted(&mut self, ctx: &egui::Context, job: Job) {
+        if job.parts.is_empty() && job.denied > 0 {
+            self.status_note = Some(self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &job.denied.to_string())]));
+            self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+            return;
+        }
         if super::asks(job.parts.len()) {
             self.print.asking = Some(job);
         } else {
@@ -222,7 +244,7 @@ impl App {
         let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         self.print.running = true;
-        self.print.left_out = (job.left_out, job.no_engine);
+        self.print.left_out = (job.left_out, job.no_engine, job.denied);
         let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
         self.rt.spawn_blocking(move || {
             let name = super::doc_name(&job.paths);
@@ -247,7 +269,7 @@ impl App {
     /// in the error bar.
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
         self.print.running = false;
-        let (left_out, no_engine) = std::mem::take(&mut self.print.left_out);
+        let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
         let n = |v: usize| v.to_string();
         let mut note = Vec::new();
         match outcome {
@@ -264,6 +286,9 @@ impl App {
                 }
                 if no_engine > 0 {
                     note.push(self.i18n.t_args("print-skipped-no-engine", &[("n", &n(no_engine))]));
+                }
+                if denied > 0 {
+                    note.push(self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &n(denied))]));
                 }
                 if unreadable > 0 {
                     self.error = Some(self.i18n.t_args(text::UNREADABLE, &[("n", &n(unreadable))]));
@@ -431,6 +456,59 @@ mod tests {
         let drawn: Vec<bool> = (0..job.parts.len()).map(|i| sheet(i).is_some()).collect();
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
+    }
+
+    /// A PDF whose owner forbids printing (PST): in the viewer Print… is off with why, and Ctrl + P
+    /// says it; from the grid it stays out and is said, and with only such PDFs no print window.
+    /// With the rule off (Options > PDF) it prints.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_pdf_that_forbids_printing() {
+        use super::super::sheets::Part;
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        use crate::pdf::fake;
+        if own_folder_with("print::app::tests::a_pdf_that_forbids_printing", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("print-pst-denied", &["a.png"]);
+        for name in ["b.pdf", "c.pdf"] {
+            std::fs::write(dir.join(name), fake::no_print(fake::file(2, None))).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        h.until(|a| a.pdf.docs.contains_key(&a.files()[1].path), "the PDF shown");
+        let denied = h.app.i18n.t(super::text::DENIED);
+        assert!(denied.ends_with("> PDF."), "{denied}");
+        assert_eq!(h.app.print_off(), Some(denied.clone()));
+        let ctx = h.ctx.clone();
+        h.app.ask_print(&ctx);
+        assert_eq!(h.app.status_note, Some(denied), "Ctrl + P says why");
+        h.app.settings.pdf_print_rule = false;
+        assert_eq!(h.app.print_off(), None, "printed with the rule off");
+        assert_eq!(h.app.print_job().unwrap().counted().parts.len(), 2);
+        h.app.settings.pdf_print_rule = true;
+
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        h.app.select_all();
+        let count = |h: &Harness| {
+            let job = h.app.print_job().unwrap();
+            let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
+            let listed: Vec<_> = job.paths.iter().map(|p| h.app.listed(p)).collect();
+            std::thread::spawn(move || super::count(&rt, &store, job, &listed).counted()).join().unwrap()
+        };
+        let job = count(&h);
+        assert_eq!((job.parts.as_slice(), job.denied), ([Part::Image(0)].as_slice(), 2));
+        h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
+        let job = count(&h);
+        assert_eq!((job.parts.len(), job.denied), (0, 2));
+        h.app.status_note = None;
+        h.app.print_counted(&ctx, job);
+        assert!(h.app.print.asking.is_none() && !h.app.print.running, "no print window");
+        assert_eq!(h.app.status_note, Some(h.app.i18n.t_args(super::text::SKIPPED_DENIED, &[("n", "2")])));
+        h.app.settings.pdf_print_rule = false;
+        assert_eq!(count(&h).parts.len(), 4, "printed with the rule off");
     }
 
     /// Without the PDF engine (PST): on a PDF in the viewer Print… is off with the viewer's own

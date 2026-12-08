@@ -21,6 +21,8 @@ impl App {
     pub(crate) fn options_window(&mut self, ctx: &egui::Context) {
         let mut open = self.options;
         let before = self.settings.clone();
+        #[cfg(feature = "pdf")]
+        let (pdf_engine, mut pdf_again) = (self.pdf_options_engine(), false);
         let mut purged = None;
         let (i18n, languages) = (&self.i18n, &self.languages);
         let tab = &mut self.options_tab;
@@ -53,7 +55,7 @@ impl App {
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
-                        OptTab::Pdf => pdf_tab(ui, i18n),
+                        OptTab::Pdf => pdf_again = crate::pdf_options::tab(ui, s, i18n, &pdf_engine),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -68,6 +70,8 @@ impl App {
             // Read again at the next opening: something may have changed meanwhile.
             self.addons_tab = Default::default();
         }
+        #[cfg(feature = "pdf")]
+        self.pdf_engine_again(ctx, pdf_again);
         // The same download the red buttons and the first-start window start (#212).
         if let Some(c) = download
             && self.downloads.start(c, ctx)
@@ -381,13 +385,6 @@ fn look_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     }
 }
 
-/// All that is of the PDFs (Piero, 7/12): today that the wheel always scrolls their pages (PDF35,
-/// choice 9), once under the wheel of the Viewer tab.
-#[cfg(feature = "pdf")]
-fn pdf_tab(ui: &mut egui::Ui, i18n: &I18n) {
-    ui.weak(i18n.t("opt-wheel-pdf"));
-}
-
 fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let t = |id| i18n.t(id);
     ui.checkbox(&mut s.wrap_around, t("opt-wrap-around")).on_hover_text(t("opt-wrap-around-hint"));
@@ -676,7 +673,7 @@ mod tests {
     }
 
     /// #357: the Thumbnails tab, with the copies of the files from phones and servers under the
-    /// thumbnail cache, fits the window (357 points high, for every tab) in both languages, with
+    /// thumbnail cache, and the PDF tab (PST) fit the window (357 points high, for every tab) in both languages, with
     /// either Empty asking: its controls are inside, and the window as large as with General.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -709,6 +706,18 @@ mod tests {
                 assert!(rect.width() <= general.width() + 0.5, "{lang} {asking:?}: the window widened to {} points (General {})", rect.width(), general.width());
                 assert!(low <= rect.bottom(), "{lang} {asking:?}: a control at {low}, under the window's bottom {}", rect.bottom());
                 assert!(right <= rect.right(), "{lang} {asking:?}: a control up to {right}, past the window's right edge {}", rect.right());
+            }
+            // The PDF tab, with its rules and the engine's button (PST, PMB).
+            #[cfg(feature = "pdf")]
+            {
+                h.app.purge_confirm = None;
+                h.app.options_tab = OptTab::Pdf;
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                }
+                let (rect, (low, right)) = (window(&h), edges(&h));
+                assert!(rect.height() <= general.height() + 0.5 && rect.width() <= general.width() + 0.5, "{lang} PDF: the window grew to {rect:?}");
+                assert!(low <= rect.bottom() && right <= rect.right(), "{lang} PDF: a control at {low}, {right}, out of {rect:?}");
             }
         }
     }

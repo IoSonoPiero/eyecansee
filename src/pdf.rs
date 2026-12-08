@@ -97,6 +97,22 @@ impl OnDisk {
         Ok(sizes.map(|s| s.into_iter().map(|p| [p.width, p.height]).collect()))
     }
 
+    /// Whether its owner allows printing it (PST): yes when the engine cannot say (an engine before
+    /// 1.4, an error), as before.
+    pub(crate) fn print_allowed(&self) -> bool {
+        #[cfg(test)]
+        if fake::on() {
+            return !fake::marked(&self.path, "+noprint");
+        }
+        match crate::pdf_engine::print_allowed(&self.path) {
+            Ok(p) => p.unwrap_or(true),
+            Err(e) => {
+                log!("pdf: printing allowed not known: {}", said(e));
+                true
+            }
+        }
+    }
+
     /// Page `page` (from 0), its long side `side` at most.
     pub(crate) fn page(&self, page: u32, side: u32) -> Result<image::RgbaImage, String> {
         ready()?;
@@ -160,7 +176,8 @@ impl OnDisk {
         });
         let first = self.page(0, PAGE_SIDE)?;
         let (sizes, guessed) = page_sizes(sizes, pages, [first.width(), first.height()]);
-        Ok((picture(first), Doc { file: Arc::new(self), pages, sizes, guessed }))
+        let print = self.print_allowed();
+        Ok((picture(first), Doc { file: Arc::new(self), pages, sizes, guessed, print }))
     }
 }
 
@@ -209,6 +226,9 @@ pub(crate) struct Doc {
     pub(crate) pages: u32,
     pub(crate) sizes: Vec<[f32; 2]>,
     pub(crate) guessed: Vec<bool>,
+    /// Its owner allows printing it (PST, `OnDisk::print_allowed`).
+    #[cfg_attr(not(feature = "print"), allow(dead_code))]
+    pub(crate) print: bool,
 }
 
 /// What the loader sends of a PDF for the viewer (`Msg::Pdf`).
@@ -304,6 +324,18 @@ pub(crate) mod fake {
     pub(crate) fn with_layers(mut bytes: Vec<u8>, old: bool) -> Vec<u8> {
         bytes.extend_from_slice(if old { b" +old-layers" } else { b" +layers" });
         bytes
+    }
+
+    /// `bytes` of `file` whose owner forbids printing (PST).
+    #[cfg_attr(not(feature = "print"), allow(dead_code))]
+    pub(crate) fn no_print(mut bytes: Vec<u8>) -> Vec<u8> {
+        bytes.extend_from_slice(b" +noprint");
+        bytes
+    }
+
+    /// The file has the mark `word` (`with_layers`, `no_print`).
+    pub(crate) fn marked(path: &Path, word: &str) -> bool {
+        std::fs::read_to_string(path).is_ok_and(|t| t.split(' ').any(|w| w == word))
     }
 
     pub(crate) fn layers(path: &Path) -> Option<crate::pdf_layers::Known> {

@@ -101,6 +101,8 @@ pub(crate) struct Selection {
     /// The last double click of the viewer selected a word: not the viewer's (back to the grid).
     /// Taken once read (`pdf_takes_double_click`), so it never stays from a pass before.
     pub(crate) took_double: Cell<bool>,
+    /// The owner's rule on copying not kept (Options > PDF): the text is copied anyway.
+    pub(crate) copy_anyway: bool,
     /// `MAX_GATHERED` when `None`; smaller in the tests.
     pub(crate) most_gathered: Option<usize>,
 }
@@ -162,7 +164,7 @@ impl Selection {
         self.clear();
         let (from, to) = (Spot { page: 0, at: 0 }, Spot { page: pages.saturating_sub(1), at: u32::MAX });
         (self.anchor, self.head) = (Some(from), Some(to));
-        (copy != Some(false)).then(|| self.gather(from, to, false))
+        (copy != Some(false) || self.copy_anyway).then(|| self.gather(from, to, false))
     }
 
     fn gather(&mut self, from: Spot, to: Spot, then_copy: bool) -> TextAsk {
@@ -182,7 +184,7 @@ impl Selection {
     /// once all there; refused when the author forbids copying (choice 10).
     pub(crate) fn copy(&mut self, texts: &Texts) -> Option<TextAsk> {
         let (from, to) = self.bounds()?;
-        if texts.copy == Some(false) {
+        if texts.copy == Some(false) && !self.copy_anyway {
             self.told.push(Tell::Denied);
             return None;
         }
@@ -264,9 +266,10 @@ impl Selection {
 
     /// The gathering ended: copied if Ctrl+C asked for it; a document without any text said so.
     fn finish(&mut self) {
+        let anyway = self.copy_anyway;
         let Some(g) = self.gather.as_mut().filter(|g| g.done) else { return };
         let text: Vec<&str> = g.pages.iter().map(|(_, t)| t.as_str()).filter(|t| !t.trim().is_empty()).collect();
-        let tell = match (text.is_empty(), std::mem::take(&mut g.then_copy), g.copy) {
+        let tell = match (text.is_empty(), std::mem::take(&mut g.then_copy), g.copy || anyway) {
             (true, ..) => Tell::NoText,
             (false, false, _) => return,
             (false, true, true) => Tell::Copied(text.join("\n")),

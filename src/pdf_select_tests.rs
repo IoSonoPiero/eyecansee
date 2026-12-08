@@ -113,6 +113,26 @@ fn copying_forbidden_by_the_author_is_refused() {
     assert_eq!(Selection::default().all(2, Some(false)), None);
 }
 
+/// The author's rule not kept (Options > PDF): the text is copied anyway, on one page and over
+/// several.
+#[test]
+fn copying_forbidden_copied_with_the_rule_off() {
+    let mut p = page(&["secret words"]);
+    p.copy = false;
+    let t = texts(&[p]);
+    let mut s = Selection { copy_anyway: true, ..Selection::default() };
+    s.press(spot(0, 0));
+    s.drag_to(spot(0, 6));
+    assert_eq!(s.copy(&t), None);
+    assert_eq!(s.told(), [Tell::Copied("secret".into())]);
+    let mut s = Selection { copy_anyway: true, ..Selection::default() };
+    let ask = s.all(2, Some(false)).expect("Ctrl+A gathers the text");
+    let block = TextBlock { copy: false, pages: vec![(0, "secret".into()), (1, "words".into())] };
+    assert_eq!(s.got(&ask, &Ok(TextAnswer::Text(Some(block)))), None);
+    assert_eq!(s.copy(&Texts::default()), None);
+    assert_eq!(s.told(), [Tell::Copied("secret\nwords".into())]);
+}
+
 #[test]
 fn a_character_past_the_basic_plane_is_whole() {
     // "A😀B", the 😀 given by PDFium as two halves with the same box (`astral-chars.pdf`).

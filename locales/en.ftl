@@ -675,6 +675,11 @@ opt-wheel-next = Shows the next or previous image
 opt-wheel-hint = Holding Ctrl, the wheel always zooms.
 # Under the two choices, with the PDF pages only (PDF35, choice 9): a draft for Piero.
 opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
+opt-pdf-print-rule = Respect the PDF's restriction on printing
+opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
+opt-pdf-rules-about = Some PDFs ask not to be printed or not to have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
+opt-pdf-engine-again = Download the PDF engine again ({ $size })
+opt-pdf-engine-again-about = If PDFs do not open or their text cannot be selected, the downloaded engine may be damaged: download it again.
 opt-double = Double click in the viewer:
 opt-double-grid = Goes back to the grid
 opt-double-full = Goes to full screen
@@ -2924,7 +2929,7 @@ pdf-strip-hide = Hide the page thumbnails (F9)
 menu-pdf-strip = Page thumbnails
 pdf-no-text = This document has no text to select or search: it may be a scan.
 pdf-text-old-engine = The PDF engine you have cannot read the text: it needs to be updated or downloaded again.
-pdf-copy-denied = The author of this document does not allow copying its text.
+pdf-copy-denied = The author of this document does not allow copying its text. To change this: Tools > Options… > PDF.
 pdf-copied = Text copied
 pdf-copy-failed = Text not copied: the PDF engine did not answer.
 pdf-ctx-copy-text = Copy the text
@@ -2953,6 +2958,11 @@ print-skipped-pdf = { $n ->
 print-skipped-no-engine = { $n ->
     [one] 1 PDF document left out: the PDF engine is missing.
    *[other] { $n } PDF documents left out: the PDF engine is missing.
+}
+print-off-denied = The author of this document does not allow printing it. To change this: Tools > Options… > PDF.
+print-skipped-denied = { $n ->
+    [one] 1 PDF document left out: its author does not allow printing it. To change this: Tools > Options… > PDF.
+   *[other] { $n } PDF documents left out: their authors do not allow printing them. To change this: Tools > Options… > PDF.
 }
 print-many-confirm = Print { $n } images, one a page?
 print-many-confirm-pdf = Print { $n } sheets, one image or PDF page each?
