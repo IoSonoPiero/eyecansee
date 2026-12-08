@@ -12,6 +12,18 @@ pub(crate) fn hold(path: &Path) -> Option<std::fs::File> {
     Some(file)
 }
 
+/// As `hold`, calling `waiting` first when another window holds it.
+pub(crate) fn hold_noting(path: &Path, waiting: impl FnOnce()) -> Option<std::fs::File> {
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+    match file.try_lock() {
+        Ok(()) => return Some(file),
+        Err(std::fs::TryLockError::WouldBlock) => waiting(),
+        Err(std::fs::TryLockError::Error(_)) => return None,
+    }
+    file.lock().ok()?;
+    Some(file)
+}
+
 /// As `hold`, shared with any other holder that takes it shared too; waits only while one holds
 /// it for itself alone (`held`, a moment).
 pub(crate) fn hold_shared(path: &Path) -> Option<std::fs::File> {

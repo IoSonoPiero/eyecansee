@@ -477,9 +477,29 @@ static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// `file`, downloaded unless it is there already from an earlier start and never installed: no
 /// need to fetch it again, but it is checked like a new download. A second check while one is
-/// downloading waits for it, then finds its file there.
+/// downloading waits for it, then finds its file there; in another window too (`fetch_here`).
 fn fetch(agent: &ureq::Agent, url: &str, file: &Path, sha: &str, max: u64, signed: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let _one = FETCHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lock = crate::thumbcache::cache_dir().filter(|d| std::fs::create_dir_all(d).is_ok()).map(|d| d.join("update.lock"));
+    fetch_here(agent, url, file, sha, max, signed, lock.as_deref(), || log!("update: another window is downloading it: waiting"))
+}
+
+/// `fetch` in this window, holding `lock` (in the cache folder, never next to the AppImage),
+/// `waiting` told first when another window holds it. Each window is a process of its own
+/// (#130): two windows opened together wrote the same `.part`, and both downloads failed (audit
+/// 8/12 C.2). Without `lock` (no cache folder), as before.
+#[allow(clippy::too_many_arguments)]
+fn fetch_here(
+    agent: &ureq::Agent,
+    url: &str,
+    file: &Path,
+    sha: &str,
+    max: u64,
+    signed: impl Fn(&Path) -> Result<(), String>,
+    lock: Option<&Path>,
+    waiting: impl FnOnce(),
+) -> Result<(), String> {
+    let _lock = lock.and_then(|l| crate::proc_lock::hold_noting(l, waiting));
     let cached = std::fs::File::open(file).ok().and_then(|mut f| sha256_of(&mut f).ok());
     if cached.as_deref() != Some(sha) || signed(file).is_err() {
         download(agent, url, file, sha, max, &signed)?;
@@ -1168,6 +1188,62 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Audit 8/12 C.2: two windows (two processes, `FETCHING` not shared) download the same
+    /// update. The second waits for the first, which its server holds half way until then, and
+    /// finds its file there: its own server is never asked, and the file is whole.
+    #[test]
+    fn audit_8_12_c2_two_windows_download_one_update() {
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let sha = sha256_of(&mut &body[..]).unwrap();
+        let dir = scratch("two-windows");
+        let (file, lock) = (dir.join("file.bin"), dir.join("update.lock"));
+        let (open, gate) = std::sync::mpsc::channel();
+        let (sent, half) = std::sync::mpsc::channel();
+        let first_url = serve_gated_told(body.clone(), 1000, gate, sent);
+        // The second window's server: a listener only, asked whether anyone connected at the end.
+        let second_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let second_url = format!("http://{}/file.bin", second_server.local_addr().unwrap());
+        let (waits, waiting) = std::sync::mpsc::channel();
+        let window = |url: String, told: Option<std::sync::mpsc::Sender<()>>| {
+            let (file, lock, sha, body) = (file.clone(), lock.clone(), sha.clone(), body.clone());
+            let whole = move |p: &Path| (std::fs::read(p).ok().as_deref() == Some(&body[..])).then_some(()).ok_or_else(|| "not the file".to_string());
+            std::thread::spawn(move || {
+                let told = move || told.into_iter().for_each(|t| t.send(()).unwrap());
+                fetch_here(&agent_with(Duration::from_secs(20)), &url, &file, &sha, MAX_UPDATE, whole, Some(&lock), told)
+            })
+        };
+        let first = window(first_url, None);
+        half.recv_timeout(Duration::from_secs(20)).expect("the first download did not start");
+        let second = window(second_url, Some(waits));
+        let waited = waiting.recv_timeout(Duration::from_secs(20));
+        open.send(()).unwrap();
+        let (first, second) = (first.join().unwrap(), second.join().unwrap());
+        let got = std::fs::read(&file).ok();
+        second_server.set_nonblocking(true).unwrap();
+        let asked = second_server.accept().is_ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(waited.is_ok(), "the second window did not wait for the first");
+        assert_eq!((first, second), (Ok(()), Ok(())));
+        assert!(got.as_deref() == Some(&body[..]), "the file is not whole");
+        assert!(!asked, "the second window downloaded it again");
+    }
+
+    /// As `serve_gated`, `sent` told once the first part is out.
+    fn serve_gated_told(body: Vec<u8>, part: usize, gate: std::sync::mpsc::Receiver<()>, sent: std::sync::mpsc::Sender<()>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file.bin", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n", body.len());
+            let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(&body[..part]));
+            let _ = sent.send(());
+            let _ = gate.recv();
+            let _ = s.write_all(&body[part..]);
+        });
+        url
     }
 
     /// Audit 2.15 (a): a download whose body stops arriving, with the connection left open (a
