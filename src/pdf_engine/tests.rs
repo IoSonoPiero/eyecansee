@@ -54,7 +54,6 @@ fn alive(pid: u32) -> bool {
 }
 
 /// Waits up to five seconds for `f`.
-#[cfg(unix)]
 fn soon(f: impl Fn() -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
