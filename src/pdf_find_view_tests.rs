@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Key, Modifiers};
 
-use super::{PLACED, Placed, SHOWN, Shown, field_id, find_box};
+use super::{COUNT, PLACED, Placed, SHOWN, STOPPED, Shown, field_id, find_box};
 use crate::App;
 use crate::audit_family_1::{Harness, folder, own_folder_with};
 use crate::pdf::fake;
@@ -130,9 +130,12 @@ fn ctrl_f_in_the_viewer_of_a_pdf() {
 /// The widest the box may be, in points: it was 420 to 780 as it said more (Piero, 7/12: too wide).
 const WIDEST: f32 = 340.0;
 
+/// A text drawn in a pass: what it says, whether egui cut it short, the rectangle it covers.
+type Text = (String, bool, egui::Rect);
+
 /// One pass of the box alone in a window of `size`, `query` typed and saying `said`: where the
-/// box and its controls were drawn.
-fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said: Said) -> Placed {
+/// box and its controls were drawn, and the texts drawn.
+fn drawn(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said: Said) -> (Placed, Vec<Text>) {
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     let mut query = query.to_string();
     PLACED.with(|p| p.set(None));
@@ -141,7 +144,25 @@ fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said:
     });
     // No painter: the textures are dropped as handled.
     out.textures_delta.clear();
-    PLACED.with(|p| p.get()).expect("the box drawn")
+    let mut texts = Vec::new();
+    for c in &out.shapes {
+        texts_of(&c.shape, &mut texts);
+    }
+    (PLACED.with(|p| p.get()).expect("the box drawn"), texts)
+}
+
+/// The texts of `shape`, with its groups opened.
+fn texts_of(shape: &egui::Shape, out: &mut Vec<Text>) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts_of(s, out)),
+        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.elided, t.visual_bounding_rect())),
+        _ => {}
+    }
+}
+
+/// Where the box and its controls were drawn in one pass (`drawn`).
+fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said: Said) -> Placed {
+    drawn(ctx, size, i18n, query, said).0
 }
 
 /// Piero, 7/12 («Si muove! le dimensioni cambiano!»): the box, its field and its buttons are in the
@@ -187,6 +208,45 @@ fn the_box_stays_still_whatever_it_says() {
             assert_eq!(top(scan), top(first), "{lang} {size:?}: moved with the message of a document without text");
             assert!(screen.contains_rect(scan.whole), "{lang} {size:?}: the box {:?} off the window", scan.whole);
             assert_eq!(placed(&ctx, size, &i18n, "p", Said::NoResults), first, "{lang} {size:?}: not back after the message");
+        }
+    }
+}
+
+/// Audit 8/12 (PV.2, PM.1) in the box of 7/12: a search stopped by the engine (with and without
+/// results found before), an engine that cannot read the text and a document without text. Each
+/// message is drawn once and whole (not cut short, inside the box and inside the window), in
+/// English and in Italian, in a wide window and in one of 700 points; a search stopped after some
+/// results says their count too. The box's top, its field and its buttons stay where they were.
+#[test]
+fn every_message_of_the_box_is_whole() {
+    use crate::pdf_select_view::{NO_TEXT, OLD_ENGINE};
+    let messages = [(Said::Stopped { n: 0, total: 0 }, STOPPED), (Said::Stopped { n: 2, total: 7 }, STOPPED), (Said::OldEngine, OLD_ENGINE), (Said::NoText, NO_TEXT)];
+    let top = |p: Placed| (p.whole.left(), p.whole.right(), p.whole.top(), p.field, p.prev, p.next, p.close);
+    for lang in ["en", "it"] {
+        for size in [egui::vec2(1280.0, 800.0), egui::vec2(700.0, 500.0)] {
+            let (ctx, i18n) = (egui::Context::default(), I18n::new(lang));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            // The first pass of an area only measures it.
+            placed(&ctx, size, &i18n, "", Said::Nothing);
+            let first = placed(&ctx, size, &i18n, "", Said::Nothing);
+            for (said, id) in messages {
+                let mut wanted = vec![i18n.t(id)];
+                if let Said::Stopped { n, total: total @ 1.. } = said {
+                    wanted.push(i18n.t_args(COUNT, &[("n", &n.to_string()), ("total", &total.to_string())]));
+                }
+                assert_eq!(top(placed(&ctx, size, &i18n, "p", said)), top(first), "{lang} {size:?}: moved saying {said:?}");
+                // Measured in the pass before: the box as tall as what it says.
+                let (at, texts) = drawn(&ctx, size, &i18n, "p", said);
+                assert_eq!(top(at), top(first), "{lang} {size:?}: moved saying {said:?}");
+                assert!(screen.contains_rect(at.whole), "{lang} {size:?}: the box {:?} off the window, saying {said:?}", at.whole);
+                for text in wanted {
+                    let seen: Vec<&Text> = texts.iter().filter(|(t, ..)| *t == text).collect();
+                    assert_eq!(seen.len(), 1, "{lang} {size:?}: {text:?} drawn {} times, saying {said:?}", seen.len());
+                    let (_, cut, rect) = seen[0];
+                    assert!(!cut, "{lang} {size:?}: {text:?} cut short");
+                    assert!(at.whole.contains_rect(*rect) && screen.contains_rect(*rect), "{lang} {size:?}: {text:?} at {rect:?}, the box {:?}", at.whole);
+                }
+            }
         }
     }
 }
