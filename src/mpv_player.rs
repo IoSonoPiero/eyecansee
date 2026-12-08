@@ -625,20 +625,9 @@ fn wait_loaded(mpv: &Mpv, shared: &Shared, repaint: &impl Fn()) -> bool {
     }
 }
 
-fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice, repaint: impl Fn()) {
-    // The rotation is known once the file is loaded; a filter turns every frame from then on,
-    // set before any track plays (`start_tracks`). `dwidth`/`dheight` follow the filter.
-    if !wait_loaded(mpv, shared, &repaint) {
-        return;
-    }
-    let video = video_track(mpv);
-    let chapters = Arc::new(read_chapters(mpv));
-    if !chapters.is_empty() {
-        log!("video: {} chapters", chapters.len());
-    }
-    shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
-    // The subtitle files beside the video, those copied from a phone or a server meanwhile too,
-    // then the tracks chosen (#193), before the first frame.
+/// The subtitle files beside the video, those copied from a phone or a server meanwhile too,
+/// then the tracks chosen (#193), before the first frame.
+fn open_tracks(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice) {
     let beside = {
         let mut st = shared.state.lock().unwrap();
         let mut beside = choice.beside.clone();
@@ -668,6 +657,21 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
         tracks = add_late(mpv, shared, late, choice);
     }
     shared.cv.notify_all();
+}
+
+fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice, repaint: impl Fn()) {
+    // The rotation is known once the file is loaded; a filter turns every frame from then on,
+    // set before any track plays (`start_tracks`). `dwidth`/`dheight` follow the filter.
+    if !wait_loaded(mpv, shared, &repaint) {
+        return;
+    }
+    let video = video_track(mpv);
+    let chapters = Arc::new(read_chapters(mpv));
+    if !chapters.is_empty() {
+        log!("video: {} chapters", chapters.len());
+    }
+    shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
+    open_tracks(mpv, shared, seek, choice);
     loop {
         let (size, grab) = {
             let mut st = shared.state.lock().unwrap();
