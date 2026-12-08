@@ -62,6 +62,8 @@ pub(crate) struct Find {
     /// not been let go: its repeats are not the viewer's (they would close it,
     /// `window_close::on_esc`).
     pub(crate) esc_held: bool,
+    /// The pieces of sentence of the results, for their list (PDF37).
+    pub(crate) list: crate::pdf_find_list::Snippets,
 }
 
 /// One search: of `query` (as the engine takes it, `pdf_text::query`), from page `start`.
@@ -84,11 +86,14 @@ struct Search {
     current: Option<usize>,
     /// The result shown changed: to bring into view (`take_show`).
     show: bool,
+    /// The result shown changed by Enter, the box's arrows or the first result found: its row
+    /// brought into the list's sight (`take_follow`, PDF37).
+    follow: bool,
 }
 
 impl Search {
     fn new(query: &str, start: u32) -> Self {
-        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, hits: Vec::new(), current: None, show: false }
+        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, hits: Vec::new(), current: None, show: false, follow: false }
     }
 
     /// Where this round of pages ends: the last page, or back at `start`.
@@ -122,7 +127,7 @@ impl Search {
             None => {
                 let from = self.hits.partition_point(|(p, _)| *p < self.start);
                 self.current = Some(if from < self.hits.len() { from } else { 0 });
-                self.show = true;
+                (self.show, self.follow) = (true, true);
             }
         }
     }
@@ -134,6 +139,7 @@ impl Find {
     pub(crate) fn open_on(&mut self, path: &str, pages: u32) {
         if self.path != path {
             (self.path, self.search, self.no_text, self.old_engine) = (path.to_string(), None, false, false);
+            self.list = Default::default();
         }
         self.pages = pages.max(1);
         (self.open, self.focus, self.select) = (true, true, true);
@@ -156,6 +162,7 @@ impl Find {
         self.query = query.to_string();
         let q = crate::pdf_text::query(query);
         self.search = (!q.trim().is_empty()).then(|| Search::new(q, shown.min(self.pages.saturating_sub(1))));
+        self.list = Default::default();
     }
 
     /// The engine of this PDF cannot read the text (before 1.2, or without PDFium): no text to look
@@ -227,7 +234,57 @@ impl Find {
         let len = s.hits.len() as i64;
         let at = s.current.map_or(if by > 0 { -1 } else { 0 }, |c| c as i64);
         s.current = Some((at + i64::from(by)).rem_euclid(len) as usize);
-        s.show = true;
+        (s.show, s.follow) = (true, true);
+    }
+
+    /// A row of the list clicked (PDF37): result `i` the one shown, brought into view.
+    pub(crate) fn choose(&mut self, i: usize) {
+        if let Some(s) = self.search.as_mut().filter(|s| i < s.hits.len()) {
+            (s.current, s.show) = (Some(i), true);
+        }
+    }
+
+    /// The results found so far, in the order of the document, each with its page; and the one
+    /// shown (PDF37).
+    pub(crate) fn results(&self) -> (&[(u32, Hit)], Option<usize>) {
+        self.search.as_ref().map_or((&[][..], None), |s| (&s.hits[..], s.current))
+    }
+
+    /// The characters of `page` came (`TextAsk::Chars`, asked by the list or by selecting): the
+    /// pieces of sentence of its results (PDF37). None came: its rows stay without one.
+    pub(crate) fn chars_got(&mut self, page: u32, answer: &Result<TextAnswer, String>) {
+        match answer {
+            Ok(TextAnswer::Chars(Some(t))) => self.chars_read(page, Some(t)),
+            _ => self.chars_read(page, None),
+        }
+    }
+
+    /// The characters `t` of `page` read, kept already or just come (none: they could not be): the
+    /// pieces of sentence of its results (PDF37).
+    pub(crate) fn chars_read(&mut self, page: u32, t: Option<&crate::pdf_text::PageText>) {
+        let Find { search, list, .. } = self;
+        let hits = search.as_ref().map_or(&[][..], |s| &s.hits[..]);
+        let on_page = &hits[hits.partition_point(|(p, _)| *p < page)..hits.partition_point(|(p, _)| *p <= page)];
+        match t {
+            Some(t) => list.page_read(page, t, on_page.iter().map(|(_, h)| h)),
+            None => list.failed(page),
+        }
+    }
+
+    /// The pages to read for the pieces of sentence of the results `rows` (in sight in the list),
+    /// each once in a search (PDF37).
+    pub(crate) fn list_wanted(&mut self, rows: std::ops::Range<usize>) -> Vec<u32> {
+        let Find { search, list, .. } = self;
+        let hits = search.as_ref().map_or(&[][..], |s| &s.hits[..]);
+        let rows = hits.get(rows.start.min(hits.len())..rows.end.min(hits.len())).unwrap_or_default();
+        list.wanted(rows.iter().map(|(p, h)| (*p, h)))
+    }
+
+    /// The result shown changed by the keys or the box: its row to bring into the list's sight;
+    /// once.
+    pub(crate) fn take_follow(&mut self) -> Option<usize> {
+        let s = self.search.as_mut()?;
+        std::mem::take(&mut s.follow).then_some(s.current).flatten()
     }
 
     /// What the box says.

@@ -162,9 +162,11 @@ impl App {
                     if self.cad_layers_shown() {
                         self.cad_layers_panel(ui);
                     }
-                    // A PDF's thumbnails at the left of its pages (PDF36).
+                    // A PDF's thumbnails at the left of its pages (PDF36), its panels at the right.
                     #[cfg(feature = "pdf")]
                     self.pdf_strip(ui);
+                    #[cfg(feature = "pdf")]
+                    self.pdf_panels(ui);
                     egui::CentralPanel::default()
                         .frame(egui::Frame::central_panel(ui.style()).fill(Color32::from_gray(18)))
                         .show(ui, |ui| self.viewer(ui, current));

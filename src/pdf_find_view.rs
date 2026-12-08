@@ -33,7 +33,7 @@ pub(crate) const NEXT: &str = "pdf-find-next";
 pub(crate) const CLOSE: &str = "pdf-find-close";
 
 /// The results painted over the pages: all in yellow, the one shown in orange, as browsers do.
-const HIT: Color32 = Color32::from_rgba_premultiplied(110, 95, 0, 110);
+pub(crate) const HIT: Color32 = Color32::from_rgba_premultiplied(110, 95, 0, 110);
 const SHOWN: Color32 = Color32::from_rgba_premultiplied(170, 80, 0, 170);
 
 /// The box: its width (narrower, down to `NARROWEST`, only in a window without the room), the
@@ -267,6 +267,9 @@ impl App {
     /// finding takes those it asked (`TextAsk::Find`), and asks for the next block at once.
     pub(crate) fn pdf_find_got(&mut self, path: &str, ask: &TextAsk, answer: &Result<TextAnswer, String>) {
         let crate::pdf_view::State { find, docs, .. } = &mut self.pdf;
+        if let (true, TextAsk::Chars(page)) = (find.path == path, ask) {
+            find.chars_got(*page, answer);
+        }
         let sizes = docs.get(path).map(|o| &o.column.sizes[..]).unwrap_or_default();
         if find.path == path && find.got(ask, answer, |page| sizes.get(page as usize).copied()) && find.open {
             self.pdf_find_ask(path);

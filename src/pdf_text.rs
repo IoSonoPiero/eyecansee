@@ -47,7 +47,7 @@ impl TextChar {
 
     /// Part of a word: a letter or a digit, an apostrophe inside it, its accent, the hyphen that
     /// breaks it at the end of a line.
-    fn in_word(&self) -> bool {
+    pub(crate) fn in_word(&self) -> bool {
         let c = self.char();
         self.is(HYPHEN) || self.is(CONTINUED) || c.is_alphanumeric() || matches!(c, '\'' | '’' | '_') || is_mark(c)
     }
