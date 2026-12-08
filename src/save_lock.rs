@@ -59,6 +59,12 @@ pub(crate) fn being_saved(file: &Path) -> bool {
     lock_path(file).is_some_and(|p| crate::proc_lock::held(&p))
 }
 
+/// Tests: whether a save of `file` took its lock (its lock file made; they stay, R2.2).
+#[cfg(test)]
+pub(crate) fn taken_once(file: &Path) -> bool {
+    lock_path(file).is_some_and(|p| p.exists())
+}
+
 /// The lock of `file`, held shared (two windows may save the same image).
 fn take(file: &Path) -> Option<Held> {
     let path = lock_path(file)?;

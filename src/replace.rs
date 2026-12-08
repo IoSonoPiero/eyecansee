@@ -690,4 +690,48 @@ mod tests {
         assert_eq!(rt.block_on(turned(&op, "b.png", cw, false)).unwrap_err().0, SKIPPED);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Audit 8/12 R2.3: every save over an image of this computer takes its lock, so a listing in
+    /// another window leaves its hidden files alone (`save_lock`, F8.1): Save of the editor and of
+    /// the viewer (`replace_keeping`), a video turned (`replace_with_file`), a paste over a file
+    /// (`write_replacing`, held while it writes and let go once done).
+    #[test]
+    fn audit_8_12_r2_3_saves_take_the_lock() {
+        let root = std::env::temp_dir().join(format!("eyecansee-r2-3-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("r2-3")).unwrap();
+        for n in ["a.jpg", "b.mp4", "c.jpg", "turned.mp4"] {
+            std::fs::write(root.join("r2-3").join(n), b"old").unwrap();
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&root.to_string_lossy())).unwrap());
+        let file = |n: &str| op.local_file(&format!("r2-3/{n}")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let before: Vec<bool> = ["a.jpg", "b.mp4", "c.jpg"].iter().map(|n| crate::save_lock::taken_once(&file(n))).collect();
+        rt.block_on(replace_keeping(&op, "r2-3/a.jpg", b"new".to_vec(), Deletion::Permanent)).unwrap();
+        rt.block_on(replace_with_file(&op, "r2-3/b.mp4", &root.join("r2-3/turned.mp4"), Deletion::Permanent)).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let c = file("c.jpg");
+        let while_writing = std::thread::scope(|s| {
+            let c = c.clone();
+            let told = s.spawn(move || {
+                let wait = crate::test_wait::Wait::new();
+                while !crate::save_lock::being_saved(&c) && !wait.over() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let told = crate::save_lock::being_saved(&c);
+                tx.blocking_send(Ok(bytes::Bytes::from_static(b"new"))).unwrap();
+                told
+            });
+            rt.block_on(write_replacing(&op, "r2-3/c.jpg", 3, rx, Some(true), None, None)).unwrap();
+            told.join().unwrap()
+        });
+        let after: Vec<bool> = ["a.jpg", "b.mp4", "c.jpg"].iter().map(|n| crate::save_lock::taken_once(&file(n))).collect();
+        let held_after = crate::save_lock::being_saved(&c);
+        let content = std::fs::read(&c).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((before, after), (vec![false; 3], vec![true; 3]), "lock taken (editor, video, paste)");
+        assert!(while_writing, "the paste not told to the other windows while it writes");
+        assert!(!held_after, "still told once done");
+        assert_eq!(content, b"new");
+    }
 }

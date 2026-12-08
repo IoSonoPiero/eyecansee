@@ -357,4 +357,23 @@ mod tests {
         assert_eq!(p.removing.load(Ordering::Relaxed), 0, "no longer removing");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Audit 8/12 R2.3: the original of a move put aside for a moment, to tell it from the item it
+    /// would replace (`not_the_same`), takes the lock of a save, so a listing in another window
+    /// does not give it its name back halfway (`save_lock`, F8.1).
+    #[test]
+    fn audit_8_12_r2_3_put_aside_takes_the_lock() {
+        let (dir, op) = folder("r2-3-aside");
+        let (other, to) = folder("r2-3-aside-to");
+        let a = op.local_file("m/a.jpg").unwrap();
+        let before = crate::save_lock::taken_once(&a);
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(not_the_same(&op, "m/a.jpg", &to, "m/a.jpg"));
+        let after = crate::save_lock::taken_once(&a);
+        let back = dir.join("m/a.jpg").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&other).unwrap();
+        assert!(r.is_ok(), "{r:?}");
+        assert!(back, "the original back under its name");
+        assert_eq!((before, after), (false, true), "lock taken");
+    }
 }
