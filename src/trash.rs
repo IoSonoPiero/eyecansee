@@ -315,6 +315,11 @@ impl Store {
             if SAVING.lock().unwrap().contains(&format!("{dir}{original}")) {
                 continue;
             }
+            // Another window's save (#130, audit 8/12 F.1).
+            if self.local_file(&format!("{dir}{original}")).is_some_and(|f| crate::save_lock::being_saved(&f)) {
+                log!("recover {path:?}: its image is being saved in another window: left");
+                continue;
+            }
             // A file a paste put aside is the newer original: it takes the name before a save's.
             let aside = names.contains(&hidden(original, ASIDE));
             let waiting = aside || names.contains(&hidden(original, OLD));

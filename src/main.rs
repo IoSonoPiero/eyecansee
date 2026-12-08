@@ -239,6 +239,7 @@ mod rotate;
 mod edit_page;
 mod save_back;
 mod save_dialogs;
+mod save_lock;
 mod section_view;
 mod selection;
 mod server_manager;

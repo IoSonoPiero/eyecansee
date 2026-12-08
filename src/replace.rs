@@ -235,20 +235,16 @@ pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: 
 /// large to hold in memory.
 pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion) -> Result<(), source::Error> {
     can_replace(op, path)?;
-    source::SAVING.lock().unwrap().insert(path.to_string());
+    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string())) };
-    let r = swap(op, path, write, how, false).await;
-    source::SAVING.lock().unwrap().remove(path);
-    r
+    swap(op, path, write, how, false).await
 }
 
 async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
     can_replace(op, path)?;
-    source::SAVING.lock().unwrap().insert(path.to_string());
+    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let size = data.len() as u64;
-    let r = swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, how, strict).await;
-    source::SAVING.lock().unwrap().remove(path);
-    r
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, how, strict).await
 }
 
 /// Whether `path` can be saved over here (`replace`).
