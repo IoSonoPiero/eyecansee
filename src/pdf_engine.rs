@@ -40,6 +40,8 @@ const UNKNOWN_REQUEST: &str = "unknown request";
 const MAX_PATH: usize = 64 * 1024;
 /// The longest side of a page the engine draws (its `pages::MAX_SIDE`): a larger answer is wrong.
 const MAX_SIDE: u32 = 8192;
+/// The largest file the engine opens (its `pages::MAX_FILE`): it reads it whole.
+pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// The errors about the file itself: the engine is fine and stays open.
 const FILE_ERRORS: [&str; 4] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page"];
 
@@ -401,6 +403,12 @@ fn error_id(code: &str, detail: String) -> (String, String) {
         _ => return ("pdf-error-open".to_string(), if detail.is_empty() { code.to_string() } else { format!("{code}: {detail}") }),
     };
     (id.to_string(), detail)
+}
+
+/// Whether the engine opens a file of `len` bytes; otherwise its error, as the engine says it
+/// (`error size <len> bytes`): a PDF of a phone or a server is not read nor copied for it (PV.1).
+pub(crate) fn fits(len: u64) -> Result<(), (String, String)> {
+    if len > MAX_FILE { Err(error_id("size", format!("{len} bytes"))) } else { Ok(()) }
 }
 
 #[cfg(unix)]

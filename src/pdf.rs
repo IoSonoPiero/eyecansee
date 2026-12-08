@@ -34,6 +34,11 @@ fn said((id, detail): (String, String)) -> String {
     format!("{id}\u{1}{detail}")
 }
 
+/// Whether the engine opens a PDF of `len` bytes; otherwise its error, as the loader sends it.
+pub(crate) fn fits(len: u64) -> Result<(), String> {
+    crate::pdf_engine::fits(len).map_err(said)
+}
+
 /// The PDF as the engine reads it: the file itself on this computer, or a copy of it in the
 /// temporary folder, deleted when dropped.
 pub(crate) struct OnDisk {

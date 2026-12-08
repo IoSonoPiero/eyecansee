@@ -390,6 +390,14 @@ fn a_page_of_too_many_characters_has_no_text() {
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(_))));
 }
 
+/// A file larger than the engine opens is refused as the engine refuses it, with its words.
+#[test]
+fn a_file_too_large_for_the_engine() {
+    assert_eq!(fits(MAX_FILE), Ok(()));
+    assert_eq!(fits(MAX_FILE + 1), Err(error_id("size", format!("{} bytes", MAX_FILE + 1))));
+    assert_eq!(fits(MAX_FILE + 1).unwrap_err().0, "pdf-error-open");
+}
+
 /// A PDF of `n` A4 pages, blank.
 fn blank_pdf(n: usize) -> Vec<u8> {
     pdf_of(&vec![(595.0, 842.0, 0); n])

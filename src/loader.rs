@@ -580,7 +580,7 @@ impl Loader {
                 }
                 // A PDF is drawn by the engine, from its file (#396).
                 #[cfg(feature = "pdf")]
-                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &path, &tx, &ctx).await,
+                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &path, listed.as_ref(), &tx, &ctx).await,
                 _ => {
                     let (tx, ctx) = (tx.clone(), ctx.clone());
                     let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));

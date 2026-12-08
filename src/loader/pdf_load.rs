@@ -12,13 +12,25 @@ use super::{Loader, Msg, THUMB_SIDE, with_id};
 use crate::pdf::{Doc, Got, OnDisk, picture};
 use crate::source::{File, Store};
 
+/// Why `read` gave nothing: the engine would refuse the file for its size (its own error), or the
+/// read failed.
+enum NotRead {
+    Size(String),
+    Read(crate::source::Error),
+}
+
 /// What the engine is given of the PDF at `path`: the file of this computer where it is (not
-/// through gvfs, `occt::local`), otherwise its bytes, to copy (`for_engine`).
-async fn read(op: &Store, path: &str) -> Result<Result<PathBuf, Vec<u8>>, crate::source::Error> {
-    match crate::occt::local(op, path) {
-        Some(local) => Ok(Ok(local)),
-        None => op.read(path).await.map(Err),
+/// through gvfs, `occt::local`), otherwise its bytes, to copy (`for_engine`), unless its size in
+/// its folder's listing (`listed`) is past what the engine opens: then neither read nor copied, a
+/// read whole into memory and written whole to the temporary folder for nothing (PV.1).
+async fn read(op: &Store, path: &str, listed: Option<&File>) -> Result<Result<PathBuf, Vec<u8>>, NotRead> {
+    if let Some(local) = crate::occt::local(op, path) {
+        return Ok(Ok(local));
     }
+    if let Some(f) = listed.filter(|f| f.path == path) {
+        crate::pdf::fits(f.size).map_err(NotRead::Size)?;
+    }
+    op.read(path).await.map(Err).map_err(NotRead::Read)
 }
 
 /// The PDF as the engine reads it, from `read`: on a blocking thread (a copy is written).
@@ -29,11 +41,15 @@ fn for_engine(read: Result<PathBuf, Vec<u8>>) -> Result<OnDisk, String> {
     }
 }
 
-/// The first page of the PDF at `path` for the viewer; the PDF itself, with its pages and its
-/// copy kept while it is open, goes to the viewer before it (`Got::Doc`).
-pub(super) async fn first_page(op: &Store, path: &str, tx: &Sender<Msg>, ctx: &Context) -> Result<ColorImage, String> {
+/// The first page of the PDF at `path` for the viewer (`listed`: as its folder lists it); the PDF
+/// itself, with its pages and its copy kept while it is open, goes to the viewer before it
+/// (`Got::Doc`).
+pub(super) async fn first_page(op: &Store, path: &str, listed: Option<&File>, tx: &Sender<Msg>, ctx: &Context) -> Result<ColorImage, String> {
     crate::pdf::ready()?;
-    let read = read(op, path).await.map_err(with_id)?;
+    let read = read(op, path, listed).await.map_err(|e| match e {
+        NotRead::Size(e) => e,
+        NotRead::Read(e) => with_id(e),
+    })?;
     let (tx, ctx, path) = (tx.clone(), ctx.clone(), path.to_string());
     tokio::task::spawn_blocking(move || {
         let (first, doc) = crate::pdf_engine::for_viewer(|| for_engine(read)?.opened())?;
@@ -50,7 +66,10 @@ pub(super) async fn first_page(op: &Store, path: &str, tx: &Sender<Msg>, ctx: &C
 /// the engine arrives (`pdf_engine_arrived`).
 pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<ColorImage, String> {
     crate::pdf::ready()?;
-    let read = read(op, &file.path).await.map_err(|(_, detail)| format!("{}{detail}", crate::thumb_queue::NOT_TRIED))?;
+    let read = read(op, &file.path, Some(&file)).await.map_err(|e| match e {
+        NotRead::Size(e) => e,
+        NotRead::Read((_, detail)) => format!("{}{detail}", crate::thumb_queue::NOT_TRIED),
+    })?;
     let base = base.to_string();
     tokio::task::spawn_blocking(move || {
         crate::pdf_engine::after_viewer();
@@ -83,5 +102,41 @@ impl Loader {
             let _ = tx.send(Msg::Pdf(Got::Text { path, ask, answer }));
             ctx.request_repaint();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use eframe::egui::Context;
+
+    use crate::source::{File, READS, Store};
+
+    /// A PDF of a phone or a server that its folder says is larger than the engine opens: refused
+    /// with the engine's own error before a byte is read or copied, in the viewer and for the
+    /// thumbnail; one as large as the engine opens is read.
+    #[test]
+    fn a_remote_pdf_too_large_for_the_engine_is_not_read() {
+        let _engine = crate::pdf::pretend_engine();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        rt.block_on(dal.write("big.pdf", crate::pdf::fake::file(2, None))).unwrap();
+        let op = Store::Dal(dal);
+        let big = crate::pdf_engine::MAX_FILE + 1;
+        let listed = |size| File { path: "big.pdf".into(), size, modified: String::new() };
+        let (tx, _rx) = channel();
+        READS.with(|n| n.set(0));
+        let viewer = rt.block_on(super::first_page(&op, "big.pdf", Some(&listed(big)), &tx, &Context::default()));
+        assert_eq!(viewer.err(), crate::pdf::fits(big).err(), "the viewer");
+        let thumb = rt.block_on(super::thumbnail(&op, "", listed(big)));
+        assert_eq!(thumb.err(), crate::pdf::fits(big).err(), "the thumbnail");
+        assert_eq!(READS.get(), 0, "read before it was refused");
+        // The size of another file is not this one's; as large as the engine opens, it is read.
+        let other = File { path: "other.pdf".into(), ..listed(big) };
+        for f in [other, listed(crate::pdf_engine::MAX_FILE)] {
+            assert!(matches!(rt.block_on(super::read(&op, "big.pdf", Some(&f))), Ok(Err(_))), "{} of {} bytes", f.path, f.size);
+        }
+        assert_eq!(READS.get(), 2);
     }
 }
