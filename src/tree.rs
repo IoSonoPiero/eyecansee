@@ -247,7 +247,7 @@ impl App {
                     close = Some((here, s.clone()));
                 }
                 if ui.button(self.i18n.t("srv-edit")).clicked() {
-                    edit = Some(i);
+                    edit = Some(s.clone());
                 }
             });
         }
@@ -272,8 +272,9 @@ impl App {
                 self.rt.spawn(crate::sftp::disconnect(s.host, s.port, s.user));
             }
         }
-        if let Some(i) = edit {
-            self.open_server_manager(|f| f.choose(Some(i)));
+        // The server itself, not its place: another window may have changed the file (audit 8/12 T8.5).
+        if let Some(s) = edit {
+            self.open_server_manager(Some(s), |_| {});
         }
         tree
     }
@@ -712,6 +713,32 @@ mod tests {
         let edit = at(&h, &h.app.i18n.t("srv-edit"));
         h.click(edit);
         crate::server_manager::password_asked(&h);
+    }
+
+    /// Audit 8/12 T8.5 (b): another window added a server at the top of the file, this panel still
+    /// shows the old list: Edit… of a row opens the server manager on that server, not on the one
+    /// now in its place in the file.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn edit_opens_its_own_server() {
+        use crate::audit_family_1::own_folder;
+        if own_folder("tree::tests::edit_opens_its_own_server") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("tree-edit-own", &["a.jpg"]));
+        let server = |name: &str| crate::servers::Saved { name: name.into(), scheme: "ftp".into(), host: format!("{}.invalid", name.to_lowercase()), ..Default::default() };
+        let (first, second, added) = (server("First"), server("Second"), server("Added"));
+        h.app.saved_servers = vec![first.clone(), second.clone()];
+        crate::servers::save(&[added, first, second]).unwrap();
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &crate::audit_family_1::Harness, text: &str| h.painted.iter().find(|(s, _)| s == text).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{text:?} not painted"));
+        let row = at(&h, "Second");
+        h.click_with(row, egui::PointerButton::Secondary);
+        let edit = at(&h, &h.app.i18n.t("srv-edit"));
+        h.click(edit);
+        let f = h.app.server_manager.as_ref().expect("the server manager not open");
+        assert_eq!(f.chosen.and_then(|i| f.servers.get(i)).map(|s| s.name.as_str()), Some("Second"), "another server chosen");
     }
 
     fn disk(path: &str, internal: bool) -> Device {

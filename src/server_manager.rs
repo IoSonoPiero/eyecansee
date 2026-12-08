@@ -34,14 +34,15 @@ impl App {
     /// key that does not open), `prepare`d (a server chosen, the key's problem); first the master
     /// password when the saved servers cannot be read: locked, or the master password changed in
     /// another window, whose old key this window still has (it opened on an empty list, #130).
+    /// `on`: the saved server to show (Edit… in the panel), kept for after the password.
     /// `false`: the password asked, the manager not open.
-    pub(crate) fn open_server_manager(&mut self, prepare: impl FnOnce(&mut AddressForm)) -> bool {
+    pub(crate) fn open_server_manager(&mut self, on: Option<crate::servers::Saved>, prepare: impl FnOnce(&mut AddressForm)) -> bool {
         // A plain file that cannot be read asks for no master password (audit 8/12 T8.4).
         if crate::servers::needs_master() {
-            self.ask_master(crate::vault_page::Then::Manager);
+            self.ask_master(crate::vault_page::Then::Manager(on));
             return false;
         }
-        let mut f = AddressForm::manager();
+        let mut f = AddressForm::manager_on(on.as_ref());
         prepare(&mut f);
         self.server_manager = Some(f);
         true
@@ -222,7 +223,7 @@ mod tests {
     /// The server manager open on one saved server.
     fn manager(name: &str) -> Harness {
         let mut h = Harness::new(&folder(name, &["a.jpg"]));
-        let mut f = AddressForm::manager();
+        let mut f = AddressForm::manager_on(None);
         f.servers = vec![crate::servers::Saved { name: "nas".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() }];
         f.choose(Some(0));
         h.app.server_manager = Some(f);
@@ -341,6 +342,29 @@ mod tests {
         h.key(Key::Tab);
         h.key(Key::Enter);
         assert!(form(&h).servers.is_empty() && h.app.saved_servers.is_empty(), "Tab and Enter did not delete the server");
+    }
+
+    /// Audit 8/12 T8.5 (c): with "Delete this server?" open, Set master password closes the
+    /// question, as Remove does: its Delete stayed, and deleted the server while the new master
+    /// password was typed (Piero, 7/12: Delete greyed out then).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_new_master_password_closes_the_delete_question() {
+        if own_folder("server_manager::tests::a_new_master_password_closes_the_delete_question") {
+            return;
+        }
+        let mut h = manager("srv-delete-master");
+        h.app.server_manager.as_mut().unwrap().deleting = true;
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let set = h.app.i18n.t("vault-set");
+        let at = button_at(&h, &set);
+        h.click(at);
+        let f = form(&h);
+        assert!(matches!(f.master, Change::New { .. }), "the fields of a new master password not open");
+        assert!(!f.deleting, "\"Delete this server?\" still open");
     }
 
     /// #311: "Remove the master password?" opens on Cancel: Enter keeps it; Esc cancels the

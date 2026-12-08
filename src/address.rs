@@ -60,10 +60,13 @@ impl AddressForm {
         Self { first: true, ..Default::default() }
     }
 
-    /// File > Server manager: the saved servers, the first one chosen.
-    pub(crate) fn manager() -> Self {
+    /// File > Server manager: the saved servers, `on` chosen, found by what it is (Edit… in the
+    /// panel: the row's place may be another server in the file, changed by another window, audit
+    /// 8/12 T8.5); not there, or none: the first one.
+    pub(crate) fn manager_on(on: Option<&Saved>) -> Self {
         let mut f = Self { servers: servers::load(), ..Default::default() };
-        f.choose((!f.servers.is_empty()).then_some(0));
+        let at = on.and_then(|on| f.servers.iter().position(|s| s == on));
+        f.choose(at.or((!f.servers.is_empty()).then_some(0)));
         f
     }
 

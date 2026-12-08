@@ -878,7 +878,7 @@ mod tests {
             return;
         }
         let mut h = Harness::new(&folder("srv-tab", &["a.png"]));
-        h.app.server_manager = Some(crate::address::AddressForm::manager());
+        h.app.server_manager = Some(crate::address::AddressForm::manager_on(None));
         h.frame(Vec::new());
         h.blur();
         h.frame(Vec::new());

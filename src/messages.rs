@@ -196,7 +196,7 @@ impl App {
             Err((id, detail)) if *id == "error-key-failed" && dir == self.dir && self.server_manager.is_none() => {
                 let address = format!("{}{}", self.base, self.dir);
                 let problem = self.i18n.error("error-key-failed-open", detail);
-                let opened = self.open_server_manager(|f| {
+                let opened = self.open_server_manager(None, |f| {
                     f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
                     f.key_problem = f.chosen.map(|i| (i, problem.clone()));
                 });

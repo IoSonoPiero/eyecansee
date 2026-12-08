@@ -1223,7 +1223,7 @@ mod tests {
         if own_folder("help::tests::esc_closes_the_guide_over_the_server_manager") {
             return;
         }
-        let (_, mut h) = guide_over("guide-servers", |app| app.server_manager = Some(crate::address::AddressForm::manager()));
+        let (_, mut h) = guide_over("guide-servers", |app| app.server_manager = Some(crate::address::AddressForm::manager_on(None)));
         h.ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
         h.frame(Vec::new());
         h.frame(Vec::new());

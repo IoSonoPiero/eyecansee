@@ -13,7 +13,9 @@ pub(crate) enum Then {
     Open(String),
     /// File > Open location's "Save and open": the server to save, then the address to open.
     SaveOpen(servers::Saved, String),
-    Manager,
+    /// The server manager, on this server (Edit… in the panel), found by what it is: by its place it
+    /// could be another one in the file read after the unlock (audit 8/12 T8.5).
+    Manager(Option<servers::Saved>),
     /// The left panel's list of servers.
     Panel,
 }
@@ -132,7 +134,7 @@ impl App {
                 Ok(()) => self.open_source(ctx, &address),
                 Err(e) => self.error = Some(self.i18n.told_under("srv-save-failed", &e)),
             },
-            Then::Manager => self.server_manager = Some(AddressForm::manager()),
+            Then::Manager(on) => self.server_manager = Some(AddressForm::manager_on(on.as_ref())),
             Then::Panel => {}
         }
     }
@@ -159,8 +161,9 @@ impl App {
                 Change::None => {
                     ui.label(t(if encrypted { "vault-on-hint" } else { "vault-off-hint" }));
                     ui.horizontal(|ui| {
+                        // One question at a time: "Delete this server?" goes (audit 8/12 T8.5).
                         if ui.button(t(if encrypted { "vault-change" } else { "vault-set" })).clicked() {
-                            f.master = Change::New { first: String::new(), again: String::new() };
+                            (f.master, f.deleting) = (Change::New { first: String::new(), again: String::new() }, false);
                         }
                         if encrypted && ui.button(t("vault-remove")).clicked() {
                             (f.master, f.deleting) = (Change::Remove, false);
@@ -266,13 +269,39 @@ mod tests {
         let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
         crate::servers::save(std::slice::from_ref(&nas)).unwrap();
         crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
-        h.app.ask_master(Then::Manager);
+        h.app.ask_master(Then::Manager(None));
         h.frame(Vec::new());
         crate::servers::remove_password().unwrap();
         h.frame(Vec::new());
         assert!(h.app.unlock.is_none(), "still asking for a master password that is not there");
         assert_eq!(h.app.server_manager.as_ref().map(|f| f.servers.clone()), Some(vec![nas.clone()]), "the server manager not open on the servers");
         assert_eq!(h.app.saved_servers, vec![nas]);
+    }
+
+    /// Audit 8/12 T8.5 (a): Edit… of the second saved server after another window changed the
+    /// master password: once the new one is typed, the server manager opens on that server; it
+    /// opened on the first one.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn edit_waits_for_the_master_password_on_its_server() {
+        if own_folder("vault_page::tests::edit_waits_for_the_master_password_on_its_server") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("vault-edit-on");
+        crate::servers::unlock("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        let second = crate::servers::Saved { name: "Second".into(), scheme: "sftp".into(), host: "second.invalid".into(), ..Default::default() };
+        let mut both = crate::servers::load();
+        both.push(second.clone());
+        crate::servers::save(&both).unwrap();
+        crate::servers::changed_in_another_window("Una-terza-frase-lunga-per-il-NAS-2026");
+        h.app.saved_servers = both;
+        assert!(!h.app.open_server_manager(Some(second.clone()), |_| {}), "opened without the new master password");
+        let then = h.app.unlock.take().expect("the master password not asked").then;
+        crate::servers::unlock("Una-terza-frase-lunga-per-il-NAS-2026").unwrap();
+        let ctx = h.ctx.clone();
+        h.app.after_unlock(&ctx, then);
+        let f = h.app.server_manager.as_ref().expect("the server manager not open");
+        assert_eq!(f.chosen.and_then(|i| f.servers.get(i)).map(|s| s.name.as_str()), Some("Second"), "another server chosen");
     }
 
     /// Audit 8/12 T8.2, with T8.4: a plain file of the servers that cannot be read asks for no

@@ -329,7 +329,7 @@ impl App {
         log!("menu {act:?}");
         match act {
             Act::Address => self.open_address = Some(AddressForm::new()),
-            Act::Servers => _ = self.open_server_manager(|_| {}),
+            Act::Servers => _ = self.open_server_manager(None, |_| {}),
             Act::Options => self.options = true,
             Act::DesktopIcon => self.desktop_icon(),
             Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
