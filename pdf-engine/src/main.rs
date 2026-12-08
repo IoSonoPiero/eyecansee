@@ -61,6 +61,10 @@ fn answer(pages: &mut Pages, request: Result<Request, String>) -> Answer {
 }
 
 fn respond(pages: &mut Pages, request: &Request) -> Answer {
+    // No text without PDFium: said, so that EyeCanSee does not take every PDF for a scan (PM.1).
+    if pages.pdfium.is_none() && matches!(request, Request::Chars { .. } | Request::Text { .. } | Request::Find { .. }) {
+        return Answer::Error(Code::Pdfium, "PDFium did not load".into());
+    }
     match request {
         Request::Pages(path) => pages.count(path),
         Request::Render { path, page, max_side } => pages.render(path, *page, *max_side),

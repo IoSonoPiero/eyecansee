@@ -116,6 +116,10 @@ pub enum Code {
     Panic,
     /// The request itself was not understood.
     Request,
+    /// A request about the text (`chars`, `text`, `find`) without PDFium, its library missing or
+    /// not loading: hayro draws the pages, but has no text (PM.1, audit 8/12; it answered no
+    /// characters, as for a scan).
+    Pdfium,
 }
 
 impl Code {
@@ -129,6 +133,7 @@ impl Code {
             Code::Timeout => "timeout",
             Code::Panic => "panic",
             Code::Request => "request",
+            Code::Pdfium => "pdfium",
         }
     }
 }

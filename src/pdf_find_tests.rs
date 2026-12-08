@@ -154,10 +154,11 @@ fn the_search_stops() {
     assert_eq!(f.take_show().map(|(p, _)| p), Some(3), "its result still gone to");
     let (mut f, ask) = start();
     f.got(&ask, &Ok(TextAnswer::Found(None)), size);
-    assert_eq!((f.ask(), f.said()), (None, Said::NoText), "an engine before 1.2");
+    assert_eq!((f.ask(), f.said()), (None, Said::OldEngine), "an engine before 1.2, not a scan (PM.1)");
     let (mut f, _) = start();
     f.old_engine();
-    assert_eq!((f.ask(), f.said()), (None, Said::NoText), "known before asking");
+    assert_eq!((f.ask(), f.said()), (None, Said::OldEngine), "known before asking");
+    assert!(!f.searching());
 
     let (mut f, ask) = start();
     let none = FoundBlock { pages: (0..10).map(|page| FoundPage { page, chars: 0, hits: vec![] }).collect(), total: 10 };

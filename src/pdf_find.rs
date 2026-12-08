@@ -31,8 +31,11 @@ pub(crate) enum Said {
     /// search stopped there, with `total` results found before it, `n` the one shown (PV.2,
     /// audit 8/12; it said "No results", or the count as if done).
     Stopped { n: usize, total: usize },
-    /// The document has no text (`pdf-no-text`): an engine before 1.2, or no page with characters.
+    /// The document has no text (`pdf-no-text`): no page with characters.
     NoText,
+    /// The engine cannot read the text (`pdf-text-old-engine`): before 1.2, or without PDFium
+    /// (PM.1, audit 8/12).
+    OldEngine,
 }
 
 /// The search in the PDF open in the viewer (`pdf_view::State::find`).
@@ -47,8 +50,10 @@ pub(crate) struct Find {
     pub(crate) query: String,
     /// The search of what is typed, under way or done.
     search: Option<Search>,
-    /// The PDF has no text: its engine is before 1.2, or a search found no page with characters.
+    /// The PDF has no text: a search found no page with characters.
     no_text: bool,
+    /// The engine cannot read the text: before 1.2, or without PDFium.
+    old_engine: bool,
     /// The box takes the keyboard in the next pass (Ctrl+F, Enter, its arrows), with all its text
     /// selected (`select`, Ctrl+F).
     pub(crate) focus: bool,
@@ -127,7 +132,7 @@ impl Find {
     /// another PDF than the last, a new search.
     pub(crate) fn open_on(&mut self, path: &str, pages: u32) {
         if self.path != path {
-            (self.path, self.search, self.no_text) = (path.to_string(), None, false);
+            (self.path, self.search, self.no_text, self.old_engine) = (path.to_string(), None, false, false);
         }
         self.pages = pages.max(1);
         (self.open, self.focus, self.select) = (true, true, true);
@@ -152,9 +157,10 @@ impl Find {
         self.search = (!q.trim().is_empty()).then(|| Search::new(q, shown.min(self.pages.saturating_sub(1))));
     }
 
-    /// The engine of this PDF is before 1.2: no text to look through.
+    /// The engine of this PDF cannot read the text (before 1.2, or without PDFium): no text to look
+    /// through.
     pub(crate) fn old_engine(&mut self) {
-        self.no_text = true;
+        self.old_engine = true;
         if let Some(s) = &mut self.search {
             s.done = true;
         }
@@ -162,7 +168,7 @@ impl Find {
 
     /// The next block to ask of the engine, while the search is not done.
     pub(crate) fn ask(&self) -> Option<TextAsk> {
-        let s = self.search.as_ref().filter(|s| !s.done && !self.no_text)?;
+        let s = self.search.as_ref().filter(|s| !s.done && !self.no_text && !self.old_engine)?;
         let count = s.end(self.pages).saturating_sub(s.next).min(BLOCK);
         (count > 0).then(|| TextAsk::Find { first: s.next, count, query: s.query.clone() })
     }
@@ -177,7 +183,7 @@ impl Find {
         let Some(s) = self.search.as_mut().filter(|s| !s.done && s.query == *query && s.next == *first) else { return false };
         match answer {
             Ok(TextAnswer::Found(None)) => {
-                self.no_text = true;
+                self.old_engine = true;
                 s.done = true;
             }
             Ok(TextAnswer::Found(Some(block))) => {
@@ -221,6 +227,9 @@ impl Find {
 
     /// What the box says.
     pub(crate) fn said(&self) -> Said {
+        if self.old_engine {
+            return Said::OldEngine;
+        }
         if self.no_text {
             return Said::NoText;
         }
@@ -237,7 +246,7 @@ impl Find {
 
     /// The search is going through the pages.
     pub(crate) fn searching(&self) -> bool {
-        self.search.as_ref().is_some_and(|s| !s.done) && !self.no_text
+        self.search.as_ref().is_some_and(|s| !s.done) && !self.no_text && !self.old_engine
     }
 
     /// The results on page `page`, each with whether it is the one shown.

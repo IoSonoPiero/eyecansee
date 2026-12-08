@@ -34,8 +34,11 @@ pub(crate) enum Tell {
     Copied(String),
     /// The author of the document does not allow copying its text.
     Denied,
-    /// The document has no text to select (a scan, or an engine without text).
+    /// The document has no text to select (a scan).
     NoText,
+    /// The engine cannot read the text: before 1.2, or without PDFium (PM.1, audit 8/12; it said
+    /// "no text, it may be a scan" on every PDF).
+    OldEngine,
     /// Gathering the text of so many pages (Ctrl+A, or a selection over several pages).
     Busy(u32),
     /// The gathering of so many pages ended: its note goes.
@@ -214,7 +217,7 @@ impl Selection {
         let block = match answer {
             Ok(TextAnswer::Text(Some(block))) => block,
             Ok(a) if a.old_engine() => {
-                self.told.push(Tell::NoText);
+                self.told.push(Tell::OldEngine);
                 self.clear();
                 return None;
             }

@@ -2912,6 +2912,7 @@ pdf-find-prev = Risultato precedente (Maiusc + Invio)
 pdf-find-next = Risultato successivo (Invio)
 pdf-find-close = Chiudi la ricerca (Esc)
 pdf-no-text = In questo documento non c'è testo da selezionare o cercare: forse è una scansione.
+pdf-text-old-engine = Il motore PDF che hai non sa leggere il testo: va aggiornato o scaricato di nuovo.
 pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo.
 pdf-copied = Testo copiato
 pdf-copy-failed = Testo non copiato: il motore PDF non ha risposto.

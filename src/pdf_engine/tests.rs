@@ -175,6 +175,8 @@ fn errors_have_their_ids() {
     assert_eq!(ask("password"), ("pdf-error-password".to_string(), "why".to_string()));
     assert_eq!(ask("page"), ("pdf-error-page".to_string(), "why".to_string()));
     assert_eq!(ask("open"), ("pdf-error-open".to_string(), "open: why".to_string()));
+    // An engine without PDFium: no text, as an engine before 1.2 (PM.1, audit 8/12).
+    assert_eq!(e.chars(&program, Path::new("/x/pdfium.pdf"), 0), Ok(None));
     // Something a newer engine says: still an error about the file.
     assert_eq!(ask("panic").0, "pdf-error-open");
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);

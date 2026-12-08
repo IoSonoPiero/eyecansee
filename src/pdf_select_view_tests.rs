@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2};
 
-use super::{COPIED, COPY_DENIED, COPY_TEXT, NO_TEXT, SELECT_ALL, corners};
+use super::{COPIED, COPY_DENIED, COPY_TEXT, OLD_ENGINE, SELECT_ALL, corners};
 use crate::App;
 use crate::audit_family_1::{Harness, folder, own_folder_with};
 use crate::pdf::fake;
@@ -130,7 +130,8 @@ fn select_and_copy_the_text_of_a_pdf() {
 }
 
 /// #425: an engine without text (here 1.0): dragging over a page moves it and says once that the
-/// document has no text; Ctrl+A says it; Select all the text is not in the menu.
+/// engine cannot read the text, not that the document may be a scan (PM.1, audit 8/12); Ctrl+A
+/// says it; Select all the text is not in the menu.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_pdf_without_text_says_so() {
@@ -145,12 +146,12 @@ fn a_pdf_without_text_says_so() {
     let page = h.app.pdf.docs[&a].on_screen[0].1;
     drag(&mut h, page.center(), page.center() + egui::vec2(0.0, -120.0));
     assert!(h.app.pdf.docs[&a].select.is_empty());
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t(NO_TEXT)));
+    assert_eq!(h.app.status_note, Some(h.app.i18n.t(OLD_ENGINE)));
     h.app.status_note = None;
     drag(&mut h, page.center(), page.center() + egui::vec2(0.0, -120.0));
     assert_eq!(h.app.status_note, None, "said once");
     h.key_with(Key::A, Modifiers::COMMAND);
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t(NO_TEXT)), "Ctrl+A");
+    assert_eq!(h.app.status_note, Some(h.app.i18n.t(OLD_ENGINE)), "Ctrl+A");
     assert!(h.app.pdf_menu_items().is_empty());
 }
 

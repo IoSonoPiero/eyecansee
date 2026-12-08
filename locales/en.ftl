@@ -2899,6 +2899,7 @@ pdf-find-prev = Previous result (Shift + Enter)
 pdf-find-next = Next result (Enter)
 pdf-find-close = Close the search (Esc)
 pdf-no-text = This document has no text to select or search: it may be a scan.
+pdf-text-old-engine = The PDF engine you have cannot read the text: it needs to be updated or downloaded again.
 pdf-copy-denied = The author of this document does not allow copying its text.
 pdf-copied = Text copied
 pdf-copy-failed = Text not copied: the PDF engine did not answer.

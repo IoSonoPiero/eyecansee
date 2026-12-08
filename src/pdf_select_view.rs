@@ -21,6 +21,9 @@ use crate::pdf_text::{TextAnswer, TextAsk, to_screen};
 pub(crate) const NO_TEXT: &str = "pdf-no-text";
 pub(crate) const COPY_DENIED: &str = "pdf-copy-denied";
 pub(crate) const COPIED: &str = "pdf-copied";
+/// An engine that cannot read the text (before 1.2, or without PDFium), for selecting and finding
+/// (PM.1, audit 8/12).
+pub(crate) const OLD_ENGINE: &str = "pdf-text-old-engine";
 pub(crate) const SELECT_ALL_BUSY: &str = "pdf-select-all-busy";
 /// Ctrl+C on several pages whose text the engine did not give (PV.4, audit 8/12).
 pub(crate) const NOT_COPIED: &str = "pdf-copy-failed";
@@ -64,7 +67,7 @@ impl App {
                 Some(spot) => sel.press(spot),
                 None if origin.is_some_and(|o| select::page_at(&on_screen, o.into()).is_some()) && !sel.no_text_told && select::without_text(&open.text, open.doc.pages) => {
                     sel.no_text_told = true;
-                    sel.tell(Tell::NoText);
+                    sel.tell(if open.text.old_engine { Tell::OldEngine } else { Tell::NoText });
                 }
                 None => {}
             }
@@ -131,6 +134,7 @@ impl App {
                 Tell::Denied => self.i18n.t(COPY_DENIED),
                 Tell::NotCopied => self.i18n.t(NOT_COPIED),
                 Tell::NoText => self.i18n.t(NO_TEXT),
+                Tell::OldEngine => self.i18n.t(OLD_ENGINE),
                 Tell::Busy(n) => busy(n),
                 Tell::Gathered(n) => {
                     if self.status_note == Some(busy(n)) {
@@ -244,12 +248,12 @@ impl App {
     }
 
     /// Select all the text, from the right-click menu and Ctrl+A: the whole document, its text
-    /// gathered from the engine; with an engine without text, "no text".
+    /// gathered from the engine; with an engine without text, that it needs updating.
     pub(crate) fn pdf_select_all(&mut self) {
         let Some(open) = self.pdf_open().and_then(|p| self.pdf.docs.get_mut(&p)) else { return };
         if open.text.old_engine {
             open.select.clear();
-            open.select.tell(Tell::NoText);
+            open.select.tell(Tell::OldEngine);
         } else if let Some(ask) = open.select.all(open.doc.pages, open.text.copy) {
             open.text.ask(ask);
         }

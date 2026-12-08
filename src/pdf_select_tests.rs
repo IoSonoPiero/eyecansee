@@ -263,10 +263,10 @@ fn select_all_and_a_document_without_text() {
     assert_eq!(s.got(&ask, &none), None);
     assert_eq!(s.told(), [Tell::NoText]);
     assert!(s.is_empty(), "nothing selected in a scan");
-    // An engine before 1.2: the same.
+    // An engine before 1.2 (or without PDFium): said apart, not as a scan (PM.1, audit 8/12).
     let ask = s.all(3, None).unwrap();
     s.got(&ask, &Ok(TextAnswer::Text(None)));
-    assert_eq!(s.told(), [Tell::NoText]);
+    assert_eq!(s.told(), [Tell::OldEngine]);
     // An error, or no page in the answer: the gathering ends, never asked again.
     let ask = s.all(3, None).unwrap();
     assert_eq!(s.got(&ask, &Err("broken".into())), None);

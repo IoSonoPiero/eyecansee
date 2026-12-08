@@ -126,7 +126,8 @@ fn ctrl_f_in_the_viewer_of_a_pdf() {
     assert!(!h.app.pdf.find.open, "the box stayed open on a picture");
 }
 
-/// A PDF without text (an engine before 1.2 here): the box says it, one message (`pdf-no-text`).
+/// An engine before 1.2: the box says the engine cannot read the text (`pdf-text-old-engine`),
+/// not that the document may be a scan (PM.1, audit 8/12).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_pdf_without_text() {
@@ -143,8 +144,9 @@ fn a_pdf_without_text() {
     h.frame(vec![egui::Event::Text("x".into())]);
     h.keep_painted = true;
     h.frame(Vec::new());
-    assert_eq!(h.app.pdf.find.said(), Said::NoText);
-    assert!(h.visible(&h.app.i18n.t(crate::pdf_select_view::NO_TEXT)), "the message not shown");
+    assert_eq!(h.app.pdf.find.said(), Said::OldEngine);
+    assert!(h.visible(&h.app.i18n.t(crate::pdf_select_view::OLD_ENGINE)), "the message not shown");
+    assert!(!h.visible(&h.app.i18n.t(crate::pdf_select_view::NO_TEXT)), "not as a scan");
 }
 
 /// The PDF ending in `name` of the folder open, shown in the viewer, the box open and `query`

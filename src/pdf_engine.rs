@@ -35,6 +35,9 @@ const HELLO: &str = "eyecansee-pdf-engine 1";
 /// How an engine answers a request it has not got (`error request unknown request …`): an engine
 /// older than the request, which goes on working.
 const UNKNOWN_REQUEST: &str = "unknown request";
+/// How an engine without PDFium (its library missing or not loading) answers a request about the
+/// text: as an engine without text, which needs updating or downloading again (PM.1, audit 8/12).
+const NO_PDFIUM: &str = "pdfium";
 /// The longest request's last part (path, or query and path) an engine reads (its
 /// `protocol::MAX_PATH`): past it an older engine would take the rest for requests.
 const MAX_PATH: usize = 64 * 1024;
@@ -330,6 +333,10 @@ impl Engine {
             Ok(Said::Answer(a)) => return Ok(a),
             // An older engine: it read the whole request and goes on.
             Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => return Ok(Answer::Unknown),
+            Ok(Said::Error(code, detail)) if code == NO_PDFIUM => {
+                log!("pdf engine: no text: {detail}");
+                return Ok(Answer::Unknown);
+            }
             Ok(Said::Error(code, detail)) => Err(error_id(&code, detail)),
             Ok(Said::Ready) => Err(failed("said hello twice")),
             Ok(Said::Gone(why)) => Err(failed(why)),

@@ -223,6 +223,9 @@ impl App {
                 Said::NoText => {
                     ui.label(i18n.t(crate::pdf_select_view::NO_TEXT));
                 }
+                Said::OldEngine => {
+                    ui.label(i18n.t(crate::pdf_select_view::OLD_ENGINE));
+                }
             }
             if ui.add_enabled(found, icons::button(ui, Line::ChevronUp)).on_hover_text(i18n.t(PREV)).clicked() {
                 clicked.step = -1;

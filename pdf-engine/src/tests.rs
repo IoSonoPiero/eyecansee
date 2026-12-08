@@ -441,6 +441,30 @@ fn text_answers_are_written() {
     assert_eq!(String::from_utf8(out).unwrap(), want);
 }
 
+/// Without PDFium (its library missing or not loading) a request about the text is an error of its
+/// own, `pdfium`, not an answer without characters (PM.1, audit 8/12); the pages are still counted
+/// and drawn by hayro.
+#[test]
+fn without_pdfium_the_text_is_an_error() {
+    let dir = Dir::new("no-pdfium");
+    let pdf = dir.file("three.pdf", &three_pages());
+    let mut pages = Pages::new(Some(dir.0.as_path()));
+    assert!(!pages.has_pdfium(), "no library in the folder");
+    let asks = [
+        Request::Chars { path: pdf.clone(), page: 0 },
+        Request::Text { path: pdf.clone(), from: (0, 0), to: (2, u32::MAX) },
+        Request::Find { path: pdf.clone(), first: 0, count: 3, options: fold::Options::default(), query: "x".into() },
+    ];
+    for ask in asks {
+        let a = answer(&mut pages, Ok(ask));
+        assert!(matches!(&a, Answer::Error(Code::Pdfium, _)), "{a:?}");
+        let mut out = Vec::new();
+        protocol::write_answer(&mut out, &a).unwrap();
+        assert!(out.starts_with(b"error pdfium "), "{}", String::from_utf8_lossy(&out));
+    }
+    assert_eq!(answer(&mut pages, Ok(Request::Pages(pdf))), Answer::Pages(3));
+}
+
 /// A file only hayro opens: no text, an empty answer, and the size of the page.
 #[test]
 fn hayro_has_no_text() {
