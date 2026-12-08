@@ -513,9 +513,9 @@ mod tests {
         }
         let mut h = Harness::new(&folder("menu-viewer", &["a.png", "b.png", "c.png"]));
         h.app.viewing = Some(0);
-        for _ in 0..5 {
-            h.frame(Vec::new());
-        }
+        // The menu is the picture's: no menu while it is still read. Under load five frames were
+        // not always enough for it (TSB).
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
         click(&mut h, egui::pos2(500.0, 400.0), egui::PointerButton::Secondary);
         assert!(egui::Popup::is_any_open(&h.ctx), "the menu of the viewer open");
         h.key(egui::Key::ArrowRight);
