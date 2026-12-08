@@ -36,7 +36,8 @@ impl App {
     /// another window, whose old key this window still has (it opened on an empty list, #130).
     /// `false`: the password asked, the manager not open.
     pub(crate) fn open_server_manager(&mut self, prepare: impl FnOnce(&mut AddressForm)) -> bool {
-        if crate::servers::locked() || crate::servers::load_now().is_err() {
+        // A plain file that cannot be read asks for no master password (audit 8/12 T8.4).
+        if crate::servers::locked() || (crate::servers::encrypted() && crate::servers::load_now().is_err()) {
             self.ask_master(crate::vault_page::Then::Manager);
             return false;
         }

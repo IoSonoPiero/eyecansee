@@ -2220,6 +2220,7 @@ srv-save-failed = The servers cannot be saved.
     { $detail }
 srv-locked = The saved servers are locked: unlock them with the master password.
 srv-read-back = The servers file was not written correctly: try again.
+srv-unreadable = The servers file cannot be read: nothing was written over it.
 kiod-ask = KDE is holding the phone through its kiod service, the one Dolphin uses for phones.
 
     To open the phone, EyeCanSee has to close that service.

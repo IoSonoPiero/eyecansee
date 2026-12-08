@@ -84,7 +84,7 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 49] = [
+pub(crate) const TOLD: [(&str, &str); 50] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-stopped", ""),
@@ -117,6 +117,7 @@ pub(crate) const TOLD: [(&str, &str); 49] = [
     ("update-store-own", ""),
     ("srv-locked", ""),
     ("srv-read-back", ""),
+    ("srv-unreadable", ""),
     ("vault-no-random", ""),
     ("vault-encrypt-failed", ""),
     ("vault-damaged-header", ""),
@@ -142,7 +143,7 @@ pub(crate) const TOLD: [(&str, &str); 49] = [
 
 /// Ours that are sentences of their own, said on the line under the sentence they explain
 /// (`told_under`).
-const OWN_LINE: &[&str] = &["srv-locked", "srv-read-back"];
+const OWN_LINE: &[&str] = &["srv-locked", "srv-read-back", "srv-unreadable"];
 
 /// The error `id` of `TOLD`, with its value, as it travels.
 pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
@@ -1265,6 +1266,8 @@ mod tests {
             (&it, said("srv-locked", ""), "Impossibile salvare i server.", "I server salvati sono bloccati: sbloccali con la password principale."),
             (&en, said("srv-read-back", ""), "The servers cannot be saved.", "The servers file was not written correctly: try again."),
             (&it, said("srv-read-back", ""), "Impossibile salvare i server.", "Il file dei server non è stato scritto bene: riprova."),
+            (&en, said("srv-unreadable", ""), "The servers cannot be saved.", "The servers file cannot be read: nothing was written over it."),
+            (&it, said("srv-unreadable", ""), "Impossibile salvare i server.", "Il file dei server non si legge: non è stato scritto niente al suo posto."),
         ];
         for (i18n, e, first, second) in cases {
             let text = i18n.told_under("srv-save-failed", &e);

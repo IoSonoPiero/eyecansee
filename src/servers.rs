@@ -176,18 +176,25 @@ impl Files<'_> {
         }
         let Some(path) = &self.plain else { return Vec::new() };
         let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
-            let _ = std::fs::rename(path, path.with_extension("json.bad"));
-            Vec::new()
-        })
+        plain_list(path, &text)
     }
 
-    /// `load`, but an error when the encrypted file cannot be opened.
+    /// `load`, but an error when the file cannot be read: the encrypted one not opened with the
+    /// key, or the plain one there and unreadable (no rights, not UTF-8): read as an empty list and
+    /// saved, it took the place of the servers (audit 8/12 T8.4). None there: no servers.
     fn load_now(&self) -> std::io::Result<Vec<Saved>> {
         if self.encrypted() {
             return Ok(serde_json::from_slice(&self.open_vault()?).unwrap_or_default());
         }
-        Ok(self.load())
+        let Some(path) = &self.plain else { return Ok(Vec::new()) };
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(plain_list(path, &text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => {
+                log!("servers: {} cannot be read: {e}", path.display());
+                Err(std::io::Error::other(crate::fault::said("srv-unreadable", "")))
+            }
+        }
     }
 
     /// The encrypted file opened with the key. One the key does not open was sealed by another
@@ -255,6 +262,14 @@ impl Files<'_> {
         write_safely(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &data, |d| vault::open_with(key, d).as_deref() == Some(text))?;
         self.plain.as_ref().map_or(Ok(()), |p| remove_if_there(p))
     }
+}
+
+/// The servers of the plain file; one that is not JSON is set aside as `.bad`, as for the settings.
+fn plain_list(path: &std::path::Path, text: &str) -> Vec<Saved> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+        Vec::new()
+    })
 }
 
 /// A file removed; one already gone (another window removed it first, #130) is no error.
@@ -676,6 +691,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(seen, [(true, false, (true, false), Some(true)), (false, false, (false, true), Some(true))], "(set, done while held, (plain, vault) while held, done)");
         assert_eq!(after, Some(vec![nas]));
+    }
+
+    /// Audit 8/12 T8.4: the plain file there but unreadable (here not UTF-8, as one saved in ANSI
+    /// by hand on Windows): read as an error, not as an empty list, and nothing written over it,
+    /// also by a new master password. A missing file is no servers.
+    #[test]
+    fn an_unreadable_plain_file_is_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
+        let missing = files.load_now().map_err(|e| e.to_string());
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
+        std::fs::write(&plain, &ansi).unwrap();
+        let read = files.load_now().map_err(|e| e.to_string());
+        let set = files.set_password("Tramonto-viola-sul-Gran-Sasso-1976").map_err(|e| e.to_string());
+        let (now, vault_made) = (std::fs::read(&plain).ok(), vault.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(missing, Ok(Vec::new()), "a missing file");
+        assert_eq!(read, Err("srv-unreadable\u{1}".into()), "read as a list");
+        assert_eq!(set, Err("srv-unreadable\u{1}".into()), "a master password set on an empty list");
+        assert_eq!(now.as_deref(), Some(&ansi[..]), "the file was written over");
+        assert!(!vault_made, "an encrypted file of no servers");
     }
 
     #[test]

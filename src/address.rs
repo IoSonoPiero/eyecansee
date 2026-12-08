@@ -296,9 +296,10 @@ impl App {
     /// added; the file written (encrypted when there is a master password: never in plain text
     /// then, `servers::save` refuses while locked), the panel updated.
     pub(crate) fn keep_server(&mut self, s: Saved) -> Result<(), String> {
-        // From the reading to the writing, no other window changes them (audit 8/12 T8.3).
+        // From the reading to the writing, no other window changes them (audit 8/12 T8.3); as the
+        // file has it now, or nothing written (audit 8/12 T8.4).
         let _lock = servers::hold();
-        let mut list = servers::load();
+        let mut list = servers::load_now().map_err(|e| e.to_string())?;
         let kept = servers::keep(&mut list, s);
         log!("open location: saved server {kept:?}");
         if kept == servers::Kept::Same {
@@ -516,6 +517,29 @@ mod tests {
         f.store();
         assert!(f.error.is_some(), "saved with the old key");
         assert_eq!((f.host.as_str(), f.user.as_str(), f.password.as_str()), ("new.invalid", "me", "typed pw"), "the fields typed are lost");
+    }
+
+    /// Audit 8/12 T8.4: the plain file of the servers there but unreadable (not UTF-8): Save in the
+    /// server manager and "Save and open" say why and write nothing; they wrote a list of the one
+    /// server over all the others.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_unreadable_servers_file_is_not_written_over() {
+        if crate::audit_family_1::own_folder("address::tests::an_unreadable_servers_file_is_not_written_over") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("addr-unreadable", &["a.jpg"]));
+        let file = crate::settings::config_path("servers.json").unwrap();
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &ansi).unwrap();
+        let mut f = super::AddressForm { host: "new.invalid".into(), ..Default::default() };
+        f.store();
+        assert_eq!(f.error.as_deref(), Some("srv-unreadable\u{1}"), "Save");
+        let kept = h.app.keep_server(crate::servers::Saved { scheme: "ftp".into(), host: "other.invalid".into(), ..Default::default() });
+        assert_eq!(kept, Err("srv-unreadable\u{1}".to_string()), "Save and open");
+        assert_eq!(std::fs::read(&file).unwrap(), ansi, "the file was written over");
+        h.frame(Vec::new());
     }
 
     #[test]
