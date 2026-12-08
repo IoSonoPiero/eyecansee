@@ -70,6 +70,32 @@ fn the_list_of_the_results() {
     assert_eq!(h.app.pdf.find.said(), Said::Count { n: 5, total: 5, searching: false }, "Enter after the click");
     assert_eq!(h.app.pdf.find.results().1, Some(4));
 
+    // P72 (Piero, 8/12): its edge dragged far to the left, the list at most a third of the
+    // viewer; the window narrowed to 675 points with the strip, narrower still, the pages seen.
+    let edge = |r: &[(usize, egui::Rect)]| r[0].1.left() - 8.0;
+    let drag = |h: &mut Harness, from: f32, to: f32| {
+        let at = |x| egui::pos2(x, 300.0);
+        let press = |pressed, x| egui::Event::PointerButton { pos: at(x), button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(vec![egui::Event::PointerMoved(at(from))]);
+        h.frame(vec![press(true, from)]);
+        for x in [from - 50.0, to] {
+            h.frame(vec![egui::Event::PointerMoved(at(x))]);
+        }
+        h.frame(vec![press(false, to)]);
+        h.frame(Vec::new());
+    };
+    drag(&mut h, edge(&rows()), 40.0);
+    let wide = h.size.x - edge(&rows());
+    assert!(wide > super::WIDTH + 50.0 && wide <= h.size.x / 3.0 + 1.0, "the list {wide} points wide in a window of {}", h.size.x);
+    h.size.x = 675.0;
+    crate::pdf_strip_view::ROWS.with(|r| r.borrow_mut().clear());
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    let strip = crate::pdf_strip_view::ROWS.with(|r| r.borrow().iter().map(|(_, r, _)| r.right()).fold(0.0, f32::max));
+    let left = edge(&rows());
+    assert!(strip > 0.0 && h.size.x - left <= 675.0 / 3.0 + 1.0, "the strip ends at {strip}, the list from {left}");
+    assert!(left - strip > 200.0, "no room for the pages: the strip ends at {strip}, the list from {left}");
+
     // Esc: the box and its list gone; the viewer stays.
     h.key(Key::Escape);
     ROWS.with(|r| r.borrow_mut().clear());

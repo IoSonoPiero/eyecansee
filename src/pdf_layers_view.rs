@@ -55,7 +55,8 @@ impl App {
             return;
         }
         let (mut close, mut changed) = (false, None);
-        egui::Panel::right("pdf-layers").resizable(true).default_size(240.0).show(ui, |ui| close = self.pdf_layers_ui(ui, &known, &mut changed));
+        let range = egui::Rangef::new(crate::pdf_find_list::PANEL_LEAST, crate::pdf_find_list::panel_most(ui.available_width()));
+        egui::Panel::right("pdf-layers").resizable(true).default_size(240.0).size_range(range).show(ui, |ui| close = self.pdf_layers_ui(ui, &known, &mut changed));
         if close {
             self.pdf.layers_panel = false;
         }

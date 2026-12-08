@@ -3,16 +3,18 @@
 //! the start, so that the box does not move when the first result comes (Piero, 7/12: the box
 //! stays where it is). A row for each result: a piece of its sentence, the match highlighted as on the
 //! page, and its page's number; a click shows it, as Enter would, and gives the keyboard back to
-//! the box; the row of the result shown follows Enter. Only the rows in sight are drawn and ask
-//! for their sentences. The logic is in `pdf_find_list.rs`. Also the panels of the PDF on the
-//! right of the viewer together (`pdf_panels`).
+//! the box; the row of the result shown follows Enter. The rows come from the top, each with its
+//! sentence, and never move (P72, `Find::list_ready`); under them one still "…" while more are to
+//! come. Only the rows in sight and the next ones ask for their sentences. The logic is in
+//! `pdf_find_list.rs`. Also the panels of the PDF on the right of the viewer together
+//! (`pdf_panels`), each at most a third of the viewer wide (P72, `panel_most`).
 
 use std::ops::Range;
 
 use eframe::egui::{self, text::LayoutJob};
 
 use crate::App;
-use crate::pdf_find_list::{CUT, Snippet, fit_before};
+use crate::pdf_find_list::{CUT, Snippet, fit_before, panel_most};
 use crate::pdf_text::TextAsk;
 
 /// The texts of the list.
@@ -35,9 +37,8 @@ thread_local! {
 /// What a row shows of its result.
 struct Row<'a> {
     page: u32,
+    /// None when the engine could not read its page.
     snippet: Option<&'a Snippet>,
-    /// The engine could not read its page: no sentence.
-    failed: bool,
     /// The result shown.
     shown: bool,
 }
@@ -58,7 +59,8 @@ impl App {
             return;
         }
         let mut drawn = (None, 0..0);
-        egui::Panel::right("pdf-find-list").resizable(true).default_size(WIDTH).show(ui, |ui| drawn = self.pdf_find_rows(ui));
+        let range = egui::Rangef::new(crate::pdf_find_list::PANEL_LEAST, panel_most(ui.available_width()));
+        egui::Panel::right("pdf-find-list").resizable(true).default_size(WIDTH).size_range(range).show(ui, |ui| drawn = self.pdf_find_rows(ui));
         let (clicked, in_sight) = drawn;
         if let Some(i) = clicked {
             self.pdf.find.choose(i);
@@ -68,7 +70,8 @@ impl App {
         self.pdf_find_list_ask(&path, in_sight);
     }
 
-    /// The title and the rows in sight; the row clicked, and which rows are in sight.
+    /// The title and the rows in sight; the row clicked, and the rows whose sentences to ask for:
+    /// those in sight and as many after the last one shown.
     fn pdf_find_rows(&mut self, ui: &mut egui::Ui) -> (Option<usize>, Range<usize>) {
         ui.add_space(PAD);
         ui.strong(self.i18n.t(TITLE));
@@ -76,6 +79,7 @@ impl App {
         let follow = self.pdf.find.take_follow();
         let find = &self.pdf.find;
         let (hits, current) = find.results();
+        let (ready, waiting) = (find.list_ready(), find.list_waiting());
         let height = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * PAD;
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -86,12 +90,16 @@ impl App {
         }
         let mut clicked = None;
         let mut in_sight = 0..0;
-        area.show_rows(ui, height, hits.len(), |ui, range| {
+        area.show_rows(ui, height, ready + usize::from(waiting), |ui, range| {
             #[cfg(test)]
             ROWS.with(|r| r.borrow_mut().clear());
             for i in range.clone() {
+                if i == ready {
+                    waiting_row(ui, height);
+                    continue;
+                }
                 let (page, hit) = &hits[i];
-                let row = Row { page: *page, snippet: find.list.get(*page, hit.first), failed: find.list.is_failed(*page), shown: current == Some(i) };
+                let row = Row { page: *page, snippet: find.list.get(*page, hit.first), shown: current == Some(i) };
                 let r = row_ui(ui, &self.i18n, &row, height);
                 if follow == Some(i) {
                     r.scroll_to_me(None);
@@ -105,7 +113,8 @@ impl App {
             in_sight = range;
         });
         ui.data_mut(|d| d.insert_temp(sight_id(), in_sight.clone()));
-        (clicked, in_sight)
+        let ask = in_sight.start..in_sight.end.max(ready + in_sight.len().max(1));
+        (clicked, ask)
     }
 
     /// The sentences of the rows `in_sight`: from the characters kept of their pages, or asked of
@@ -144,17 +153,21 @@ fn row_ui(ui: &mut egui::Ui, i18n: &crate::i18n::I18n, row: &Row, height: f32) -
     let size = number.size();
     painter.galley(egui::pos2(rect.right() - PAD - size.x, rect.center().y - size.y / 2.0), number, v.text_color());
     let room = (rect.width() - size.x - 3.0 * PAD).max(0.0);
-    let job = match row.snippet {
-        Some(s) => sentence(ui, s, room, &font),
-        None if row.failed => LayoutJob::default(),
-        None => LayoutJob::simple_singleline(CUT.into(), font, crate::theme::faint(&v)),
-    };
+    let job = row.snippet.map_or_else(LayoutJob::default, |s| sentence(ui, s, room, &font));
     let text = painter.layout_job(job);
     painter.galley(egui::pos2(rect.left() + PAD, rect.center().y - text.size().y / 2.0), text, v.text_color());
     match row.snippet {
         Some(s) => response.on_hover_text(format!("{}{}{}", s.before, s.found, s.after)),
         None => response,
     }
+}
+
+/// Under the last row shown while more are to come: one still "…".
+fn waiting_row(ui: &mut egui::Ui, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let v = ui.visuals();
+    let text = ui.painter().layout_no_wrap(CUT.into(), egui::TextStyle::Body.resolve(ui.style()), crate::theme::faint(v));
+    ui.painter().galley(egui::pos2(rect.left() + PAD, rect.center().y - text.size().y / 2.0), text, v.text_color());
 }
 
 /// The sentence of a row in `room` points: what comes before the match cut from the left to a

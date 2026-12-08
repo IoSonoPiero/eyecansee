@@ -103,3 +103,13 @@ fn the_pages_of_the_rows_in_sight_are_asked_once() {
     s.failed(7);
     assert_eq!(s.wanted(rows.iter().copied()), [3], "a page that failed asked");
 }
+
+/// P72 (Piero, 8/12): a panel on the right is dragged at most to a third of the viewer, and never
+/// under egui's least width; the narrower the window, the narrower it may be.
+#[test]
+fn a_panel_at_most_a_third_of_the_viewer() {
+    assert_eq!(panel_most(2400.0), 800.0);
+    assert_eq!(panel_most(600.0), 200.0);
+    assert_eq!(panel_most(150.0), PANEL_LEAST);
+    assert!(panel_most(1200.0) < panel_most(2400.0));
+}

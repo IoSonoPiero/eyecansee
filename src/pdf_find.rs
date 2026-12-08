@@ -280,11 +280,31 @@ impl Find {
         list.wanted(rows.iter().map(|(p, h)| (*p, h)))
     }
 
+    /// How many rows of the list are shown (P72): from the top, each with its sentence (or on a
+    /// page the engine could not read), and only on pages looked through from the first one, so
+    /// that no result comes later above them; the rows shown never change nor move.
+    pub(crate) fn list_ready(&self) -> usize {
+        let Some(s) = &self.search else { return 0 };
+        let settled = if s.done { u32::MAX } else if s.start == 0 || s.wrapped { s.next } else { 0 };
+        let has = |p: u32, h: &Hit| self.list.get(p, h.first).is_some() || self.list.is_failed(p);
+        s.hits.iter().take_while(|(p, h)| *p < settled && has(*p, h)).count()
+    }
+
+    /// Rows still to come in the list: results without their sentence yet, or pages not looked
+    /// through (the list's sign of waiting, P72).
+    pub(crate) fn list_waiting(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| !s.done || self.list_ready() < s.hits.len())
+    }
+
     /// The result shown changed by the keys or the box: its row to bring into the list's sight;
     /// once.
+    /// Kept while its row is not in the list yet (P72, `list_ready`).
     pub(crate) fn take_follow(&mut self) -> Option<usize> {
+        let ready = self.list_ready();
         let s = self.search.as_mut()?;
-        std::mem::take(&mut s.follow).then_some(s.current).flatten()
+        let current = s.current.filter(|c| s.follow && *c < ready)?;
+        s.follow = false;
+        Some(current)
     }
 
     /// What the box says.

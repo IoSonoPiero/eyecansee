@@ -13,6 +13,17 @@ use crate::pdf_text::{Hit, PageText, text};
 const BEFORE: usize = 40;
 /// Characters after a match kept for its row, at most: the panel cuts them at its right edge.
 const AFTER: usize = 80;
+/// The least width of a panel on the right of the viewer (egui's own), and its largest share of
+/// the viewer: a third (P72, Piero 8/12: the pages stay in sight).
+pub(crate) const PANEL_LEAST: f32 = 96.0;
+const PANEL_SHARE: f32 = 1.0 / 3.0;
+
+/// How wide a panel on the right of a viewer `width` points wide may be dragged: a third of it,
+/// never under `PANEL_LEAST`.
+pub(crate) fn panel_most(width: f32) -> f32 {
+    (width * PANEL_SHARE).max(PANEL_LEAST)
+}
+
 /// What stands for a piece of sentence cut.
 pub(crate) const CUT: &str = "…";
 

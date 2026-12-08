@@ -302,3 +302,37 @@ fn a_result_without_boxes_brings_its_page() {
     assert_eq!(f.said(), Said::Count { n: 2, total: 2, searching: false });
     assert_eq!(f.take_show(), Some((6, [0.0; 4])), "the top of its page");
 }
+
+/// P72 (PDF37): the list of results fills from the top, each row with its sentence: none before
+/// the pages above it are looked through (the search goes round from the page shown), none before
+/// the row above it, so that the rows shown never change nor move.
+#[test]
+fn the_list_fills_from_the_top() {
+    let t = crate::pdf_text::PageText { copy: true, size: [300.0, 400.0], chars: (0..5).map(|i| crate::pdf_text::TextChar { code: 'x' as u32, flags: 0, rect: [i as f32 * 10.0, 0.0, i as f32 * 10.0 + 10.0, 16.0] }).collect() };
+    let mut f = Find::default();
+    f.open_on("a.pdf", 100);
+    f.typed("x", 70);
+    let hits = |p: u32| u32::from(matches!(p, 10 | 80 | 90));
+    // The first block, from the page shown: pages 0 to 69 not looked through yet.
+    let ask = f.ask().unwrap();
+    assert!(f.got(&ask, &answer(&ask, 100, 25, hits), size));
+    f.chars_read(80, Some(&t));
+    f.chars_read(90, Some(&t));
+    assert_eq!(f.list_ready(), 0, "rows shown before the pages above them were looked through");
+    run(&mut f, 100, 25, hits);
+    assert_eq!(found(&f), [(10, 0), (80, 0), (90, 0)]);
+    assert_eq!(f.list_ready(), 0, "a row shown before the one above it has its sentence");
+    assert_eq!(f.take_follow(), None, "the row of the result shown followed before it is in the list");
+    f.chars_read(10, Some(&t));
+    assert_eq!(f.list_ready(), 3);
+    assert_eq!(f.take_follow(), Some(1), "the row of the result shown, page 81, not followed once in the list");
+    assert_eq!(f.take_follow(), None, "followed twice");
+    // A page the engine could not read: its row with the page number only, not waited for.
+    let mut g = Find::default();
+    g.open_on("a.pdf", 100);
+    g.typed("x", 0);
+    run(&mut g, 100, 100, hits);
+    g.chars_read(10, None);
+    g.chars_read(80, Some(&t));
+    assert_eq!(g.list_ready(), 2);
+}
