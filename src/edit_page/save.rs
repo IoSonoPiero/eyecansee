@@ -353,10 +353,11 @@ impl App {
             self.edit_keep_changed(ctx, w, keep);
             return;
         }
-        // Yes pressed while the file of the choice was planned, the plan now come (audit 8/12 E.2).
-        let answer = match &w.aside.yes {
-            Some((y, true)) if Arc::ptr_eq(y, &p) => Some(true),
-            _ => answer,
+        // Yes pressed while the file of the choice was planned, the plan now come (audit 8/12 E.2);
+        // Cancel or Esc in the frame it comes wins.
+        let answer = match (&w.aside.yes, answer) {
+            (Some((y, true)), None) if Arc::ptr_eq(y, &p) => Some(true),
+            (_, a) => a,
         };
         match answer {
             // Yes waits for the save planned with the metadata chosen: never the file of the
@@ -853,7 +854,8 @@ mod tests {
     }
 
     /// The Yes pressed meanwhile never saves by itself what the user did not choose: a plan that
-    /// failed (the choice back to the file's), the choice changed again, or No (audit 8/12 E.2).
+    /// failed (the choice back to the file's), the choice changed again, Esc when the plan comes,
+    /// or No (audit 8/12 E.2).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn audit_8_12_e2_yes_waiting_dropped() {
@@ -877,6 +879,14 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!(h.app.editor.as_ref().unwrap().planned_keep(), Some(Keep::NoPlace));
         assert!(h.app.saving.is_empty(), "saved after the choice changed again");
+        // The plan come, Esc in the frame that takes it: Cancel wins over the Yes waiting.
+        let (mut h, from) = yes_while_planned("e2-yes-esc");
+        let mut w = h.app.editor.take().unwrap();
+        h.app.edit_planned(&mut w, (Keep::Nothing, &from), Ok(Arc::new(from.keeping(Keep::Nothing, "a.png").unwrap())));
+        h.app.editor = Some(w);
+        h.key(egui::Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.saving.is_empty() && h.app.editor.as_ref().unwrap().ready.is_none(), "saved after Esc");
         // No after Yes: the plan that comes saves nothing.
         let (mut h, from) = yes_while_planned("e2-yes-no");
         h.key(egui::Key::Escape);
