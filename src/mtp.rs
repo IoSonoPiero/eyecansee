@@ -34,6 +34,8 @@ mod paced;
 #[cfg(test)]
 mod probe;
 mod refused;
+#[cfg(test)]
+mod sd_live;
 mod storages;
 pub(crate) mod turn;
 mod undo;

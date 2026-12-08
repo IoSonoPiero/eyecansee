@@ -1,0 +1,238 @@
+//! mtp-rs #62, point 4, with a real phone: a big file written to its SD card by `Phone::upload`
+//! (windows of about 2 s, `paced`) while the phone is browsed as EyeCanSee does, folders listed
+//! and pictures read for thumbnails, one call 250 ms after the one before. Not run by `cargo test`
+//! (`#[ignore]`):
+//!
+//! `EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label> cargo test --release mtp42sd_live -- --ignored --nocapture`
+//!
+//! `MTP42SD_WHOLE=1`: the upload as EyeCanSee made it before `paced` (the phone's turn held for the
+//! whole file), to compare. The file is made by the test (bytes from a seed, hashed as they go),
+//! written in the folder `mtp42sd-prova/` of the card, read back whole and compared, then deleted
+//! with its folder. The pictures read are the phone's, only read.
+
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use mtp_rs::mtp::UploadPacing;
+
+use super::*;
+
+/// The folder of the test, at the top of the card.
+const DIR: &str = "mtp42sd-prova";
+/// The pause after a call of the browsing, as in mtp-rs's `paced_upload` test.
+const PAUSE: Duration = Duration::from_millis(250);
+/// A call of the browsing that takes longer: the phone no longer answers, the test stops.
+const HUNG: Duration = Duration::from_secs(60);
+/// The date sent with the file: 2020-01-02 03:04:05 UTC, as in mtp-rs's tests.
+const SENT: u64 = 1_577_934_245;
+
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("{name} not set"))
+}
+
+/// Count, median and largest of `ms`.
+fn stats(ms: &[f64]) -> String {
+    if ms.is_empty() {
+        return "none".into();
+    }
+    let mut v = ms.to_vec();
+    v.sort_by(f64::total_cmp);
+    let median = if v.len() % 2 == 1 { v[v.len() / 2] } else { (v[v.len() / 2 - 1] + v[v.len() / 2]) / 2.0 };
+    format!("{} calls, median {median:.0} ms, max {:.0} ms", v.len(), v[v.len() - 1])
+}
+
+/// The file's bytes, `size` of them in chunks of 1 MiB from a xorshift seed, added to `hash` as
+/// they are made; a line every 256 MiB.
+fn made(size: u64, hash: Arc<Mutex<ring::digest::Context>>, start: Instant) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send {
+    Box::pin(futures_util::stream::unfold((0u64, 0x9E37_79B9_7F4A_7C15u64), move |(done, mut x)| {
+        let hash = hash.clone();
+        async move {
+            if done >= size {
+                return None;
+            }
+            let n = (size - done).min(1 << 20) as usize;
+            let mut chunk = vec![0u8; n];
+            for word in chunk.chunks_mut(8) {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                word.copy_from_slice(&x.to_le_bytes()[..word.len()]);
+            }
+            hash.lock().unwrap().update(&chunk);
+            let done = done + n as u64;
+            if done.is_multiple_of(256 << 20) {
+                println!("{:7.1} s  upload: {} MiB handed over", start.elapsed().as_secs_f32(), done >> 20);
+            }
+            Some((Ok(Bytes::from(chunk)), (done, x)))
+        }
+    }))
+}
+
+fn hex(d: ring::digest::Digest) -> String {
+    d.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A call of the browsing: what it found (items, bytes).
+type Call<'a> = std::pin::Pin<Box<dyn Future<Output = Result<usize, Error>> + Send + 'a>>;
+
+/// What the browsing measured.
+#[derive(Default)]
+struct Browsed {
+    lists: Vec<f64>,
+    thumbs: Vec<f64>,
+    reads: Vec<f64>,
+    errors: Vec<String>,
+    hung: Option<String>,
+}
+
+/// Browses the phone until `stop`, one call `PAUSE` after the one before, in turn: the folder being
+/// written to, a folder of pictures of the internal storage, the phone's thumbnail of one of the
+/// pictures, the first 256 KiB of one (what a thumbnail of a picture reads).
+async fn browse(phone: &Phone, stop: &AtomicBool, dirs: &[String], pictures: &[String], start: Instant) -> Browsed {
+    let mut b = Browsed::default();
+    let mut i = 0usize;
+    while !stop.load(Ordering::Relaxed) {
+        let picture = &pictures[(i / 4) % pictures.len()];
+        let (what, call): (&str, Call<'_>) = match i % 4 {
+            0 => ("list", Box::pin(async { phone.list(&dirs[0]).await.map(|l| l.files.len() + l.dirs.len()) })),
+            1 => ("list", Box::pin(async { phone.list(&dirs[1]).await.map(|l| l.files.len() + l.dirs.len()) })),
+            2 => ("thumbnail", Box::pin(async { phone.thumbnail(picture).await.map(|t| t.len()) })),
+            _ => ("read_range", Box::pin(async { phone.read_range(picture, 0, 256 << 10).await.map(|r| r.len()) })),
+        };
+        let at = start.elapsed().as_secs_f32();
+        let t = Instant::now();
+        let r = tokio::time::timeout(HUNG, call).await;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let on = if what == "list" { &dirs[i % 4] } else { picture };
+        match r {
+            Err(_) => {
+                let line = format!("{what} {on}: NO ANSWER after {} s", HUNG.as_secs());
+                println!("{at:7.1} s  {line}");
+                b.hung = Some(line);
+                return b;
+            }
+            Ok(Ok(n)) => {
+                println!("{at:7.1} s  {what} {on}: {ms:.0} ms ({n})");
+                match what {
+                    "list" => b.lists.push(ms),
+                    "thumbnail" => b.thumbs.push(ms),
+                    _ => b.reads.push(ms),
+                }
+            }
+            Ok(Err(e)) => {
+                println!("{at:7.1} s  {what} {on}: ERROR {e:?} after {ms:.0} ms");
+                b.errors.push(format!("{what} {on}: {e:?}"));
+            }
+        }
+        i += 1;
+        tokio::time::sleep(PAUSE).await;
+    }
+    b
+}
+
+/// The upload as before `paced`: one mtp-rs call in the phone's turn for the whole file, here in
+/// windows too (`MaxWindowTime`), so that only the turn differs from `Phone::upload`.
+async fn upload_whole<S>(phone: &Phone, path: &str, size: u64, data: S) -> Result<(), Error>
+where
+    S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+{
+    let (storage, parent) = phone.locate(&source::parent(path)).await?;
+    let mut info = NewObjectInfo::file(source::name(path), size);
+    info.modified = wire_date(std::time::UNIX_EPOCH + Duration::from_secs(SENT));
+    let r = phone.queued("upload", path, storage.upload_with_pacing(parent, info, data, UploadPacing::MaxWindowTime(paced::WINDOW), |_| ControlFlow::Continue(()))).await;
+    match r {
+        Ok(h) => {
+            phone.handles.lock().unwrap().insert(path.to_string(), h);
+            Ok(())
+        }
+        Err(e) => Err(phone.not_uploaded(&storage, path, e.source, e.partial).await),
+    }
+}
+
+#[test]
+#[ignore = "needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>"]
+fn mtp42sd_live() {
+    let serial = env("EYECANSEE_MTP");
+    let size: u64 = env("MTP42SD_SIZE").parse().unwrap();
+    let run = env("MTP42SD_RUN");
+    let whole = std::env::var("MTP42SD_WHOLE").is_ok_and(|v| v == "1");
+    assert!(size < 4 << 30, "the card is FAT32: a file under 4 GiB");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let phone = Phone::new(&serial);
+        let root = phone.list("").await.unwrap();
+        let storages = phone.storages().await.unwrap();
+        for (name, s) in storages {
+            let i = s.info();
+            println!("storage {name:?}: {:?}, {:?}, capacity {} MB, free {} MB", i.storage_type, i.filesystem_type, i.total_capacity / 1_000_000, i.free_space / 1_000_000);
+        }
+        // The card: the storage under 32 GB (the internal one has 105 GB).
+        let card = storages.iter().find(|(_, s)| s.info().total_capacity < 32_000_000_000).map(|(n, _)| format!("{n}/")).expect("no SD card");
+        let internal = root.dirs.iter().find(|d| **d != card).unwrap().clone();
+        let windowed = phone.open.get().unwrap().0.capabilities().supports_windowed_upload;
+        println!("card {card:?}, internal {internal:?}; supports_windowed_upload {windowed}");
+        let dir = format!("{card}{DIR}/");
+        let path = format!("{dir}run-{run}.bin");
+        assert!(!phone.taken(&dir).await.unwrap(), "{dir} already exists");
+        phone.create_dir(&dir).await.unwrap();
+        let pictures_dir = format!("{internal}Download/BingWallpaper/");
+        let pictures: Vec<String> = phone.list(&pictures_dir).await.unwrap().files.into_iter().map(|f| f.path).take(20).collect();
+        assert!(!pictures.is_empty(), "no pictures in {pictures_dir}");
+        let dirs = vec![dir.clone(), pictures_dir.clone(), dir.clone(), pictures_dir.clone()];
+
+        let hash = Arc::new(Mutex::new(ring::digest::Context::new(&ring::digest::SHA256)));
+        let start = Instant::now();
+        let stop = AtomicBool::new(false);
+        println!("{size} bytes to {path}, {}", if whole { "turn held for the whole file (as before)" } else { "Phone::upload, windows of 2 s (paced)" });
+        let up = async {
+            let data = made(size, hash.clone(), start);
+            let r = if whole { upload_whole(&phone, &path, size, data).await } else { phone.upload(&path, size, Some(std::time::UNIX_EPOCH + Duration::from_secs(SENT)), data).await };
+            let took = start.elapsed();
+            stop.store(true, Ordering::Relaxed);
+            (r, took)
+        };
+        let ((r, took), browsed) = tokio::join!(up, browse(&phone, &stop, &dirs, &pictures, start));
+        let speed = size as f64 / took.as_secs_f64() / 1e6;
+        println!("upload: {r:?} in {:.2} s, {speed:.1} MB/s", took.as_secs_f32());
+        println!("listings: {}", stats(&browsed.lists));
+        println!("thumbnails: {}", stats(&browsed.thumbs));
+        println!("reads of 256 KiB: {}", stats(&browsed.reads));
+        let all: Vec<f64> = browsed.lists.iter().chain(&browsed.thumbs).chain(&browsed.reads).copied().collect();
+        println!("all calls: {}", stats(&all));
+        println!("errors: {}", browsed.errors.len());
+        if let Some(h) = &browsed.hung {
+            panic!("the phone stopped answering: {h}");
+        }
+        r.unwrap();
+        let sent = hex(Arc::try_unwrap(hash).ok().unwrap().into_inner().unwrap().finish());
+
+        let listed = phone.list(&dir).await.unwrap();
+        let file = listed.files.iter().find(|f| f.path == path).expect("the file is not listed");
+        println!("listed: {} bytes, modified {:?} (sent {SENT}, 2020-01-02 03:04:05 UTC)", file.size, file.modified);
+        assert_eq!(file.size, size);
+
+        let t = Instant::now();
+        let mut back = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut read = 0u64;
+        {
+            let mut d = phone.download(&path).await.unwrap();
+            while let Some(c) = phone.next_chunk(&mut d).await {
+                let c = c.unwrap();
+                read += c.len() as u64;
+                back.update(&c);
+            }
+        }
+        let back = hex(back.finish());
+        println!("read back: {read} bytes in {:.2} s, {:.1} MB/s", t.elapsed().as_secs_f32(), read as f64 / t.elapsed().as_secs_f64() / 1e6);
+        println!("sha256 sent      {sent}");
+        println!("sha256 read back {back}");
+        let same = read == size && sent == back;
+        println!("same: {same}");
+
+        phone.delete(&path).await.unwrap();
+        phone.delete(&dir).await.unwrap();
+        println!("deleted {path} and {dir}; {}", if phone.list(&card).await.unwrap().dirs.contains(&dir) { "the folder is still there" } else { "the folder is gone" });
+        assert!(same, "the file read back is not the one sent");
+        println!("PASSED in {:.1} s", start.elapsed().as_secs_f32());
+    });
+}
