@@ -11,6 +11,8 @@
 //! drawing halfway.
 
 mod fold;
+mod layers;
+mod lex;
 mod pages;
 mod protocol;
 mod text;
@@ -67,7 +69,8 @@ fn respond(pages: &mut Pages, request: &Request) -> Answer {
     }
     match request {
         Request::Pages(path) => pages.count(path),
-        Request::Render { path, page, max_side } => pages.render(path, *page, *max_side),
+        Request::Render { path, page, max_side, hidden } => pages.render(path, *page, *max_side, hidden),
+        Request::Layers(path) => pages.layers(path),
         Request::Sizes(path) => pages.sizes(path),
         Request::Chars { path, page } => pages.chars(path, *page),
         Request::Text { path, from, to } => pages.text(path, *from, *to),

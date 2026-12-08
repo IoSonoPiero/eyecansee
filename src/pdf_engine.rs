@@ -180,6 +180,24 @@ pub(crate) fn find(path: &Path, first: u32, count: u32, query: &str) -> Result<O
     engine().find(&program, path, first, count, crate::pdf_text::FIND_FLAGS, crate::pdf_text::query(query))
 }
 
+/// The layers of the PDF at `path` (PDF38). `Ok(None)`: an engine older than 1.3.
+pub(crate) fn layers(path: &Path) -> Result<Option<crate::pdf_layers::Layers>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().layers(&program, path)
+}
+
+/// `render` with the layers `hidden` off and the others on (PDF38). `Ok(None)`: an engine older
+/// than 1.3.
+pub(crate) fn render_hiding(path: &Path, page: u32, max_side: u32, hidden: &[u32]) -> Result<Option<image::RgbaImage>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    let hidden: Vec<String> = hidden.iter().map(u32::to_string).collect();
+    match engine().ask(&program, format!("render {page} {max_side} hide {}", hidden.join(" ")).trim_end(), path)? {
+        Answer::Image(i) => Ok(Some(i)),
+        Answer::Unknown => Ok(None),
+        _ => Err(failed("not an image")),
+    }
+}
+
 /// Page `page` (from 0) of the PDF at `path`, at most `max_side` pixels on its longer side.
 pub(crate) fn render(path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
     let program = program().ok_or_else(missing)?;
@@ -208,6 +226,8 @@ enum Answer {
     Chars(PageText),
     Text(TextBlock),
     Found(FoundBlock),
+    /// From engine 1.3 (PDF38).
+    Layers(crate::pdf_layers::Layers),
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
 }
@@ -262,6 +282,14 @@ impl Engine {
             Answer::Sizes(s) => Ok(Some(s)),
             Answer::Unknown => Ok(None),
             _ => Err(failed("not the sizes of the pages")),
+        }
+    }
+
+    fn layers(&'static self, program: &Path, path: &Path) -> Result<Option<crate::pdf_layers::Layers>, (String, String)> {
+        match self.ask(program, "layers", path)? {
+            Answer::Layers(l) => Ok(Some(l)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the layers")),
         }
     }
 
@@ -492,6 +520,7 @@ fn next(output: &mut impl BufRead) -> Said {
             None => Said::Gone(format!("bad answer {line:?}")),
         },
         "chars" | "text" | "found" => text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
+        "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
         "error" => {
             let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
             Said::Error(code.to_string(), detail.to_string())

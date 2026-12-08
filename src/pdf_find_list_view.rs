@@ -43,9 +43,10 @@ struct Row<'a> {
 
 impl App {
     /// The panels of the PDF shown on the right of the viewer, before its pages are laid out: the
-    /// list of the results of Ctrl+F (PDF37).
+    /// list of the results of Ctrl+F (PDF37) and the layers (PDF38).
     pub(crate) fn pdf_panels(&mut self, ui: &mut egui::Ui) {
         self.pdf_find_list(ui);
+        self.pdf_layers_panel(ui);
     }
 
     /// The list of results, while the box of Ctrl+F is open on the PDF shown and has found

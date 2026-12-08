@@ -107,6 +107,34 @@ impl OnDisk {
         crate::pdf_engine::render(&self.path, page, side).map_err(said)
     }
 
+    /// `page` with the layers `hidden` off and the others on (PDF38); `None`: as the file is.
+    pub(crate) fn page_hiding(&self, page: u32, side: u32, hidden: Option<&[u32]>) -> Result<image::RgbaImage, String> {
+        let Some(hidden) = hidden else { return self.page(page, side) };
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::render_hiding(&self.path, page, side, hidden).map_err(said);
+        }
+        let image = crate::pdf_engine::render_hiding(&self.path, page, side, hidden).map_err(said)?;
+        image.ok_or_else(|| said((crate::pdf_layers::OLD.to_string(), String::new())))
+    }
+
+    /// Its layers (PDF38): `None` for a file without; with an engine before 1.3, `OldEngine` for a
+    /// file that seems to have them (`pdf_layers::marked`).
+    pub(crate) fn layers(&self) -> Result<Option<crate::pdf_layers::Known>, String> {
+        use crate::pdf_layers::Known;
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return Ok(fake::layers(&self.path));
+        }
+        Ok(match crate::pdf_engine::layers(&self.path).map_err(said)? {
+            Some(l) if l.rows.is_empty() => None,
+            Some(l) => Some(Known::Some(l)),
+            None => crate::pdf_layers::marked(&self.path).then_some(Known::OldEngine),
+        })
+    }
+
     /// What the viewer asks of its text (#425): `None` inside from an engine before 1.2.
     pub(crate) fn text(&self, ask: &TextAsk) -> Result<TextAnswer, String> {
         ready()?;
@@ -187,9 +215,11 @@ pub(crate) struct Doc {
 pub(crate) enum Got {
     /// Read with its first page (in `Msg::Loaded`): the path and the PDF.
     Doc(String, Arc<Doc>),
-    /// A page asked by the viewer at a side (`Loader::pdf_page`), with its smaller copies.
-    Page { path: String, page: u32, side: u32, image: Result<crate::mipmap::Halved, String> },
-    /// A page's thumbnail for the strip at the pages' left (`Loader::pdf_thumb`, PDF36).
+    /// A page asked by the viewer at a side (`Loader::pdf_page`), with its smaller copies, drawn
+    /// with the layers `hidden` (PDF38).
+    Page { path: String, page: u32, side: u32, hidden: Option<Vec<u32>>, image: Result<crate::mipmap::Halved, String> },
+    /// Its layers (`Loader::pdf_layers`, PDF38).
+    Layers { path: String, known: Result<Option<crate::pdf_layers::Known>, String> },
     Thumb { path: String, page: u32, image: Result<ColorImage, String> },
     /// The answer to a request about the text (`Loader::pdf_text`, #425), with the request.
     Text { path: String, ask: TextAsk, answer: Result<TextAnswer, String> },
@@ -267,8 +297,35 @@ pub(crate) mod fake {
         ("pdf-fake-broken".to_string(), String::new())
     }
 
+    /// `bytes` of `file` with layers (`crate::pdf_layers::sample`), or seen as having them by an
+    /// engine before 1.3 (`old`).
+    pub(crate) fn with_layers(mut bytes: Vec<u8>, old: bool) -> Vec<u8> {
+        bytes.extend_from_slice(if old { b" +old-layers" } else { b" +layers" });
+        bytes
+    }
+
+    pub(crate) fn layers(path: &Path) -> Option<crate::pdf_layers::Known> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let has = |w: &str| text.split(' ').any(|t| t == w);
+        if has("+layers") {
+            Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))
+        } else {
+            has("+old-layers").then_some(crate::pdf_layers::Known::OldEngine)
+        }
+    }
+
+    /// `render` with layers hidden: its green less by 10 for each.
+    pub(crate) fn render_hiding(path: &Path, page: u32, side: u32, hidden: &[u32]) -> Result<image::RgbaImage, (String, String)> {
+        let mut image = render(path, page, side)?;
+        for p in image.pixels_mut() {
+            p.0[1] = 100 - 10 * hidden.len().min(10) as u8;
+        }
+        Ok(image)
+    }
+
     fn read(path: &Path) -> Result<Fake, (String, String)> {
         let text = std::fs::read_to_string(path).map_err(|e| ("error-detail".to_string(), e.to_string()))?;
+        let text = text.split(' ').filter(|w| !w.starts_with('+')).collect::<Vec<_>>().join(" ");
         let mut words = text.strip_prefix("%PDF-fake ").ok_or_else(bad)?.split(' ');
         let mut next = || words.next().and_then(|w| w.parse::<i64>().ok()).ok_or_else(bad);
         let (pages, broken) = (next()? as u32, u32::try_from(next()?).ok());

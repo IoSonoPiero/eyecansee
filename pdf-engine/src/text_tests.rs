@@ -206,7 +206,7 @@ fn aes_256_with_only_the_owners_password() {
         assert!(boxes[0][3] <= boxes[1][1] + 1.0, "{name}: {boxes:?}");
         let Answer::Found { pages: found, .. } = pages.find(&pdf, 0, 9, ALL, "perche") else { panic!("{name}") };
         assert_eq!(found.iter().map(|p| p.hits.len()).collect::<Vec<_>>(), [1, 1], "{name}");
-        assert!(matches!(pages.render(&pdf, 0, 300), Answer::Image { engine: "pdfium", .. }), "{name}");
+        assert!(matches!(pages.render(&pdf, 0, 300, &[]), Answer::Image { engine: "pdfium", .. }), "{name}");
         // pdfium-render does not know revisions 5 and 6: `copy_allowed` asks PDFium itself.
         let lib = pages.pdfium.unwrap();
         let doc = lib.load_pdf_from_file(&pdf, None).unwrap();
@@ -225,7 +225,7 @@ fn a_password_to_open_is_said() {
     for name in ["enc-aes256-r6-user", "enc-aes256-r5-user", "enc-aes256-user", "enc-rc4-40-user"] {
         let pdf = files.join(format!("pdf/{name}.pdf"));
         assert!(pdf.is_file(), "{} is missing: made by pdf/genera_pdf.py", pdf.display());
-        let answers = [pages.count(&pdf), pages.sizes(&pdf), pages.render(&pdf, 0, 300), pages.chars(&pdf, 0), pages.text(&pdf, (0, 0), (0, u32::MAX)), pages.find(&pdf, 0, 9, ALL, "a")];
+        let answers = [pages.count(&pdf), pages.sizes(&pdf), pages.render(&pdf, 0, 300, &[]), pages.chars(&pdf, 0), pages.text(&pdf, (0, 0), (0, u32::MAX)), pages.find(&pdf, 0, 9, ALL, "a")];
         for a in answers {
             assert!(matches!(a, Answer::Error(Code::Password, _)), "{name}: {a:?}");
         }

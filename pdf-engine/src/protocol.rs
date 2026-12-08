@@ -59,6 +59,22 @@
 //!   stopped to answer (`BLOCK`, or `MAX_HITS` matches in the block): ask again from page
 //!   `first_page + n`. At most `MAX_HITS` matches on one page.
 //!
+//! From engine 1.3 (PDF38), the layers of a PDF (its optional content groups):
+//! - `layers <len>\n<path>`: answered by `layers <rows> <groups> <changeable>\n`, then `rows`
+//!   lines `<depth> <layer> <on> <locked> <name>\n` in the order the file lists them for its
+//!   reader (`/Order`), then `groups` lines of layers `<layer> <layer> …\n`. `depth` from 0, a row
+//!   under the last row one step out; `layer` the layer's place in `/OCGs` of the file, from 0, `-`
+//!   for a title that is not a layer; `on` 1 when PDFium shows it with the file as it is; `locked`
+//!   1 when the file asks that it not be changed; `name` the rest of the line, control characters
+//!   as spaces. A group (`/RBGroups`) is layers of which at most one is meant to be on.
+//!   `changeable` 1 when `render … hide` can draw the file with layers of its choice: 0 for an
+//!   encrypted file and one whose structure the engine cannot follow (`layers::with_hidden`). A
+//!   file without layers is `layers 0 0 0`; at most `layers::MAX_ROWS` rows.
+//! - `render <page> <max_side> hide [<layer> …] <len>\n<path>`: as `render`, the layers named off
+//!   and all the others on (`hide` with none: all on); answered as `render`, or by
+//!   `error request …` when the file cannot be changed. An engine before 1.3 answers it
+//!   `error request unknown request …`.
+//!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
 //!
@@ -89,7 +105,9 @@ pub const MAX_HITS: usize = 10_000;
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Pages(PathBuf),
-    Render { path: PathBuf, page: u32, max_side: u32 },
+    /// `hidden`: the layers off, all the others on (engine 1.3); none for the file as it is.
+    Render { path: PathBuf, page: u32, max_side: u32, hidden: Vec<u32> },
+    Layers(PathBuf),
     Sizes(PathBuf),
     Chars { path: PathBuf, page: u32 },
     /// From character `from.1` of page `from.0` up to character `to.1` of page `to.0`.
@@ -150,6 +168,7 @@ pub enum Answer {
     Text { copy: bool, pages: Vec<(u32, String)> },
     /// The pages looked through and the pages of the document.
     Found { pages: Vec<FoundPage>, total: u32 },
+    Layers(crate::layers::Layers),
     Error(Code, String),
 }
 
@@ -196,7 +215,12 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
     match args {
         ["pages"] => Ok(Request::Pages(path_from(raw)?)),
         ["sizes"] => Ok(Request::Sizes(path_from(raw)?)),
-        ["render", page, side] => Ok(Request::Render { page: num(page)?, max_side: num(side)?, path: path_from(raw)? }),
+        ["render", page, side] => Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden: Vec::new(), path: path_from(raw)? }),
+        ["render", page, side, "hide", hidden @ ..] if hidden.len() <= crate::layers::MAX_ROWS => {
+            let hidden = hidden.iter().map(|h| num(h)).collect::<Result<_, _>>()?;
+            Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden, path: path_from(raw)? })
+        }
+        ["layers"] => Ok(Request::Layers(path_from(raw)?)),
         ["chars", page] => Ok(Request::Chars { page: num(page)?, path: path_from(raw)? }),
         ["text", p0, c0, p1, c1] => Ok(Request::Text { from: (num(p0)?, num(c0)?), to: (num(p1)?, num(c1)?), path: path_from(raw)? }),
         ["find", first, count, flags, qlen] => {
@@ -253,6 +277,7 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
             out.write_all(t.as_bytes())?;
         }
         Answer::Found { pages, total } => out.write_all(found_text(pages, *total).as_bytes())?,
+        Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
         Answer::Error(code, detail) => writeln!(out, "error {} {}", code.word(), one_line(detail))?,
     }
     out.flush()
@@ -287,6 +312,20 @@ fn found_text(pages: &[FoundPage], total: u32) -> String {
             }
             t.push('\n');
         }
+    }
+    t
+}
+
+fn layers_text(l: &crate::layers::Layers) -> String {
+    let mut t = format!("layers {} {} {}\n", l.rows.len(), l.groups.len(), u8::from(l.changeable));
+    for r in &l.rows {
+        let layer = r.ocg.map_or("-".to_string(), |i| i.to_string());
+        let name: String = r.name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let _ = writeln!(t, "{} {layer} {} {} {name}", r.depth, u8::from(r.on), u8::from(r.locked));
+    }
+    for g in &l.groups {
+        let g: Vec<String> = g.iter().map(u32::to_string).collect();
+        let _ = writeln!(t, "{}", g.join(" "));
     }
     t
 }

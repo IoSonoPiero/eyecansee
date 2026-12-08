@@ -21,6 +21,11 @@ pub(crate) struct State {
     pub(crate) places: HashMap<String, Place>,
     /// Ctrl+F's search (`pdf_find`, #425).
     pub(crate) find: crate::pdf_find::Find,
+    /// The layers panel is open (PDF38), on the PDFs that have layers.
+    pub(crate) layers_panel: bool,
+    /// The layers chosen in the panel, by path: kept while EyeCanSee stays open, also when the PDF
+    /// is read again (`Got::Layers`); nothing on disk.
+    pub(crate) layers_chosen: HashMap<String, crate::pdf_layers::Layers>,
 }
 
 impl State {
@@ -60,6 +65,9 @@ pub(crate) struct Open {
     pub(crate) select: crate::pdf_select::Selection,
     /// The strip of page thumbnails at the left (`pdf_strip_view`, PDF36).
     pub(crate) strip: crate::pdf_strip_view::Strip,
+    /// Its layers as chosen (PDF38): `None` for a PDF without, or not asked yet (`layers_asked`).
+    pub(crate) layers: Option<crate::pdf_layers::Known>,
+    pub(crate) layers_asked: bool,
 }
 
 /// A page of the column: drawn, still being drawn, or not drawn.
@@ -107,6 +115,16 @@ impl Open {
             text: Default::default(),
             select: Default::default(),
             strip: Default::default(),
+            layers: None,
+            layers_asked: false,
+        }
+    }
+
+    /// The layers to hide when its pages are drawn: `None` while none was changed (PDF38).
+    pub(crate) fn hidden(&self) -> Option<Vec<u32>> {
+        match &self.layers {
+            Some(crate::pdf_layers::Known::Some(l)) => l.hidden(),
+            _ => None,
         }
     }
 }
@@ -158,7 +176,31 @@ impl App {
             Got::Doc(path, doc) => {
                 self.pdf.docs.insert(path, Open::new(doc));
             }
-            Got::Page { path, page, side, image } => self.pdf_page_arrived(ctx, &path, page as usize, side, image),
+            // Drawn with other layers than those chosen now (PDF38): not kept.
+            Got::Page { path, page, side, hidden, image } => {
+                if self.pdf.docs.get(&path).is_some_and(|o| o.hidden() == hidden) {
+                    self.pdf_page_arrived(ctx, &path, page as usize, side, image);
+                }
+            }
+            Got::Layers { path, known } => {
+                let known = known.unwrap_or_else(|e| {
+                    log!("pdf: the layers of {path:?} not read: {e}");
+                    None
+                });
+                // As chosen before, when the file still has the same layers.
+                let known = match (known, self.pdf.layers_chosen.get(&path)) {
+                    (Some(crate::pdf_layers::Known::Some(l)), Some(c)) if l.rows.len() == c.rows.len() => Some(crate::pdf_layers::Known::Some(c.clone())),
+                    (k, _) => k,
+                };
+                if let Some(open) = self.pdf.docs.get_mut(&path) {
+                    open.layers = known;
+                    // The pages drawn before the layers came, with the file's.
+                    if open.hidden().is_some() {
+                        open.pages.clear();
+                        open.asking = None;
+                    }
+                }
+            }
             Got::Thumb { path, page, image } => self.pdf_thumb_arrived(ctx, &path, page as usize, image),
             Got::Text { path, ask, answer } => self.pdf_text_arrived(&path, &ask, answer),
         }
@@ -222,8 +264,9 @@ impl App {
         if self.pdf_open().is_none() {
             return;
         }
-        // Ctrl+F, and Ctrl+A on the text (#425).
+        // Ctrl+F, and Ctrl+A on the text (#425); Ctrl+L the layers (PDF38).
         self.pdf_find_keys(ctx);
+        self.pdf_layers_keys(ctx);
         self.pdf_select_keys(ctx);
         if self.pdf_strip_offered() && !crate::viewer::bare(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F9)) {
             self.pdf_strip_toggle(ctx);

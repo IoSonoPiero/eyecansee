@@ -89,13 +89,23 @@ impl Loader {
         !(crate::decode::is_pdf(&f.path) && f.size > crate::view_memory::ONCE && crate::occt::local(&self.op, &f.path).is_none())
     }
 
-    /// Page `page` of the PDF `doc` open in the viewer at `path`, its long side `side` at most,
-    /// sent as `Got::Page` with its smaller copies.
-    pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32, side: u32) {
+    /// Page `page` of the PDF `doc` open in the viewer at `path`, its long side `side` at most, the
+    /// layers `hidden` off (PDF38), sent as `Got::Page` with its smaller copies.
+    pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32, side: u32, hidden: Option<Vec<u32>>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn_blocking(move || {
-            let image = crate::pdf_engine::for_viewer(|| doc.file.page(page, side)).map(|p| crate::mipmap::Halved::of(picture(p)));
-            let _ = tx.send(Msg::Pdf(Got::Page { path, page, side, image }));
+            let image = crate::pdf_engine::for_viewer(|| doc.file.page_hiding(page, side, hidden.as_deref())).map(|p| crate::mipmap::Halved::of(picture(p)));
+            let _ = tx.send(Msg::Pdf(Got::Page { path, page, side, hidden, image }));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The layers of the PDF `doc` open in the viewer at `path` (PDF38), sent as `Got::Layers`.
+    pub(crate) fn pdf_layers(&self, path: String, doc: Arc<Doc>) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn_blocking(move || {
+            let known = crate::pdf_engine::for_viewer(|| doc.file.layers());
+            let _ = tx.send(Msg::Pdf(Got::Layers { path, known }));
             ctx.request_repaint();
         });
     }

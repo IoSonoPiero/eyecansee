@@ -413,6 +413,9 @@ impl App {
         let button = |id: &str| crate::icons::bar_text(ui, self.i18n.t(id));
         let (layers, copy) = (button("cad-layers-title"), button("measure-copy"));
         let layers_on = self.cad_layers_off().is_none();
+        // A PDF with layers too (PDF38).
+        #[cfg(feature = "pdf")]
+        let layers_on = layers_on || self.pdf_layers().is_some();
         let measure = self.measure_parts();
         crate::bar_rows::right_end(ui, "viewer-status", |ui| {
             let keys = self.keys_hint(current).map(|_| self.keys_button(ui));

@@ -149,7 +149,7 @@ impl App {
                         self.copy_measure(ctx);
                     }
                     if layers.is_some_and(|b| b.clicked()) {
-                        self.model.cad.panel = !self.model.cad.panel;
+                        self.layers_clicked();
                     }
                     if let (Some(button), Some(id)) = (keys, self.keys_hint(current)) {
                         if button.clicked() {

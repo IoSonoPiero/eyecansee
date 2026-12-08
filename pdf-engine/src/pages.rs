@@ -28,12 +28,14 @@ const KEPT_BYTES: u64 = 2 * MAX_FILE;
 /// What the engine says of a path that is not a file.
 const NOT_A_FILE: &str = "not a file";
 
-/// A file, as it was when opened: a file changed since is opened again.
+/// A file, as it was when opened: a file changed since is opened again; with the layers hidden
+/// (`layers::with_hidden`), another copy of it.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Key {
     pub(crate) path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
+    hidden: Vec<u32>,
 }
 
 /// An open file: by PDFium, and by hayro once needed; what is kept of its text (`text`).
@@ -96,7 +98,7 @@ impl Pages {
     #[cfg(test)]
     pub fn open_without_engine(&mut self, path: &Path) {
         let meta = std::fs::metadata(path).unwrap();
-        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok() };
+        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: Vec::new() };
         self.open.retain(|d| d.key != key);
         self.open.push(Doc { key, pdfium: None, hayro: None, hayro_refused: false, kept: Kept::default() });
     }
@@ -124,8 +126,10 @@ impl Pages {
         Answer::Pages(n)
     }
 
-    pub fn render(&mut self, path: &Path, page: u32, max_side: u32) -> Answer {
-        let doc = match self.doc(path) {
+    /// Page `page` at most `max_side` pixels on its longer side, the layers `hidden` off and the
+    /// others on (none: as the file shows them).
+    pub fn render(&mut self, path: &Path, page: u32, max_side: u32, hidden: &[u32]) -> Answer {
+        let doc = match self.doc_hiding(path, hidden) {
             Ok(d) => d,
             Err(e) => return e,
         };
@@ -159,7 +163,7 @@ impl Pages {
                 self.open.remove(0);
             }
             let d = self.open.last_mut()?;
-            match open_hayro(&d.key.path) {
+            match open_hayro(&d.key) {
                 Ok(h) => d.hayro = Some(h),
                 Err(Answer::Error(Code::Open | Code::Password, _)) => d.hayro_refused = true,
                 Err(_) => {}
@@ -187,8 +191,21 @@ impl Pages {
         Answer::Sizes(pdfium.iter().enumerate().map(|(i, s)| s.or_else(|| hayro(i)).unwrap_or((0.0, 0.0))).collect())
     }
 
+    /// The layers of the file at `path` (engine 1.3), read from its bytes.
+    pub fn layers(&mut self, path: &Path) -> Answer {
+        match read_file(path, MAX_FILE) {
+            Ok(data) => Answer::Layers(crate::layers::read(&data)),
+            Err(e) => e,
+        }
+    }
+
     /// The file at `path`, opened now or kept from before (moved to the end of `open`).
     pub(crate) fn doc(&mut self, path: &Path) -> Result<&mut Doc, Answer> {
+        self.doc_hiding(path, &[])
+    }
+
+    /// `doc`, the layers `hidden` off (`layers::with_hidden`): a copy of its own.
+    fn doc_hiding(&mut self, path: &Path, hidden: &[u32]) -> Result<&mut Doc, Answer> {
         let meta = std::fs::metadata(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
         // A device or a FIFO (also through a link) says no length: not read (`read_file`).
         if !meta.is_file() {
@@ -197,7 +214,7 @@ impl Pages {
         if meta.len() > MAX_FILE {
             return Err(Answer::Error(Code::Size, format!("{} bytes", meta.len())));
         }
-        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok() };
+        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: hidden.to_vec() };
         if let Some(i) = self.open.iter().position(|d| d.key == key) {
             let d = self.open.remove(i);
             self.open.push(d);
@@ -215,7 +232,7 @@ impl Pages {
     }
 
     fn open_doc(&self, key: Key) -> Result<Doc, Answer> {
-        let data = read_file(&key.path, MAX_FILE)?;
+        let data = file_bytes(&key)?;
         let mut first = None;
         if let Some(p) = self.pdfium {
             match p.load_pdf_from_byte_vec(data, None) {
@@ -230,7 +247,7 @@ impl Pages {
             }
         }
         // PDFium kept the bytes it was given: read again for hayro (rare: PDFium opens nearly all).
-        match open_hayro(&key.path) {
+        match open_hayro(&key) {
             Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h), hayro_refused: false, kept: Kept::default() }),
             Err(e) => Err(match (first, e) {
                 (Some(f @ Answer::Error(Code::Password, _)), _) | (_, f @ Answer::Error(Code::Password, _)) => f,
@@ -257,8 +274,17 @@ pub(crate) fn read_file(path: &Path, most: u64) -> Result<Vec<u8>, Answer> {
     Ok(data)
 }
 
-fn open_hayro(path: &Path) -> Result<Pdf, Answer> {
-    let data = read_file(path, MAX_FILE)?;
+/// The bytes of the file of `key`, its layers hidden as it says.
+fn file_bytes(key: &Key) -> Result<Vec<u8>, Answer> {
+    let data = read_file(&key.path, MAX_FILE)?;
+    if key.hidden.is_empty() {
+        return Ok(data);
+    }
+    crate::layers::with_hidden(&data, &key.hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))
+}
+
+fn open_hayro(key: &Key) -> Result<Pdf, Answer> {
+    let data = file_bytes(key)?;
     Pdf::new(data).map_err(|e| match e {
         LoadPdfError::Decryption(hayro::hayro_syntax::DecryptionError::PasswordProtected) => Answer::Error(Code::Password, String::new()),
         e => Answer::Error(Code::Open, format!("hayro: {e:?}")),

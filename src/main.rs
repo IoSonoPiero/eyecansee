@@ -224,6 +224,10 @@ mod pdf_find_list_view;
 #[cfg(feature = "pdf")]
 mod pdf_find_view;
 #[cfg(feature = "pdf")]
+mod pdf_layers;
+#[cfg(feature = "pdf")]
+mod pdf_layers_view;
+#[cfg(feature = "pdf")]
 mod pdf_page;
 #[cfg(feature = "pdf")]
 mod pdf_select;

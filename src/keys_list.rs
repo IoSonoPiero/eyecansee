@@ -56,17 +56,18 @@ impl App {
     /// The lists of the keys of what is open over the screen, while it is open (Piero, 29/11: the
     /// Keys list says what is being done): the address bar while typing in it (its Tab and Esc,
     /// #380), a job under way in a corner (F6), the guide, the Options, a window that asks.
-    fn now_keys(&self, ctx: &egui::Context) -> Vec<&'static str> {
+    pub(crate) fn now_keys(&self, ctx: &egui::Context) -> Vec<&'static str> {
         let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
         // The box of the copies left to a phone has a control too (Close), not a job's.
         let boxed = self.phone_left_box.is_some();
         let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
         // Ctrl+F's box on a PDF (#425): its Enter and Esc.
+        // Ctrl+L on a PDF with layers (PDF38).
         #[cfg(feature = "pdf")]
-        let finding = self.pdf_find_open();
+        let (finding, layered) = (self.pdf_find_open(), self.pdf_layers().is_some());
         #[cfg(not(feature = "pdf"))]
-        let finding = false;
-        let first = [typing.then_some("hint-address"), finding.then_some("hint-pdf-find")];
+        let (finding, layered) = (false, false);
+        let first = [typing.then_some("hint-address"), finding.then_some("hint-pdf-find"), layered.then_some("hint-pdf-layers")];
         first.into_iter().flatten().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
     }
 
@@ -719,7 +720,7 @@ mod tests {
     /// The lists of a screen without groups of its own: every `hint-*` text but the grid's, those
     /// of "Now" and the editor's common keys, which come after a tool's.
     fn screen_lists() -> Vec<&'static str> {
-        let now = ["hint-address", "hint-pdf-find", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
+        let now = ["hint-address", "hint-pdf-find", "hint-pdf-layers", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
         let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
         // The lists with Ctrl + P (#385) are texts of the lists above, not lists of their own.
         ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !id.ends_with("-print") && !now.contains(id) && *id != "hint-edit-common").collect()

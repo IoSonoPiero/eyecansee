@@ -36,6 +36,15 @@ impl App {
         (!ok).then(|| self.i18n.t("cad-layers-off"))
     }
 
+    /// The status bar's Layers button: the panel of the PDF open (PDF38) or of the drawing.
+    pub(crate) fn layers_clicked(&mut self) {
+        #[cfg(feature = "pdf")]
+        if self.pdf_layers_toggle() {
+            return;
+        }
+        self.model.cad.panel = !self.model.cad.panel;
+    }
+
     /// The panel is open on a drawing that has layers.
     pub(crate) fn cad_layers_shown(&self) -> bool {
         self.model.cad.panel && self.cad_layers_off().is_none()

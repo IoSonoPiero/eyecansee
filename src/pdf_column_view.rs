@@ -90,11 +90,12 @@ impl App {
     /// viewer's picture of the file until drawn at another size.
     fn pdf_paint(&mut self, ui: &egui::Ui, view: egui::Rect, path: &str, current: usize, l: &Layout, [top, left]: [f32; 2]) {
         let painter = ui.painter_at(view);
+        let Some(open) = self.pdf.docs.get_mut(path) else { return };
+        // With other layers chosen (PDF38), not the picture of the file as it is.
         let first = match self.full.get(&current) {
-            Some(Ok(p)) => Some(p.clone()),
+            Some(Ok(p)) if open.hidden().is_none() => Some(p.clone()),
             _ => None,
         };
-        let Some(open) = self.pdf.docs.get_mut(path) else { return };
         let mut drawing = false;
         let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
         open.on_screen.clear();
@@ -154,7 +155,11 @@ impl App {
             if let (Some((page, side)), Some(loader)) = (ask, &self.loader) {
                 open.pages.entry(page).or_default().asked = side;
                 open.asking = Some((page, side));
-                loader.pdf_page(path.to_string(), open.doc.clone(), page as u32, side);
+                loader.pdf_page(path.to_string(), open.doc.clone(), page as u32, side, open.hidden());
+            } else if let Some(loader) = self.loader.as_ref().filter(|_| !open.layers_asked) {
+                // Its layers (PDF38), once, before the strip and the text.
+                open.layers_asked = true;
+                loader.pdf_layers(path.to_string(), open.doc.clone());
             } else if let Some(loader) = &self.loader
                 && !(strip && crate::pdf_strip_view::ask(open, loader, path, ppp))
             {
