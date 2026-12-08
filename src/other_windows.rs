@@ -2,7 +2,7 @@
 //! `windows.lock` in the cache folder while it runs. A window that can take the lock for itself
 //! alone is the only one open: only then are the files that a window closed by force left
 //! removed at the start (copies of videos, of a copy through this computer, a download stopped
-//! halfway; another window may be using them), and only then is an update installed (it replaces
+//! halfway, the lock files of the saves; another window may be using them), and only then is an update installed (it replaces
 //! the files the other windows run from). Without the interface.
 
 use std::fs::File;
