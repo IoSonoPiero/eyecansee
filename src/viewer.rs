@@ -431,6 +431,15 @@ impl App {
             }
             return;
         }
+        self.viewer_card(ui, current);
+        if chosen.is_some() {
+            self.act = chosen;
+        }
+    }
+
+    /// In place of a picture not shown: a card of what it needs (an engine, the additional
+    /// formats, Open anyway), the start of its error, or the wait while it is read.
+    fn viewer_card(&mut self, ui: &mut egui::Ui, current: usize) {
         ui.centered_and_justified(|ui| match self.full.get(&current) {
             Some(Ok(_)) => {}
             Some(Err(_)) if self.files().get(current).is_some_and(|f| crate::occt::needs_engine(&f.path)) => self.cad_engine_card(ui),
@@ -448,9 +457,6 @@ impl App {
             Some(Err(_)) => crate::error_bar::short_on_dark(ui, &self.viewer_error().unwrap_or_default()),
             None => self.loading_view(ui, current),
         });
-        if chosen.is_some() {
-            self.act = chosen;
-        }
     }
 
     /// The open image, fitted to the window or zoomed (as GNOME's viewer, Loupe): the wheel ×1.3 a
