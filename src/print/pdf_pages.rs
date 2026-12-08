@@ -65,10 +65,11 @@ pub(crate) fn sheets(doc: &Result<Arc<Doc>, String>) -> Counted {
     }
 }
 
-/// Page `page` (from 0) of `doc` as an image to print; `None` when the engine cannot draw it.
-pub(crate) fn page(doc: &Doc, page: u32) -> Option<Picture> {
+/// Page `page` (from 0) of `doc` as an image to print, the layers `hidden` off as in the viewer
+/// (PDF38; `None`: as the file has them); `None` when the engine cannot draw it.
+pub(crate) fn page(doc: &Doc, page: u32, hidden: Option<&[u32]>) -> Option<Picture> {
     let size = doc.sizes.get(page as usize).copied().unwrap_or([0.0, 0.0]);
-    let pixels = match doc.file.page(page, side(size)) {
+    let pixels = match doc.file.page_hiding(page, side(size), hidden) {
         Ok(p) => p,
         Err(e) => {
             log!("print: PDF page {page} not drawn: {e}");
@@ -143,15 +144,17 @@ mod tests {
         let doc = counted(OnDisk::local(path));
         assert_eq!(sheets(&doc), Counted::Pages(3));
         let doc = doc.unwrap();
-        let first = page(&doc, 0).unwrap();
+        let first = page(&doc, 0, None).unwrap();
         assert_eq!(first.pixels.get_pixel(0, 0).0, fake::colour(0));
         assert!(first.pixels.height() > first.pixels.width());
-        let second = page(&doc, 1).unwrap();
+        let second = page(&doc, 1, None).unwrap();
         assert!(second.pixels.width() > second.pixels.height(), "landscape page");
         // The fake engine draws 80 pixels at most: 80 over 800 points is 7.2 dpi, its own size.
         assert_eq!(second.density, Density::new(Unit::Inch, (720, 100), (720, 100)));
-        assert!(page(&doc, 2).is_none(), "broken page");
-        assert!(page(&doc, 9).is_none(), "past the last");
+        assert!(page(&doc, 2, None).is_none(), "broken page");
+        // With layers hidden as in the viewer (PDF38): the stand-in's green less by 10 for each.
+        assert_eq!(page(&doc, 0, Some(&[0, 3])).unwrap().pixels.get_pixel(0, 0).0[1], fake::colour(0)[1] - 20);
+        assert!(page(&doc, 9, None).is_none(), "past the last");
 
         let broken = dir.join("broken.pdf");
         std::fs::write(&broken, b"not a PDF").unwrap();
@@ -171,7 +174,7 @@ mod tests {
         let doc = counted(OnDisk::local(path)).unwrap();
         assert_eq!(doc.guessed, [true, true]);
         for i in 0..2 {
-            let p = page(&doc, i).unwrap();
+            let p = page(&doc, i, None).unwrap();
             // 60 × 80 pixels as 631.5 × 842 points: 80 / 842 × 72 dpi.
             assert_eq!(p.pixels.dimensions(), (60, 80));
             assert_eq!(p.density, density(80, [631.5, 842.0]));
