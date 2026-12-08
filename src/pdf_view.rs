@@ -233,6 +233,16 @@ impl App {
         self.pdf_move(ctx, moves);
     }
 
+    /// The View menu's entries of a PDF: its first and last page (`Act::Page`, PDF35), its strip
+    /// of thumbnails (`Act::PdfStrip`, PDF36).
+    pub(crate) fn pdf_act(&mut self, ctx: &egui::Context, act: crate::actions::Act) {
+        match act {
+            crate::actions::Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
+            crate::actions::Act::PdfStrip => self.pdf_strip_toggle(ctx),
+            _ => {}
+        }
+    }
+
     /// `moves` for the next pass of the column of the PDF open: from its keys (`pdf_keys`), from
     /// the View menu's first and last page (`Act::Page`) and from the status bar (`pdf_page`).
     pub(crate) fn pdf_move(&mut self, ctx: &egui::Context, moves: Vec<Move>) {

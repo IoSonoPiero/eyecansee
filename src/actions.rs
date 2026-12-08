@@ -403,9 +403,7 @@ impl App {
             Act::Refresh => self.refresh(),
             Act::Go(to) => self.go(to),
             #[cfg(feature = "pdf")]
-            Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
-            #[cfg(feature = "pdf")]
-            Act::PdfStrip => self.pdf_strip_toggle(ctx),
+            Act::Page(_) | Act::PdfStrip => self.pdf_act(ctx, act),
             Act::Up => self.go_up(),
             Act::Manual => self.open_help("index"),
             Act::About => self.about = true,
