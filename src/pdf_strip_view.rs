@@ -56,6 +56,18 @@ impl Strip {
         }
     }
 
+    /// All to be drawn again (other layers, `Open::layers_changed`): each thumbnail shown until the
+    /// new one replaces it.
+    pub(crate) fn redraw(&mut self) {
+        self.thumbs.values_mut().for_each(|t| t.stale = true);
+        self.asking = None;
+    }
+
+    /// Page `page`'s thumbnail is to be asked for: none yet, or one of before (`redraw`).
+    pub(crate) fn wants(&self, page: usize) -> bool {
+        self.thumbs.get(&page).is_none_or(|t| t.stale)
+    }
+
     /// The thumbnails let go: another PDF is shown.
     pub(crate) fn let_go(&mut self) {
         self.thumbs.clear();
@@ -69,6 +81,8 @@ pub(crate) struct Thumb {
     pub(crate) picture: Option<egui::TextureHandle>,
     pub(crate) failed: Option<String>,
     pub(crate) bytes: usize,
+    /// Drawn with other layers (`Strip::redraw`): shown until the new one comes, asked for again.
+    pub(crate) stale: bool,
 }
 
 /// What a row of the strip shows, for `paint_row`.
@@ -236,8 +250,8 @@ pub(crate) fn ask(open: &mut Open, loader: &crate::loader::Loader, path: &str, p
         return false;
     }
     let Some(l) = s.layout.clone() else { return false };
-    let Some(page) = strip::next_ask(&s.wanted, |p| s.thumbs.contains_key(&p)).filter(|p| *p < l.pages()) else { return false };
-    s.thumbs.insert(page, Thumb::default());
+    let Some(page) = strip::next_ask(&s.wanted, |p| !s.wants(p)).filter(|p| *p < l.pages()) else { return false };
+    s.thumbs.entry(page).or_default().stale = false;
     s.asking = Some(page);
     loader.pdf_thumb(path.to_string(), open.doc.clone(), page as u32, strip::side(l.sizes[page], ppp), open.hidden());
     true

@@ -65,13 +65,21 @@ impl App {
         }
     }
 
-    /// The layers of `path` now `l`: its pages drawn again when other layers are hidden.
+    /// The layers of `path` now `l`: its pages drawn again when other layers are hidden, those
+    /// drawn kept on screen until then (P70). The first page shown with the file's picture
+    /// (`pdf_paint`, only with the file's layers) keeps it as its own until its new one comes.
     fn pdf_layers_set(&mut self, path: &str, l: Layers) {
         self.pdf.layers_chosen.insert(path.to_string(), l.clone());
+        let file = self.viewing.and_then(|i| self.full.get(&i)).and_then(|p| p.as_ref().ok()).cloned();
         let Some(open) = self.pdf.docs.get_mut(path) else { return };
         let before = open.hidden();
         open.layers = Some(Known::Some(l));
         if open.hidden() != before {
+            if before.is_none()
+                && let Some(p) = file
+            {
+                open.pages.entry(0).or_default().picture.get_or_insert(p);
+            }
             open.layers_changed();
         }
     }

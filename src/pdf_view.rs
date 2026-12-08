@@ -91,6 +91,12 @@ impl Drawn {
         self.asked > 0 || self.failed.is_some()
     }
 
+    /// To be drawn again (other layers, `Open::layers_changed`): asked for again, its picture shown
+    /// until the new one replaces it.
+    pub(crate) fn redraw(&mut self) {
+        (self.asked, self.failed) = (0, None);
+    }
+
     /// The picture let go (past `MEMORY` or far): the small copy stays, the page will be asked again.
     pub(crate) fn let_go(&mut self) {
         (self.picture, self.asked, self.bytes) = (None, 0, 0);
@@ -120,12 +126,12 @@ impl Open {
         }
     }
 
-    /// Other layers hidden (PDF38): its pages and the strip's thumbnails drawn again.
+    /// Other layers hidden (PDF38): its pages and the strip's thumbnails drawn again, those drawn
+    /// staying on screen until the new ones come (P70: no flash, as the CAD drawings).
     pub(crate) fn layers_changed(&mut self) {
-        self.pages.clear();
+        self.pages.values_mut().for_each(Drawn::redraw);
         self.asking = None;
-        self.strip.thumbs.clear();
-        self.strip.asking = None;
+        self.strip.redraw();
     }
 
     /// The layers to hide when its pages are drawn: `None` while none was changed (PDF38).
@@ -330,6 +336,28 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
     use crate::pdf::fake;
     use crate::pdf_column::Move;
+
+    /// P70 (PDF38): other layers chosen keep the pages and the strip's thumbnails on screen until
+    /// those with the new layers come, as the CAD drawings since 476331ae (no flash); they are
+    /// asked for again.
+    #[test]
+    fn other_layers_keep_what_is_drawn_until_it_is_drawn_again() {
+        let ctx = egui::Context::default();
+        let file = std::sync::Arc::new(crate::pdf::OnDisk::local("p70.pdf".into()));
+        let doc = crate::pdf::Doc { file, pages: 2, sizes: vec![[300.0, 400.0]; 2], guessed: vec![false; 2] };
+        let mut open = super::Open::new(std::sync::Arc::new(doc));
+        let img = || egui::ColorImage::new([4, 4], vec![egui::Color32::RED; 16]);
+        let page = open.pages.entry(1).or_default();
+        page.picture = Some(crate::mipmap::Picture::halved(&ctx, "page", crate::mipmap::Halved::of(img())));
+        page.asked = 800;
+        open.strip.thumbs.entry(1).or_default().picture = Some(ctx.load_texture("thumb", img(), Default::default()));
+        open.layers_changed();
+        let page = open.pages.get(&1);
+        assert!(page.is_some_and(|d| d.picture.is_some()), "the page let go before the new one came");
+        assert!(page.is_some_and(|d| !d.is_asked()), "the page not asked for again");
+        assert!(open.strip.thumbs.get(&1).is_some_and(|t| t.picture.is_some()), "the thumbnail let go before the new one came");
+        assert!(open.strip.wants(1), "the thumbnail not asked for again");
+    }
 
     /// The PDF open in the viewer ending in `name`: the page shown (from 1) and the place kept.
     fn at(a: &App, name: &str) -> Option<(usize, crate::pdf_column::Place)> {

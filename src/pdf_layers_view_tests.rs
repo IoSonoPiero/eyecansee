@@ -45,10 +45,24 @@ fn the_layers_of_a_pdf() {
     for name in ["Base", "È o", "Group", "Print", "Notes", "All on", "All off"] {
         assert!(h.visible(name), "{name} not in the panel");
     }
-    // "Base" off: the pages drawn again without it.
-    let base = h.painted.iter().find(|(t, _)| t == "Base").map(|(_, r)| *r).unwrap();
-    h.click(base.center());
+    // "Base" off: the pages drawn again without it; those drawn and the strip's thumbnails stay on
+    // screen in every frame until the new ones come (P70: no flash, as the CAD drawings).
+    let drawn = |a: &crate::App| {
+        let o = &a.pdf.docs[&b];
+        o.pages.values().any(|d| d.picture.is_some()) && o.strip.thumbs.values().any(|t| t.picture.is_some())
+    };
+    h.until(drawn, "the pages and their thumbnails drawn");
     h.frame(Vec::new());
+    let pictures = |h: &Harness| h.shapes.iter().filter(|s| matches!(s, eframe::egui::Shape::Mesh(m) if m.texture_id != eframe::egui::TextureId::default() && m.vertices.len() == 4)).count();
+    let before = pictures(&h);
+    let base = h.painted.iter().find(|(t, _)| t == "Base").map(|(_, r)| *r).unwrap();
+    let press = |pressed| eframe::egui::Event::PointerButton { pos: base.center(), button: eframe::egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    h.frame(vec![eframe::egui::Event::PointerMoved(base.center())]);
+    h.frame(vec![press(true)]);
+    for events in [vec![press(false)], Vec::new(), Vec::new()] {
+        h.frame(events);
+        assert!(pictures(&h) >= before, "{} pictures on screen, {before} before: a page or a thumbnail let go before the new one came", pictures(&h));
+    }
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]));
     h.until(|a| a.pdf.docs[&b].pages.get(&0).is_some_and(|d| d.picture.is_some()), "page 1 drawn again");
     // A strip's thumbnail drawn with the file's layers, come late: not kept (PDF36 with PDF38).
