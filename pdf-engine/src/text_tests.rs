@@ -330,3 +330,25 @@ fn a_page_of_too_many_characters_has_no_text() {
         pages.forget();
     }
 }
+
+/// What the owner allows, printing and copying apart (engine 1.4): `enc-owner-only.pdf` forbids
+/// both, the AES-256 files made by `pdf/genera_pdf.py` forbid one each, a file not encrypted
+/// allows both.
+#[test]
+#[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
+fn printing_and_copying_as_the_owner_says() {
+    let Some(files) = collection() else { return };
+    let mut pages = pdfium();
+    for (name, print, copy) in [
+        ("enc-owner-only", false, false),
+        ("enc-aes256-r6-owner-copy", false, true),
+        ("enc-aes256-r6-owner-nocopy", true, false),
+        ("enc-aes256-r5-owner-copy", false, true),
+        ("enc-aes256-r5-owner-nocopy", true, false),
+        ("rotate-mix", true, true),
+    ] {
+        let pdf = files.join(format!("pdf/{name}.pdf"));
+        assert_eq!(pages.permissions(&pdf), Answer::Permissions { print, copy }, "{name}");
+    }
+}
+

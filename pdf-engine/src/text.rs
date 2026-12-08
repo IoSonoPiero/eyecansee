@@ -220,6 +220,23 @@ fn page_total(doc: &Doc) -> u32 {
     }
 }
 
+impl Pages {
+    /// What the owner of the file at `path` allows (`protocol`, `permissions`, engine 1.4).
+    pub fn permissions(&mut self, path: &Path) -> Answer {
+        let lib = self.pdfium;
+        let doc = match self.doc(path) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let a = match (lib, &doc.pdfium) {
+            (Some(lib), Some(d)) => allowed(lib, d, &doc.key.path),
+            // hayro alone: not known, allowed.
+            _ => Allowed { print: true, copy: true },
+        };
+        Answer::Permissions { print: a.print, copy: a.copy }
+    }
+}
+
 /// Whether `doc` lets its text be copied, asked once.
 fn copy(lib: Option<&Pdfium>, doc: &mut Doc) -> bool {
     if let Some(c) = doc.kept.copy {
@@ -244,23 +261,43 @@ fn copy(lib: Option<&Pdfium>, doc: &mut Doc) -> bool {
 /// RC4 R2 and R3 made by hand, with and without copying; AES-256 R5 and R6 of the collection
 /// (`aes_256_with_only_the_owners_password`), which pdfium-render does not know (an error).
 pub fn copy_allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> bool {
+    allowed(lib, doc, path).copy
+}
+
+/// What the owner allows: bits 3 (print) and 5 (copy) of /P, read as `copy_allowed` says. Bit 12
+/// (printing at full quality) is not asked: a file that allows printing at all is printed.
+pub fn allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> Allowed {
+    let p = permission_bits(lib, doc, path);
+    Allowed { print: p & (1 << 2) != 0, copy: p & (1 << 4) != 0 }
+}
+
+/// Whether the owner of a file allows printing it and copying its text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Allowed {
+    pub print: bool,
+    pub copy: bool,
+}
+
+/// /P as PDFium reads it; every bit on for a file not encrypted or one that cannot be asked.
+fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> u32 {
+    const ALL: u32 = u32::MAX;
     if matches!(doc.permissions().security_handler_revision(), Ok(PdfSecurityHandlerRevision::Unprotected)) {
-        return true;
+        return ALL;
     }
-    let Ok(data) = crate::pages::read_file(path, crate::pages::MAX_FILE) else { return true };
+    let Ok(data) = crate::pages::read_file(path, crate::pages::MAX_FILE) else { return ALL };
     let b = lib.bindings();
     // SAFETY: `data` lives until after the document is closed; a document not opened (null) is
     // not used.
     let p = unsafe {
         let h = b.FPDF_LoadMemDocument64(&data, None);
         if h.is_null() {
-            return true;
+            return ALL;
         }
         let p = b.FPDF_GetDocPermissions(h);
         b.FPDF_CloseDocument(h);
         p
     };
-    p & (1 << 4) != 0
+    p as u32
 }
 
 /// From PDFium's page space to the page as `render` draws it, in points (turned by /Rotate, the

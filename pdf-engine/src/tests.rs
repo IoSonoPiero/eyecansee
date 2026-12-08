@@ -421,6 +421,22 @@ fn bad_find_requests_are_errors_and_the_next_is_read() {
     assert_eq!(errors, ["bad query length 9", "ok x", "unknown request flags 16", "ok y", "query not in UTF-8", "ok z", "bad query length 1025", "ok v"]);
 }
 
+/// Engine 1.4: what the owner allows, asked and answered.
+#[test]
+fn permissions_asked_and_answered() {
+    let mut input: &[u8] = b"permissions 5\nx.pdf";
+    assert_eq!(protocol::read_request(&mut input), Some(Ok(Request::Permissions("x.pdf".into()))));
+    let mut out = Vec::new();
+    protocol::write_answer(&mut out, &Answer::Permissions { print: false, copy: true }).unwrap();
+    protocol::write_answer(&mut out, &Answer::Permissions { print: true, copy: false }).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), "permissions 0 1\npermissions 1 0\n");
+    // Without PDFium (hayro alone): not known, allowed.
+    let dir = Dir::new("permissions");
+    let pdf = dir.file("three.pdf", &three_pages());
+    let mut pages = Pages::new(Some(dir.0.as_path()));
+    assert_eq!(answer(&mut pages, Ok(Request::Permissions(pdf))), Answer::Permissions { print: true, copy: true });
+}
+
 #[test]
 fn text_answers_are_written() {
     let ch = |c: char, f| fold::Ch::new(c as u32, f);
