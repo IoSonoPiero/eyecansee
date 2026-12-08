@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Key, Modifiers};
 
-use super::{PLACED, Placed, field_id, typed};
+use super::{FIELD_HINT, PLACED, Placed, field_id, typed};
 use crate::audit_family_1::{Harness, folder, own_folder_with};
 use crate::i18n::I18n;
 use crate::pdf::fake;
@@ -122,4 +122,34 @@ fn the_page_in_the_status_bar() {
     h.click(first.back.center());
     h.until(|a| a.pdf_status(&b).is_some_and(|(_, (n, _))| n == 2), "the arrow back, twice");
     assert_eq!(placed(), first);
+}
+
+/// Piero, 8/12: the pointer over the number of the page says it can be typed over, in English and
+/// in Italian; away from it, nothing is said.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_number_says_it_can_be_typed() {
+    if own_folder_with("pdf_page::tests::the_number_says_it_can_be_typed", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-page-hint", &["a.png"]);
+    std::fs::write(dir.join("b.pdf"), fake::file(5, None)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.activate(1);
+    let b = h.app.files()[1].path.clone();
+    h.until(|a| a.pdf_status(&b).is_some(), "the PDF shown");
+    h.keep_painted = true;
+    for lang in ["en", "it"] {
+        h.app.i18n = I18n::new(lang);
+        let hint = h.app.i18n.t(FIELD_HINT);
+        h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        h.frame(Vec::new());
+        assert!(!h.visible(&hint), "{lang}: said with the pointer away");
+        h.frame(vec![egui::Event::PointerMoved(placed().field.center())]);
+        // egui shows what a control says once the pointer has stayed on it a while.
+        for _ in 0..60 {
+            h.frame(Vec::new());
+        }
+        assert!(h.visible(&hint), "{lang}: the pointer over the number, {hint:?} not said");
+    }
 }

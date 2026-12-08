@@ -17,6 +17,8 @@ use crate::pdf_column::Move;
 const SIDE: f32 = 16.0;
 /// Where the number goes in the text of the page (`frames-page`), to split it around the field.
 const MARK: &str = "\u{1}";
+/// What the pointer over the number says (Piero, 8/12).
+const FIELD_HINT: &str = "pdf-page-field-hint";
 
 /// What the page's controls ask in a pass: kept in egui's memory until the bar is drawn
 /// (`pdf_page_asked`), as the status bar is drawn without changing the app.
@@ -110,7 +112,8 @@ fn page_group(ui: &mut egui::Ui, i18n: &I18n, id: &str, (n, pages): (usize, usiz
             ui.label(before.trim());
         }
         let was = crate::bar_field::typing(ui.ctx(), field_id());
-        let look = crate::bar_field::Look { width: number_width(ui, total.len()), limit: 9, hint: None, framed: true };
+        let hint = i18n.t(FIELD_HINT);
+        let look = crate::bar_field::Look { width: number_width(ui, total.len()), limit: 9, hint: Some(&hint), framed: true };
         let number = n.to_string();
         let left = ui.min_rect().right();
         let entered = crate::bar_field::show(ui, field_id(), &number, &number, &look);
