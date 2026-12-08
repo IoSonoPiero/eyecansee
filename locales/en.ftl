@@ -2144,8 +2144,8 @@ save-as-hint = **Save as…** saves it to a new file, in the format you choose.
 notice-close = Close
 notice-copy = Copy the message
 
-## File > Open location
-addr-title = Open location
+## File > Open address
+addr-title = Open address
 addr-or = or fill in the fields:
 addr-protocol = Protocol
 addr-host = Server
@@ -2158,7 +2158,7 @@ addr-bad-port = The port must be a number from 1 to 65535.
 addr-open = Open
 addr-save-open = Save and open
 addr-save-open-hint = Also saves the server with its password in File > Server manager. If it is already there with the same user, its password is updated.
-addr-save-open-local = This location is not a server: it cannot be saved.
+addr-save-open-local = This address is not a server: it cannot be saved.
 addr-name = Name
 addr-key = Key file
 addr-key-hint = ~/.ssh/id_ed25519

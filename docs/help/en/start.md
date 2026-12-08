@@ -16,7 +16,7 @@ EyeCanSee shows the photos, videos, 3D models and CAD drawings of a folder as th
 ## Opening a folder
 
 - Click a folder in the side panel, or double-click a folder in the grid.
-- Type the address of a folder in the address bar and press Enter. See [Address bar and Open location](address.md).
+- Type the address of a folder in the address bar and press Enter. See [Address bar and Open address](address.md).
 - Choose one of your [bookmarks](bookmarks.md).
 
 When EyeCanSee starts, it opens the folder you were looking at when you closed it (you can turn this off in [Options](options.md)), or your home folder. If you open a photo with EyeCanSee from another program, it shows that photo.

@@ -384,6 +384,21 @@ pub(crate) fn without_password(address: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The window has the name of the menu item that opens it, without the "…", in every
+    /// language, and so have the guide's page and its section (audit 8/12 G8.2).
+    #[test]
+    fn titled_as_the_menu_item() {
+        for (code, _) in crate::i18n::languages() {
+            let i18n = crate::i18n::I18n::new(code);
+            let title = i18n.t("addr-title");
+            assert_eq!(title, i18n.t("menu-open-location").trim_end_matches('…'), "{code}");
+            let page = crate::help::PAGES.iter().find(|p| p.0 == code && p.1 == "address").map(|p| p.2).unwrap_or_default();
+            let first = page.lines().next().unwrap_or_default();
+            assert!(first.ends_with(&format!(" {title}")), "{code}: the guide's page is titled {first:?}");
+            assert!(page.lines().any(|l| l == format!("## {title}")), "{code}: no section \"## {title}\" in the guide");
+        }
+    }
+
     #[test]
     fn open_location_address() {
         let f = |host: &str, port: &str, user: &str, password: &str, folder: &str| {

@@ -4,7 +4,7 @@ EyeCanSee opens folders on a server, for example a NAS at home or a web space, t
 
 ## Opening a server
 
-- Type its address in the address bar and press **Enter**, or choose **File > Open address…** and fill in protocol, server, port, user, password and folder (see [Address bar and Open location](address.md)).
+- Type its address in the address bar and press **Enter**, or choose **File > Open address…** and fill in protocol, server, port, user, password and folder (see [Address bar and Open address](address.md)).
 - Or save it once in **File > Server manager…** and then open it with one click from the **Servers** section of the panel on the left (see [Managing servers](server-manager.md)).
 
 Examples of addresses:

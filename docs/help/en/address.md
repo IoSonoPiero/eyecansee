@@ -1,4 +1,4 @@
-# Address bar and Open location
+# Address bar and Open address
 
 The address bar, in the toolbar, shows where you are and takes you anywhere: a folder on this computer, a photo, a phone or a server.
 
@@ -17,11 +17,11 @@ While you type the address of a folder on this computer or on a memory stick, th
 
 When you change folder, the bar shows the new one. At its end ![Copy the address](icon://copy) copies the address and ![Paste an address](icon://clipboard-paste) puts the copied one in its place, ready for **Enter**; in a narrow window these two buttons go on a row under the bar, with the sorting and the size of the thumbnails. A password is never shown in the bar, even when you typed it there. If the address cannot be opened, a message with a warning triangle at the bottom of the window says why (it goes away when you change folder, or earlier with its ✕), and the bar goes back to the folder you were in. The same message says why a folder, a phone, an image or a video does not open, and goes away by itself once it opens; ![Copy the message](icon://copy) copies it, detail included. When a window asks what to do (the password of a server that refused the login, a server's key to confirm, KDE holding the phone), the message is only in that window, not at the bottom, not even after **Cancel**.
 
-## Open location
+## Open address
 
 **File > Open address…** opens a window where you can type a server address piece by piece, without having to remember how it is written.
 
-![Address bar and Open location](../img/open-location.webp)
+![Address bar and Open address](../img/open-location.webp)
 
 1. Either type the whole address in the field at the top, or leave it empty and fill in the fields below it.
 2. **Protocol**: FTP, FTPS or SFTP.
@@ -37,7 +37,7 @@ The fields are greyed out while the field at the top has something in it. Spaces
 
 ## When a server asks for the password
 
-If a server refuses the login, Open location opens by itself with the address already filled in and, at the top, why it was refused: type the password and click **Open** to use it only this time, or **Save and open** to keep it (also when a saved server's password has changed). **Enter** works as **Save and open** when the server is among the saved ones, otherwise **Open**. The same happens at startup when the last folder was on an FTP server with a user that is not among the saved servers, since EyeCanSee does not keep that password.
+If a server refuses the login, Open address opens by itself with the address already filled in and, at the top, why it was refused: type the password and click **Open** to use it only this time, or **Save and open** to keep it (also when a saved server's password has changed). **Enter** works as **Save and open** when the server is among the saved ones, otherwise **Open**. The same happens at startup when the last folder was on an FTP server with a user that is not among the saved servers, since EyeCanSee does not keep that password.
 
 To avoid typing the password every time, click **Save and open**, or save the server in **File > Server manager…**: an address that matches a saved server (same protocol, server, port and user), also typed in the address bar, uses its password and key. See [Managing servers](server-manager.md).
 

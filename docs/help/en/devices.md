@@ -20,7 +20,7 @@ External disks, USB sticks and memory cards appear in the panel on the left as s
 
 - USB sticks, memory cards and disks connected by USB appear with the name they have in File Explorer, for example "Backup (D:)".
 - The internal drives (C: and any others) are under **This computer**: one click opens another drive.
-- Network drives and CDs or DVDs do not appear in the panel: open them with **File > Open address…**, for example `E:\` (see [Address bar and Open location](address.md)).
+- Network drives and CDs or DVDs do not appear in the panel: open them with **File > Open address…**, for example `E:\` (see [Address bar and Open address](address.md)).
 - USB sticks, memory cards and network drives have no Recycle Bin: a file deleted there goes into a hidden `.EyeCanSee-trash` folder next to it, which you can open from EyeCanSee (see [Deleting and the trash](delete.md)).
 
 ## Things to know

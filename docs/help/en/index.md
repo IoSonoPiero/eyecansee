@@ -8,7 +8,7 @@
 
 - [The thumbnail grid](grid.md)
 - [Folders and the side panel](folders.md)
-- [Address bar and Open location](address.md)
+- [Address bar and Open address](address.md)
 - [Bookmarks](bookmarks.md)
 - [Selecting files](selection.md)
 
