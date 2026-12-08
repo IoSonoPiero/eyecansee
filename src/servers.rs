@@ -780,7 +780,8 @@ mod tests {
                 let early = rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
                 let files_then = (plain.exists(), vault.exists());
                 drop(held);
-                seen.push((set, early, files_then, rx.recv_timeout(std::time::Duration::from_secs(60)).ok()));
+                // The tests' own limit, longer on the CI (it was 60 s fixed): a key is derived meanwhile.
+                seen.push((set, early, files_then, rx.recv_timeout(crate::test_wait::limit(30)).ok()));
             });
         }
         let after = files.load_now().ok();
