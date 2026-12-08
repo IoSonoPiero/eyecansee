@@ -218,8 +218,8 @@ pub fn path(c: &Component) -> Option<PathBuf> {
 }
 
 /// `c`'s file, when it is on the disk (audit 6/12 P.9: asked in five places, some at every
-/// frame): once there, remembered; missing, looked for again only after a component is installed
-/// (`Presence`).
+/// frame): once there, remembered; missing, looked for again after a component is installed or
+/// a few seconds later (`Presence`).
 pub fn on_disk(c: &Component) -> Option<PathBuf> {
     static KNOWN: std::sync::Mutex<Vec<(PathBuf, Presence)>> = std::sync::Mutex::new(Vec::new());
     let p = path(c)?;
@@ -255,37 +255,44 @@ pub(crate) fn pretend_installed(c: &Component) {
     INSTALLED.fetch_add(1, Ordering::SeqCst);
 }
 
+/// How long an add-on found missing is taken as missing, unless a component is installed here:
+/// another window may download it meanwhile (#130, audit 8/12 C.3). A look at the disk every
+/// 5 s weighs nothing.
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Whether an add-on is on the disk, asked of the disk as little as possible (audit 6/12 C.10:
 /// the menu bar asked at every frame while it was missing): once there it stays there; missing,
-/// it is looked for again only after a component is installed (`INSTALLED`).
+/// it is looked for again after a component is installed (`INSTALLED`) or after `AGAIN`.
 pub(crate) struct Presence {
     found: std::sync::atomic::AtomicBool,
-    missing_at: AtomicU64,
+    /// Installed components counted, and when, the last time it was found missing.
+    missing: std::sync::Mutex<Option<(u64, std::time::Instant)>>,
 }
 
 impl Presence {
     pub(crate) const fn new() -> Self {
-        Presence { found: std::sync::atomic::AtomicBool::new(false), missing_at: AtomicU64::new(u64::MAX) }
+        Presence { found: std::sync::atomic::AtomicBool::new(false), missing: std::sync::Mutex::new(None) }
     }
 
     /// There, by `look` when it must be looked for.
     pub(crate) fn get(&self, look: impl FnOnce() -> bool) -> bool {
-        self.get_at(INSTALLED.load(Ordering::SeqCst), look)
+        self.get_at(INSTALLED.load(Ordering::SeqCst), std::time::Instant::now(), look)
     }
 
-    /// `get` with `installed` components so far.
-    fn get_at(&self, installed: u64, look: impl FnOnce() -> bool) -> bool {
+    /// `get` with `installed` components so far, at `now`.
+    fn get_at(&self, installed: u64, now: std::time::Instant, look: impl FnOnce() -> bool) -> bool {
         if self.found.load(Ordering::Relaxed) {
             return true;
         }
-        if self.missing_at.load(Ordering::Relaxed) == installed {
+        let mut missing = self.missing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if missing.is_some_and(|(at, since)| at == installed && now.saturating_duration_since(since) < AGAIN) {
             return false;
         }
         let found = look();
         if found {
             self.found.store(true, Ordering::Relaxed);
         } else {
-            self.missing_at.store(installed, Ordering::Relaxed);
+            *missing = Some((installed, now));
         }
         found
     }
@@ -785,14 +792,27 @@ mod tests {
             looked.set(looked.get() + 1);
             there
         };
-        assert!(!p.get_at(0, || look(false)));
-        assert!(!p.get_at(0, || look(false)));
+        let now = std::time::Instant::now();
+        assert!(!p.get_at(0, now, || look(false)));
+        assert!(!p.get_at(0, now, || look(false)));
         assert_eq!(looked.get(), 1, "missing: looked for once, not at every frame");
-        assert!(!p.get_at(1, || look(false)));
+        assert!(!p.get_at(1, now, || look(false)));
         assert_eq!(looked.get(), 2, "looked for again after an install");
-        assert!(p.get_at(2, || look(true)));
-        assert!(p.get_at(2, || look(false)) && p.get_at(3, || look(false)));
+        assert!(p.get_at(2, now, || look(true)));
+        assert!(p.get_at(2, now, || look(false)) && p.get_at(3, now, || look(false)));
         assert_eq!(looked.get(), 3, "there: never looked for again");
+    }
+
+    /// Audit 8/12 C.3: downloaded in another window (a process of its own, `INSTALLED` not
+    /// counted here), a missing add-on is found once `AGAIN` has passed since it was looked for,
+    /// not before.
+    #[test]
+    fn audit_8_12_c3_downloaded_in_another_window_found() {
+        let p = Presence::new();
+        let start = std::time::Instant::now();
+        assert!(!p.get_at(0, start, || false));
+        assert!(!p.get_at(0, start + AGAIN / 2, || true), "looked for again at once");
+        assert!(p.get_at(0, start + AGAIN, || true), "not found once the other window downloaded it");
     }
 
     /// Audit 6/12 P.9: whether a component is on the disk, asked in one place, of the disk as
