@@ -30,6 +30,9 @@ pub(crate) struct Job {
     /// there, the others when counted (`count`); an error for one the engine cannot open.
     #[cfg(feature = "pdf")]
     docs: Vec<Option<Result<Arc<crate::pdf::Doc>, String>>>,
+    /// The layers hidden in the PDF shown in the viewer (PDF38): its pages print as they are seen.
+    #[cfg(feature = "pdf")]
+    hidden: Option<Vec<u32>>,
     /// The sheets, in their order, once counted.
     parts: Vec<Part>,
 }
@@ -39,7 +42,7 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, left_out, no_engine, docs, parts: Vec::new() };
+        return Job { paths, turn, frame, left_out, no_engine, docs, hidden: None, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
         Job { paths, turn, frame, left_out, no_engine, parts: Vec::new() }
     }
@@ -109,7 +112,8 @@ impl App {
         Ok(Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine))
     }
 
-    /// The PDF shown in the viewer, as it is there (#PST): its pages are counted already.
+    /// The PDF shown in the viewer, as it is there (PST): its pages are counted already, its
+    /// layers as chosen there (PDF38).
     #[cfg(feature = "pdf")]
     fn print_pdf_shown(&self, path: String) -> Result<Job, &'static str> {
         if !super::sheets::document(&path) {
@@ -118,9 +122,10 @@ impl App {
         if !engine_there() {
             return Err(text::NO_ENGINE);
         }
-        let doc = self.pdf.docs.get(&path).map(|open| Ok(open.doc.clone()));
+        let open = self.pdf.docs.get(&path);
+        let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
         let mut job = Job::new(vec![path], Turn::default(), None, 0, 0);
-        job.docs[0] = doc;
+        (job.docs[0], job.hidden) = (doc, hidden);
         Ok(job)
     }
 
@@ -304,7 +309,7 @@ fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option
         Part::Image(f) => picture(rt, store, job, listed.get(f).cloned().flatten(), f),
         #[cfg(feature = "pdf")]
         Part::Page(f, page) => match job.docs.get(f)? {
-            Some(Ok(doc)) => super::pdf_pages::page(doc, page),
+            Some(Ok(doc)) => super::pdf_pages::page(doc, page, job.hidden.as_deref()),
             _ => None,
         },
         #[cfg(not(feature = "pdf"))]
@@ -384,7 +389,7 @@ mod tests {
             return;
         }
         let dir = folder("print-pst", &["a.png", "c.png", "d.mp4"]);
-        std::fs::write(dir.join("b.pdf"), fake::file(3, Some(2))).unwrap();
+        std::fs::write(dir.join("b.pdf"), fake::with_layers(fake::file(3, Some(2)), false)).unwrap();
         std::fs::write(dir.join("e.pdf"), b"not a PDF").unwrap();
         let mut h = Harness::new(&dir);
         h.app.activate(1);
@@ -392,16 +397,28 @@ mod tests {
         assert_eq!(h.app.print_off(), None, "Print… off on a PDF");
         let job = h.app.print_job().unwrap();
         assert!(!job.to_read(), "the PDF of the viewer read again");
+        assert_eq!(job.hidden, None, "the layers as the file has them");
         let job = job.counted();
         assert_eq!(job.parts, [Part::Page(0, 0), Part::Page(0, 1), Part::Page(0, 2)]);
         assert_eq!(crate::print::doc_name(&job.paths), "b.pdf");
+        // A layer hidden in the viewer (PDF38) stays hidden on paper: the stand-in's green less.
+        let b = h.app.files()[1].path.clone();
+        h.until(|a| matches!(a.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(_))), "the layers read");
+        if let Some(crate::pdf_layers::Known::Some(l)) = &mut h.app.pdf.docs.get_mut(&b).unwrap().layers {
+            l.set(0, false);
+        }
+        let job = h.app.print_job().unwrap().counted();
+        assert_eq!(job.hidden, Some(vec![0, 1, 2]));
+        let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
+        let first = super::sheet(&rt, &store, &job, &[None], 0).unwrap();
+        assert_eq!(first.pixels.get_pixel(0, 0).0[1], 70, "the hidden layers printed");
 
         h.app.close_viewer();
         h.frame(Vec::new());
         h.app.select_all();
         assert_eq!(h.app.print_fit(), Some(false), "the video not said with \"*\"");
         let job = h.app.print_job().unwrap();
-        assert_eq!((job.paths.len(), job.left_out, job.no_engine), (4, 1, 0));
+        assert_eq!((job.paths.len(), job.left_out, job.no_engine, job.hidden.as_ref()), (4, 1, 0, None), "the grid's PDFs as the files are");
         assert!(job.to_read());
         let store = h.app.loader.as_ref().unwrap().store();
         let listed: Vec<_> = job.paths.iter().map(|p| h.app.listed(p)).collect();
