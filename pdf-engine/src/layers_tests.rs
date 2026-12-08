@@ -61,15 +61,15 @@ fn rows(l: &Layers) -> Vec<(u32, Option<u32>, bool, bool, &str)> {
 #[test]
 fn the_layers_as_the_file_orders_them() {
     for stream in [false, true] {
-        let l = read(layered(stream));
+        let l = read(layered(stream), "");
         let want = [(0, Some(0), true, false, "Base"), (1, Some(1), false, false, "È o"), (0, None, false, false, "Group"), (1, Some(2), false, true, "Print")];
         assert_eq!(rows(&l), want, "stream {stream}");
         assert_eq!(l.groups, [vec![1, 2]]);
         assert!(l.changeable);
     }
     // No layers: nothing; not a PDF: nothing.
-    assert_eq!(read(crate::tests::three_pages()), Layers::default());
-    assert_eq!(read(b"%PDF-1.4\nnot really".to_vec()), Layers::default());
+    assert_eq!(read(crate::tests::three_pages(), ""), Layers::default());
+    assert_eq!(read(b"%PDF-1.4\nnot really".to_vec(), ""), Layers::default());
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn some_hidden_all_the_others_on() {
         let pdf = layered(stream);
         let changed = with_hidden(pdf.clone(), &[0]).expect("changed");
         assert!(changed.starts_with(&pdf), "the file's bytes kept");
-        let l = read(changed.clone());
+        let l = read(changed.clone(), "");
         // "Print" on too: its own view state left out.
         let on: Vec<(&str, bool)> = l.rows.iter().filter(|r| r.ocg.is_some()).map(|r| (r.name.as_str(), r.on)).collect();
         assert_eq!(on, [("Base", false), ("È o", true), ("Print", true)], "stream {stream}");
@@ -95,7 +95,7 @@ fn some_hidden_all_the_others_on() {
         assert!(f.ocgs[3].1.contains_key(b"Usage") && !f.ocgs[2].1.contains_key(b"Usage"));
         // Again on the changed file: one more update, all on.
         let again = with_hidden(changed, &[]).unwrap();
-        assert!(read(again).rows.iter().filter(|r| r.ocg.is_some()).all(|r| r.on));
+        assert!(read(again, "").rows.iter().filter(|r| r.ocg.is_some()).all(|r| r.on));
     }
 }
 
@@ -161,7 +161,7 @@ fn layer_requests_and_answers() {
     assert_eq!(next(), Some(Ok(Request::Render { path: "c.pdf".into(), page: 2, max_side: 300, hidden: Some(Vec::new()) })));
     assert_eq!(next(), Some(Err("bad number \"x\"".into())));
     let mut out = Vec::new();
-    write_answer(&mut out, &Answer::Layers(read(layered(false)))).unwrap();
+    write_answer(&mut out, &Answer::Layers(read(layered(false), ""))).unwrap();
     write_answer(&mut out, &Answer::Layers(Layers::default())).unwrap();
     assert_eq!(String::from_utf8(out).unwrap(), "layers 4 1 1\n0 0 1 0 Base\n1 1 0 0 È o\n0 - 0 0 Group\n1 2 0 1 Print\n1 2\nlayers 0 0 0\n");
 }

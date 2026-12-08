@@ -2,6 +2,7 @@
 //! draw the page (or is not there). The last files opened stay open, so the pages of the one in
 //! the viewer do not read it again.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -29,13 +30,32 @@ const KEPT_BYTES: u64 = 2 * MAX_FILE;
 const NOT_A_FILE: &str = "not a file";
 
 /// A file, as it was when opened: a file changed since is opened again; with the layers hidden
-/// (`layers::with_hidden`), another copy of it.
+/// (`layers::with_hidden`), another copy of it; opened with the password given for it (`unlock`),
+/// another password opens it again.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Key {
     pub(crate) path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
     hidden: Option<Vec<u32>>,
+    pub(crate) password: Option<Password>,
+}
+
+/// The password of a PDF that asks for one to be opened (`unlock`, engine 1.4): in memory only,
+/// never written nor said (`{:?}` hides it).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Password(pub String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(…)")
+    }
+}
+
+impl Password {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// An open file: by PDFium, and by hayro once needed; what is kept of its text (`text`).
@@ -63,6 +83,8 @@ fn held(open: &[Doc]) -> u64 {
 pub struct Pages {
     pub(crate) pdfium: Option<&'static Pdfium>,
     open: Vec<Doc>,
+    /// The passwords that opened files (`unlock`), by path, until the engine ends.
+    passwords: HashMap<PathBuf, Password>,
     /// `KEPT_BYTES`, smaller in the tests.
     kept_bytes: u64,
 }
@@ -72,7 +94,7 @@ impl Pages {
     /// there or does not load.
     pub fn new(dir: Option<&Path>) -> Self {
         let pdfium = dir.and_then(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)).ok());
-        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new(), kept_bytes: KEPT_BYTES }
+        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new(), passwords: HashMap::new(), kept_bytes: KEPT_BYTES }
     }
 
     /// The files open, oldest first.
@@ -98,7 +120,7 @@ impl Pages {
     #[cfg(test)]
     pub fn open_without_engine(&mut self, path: &Path) {
         let meta = std::fs::metadata(path).unwrap();
-        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: None };
+        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: None, password: None };
         self.open.retain(|d| d.key != key);
         self.open.push(Doc { key, pdfium: None, hayro: None, hayro_refused: false, kept: Kept::default() });
     }
@@ -194,8 +216,27 @@ impl Pages {
     /// The layers of the file at `path` (engine 1.3), read from its bytes.
     pub fn layers(&mut self, path: &Path) -> Answer {
         match read_file(path, MAX_FILE) {
-            Ok(data) => Answer::Layers(crate::layers::read(data)),
+            Ok(data) => Answer::Layers(crate::layers::read(data, self.passwords.get(path).map_or("", Password::as_str))),
             Err(e) => e,
+        }
+    }
+
+    /// Opens the file at `path` with `password` (engine 1.4): its count of pages when the password
+    /// opens it (that of its user or of its owner; also a file that asks none), kept for the next
+    /// requests about `path` until the engine ends; `error password`, without a word more, when it
+    /// does not, and the password before stays. Any other error as `pages` says it.
+    pub fn unlock(&mut self, path: &Path, password: &Password) -> Answer {
+        let before = self.passwords.insert(path.to_path_buf(), password.clone());
+        let answer = self.count(path);
+        if !matches!(answer, Answer::Pages(_)) {
+            match before {
+                Some(b) => self.passwords.insert(path.to_path_buf(), b),
+                None => self.passwords.remove(path),
+            };
+        }
+        match answer {
+            Answer::Error(Code::Password, _) => Answer::Error(Code::Password, String::new()),
+            a => a,
         }
     }
 
@@ -214,7 +255,8 @@ impl Pages {
         if meta.len() > MAX_FILE {
             return Err(Answer::Error(Code::Size, format!("{} bytes", meta.len())));
         }
-        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: hidden.map(<[u32]>::to_vec) };
+        let password = self.passwords.get(path).cloned();
+        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: hidden.map(<[u32]>::to_vec), password };
         if let Some(i) = self.open.iter().position(|d| d.key == key) {
             let d = self.open.remove(i);
             self.open.push(d);
@@ -235,7 +277,7 @@ impl Pages {
         let data = file_bytes(&key)?;
         let mut first = None;
         if let Some(p) = self.pdfium {
-            match p.load_pdf_from_byte_vec(data, None) {
+            match p.load_pdf_from_byte_vec(data, key.password.as_ref().map(Password::as_str)) {
                 // A file PDFium opens with no pages may have them for hayro (a fuzzed file of
                 // pdf.js, 6/12).
                 Ok(doc) if doc.pages().is_empty() => first = Some(Answer::Error(Code::Open, "PDFium: no pages".into())),
@@ -283,7 +325,7 @@ fn file_bytes(key: &Key) -> Result<Vec<u8>, Answer> {
 
 fn open_hayro(key: &Key) -> Result<Pdf, Answer> {
     let data = file_bytes(key)?;
-    Pdf::new(data).map_err(|e| match e {
+    Pdf::new_with_password(data, key.password.as_ref().map_or("", Password::as_str)).map_err(|e| match e {
         LoadPdfError::Decryption(hayro::hayro_syntax::DecryptionError::PasswordProtected) => Answer::Error(Code::Password, String::new()),
         e => Answer::Error(Code::Open, format!("hayro: {e:?}")),
     })

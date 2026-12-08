@@ -105,9 +105,10 @@ fn name_is(n: Option<Name>, what: &[u8]) -> bool {
     n.is_some_and(|n| n.as_ref() == what)
 }
 
-/// The layers of the file `data` (taken, not copied); none when it has none, or hayro cannot read it.
-pub fn read(data: Vec<u8>) -> Layers {
-    let Ok(pdf) = Pdf::new(data) else { return Layers::default() };
+/// The layers of the file `data` (taken, not copied), opened with `password` (`""`: none, as a
+/// file that asks no password); none when it has none, or hayro cannot read it.
+pub fn read(data: Vec<u8>, password: &str) -> Layers {
+    let Ok(pdf) = Pdf::new_with_password(data, password) else { return Layers::default() };
     let data = pdf.data().as_ref();
     let Some(f) = find(&pdf) else { return Layers::default() };
     if f.ocgs.is_empty() {
