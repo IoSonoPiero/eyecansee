@@ -112,6 +112,14 @@ pub fn read(data: &[u8]) -> Layers {
     if f.ocgs.is_empty() {
         return Layers::default();
     }
+    let (mut rows, groups) = rows_of(&pdf, &f);
+    rows.retain(|r| r.depth != u32::MAX);
+    let changeable = build(data, &pdf, &f, &[]).is_some();
+    Layers { rows, groups, changeable }
+}
+
+/// The rows of the panel and the groups, as `/D` gives them.
+fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
     let d = f.d.as_ref();
     let (on, off, locked) = (refs(d, b"ON"), refs(d, b"OFF"), refs(d, b"Locked"));
     let base_on = !name_is(d.and_then(|d| d.get::<Name>(b"BaseState")), b"OFF");
@@ -130,13 +138,15 @@ pub fn read(data: &[u8]) -> Layers {
     };
     let mut rows = Vec::new();
     match d.and_then(|d| d.get::<Array>(b"Order")) {
-        Some(order) => walk(&pdf, &order, 0, &place, &row, &mut rows),
+        Some(order) => walk(pdf, &order, 0, &place, &row, &mut rows),
         None => rows.extend((0..f.ocgs.len() as u32).map(|i| row(0, i))),
     }
     rows.truncate(MAX_ROWS);
+    // The layers not in the list, as the file has them: the panel does not change them.
+    let listed: Vec<u32> = rows.iter().filter_map(|r| r.ocg).collect();
+    rows.extend((0..f.ocgs.len() as u32).filter(|i| !listed.contains(i)).map(|i| Row { depth: u32::MAX, ..row(0, i) }));
     let groups = d.and_then(|d| d.get::<Array>(b"RBGroups")).map(|g| g.iter::<Array>().map(|a| a.raw_iter().filter_map(|o| o.as_obj_ref().and_then(place)).collect()).take(MAX_ROWS).collect()).unwrap_or_default();
-    let changeable = build(data, &f, &[]).is_some();
-    Layers { rows, groups, changeable }
+    (rows, groups)
 }
 
 /// The rows of `/Order` (ISO 32000, 8.11.4.3): a layer is a row; an array after it, its rows one
@@ -198,19 +208,24 @@ fn pdf_doc(c: u8) -> char {
 pub fn with_hidden(data: &[u8], hidden: &[u32]) -> Option<Vec<u8>> {
     let pdf = Pdf::new(data.to_vec()).ok()?;
     let f = find(&pdf)?;
-    build(data, &f, hidden)
+    build(data, &pdf, &f, hidden)
 }
 
-fn build(data: &[u8], f: &Found, hidden: &[u32]) -> Option<Vec<u8>> {
+/// `with_hidden` of the file `data` read as `pdf`: the layers of the list `hidden` off, the others
+/// of the list on; those not in the list (`depth` `u32::MAX` in `rows_of`) as the file has them.
+fn build(data: &[u8], pdf: &Pdf, f: &Found, hidden: &[u32]) -> Option<Vec<u8>> {
     let t = trailer(data)?;
-    let off: Vec<String> = hidden.iter().filter_map(|i| f.ocgs.get(*i as usize)).map(|(r, _)| format!("{} {} R", r.obj_number, r.gen_number)).collect();
+    let (rows, _) = rows_of(pdf, f);
+    let unlisted = |i: u32| rows.iter().any(|r| r.ocg == Some(i) && r.depth == u32::MAX);
+    let off_by_default = rows.iter().filter(|r| r.depth == u32::MAX && !r.on).filter_map(|r| r.ocg);
+    let off: Vec<String> = hidden.iter().copied().filter(|i| !unlisted(*i)).chain(off_by_default).filter_map(|i| f.ocgs.get(i as usize)).map(|(r, _)| format!("{} {} R", r.obj_number, r.gen_number)).collect();
     let off = format!("[{}]", off.join(" "));
     let d = f.d.as_ref().map_or(&b"<< >>"[..], |d| d.data());
     let d = lex::rewrite(d, &[&b"ON"[..], b"AS"], &[(&b"BaseState"[..], &b"/ON"[..]), (b"OFF", off.as_bytes())])?;
     let (r, holder) = &f.holder;
     let mut objects = vec![(*r, replace(holder.data(), &f.path, &d)?)];
-    for (r, ocg) in &f.ocgs {
-        if ocg.contains_key(b"Usage") && !objects.iter().any(|(o, _)| o == r) {
+    for (i, (r, ocg)) in f.ocgs.iter().enumerate() {
+        if ocg.contains_key(b"Usage") && !unlisted(i as u32) && !objects.iter().any(|(o, _)| o == r) {
             objects.push((*r, lex::rewrite(ocg.data(), &[&b"Usage"[..]], &[])?));
         }
     }

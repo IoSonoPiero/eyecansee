@@ -6,17 +6,18 @@ use super::*;
 
 /// The objects of a PDF with three layers: a red square in "Base", a blue one in "È o" (off), and
 /// "Print", off for the screen by its own view state, locked, under a title; "È o" and "Print"
-/// in a group of which one at a time is on.
+/// in a group of which one at a time is on; "Unlisted", off and not in the list.
 fn objects() -> Vec<String> {
     let content = "/OC /A BDC 1 0 0 rg 0 0 100 100 re f EMC /OC /B BDC 0 0 1 rg 0 0 50 50 re f EMC";
     vec![
-        "<< /Type /Catalog /Pages 2 0 R /Lang (en) /OCProperties << /OCGs [5 0 R 6 0 R 7 0 R] /D << /Order [5 0 R [6 0 R] [(Group) 7 0 R]] /OFF [6 0 R] /Locked [7 0 R] /RBGroups [[6 0 R 7 0 R]] /AS [] >> >> >>".into(),
+        "<< /Type /Catalog /Pages 2 0 R /Lang (en) /OCProperties << /OCGs [5 0 R 6 0 R 7 0 R 8 0 R] /D << /Order [5 0 R [6 0 R] [(Group) 7 0 R]] /OFF [6 0 R 8 0 R] /Locked [7 0 R] /RBGroups [[6 0 R 7 0 R]] /AS [] >> >> >>".into(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Properties << /A 5 0 R /B 6 0 R /C 7 0 R >> >> >>".into(),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
         "<< /Type /OCG /Name (Base) >>".into(),
         "<< /Type /OCG /Name <FEFF00C80020006F> >>".into(),
         "<< /Type /OCG /Name (Print) /Usage << /View << /ViewState /OFF >> >> >>".into(),
+        "<< /Type /OCG /Name (Unlisted) /Usage << /View << /ViewState /OFF >> >> >>".into(),
     ]
 }
 
@@ -87,6 +88,11 @@ fn some_hidden_all_the_others_on() {
         let t = trailer(&changed).unwrap();
         assert!(t.stream == stream && t.prev > pdf.len(), "{t:?}");
         assert!(t.keep.starts_with(b" /Root 1 0 R"));
+        // The layer not in the list stays off, with its own view state.
+        let p = Pdf::new(changed.clone()).unwrap();
+        let f = find(&p).unwrap();
+        assert!(refs(f.d.as_ref(), b"OFF").contains(&ObjRef::new(8, 0)), "stream {stream}");
+        assert!(f.ocgs[3].1.contains_key(b"Usage") && !f.ocgs[2].1.contains_key(b"Usage"));
         // Again on the changed file: one more update, all on.
         let again = with_hidden(&changed, &[]).unwrap();
         assert!(read(&again).rows.iter().filter(|r| r.ocg.is_some()).all(|r| r.on));
@@ -132,12 +138,15 @@ fn pdfium_draws_the_layers_chosen() {
         let pdf = dir.join(format!("layers-{stream}.pdf"));
         std::fs::write(&pdf, layered(stream)).unwrap();
         // 100 × 100 points at 100 pixels: the blue square at the bottom left.
-        let a = pages.render(&pdf, 0, 100, &[]);
+        let a = pages.render(&pdf, 0, 100, None);
         assert_eq!((rgb(&a, 10, 90), rgb(&a, 90, 10)), ([255, 0, 0], [255, 0, 0]), "stream {stream}");
-        let b = pages.render(&pdf, 0, 100, &[0]);
+        let b = pages.render(&pdf, 0, 100, Some(&[0]));
         assert_eq!((rgb(&b, 10, 90), rgb(&b, 90, 10)), ([0, 0, 255], [255, 255, 255]), "stream {stream}");
+        // None hidden: all on, the blue square over the red.
+        let c = pages.render(&pdf, 0, 100, Some(&[]));
+        assert_eq!((rgb(&c, 10, 90), rgb(&c, 90, 10)), ([0, 0, 255], [255, 0, 0]), "stream {stream}");
         // The file as it is again, kept apart.
-        assert_eq!(rgb(&pages.render(&pdf, 0, 100, &[]), 10, 90), [255, 0, 0]);
+        assert_eq!(rgb(&pages.render(&pdf, 0, 100, None), 10, 90), [255, 0, 0]);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -148,8 +157,8 @@ fn layer_requests_and_answers() {
     let mut input: &[u8] = b"layers 5\na.pdfrender 2 300 hide 4 0 5\nb.pdfrender 2 300 hide 5\nc.pdfrender 1 2 hide x 5\nd.pdf";
     let mut next = || read_request(&mut input);
     assert_eq!(next(), Some(Ok(Request::Layers("a.pdf".into()))));
-    assert_eq!(next(), Some(Ok(Request::Render { path: "b.pdf".into(), page: 2, max_side: 300, hidden: vec![4, 0] })));
-    assert_eq!(next(), Some(Ok(Request::Render { path: "c.pdf".into(), page: 2, max_side: 300, hidden: Vec::new() })));
+    assert_eq!(next(), Some(Ok(Request::Render { path: "b.pdf".into(), page: 2, max_side: 300, hidden: Some(vec![4, 0]) })));
+    assert_eq!(next(), Some(Ok(Request::Render { path: "c.pdf".into(), page: 2, max_side: 300, hidden: Some(Vec::new()) })));
     assert_eq!(next(), Some(Err("bad number \"x\"".into())));
     let mut out = Vec::new();
     write_answer(&mut out, &Answer::Layers(read(&layered(false)))).unwrap();

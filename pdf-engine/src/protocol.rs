@@ -105,8 +105,9 @@ pub const MAX_HITS: usize = 10_000;
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Pages(PathBuf),
-    /// `hidden`: the layers off, all the others on (engine 1.3); none for the file as it is.
-    Render { path: PathBuf, page: u32, max_side: u32, hidden: Vec<u32> },
+    /// `hidden`: the layers off, all the others on (engine 1.3, `hide`); `None` for the file as it
+    /// is.
+    Render { path: PathBuf, page: u32, max_side: u32, hidden: Option<Vec<u32>> },
     Layers(PathBuf),
     Sizes(PathBuf),
     Chars { path: PathBuf, page: u32 },
@@ -215,10 +216,10 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
     match args {
         ["pages"] => Ok(Request::Pages(path_from(raw)?)),
         ["sizes"] => Ok(Request::Sizes(path_from(raw)?)),
-        ["render", page, side] => Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden: Vec::new(), path: path_from(raw)? }),
+        ["render", page, side] => Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden: None, path: path_from(raw)? }),
         ["render", page, side, "hide", hidden @ ..] if hidden.len() <= crate::layers::MAX_ROWS => {
             let hidden = hidden.iter().map(|h| num(h)).collect::<Result<_, _>>()?;
-            Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden, path: path_from(raw)? })
+            Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden: Some(hidden), path: path_from(raw)? })
         }
         ["layers"] => Ok(Request::Layers(path_from(raw)?)),
         ["chars", page] => Ok(Request::Chars { page: num(page)?, path: path_from(raw)? }),

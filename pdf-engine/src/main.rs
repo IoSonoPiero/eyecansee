@@ -69,7 +69,7 @@ fn respond(pages: &mut Pages, request: &Request) -> Answer {
     }
     match request {
         Request::Pages(path) => pages.count(path),
-        Request::Render { path, page, max_side, hidden } => pages.render(path, *page, *max_side, hidden),
+        Request::Render { path, page, max_side, hidden } => pages.render(path, *page, *max_side, hidden.as_deref()),
         Request::Layers(path) => pages.layers(path),
         Request::Sizes(path) => pages.sizes(path),
         Request::Chars { path, page } => pages.chars(path, *page),

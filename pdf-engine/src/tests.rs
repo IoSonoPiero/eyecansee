@@ -82,22 +82,22 @@ fn size(a: &Answer) -> (u32, u32) {
 fn pages_drawn(pages: &mut Pages, dir: &Dir, engine: &str) {
     let pdf = dir.file("three.pdf", &three_pages());
     assert_eq!(pages.count(&pdf), Answer::Pages(3));
-    let a = pages.render(&pdf, 0, 200, &[]);
+    let a = pages.render(&pdf, 0, 200, None);
     assert!(matches!(a, Answer::Image { engine: e, .. } if e == engine), "{a:?}");
     // A4 upright: 200 pixels high, its width in proportion.
     assert_eq!(size(&a), (141, 200));
     assert_eq!(pixel(&a, 70, 100), [255, 0, 0, 255]);
     let Answer::Image { rgba, .. } = &a else { unreachable!() };
     assert!(rgba.chunks(4).all(|p| p[3] == 255), "every pixel opaque");
-    let b = pages.render(&pdf, 1, 200, &[]);
+    let b = pages.render(&pdf, 1, 200, None);
     assert_eq!(size(&b), (200, 141));
     assert_eq!(pixel(&b, 100, 70), [0, 0, 255, 255]);
     // /Rotate 90 turns an upright page on its side.
-    assert_eq!(size(&pages.render(&pdf, 2, 200, &[])), (200, 141));
-    assert!(matches!(pages.render(&pdf, 3, 200, &[]), Answer::Error(Code::Page, _)));
+    assert_eq!(size(&pages.render(&pdf, 2, 200, None)), (200, 141));
+    assert!(matches!(pages.render(&pdf, 3, 200, None), Answer::Error(Code::Page, _)));
     // The size asked has a ceiling.
-    assert_eq!(size(&pages.render(&pdf, 1, u32::MAX, &[])).0, MAX_SIDE);
-    assert_eq!(size(&pages.render(&pdf, 1, 0, &[])), (1, 1));
+    assert_eq!(size(&pages.render(&pdf, 1, u32::MAX, None)).0, MAX_SIDE);
+    assert_eq!(size(&pages.render(&pdf, 1, 0, None)), (1, 1));
     sizes_told(pages, dir);
 }
 
@@ -108,7 +108,7 @@ fn sizes_told(pages: &mut Pages, dir: &Dir) {
     let want = vec![(595.0, 842.0), (842.0, 595.0), (842.0, 595.0), (612.5, 1008.25), (100.0, 200.0)];
     assert_eq!(pages.sizes(&pdf), Answer::Sizes(want));
     // The same proportions as the pages drawn.
-    assert_eq!(size(&pages.render(&pdf, 4, 200, &[])), (100, 200));
+    assert_eq!(size(&pages.render(&pdf, 4, 200, None)), (100, 200));
     assert!(matches!(pages.sizes(&dir.0.join("missing.pdf")), Answer::Error(Code::Read, _)));
     let junk = dir.file("junk-sizes.pdf", b"this is not a PDF at all");
     assert!(matches!(pages.sizes(&junk), Answer::Error(Code::Open, _)));
@@ -152,7 +152,7 @@ fn pdfium_draws_the_pages() {
     no_xref.truncate(at + 1);
     no_xref.extend_from_slice(b"%%EOF\n");
     let no_xref = dir.file("no-xref.pdf", &no_xref);
-    let a = pages.render(&no_xref, 0, 200, &[]);
+    let a = pages.render(&no_xref, 0, 200, None);
     assert!(matches!(a, Answer::Image { engine: "hayro", .. }), "{a:?}");
     // What PDFium does not open, hayro does not either here: the error is PDFium's.
     let junk = dir.file("junk.pdf", b"%PDF-1.4\nnot really");
@@ -175,12 +175,12 @@ fn bad_files_are_errors() {
     let mut pages = Pages::new(None);
     assert!(matches!(pages.count(&dir.0.join("missing.pdf")), Answer::Error(Code::Read, _)));
     let junk = dir.file("junk.pdf", b"this is not a PDF at all");
-    assert!(matches!(pages.render(&junk, 0, 100, &[]), Answer::Error(Code::Open, _)));
+    assert!(matches!(pages.render(&junk, 0, 100, None), Answer::Error(Code::Open, _)));
     let mut cut = three_pages();
     cut.truncate(cut.len() / 3);
     let cut = dir.file("cut.pdf", &cut);
     // Either opened as far as it goes or refused, never a panic.
-    let a = pages.render(&cut, 0, 100, &[]);
+    let a = pages.render(&cut, 0, 100, None);
     assert!(!matches!(a, Answer::Error(Code::Panic, _)), "{a:?}");
 }
 
@@ -190,8 +190,8 @@ fn odd_page_sizes() {
     let mut pages = Pages::new(None);
     // A huge page is drawn at the size asked; a very long one keeps one pixel of width.
     let huge = dir.file("huge.pdf", &make_pdf(&[Page(14400.0, 14400.0, 0, RED), Page(1.0, 14400.0, 0, BLUE)]));
-    assert_eq!(size(&pages.render(&huge, 0, 300, &[])), (300, 300));
-    assert_eq!(size(&pages.render(&huge, 1, 300, &[])), (1, 300));
+    assert_eq!(size(&pages.render(&huge, 0, 300, None)), (300, 300));
+    assert_eq!(size(&pages.render(&huge, 1, 300, None)), (1, 300));
     assert!(matches!(fit(0.0, 10.0, 100.0), Err(Answer::Error(Code::Size, _))));
     assert!(matches!(fit(f32::NAN, 10.0, 100.0), Err(Answer::Error(Code::Size, _))));
 }
@@ -281,7 +281,7 @@ fn room_is_made_before_hayro_opens_a_file_later() {
         assert_eq!(pages.count(f), Answer::Pages(3));
     }
     pages.open_without_engine(&files[2]);
-    assert_eq!(size(&pages.render(&files[2], 0, 200, &[])), (141, 200));
+    assert_eq!(size(&pages.render(&files[2], 0, 200, None)), (141, 200));
     assert_eq!(pages.open_files(), [files[1].as_path(), files[2].as_path()], "the oldest let go first");
     assert!(pages.held() <= 2 * len, "{} bytes held", pages.held());
     // The same through the sizes.
@@ -304,10 +304,10 @@ fn a_file_hayro_will_not_open_makes_room_once() {
         assert_eq!(pages.count(f), Answer::Pages(3));
     }
     pages.open_without_engine(&junk);
-    assert!(matches!(pages.render(&junk, 0, 200, &[]), Answer::Error(Code::Open, _)));
+    assert!(matches!(pages.render(&junk, 0, 200, None), Answer::Error(Code::Open, _)));
     assert_eq!(pages.open_files(), [files[1].as_path(), junk.as_path()], "room made for hayro's try");
     assert_eq!(pages.count(&files[0]), Answer::Pages(3));
-    assert!(matches!(pages.render(&junk, 1, 200, &[]), Answer::Error(Code::Open, _)));
+    assert!(matches!(pages.render(&junk, 1, 200, None), Answer::Error(Code::Open, _)));
     assert_eq!(pages.open_files(), [files[1].as_path(), files[0].as_path(), junk.as_path()], "tried once already");
     // The same through the sizes.
     assert_eq!(pages.sizes(&junk), Answer::Sizes(Vec::new()));
@@ -320,7 +320,7 @@ fn requests_are_read() {
     let mut next = || protocol::read_request(&mut input);
     assert_eq!(next(), Some(Ok(Request::Pages("a.pdf".into()))));
     // A line end inside the path is part of it.
-    assert_eq!(next(), Some(Ok(Request::Render { path: "b\nc d.pdf".into(), page: 2, max_side: 300, hidden: Vec::new() })));
+    assert_eq!(next(), Some(Ok(Request::Render { path: "b\nc d.pdf".into(), page: 2, max_side: 300, hidden: None })));
     assert_eq!(next(), Some(Ok(Request::Sizes("s.pdf".into()))));
     assert!(matches!(next(), Some(Err(_))));
     assert!(matches!(next(), Some(Err(_))));
@@ -372,7 +372,7 @@ fn a_panic_is_an_answer() {
     assert_eq!(a, Answer::Error(Code::Panic, "page 7".into()));
     assert_eq!(answer(&mut pages, request()), Answer::Pages(3), "the engine goes on");
     // A folder cannot be read as a file: an error, not a panic.
-    let a = answer(&mut pages, Ok(Request::Render { path: "/".into(), page: 0, max_side: 10, hidden: Vec::new() }));
+    let a = answer(&mut pages, Ok(Request::Render { path: "/".into(), page: 0, max_side: 10, hidden: None }));
     assert!(matches!(a, Answer::Error(Code::Read, _)), "{a:?}");
     assert!(matches!(answer(&mut pages, Err("x".into())), Answer::Error(Code::Request, _)));
 }
