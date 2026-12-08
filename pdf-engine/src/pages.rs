@@ -2,6 +2,7 @@
 //! draw the page (or is not there). The last files opened stay open, so the pages of the one in
 //! the viewer do not read it again.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -17,9 +18,11 @@ use crate::text::Kept;
 /// The longest side of a page drawn, whatever is asked (as EyeCanSee's `decode::MAX_SIDE`).
 pub const MAX_SIDE: u32 = 8192;
 /// The largest file opened: it is read whole into memory.
-const MAX_FILE: u64 = 1 << 30;
+pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// Files kept open.
 const KEPT: usize = 3;
+/// What the engine says of a path that is not a file.
+const NOT_A_FILE: &str = "not a file";
 
 /// A file, as it was when opened: a file changed since is opened again.
 #[derive(Clone, PartialEq)]
@@ -121,6 +124,10 @@ impl Pages {
     /// The file at `path`, opened now or kept from before (moved to the end of `open`).
     pub(crate) fn doc(&mut self, path: &Path) -> Result<&mut Doc, Answer> {
         let meta = std::fs::metadata(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
+        // A device or a FIFO (also through a link) says no length: not read (`read_file`).
+        if !meta.is_file() {
+            return Err(Answer::Error(Code::Read, NOT_A_FILE.into()));
+        }
         if meta.len() > MAX_FILE {
             return Err(Answer::Error(Code::Size, format!("{} bytes", meta.len())));
         }
@@ -139,7 +146,7 @@ impl Pages {
     }
 
     fn open_doc(&self, key: Key) -> Result<Doc, Answer> {
-        let data = std::fs::read(&key.path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
+        let data = read_file(&key.path, MAX_FILE)?;
         let mut first = None;
         if let Some(p) = self.pdfium {
             match p.load_pdf_from_byte_vec(data, None) {
@@ -165,8 +172,24 @@ impl Pages {
     }
 }
 
+/// The bytes of the file at `path`, at most `most`: past them (a file grown since it was measured)
+/// a `Code::Size` error. What is not a file (a device, a FIFO, also through a link) is not opened:
+/// a device may never end, a FIFO with no one writing waits for ever, already to be opened.
+pub(crate) fn read_file(path: &Path, most: u64) -> Result<Vec<u8>, Answer> {
+    let read = |e: std::io::Error| Answer::Error(Code::Read, e.to_string());
+    if !std::fs::metadata(path).map_err(read)?.is_file() {
+        return Err(Answer::Error(Code::Read, NOT_A_FILE.into()));
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(most.saturating_add(1)).read_to_end(&mut data)).map_err(read)?;
+    if data.len() as u64 > most {
+        return Err(Answer::Error(Code::Size, format!("over {most} bytes")));
+    }
+    Ok(data)
+}
+
 fn open_hayro(path: &Path) -> Result<Pdf, Answer> {
-    let data = std::fs::read(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
+    let data = read_file(path, MAX_FILE)?;
     Pdf::new(data).map_err(|e| match e {
         LoadPdfError::Decryption(hayro::hayro_syntax::DecryptionError::PasswordProtected) => Answer::Error(Code::Password, String::new()),
         e => Answer::Error(Code::Open, format!("hayro: {e:?}")),

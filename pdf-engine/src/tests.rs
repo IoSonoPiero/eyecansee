@@ -206,6 +206,42 @@ fn a_changed_file_is_read_again() {
     assert_eq!(pages.count(&pdf), Answer::Pages(1));
 }
 
+/// A "PDF" that is not a file (a FIFO here; a link to a device alike) is refused at once, not
+/// read: with no one writing, reading it would wait for ever, and a device may never end.
+#[cfg(unix)]
+#[test]
+fn what_is_not_a_file_is_not_read() {
+    let dir = Dir::new("not-a-file");
+    let fifo = dir.0.join("fifo.pdf");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    let reader = std::thread::spawn(move || {
+        let _ = tx.send(Pages::new(None).count(&path));
+    });
+    let got = rx.recv_timeout(Duration::from_secs(2));
+    // Lets a reader waiting go, as many times as it opens the FIFO again: opened for writing (not
+    // waiting for a reader, O_NONBLOCK) and closed, the FIFO ends.
+    while !reader.is_finished() {
+        use std::os::unix::fs::OpenOptionsExt;
+        drop(std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(&fifo));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    reader.join().unwrap();
+    let got = got.expect("the FIFO read: still waiting after 2 s");
+    assert!(matches!(got, Answer::Error(Code::Read, _)), "{got:?}");
+}
+
+/// A file read whole has a ceiling, also when it grows after it was measured.
+#[test]
+fn a_file_is_read_up_to_a_ceiling() {
+    let dir = Dir::new("ceiling");
+    let pdf = dir.file("a.pdf", &three_pages());
+    let len = std::fs::metadata(&pdf).unwrap().len();
+    assert_eq!(pages::read_file(&pdf, len).map(|b| b.len() as u64), Ok(len));
+    assert!(matches!(pages::read_file(&pdf, len - 1), Err(Answer::Error(Code::Size, _))));
+}
+
 #[test]
 fn requests_are_read() {
     let mut input: &[u8] = b"pages 5\na.pdfrender 2 300 9\nb\nc d.pdfsizes 5\ns.pdfrender x 3 1\nzpages 99999999\n";

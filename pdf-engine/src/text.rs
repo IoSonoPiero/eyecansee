@@ -231,7 +231,7 @@ pub fn copy_allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> bool {
     if matches!(doc.permissions().security_handler_revision(), Ok(PdfSecurityHandlerRevision::Unprotected)) {
         return true;
     }
-    let Ok(data) = std::fs::read(path) else { return true };
+    let Ok(data) = crate::pages::read_file(path, crate::pages::MAX_FILE) else { return true };
     let b = lib.bindings();
     // SAFETY: `data` lives until after the document is closed; a document not opened (null) is
     // not used.
