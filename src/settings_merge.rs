@@ -25,26 +25,21 @@ pub(crate) fn remember(path: &Path, values: Value) {
     }
 }
 
-/// `keys` taken as changed by this window, so its next save writes them: at exit, the folder and
-/// the size of the last window closed are the ones remembered (Piero, 7/12).
-pub(crate) fn as_changed(path: &Path, keys: &[&str]) {
-    let mut base = BASE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, Value::Object(values))) = base.iter_mut().find(|(p, _)| p == path) {
-        for key in keys {
-            values.remove(*key);
-        }
-    }
-}
-
 fn base_of(path: &Path) -> Option<Value> {
     let base = BASE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     base.iter().find(|(p, _)| p == path).map(|(_, v)| v.clone())
 }
 
 /// The text to write over `path` for the settings `mine`, read and merged with the file as it is
-/// now (`merged`); the caller writes it, then calls `remember` with `mine`.
-pub(crate) fn text_for(path: &Path, mine: &Value) -> Option<String> {
-    serde_json::to_string_pretty(&merged(mine, base_of(path).as_ref(), read(path).as_ref())).ok()
+/// now (`merged`); the caller writes it, then calls `remember` with `mine`. The keys `written` are
+/// taken as changed by this window, so they are written: at exit, the folder and the size of the
+/// last window closed are the ones remembered (Piero, 7/12).
+pub(crate) fn text_for(path: &Path, mine: &Value, written: &[&str]) -> Option<String> {
+    let mut base = base_of(path);
+    if let Some(Value::Object(values)) = &mut base {
+        values.retain(|key, _| !written.contains(&key.as_str()));
+    }
+    serde_json::to_string_pretty(&merged(mine, base.as_ref(), read(path).as_ref())).ok()
 }
 
 /// What `path` holds now, as JSON.

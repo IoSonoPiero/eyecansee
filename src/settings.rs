@@ -528,28 +528,31 @@ impl Settings {
     }
 
     pub(crate) fn save_at_exit_to(&self, path: &Path) {
-        crate::settings_merge::as_changed(path, &["last_location", "window_size", "window_maximized"]);
-        self.save_to(path);
+        self.save_in_turn(path, next_turn(), &["last_location", "window_size", "window_maximized"]);
     }
 
     /// `save` to a given file.
     pub(crate) fn save_to(&self, path: &Path) {
-        self.save_in_turn(path, next_turn());
+        self.save_in_turn(path, next_turn(), &[]);
     }
 
     /// `save_to` for the saves on their own (`save_when_moved`): it does not wait for the disk.
     pub(crate) fn save_soon_to(&self, path: &Path) -> std::thread::JoinHandle<()> {
         let (copy, path, turn) = (self.clone(), path.to_path_buf(), next_turn());
-        crate::logging::spawn_named("settings-save", move || copy.save_in_turn(&path, turn))
+        crate::logging::spawn_named("settings-save", move || copy.save_in_turn(&path, turn, &[]))
     }
 
     /// `save_to` with the turn taken when the settings were copied: one at a time, and one taken
-    /// before the last written to `path` is not written over it.
-    fn save_in_turn(&self, path: &Path, turn: u64) {
+    /// before the last written to `path` is not written over it. `written`: keys written also
+    /// when this window never changed them (`settings_merge::text_for`), decided in its turn: a
+    /// save it waited for does not undo them (audit 8/12 A8.4).
+    fn save_in_turn(&self, path: &Path, turn: u64, written: &[&str]) {
         if self.not_read {
             log!("settings: not saved, {path:?} could not be read at the start");
             return;
         }
+        #[cfg(test)]
+        tests::waiting_for_the_turn(path);
         let mut saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match saving.iter_mut().find(|(p, _)| p == path) {
             Some((_, last)) if *last > turn => {
@@ -564,7 +567,7 @@ impl Settings {
         // One window at a time reads, merges and writes (#130).
         let _lock = crate::settings_merge::lock(path);
         let Ok(mine) = serde_json::to_value(self) else { return };
-        let Some(text) = crate::settings_merge::text_for(path, &mine) else { return };
+        let Some(text) = crate::settings_merge::text_for(path, &mine, written) else { return };
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         // On the disk before it replaces the old file: after a power cut the renamed file could
         // otherwise be empty on some file systems.
@@ -845,8 +848,8 @@ mod tests {
         let dir = test_dir("turns");
         let path = dir.join("settings.json");
         let (older, newer) = (next_turn(), next_turn());
-        Settings { video_volume: 2, ..Settings::default() }.save_in_turn(&path, newer);
-        Settings { video_volume: 1, ..Settings::default() }.save_in_turn(&path, older);
+        Settings { video_volume: 2, ..Settings::default() }.save_in_turn(&path, newer, &[]);
+        Settings { video_volume: 1, ..Settings::default() }.save_in_turn(&path, older, &[]);
         let saved = Settings::load_from(&path).video_volume;
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(saved, 2);
@@ -1007,6 +1010,50 @@ mod tests {
         let of_one = Bookmark { name: String::new(), address: "/one/".into() };
         assert_eq!(after_add, [first, of_two.clone(), of_one.clone()], "window 1's bookmark lost");
         assert_eq!(after_remove, [of_two, of_one], "window 1's bookmark lost at a removal");
+    }
+
+    /// The saves of the tests waiting for their turn (`save_in_turn`), for each file: told when
+    /// they are about to wait.
+    static WAITING: std::sync::Mutex<Vec<(PathBuf, std::sync::mpsc::Sender<()>)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn waiting_for_the_turn(path: &Path) {
+        let waiting = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (_, tx) in waiting.iter().filter(|(p, _)| p == path) {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Audit 8/12 A8.4: the window closes while a save on its own (a folder just opened) is still
+    /// writing. The closing save waits for it; that save, ending, takes the file to hold what it
+    /// wrote. The folder and the size of the window closing are written all the same, not the
+    /// other window's.
+    #[test]
+    fn the_last_window_closed_is_remembered_after_a_save_on_its_own() {
+        let dir = test_dir("last-closed-busy");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings { window_size: Some([800.0, 600.0]), last_location: Some("/one/".into()), ..Settings::default() }.save_to(&path);
+        let one = Settings::load_from(&path);
+        let mut other: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        other["window_size"] = serde_json::json!([1000.0, 700.0]);
+        other["last_location"] = serde_json::json!("/two/");
+        std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((path.clone(), tx));
+        // The save on its own, still writing.
+        let busy = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let closing = {
+            let (one, path) = (one.clone(), path.clone());
+            std::thread::spawn(move || one.save_at_exit_to(&path))
+        };
+        rx.recv().unwrap();
+        // It ends: the file holds what it wrote, this window's folder and size.
+        crate::settings_merge::remember(&path, serde_json::to_value(&one).unwrap());
+        drop(busy);
+        closing.join().unwrap();
+        let now = Settings::load_from(&path);
+        WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _)| *p != path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((now.window_size, now.last_location.as_deref()), (Some([800.0, 600.0]), Some("/one/")));
     }
 
     /// "Servers saved in plain text" is said the first time only, and remembered at the next start.
