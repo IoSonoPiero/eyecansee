@@ -64,7 +64,13 @@ mod tests {
         drop(one);
         assert!(super::held(&path), "the other still holds it");
         drop(two);
-        assert!(!super::held(&path));
+        // Another test may start a process in this moment: until it runs its program, the child has
+        // a copy of the file, and with it the lock (flock), so the lock is let go a moment later.
+        let wait = crate::test_wait::Wait::new();
+        while super::held(&path) {
+            wait.check(|| "the lock let go once both dropped it".into());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let _ = std::fs::remove_file(&path);
     }
 }
