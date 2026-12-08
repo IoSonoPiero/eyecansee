@@ -251,13 +251,15 @@ impl Find {
     }
 
     /// The result shown changed: its page and its first box (in points), to bring into view; once.
+    /// A result whose boxes were all off its page (`got`) brings the top of its page (PV.6, audit
+    /// 8/12: Enter on it did not move the view).
     pub(crate) fn take_show(&mut self) -> Option<(u32, [f32; 4])> {
         let s = self.search.as_mut()?;
         if !std::mem::take(&mut s.show) {
             return None;
         }
         let (page, hit) = &s.hits[s.current?];
-        Some((*page, *hit.boxes.first()?))
+        Some((*page, hit.boxes.first().copied().unwrap_or_default()))
     }
 }
 

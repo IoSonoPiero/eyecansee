@@ -219,3 +219,22 @@ fn boxes_off_the_page_left_out() {
     assert_eq!(f.hits_on(0).map(|(h, _)| h.boxes.clone()).collect::<Vec<_>>(), [vec![[290.0, 50.0, 310.0, 66.0]]]);
     assert_eq!(f.take_show(), Some((0, [290.0, 50.0, 310.0, 66.0])));
 }
+
+/// A result whose boxes are all off its page is counted, and Enter on it brings the top of its
+/// page into view (PV.6, audit 8/12: the count changed, the view stayed still).
+#[test]
+fn a_result_without_boxes_brings_its_page() {
+    let mut f = Find::default();
+    f.open_on("a.pdf", 10);
+    f.typed("x", 0);
+    let ask = f.ask().unwrap();
+    let off = Hit { first: 0, count: 1, boxes: vec![[10.0, -199.0, 20.0, -183.0]] };
+    let pages = [FoundPage { page: 2, chars: 5, hits: vec![hit(4)] }, FoundPage { page: 6, chars: 5, hits: vec![off] }];
+    let block = FoundBlock { pages: (0..10).map(|p| pages.iter().find(|x| x.page == p).cloned().unwrap_or(FoundPage { page: p, chars: 5, hits: vec![] })).collect(), total: 10 };
+    f.got(&ask, &Ok(TextAnswer::Found(Some(block))), size);
+    assert_eq!(f.said(), Said::Count { n: 1, total: 2, searching: false });
+    assert_eq!(f.take_show().map(|(p, _)| p), Some(2));
+    f.step(1);
+    assert_eq!(f.said(), Said::Count { n: 2, total: 2, searching: false });
+    assert_eq!(f.take_show(), Some((6, [0.0; 4])), "the top of its page");
+}
