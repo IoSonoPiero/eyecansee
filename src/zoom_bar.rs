@@ -25,15 +25,24 @@ impl App {
     }
 }
 
+// Where − and + were drawn in the last pass, for the tests.
+#[cfg(test)]
+thread_local! {
+    static BUTTONS: std::cell::Cell<Option<[egui::Rect; 2]>> = const { std::cell::Cell::new(None) };
+}
+
 /// −, the percentage, the slider and + (#152), as in Paint, Paint.NET, Windows Photos and Word:
 /// at the right of a status bar drawn from the right, beside Keys.
 pub(crate) fn group(ui: &mut egui::Ui, i18n: &I18n, salt: &str, shown: f32, range: [f32; 2]) -> Option<Ask> {
     let ctx = ui.ctx().clone();
     let white = |icon| crate::icons::on_bar(&ctx, icon, 16.0);
     let hint = |id: &str, key: &str| format!("{} ({key})", i18n.t(id));
-    let zoom_in = ui.add(white(crate::icons::Line::ZoomIn)).on_hover_text(hint("edit-zoom-in", "+")).clicked();
+    let zoom_in = ui.add(white(crate::icons::Line::ZoomIn)).on_hover_text(hint("edit-zoom-in", "+"));
     let asked = controls(ui, i18n, salt, shown, range).map(Ask::To);
-    let zoom_out = ui.add(white(crate::icons::Line::ZoomOut)).on_hover_text(hint("edit-zoom-out", "−")).clicked();
+    let zoom_out = ui.add(white(crate::icons::Line::ZoomOut)).on_hover_text(hint("edit-zoom-out", "−"));
+    #[cfg(test)]
+    BUTTONS.with(|b| b.set(Some([zoom_out.rect, zoom_in.rect])));
+    let (zoom_in, zoom_out) = (zoom_in.clicked(), zoom_out.clicked());
     match () {
         _ if zoom_in => Some(Ask::In),
         _ if zoom_out => Some(Ask::Out),
@@ -155,6 +164,52 @@ mod tests {
         click(&ctx, at, &mut draw);
         frame(&ctx, Vec::new(), &mut draw);
         assert!(!slider_focused(&ctx), "after a click the slider kept the keyboard");
+    }
+
+    /// PDF39: the zoom of the status bar works on the pages of a PDF as on a picture (− and +, the
+    /// percentage typed), beside the page's controls; the whole app without a screen with the
+    /// stand-in engine.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_zoom_of_a_pdf_in_the_status_bar() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        use crate::pdf::fake;
+        if own_folder_with("zoom_bar::tests::the_zoom_of_a_pdf_in_the_status_bar", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-zoom-bar", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(5, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.i18n = I18n::new("en");
+        h.app.activate(1);
+        let b = h.app.files()[1].path.clone();
+        h.until(|a| a.pdf_status(&b).is_some(), "the PDF shown");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let zoom = |h: &Harness| h.app.pdf.places.get(&b).map_or(1.0, |p| p.zoom.unwrap_or(h.app.zoom_shown));
+        let start = h.app.zoom_shown;
+        assert!(h.painted.iter().any(|(t, _)| t.contains("/ 5")), "the page's controls beside the zoom");
+        let [out, zoom_in] = BUTTONS.with(|b| b.get()).expect("− and + in the status bar");
+        h.click(zoom_in.center());
+        h.frame(Vec::new());
+        assert!((zoom(&h) - start * 1.5).abs() < 0.01, "+: {} from {start}", zoom(&h));
+        assert!((h.app.zoom_shown - zoom(&h)).abs() < 0.01, "the bar says another zoom");
+        h.click(out.center());
+        h.frame(Vec::new());
+        h.click(out.center());
+        h.frame(Vec::new());
+        assert!(zoom(&h) < start * 1.5 - 0.01, "−: {}", zoom(&h));
+        // Typed over the percentage, which a click selects: 200%.
+        let field = h.painted.iter().find(|(t, _)| t.ends_with('%')).map(|(_, r)| *r).expect("the percentage");
+        h.click(field.center());
+        h.frame(Vec::new());
+        h.frame(vec![egui::Event::Text("200".into())]);
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert!((zoom(&h) - 2.0).abs() < 0.01, "200% typed: {}", zoom(&h));
+        assert_eq!(h.app.viewing, Some(1), "the viewer left");
     }
 
     /// The rectangle of the slider drawn last (`SLIDER_ID`).
