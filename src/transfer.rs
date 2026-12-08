@@ -19,6 +19,8 @@ mod free_taken;
 mod kept_inside;
 #[cfg(test)]
 mod move_told;
+#[cfg(test)]
+mod mt42_live;
 mod names;
 mod originals;
 mod progress;

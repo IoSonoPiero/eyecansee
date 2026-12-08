@@ -50,6 +50,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `dt_pasted_on_a_phone_live` (src/transfer/dated_phone.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mt42_cancel_to_phone_live` (src/transfer/mt42_live.rs): needs the phone, EYECANSEE_MTP=<serial> MT42_SIZE=<bytes>
 - `closing_a_phone_read_live` (src/video_read.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_big_file_across_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `mtp_cancel_while_reading_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
