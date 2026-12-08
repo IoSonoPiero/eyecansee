@@ -103,6 +103,10 @@ impl App {
                 }
                 #[cfg(feature = "pdf")]
                 Msg::Pdf(got) => self.on_pdf_read(ctx, got),
+                #[cfg(feature = "print")]
+                Msg::PrintPreparing(n) => self.on_print_preparing(n),
+                #[cfg(feature = "print")]
+                Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
                 Msg::Motion(path, video) => {
                     self.motion.read.insert(path, video);

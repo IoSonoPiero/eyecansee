@@ -73,6 +73,12 @@ pub enum Msg {
     /// A PDF read for the viewer, or one of its pages (#396).
     #[cfg(feature = "pdf")]
     Pdf(crate::pdf::Got),
+    /// The print window closed with this many pages to print, being made (#385).
+    #[cfg(feature = "print")]
+    PrintPreparing(usize),
+    /// How a print went (#385).
+    #[cfg(feature = "print")]
+    Printed(crate::print::Outcome),
     /// The subtitle files beside a video on a phone or a server, copied for its player (#193):
     /// the video's path, the copies with what their names say.
     Subtitles(String, Vec<(std::path::PathBuf, crate::subtitle_files::Beside)>),

@@ -118,7 +118,7 @@ impl App {
     /// The rows of the list `id`, the double click as chosen in the Options (#349).
     fn list_rows(&self, id: &str) -> Vec<(String, String)> {
         let double = self.i18n.t(double_keys(self.settings.double_click_full));
-        let text = self.i18n.t_args(id, &[("double", &double)]);
+        let text = self.i18n.t_args(with_print(id), &[("double", &double)]);
         // Not while the file is still read (or could not be shown): nothing there to click (DC of 28/11).
         let clicks = self.viewing.is_none_or(|i| self.viewer_clickable(i));
         key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).map(|(k, w)| (k.to_string(), w.to_string())).collect()
@@ -160,6 +160,20 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
         _ if crate::decode::is_pdf(path) => "hint-pdf",
         _ if sphere => "hint-pano",
         _ => "hint-image",
+    }
+}
+
+/// The list `id` with Ctrl + P where printing is built in (#385, feature `print`): the image's, the
+/// 360° panorama's and the grid's images. Without it, the list as it is.
+fn with_print(id: &str) -> &str {
+    if !cfg!(feature = "print") {
+        return id;
+    }
+    match id {
+        "hint-image" => "hint-image-print",
+        "hint-pano" => "hint-pano-print",
+        "hint-grid-images" => "hint-grid-images-print",
+        _ => id,
     }
 }
 
@@ -253,6 +267,27 @@ fn key_rows(text: &str) -> Vec<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    /// #385: with printing built in, Ctrl + P after Save and Save as in the viewer's image and
+    /// panorama, after Convert among the grid's images; the rest of each list as it is, in both
+    /// languages. Without it, no Ctrl + P at all.
+    #[test]
+    fn ctrl_p_only_with_printing() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let print = if lang == "en" { "print" } else { "stampa" };
+            for id in ["hint-image", "hint-pano", "hint-grid-images"] {
+                let rows = |id: &str| super::key_rows(&i18n.t_args(id, &[("double", "x")])).into_iter().map(|(k, w)| (k.to_string(), w.to_string())).collect::<Vec<_>>();
+                let mut want = rows(id);
+                let at = want.iter().position(|(k, _)| k.starts_with(if id == "hint-grid-images" { "Ctrl + B" } else { "Ctrl + S" })).unwrap() + 1;
+                want.insert(at, ("Ctrl + P".into(), print.into()));
+                assert_eq!(rows(&format!("{id}-print")), want, "{lang} {id}");
+                assert!(!rows(id).iter().any(|(k, _)| k == "Ctrl + P"), "{lang} {id}");
+                let shown = super::with_print(id);
+                assert_eq!(shown == id, !cfg!(feature = "print"), "{id}");
+            }
+        }
+    }
+
     /// Every key list of the viewers splits into rows, in both languages.
     #[test]
     fn key_rows_of_the_hints() {
@@ -452,8 +487,16 @@ mod tests {
                     let [moving, select, files, images, other] = ["Spostarsi", "Selezionare e cercare", "File", "Immagini", "Altro"].map(|t| at(&h, t).unwrap_or_else(|| panic!("{size:?}: the title {t} not drawn")));
                     // The drawn letters, not their boxes: a pixel or two apart.
                     let same = |a: egui::Pos2, b: egui::Pos2| (a.x - b.x).abs() < 3.0;
-                    assert!(same(moving, select) && same(files, images) && same(files, other) && moving.x + 100.0 < files.x, "{size:?}: the groups not in their columns: {:?}", [moving, select, files, images, other]);
-                    assert!(moving.y < select.y && files.y < images.y && images.y < other.y, "{size:?}: the groups not in their order");
+                    // With printing built in (#385) Ctrl + P makes Images a row longer: Files goes
+                    // to the first column, under Selecting, for the two to be as tall.
+                    let columns = if cfg!(feature = "print") {
+                        same(moving, select) && same(moving, files) && same(images, other) && moving.x + 100.0 < images.x
+                    } else {
+                        same(moving, select) && same(files, images) && same(files, other) && moving.x + 100.0 < files.x
+                    };
+                    assert!(columns, "{size:?}: the groups not in their columns: {:?}", [moving, select, files, images, other]);
+                    assert!(moving.y < select.y && (cfg!(feature = "print") || files.y < images.y) && images.y < other.y, "{size:?}: the groups not in their order");
+                    assert!(!cfg!(feature = "print") || select.y < files.y, "{size:?}: the groups not in their order");
                 }
             }
             // The pointer away: the list goes, and comes back whole the next time.
@@ -673,7 +716,8 @@ mod tests {
     fn screen_lists() -> Vec<&'static str> {
         let now = ["hint-address", "hint-pdf-find", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
         let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
-        ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !now.contains(id) && *id != "hint-edit-common").collect()
+        // The lists with Ctrl + P (#385) are texts of the lists above, not lists of their own.
+        ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !id.ends_with("-print") && !now.contains(id) && *id != "hint-edit-common").collect()
     }
 
     /// AD of 6/12, the Options open over the viewer: under "Now" the viewer's keys came with no

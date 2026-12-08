@@ -99,6 +99,9 @@ pub(crate) enum Act {
     EditPaste(Option<std::sync::Arc<eframe::egui::ColorImage>>),
     /// The turned image saved over the original (after a confirmation).
     Save,
+    /// File > Print…, Ctrl + P (#385): the image in the viewer, or the images chosen in the grid.
+    #[cfg(feature = "print")]
+    Print,
     /// Puts back from the trash an item, or everything if it is a trash folder (`None` = selected).
     Restore(Option<String>),
     Copy(Option<String>),
@@ -213,13 +216,18 @@ impl Act {
         match self {
             Act::Convert(_) => Some("menu-save-copy-about"),
             Act::Batch(_) => Some("menu-batch-about"),
+            #[cfg(feature = "print")]
+            Act::Print => Some("menu-print-about"),
             _ => None,
         }
     }
 }
 
 /// The texts `Act::about` names, translated, for the menus drawn this frame.
-pub(crate) const ABOUT: [&str; 2] = ["menu-save-copy-about", "menu-batch-about"];
+#[cfg(not(feature = "print"))]
+pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about"];
+#[cfg(feature = "print")]
+pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about", "menu-print-about"];
 
 impl App {
     pub(crate) fn global_keys(&mut self, ctx: &egui::Context) {
@@ -236,6 +244,11 @@ impl App {
         // Ctrl+E, as Photos on Windows: Edit image.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E)) && !ctx.egui_wants_keyboard_input() && self.can_edit(None) && !self.chosen_in_trash() {
             self.open_editor(None, crate::edit_page::Tool::Select);
+        }
+        // Ctrl+P: File > Print… (#385).
+        #[cfg(feature = "print")]
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::P)) && !ctx.egui_wants_keyboard_input() {
+            self.ask_print(ctx);
         }
         self.bookmark_keys(ctx);
         self.turn_keys(ctx);
@@ -334,11 +347,7 @@ impl App {
             Act::DesktopIcon => self.desktop_icon(),
             Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
             Act::SelectAll => self.select_all(),
-            Act::RotateSaveAs => {
-                if let Some(w) = &mut self.editor {
-                    w.save_as = true;
-                }
-            }
+            Act::RotateSaveAs => self.editor.iter_mut().for_each(|w| w.save_as = true),
             Act::Delete(path, permanent) => self.ask_delete(path, permanent),
             Act::Rename(path) => self.ask_rename(path),
             Act::NewFolder(dir) => self.ask_new_folder(dir),
@@ -364,6 +373,8 @@ impl App {
             Act::EditCut => self.edit_cut(ctx),
             Act::EditPaste(img) => self.edit_paste(ctx, img),
             Act::Save => self.ask_save(),
+            #[cfg(feature = "print")]
+            Act::Print => self.ask_print(ctx),
             Act::Submenu(_) | Act::Off(_) => {}
             Act::Restore(path) => self.ask_restore(path),
             Act::UndoFiles => self.undo_files(ctx),

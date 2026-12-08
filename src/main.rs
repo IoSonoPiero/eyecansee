@@ -231,6 +231,8 @@ mod pdf_text;
 mod pdf_view;
 mod presets;
 #[cfg(feature = "print")]
+mod print;
+#[cfg(feature = "print")]
 mod print_layout;
 mod proc_lock;
 mod process_end;
@@ -572,6 +574,9 @@ struct App {
     /// PDFs read for the viewer, with the page shown of each (#396).
     #[cfg(feature = "pdf")]
     pdf: pdf_view::State,
+    /// File > Print… (#385): the question before many images, the print under way.
+    #[cfg(feature = "print")]
+    print: print::State,
     /// Videos of Motion Photos, played in the viewer.
     motion: motion_view::State,
     /// 360° panoramas, shown as a sphere in the viewer (#188).

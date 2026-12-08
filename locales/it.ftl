@@ -1330,6 +1330,10 @@ hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la s
 hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: toglie i selezionati dalla copia | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
 hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+# With printing built in (#385, feature `print`): the lists above with Ctrl + P.
+hint-image-print = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Ctrl + P: stampa | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-pano-print = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Ctrl + P: stampa | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 hint-grid-other = Ctrl + Maiusc + D: segnalibri | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
 hint-dup = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte) | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
 hint-video = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se il video non ne ha) | Punto, virgola: un fotogramma avanti, indietro | Maiusc + virgola, punto: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: toglie e rimette l'audio | V: mostra e nasconde i sottotitoli | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
@@ -1908,6 +1912,9 @@ key-save = Ctrl + S
 menu-save-copy = Salva come…
 menu-save-frame = Salva il fotogramma come…
 key-save-copy = Ctrl + Maiusc + S
+# Printing (#385, feature `print`).
+menu-print = Stampa…
+key-print = Ctrl + P
 save-confirm-trash = Salvare le modifiche sopra **{ $name }**?
 
     L'originale va **nel cestino**.
@@ -2283,6 +2290,7 @@ dup-none = Nessun duplicato in questa cartella.
 menu-batch = Converti…
 menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
 menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
+menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, una per foglio, così come le vedi: con la rotazione mostrata. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
@@ -2924,4 +2932,29 @@ pdf-ctx-select-all = Seleziona tutto il testo
 pdf-select-all-busy = { $pages ->
     [one] Raccolgo il testo di 1 pagina…
    *[other] Raccolgo il testo di { $pages } pagine…
+}
+
+# Printing (#385, feature `print`): the messages.
+print-off = Solo per le immagini: quella aperta nel visore, o quelle selezionate nella griglia
+print-off-editor = Chiudi l'editor per stampare: l'immagine con le modifiche si stampa dopo averla salvata
+print-no-portal = Questo desktop non offre la stampa: EyeCanSee stampa con la finestra di stampa del sistema, che qui manca.
+print-no-printer = In Windows non è installata nessuna stampante.
+print-nothing = Nessuna immagine da stampare: seleziona una o più immagini nella griglia.
+print-skipped = { $n ->
+    [one] 1 file lasciato fuori: si stampano solo le immagini.
+   *[other] { $n } file lasciati fuori: si stampano solo le immagini.
+}
+print-many-confirm = Stampare { $n } immagini, una per foglio?
+status-preparing-print = { $n ->
+    [one] Preparo la pagina…
+   *[other] Preparo { $n } pagine…
+}
+status-printed = { $n ->
+    [one] Mandata alla stampante.
+   *[other] { $n } pagine mandate alla stampante.
+}
+print-failed = Impossibile stampare: { $detail }
+print-unreadable = { $n ->
+    [one] 1 immagine non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini non si sono potute leggere e non sono state stampate.
 }

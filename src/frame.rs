@@ -82,6 +82,11 @@ impl App {
                 self.viewer_keys(ctx);
             }
         }
+        // Ctrl+P in the editor, which has no File menu: why it does not print there (#385).
+        #[cfg(feature = "print")]
+        if self.editor.is_some() && !self.asking() && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
+            self.ask_print(ctx);
+        }
         if let Some(current) = self.viewing {
             self.prefetch_full(current);
         }
@@ -273,6 +278,8 @@ impl App {
         self.jobs_report_window(ctx);
         self.kept_window(ctx);
         self.kiod_window(ctx);
+        #[cfg(feature = "print")]
+        self.print_window(ctx);
         self.host_window(ctx);
         self.address_window(ctx);
         self.server_manager_window(ctx);

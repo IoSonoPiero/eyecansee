@@ -1317,6 +1317,10 @@ hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selecti
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: take the selected out of the copy | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
 hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
+# With printing built in (#385, feature `print`): the lists above with Ctrl + P.
+hint-image-print = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | Ctrl + P: print | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-pano-print = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat photo | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | Ctrl + P: print | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
+hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
 hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on an image: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
 hint-video = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | Full stop, comma: one frame forward, back | Shift + comma, full stop: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio on and off | V: subtitles on and off | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as an image | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
@@ -1895,6 +1899,9 @@ key-save = Ctrl + S
 menu-save-copy = Save as…
 menu-save-frame = Save frame as…
 key-save-copy = Ctrl + Shift + S
+# Printing (#385, feature `print`).
+menu-print = Print…
+key-print = Ctrl + P
 save-confirm-trash = Save the changes over **{ $name }**?
 
     The original goes **to the trash**.
@@ -2270,6 +2277,7 @@ dup-none = No duplicates in this folder.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
+menu-print-about = The image open in the viewer, or the images selected in the grid, one a page, as you see them: with the rotation shown. The system's print window chooses the printer, the paper and the copies.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -2911,4 +2919,29 @@ pdf-ctx-select-all = Select all the text
 pdf-select-all-busy = { $pages ->
     [one] Gathering the text of 1 page…
    *[other] Gathering the text of { $pages } pages…
+}
+
+# Printing (#385, feature `print`): the messages.
+print-off = Only for images: the one open in the viewer, or those selected in the grid
+print-off-editor = Close the editor to print: the image with its changes can be printed after saving it
+print-no-portal = This desktop does not offer printing: EyeCanSee prints through the system's print window, which is missing here.
+print-no-printer = No printer is installed in Windows.
+print-nothing = No image to print: select one or more images in the grid.
+print-skipped = { $n ->
+    [one] 1 file left out: only images are printed.
+   *[other] { $n } files left out: only images are printed.
+}
+print-many-confirm = Print { $n } images, one a page?
+status-preparing-print = { $n ->
+    [one] Preparing the page…
+   *[other] Preparing { $n } pages…
+}
+status-printed = { $n ->
+    [one] Sent to the printer.
+   *[other] { $n } pages sent to the printer.
+}
+print-failed = Cannot print: { $detail }
+print-unreadable = { $n ->
+    [one] 1 image could not be read and was not printed.
+   *[other] { $n } images could not be read and were not printed.
 }

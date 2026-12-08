@@ -158,6 +158,14 @@ impl App {
         }
     }
 
+    /// The frame or page the viewer shows of `path`, when it has more than one: what File >
+    /// Print… prints of it (#385).
+    #[cfg(feature = "print")]
+    pub(crate) fn frame_shown(&self, path: &str) -> Option<Arc<eframe::egui::ColorImage>> {
+        let shown = self.frames.shown.as_ref().filter(|s| s.path == path)?;
+        self.frames.read.get(path)?.image(shown.at)
+    }
+
     /// "Page 2 / 5" or "Frame 3 / 20" for the status bar, when `path` is the open image.
     /// For the status bar: the text ("frames-frame" or "frames-page"), the frame or page shown
     /// (from 1) and how many there are, to draw with `counter`.

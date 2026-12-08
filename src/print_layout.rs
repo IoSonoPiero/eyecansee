@@ -10,9 +10,6 @@
 //!
 //! The image's size is the one shown, after the rotation from its EXIF.
 
-// Nothing calls it yet: the print windows of Linux and Windows will. To be removed with them.
-#![allow(dead_code)]
-
 use crate::encode::density::{Density, Unit};
 
 pub const POINTS_PER_INCH: f64 = 72.0;

@@ -156,6 +156,8 @@ impl App {
             frames: Default::default(),
             #[cfg(feature = "pdf")]
             pdf: Default::default(),
+            #[cfg(feature = "print")]
+            print: Default::default(),
             motion: Default::default(),
             pano: Default::default(),
             duplicates: None,

@@ -26,8 +26,9 @@ test-copy = ["pdf", "print"]
 rpm = []
 # PDF pages (#396): the PDF engine add-on, its thumbnails and pages. Off in the public packages until it is finished.
 pdf = []
-# Printing images (#385): the layout on the sheet (src/print_layout.rs). Off in the public packages until it is finished.
-print = []
+# Printing images (#385): the layout on the sheet (src/print_layout.rs); on Linux the PDF handed to
+# the print portal (krilla). Off in the public packages until it is finished.
+print = ["dep:krilla"]
 
 [dependencies]
 # File > Open from clipboard (clip_open.rs): the image another program copied, read when the menu
@@ -181,6 +182,10 @@ wl-clipboard-rs = "0.9.4"
 raw-window-handle = "0.6.2"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# Printing (#385, feature `print`): the PDF of the pages handed to the desktop's print portal
+# (src/print/linux.rs), one image a page as a JPEG kept as it is. MIT OR Apache-2.0. Without its
+# text and fonts (`simple-text`): only images go in.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"], optional = true }
 
 # Functions longer than the limit in clippy.toml fail the check (check.yml runs clippy with -D warnings).
 [lints.clippy]

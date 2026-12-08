@@ -123,7 +123,8 @@ impl App {
         let drawing_off = self.drawings_off(drawing);
         entry(ui, act, drawing_off, item(starred(t("menu-export-drawings"), drawing != Some(false)), String::new()), Act::ExportDrawings(None));
         entry(ui, act, self.compare_off(&files), item(t("menu-compare"), String::new()), Act::Compare);
-        partial_note(ui, [model, drawing, saved].contains(&Some(false)), &self.i18n);
+        let printed = self.print_item(ui, act);
+        partial_note(ui, [model, drawing, saved, printed].contains(&Some(false)), &self.i18n);
         ui.separator();
         self.restore_item(ui, act);
         entry(ui, act, self.rename_off(), item(t("menu-rename"), "F2".into()), Act::Rename(None));
@@ -131,6 +132,20 @@ impl App {
         entry(ui, act, self.delete_off(), item(t("menu-delete-permanent"), t("key-shift-delete")), Act::Delete(None, true));
         ui.separator();
         entry(ui, act, None, item(t("menu-quit"), String::new()), Act::Quit);
+    }
+
+    /// File > Print… (#385), with how it fits the files chosen ("*"); nothing without printing.
+    #[cfg(feature = "print")]
+    fn print_item(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) -> Option<bool> {
+        let fit = self.print_fit();
+        let label = starred(self.i18n.t("menu-print"), fit != Some(false));
+        entry(ui, act, self.print_off(), item(label, self.i18n.t("key-print")), Act::Print);
+        fit
+    }
+
+    #[cfg(not(feature = "print"))]
+    fn print_item(&self, _ui: &mut egui::Ui, _act: &Cell<Option<Act>>) -> Option<bool> {
+        None
     }
 
     fn edit_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
