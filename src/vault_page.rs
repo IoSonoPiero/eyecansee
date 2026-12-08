@@ -216,6 +216,7 @@ impl App {
         ui.horizontal(|ui| {
             if ui.add_enabled(same && score >= STRONG, egui::Button::new(t("vault-save"))).clicked() {
                 f.error = servers::set_password(&first).err().map(|e| e.to_string());
+                f.master_set = f.error.is_none();
                 log!("master password set: {:?}", f.error);
                 f.master = Change::None;
                 return;

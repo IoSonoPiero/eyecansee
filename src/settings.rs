@@ -488,27 +488,48 @@ impl Settings {
         }
     }
 
-    /// "Servers saved in plain text" is said once, for all the windows (#130): true when it is to
-    /// be said now, and then it is taken as said and saved. Another window may have said it after
-    /// this one read the settings: the file says so.
+    /// "Servers saved in plain text" is said once, for all the windows (#130), and once again after
+    /// a master password is set (`plain_warning_again`): true when it is to be said now, and then
+    /// it is taken as said and saved. Another window may have said it, or set a master password,
+    /// after this one read the settings: the file says so.
     pub(crate) fn plain_warning_due(&mut self) -> bool {
         self.plain_warning_due_at(path().as_deref())
     }
 
     /// `plain_warning_due` with the settings in `path` (`None`: not saved).
     pub(crate) fn plain_warning_due_at(&mut self, path: Option<&Path>) -> bool {
-        if !self.servers_plain_warned && path.and_then(|p| crate::settings_merge::now(p, "servers_plain_warned")) == Some(serde_json::Value::Bool(true)) {
-            log!("settings: servers in plain text already said in another window");
-            self.servers_plain_warned = true;
+        // Said, or due again, in another window since this one read the settings (audit 8/12 SVA).
+        if let Some(serde_json::Value::Bool(said)) = path.and_then(|p| crate::settings_merge::now(p, "servers_plain_warned"))
+            && said != self.servers_plain_warned
+        {
+            log!("settings: servers in plain text said {said} in another window");
+            self.servers_plain_warned = said;
         }
         if self.servers_plain_warned {
             return false;
         }
-        self.servers_plain_warned = true;
-        if let Some(path) = path {
-            self.save_to(path);
-        }
+        self.plain_warned_at(path, true);
         true
+    }
+
+    /// A master password set (audit 8/12 SVA, Piero, 8/12): "Servers saved in plain text" is due
+    /// again, for all the windows, the first time servers are written in plain text again.
+    pub(crate) fn plain_warning_again(&mut self) {
+        self.plain_warning_again_at(path().as_deref());
+    }
+
+    /// `plain_warning_again` with the settings in `path` (`None`: not saved).
+    pub(crate) fn plain_warning_again_at(&mut self, path: Option<&Path>) {
+        self.plain_warned_at(path, false);
+    }
+
+    /// `servers_plain_warned` set and saved, written also when this window's value is the one it
+    /// read: another window may have changed it since.
+    fn plain_warned_at(&mut self, path: Option<&Path>, said: bool) {
+        self.servers_plain_warned = said;
+        if let Some(path) = path {
+            self.save_in_turn(path, next_turn(), &["servers_plain_warned"]);
+        }
     }
 
     /// Written to a temporary file, flushed to the disk and renamed: never a half-written file.
@@ -1084,6 +1105,49 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!said_again, "said again in this window");
         assert!(this.servers_plain_warned && now.servers_plain_warned);
+    }
+
+    /// Two windows in one test process share what each took the file to hold: this window's
+    /// back in place after the other one read or wrote.
+    fn this_window_again(this: &Settings, path: &Path) {
+        crate::settings_merge::remember(path, serde_json::to_value(this).unwrap());
+    }
+
+    /// Audit 8/12 SVA (Piero, 8/12): a master password set in another window makes "Servers saved
+    /// in plain text" due again in this one, which had already said it; a save of this window's
+    /// other settings does not undo that; said here, it is not due again at the next start.
+    #[test]
+    fn plain_servers_warned_again_after_a_master_password_set_elsewhere() {
+        let dir = test_dir("plain-again-other");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings::default().save_to(&path);
+        let mut this = Settings::load_from(&path);
+        assert!(this.plain_warning_due_at(Some(&path)), "not said the first time");
+        Settings::load_from(&path).plain_warning_again_at(Some(&path));
+        this_window_again(&this, &path);
+        this.wrap_around = true;
+        this.save_to(&path);
+        let due_here = this.plain_warning_due_at(Some(&path));
+        let due_at_restart = Settings::load_from(&path).plain_warning_due_at(Some(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(due_here, "not said again after a master password set in another window");
+        assert!(!due_at_restart, "said again at the next start");
+    }
+
+    /// Audit 8/12 SVA: the master password set in a window that never said "Servers saved in plain
+    /// text", after another window said it: due again, in every window.
+    #[test]
+    fn plain_servers_warned_again_after_a_master_password_set_here() {
+        let dir = test_dir("plain-again-here");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings::default().save_to(&path);
+        let mut this = Settings::load_from(&path);
+        assert!(Settings::load_from(&path).plain_warning_due_at(Some(&path)), "not said in the other window");
+        this_window_again(&this, &path);
+        this.plain_warning_again_at(Some(&path));
+        let due = Settings::load_from(&path).plain_warning_due_at(Some(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(due, "not said again after a master password set here");
     }
 
     /// Audit 1.16 (ED): a highlighter chosen at 40% on a first start (no settings.json), or after

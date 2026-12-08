@@ -93,6 +93,9 @@ impl App {
                 (close, connect) = self.server_buttons(ui, &mut f, close);
             }
         });
+        if std::mem::take(&mut f.master_set) {
+            self.settings.plain_warning_again();
+        }
         if f.servers != before {
             self.plain_servers_notice();
         }
@@ -398,6 +401,45 @@ mod tests {
         h.key(Key::Tab);
         h.key(Key::Enter);
         assert!(!crate::servers::encrypted(), "Tab and Enter did not remove the master password");
+    }
+
+    /// Audit 8/12 SVA (Piero, 8/12): "Servers saved in plain text" already said, a master password
+    /// set in the server manager makes it due again (also at the next start: the settings file
+    /// says so); the master password removed, the next save of a server in plain text says it,
+    /// once. It was said once in the life of the settings.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn plain_servers_said_again_after_a_master_password() {
+        if own_folder("server_manager::tests::plain_servers_said_again_after_a_master_password") {
+            return;
+        }
+        let mut h = manager("srv-plain-again");
+        assert!(h.app.settings.servers_plain_warned, "the warning not taken as said at the start");
+        let password = "Tramonto-viola-sul-Gran-Sasso-1976".to_string();
+        h.app.server_manager.as_mut().unwrap().master = Change::New { first: password.clone(), again: password };
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let at = button_at(&h, &h.app.i18n.t("vault-save"));
+        h.click(at);
+        assert!(crate::servers::encrypted() && form(&h).error.is_none(), "the master password not set: {:?}", form(&h).error);
+        let file = crate::settings_merge::now(&crate::settings::config_path("settings.json").unwrap(), "servers_plain_warned");
+        assert_eq!(file, Some(serde_json::Value::Bool(false)), "the settings file does not say the warning is due again");
+        crate::servers::remove_password().unwrap();
+        let save = |h: &mut Harness, name: &str| {
+            h.app.notice = None;
+            h.app.server_manager.as_mut().unwrap().name = name.into();
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            h.frame(Vec::new());
+            let at = button_at(h, &h.app.i18n.t("srv-save"));
+            h.click(at);
+            assert_eq!(form(h).servers[0].name, name, "not saved");
+            h.app.notice.as_ref().map(|n| n.title.clone())
+        };
+        let title = h.app.i18n.t("vault-plain-title");
+        assert_eq!(save(&mut h, "changed"), Some(title), "not said after the master password");
+        assert_eq!(save(&mut h, "changed again"), None, "said twice");
     }
 
     /// #130: the master password changed in another window while this one still has the old key,

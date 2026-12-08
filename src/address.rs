@@ -48,6 +48,8 @@ pub(crate) struct AddressForm {
     pub(crate) key_pick: Arc<Mutex<Option<PathBuf>>>,
     /// Server manager: setting, changing or removing the master password.
     pub(crate) master: crate::vault_page::Change,
+    /// Server manager: a new master password just saved (audit 8/12 SVA).
+    pub(crate) master_set: bool,
     /// Just opened: the address field takes the focus.
     pub(crate) first: bool,
     /// Opened to ask for the password (`asking_password`): the password field takes the focus.
