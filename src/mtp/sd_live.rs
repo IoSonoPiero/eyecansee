@@ -5,6 +5,7 @@
 //!
 //! `EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label> cargo test --release mtp42sd_live -- --ignored --nocapture`
 //!
+//! `MTP42SD_BROWSE=internal|none`: what is browsed (`browsed_dirs`).
 //! `MTP42SD_WHOLE=1`: the upload as EyeCanSee made it before `paced` (`upload_whole`), to
 //! compare. The file is made by the test (bytes from a seed, hashed as they go), written in the
 //! folder `mtp42sd-prova/` of the card, read back whole and compared, then deleted with its
@@ -89,6 +90,9 @@ struct Browsed {
 async fn browse(phone: &Phone, stop: &AtomicBool, dirs: &[String], pictures: &[String], start: Instant) -> Browsed {
     let mut b = Browsed::default();
     let mut i = 0usize;
+    while dirs.is_empty() && !stop.load(Ordering::Relaxed) {
+        tokio::time::sleep(PAUSE).await;
+    }
     while !stop.load(Ordering::Relaxed) {
         let picture = &pictures[(i / 4) % pictures.len()];
         let (what, call): (&str, Call<'_>) = match i % 4 {
@@ -148,6 +152,31 @@ where
     }
 }
 
+/// The folders the browsing lists, as `MTP42SD_BROWSE` says: `all` (the default) the folder being
+/// written to and the pictures of the internal storage, `internal` the pictures only, `none`
+/// nothing (no browsing at all: the windows alone).
+fn browsed_dirs(dir: &str, pictures: &str) -> Vec<String> {
+    let mode = std::env::var("MTP42SD_BROWSE").unwrap_or_else(|_| "all".into());
+    println!("browsing: {mode}");
+    match mode.as_str() {
+        "none" => Vec::new(),
+        "internal" => vec![pictures.to_string(); 4],
+        _ => vec![dir.to_string(), pictures.to_string(), dir.to_string(), pictures.to_string()],
+    }
+}
+
+/// The phone's thumbnail of each picture with nothing else going on: a picture whose thumbnail
+/// fails here fails for itself, not for the upload.
+async fn thumbnails_alone(phone: &Phone, pictures: &[String]) {
+    let mut failed = Vec::new();
+    for p in pictures {
+        if let Err(e) = phone.thumbnail(p).await {
+            failed.push(format!("{} ({e:?})", source::name(p)));
+        }
+    }
+    println!("thumbnails before the upload: {} of {} ok; failed: {failed:?}", pictures.len() - failed.len(), pictures.len());
+}
+
 /// The folder `dir` made anew: one left by a run stopped half way goes first, with its files,
 /// only ones of this test.
 async fn fresh(phone: &Phone, dir: &str) {
@@ -202,7 +231,8 @@ fn mtp42sd_live() {
         let pictures_dir = format!("{internal}Download/BingWallpaper/");
         let pictures: Vec<String> = phone.list(&pictures_dir).await.unwrap().files.into_iter().map(|f| f.path).take(20).collect();
         assert!(!pictures.is_empty(), "no pictures in {pictures_dir}");
-        let dirs = vec![dir.clone(), pictures_dir.clone(), dir.clone(), pictures_dir.clone()];
+        let dirs = browsed_dirs(&dir, &pictures_dir);
+        thumbnails_alone(&phone, &pictures).await;
 
         let hash = Arc::new(Mutex::new(ring::digest::Context::new(&ring::digest::SHA256)));
         let start = Instant::now();
