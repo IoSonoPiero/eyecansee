@@ -108,6 +108,9 @@ if [[ "${2:-}" == "--check" ]]; then
     # The PDF pages (#396), off in the packages until they are finished: only the test copy, which
     # the CI never builds, has them on.
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf -- -D warnings
+    # The PDF engine (pdf-engine/), a program of its own with its own Cargo.lock, shipped as an
+    # add-on: no other build of the CI compiled it (audit 8/12 G.1).
+    cargo clippy --locked --all-targets --manifest-path pdf-engine/Cargo.toml -- -D warnings
     # The video player's tests need libmpv and FFmpeg (audit P.2): Ubuntu's, here only, not in the
     # AppImage's build. libmpv 0.34 is the oldest EyeCanSee takes (src/mpv_load.rs, MIN_API), and
     # has H.264 and HEVC, so it is the one the tests load (not the downloaded video engine); it
@@ -130,6 +133,11 @@ if [[ "${2:-}" == "--check" ]]; then
     rm -f "$EYECANSEE_SKIPPED"
     r=0
     cargo test --locked "${FEATURES[@]}" || r=$?
+    # The PDF pages' tests (names with "pdf") with the feature on, which only the test copy has
+    # (audit 8/12 G.1): only EyeCanSee is built again. Those that need the engine are #[ignore].
+    cargo test --locked "${FEATURES[@]}" --features pdf pdf || r=$?
+    # The PDF engine's tests; those that need PDFium are #[ignore].
+    cargo test --locked --manifest-path pdf-engine/Cargo.toml || r=$?
     if [[ -s $EYECANSEE_SKIPPED ]]; then
         echo "::warning::$(wc -l <"$EYECANSEE_SKIPPED") tests skipped, a tool missing: listed below"
         sort "$EYECANSEE_SKIPPED"

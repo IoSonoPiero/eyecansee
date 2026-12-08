@@ -4,8 +4,10 @@
 # work branch of the next version (lavoro-<version>, kept off main until the freeze), with the same C libraries as the AppImage (tools/build-appimage.sh --check)
 # and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping, plus a
 # warning for files over 800 lines; the same on Windows, with the libraries of the Windows release
-# (the code under #[cfg(windows)] is compiled only there). rustfmt is not used: the code does not
-# follow its style.
+# (the code under #[cfg(windows)] is compiled only there). On both, also the tests of the PDF pages
+# (feature `pdf`, off in the packages) and Clippy and the tests of the PDF engine (pdf-engine/, a
+# program of its own with its own Cargo.lock), which no other build ran (audit 8/12 G.1). rustfmt
+# is not used: the code does not follow its style.
 name: check
 
 # A commit that changes only the README is not checked: nothing built comes from it.
@@ -76,7 +78,7 @@ jobs:
           # Saved again only when the crates change (Cargo.lock): EyeCanSee itself is quick to build.
           # The C libraries in the key too: libheif-sys keeps in target the folder of libde265 and
           # dav1d it was built with, gone once their versions change (dav1d 1.5.5, #172).
-          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock') }}
+          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock', 'pdf-engine/Cargo.lock') }}
           restore-keys: appimage-check-${{ steps.deps.outputs.key }}-
       - name: Clippy and tests
         env:
@@ -94,7 +96,12 @@ jobs:
       # The same as the release (and its vcpkg cache, readable from main and its pull requests).
       - uses: ./.github/actions/windows-deps
       # The crates compiled by the previous run: from the second run on only EyeCanSee is built again.
+      # The PDF engine's too, with its own Cargo.lock and target folder.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            pdf-engine -> target
       # Also with the PDF pages (#396), off in the packages until they are finished: their Windows
       # code is compiled by no other build of the CI.
       - name: Clippy
@@ -114,11 +121,25 @@ jobs:
           $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
           cargo test --locked --no-default-features --features heif,magick
           $r = $LASTEXITCODE
+          # The PDF pages (#396), off in the packages: their tests (names with "pdf") with the
+          # feature on, which builds without the PDF engine; those that need it are #[ignore].
+          cargo test --locked --no-default-features --features heif,magick,pdf pdf
+          if ($LASTEXITCODE -ne 0) { $r = $LASTEXITCODE }
           if (Test-Path $env:EYECANSEE_SKIPPED) {
             $skipped = Get-Content $env:EYECANSEE_SKIPPED | Sort-Object
             Write-Output "::warning::$($skipped.Count) tests skipped, a tool missing: listed below"
             $skipped
           }
+          exit $r
+      # The PDF engine (pdf-engine/), a program of its own: Clippy and its tests; those that need
+      # PDFium are #[ignore]. On Windows it is built for the add-on's Windows archive.
+      - name: PDF engine
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked --all-targets --manifest-path pdf-engine/Cargo.toml -- -D warnings
+          $r = $LASTEXITCODE
+          cargo test --locked --manifest-path pdf-engine/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { $r = $LASTEXITCODE }
           exit $r
 
   # Known vulnerabilities, licences, banned crates and sources of the crates (deny.toml).
@@ -129,4 +150,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          command: check advisories licenses bans sources
+      # The PDF engine's crates (pdf-engine/Cargo.lock), with the same deny.toml (audit 8/12 G.1).
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        if: ${{ !cancelled() }}
+        with:
+          manifest-path: pdf-engine/Cargo.toml
           command: check advisories licenses bans sources
