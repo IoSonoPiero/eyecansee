@@ -123,7 +123,8 @@ fn an_answer_of_a_query_typed_before_left_out() {
 
 /// A block of no pages, an error and an engine before 1.2 each stop the search, never asked
 /// again; nothing found then is not "no text", but an engine before 1.2 and a document whose
-/// pages have no characters are.
+/// pages have no characters are. A search the engine stopped says so, not "No results" nor a
+/// count as if done (PV.2, audit 8/12), with what it found before.
 #[test]
 fn the_search_stops() {
     let start = || {
@@ -135,10 +136,22 @@ fn the_search_stops() {
     };
     let (mut f, ask) = start();
     f.got(&ask, &Ok(TextAnswer::Found(Some(FoundBlock { pages: vec![], total: 10 }))), size);
-    assert_eq!((f.ask(), f.said()), (None, Said::NoResults), "no pages");
+    assert_eq!((f.ask(), f.said()), (None, Said::Stopped { n: 0, total: 0 }), "no pages");
     let (mut f, ask) = start();
     f.got(&ask, &Err("engine gone".into()), size);
-    assert_eq!((f.ask(), f.said()), (None, Said::NoResults), "an error");
+    assert_eq!((f.ask(), f.said()), (None, Said::Stopped { n: 0, total: 0 }), "an error");
+    // A result in the first block, an error in the second: stopped, the result kept.
+    let mut f = Find::default();
+    f.open_on("a.pdf", 100);
+    f.typed("x", 0);
+    let ask = f.ask().unwrap();
+    f.got(&ask, &answer(&ask, 100, 100, |p| u32::from(p == 3)), size);
+    assert_eq!(f.said(), Said::Count { n: 1, total: 1, searching: true });
+    let ask = f.ask().unwrap();
+    f.got(&ask, &Err("engine gone".into()), size);
+    assert_eq!((f.ask(), f.said()), (None, Said::Stopped { n: 1, total: 1 }), "stopped halfway");
+    f.step(1);
+    assert_eq!(f.take_show().map(|(p, _)| p), Some(3), "its result still gone to");
     let (mut f, ask) = start();
     f.got(&ask, &Ok(TextAnswer::Found(None)), size);
     assert_eq!((f.ask(), f.said()), (None, Said::NoText), "an engine before 1.2");

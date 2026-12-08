@@ -23,6 +23,8 @@ pub(crate) const HINT: &str = "pdf-find-hint";
 pub(crate) const COUNT: &str = "pdf-find-count";
 pub(crate) const SEARCHING: &str = "pdf-find-searching";
 pub(crate) const NONE: &str = "pdf-find-none";
+/// The search stopped, the engine not answering (PV.2, audit 8/12).
+pub(crate) const STOPPED: &str = "pdf-find-stopped";
 pub(crate) const PREV: &str = "pdf-find-prev";
 pub(crate) const NEXT: &str = "pdf-find-next";
 pub(crate) const CLOSE: &str = "pdf-find-close";
@@ -196,7 +198,7 @@ impl App {
                 select_all(ui.ctx(), &find.query);
             }
             clicked.changed = field.changed();
-            let found = matches!(said, Said::Count { .. });
+            let found = matches!(said, Said::Count { .. } | Said::Stopped { total: 1.., .. });
             match said {
                 Said::Nothing => {}
                 Said::Searching { page, pages } => {
@@ -211,6 +213,12 @@ impl App {
                 }
                 Said::NoResults => {
                     ui.label(i18n.t(NONE));
+                }
+                Said::Stopped { n, total } => {
+                    if total > 0 {
+                        crate::frames_view::counter(ui, i18n, COUNT, (n, total), egui::RichText::new);
+                    }
+                    ui.label(i18n.t(STOPPED));
                 }
                 Said::NoText => {
                     ui.label(i18n.t(crate::pdf_select_view::NO_TEXT));

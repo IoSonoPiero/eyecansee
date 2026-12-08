@@ -2906,6 +2906,7 @@ pdf-find-hint = Cerca nel documento
 pdf-find-count = { $n } di { $total }
 pdf-find-searching = Cerco… pagina { $page } di { $pages }
 pdf-find-none = Nessun risultato
+pdf-find-stopped = Ricerca interrotta: il motore PDF non ha risposto
 pdf-find-prev = Risultato precedente (Maiusc + Invio)
 pdf-find-next = Risultato successivo (Invio)
 pdf-find-close = Chiudi la ricerca (Esc)

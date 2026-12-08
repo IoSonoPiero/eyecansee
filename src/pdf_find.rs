@@ -27,6 +27,10 @@ pub(crate) enum Said {
     Count { n: usize, total: usize, searching: bool },
     /// The whole document looked through, nothing found.
     NoResults,
+    /// The engine did not answer a block (an error, a page past its time, the engine gone): the
+    /// search stopped there, with `total` results found before it, `n` the one shown (PV.2,
+    /// audit 8/12; it said "No results", or the count as if done).
+    Stopped { n: usize, total: usize },
     /// The document has no text (`pdf-no-text`): an engine before 1.2, or no page with characters.
     NoText,
 }
@@ -221,6 +225,9 @@ impl Find {
             return Said::NoText;
         }
         let Some(s) = &self.search else { return Said::Nothing };
+        if s.failed {
+            return Said::Stopped { n: s.current.map_or(0, |c| c + 1), total: s.hits.len() };
+        }
         match (s.hits.len(), s.done) {
             (0, false) => Said::Searching { page: s.next + 1, pages: self.pages },
             (0, true) => Said::NoResults,
