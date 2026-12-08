@@ -83,6 +83,28 @@ fn made(name: &str, sibling: Sibling) -> Option<(String, u64)> {
     Some((base64::engine::general_purpose::STANDARD.encode(png), u64::from(img.width()) * u64::from(img.height())))
 }
 
+/// Bytes a pixel of a picture decoded whole for a drawing (`decode_full`, then made smaller):
+/// four bytes and the decoder's copies, as `thumb_memory`'s other formats (2.3 times).
+const DECODED: u64 = 10;
+/// Bytes a pixel of a picture made smaller (at most `SIDE` × `SIDE`) kept until its sheet is drawn:
+/// its PNG in base64 in the drawing and again in the SVG (at most 5.4 each, noise), and its pixels
+/// in the tree drawn (4).
+const KEPT: u64 = 16;
+
+/// The memory a picture next to a drawing takes while a thumbnail of the drawing is made (audit
+/// 8/12 V8.1), from its header: its file, its decoding whole, what is kept until the sheet is
+/// drawn; for a format whose header is not read, the thumbnail's own estimate and the most kept.
+/// `None` for a file that is not a picture (a font, a drawing referenced).
+pub(crate) fn memory(bytes: &[u8], name: &str) -> Option<u64> {
+    let most = u64::from(SIDE) * u64::from(SIDE);
+    let Some(h) = crate::decode::header(bytes, name) else {
+        return crate::decode::is_image(name).then(|| crate::thumb_memory::estimate(bytes, name).saturating_add(most * KEPT));
+    };
+    let px = u64::from(h.size[0]) * u64::from(h.size[1]);
+    let own = (bytes.len() as u64).saturating_add(px.saturating_mul(DECODED)).saturating_add(px.min(most) * KEPT);
+    Some(own.max(crate::thumb_memory::estimate(bytes, name)))
+}
+
 /// The SVG `matrix` that puts a 1×1 picture (y down) on its corners in the picture's pixels:
 /// bottom-left, bottom-right, top-right, top-left.
 pub(crate) fn matrix(c: [(f64, f64); 4]) -> [f64; 6] {

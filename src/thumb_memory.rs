@@ -502,8 +502,13 @@ mod tests {
     const GIB: u64 = 1024 * MIB;
 
     impl Budget {
-        fn free(&self) -> u32 {
+        pub(crate) fn free(&self) -> u32 {
             self.shared.ledger.lock().unwrap().free
+        }
+
+        /// Reservations waiting in the queue.
+        pub(crate) fn waiting(&self) -> usize {
+            self.shared.ledger.lock().unwrap().queue.len()
         }
     }
 

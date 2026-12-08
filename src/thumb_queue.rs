@@ -301,10 +301,10 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
             crate::occt::from_file(local, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
         } else if crate::cad::is_cad(&file.path) {
             let missed = missed(&base);
-            let d = crate::cad::read_model(&bytes, &file.path, &crate::cad_text::remembering(&missed, &file.path, &sibling))?;
+            let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
             // Its number and revision kept with it, for the line under it (#144).
-            thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
-            image::DynamicImage::ImageRgba8(decode::cad_render(&d, THUMB_SIDE, None)?)
+            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
+            image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, thumb_memory::budget(), info)?)
         } else {
             let (img, own) = decode::thumbnail_sized(&bytes, &file.path, THUMB_SIDE)?;
             // The file is read now anyway: its details are kept with its thumbnail, for the line
@@ -317,6 +317,57 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     })
     .await
     .unwrap_or_else(|e| Err(not_tried(e)))
+}
+
+/// A drawing's thumbnail, with the memory of the pictures next to it reserved in `budget` as each
+/// is read and held until the drawing is drawn (audit 8/12 V8.1): before, a drawing reserved
+/// nothing, and as many as the workers (one per logical processor) each held up to a sheet of
+/// pictures (`cad_image::MAX_BYTES`) two or three times. `info` gets the drawing before it is drawn.
+fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, budget: &Budget, info: impl FnOnce(&crate::cad::Drawing)) -> Result<image::RgbaImage, String> {
+    let memory = PicturesMemory::new(budget);
+    let counted = |rel: &str| {
+        let bytes = sibling(rel)?;
+        if let Some(need) = crate::cad_image::memory(&bytes, rel) {
+            memory.add(need);
+        }
+        Some(bytes)
+    };
+    let d = crate::cad::read_model(bytes, path, &counted)?;
+    info(&d);
+    decode::cad_render(&d, THUMB_SIDE, None)
+}
+
+/// The memory reserved for the pictures of a drawing, given back when it is dropped: the bytes,
+/// and the reservations that hold them.
+struct PicturesMemory<'a> {
+    budget: &'a Budget,
+    held: std::cell::RefCell<(u64, Vec<Reservation>)>,
+}
+
+impl<'a> PicturesMemory<'a> {
+    fn new(budget: &'a Budget) -> Self {
+        PicturesMemory { budget, held: Default::default() }
+    }
+
+    /// `need` more, waiting while there is no room (on a thread that may block, as
+    /// `thumb_memory::wait_for`). It waits holding nothing, then takes all it needs at once: two
+    /// drawings each holding a part and waiting for more would wait for ever. Meanwhile the
+    /// pictures already made stay in memory uncounted, as the bytes of a picture read before
+    /// its wait (`reserved`). Outside the runtime, where it cannot wait, it goes on without.
+    fn add(&self, need: u64) {
+        let mut held = self.held.borrow_mut();
+        if let Some(r) = self.budget.try_reserve(need) {
+            held.0 = held.0.saturating_add(need);
+            held.1.push(r);
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let all = held.0.saturating_add(need);
+        log!("thumbnail of a drawing: waits for {} MiB of memory for its pictures", all >> 20);
+        held.1.clear();
+        let r = rt.block_on(self.budget.reserve(all));
+        *held = (all, vec![r]);
+    }
 }
 
 /// The files read whole by the thumbnails at the same time, by the size listed: at most 1 GiB, a
@@ -701,5 +752,78 @@ pub(super) mod tests {
         let took = start.elapsed();
         assert!(took < Duration::from_secs(10), "read on for {took:?} after the thumbnail was no longer wanted: {r:?}");
         assert_eq!(r.err().as_deref(), Some(NOT_WANTED));
+    }
+
+    /// A DXF with one place of each of the pictures `names`.
+    fn drawing_of(names: &[&str]) -> Vec<u8> {
+        use acadrust::entities::{EntityType, RasterImage};
+        use acadrust::objects::{ImageDefinition, ObjectType};
+        let mut doc = acadrust::CadDocument::new();
+        for (i, name) in names.iter().enumerate() {
+            let h = doc.allocate_handle();
+            let mut def = ImageDefinition::new(*name);
+            def.handle = h;
+            doc.objects.insert(h, ObjectType::ImageDefinition(def));
+            let mut r = RasterImage::new(name, acadrust::types::Vector3::new(i as f64 * 20.0, 0.0, 0.0), 10.0, 10.0);
+            r.definition_handle = Some(h);
+            doc.add_entity(EntityType::RasterImage(r)).unwrap();
+        }
+        acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
+    }
+
+    /// Audit 8/12 V8.1: the thumbnail of a drawing reserved no memory for the pictures next to
+    /// it, so as many drawings as the workers each held a sheet of them. Three pictures: while
+    /// the drawing is drawn, the memory of each (`cad_image::memory`) is reserved; then given back.
+    #[test]
+    fn v8_1_pictures_of_a_drawing_reserved_until_drawn() {
+        const MIB: u64 = 1 << 20;
+        let names = ["a.png", "b.png", "c.png"];
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1024, 768, image::Rgba([20, 120, 220, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let sibling = |n: &str| names.contains(&n).then(|| png.clone());
+        let one = crate::cad_image::memory(&png, "a.png").expect("a picture");
+        assert!(one >= 1024 * 768 * 16, "{one} bytes for a picture of 1024 x 768");
+        let budget = Budget::new(1 << 30);
+        let total = budget.free();
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let _rt = rt.enter();
+        let mut seen = None;
+        let img = drawing(&drawing_of(&names), "a.dxf", &sibling, &budget, |_| seen = Some(budget.free())).unwrap();
+        assert_eq!(img.width().max(img.height()), THUMB_SIDE);
+        let reserved = u64::from(total - seen.unwrap()) * MIB;
+        assert!(reserved >= 3 * one, "{} MiB reserved for three pictures of {} MiB each", reserved / MIB, one / MIB);
+        assert_eq!(budget.free(), total, "given back once drawn");
+    }
+
+    /// Audit 8/12 V8.1: a drawing that needs more for its pictures than there is room for waits
+    /// holding none of it, then takes it all: two drawings each holding a part and waiting for
+    /// more would wait for ever.
+    #[test]
+    fn v8_1_a_drawing_waits_for_more_holding_nothing() {
+        const MIB: u64 = 1 << 20;
+        let budget = Budget::new(100 * MIB);
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let other = budget.try_reserve(60 * MIB).unwrap();
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| {
+                let _rt = rt.enter();
+                let memory = PicturesMemory::new(&budget);
+                memory.add(30 * MIB);
+                memory.add(30 * MIB);
+                memory
+            });
+            let wait = crate::test_wait::Wait::new();
+            while budget.waiting() == 0 && !wait.over() {
+                std::thread::yield_now();
+            }
+            let seen = (budget.waiting(), waiting.is_finished(), budget.free());
+            // Room before any assert: a failed one would wait for the thread for ever.
+            drop(other);
+            let memory = waiting.join().unwrap();
+            assert_eq!(seen, (1, false, 40), "waiting for 60 MiB, its first 30 given back");
+            assert_eq!(budget.free(), 40, "60 MiB held once there is room");
+            drop(memory);
+        });
+        assert_eq!(budget.free(), 100);
     }
 }
