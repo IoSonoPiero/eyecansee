@@ -5,16 +5,13 @@
 //!
 //! `EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label> cargo test --release mtp42sd_live -- --ignored --nocapture`
 //!
-//! `MTP42SD_WHOLE=1`: the upload as EyeCanSee made it before `paced` (the phone's turn held for the
-//! whole file), to compare. The file is made by the test (bytes from a seed, hashed as they go),
-//! written in the folder `mtp42sd-prova/` of the card, read back whole and compared, then deleted
-//! with its folder. The pictures read are the phone's, only read.
+//! `MTP42SD_WHOLE=1`: the upload as EyeCanSee made it before `paced` (`upload_whole`), to
+//! compare. The file is made by the test (bytes from a seed, hashed as they go), written in the
+//! folder `mtp42sd-prova/` of the card, read back whole and compared, then deleted with its
+//! folder. The pictures read are the phone's, only read.
 
-use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-use mtp_rs::mtp::UploadPacing;
 
 use super::*;
 
@@ -131,8 +128,9 @@ async fn browse(phone: &Phone, stop: &AtomicBool, dirs: &[String], pictures: &[S
     b
 }
 
-/// The upload as before `paced`: one mtp-rs call in the phone's turn for the whole file, here in
-/// windows too (`MaxWindowTime`), so that only the turn differs from `Phone::upload`.
+/// The upload as before `paced`: one mtp-rs call, `Storage::upload` with its default pacing
+/// (`KeepDates`: in one piece on a phone that keeps dates, as the Redmi does), in the phone's turn
+/// for the whole file.
 async fn upload_whole<S>(phone: &Phone, path: &str, size: u64, data: S) -> Result<(), Error>
 where
     S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
@@ -140,7 +138,7 @@ where
     let (storage, parent) = phone.locate(&source::parent(path)).await?;
     let mut info = NewObjectInfo::file(source::name(path), size);
     info.modified = wire_date(std::time::UNIX_EPOCH + Duration::from_secs(SENT));
-    let r = phone.queued("upload", path, storage.upload_with_pacing(parent, info, data, UploadPacing::MaxWindowTime(paced::WINDOW), |_| ControlFlow::Continue(()))).await;
+    let r = phone.queued("upload", path, storage.upload(parent, info, data)).await;
     match r {
         Ok(h) => {
             phone.handles.lock().unwrap().insert(path.to_string(), h);
@@ -148,6 +146,33 @@ where
         }
         Err(e) => Err(phone.not_uploaded(&storage, path, e.source, e.partial).await),
     }
+}
+
+/// The folder `dir` made anew: one left by a run stopped half way goes first, with its files,
+/// only ones of this test.
+async fn fresh(phone: &Phone, dir: &str) {
+    if phone.taken(dir).await.unwrap() {
+        for name in phone.names(dir).await.unwrap() {
+            assert!(name.starts_with("run-") && name.ends_with(".bin"), "{dir} holds {name}");
+            phone.delete(&format!("{dir}{name}")).await.unwrap();
+            println!("left by a run before, deleted: {dir}{name}");
+        }
+        phone.delete(dir).await.unwrap();
+    }
+    phone.create_dir(dir).await.unwrap();
+}
+
+/// The file at `path` read whole, as a copy to this computer reads it: its size and SHA-256.
+async fn read_back(phone: &Phone, path: &str) -> (u64, String) {
+    let mut back = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut read = 0u64;
+    let mut d = phone.download(path).await.unwrap();
+    while let Some(c) = phone.next_chunk(&mut d).await {
+        let c = c.unwrap();
+        read += c.len() as u64;
+        back.update(&c);
+    }
+    (read, hex(back.finish()))
 }
 
 #[test]
@@ -173,8 +198,7 @@ fn mtp42sd_live() {
         println!("card {card:?}, internal {internal:?}; supports_windowed_upload {windowed}");
         let dir = format!("{card}{DIR}/");
         let path = format!("{dir}run-{run}.bin");
-        assert!(!phone.taken(&dir).await.unwrap(), "{dir} already exists");
-        phone.create_dir(&dir).await.unwrap();
+        fresh(&phone, &dir).await;
         let pictures_dir = format!("{internal}Download/BingWallpaper/");
         let pictures: Vec<String> = phone.list(&pictures_dir).await.unwrap().files.into_iter().map(|f| f.path).take(20).collect();
         assert!(!pictures.is_empty(), "no pictures in {pictures_dir}");
@@ -183,7 +207,7 @@ fn mtp42sd_live() {
         let hash = Arc::new(Mutex::new(ring::digest::Context::new(&ring::digest::SHA256)));
         let start = Instant::now();
         let stop = AtomicBool::new(false);
-        println!("{size} bytes to {path}, {}", if whole { "turn held for the whole file (as before)" } else { "Phone::upload, windows of 2 s (paced)" });
+        println!("{size} bytes to {path}, {}", if whole { "as before: Storage::upload, default pacing, turn held for the whole file" } else { "Phone::upload, windows of 2 s (paced)" });
         let up = async {
             let data = made(size, hash.clone(), start);
             let r = if whole { upload_whole(&phone, &path, size, data).await } else { phone.upload(&path, size, Some(std::time::UNIX_EPOCH + Duration::from_secs(SENT)), data).await };
@@ -206,23 +230,14 @@ fn mtp42sd_live() {
         r.unwrap();
         let sent = hex(Arc::try_unwrap(hash).ok().unwrap().into_inner().unwrap().finish());
 
-        let listed = phone.list(&dir).await.unwrap();
-        let file = listed.files.iter().find(|f| f.path == path).expect("the file is not listed");
-        println!("listed: {} bytes, modified {:?} (sent {SENT}, 2020-01-02 03:04:05 UTC)", file.size, file.modified);
-        assert_eq!(file.size, size);
+        // A `.bin` is not in a listing's files (not a picture nor a video): its object read.
+        let (storage, handle) = phone.locate(&path).await.unwrap();
+        let info = storage.get_object_info(handle.unwrap()).await.unwrap();
+        println!("on the phone: {} bytes, modified {:?} (sent 2020-01-02 03:04:05 UTC)", info.size, info.modified);
+        assert_eq!(info.size, size);
 
         let t = Instant::now();
-        let mut back = ring::digest::Context::new(&ring::digest::SHA256);
-        let mut read = 0u64;
-        {
-            let mut d = phone.download(&path).await.unwrap();
-            while let Some(c) = phone.next_chunk(&mut d).await {
-                let c = c.unwrap();
-                read += c.len() as u64;
-                back.update(&c);
-            }
-        }
-        let back = hex(back.finish());
+        let (read, back) = read_back(&phone, &path).await;
         println!("read back: {read} bytes in {:.2} s, {:.1} MB/s", t.elapsed().as_secs_f32(), read as f64 / t.elapsed().as_secs_f64() / 1e6);
         println!("sha256 sent      {sent}");
         println!("sha256 read back {back}");
