@@ -75,6 +75,12 @@
 //!   `error request …` when the file cannot be changed. An engine before 1.3 answers it
 //!   `error request unknown request …`.
 //!
+//! From engine 1.4 (PST), what the owner of the file allows:
+//! - `permissions <len>\n<path>`: answered by `permissions <print> <copy>\n`, each 1 when allowed,
+//!   0 when the owner forbids it: bits 3 (print) and 5 (copy) of /P in its /Encrypt, read by PDFium
+//!   (`text::allowed`); a file not encrypted, or one only hayro opens, allows both. `copy` is the
+//!   one `chars` and `text` give. An engine before 1.4 answers `error request unknown request …`.
+//!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
 //!
@@ -109,6 +115,7 @@ pub enum Request {
     /// is.
     Render { path: PathBuf, page: u32, max_side: u32, hidden: Option<Vec<u32>> },
     Layers(PathBuf),
+    Permissions(PathBuf),
     Sizes(PathBuf),
     Chars { path: PathBuf, page: u32 },
     /// From character `from.1` of page `from.0` up to character `to.1` of page `to.0`.
@@ -170,6 +177,8 @@ pub enum Answer {
     /// The pages looked through and the pages of the document.
     Found { pages: Vec<FoundPage>, total: u32 },
     Layers(crate::layers::Layers),
+    /// Whether the owner allows printing and copying (engine 1.4).
+    Permissions { print: bool, copy: bool },
     Error(Code, String),
 }
 
@@ -222,6 +231,7 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
             Ok(Request::Render { page: num(page)?, max_side: num(side)?, hidden: Some(hidden), path: path_from(raw)? })
         }
         ["layers"] => Ok(Request::Layers(path_from(raw)?)),
+        ["permissions"] => Ok(Request::Permissions(path_from(raw)?)),
         ["chars", page] => Ok(Request::Chars { page: num(page)?, path: path_from(raw)? }),
         ["text", p0, c0, p1, c1] => Ok(Request::Text { from: (num(p0)?, num(c0)?), to: (num(p1)?, num(c1)?), path: path_from(raw)? }),
         ["find", first, count, flags, qlen] => {
@@ -279,6 +289,7 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         }
         Answer::Found { pages, total } => out.write_all(found_text(pages, *total).as_bytes())?,
         Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
+        Answer::Permissions { print, copy } => writeln!(out, "permissions {} {}", u8::from(*print), u8::from(*copy))?,
         Answer::Error(code, detail) => writeln!(out, "error {} {}", code.word(), one_line(detail))?,
     }
     out.flush()
