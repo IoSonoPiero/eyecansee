@@ -284,8 +284,10 @@ pub struct Allowed {
 /// password is its owner's (`FPDF_GetDocUserPermissions`; `FPDF_GetDocPermissions` says then every
 /// bit on): the password opens the file, the owner's limits stay (PDFPW). Before, a file that
 /// asks a password to open was opened here without it, not opened, and allowed all.
-fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Option<&str>) -> u32 {
-    const ALL: u32 = u32::MAX;
+/// In PDFium's own type, `c_ulong`: 64 bits on Linux, 32 on Windows (no cast, which clippy finds
+/// useless on one of them, CI of 0b699d43).
+fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Option<&str>) -> std::ffi::c_ulong {
+    const ALL: std::ffi::c_ulong = std::ffi::c_ulong::MAX;
     if matches!(doc.permissions().security_handler_revision(), Ok(PdfSecurityHandlerRevision::Unprotected)) {
         return ALL;
     }
@@ -293,7 +295,7 @@ fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Optio
     let b = lib.bindings();
     // SAFETY: `data` lives until after the document is closed; a document not opened (null) is
     // not used.
-    let p = unsafe {
+    unsafe {
         let h = b.FPDF_LoadMemDocument64(&data, password);
         if h.is_null() {
             return ALL;
@@ -301,8 +303,7 @@ fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Optio
         let p = b.FPDF_GetDocUserPermissions(h);
         b.FPDF_CloseDocument(h);
         p
-    };
-    p as u32
+    }
 }
 
 /// From PDFium's page space to the page as `render` draws it, in points (turned by /Rotate, the
