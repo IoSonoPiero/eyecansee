@@ -41,7 +41,8 @@ const GOOD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2
 /// As engine 1.0 (add-on 8193-1), which does not know `sizes`: it answers what it does not know
 /// with an error and goes on.
 #[cfg(unix)]
-const OLD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; *) echo "error request unknown request \"$cmd $a\\n\"";; esac"#;
+// printf, not echo: the sh of Debian and Ubuntu (dash) turns the "\n" of echo into a new line.
+const OLD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; *) printf 'error request unknown request "%s %s\\n"\n' "$cmd" "$a";; esac"#;
 
 fn engine(wait: Duration, idle: Duration) -> &'static Engine {
     Box::leak(Box::new(Engine::new(wait, idle)))
