@@ -1028,13 +1028,17 @@ begin
     Log('icacls on ' + Target + ' failed: ' + IntToStr(Code));
 end;
 
-// Administrators (S-1-5-32-544) the owner of Target.
+// Administrators (S-1-5-32-544) the owner of Target and of everything in it, and the rights its
+// maker gave by hand gone: as owner, a user could have given himself full control, which the
+// grants of Restrict would leave (winvm, 8/12). Restrict follows at once.
 procedure AdminsOwn(Target: String);
 var
   Code: Integer;
 begin
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /setowner *S-1-5-32-544', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /setowner *S-1-5-32-544 /T', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     Log('icacls /setowner on ' + Target + ' failed: ' + IntToStr(Code));
+  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /reset /T', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Log('icacls /reset on ' + Target + ' failed: ' + IntToStr(Code));
 end;
 
 // In a folder of other programs: EyeCanSee's files only, the exe, the licences, the uninstaller

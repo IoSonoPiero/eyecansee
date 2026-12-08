@@ -61,7 +61,8 @@ fn in1_old_imagemagick_only_where_our_installer_put_it() {
 /// Whose the folder is: recorded by the installation that found it (`OwnFolder` in the uninstall
 /// key); a folder not there yet is ours; after an older installer that recorded nothing, only a
 /// folder with nothing but what EyeCanSee's installers put there; an empty folder already there
-/// is ours too, and administrators own it first (audit 8/12 C8.7). Never because of eyecansee.exe.
+/// is ours too, and administrators own it first, without the rights its maker gave (audit 8/12 C8.7;
+/// winvm 8/12). Never because of eyecansee.exe.
 #[test]
 fn s2_in1_rights_only_on_what_is_ours() {
     let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
@@ -76,7 +77,9 @@ fn s2_in1_rights_only_on_what_is_ours() {
     let at: Vec<usize> = own.iter().map(|p| apply.find(p).unwrap_or_else(|| panic!("{p}\n{apply}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{apply}");
     let owner = code_of("procedure AdminsOwn(Target: String);");
-    assert!(owner.contains("Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" /setowner *S-1-5-32-544'"), "{owner}");
+    let take = ["'\" /setowner *S-1-5-32-544 /T'", "'\" /reset /T'"];
+    let at: Vec<usize> = take.iter().map(|p| owner.find(p).unwrap_or_else(|| panic!("{p}\n{owner}"))).collect();
+    assert!(at[0] < at[1], "the owner first, then the rights its maker gave gone: {owner}");
 
     let restrict = code_of("procedure Restrict(Target, Flags: String);");
     let icacls = "Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX'";
