@@ -186,21 +186,7 @@ impl App {
             self.close_viewer();
         }
         if video {
-            // A turned video is saved as an image (issue #125): Ctrl+S and Ctrl+Shift+S before
-            // the return below, which left them unread on a video.
-            self.save_keys(ctx);
-            // Its turns not saved yet are taken back and done again as a picture's (#167).
-            if let Some(current) = self.viewing {
-                self.turn_undo_keys(ctx, current);
-            }
-            // Up and down the volume, M sound off and on, as in the players.
-            let (up, down, mute) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), i.key_pressed(Key::M) && !i.modifiers.command));
-            if up || down {
-                self.video_volume(if up { 1 } else { -1 });
-            }
-            if mute {
-                self.toggle_mute();
-            }
+            self.video_late_keys(ctx);
             return;
         }
         if model {
@@ -212,6 +198,25 @@ impl App {
         }
         // Ctrl+R and Ctrl+Shift+R: in `global_keys`, for the grid too.
         self.save_keys(ctx);
+    }
+
+    /// On a video, after the keys of the viewer: Ctrl+S and its turns, the volume and the sound.
+    fn video_late_keys(&mut self, ctx: &egui::Context) {
+        // A turned video is saved as an image (issue #125): Ctrl+S and Ctrl+Shift+S before
+        // the return of `viewer_keys`, which left them unread on a video.
+        self.save_keys(ctx);
+        // Its turns not saved yet are taken back and done again as a picture's (#167).
+        if let Some(current) = self.viewing {
+            self.turn_undo_keys(ctx, current);
+        }
+        // Up and down the volume, M sound off and on, as in the players.
+        let (up, down, mute) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), i.key_pressed(Key::M) && !i.modifiers.command));
+        if up || down {
+            self.video_volume(if up { 1 } else { -1 });
+        }
+        if mute {
+            self.toggle_mute();
+        }
     }
 
     /// The keys of a video or an audio file in the viewer, taken before those of the viewer:
