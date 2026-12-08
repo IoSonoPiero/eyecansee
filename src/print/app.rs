@@ -432,4 +432,40 @@ mod tests {
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
     }
+
+    /// Without the PDF engine (PST): on a PDF in the viewer Print… is off with the viewer's own
+    /// words; in the grid the PDFs are left out, apart from the other files ("*"), and with only
+    /// PDFs chosen nothing prints and the engine is said.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn without_the_engine_the_pdfs_stay_out() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::pdf::fake;
+        if own_folder("print::app::tests::without_the_engine_the_pdfs_stay_out") {
+            return;
+        }
+        let dir = folder("print-pst-no-engine", &["a.png"]);
+        for name in ["b.pdf", "c.pdf"] {
+            std::fs::write(dir.join(name), fake::file(2, None)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        assert!(crate::pdf::ready().is_err(), "a PDF engine in the test");
+        h.app.activate(1);
+        h.frame(Vec::new());
+        assert_eq!(h.app.viewing, Some(1));
+        assert_eq!(h.app.print_off(), Some(h.app.i18n.t(super::text::NO_ENGINE)));
+        assert_eq!(h.app.print_job().err(), Some(super::text::NO_ENGINE));
+
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        h.app.select_all();
+        let job = h.app.print_job().unwrap();
+        assert_eq!((job.paths.len(), job.left_out, job.no_engine), (1, 0, 2));
+        assert!(!job.to_read());
+        assert_eq!(h.app.print_fit(), Some(false), "the PDFs left out not said with \"*\"");
+        h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
+        assert_eq!(h.app.print_job().err(), Some(super::text::NO_ENGINE));
+        assert_eq!(h.app.print_off(), Some(h.app.i18n.t(super::text::NO_ENGINE)));
+    }
 }
