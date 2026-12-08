@@ -129,7 +129,8 @@ pub const OCCT: Option<Component> = Some(Component {
 /// release (Piero, 8/12/2026): a copy with an older engine offers the update and `remove_old` drops
 /// its folder once the new one is there. 8193-2 and 8193-3 were used on 7/12 and deleted, so not
 /// again. Today it is engine 1.3 of the protocol (commit 04906c48: the layers of a document,
-/// shown and hidden, Refs #428), "1.1" for people; 8193-1 (engine 1.2, "1.0") stays in the release.
+/// shown and hidden, Refs #428); 8193-1 (engine 1.2) stays in the release. Shown as 1.0 until the
+/// PDF viewer ships (Piero, 8/12): the update is told by the folder's name, not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
@@ -139,7 +140,7 @@ pub const PDF: Option<Component> = Some(Component {
     archive: true,
     sha256: "d0a885a58a3ad9783779bbf4ad3064a0d9c63ec741b98ec81ea0065487728138",
     size: 7_129_451,
-    shown: "1.1",
+    shown: "1.0",
 });
 
 /// The engine "1.0" on Windows, with pdfium.dll next to it, built in winvm by
@@ -779,6 +780,23 @@ mod tests {
         std::fs::create_dir(dir.as_path().join("thing-2")).unwrap();
         std::fs::write(dir.as_path().join("thing-2/thing.so"), "").unwrap();
         assert_eq!(have_in(dir.as_path(), &c, Some(Status::Ready(Source::System, "8.1".into()))), Have::Downloaded);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The PDF engine with the same number shown ("1.0" until the PDF viewer ships): a copy with
+    /// the engine of before (8193-1) still gets the update, told by the folder's name.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn the_pdf_engine_updated_by_its_name() {
+        let c = PDF.unwrap();
+        let old = Component { version: "8193-1", ..c };
+        assert_eq!((c.shown, old.shown), ("1.0", "1.0"));
+        assert_ne!(c.version, old.version);
+        let dir = scratch("pdf-update");
+        std::fs::create_dir_all(dir.as_path().join(folder(&old))).unwrap();
+        std::fs::write(dir.as_path().join(folder(&old)).join(old.file), "").unwrap();
+        assert_eq!(have_in(dir.as_path(), &c, None), Have::Older);
+        assert_eq!(button_id_in(dir.as_path(), &c, "download", "update"), "update");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

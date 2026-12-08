@@ -314,11 +314,9 @@ pub(crate) mod tests {
             want.push("Formati aggiuntivi 1.0");
         }
         // The PDF engine, in the test copy only (#396).
-        // Engine 1.3 ("1.1") on Linux, 1.2 ("1.0") on Windows until its 1.3 is built.
-        if cfg!(all(feature = "pdf", windows)) {
+        // "1.0" until the PDF viewer ships, whatever engine it is (Piero, 8/12).
+        if cfg!(feature = "pdf") {
             want.push("Motore PDF 1.0");
-        } else if cfg!(feature = "pdf") {
-            want.push("Motore PDF 1.1");
         }
         assert_eq!(titles, want);
     }
