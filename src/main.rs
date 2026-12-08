@@ -22,6 +22,7 @@ mod audio_convert;
 mod audio_job;
 mod app_dialogs;
 mod app_new;
+mod app_start;
 mod argument;
 mod balanced;
 mod batch;
@@ -714,91 +715,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    new_window::from_env();
-    // Before the first line of the log: where it goes (Options > Diagnostics, #189).
-    logging::start(settings::log_switch());
-    mpv_load::search_safely();
-    logging::install_panic_hook();
-    // Audit 6/12 C.8: a zip copy updated from 0.78.0 still has its ImageMagick beside the exe
-    // (only the zip copy on Windows: elsewhere nothing).
-    old_magick::at_start();
-    // Each start marked, also in a log file shared with an earlier instance.
-    log!("EyeCanSee {} started, process {}", version(), std::process::id());
-    let arg = std::env::args_os().nth(1).map(|a| argument::argument(&a.to_string_lossy()));
-    #[cfg(feature = "shots")]
-    shots::virtual_phone();
-    // Flatpak points XDG_DATA_HOME into the sandbox: files would go to a trash no file manager sees.
-    let flatpak_id = std::env::var("FLATPAK_ID").ok();
-    if let (Some(_), Some(home)) = (&flatpak_id, std::env::var_os("HOME")) {
-        // SAFETY: no other thread is running yet (the listening of `single::start` comes next).
-        unsafe { std::env::set_var("XDG_DATA_HOME", std::path::Path::new(&home).join(".local/share")) };
-    }
-    // The screenshot of a test run must not end up in the user's window.
-    let start = if std::env::var_os("EYECANSEE_SCREENSHOT").is_some() { single::Start::Alone } else { single::start(arg.as_deref().unwrap_or("")) };
-    // Not next to a copy that holds the name, nor with other windows open (#130): they may be
-    // playing their video copies.
-    if !matches!(start, single::Start::HandedOver) {
-        other_windows::hold();
-    }
-    if matches!(start, single::Start::Listening(_) | single::Start::Alone) && other_windows::alone() {
-        temp_file::remove_old_copies();
-    }
-    // The log of Options gets its file only now: a start that hands its address over makes none.
-    if !matches!(start, single::Start::HandedOver) {
-        logging::keep();
-    }
-    let inbox = match start {
-        single::Start::HandedOver => return Ok(()),
-        single::Start::Listening(inbox) => Some(inbox),
-        single::Start::Alone | single::Start::NextTo => None,
-    };
-    // Read while the window is made, so the first frame already has the desktop's colours.
-    #[cfg(any(target_os = "linux", windows))]
-    system_theme::start();
-    let mut settings = Settings::load();
-    let backends = gpu_start::before_window(&mut settings);
-    engine::set_choice(settings.video_engine);
-    // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
-    let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let viewport = window_options::started(window_options::viewport(app_id), &settings);
-    // Not maximized: on Windows moved inside the screen's free area once made (#109).
-    #[cfg(windows)]
-    let fit_window = window_options::fits(&settings);
-    let mut options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
-    window_options::gpu(&mut options, settings.graphics, backends);
-    let language = settings.language.clone();
-    let result = eframe::run_native(
-        "EyeCanSee",
-        options,
-        Box::new(move |cc| {
-            #[cfg(target_os = "linux")]
-            window_front::remember(cc);
-            #[cfg(windows)]
-            system_theme::caption::remember(cc, match settings.theme {
-                settings::ThemeChoice::Dark => Some(true),
-                settings::ThemeChoice::Light => Some(false),
-                settings::ThemeChoice::System => system_theme::read_dark(),
-            });
-            #[cfg(windows)]
-            if fit_window {
-                window_place::place(cc);
-            }
-            Ok(Box::new(App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_single(&cc.egui_ctx, inbox)))
-        }),
-    );
-    if let Err(e) = &result {
-        gpu_start::no_window(language.as_deref(), e);
-    }
-    // EyeCanSee has finished (`at_exit`, then `Drop for App`): threads left inside libheif must
-    // not meet its objects destroyed by `exit`.
-    #[cfg(unix)]
-    if result.is_ok() {
-        process_end::now(0);
-    }
-    result
+    app_start::run()
 }
 
 #[cfg(test)]
