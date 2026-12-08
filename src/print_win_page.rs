@@ -132,7 +132,7 @@ mod tests {
         assert_eq!(sheet(&Caps { printable_height: 0, ..a4_600() }), None);
     }
 
-    /// A portrait photo on A4: as wide as the printable area, which in the printer's pixels starts
+    /// A big portrait image on A4: as wide as the printable area, which in the printer's pixels starts
     /// at 0 and is `printable_width` wide; centred down the sheet.
     #[test]
     fn print_win_target_of_a_big_image() {
