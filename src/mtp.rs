@@ -765,9 +765,9 @@ impl Phone {
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
         let mut info = NewObjectInfo::file(source::name(path), size);
         info.modified = modified.and_then(wire_date);
-        let _deaf = (size >= LONG_COPY).then(|| turn::Deaf::start(&self.serial, path));
-        // In windows, the phone's turn held only while one is in flight (`paced`).
-        match self.send_paced(&storage, parent, info, path, data).await {
+        // The date first, in windows when that keeps it; the phone's turn held only while a
+        // transfer is in flight (`paced`).
+        match self.send_paced(&storage, parent, info, path, data, paced::PACING).await {
             Ok(h) => {
                 self.handles.lock().unwrap().insert(path.to_string(), h);
                 Ok(())

@@ -1,13 +1,15 @@
 //! mtp-rs #62, point 4, with a real phone: a big file written to its SD card by `Phone::upload`
-//! (windows of about 2 s, `paced`) while the phone is browsed as EyeCanSee does, folders listed
+//! (`paced::PACING`, as the app does) while the phone is browsed as EyeCanSee does, folders listed
 //! and pictures read for thumbnails, one call 250 ms after the one before. Not run by `cargo test`
 //! (`#[ignore]`):
 //!
 //! `EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label> cargo test --release mtp42sd_live -- --ignored --nocapture`
 //!
 //! `MTP42SD_BROWSE=internal|none`: what is browsed (`browsed_dirs`).
-//! `MTP42SD_WHOLE=1`: the upload as EyeCanSee made it before `paced` (`upload_whole`), to
-//! compare. The file is made by the test (bytes from a seed, hashed as they go), written in the
+//! `MTP42SD_PACING=window`: the file in windows of about 2 s (`UploadPacing::MaxWindowTime`,
+//! `upload_windowed`), even on a phone that keeps dates, where the app sends a file with a date
+//! in one piece. `MTP42SD_WHOLE=1`: the upload as EyeCanSee made it before `paced`
+//! (`upload_whole`), to compare. The file is made by the test (bytes from a seed, hashed as they go), written in the
 //! folder `mtp42sd-prova/` of the card, read back whole and compared, then deleted with its
 //! folder. The pictures read are the phone's, only read.
 
@@ -152,6 +154,24 @@ where
     }
 }
 
+/// The upload in windows of about 2 s, whatever the date (`MTP42SD_PACING=window`), the
+/// phone's turn held only while a window is in flight, as `Phone::upload` holds it.
+async fn upload_windowed<S>(phone: &Phone, path: &str, size: u64, data: S) -> Result<(), Error>
+where
+    S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+{
+    let (storage, parent) = phone.locate(&source::parent(path)).await?;
+    let mut info = NewObjectInfo::file(source::name(path), size);
+    info.modified = wire_date(std::time::UNIX_EPOCH + Duration::from_secs(SENT));
+    match phone.send_paced(&storage, parent, info, path, data, mtp_rs::mtp::UploadPacing::MaxWindowTime(super::paced::WINDOW)).await {
+        Ok(h) => {
+            phone.handles.lock().unwrap().insert(path.to_string(), h);
+            Ok(())
+        }
+        Err((cause, partial)) => Err(phone.not_uploaded(&storage, path, cause, partial).await),
+    }
+}
+
 /// The folders the browsing lists, as `MTP42SD_BROWSE` says: `all` (the default) the folder being
 /// written to and the pictures of the internal storage, `internal` the pictures only, `none`
 /// nothing (no browsing at all: the windows alone).
@@ -211,6 +231,7 @@ fn mtp42sd_live() {
     let size: u64 = env("MTP42SD_SIZE").parse().unwrap();
     let run = env("MTP42SD_RUN");
     let whole = std::env::var("MTP42SD_WHOLE").is_ok_and(|v| v == "1");
+    let windows = std::env::var("MTP42SD_PACING").is_ok_and(|v| v == "window");
     assert!(size < 4 << 30, "the card is FAT32: a file under 4 GiB");
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let phone = Phone::new(&serial);
@@ -237,10 +258,19 @@ fn mtp42sd_live() {
         let hash = Arc::new(Mutex::new(ring::digest::Context::new(&ring::digest::SHA256)));
         let start = Instant::now();
         let stop = AtomicBool::new(false);
-        println!("{size} bytes to {path}, {}", if whole { "as before: Storage::upload, default pacing, turn held for the whole file" } else { "Phone::upload, windows of 2 s (paced)" });
+        let how = match (whole, windows) {
+            (true, _) => "as before: Storage::upload, default pacing, turn held for the whole file",
+            (false, true) => "windows of 2 s (MaxWindowTime), turn held only during a window",
+            (false, false) => "Phone::upload, as the app (paced::PACING, KeepDates)",
+        };
+        println!("{size} bytes to {path}, {how}");
         let up = async {
             let data = made(size, hash.clone(), start);
-            let r = if whole { upload_whole(&phone, &path, size, data).await } else { phone.upload(&path, size, Some(std::time::UNIX_EPOCH + Duration::from_secs(SENT)), data).await };
+            let r = match (whole, windows) {
+                (true, _) => upload_whole(&phone, &path, size, data).await,
+                (false, true) => upload_windowed(&phone, &path, size, data).await,
+                (false, false) => phone.upload(&path, size, Some(std::time::UNIX_EPOCH + Duration::from_secs(SENT)), data).await,
+            };
             let took = start.elapsed();
             stop.store(true, Ordering::Relaxed);
             (r, took)
