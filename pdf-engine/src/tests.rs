@@ -307,17 +307,28 @@ fn answers_are_written() {
     assert_eq!(out, b"pages 7\nimage 1 1 hayro\n\x01\x02\x03\x04error open two lines\nsizes 3\n595 841.89\n0 3\n0 0\nsizes 0\n");
 }
 
+/// A panic while answering is answered as an error with its words, the files open are forgotten
+/// (one may be half done), and the engine goes on; an error is an error, not a panic.
 #[test]
 fn a_panic_is_an_answer() {
+    let dir = Dir::new("panic");
+    let pdf = dir.file("a.pdf", &three_pages());
     let mut pages = Pages::new(None);
+    let request = || Ok(Request::Pages(pdf.clone()));
+    let a = answer_with(&mut pages, request(), |pages, r| {
+        assert_eq!(respond(pages, r), Answer::Pages(3));
+        assert_eq!(pages.open_files().len(), 1);
+        panic!("boom")
+    });
+    assert_eq!(a, Answer::Error(Code::Panic, "boom".into()));
+    assert!(pages.open_files().is_empty(), "the files open kept after a panic");
+    let a = answer_with(&mut pages, request(), |_, _| panic!("page {}", 7));
+    assert_eq!(a, Answer::Error(Code::Panic, "page 7".into()));
+    assert_eq!(answer(&mut pages, request()), Answer::Pages(3), "the engine goes on");
+    // A folder cannot be read as a file: an error, not a panic.
     let a = answer(&mut pages, Ok(Request::Render { path: "/".into(), page: 0, max_side: 10 }));
-    // A folder cannot be read as a file: an error, not a panic, and the engine goes on.
     assert!(matches!(a, Answer::Error(Code::Read, _)), "{a:?}");
     assert!(matches!(answer(&mut pages, Err("x".into())), Answer::Error(Code::Request, _)));
-    std::panic::set_hook(Box::new(|_| {}));
-    let caught = std::panic::catch_unwind(|| panic!("boom"));
-    let _ = std::panic::take_hook();
-    assert!(caught.is_err());
 }
 
 #[test]

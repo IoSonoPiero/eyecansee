@@ -57,18 +57,28 @@ fn main() {
 
 /// The answer to `request`, also when drawing panics.
 fn answer(pages: &mut Pages, request: Result<Request, String>) -> Answer {
-    let request = match request {
-        Ok(r) => r,
-        Err(e) => return Answer::Error(Code::Request, e),
-    };
-    let answer = std::panic::catch_unwind(AssertUnwindSafe(|| match &request {
+    answer_with(pages, request, respond)
+}
+
+fn respond(pages: &mut Pages, request: &Request) -> Answer {
+    match request {
         Request::Pages(path) => pages.count(path),
         Request::Render { path, page, max_side } => pages.render(path, *page, *max_side),
         Request::Sizes(path) => pages.sizes(path),
         Request::Chars { path, page } => pages.chars(path, *page),
         Request::Text { path, from, to } => pages.text(path, *from, *to),
         Request::Find { path, first, count, options, query } => pages.find(path, *first, *count, *options, query),
-    }));
+    }
+}
+
+/// `answer`, given by `respond` (another in the tests, which panics): a panic is answered as an
+/// error, and the files open are forgotten, as one may have been left half done.
+fn answer_with(pages: &mut Pages, request: Result<Request, String>, respond: impl FnOnce(&mut Pages, &Request) -> Answer) -> Answer {
+    let request = match request {
+        Ok(r) => r,
+        Err(e) => return Answer::Error(Code::Request, e),
+    };
+    let answer = std::panic::catch_unwind(AssertUnwindSafe(|| respond(pages, &request)));
     answer.unwrap_or_else(|p| {
         pages.forget();
         let why = p.downcast_ref::<&str>().map(|s| (*s).to_string()).or_else(|| p.downcast_ref::<String>().cloned());
