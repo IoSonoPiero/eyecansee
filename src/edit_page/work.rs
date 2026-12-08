@@ -28,8 +28,9 @@ pub(super) enum Done {
     Part(Area, Pixels, ColorImage),
     /// The pixels of an image pasted from another program (`None`: it could not be read).
     Pasted(Option<Pixels>),
-    /// The save planned again keeping the metadata as chosen (`edit_keep_changed`).
-    Planned(Keep, Result<Arc<Prepared>, Error>),
+    /// The save planned again keeping the metadata as chosen (`edit_keep_changed`), from the
+    /// confirmation's file it was planned for: taken only while that one is still open.
+    Planned(Keep, Arc<Prepared>, Result<Arc<Prepared>, Error>),
 }
 
 /// What a job aside is for: what its loss puts back (audit 6/12 E.3).
@@ -154,7 +155,7 @@ impl App {
             match done {
                 Done::Part(area, pixels, shown) => self.part_copied(ctx, w, (area, pixels, shown)),
                 Done::Pasted(pixels) => pixels.into_iter().for_each(|p| w.pasted_in(p)),
-                Done::Planned(keep, r) => self.edit_planned(w, keep, r),
+                Done::Planned(keep, from, r) => self.edit_planned(w, (keep, &from), r),
                 Done::Photo(..) => {}
             }
         }

@@ -375,14 +375,20 @@ impl App {
         log!("edit: metadata {keep:?}");
         // Kept for the next saves of this page: an Update copy must not put the place back.
         w.keep = keep;
-        w.aside(ctx, "edit-plan", Job::Plan, move || Done::Planned(keep, p.keeping(keep, &name).map(Arc::new)));
+        w.aside(ctx, "edit-plan", Job::Plan, move || {
+            let r = p.keeping(keep, &name).map(Arc::new);
+            Done::Planned(keep, p, r)
+        });
     }
 
     /// The save planned again (`edit_keep_changed`) came: in the confirmation, while it is open
     /// and that is still the choice (a later one waits for its own). An error is said, the choice
-    /// back to the one of the confirmation's file.
-    pub(super) fn edit_planned(&mut self, w: &mut Window, keep: Keep, r: Result<Arc<Prepared>, source::Error>) {
-        if w.ready.is_none() || keep != w.keep {
+    /// back to the one of the confirmation's file. Only to the confirmation it was planned from
+    /// (`from`): one opened after No, for another document or Overwrite instead of a copy, was
+    /// replaced by the plan of before, its Yes saving that (audit 8/12 E.1).
+    pub(super) fn edit_planned(&mut self, w: &mut Window, (keep, from): (Keep, &Arc<Prepared>), r: Result<Arc<Prepared>, source::Error>) {
+        let mine = w.ready.as_ref().is_some_and(|Ready(p)| Arc::ptr_eq(p, from));
+        if !mine || keep != w.keep {
             return;
         }
         match r {
@@ -742,6 +748,42 @@ mod tests {
         h.until(|app| app.editor.as_ref().is_some_and(|w| !w.planning()), "the plan done");
         h.frame(Vec::new());
         assert!(h.app.editor.as_ref().unwrap().ready.is_none(), "the confirmation open again");
+    }
+
+    /// The metadata chosen again in a Save copy confirmation, then No, a box drawn and an
+    /// Overwrite prepared before that plan comes, with the same choice: the plan that comes late
+    /// leaves the new confirmation as it is. It took its place: Yes saved the document of before,
+    /// without the box, and as a copy where Overwrite was asked (audit 8/12 E.1). The plan waits
+    /// in its channel until a frame takes it: the order is the same whatever the times.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn audit_8_12_e1_late_plan_leaves_the_new_confirmation() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::save::tests::audit_8_12_e1_late_plan_leaves_the_new_confirmation") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("e1-late-plan"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        h.app.editor.as_mut().unwrap().doc.turned(crate::transform::Op::Cw);
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.planned_keep() == Some(Keep::All)), "the confirmation");
+        let ctx = h.ctx.clone();
+        let mut w = h.app.editor.take().unwrap();
+        assert!(!w.ready.as_ref().unwrap().0.over, "Save copy first");
+        // The choice changed: planned aside from this confirmation.
+        h.app.edit_keep_changed(&ctx, &mut w, Keep::Nothing);
+        // No, a box drawn, Overwrite prepared with the same choice, before any frame.
+        w.ready = None;
+        w.doc.objects.push(cover(0.0));
+        let fresh = Arc::new(Prepared { page: w.asked, ..h.app.rt.block_on(w.prepare_save(true, "edited".into()).unwrap()).unwrap() });
+        assert_eq!(fresh.keep, w.keep, "the new confirmation with the choice of the late plan");
+        w.ready = Some(Ready(fresh.clone()));
+        h.app.editor = Some(w);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| !w.planning()), "the late plan taken");
+        h.frame(Vec::new());
+        let w = h.app.editor.as_ref().unwrap();
+        let now = &w.ready.as_ref().expect("the new confirmation closed").0;
+        assert!(Arc::ptr_eq(now, &fresh), "the late plan took the place of the new confirmation (over {}, {} objects)", now.over, now.doc.objects.len());
     }
 
     /// One save as the page does it: prepared, sent, and the mark of what was written.
