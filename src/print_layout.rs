@@ -10,6 +10,10 @@
 //!
 //! The image's size is the one shown, after the rotation from its EXIF.
 
+// The paper in millimetres and the sheet turned by estimate (`Sheet::turned`, `pages`) are the
+// print portal's, on Linux; Windows reads the sheet from the printer after turning it (print_win).
+#![cfg_attr(windows, allow(dead_code))]
+
 use crate::encode::density::{Density, Unit};
 
 pub const POINTS_PER_INCH: f64 = 72.0;

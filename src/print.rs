@@ -76,6 +76,8 @@ pub(crate) fn asks(n: usize) -> bool {
 
 /// The sheet of `picture` on paper `sheet`, turned like it, and where the picture goes on it
 /// (`print_layout::pages`); `None` for an image with no pixels or a sheet with no printable area.
+/// Linux only: Windows places the image on the sheet the printer gives after turning it.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn page_for(picture: &Picture, sheet: &Sheet) -> Option<Page> {
     let (width, height) = picture.pixels.dimensions();
     crate::print_layout::pages(&[Item { width, height, density: picture.density }], sheet)?.pop()
