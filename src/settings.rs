@@ -980,6 +980,35 @@ mod tests {
         assert_eq!(now.video_volume, this.video_volume, "this window's change not written");
     }
 
+    /// Audit 8/12 A8.1: window 1 adds a bookmark and saves, then window 2, which read the
+    /// settings before, adds another: both stay. Then window 2 removes one of its own: the other
+    /// window's stays.
+    #[test]
+    fn bookmarks_added_in_two_windows_both_stay() {
+        use crate::bookmarks::Bookmark;
+        let dir = test_dir("two-windows-bookmarks");
+        let path = dir.join("eyecansee").join("settings.json");
+        let first = Bookmark { name: String::new(), address: "/first/".into() };
+        Settings { bookmarks: vec![first.clone()], ..Settings::default() }.save_to(&path);
+        let mut two = Settings::load_from(&path);
+        // Window 1, another process, adds a bookmark and writes the file.
+        let mut one: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        one["bookmarks"].as_array_mut().unwrap().push(serde_json::json!({"name": "", "address": "/one/"}));
+        std::fs::write(&path, serde_json::to_vec(&one).unwrap()).unwrap();
+        let of_two = Bookmark { name: String::new(), address: "/two/".into() };
+        two.bookmarks.push(of_two.clone());
+        two.save_to(&path);
+        // Read without `load_from`, which would take this process for a window that just started.
+        let after_add = serde_json::from_slice::<Settings>(&std::fs::read(&path).unwrap()).unwrap().bookmarks;
+        two.bookmarks.retain(|b| *b != first);
+        two.save_to(&path);
+        let after_remove = Settings::load_from(&path).bookmarks;
+        std::fs::remove_dir_all(&dir).unwrap();
+        let of_one = Bookmark { name: String::new(), address: "/one/".into() };
+        assert_eq!(after_add, [first, of_two.clone(), of_one.clone()], "window 1's bookmark lost");
+        assert_eq!(after_remove, [of_two, of_one], "window 1's bookmark lost at a removal");
+    }
+
     /// "Servers saved in plain text" is said the first time only, and remembered at the next start.
     #[test]
     fn plain_servers_warned_once() {

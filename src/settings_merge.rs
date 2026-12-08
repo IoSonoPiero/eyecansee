@@ -2,6 +2,7 @@
 //! its start. Written whole, the last window to save would undo what the others changed (a
 //! bookmark added in one window gone when the other closes). So a save writes only the keys this
 //! window changed since it read the file or last wrote it; the others keep what the file has now.
+//! A list the user makes (the bookmarks, say) changed in both is merged element by element.
 //! The read, the merge and the write happen under a lock beside the file, one window at a time.
 //! A setting changed in one window reaches the others when they start again; the folder and the
 //! size of the window are those of the last window closed (Piero, 7/12).
@@ -57,15 +58,82 @@ pub(crate) fn now(path: &Path, key: &str) -> Option<Value> {
 }
 
 /// `mine`, but for each key this process has not changed since `base` (same value) the one the
-/// file has now, written meanwhile by another window. Keys the file has and `mine` does not (a
-/// newer version's, or no longer used) are left out, as a whole write always did.
+/// file has now, written meanwhile by another window; a list the user makes changed in both
+/// (`LISTS`) is merged element by element (`list_merged`). Keys the file has and `mine` does not
+/// (a newer version's, or no longer used) are left out, as a whole write always did.
 pub(crate) fn merged(mine: &Value, base: Option<&Value>, disk: Option<&Value>) -> Value {
     let (Value::Object(mine), Some(Value::Object(base)), Some(Value::Object(disk))) = (mine, base, disk) else { return mine.clone() };
     let keys = mine.iter().map(|(key, value)| {
-        let theirs = disk.get(key).filter(|_| base.get(key) == Some(value));
-        (key.clone(), theirs.unwrap_or(value).clone())
+        let value = match (base.get(key), disk.get(key)) {
+            (was, Some(theirs)) if was == Some(value) => theirs.clone(),
+            (was, Some(theirs)) if LISTS.contains(&key.as_str()) && was != Some(theirs) => lists_merged(key, was, value, theirs),
+            _ => value.clone(),
+        };
+        (key.clone(), value)
     });
     Value::Object(keys.collect())
+}
+
+/// The settings that are lists the user makes, one key each (audit 8/12 A8.1): two windows that
+/// each add, remove or move some elements keep both changes, not only the last window's list.
+const LISTS: [&str; 5] = ["bookmarks", "meta_hidden", "edit_styles", "resize_presets", "addons_offered"];
+
+/// What tells an element of the list `key` from the others: a bookmark's address, a size's name,
+/// the kind of object of a style; the element itself for a list of names.
+fn element_id<'a>(key: &str, element: &'a Value) -> &'a Value {
+    let part = match key {
+        "bookmarks" => element.get("address"),
+        "resize_presets" => element.get("name"),
+        "edit_styles" => element.get(0),
+        _ => None,
+    };
+    part.unwrap_or(element)
+}
+
+fn find<'a>(key: &str, list: &'a [Value], element: &Value) -> Option<&'a Value> {
+    list.iter().find(|e| element_id(key, e) == element_id(key, element))
+}
+
+/// `lists_merged` for values that are lists; `null` or none in `base` an empty list (the sizes of
+/// Resize before any was changed). Anything else: `mine`, the last window's.
+fn lists_merged(key: &str, base: Option<&Value>, mine: &Value, theirs: &Value) -> Value {
+    let base = match base {
+        Some(Value::Array(base)) => base.as_slice(),
+        Some(Value::Null) | None => &[],
+        Some(_) => return mine.clone(),
+    };
+    let (Value::Array(mine_list), Value::Array(theirs_list)) = (mine, theirs) else { return mine.clone() };
+    Value::Array(list_merged(key, base, mine_list, theirs_list))
+}
+
+/// The list `key` that `mine` and `theirs` both changed from `base`. The order is this window's,
+/// unless only the other window moved elements; on it go the other side's changes: its removals,
+/// its changed elements (when this window did not change the same one) and its additions, at
+/// the end. An element changed or added in both is this window's, the last to save.
+fn list_merged(key: &str, base: &[Value], mine: &[Value], theirs: &[Value]) -> Vec<Value> {
+    // The elements both have, in `side`'s order and in `base`'s: different if `side` moved some.
+    let moved = |side: &[Value]| {
+        let kept = |a: &[Value], b: &[Value]| a.iter().filter(|e| find(key, b, e).is_some()).map(|e| element_id(key, e).clone()).collect::<Vec<_>>();
+        kept(side, base) != kept(base, side)
+    };
+    let mine_first = !moved(theirs) || moved(mine);
+    let (first, second) = if mine_first { (mine, theirs) } else { (theirs, mine) };
+    let mut out = Vec::new();
+    for e in first {
+        match (find(key, base, e), find(key, second, e)) {
+            (Some(_), None) => {}
+            (Some(was), Some(other)) if other != was && (!mine_first || e == was) => out.push(other.clone()),
+            _ => out.push(e.clone()),
+        }
+    }
+    for e in second.iter().filter(|e| find(key, base, e).is_none()) {
+        match out.iter().position(|o| element_id(key, o) == element_id(key, e)) {
+            Some(i) if !mine_first => out[i] = e.clone(),
+            Some(_) => {}
+            None => out.push(e.clone()),
+        }
+    }
+    out
 }
 
 /// Held while a window reads, merges and writes `path`: `<name>.lock` beside it, locked for this
@@ -76,7 +144,7 @@ pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::merged;
 
@@ -107,6 +175,79 @@ mod tests {
         assert_eq!(merged(&mine, Some(&base), None), mine);
         assert_eq!(merged(&mine, None, Some(&json!({"volume": 1}))), mine);
         assert_eq!(merged(&mine, Some(&base), Some(&json!([1, 2]))), mine);
+    }
+
+    /// Audit 8/12 A8.1: the lists the user makes (bookmarks, closed metadata boxes, the editor's
+    /// styles, the sizes of Resize, the add-ons offered), changed in two windows. Each case:
+    /// the list as both read it, as this window has it, as the other wrote it, and as written.
+    /// `a` to `e` are elements told apart by what each list tells them by; `a2` is `a` changed.
+    #[test]
+    fn lists_changed_in_two_windows_keep_both_changes() {
+        // What the case is, then the list as both read it, here, there, and as written.
+        type Case = (&'static str, &'static [&'static str], &'static [&'static str], &'static [&'static str], &'static [&'static str]);
+        let cases: [Case; 12] = [
+            ("both add", &["a", "b"], &["a", "b", "c"], &["a", "b", "d"], &["a", "b", "c", "d"]),
+            ("removed there, added here", &["a", "b", "c"], &["a", "b", "c", "d"], &["a", "c"], &["a", "c", "d"]),
+            ("removed here, added there", &["a", "b", "c"], &["a", "c"], &["a", "b", "c", "d"], &["a", "c", "d"]),
+            ("both remove", &["a", "b", "c"], &["a", "c"], &["b", "c"], &["c"]),
+            ("moved there, added here", &["a", "b", "c"], &["a", "b", "c", "d"], &["c", "a", "b"], &["c", "a", "b", "d"]),
+            ("moved here, removed there", &["a", "b", "c"], &["c", "b", "a"], &["a", "b"], &["b", "a"]),
+            ("moved in both: this window's order", &["a", "b", "c"], &["c", "b", "a"], &["b", "a", "c", "d"], &["c", "b", "a", "d"]),
+            ("the same change in both", &["a"], &["a", "b"], &["a", "b"], &["a", "b"]),
+            ("the same element added in both, changed here", &["a"], &["a", "b2"], &["a", "b"], &["a", "b2"]),
+            ("changed there, added here", &["a", "b"], &["a", "b", "c"], &["a2", "b"], &["a2", "b", "c"]),
+            ("changed in both: this window's", &["a", "b"], &["a2", "b", "c"], &["a3", "b"], &["a2", "b", "c"]),
+            ("changed there, removed here", &["a", "b"], &["b", "c"], &["a2", "b"], &["b", "c"]),
+        ];
+        // How each list writes an element: `id` tells it apart, `v` is what can change.
+        type Element = fn(&str, &str) -> Value;
+        let lists: [(&str, Element); 5] = [
+            ("bookmarks", |id, v| json!({"name": format!("name {v}"), "address": format!("/{id}/")})),
+            ("meta_hidden", |id, _| json!(id)),
+            ("edit_styles", |id, v| json!([id, {"color": [255, 0, 0], "opacity": version(v) as f32 / 10.0}])),
+            ("resize_presets", |id, v| json!({"name": id, "size": {"Long": 1000 + version(v)}})),
+            ("addons_offered", |id, _| json!(id)),
+        ];
+        fn version(v: &str) -> u32 {
+            v[1..].parse().unwrap_or(1)
+        }
+        for (key, element) in lists {
+            let list = |names: &[&str]| -> Value {
+                names.iter().map(|n| element(&n[..1], n)).collect::<Vec<_>>().into()
+            };
+            for (case, base, mine, theirs, expected) in cases {
+                let other = json!({"volume": 50});
+                let with = |l: &[&str]| {
+                    let mut v = other.clone();
+                    v[key] = list(l);
+                    v
+                };
+                let got = merged(&with(mine), Some(&with(base)), Some(&with(theirs)));
+                assert_eq!(got, with(expected), "{key}: {case}");
+            }
+        }
+    }
+
+    /// Unchanged here, or unchanged there: as before, the list changed is the one written whole.
+    #[test]
+    fn a_list_changed_in_one_window_only() {
+        let base = json!({"bookmarks": [{"name": "", "address": "/a/"}]});
+        let changed = json!({"bookmarks": [{"name": "", "address": "/b/"}, {"name": "A", "address": "/a/"}]});
+        assert_eq!(merged(&base, Some(&base), Some(&changed)), changed);
+        assert_eq!(merged(&changed, Some(&base), Some(&base)), changed);
+    }
+
+    /// The sizes of Resize start as none (`null`, the first ones): sizes added in two windows
+    /// from there are all kept; a window going back to the first ones (`null`) is the last word.
+    #[test]
+    fn resize_presets_from_the_first_ones() {
+        let p = |name: &str| json!({"name": name, "size": {"Long": 1280}});
+        let base = json!({"resize_presets": null});
+        let mine = json!({"resize_presets": [p("a"), p("b")]});
+        let theirs = json!({"resize_presets": [p("a"), p("c")]});
+        assert_eq!(merged(&mine, Some(&base), Some(&theirs)), json!({"resize_presets": [p("a"), p("b"), p("c")]}));
+        let back = json!({"resize_presets": null});
+        assert_eq!(merged(&back, Some(&mine), Some(&theirs)), back);
     }
 
     /// A key the file lacks keeps this window's value; one this version does not know is dropped.
