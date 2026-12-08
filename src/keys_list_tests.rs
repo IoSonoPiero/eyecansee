@@ -57,8 +57,52 @@ fn viewer_keys_in_groups() {
         }
         let printed = |screen: &str| super::key_rows(&screen_text(&i18n, screen)).iter().any(|(k, _)| *k == "Ctrl + P");
         assert_eq!((printed("hint-image"), printed("hint-pano")), (cfg!(feature = "print"), cfg!(feature = "print")), "{lang}");
+        assert_eq!(printed("hint-pdf"), cfg!(feature = "print"), "{lang}: Ctrl + P on a PDF");
     }
     assert!(super::viewer_lists("hint-grid-move").is_empty());
+}
+
+/// Piero, 8/12: on a PDF Ctrl + P is in the group of its pages («Pagine»), last, in both
+/// languages, where printing is built in (PST); the rest of the group as it is.
+#[test]
+fn ctrl_p_of_a_pdf_among_its_pages() {
+    assert!(super::viewer_lists("hint-pdf").contains(&"hint-pdf-pages"));
+    for (lang, print) in [("en", "print"), ("it", "stampa")] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let rows = |id: &str| super::key_rows(&i18n.t(id)).into_iter().map(|(k, w)| (k.to_string(), w.to_string())).collect::<Vec<_>>();
+        let mut want = rows("hint-pdf-pages");
+        assert!(!want.is_empty() && !want.iter().any(|(k, _)| k == "Ctrl + P"), "{lang}");
+        want.push(("Ctrl + P".into(), print.into()));
+        assert_eq!(rows("hint-pdf-pages-print"), want, "{lang}");
+    }
+    let shown = super::with_print("hint-pdf-pages");
+    assert_eq!(shown == "hint-pdf-pages-print", cfg!(feature = "print"), "{shown}");
+}
+
+/// Piero, 8/12, with a PDF open in the viewer and printing built in: the Keys list has
+/// "Ctrl + P: stampa" in the group «Pagine», after its last page, and nowhere else.
+#[test]
+#[cfg(all(feature = "pdf", feature = "print"))]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_p_listed_with_a_pdf_open() {
+    use crate::audit_family_1::{Harness, folder, own_folder_with};
+    use crate::pdf::fake;
+    if own_folder_with("keys_list::tests::ctrl_p_listed_with_a_pdf_open", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("keys-pdf-print", &["a.png"]);
+    std::fs::write(dir.join("b.pdf"), fake::file(3, Some(2))).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.i18n = crate::i18n::I18n::new("it");
+    h.app.activate(1);
+    h.until(|a| a.pdf.docs.contains_key(&a.files()[1].path), "the PDF shown");
+    assert_eq!(h.app.print_off(), None, "Print… off on a PDF");
+    let screen = h.app.keys_hint(1).unwrap();
+    let groups = h.app.shown_groups(&[], super::viewer_lists(screen));
+    let with: Vec<&str> = groups.iter().filter(|g| g.rows.iter().any(|(k, _)| k == "Ctrl + P")).filter_map(|g| g.title.as_deref()).collect();
+    assert_eq!(with, ["Pagine"], "Ctrl + P not in Pagine alone");
+    let pages = &groups[0].rows;
+    assert_eq!(pages.last().map(|(k, w)| (k.as_str(), w.as_str())), Some(("Ctrl + P", "stampa")), "{pages:?}");
 }
 
 /// Every key list of the viewers splits into rows, in both languages.

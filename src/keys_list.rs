@@ -199,8 +199,8 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
 }
 
 /// The list `id` with Ctrl + P where printing is built in (#385, feature `print`): the image's and
-/// the 360° panorama's group of turning and editing, and the grid's images. Without it, the list
-/// as it is.
+/// the 360° panorama's group of turning and editing, the grid's images, and a PDF's group of its
+/// pages (PST; Piero, 8/12: «Pagine»). Without it, the list as it is.
 fn with_print(id: &str) -> &str {
     if !cfg!(feature = "print") {
         return id;
@@ -209,6 +209,7 @@ fn with_print(id: &str) -> &str {
         "hint-image-edit" => "hint-image-edit-print",
         "hint-pano-edit" => "hint-pano-edit-print",
         "hint-grid-images" => "hint-grid-images-print",
+        "hint-pdf-pages" => "hint-pdf-pages-print",
         _ => id,
     }
 }

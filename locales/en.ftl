@@ -1148,6 +1148,7 @@ hint-viewer-leave = F11: full screen | F1: guide | Double click: { $double } | E
 hint-audio-play = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when it has none) | Shift + comma, full stop: slower, faster | T: time left or length
 hint-audio-volume = ↑ ↓, wheel: volume | M: audio on and off
 hint-pdf-pages = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page
+hint-pdf-pages-print = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page | Ctrl + P: print
 hint-pdf-zoom = Ctrl + wheel, + and −: zoom | Drag outside the text: move | 0: as wide as the window (100% at most) | 1: 100%, the real size
 hint-pdf-text = Drag over the text: select | Double click on a word: select it | Ctrl + A: all the text | Ctrl + C: copy the selected text, or the file | Ctrl + F: search
 hint-pdf-view = F9: show or hide the page thumbnails | Ctrl + L: layers | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕

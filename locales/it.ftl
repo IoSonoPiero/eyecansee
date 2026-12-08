@@ -1158,6 +1158,7 @@ hint-viewer-leave = F11: schermo intero | F1: guida | Doppio clic: { $double } |
 hint-audio-play = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se non ne ha) | Maiusc + virgola, punto: più lento, più veloce | T: tempo che manca o durata
 hint-audio-volume = ↑ ↓, rotellina: volume | M: toglie e rimette l'audio
 hint-pdf-pages = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina
+hint-pdf-pages-print = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina | Ctrl + P: stampa
 hint-pdf-zoom = Ctrl + rotellina, + e −: zoom | Trascinare fuori dal testo: spostare | 0: larga come la finestra (al massimo 100%) | 1: 100%, la misura vera
 hint-pdf-text = Trascinare sul testo: selezionare | Doppio clic su una parola: selezionarla | Ctrl + A: tutto il testo | Ctrl + C: copia il testo selezionato, o il file | Ctrl + F: cerca
 hint-pdf-view = F9: mostra o nasconde le miniature delle pagine | Ctrl + L: livelli | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
