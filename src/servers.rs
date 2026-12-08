@@ -271,7 +271,7 @@ fn locked_error() -> std::io::Error {
 
 /// Written to a temporary file (only the user can read it on Linux), flushed to the disk, read
 /// back and checked with `good`, then renamed over `path`: the old file stays whole until the new
-/// one is.
+/// one is. At any failure the temporary file goes too (audit 8/12 R2.4: with a full disk it stayed).
 fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().ok_or(std::io::ErrorKind::NotFound)?)?;
     // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
@@ -280,16 +280,25 @@ fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> boo
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&tmp)?;
+    let f = options.open(&tmp)?;
+    let r = write_checked(f, &tmp, data, good).and_then(|()| std::fs::rename(&tmp, path));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// `write_safely`: `data` written into `f`, just made as `tmp`, flushed to the disk, read back and
+/// checked with `good`.
+fn write_checked(mut f: std::fs::File, tmp: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::io::Write::write_all(&mut f, data)?;
     f.sync_all()?;
     drop(f);
-    let back = std::fs::read(&tmp)?;
+    let back = std::fs::read(tmp)?;
     if back != data || !good(&back) {
-        let _ = std::fs::remove_file(&tmp);
         return Err(std::io::Error::other(crate::fault::said("srv-read-back", "")));
     }
-    std::fs::rename(&tmp, path)
+    Ok(())
 }
 
 /// The saved server an address points to: same protocol, server, port and user. Of two saved
@@ -697,5 +706,23 @@ mod tests {
     fn missing_fields_are_empty() {
         let s: Vec<Saved> = serde_json::from_str(r#"[{"name": "NAS", "scheme": "ftp", "host": "nas.lan"}]"#).unwrap();
         assert_eq!((s[0].port, s[0].password.as_str()), (None, ""));
+    }
+
+    /// Audit 8/12 R2.4: a save of the servers that fails while the temporary file is written (a
+    /// full disk: `/dev/full` behind its name) leaves no temporary file in the folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn audit_8_12_r2_4_failed_write_leaves_no_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("servers.json");
+        let tmp = path.with_extension(format!("{}.tmp", crate::other_windows::id()));
+        std::os::unix::fs::symlink("/dev/full", &tmp).unwrap();
+        let r = super::write_safely(&path, b"[]", |_| true);
+        let left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(r.is_err(), "the full disk said so");
+        assert!(left.is_empty(), "left in the folder: {left:?}");
     }
 }
