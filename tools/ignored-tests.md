@@ -186,6 +186,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 
 Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build-pdf-engine-windows.ps1), with the PDFium it ships. Run one: `cargo test --manifest-path pdf-engine/Cargo.toml <name> -- --ignored --nocapture`.
 
+- `a_page_of_too_many_characters_has_no_text` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_password_to_open_is_said` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
 - `aes_256_with_only_the_owners_password` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
 - `boxes_are_in_the_page_as_drawn` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
