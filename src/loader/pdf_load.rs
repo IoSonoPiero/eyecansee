@@ -82,6 +82,13 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
 }
 
 impl Loader {
+    /// Whether the viewer reads the file `f` in advance, as a neighbour of the one shown: not a
+    /// PDF that `read` would read whole into memory and copy (a phone's, a server's) when its
+    /// listing says it is over `view_memory::ONCE`; that one is read when it is shown (PV.1).
+    pub(crate) fn pdf_ahead(&self, f: &File) -> bool {
+        !(crate::decode::is_pdf(&f.path) && f.size > crate::view_memory::ONCE && crate::occt::local(&self.op, &f.path).is_none())
+    }
+
     /// Page `page` of the PDF `doc` open in the viewer at `path`, its long side `side` at most,
     /// sent as `Got::Page` with its smaller copies.
     pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32, side: u32) {

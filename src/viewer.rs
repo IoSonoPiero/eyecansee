@@ -341,6 +341,12 @@ impl App {
             if crate::decode::is_played(&listing.files[i].path) {
                 continue;
             }
+            // A large PDF of a phone or a server is read whole and copied: not for a neighbour,
+            // only once it is shown (PV.1).
+            #[cfg(feature = "pdf")]
+            if i != current && !loader.pdf_ahead(&listing.files[i]) {
+                continue;
+            }
             // A drawing whose picture is here without its drawing is read again: its drawing
             // comes first, its picture later, and closing the viewer in between dropped the one
             // and kept the other, so Measure never came on it again (#348).
@@ -698,6 +704,36 @@ mod tests {
         assert!(h.app.title.contains(&(N / 2 + 1).to_string()), "{}", h.app.title);
         eprintln!("a frame of the viewer among {N} files: {none} bytes with nothing marked, {all} with every file marked");
         assert!(none < 64 << 10 && all < 64 << 10, "a frame held {none} bytes with nothing marked, {all} with every file marked");
+    }
+
+    /// Audit 8/12 PV.1: a PDF of a phone or a server is read whole and copied before the engine
+    /// opens it. As a neighbour of the file shown, one larger than `view_memory::ONCE` is not
+    /// asked for (a smaller one is); once it is the file shown, it is.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_large_pdf_of_a_server_is_read_only_when_shown_pdf() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::a_large_pdf_of_a_server_is_read_only_when_shown_pdf") {
+            return;
+        }
+        let mut h = Harness::new(&folder("viewer-pv1", &["a.png"]));
+        let remote = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        h.app.loader = Some(crate::loader::Loader::new(h.app.rt.handle().clone(), remote, "memory://".into(), h.app.tx.clone(), h.ctx.clone()));
+        let dir = h.app.dir.clone();
+        let file = |name: &str, size| crate::source::File { path: format!("{dir}{name}"), size, modified: String::new() };
+        let once = crate::view_memory::ONCE;
+        let files = vec![file("a.png", 1), file("b.pdf", once + 1), file("c.pdf", once), file("d.png", 1), file("e.png", 1)];
+        h.app.listings.insert(dir.clone(), Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        h.app.viewing = Some(0);
+        h.app.prefetch_full(0);
+        assert!(h.app.pending.contains(&0) && h.app.pending.contains(&2), "the picture shown and the small PDF: {:?}", h.app.pending);
+        assert!(!h.app.pending.contains(&1), "the large PDF asked for as a neighbour");
+        h.app.viewing = Some(1);
+        h.app.prefetch_full(1);
+        assert!(h.app.pending.contains(&1), "the large PDF not asked for when shown");
     }
 
     /// Audit 4.11: the marked files found once are those that would be found again, after every
