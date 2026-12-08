@@ -5,8 +5,10 @@
 //! enlarged past its natural size, centred.
 //!
 //! Lengths in points, 1/72 of an inch, the unit of PDF; the origin is the top left corner of the
-//! sheet, y downwards. On Windows the drawing's origin is the corner of the printable area
-//! instead: subtract `printable.x` and `printable.y` from the image's rectangle.
+//! sheet, y downwards. On Windows a printer draws from the corner of its printable area instead:
+//! `print_win_page::target` takes the rectangle there, on the sheet the printer gives after the
+//! turn (`print_win_page::sheet`), never on one turned by `Sheet::turned`, whose margins are only
+//! an estimate.
 //!
 //! The image's size is the one shown, after the rotation from its EXIF.
 
