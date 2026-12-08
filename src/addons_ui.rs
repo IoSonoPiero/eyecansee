@@ -35,8 +35,8 @@ pub(crate) fn offers(have: &Have) -> bool {
     matches!(have, Have::Missing | Have::Older)
 }
 
-/// Where the download of a row is.
-enum State {
+/// Where the download of a row is (and of the PDF engine downloaded again, Options > PDF).
+pub(crate) enum State {
     Idle,
     Running(u64),
     Done,
@@ -73,7 +73,7 @@ pub(crate) fn download(dl: &Slot) -> crate::first_start::Download {
     }
 }
 
-fn state(dl: &Slot) -> State {
+pub(crate) fn state(dl: &Slot) -> State {
     let Some(d) = dl else { return State::Idle };
     match d.result.lock().unwrap().clone() {
         None => State::Running(d.done.load(Ordering::Relaxed)),
@@ -217,31 +217,8 @@ pub(crate) fn failed_text(i18n: &I18n, e: &str) -> String {
 /// Under the line about it: the progress, the error of the last try, or where it is.
 fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: &I18n) {
     let text = match (state, have) {
-        (State::Running(done), _) => {
-            // The bar and how far it is on one line: the row as tall as one that is here.
-            let text = progress_text(i18n, *done, total);
-            let line = egui::vec2(ui.available_width(), ui.text_style_height(&egui::TextStyle::Body));
-            ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(text);
-                ui.add_space(4.0);
-                let bar = egui::ProgressBar::new(*done as f32 / total as f32).desired_width(ui.available_width()).desired_height(6.0);
-                ui.add(bar.fill(crate::theme::accent(ui.visuals())));
-            });
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
-            return;
-        }
-        (State::Failed(e), _) => {
-            // One line, so the card stays as tall as the others; the whole error under the pointer
-            // (a long one, with the address, pushed the next card out of sight).
-            let text = failed_text(i18n, e);
-            // As every message inside a window: the bar's small triangle and the theme's text, never
-            // red (Piero, 20/11).
-            ui.horizontal(|ui| {
-                crate::theme::warning_icon(ui, 14.0);
-                ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
-            });
-            return;
-        }
+        (State::Running(done), _) => return progress_line(ui, *done, total, i18n),
+        (State::Failed(e), _) => return failed_line(ui, e, i18n),
         (State::Done, _) | (State::Idle, Have::Downloaded) => i18n.t("addon-downloaded"),
         (State::Idle, Have::Missing) => return,
         (State::Idle, Have::Older) => i18n.t("addon-older"),
@@ -249,6 +226,33 @@ fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: 
         (State::Idle, Have::SystemOnly) => i18n.t("addon-system-only"),
     };
     ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+}
+
+/// A download under way: the bar and how far it is, on one line (the row as tall as one that is
+/// here); the cards and Options > PDF (PMB).
+pub(crate) fn progress_line(ui: &mut egui::Ui, done: u64, total: u64, i18n: &I18n) {
+    let text = progress_text(i18n, done, total);
+    let line = egui::vec2(ui.available_width(), ui.text_style_height(&egui::TextStyle::Body));
+    ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.weak(text);
+        ui.add_space(4.0);
+        let bar = egui::ProgressBar::new(done as f32 / total as f32).desired_width(ui.available_width()).desired_height(6.0);
+        ui.add(bar.fill(crate::theme::accent(ui.visuals())));
+    });
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+}
+
+/// A download that failed, on one line, so the card stays as tall as the others; the whole error
+/// under the pointer (a long one, with the address, pushed the next card out of sight). The cards
+/// and Options > PDF (PMB).
+pub(crate) fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
+    let text = failed_text(i18n, e);
+    // As every message inside a window: the bar's small triangle and the theme's text, never
+    // red (Piero, 20/11).
+    ui.horizontal(|ui| {
+        crate::theme::warning_icon(ui, 14.0);
+        ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
+    });
 }
 
 /// Options > Add-ons: the same rows, each with Download or Update. Where they are is read when
