@@ -232,6 +232,10 @@ mod pdf_options;
 #[cfg(feature = "pdf")]
 mod pdf_page;
 #[cfg(feature = "pdf")]
+mod pdf_password;
+#[cfg(feature = "pdf")]
+mod pdf_password_view;
+#[cfg(feature = "pdf")]
 mod pdf_select;
 #[cfg(feature = "pdf")]
 mod pdf_select_view;

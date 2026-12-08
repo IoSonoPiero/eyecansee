@@ -13,6 +13,7 @@
 //! are `(Fluent id, detail)`.
 #![allow(dead_code, reason = "called by the grid and the viewer, still to come (#396)")]
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -50,8 +51,13 @@ pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// memory for the sizes of every page at once (`pdf::page_sizes`), and a page past it for a sum
 /// past the largest number (the next block of a search).
 const MAX_PAGES: u32 = 1 << 20;
+/// A PDF that asks a password to be opened.
+const PASSWORD: &str = "pdf-error-password";
 /// The errors about the file itself: the engine is fine and stays open.
 const FILE_ERRORS: [&str; 5] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size"];
+
+/// The longest password the engine takes (its `protocol::MAX_PASSWORD`).
+const MAX_PASSWORD: usize = 1024;
 
 /// How long a request may take: the engine gives up on a page after 20 s, this is the margin.
 const WAIT: Duration = Duration::from_secs(30);
@@ -187,6 +193,61 @@ pub(crate) fn find(path: &Path, first: u32, count: u32, query: &str) -> Result<O
     engine().find(&program, path, first, count, crate::pdf_text::FIND_FLAGS, crate::pdf_text::query(query))
 }
 
+/// The password of a PDF that asks one to be opened (PDFPW, #425): in memory only. Never written
+/// nor logged: `{:?}` hides it, and it goes to the engine on its input only, never on its
+/// command line.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Password(String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(…)")
+    }
+}
+
+impl Password {
+    pub(crate) fn new(typed: &str) -> Self {
+        Password(typed.to_string())
+    }
+
+    /// What was typed, for the stand-in engine of the tests (`pdf::fake`).
+    #[cfg(test)]
+    pub(crate) fn typed_for_tests(&self) -> &str {
+        &self.0
+    }
+
+    /// One the engine reads: within its limit, without a NUL (the engine refuses it).
+    fn sendable(&self) -> bool {
+        self.0.len() <= MAX_PASSWORD && !self.0.contains('\0')
+    }
+}
+
+/// What a password did to a PDF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlocked {
+    /// It opens the PDF (or the PDF asks none): the engine keeps it for that file.
+    Open,
+    Wrong,
+    /// An engine older than 1.4 (add-on 8193-5), which takes no password.
+    OldEngine,
+}
+
+/// Opens the PDF at `path` with `password` (PDFPW): kept for it while EyeCanSee stays open.
+pub(crate) fn unlock(path: &Path, password: &Password) -> Result<Unlocked, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().unlock(&program, path, password)
+}
+
+/// Whether a password opened the PDF at `path` (`unlock`): of it nothing goes on disk.
+pub(crate) fn unlocked(path: &Path) -> bool {
+    engine().has_password(path)
+}
+
+/// The password of the PDF at `path` forgotten: a copy of a phone's or a server's, deleted.
+pub(crate) fn forget(path: &Path) {
+    engine().passwords().remove(path);
+}
+
 /// The layers of the PDF at `path` (PDF38). `Ok(None)`: an engine older than 1.3.
 pub(crate) fn layers(path: &Path) -> Result<Option<crate::pdf_layers::Layers>, (String, String)> {
     let program = program().ok_or_else(missing)?;
@@ -273,6 +334,9 @@ impl Drop for Running {
 
 pub(crate) struct Engine {
     running: Mutex<Option<Running>>,
+    /// The passwords that opened PDFs (`unlock`), by path: given again to an engine started since
+    /// (it ended idle, or on a file), at the first `error password` about that path.
+    passwords: Mutex<HashMap<PathBuf, Password>>,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
     idle: Duration,
@@ -280,7 +344,40 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+    }
+
+    fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
+        self.passwords.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn has_password(&self, path: &Path) -> bool {
+        self.passwords().contains_key(path)
+    }
+
+    /// `password` for the PDF at `path`: kept before it is sent, so that what the engine draws
+    /// with it is known as such (`unlocked`) from the start, and dropped when it does not open it.
+    fn unlock(&'static self, program: &Path, path: &Path, password: &Password) -> Result<Unlocked, (String, String)> {
+        if !password.sendable() || password.0.len() + path_bytes(path)?.len() > MAX_PATH {
+            return Ok(Unlocked::Wrong);
+        }
+        let before = self.passwords().insert(path.to_path_buf(), password.clone());
+        let said = self.ask_once(program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path);
+        let unlocked = match said {
+            Ok(Answer::Pages(_)) => Ok(Unlocked::Open),
+            Ok(Answer::Unknown) => Ok(Unlocked::OldEngine),
+            Err((id, _)) if id == PASSWORD => Ok(Unlocked::Wrong),
+            Ok(_) => Err(failed("not a count")),
+            Err(e) => Err(e),
+        };
+        if unlocked != Ok(Unlocked::Open) {
+            let mut kept = self.passwords();
+            match before {
+                Some(b) => kept.insert(path.to_path_buf(), b),
+                None => kept.remove(path),
+            };
+        }
+        unlocked
     }
 
     fn count(&'static self, program: &Path, path: &Path) -> Result<u32, (String, String)> {
@@ -351,8 +448,23 @@ impl Engine {
         self.ask_with(program, words, b"", path)
     }
 
-    /// `ask` with `before` sent ahead of the path, counted in the length (`find`'s query).
+    /// `ask` with `before` sent ahead of the path, counted in the length (`find`'s query). A PDF
+    /// opened with a password (`unlock`) that the engine does not know any more (one started
+    /// since) gets it again, and the request is asked again.
     fn ask_with(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+        let answer = self.ask_once(program, words, before, path);
+        if !matches!(&answer, Err((id, _)) if id == PASSWORD) {
+            return answer;
+        }
+        let Some(password) = self.passwords().get(path).cloned() else { return answer };
+        match self.ask_once(program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path) {
+            Ok(Answer::Pages(_)) => self.ask_once(program, words, before, path),
+            _ => answer,
+        }
+    }
+
+    /// `ask_with`, once.
+    fn ask_once(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
         let raw = [before, &path_bytes(path)?].concat();
         let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another program (the add-on was updated) or an engine that has ended: a new one.

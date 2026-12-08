@@ -720,13 +720,14 @@ impl App {
 /// `id\u{1}detail` translated here, where the language is; a thumbnail's error that the grid
 /// draws as a sign (`grid::too_large_sign`: a model beyond its cap) kept as it is, for the grid
 /// to know it; a PDF's without the PDF engine (`pdf::missing`) kept too, for the grid's sign, the
-/// viewer's card and the reading again once the engine arrives (`fault::load_error` says it).
+/// viewer's card and the reading again once the engine arrives (`fault::load_error` says it);
+/// a PDF's that asks a password (`pdf_password::asks`) kept too, for the window that asks it.
 fn kept_error(i18n: &crate::i18n::I18n, e: String, thumb: bool) -> String {
     if thumb && crate::grid::too_large_sign(&e).is_some() {
         return e;
     }
     #[cfg(feature = "pdf")]
-    if crate::pdf::is_missing(&e) {
+    if crate::pdf::is_missing(&e) || crate::pdf_password::asks(&e) {
         return e;
     }
     match e.split_once('\u{1}') {

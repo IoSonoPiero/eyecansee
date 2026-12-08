@@ -26,6 +26,10 @@ pub(crate) struct State {
     /// The layers chosen in the panel, by path: kept while EyeCanSee stays open, also when the PDF
     /// is read again (`Got::Layers`); nothing on disk.
     pub(crate) layers_chosen: HashMap<String, crate::pdf_layers::Layers>,
+    /// The window that asks the password of the PDF shown (`pdf_password_view`, PDFPW).
+    pub(crate) password: Option<crate::pdf_password_view::Ask>,
+    /// The PDF shown whose password was not given (Cancel): not asked again while it is shown.
+    pub(crate) password_declined: Option<String>,
 }
 
 impl State {

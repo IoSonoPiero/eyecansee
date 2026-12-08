@@ -2939,6 +2939,11 @@ pdf-engine-failed = The PDF engine stopped working ({ $detail }).
 pdf-error-read = The PDF cannot be read: { $detail }.
 pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.
 pdf-error-password = The PDF is protected by a password.
+# The window that asks the password of a PDF that asks one to be opened (PDFPW, #425).
+pdf-password-title = Protected PDF
+pdf-password-text = **{ $file }** is protected by a password. Type it to open the file: EyeCanSee remembers it only until you close it.
+pdf-password-open = Open
+pdf-password-wrong = Wrong password.
 pdf-error-page = This page is not in the PDF.
 pdf-error-timeout = The PDF took too long to answer.
 pdf-error-size = The PDF is larger than 1 GB: the PDF engine does not open files this large.

@@ -1,0 +1,161 @@
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Key};
+
+use crate::App;
+use crate::audit_family_1::{Harness, folder, own_folder_with};
+use crate::pdf::fake;
+use crate::pdf_password::{ASK, LOCKED};
+
+/// The password of `b.pdf`, and a wrong one: neither may be found on disk nor in the log.
+const RIGHT: &str = "Zq9-pässwörd €";
+const WRONG: &str = "Xk7-wrông";
+
+/// Every file under `dir`, with its bytes.
+fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else if let Ok(bytes) = std::fs::read(&p) {
+            out.push((p, bytes));
+        }
+    }
+    out
+}
+
+fn holds(bytes: &[u8], text: &str) -> bool {
+    bytes.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+/// The password window is open, not waiting for the PDF read again.
+fn asking(a: &App) -> bool {
+    a.pdf.password.as_ref().is_some_and(|w| !w.trying)
+}
+
+/// `text` typed in the window's field, then Enter.
+fn type_and_enter(h: &mut Harness, text: &str) {
+    h.frame(Vec::new());
+    h.frame(vec![egui::Event::Text(text.to_string())]);
+    h.key(Key::Enter);
+}
+
+/// PDFPW (Piero, 8/12): a PDF that asks a password to be opened. In the grid the icon, its first
+/// page never in the thumbnail cache, before and after the password. In the viewer the window
+/// asks it; Cancel leaves the notice of before and the window comes back when the PDF is shown
+/// again; with an engine before 1.4 no window. A wrong password is said in the window; the right
+/// one opens the PDF, with its strip and its text. Then, with EyeCanSee closed: neither password
+/// in any file of the settings, the cache, the data or the temporary folder, nor in the log
+/// (`EYECANSEE_LOG`), which has the lines of the PDF.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_pdf_that_asks_a_password() {
+    let log = std::env::temp_dir().join(format!("eyecansee-pdfpw-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    if own_folder_with("pdf_password_view::tests::a_pdf_that_asks_a_password", &[(fake::VAR, std::ffi::OsStr::new("1")), ("EYECANSEE_LOG", log.as_os_str())]) {
+        let _ = std::fs::remove_file(&log);
+        return;
+    }
+    let dir = folder("pdf-password", &[]);
+    std::fs::write(dir.join("a.pdf"), fake::file(2, None)).unwrap();
+    std::fs::write(dir.join("b.pdf"), fake::locked(fake::file(3, None), RIGHT, false)).unwrap();
+    std::fs::write(dir.join("c.pdf"), fake::locked(fake::file(1, None), RIGHT, true)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.keep_painted = true;
+    h.until(|a| a.files().len() == 3 && (0..3).all(|i| a.thumbs.contains_key(&i)), "the thumbnails");
+    let files = h.app.files().to_vec();
+    let locked = h.app.i18n.load_error(LOCKED);
+    assert_eq!(locked, h.app.i18n.t("pdf-error-password"));
+    assert!(h.app.thumbs[&0].is_ok(), "{:?}", h.app.thumbs[&0].as_ref().err());
+    // Written by the cache's own thread: the PDF without a password gets there.
+    let first = files[0].clone();
+    h.until(|a| crate::thumbcache::load(&a.base, &first).is_some(), "the PDF without a password in the cache");
+    for i in [1, 2] {
+        // The grid keeps the error as it says it.
+        assert_eq!(h.app.thumbs[&i].as_ref().err(), Some(&locked), "{}", files[i].path);
+        assert!(crate::thumbcache::load(&h.app.base, &files[i]).is_none(), "{} in the cache", files[i].path);
+    }
+
+    // The window, on the PDF shown; Cancel: the notice of before, not asked again while shown.
+    h.app.activate(1);
+    h.until(asking, "the window");
+    assert_eq!(h.app.full.get(&1).and_then(|r| r.as_ref().err()).map(String::as_str), Some(ASK));
+    h.frame(Vec::new());
+    assert!(h.visible(&h.app.i18n.t("pdf-password-title")));
+    assert!(h.app.answering(), "Enter and Esc of the window in the Keys list");
+    h.key(Key::Escape);
+    for _ in 0..5 {
+        h.frame(Vec::new());
+    }
+    assert!(h.app.pdf.password.is_none(), "asked again after Cancel");
+    assert_eq!(h.app.viewing, Some(1), "Esc closed the viewer too");
+    assert!(h.app.viewer_error().is_some_and(|e| e.contains(&h.app.i18n.t("pdf-error-password"))), "{:?}", h.app.viewer_error());
+    // An engine before 1.4: the notice, no window.
+    h.key(Key::ArrowRight);
+    h.until(|a| a.viewing == Some(2) && a.full.get(&2).is_some_and(|r| r.as_ref().err().is_some_and(|e| *e == locked)), "the PDF for an old engine");
+    for _ in 0..5 {
+        h.frame(Vec::new());
+    }
+    assert!(h.app.pdf.password.is_none(), "a window with an old engine");
+    // Shown again: asked again.
+    h.key(Key::ArrowLeft);
+    h.until(|a| a.viewing == Some(1) && asking(a), "the window again");
+    // The field has the keyboard, not the toolbar's button that egui moved it to with the ←.
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    assert!(h.ctx.text_edit_focused(), "the field without the keyboard after ←");
+
+    // Wrong, said in the window; right, the PDF opens.
+    type_and_enter(&mut h, WRONG);
+    h.until(|a| asking(a) && a.pdf.password.as_ref().is_some_and(|w| w.wrong), "the wrong password said");
+    assert!(h.visible(&h.app.i18n.t("pdf-password-wrong")));
+    type_and_enter(&mut h, RIGHT);
+    let b = files[1].path.clone();
+    h.until(|a| a.pdf.password.is_none() && a.pdf.docs.contains_key(&b), "the PDF opened");
+    assert_eq!(h.app.pdf.docs[&b].doc.pages, 3);
+    h.until(|a| a.pdf.docs[&b].strip.thumbs.get(&0).is_some_and(|t| t.picture.is_some()), "the strip");
+    h.until(|a| a.pdf.docs[&b].text.pages.contains_key(&0), "the text of the first page");
+    let find = crate::pdf_text::TextAsk::Find { first: 0, count: 3, query: "fake".into() };
+    h.app.pdf.docs.get_mut(&b).unwrap().text.ask(find);
+    h.until(|a| a.pdf.docs[&b].text.asking.is_none() && a.pdf.docs[&b].text.queue.is_empty(), "the search answered");
+
+    // Back in the grid, its thumbnail asked again: the icon still, nothing in the cache.
+    h.app.close_viewer();
+    h.app.on_forgotten(vec![b.clone()]);
+    h.until(|a| a.thumbs.contains_key(&1), "the thumbnail asked again");
+    assert_eq!(h.app.thumbs[&1].as_ref().err(), Some(&locked));
+    assert!(crate::thumbcache::load(&h.app.base, &files[1]).is_none(), "the first page of the PDF opened with a password in the cache");
+    // Seen again in the same session: no window.
+    h.app.activate(1);
+    h.until(|a| a.pdf.docs.contains_key(&b) && a.full.get(&1).is_some_and(Result::is_ok), "the PDF opened again");
+    assert!(h.app.pdf.password.is_none());
+    let base = h.app.base.clone();
+    h.app.close_viewer();
+    assert!(h.close(), "closed");
+    drop(h);
+    // After the cache's thread has written all it was given (it does one thing after another).
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::thumbcache::forget(&base, Vec::new(), move || tx.send(()).unwrap());
+    rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+    for f in &files[1..] {
+        assert!(crate::thumbcache::load(&base, f).is_none(), "{} in the cache", f.path);
+    }
+
+    let run = crate::audit_family_1::guard();
+    let on_disk = files_under(&run);
+    // The thumbnails of a test binary in its temporary folder (`thumbcache::cache_dir`), here the run's.
+    let cache = crate::thumbcache::cache_dir().unwrap().canonicalize().unwrap();
+    assert!(cache.starts_with(&run) && on_disk.iter().any(|(p, _)| p.starts_with(&cache)), "nothing in the cache {}: the test looks at nothing", cache.display());
+    for (path, bytes) in &on_disk {
+        for secret in [RIGHT, WRONG] {
+            assert!(!holds(bytes, secret), "{secret:?} in {}", path.display());
+        }
+    }
+    let log = std::fs::read_to_string(std::env::var_os("EYECANSEE_LOG").unwrap()).unwrap();
+    assert!(log.contains("pdf: password given for"), "the log has not the PDF's lines:\n{log}");
+    for secret in [RIGHT, WRONG] {
+        assert!(!log.contains(secret), "{secret:?} in the log:\n{log}");
+    }
+}

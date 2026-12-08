@@ -617,3 +617,71 @@ fn the_viewer_s_pages_before_the_thumbnails() {
     ahead.after(Duration::from_secs(20));
     assert!(start.elapsed() < crate::test_wait::limit(1), "a thumbnail waiting for a request gone");
 }
+
+/// A PDF that asks the password `pässwörd €` (PDFPW): `unlock` reads the password before the
+/// path, and the engine (this process) keeps it; `error password` otherwise.
+#[cfg(unix)]
+const LOCKED: &str = r#"case $cmd in unlock) pw=$(printf %s "$path" | head -c "$a"); if [ "$pw" = "pässwörd €" ]; then ok=1; echo "pages 2"; else echo "error password "; fi;; pages) if [ -n "$ok" ]; then echo "pages 2"; else echo "error password "; fi;; *) printf 'error request unknown request "%s %s\\n"\n' "$cmd" "$a";; esac"#;
+
+/// Set on the copy of the test program `the_password_of_a_pdf` starts, with the log in a file.
+#[cfg(unix)]
+const PASSWORD_CHILD: &str = "EYECANSEE_TEST_PDF_PASSWORD_CHILD";
+
+/// PDFPW: wrong passwords (empty, nearly right, with a NUL, too long) said as wrong and not kept;
+/// the right one opens the PDF and is kept for it; an engine started since (the one before closed
+/// when idle) gets it again at the first `error password` and the request is asked again; a wrong
+/// one after it leaves it; forgotten, the PDF asks again. An engine before 1.4 takes none. Run in
+/// a copy of the test program with the log in a file: neither password is in it, nor in what the
+/// errors say.
+#[cfg(unix)]
+#[test]
+fn the_password_of_a_pdf() {
+    let secret_wrong = "s3cret-wrông";
+    if std::env::var_os(PASSWORD_CHILD).is_none() {
+        let log = scratch("password-log").join("log.txt");
+        let name = format!("{}::the_password_of_a_pdf", module_path!().split_once("::").unwrap().1);
+        let out = Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"]).env(PASSWORD_CHILD, "1").env("EYECANSEE_LOG", &log).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        let log = std::fs::read_to_string(&log).unwrap();
+        assert!(log.contains("pdf engine: error password"), "the log has not the engine's lines:\n{log}");
+        for secret in ["pässwörd", secret_wrong] {
+            assert!(!log.contains(secret) && !said.contains(secret), "{secret:?} said:\n{log}\n{said}");
+        }
+        return;
+    }
+    let program = fake("locked", HELLO, LOCKED);
+    let e = engine(Duration::from_secs(5), Duration::from_millis(300));
+    let file = Path::new("/some folder/locked.pdf");
+    let pw = Password::new;
+    let err = e.count(&program, file).unwrap_err();
+    assert_eq!(err.0, PASSWORD);
+    let long = "p".repeat(MAX_PASSWORD + 1);
+    for wrong in ["", "pässwörd", "pässwörd €\0", long.as_str(), secret_wrong] {
+        assert_eq!(e.unlock(&program, file, &pw(wrong)), Ok(Unlocked::Wrong), "{}", wrong.len());
+        assert!(!e.has_password(file));
+    }
+    assert_eq!(e.unlock(&program, file, &pw("pässwörd €")), Ok(Unlocked::Open));
+    assert!(e.has_password(file));
+    assert_eq!(e.count(&program, file), Ok(2));
+    // Closed when idle; the next engine gets the password again.
+    assert!(soon(|| e.pid().is_none()), "not closed when idle");
+    assert_eq!(e.count(&program, file), Ok(2));
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(e.unlock(&program, file, &pw(secret_wrong)), Ok(Unlocked::Wrong));
+    assert!(e.has_password(file), "the right one dropped by a wrong one");
+    assert_eq!(e.count(&program, file), Ok(2));
+    e.passwords().remove(file);
+    assert!(soon(|| e.pid().is_none()));
+    assert_eq!(e.count(&program, file).unwrap_err().0, PASSWORD, "forgotten");
+    // Another file: not opened by it.
+    assert_eq!(e.count(&program, Path::new("/x/other.pdf")).unwrap_err().0, PASSWORD);
+    // An engine before 1.4: no password taken, none kept; it goes on.
+    let old = fake("old-password", HELLO, OLD);
+    let o = engine(Duration::from_secs(5), Duration::from_secs(60));
+    assert_eq!(o.unlock(&old, file, &pw("pässwörd €")), Ok(Unlocked::OldEngine));
+    assert!(!o.has_password(file));
+    assert_eq!(o.count(&old, file), Ok(3));
+    assert_eq!(o.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(format!("{:?}", pw(secret_wrong)), "Password(…)");
+}

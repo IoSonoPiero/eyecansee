@@ -564,6 +564,8 @@ impl Loader {
     /// (`view_memory::opens`): the viewer shows a card with Open anyway. `listed`: from the listing.
     pub fn load_full(&self, generation: u64, index: usize, path: String, listed: Option<File>, wanted: crate::view_memory::Wanted) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::opens(&self.base, &path, wanted));
+        #[cfg(feature = "pdf")]
+        let base = self.base.clone();
         let current = self.generation.clone();
         let permits = self.full.clone();
         self.rt.spawn(async move {
@@ -582,7 +584,7 @@ impl Loader {
                 }
                 // A PDF is drawn by the engine, from its file (#396).
                 #[cfg(feature = "pdf")]
-                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &path, listed.as_ref(), &tx, &ctx).await,
+                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &base, &path, listed.as_ref(), &tx, &ctx).await,
                 _ => {
                     let (tx, ctx) = (tx.clone(), ctx.clone());
                     let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));

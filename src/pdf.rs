@@ -50,6 +50,10 @@ impl Drop for OnDisk {
     fn drop(&mut self) {
         if self.copy {
             let _ = std::fs::remove_file(&self.path);
+            // Its password, if it had one: a later copy has another name (`pdf_password`).
+            crate::pdf_engine::forget(&self.path);
+            #[cfg(test)]
+            fake::forget(&self.path);
         }
     }
 }
@@ -164,6 +168,25 @@ impl OnDisk {
             TextAsk::Text { from, to } => TextAnswer::Text(crate::pdf_engine::page_text(path, *from, *to).map_err(said)?),
             TextAsk::Find { first, count, query } => TextAnswer::Found(crate::pdf_engine::find(path, *first, *count, query).map_err(said)?),
         })
+    }
+
+    /// Opens it with `password` (PDFPW, #425), kept for it while it is there.
+    pub(crate) fn unlock(&self, password: &crate::pdf_engine::Password) -> Result<crate::pdf_engine::Unlocked, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return Ok(fake::unlock(&self.path, password));
+        }
+        crate::pdf_engine::unlock(&self.path, password).map_err(said)
+    }
+
+    /// Whether a password opened it (`unlock`): nothing of it is written on disk.
+    pub(crate) fn unlocked(&self) -> bool {
+        #[cfg(test)]
+        if fake::on() {
+            return fake::unlocked(&self.path);
+        }
+        crate::pdf_engine::unlocked(&self.path)
     }
 
     /// The first page for the viewer, and the PDF with its pages and their sizes. Sizes the engine
@@ -357,8 +380,61 @@ pub(crate) mod fake {
         Ok(image)
     }
 
+    /// `bytes` of `file` that ask `password` to be opened (PDFPW); `old`: with an engine before
+    /// 1.4, which takes no password.
+    pub(crate) fn locked(mut bytes: Vec<u8>, password: &str, old: bool) -> Vec<u8> {
+        bytes.extend_from_slice(format!(" +password={}", hex(password)).as_bytes());
+        if old {
+            bytes.extend_from_slice(b" +old-engine");
+        }
+        bytes
+    }
+
+    /// The passwords given (`unlock`) that open their files, by path.
+    fn passwords() -> std::sync::MutexGuard<'static, std::collections::HashMap<std::path::PathBuf, String>> {
+        static GIVEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, String>>> = std::sync::LazyLock::new(Default::default);
+        GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The password `file` asks, in hex (`locked`), and whether the engine is older than 1.4.
+    fn asks(path: &Path) -> (Option<String>, bool) {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let hex = text.split(' ').find_map(|w| w.strip_prefix("+password=")).map(str::to_string);
+        (hex, text.split(' ').any(|w| w == "+old-engine"))
+    }
+
+    fn hex(password: &str) -> String {
+        password.bytes().map(|b| format!("{b:02x}")).collect()
+    }
+
+    pub(crate) fn unlock(path: &Path, password: &crate::pdf_engine::Password) -> crate::pdf_engine::Unlocked {
+        use crate::pdf_engine::Unlocked;
+        let typed = password.typed_for_tests();
+        match asks(path) {
+            (_, true) => Unlocked::OldEngine,
+            (Some(h), _) if h != hex(typed) => Unlocked::Wrong,
+            _ => {
+                passwords().insert(path.to_path_buf(), typed.to_string());
+                Unlocked::Open
+            }
+        }
+    }
+
+    pub(crate) fn unlocked(path: &Path) -> bool {
+        passwords().contains_key(path)
+    }
+
+    pub(crate) fn forget(path: &Path) {
+        passwords().remove(path);
+    }
+
     fn read(path: &Path) -> Result<Fake, (String, String)> {
         let text = std::fs::read_to_string(path).map_err(|e| ("error-detail".to_string(), e.to_string()))?;
+        if let (Some(h), _) = asks(path)
+            && passwords().get(path).is_none_or(|p| hex(p) != h)
+        {
+            return Err(("pdf-error-password".to_string(), String::new()));
+        }
         let text = text.split(' ').filter(|w| !w.starts_with('+')).collect::<Vec<_>>().join(" ");
         let mut words = text.strip_prefix("%PDF-fake ").ok_or_else(bad)?.split(' ');
         let mut next = || words.next().and_then(|w| w.parse::<i64>().ok()).ok_or_else(bad);

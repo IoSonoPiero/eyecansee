@@ -290,6 +290,8 @@ impl App {
         self.server_manager_window(ctx);
         self.bookmarks_window(ctx);
         self.unlock_window(ctx);
+        #[cfg(feature = "pdf")]
+        self.pdf_password_window(ctx);
         self.paste_window(ctx);
         self.transfer_window(ctx);
         self.undo_files_window(ctx);

@@ -56,16 +56,21 @@ pub(crate) fn on_disk(rt: &tokio::runtime::Handle, op: &Store, path: &str, liste
 
 /// The first page of the PDF at `path` for the viewer (`listed`: as its folder lists it); the PDF
 /// itself, with its pages and its copy kept while it is open, goes to the viewer before it
-/// (`Got::Doc`).
-pub(super) async fn first_page(op: &Store, path: &str, listed: Option<&File>, tx: &Sender<Msg>, ctx: &Context) -> Result<ColorImage, String> {
+/// (`Got::Doc`). One that asks a password is opened with the one given for it in the folder `base`
+/// (`pdf_password`), or says that the viewer should ask it.
+pub(super) async fn first_page(op: &Store, base: &str, path: &str, listed: Option<&File>, tx: &Sender<Msg>, ctx: &Context) -> Result<ColorImage, String> {
     crate::pdf::ready()?;
     let read = read(op, path, listed).await.map_err(|e| match e {
         NotRead::Size(e) => e,
         NotRead::Read(e) => with_id(e),
     })?;
-    let (tx, ctx, path) = (tx.clone(), ctx.clone(), path.to_string());
+    let (tx, ctx, path, place) = (tx.clone(), ctx.clone(), path.to_string(), (base.to_string(), path.to_string()));
     tokio::task::spawn_blocking(move || {
-        let (first, doc) = crate::pdf_engine::for_viewer(|| for_engine(read)?.opened())?;
+        let (first, doc) = crate::pdf_engine::for_viewer(|| {
+            let file = for_engine(read)?;
+            crate::pdf_password::open(&file, &place)?;
+            file.opened()
+        })?;
         let _ = tx.send(Msg::Pdf(Got::Doc(path, Arc::new(doc))));
         ctx.request_repaint();
         Ok(first)
@@ -76,7 +81,9 @@ pub(super) async fn first_page(op: &Store, path: &str, listed: Option<&File>, tx
 
 /// The thumbnail of a PDF, its first page, saved in the cache as the others are. Without the
 /// engine nothing is read nor saved: the error (`pdf::missing`) is kept in memory only, until
-/// the engine arrives (`pdf_engine_arrived`).
+/// the engine arrives (`pdf_engine_arrived`). One opened with a password (`pdf_password`) has
+/// none, as before it: its first page is not written on disk (PDFPW, Piero 8/12); asked once its
+/// page is drawn, as the password may have come in between.
 pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<ColorImage, String> {
     crate::pdf::ready()?;
     let read = read(op, &file.path, Some(&file)).await.map_err(|e| match e {
@@ -86,7 +93,12 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
     let base = base.to_string();
     tokio::task::spawn_blocking(move || {
         crate::pdf_engine::after_viewer();
-        let img = image::DynamicImage::ImageRgba8(for_engine(read)?.page(0, THUMB_SIDE)?);
+        let pdf = for_engine(read)?;
+        let page = pdf.page(0, THUMB_SIDE)?;
+        if pdf.unlocked() {
+            return Err(crate::pdf_password::LOCKED.to_string());
+        }
+        let img = image::DynamicImage::ImageRgba8(page);
         crate::thumbcache::save(&base, &file, &img);
         Ok(crate::decode::to_color_image(img))
     })
@@ -169,7 +181,7 @@ mod tests {
         let listed = |size| File { path: "big.pdf".into(), size, modified: String::new() };
         let (tx, _rx) = channel();
         READS.with(|n| n.set(0));
-        let viewer = rt.block_on(super::first_page(&op, "big.pdf", Some(&listed(big)), &tx, &Context::default()));
+        let viewer = rt.block_on(super::first_page(&op, "", "big.pdf", Some(&listed(big)), &tx, &Context::default()));
         assert_eq!(viewer.err(), crate::pdf::fits(big).err(), "the viewer");
         let thumb = rt.block_on(super::thumbnail(&op, "", listed(big)));
         assert_eq!(thumb.err(), crate::pdf::fits(big).err(), "the thumbnail");
