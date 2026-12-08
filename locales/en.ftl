@@ -3003,6 +3003,7 @@ print-skipped-denied = { $n ->
 }
 print-many-confirm = Print { $n } images, one a page?
 print-many-confirm-pdf = Print { $n } sheets, one image or PDF page each?
+print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.
 status-preparing-print = { $n ->
     [one] Preparing the page…
    *[other] Preparing { $n } pages…

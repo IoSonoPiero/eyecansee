@@ -79,7 +79,7 @@ impl Job {
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// More than `MANY` sheets: the question before the print window.
+    /// More than `MANY` sheets: the question before the print window (`question`).
     asking: Option<Job>,
     /// A print under way: Ctrl + P waits for it to end.
     running: bool,
@@ -205,18 +205,19 @@ impl App {
             self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             return;
         }
-        if super::asks(job.parts.len()) {
+        if super::question(job.parts.len()).is_some() {
             self.print.asking = Some(job);
         } else {
             self.start_print(ctx, job);
         }
     }
 
-    /// The question before many sheets (`print-many-confirm`).
+    /// The question before many sheets (`print-many-confirm`), or before a long print.
     pub(crate) fn print_window(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.print.asking else { return };
-        let n = job.parts.len().to_string();
-        let ask = crate::confirm::Ask::question(self.i18n.t("menu-print"), self.i18n.t_args(text::MANY, &[("n", &n)]));
+        let n = job.parts.len();
+        let id = super::question(n).unwrap_or(text::MANY);
+        let ask = crate::confirm::Ask::question(self.i18n.t("menu-print"), self.i18n.t_args(id, &[("n", &n.to_string())]));
         let (yes, no) = (self.i18n.t("desktop-icon-yes"), self.i18n.t("desktop-icon-no"));
         let answer = crate::confirm::answer(ctx, &mut self.key_answer, "print-many");
         match crate::confirm::yes_no(ctx, "print-many", ask, yes, true, no, answer, false) {

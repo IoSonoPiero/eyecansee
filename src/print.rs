@@ -87,6 +87,10 @@ pub enum Outcome {
 /// not say how many sheets.
 pub(crate) const MANY: usize = 20;
 
+/// Above this many sheets the question is the one of a long print (`print-long-confirm`, Piero,
+/// 9/12): 615 pages made a PDF of 762 MB and up to 2.6 GB of memory.
+pub(crate) const LONG: usize = 200;
+
 /// The dots per inch a sheet gets at most: beyond them a photo print shows no more detail, and the
 /// file handed to the system only grows.
 pub(crate) const PRINT_DPI: f64 = 300.0;
@@ -98,9 +102,14 @@ pub(crate) fn printable(path: &str) -> bool {
     kind(path) == Kind::Picture && !path.to_ascii_lowercase().ends_with(".pdf")
 }
 
-/// The question before printing `n` sheets (`MANY`).
-pub(crate) fn asks(n: usize) -> bool {
-    n > MANY
+/// The question before printing `n` sheets (a Fluent id): none up to `MANY`, the one of many
+/// sheets up to `LONG`, the one of a long print above; never both (Piero, 9/12).
+pub(crate) fn question(n: usize) -> Option<&'static str> {
+    match n {
+        _ if n > LONG => Some("print-long-confirm"),
+        _ if n > MANY => Some(text::MANY),
+        _ => None,
+    }
 }
 
 /// The sheet of `picture` on paper `sheet`, turned like it, and where the picture goes on it
@@ -160,11 +169,12 @@ mod tests {
         }
     }
 
-    /// The question comes above 20 sheets, not at 20.
+    /// The question comes above 20 sheets, not at 20; above 200 the one of a long print only.
     #[test]
     fn many_images_ask_first() {
-        assert!(!asks(1) && !asks(MANY));
-        assert!(asks(MANY + 1) && asks(200));
+        assert_eq!((question(1), question(20)), (None, None));
+        assert_eq!((question(21), question(200)), (Some(text::MANY), Some(text::MANY)));
+        assert_eq!((question(201), question(615)), (Some("print-long-confirm"), Some("print-long-confirm")));
     }
 
     /// A photo larger than 300 dpi on its rectangle is reduced to it; a small one keeps its pixels.
