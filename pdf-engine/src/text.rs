@@ -22,6 +22,13 @@ pub const BLOCK: Duration = Duration::from_secs(2);
 /// The characters kept for each open file, 4 bytes each: the 11.6 million of the largest PDF of
 /// the collection (1 224 pages) fit.
 const KEPT_CHARS: usize = 16 << 20;
+/// The most characters of a page: past it, a page without text for selecting, copying and searching
+/// alike, so that a page made for it fills neither the engine's memory nor EyeCanSee's, which keeps
+/// the characters of the pages on screen (S8.1). Far more than any page of a real PDF: on 8/12/2026
+/// the densest page of the collection (142 PDFs of `test-files`) has 65 213, a 1:24 000 topographic
+/// map; the next 18 713, a page of tables of a budget of 1 224 pages; an A0 page filled with text of
+/// 4 points, about 840 000.
+pub const MAX_CHARS: usize = 1_000_000;
 
 /// What is kept of an open file's text between requests.
 #[derive(Default)]
@@ -52,7 +59,10 @@ impl Pages {
             Err(e) => return Answer::Error(Code::Open, format!("PDFium: {e:?}")),
         };
         let size = (pg.width().value, pg.height().value);
-        let Ok(text) = pg.text() else { return Answer::Chars { copy, size, chars: Vec::new() } };
+        let Some(text) = pg.text().ok().filter(within) else {
+            doc.kept.keep(page, Arc::from([]));
+            return Answer::Chars { copy, size, chars: Vec::new() };
+        };
         let map = Map::of(&pg);
         let (raw, bounds): (Vec<_>, Vec<_>) = text
             .chars()
@@ -124,7 +134,7 @@ impl Doc {
         let Some(p) = &self.pdfium else { return Arc::from([]) };
         let read = || -> Option<Arc<[Ch]>> {
             let pg = p.pages().get(i32::try_from(page).ok()?).ok()?;
-            let text = pg.text().ok()?;
+            let text = pg.text().ok().filter(within)?;
             let raw: Vec<_> = text.chars().iter().map(|c| raw(&c)).collect();
             Some(fold::from_pdfium(&raw).into())
         };
@@ -151,7 +161,7 @@ impl Doc {
             return FoundPage { page, chars: chars.len() as u32, hits: with_boxes(text.as_ref(), hits) };
         }
         let pg = load();
-        let text = pg.as_ref().and_then(|pg| Some((pg.text().ok()?, Map::of(pg))));
+        let text = pg.as_ref().and_then(|pg| Some((pg.text().ok().filter(within)?, Map::of(pg))));
         let chars: Arc<[Ch]> = text.as_ref().map_or_else(|| Arc::from([]), |(t, _)| fold::from_pdfium(&t.chars().iter().map(|c| raw(&c)).collect::<Vec<_>>()).into());
         let hits = with_boxes(text.as_ref(), found(&chars));
         self.kept.keep(page, chars.clone());
@@ -189,6 +199,12 @@ impl Kept {
             self.pages[i] = Some(chars);
         }
     }
+}
+
+/// Whether the page's `text` has no more characters than a page can (`MAX_CHARS`): otherwise it is
+/// taken as a page without text, its characters not even listed.
+fn within(text: &PdfPageText) -> bool {
+    usize::try_from(text.len()).is_ok_and(|n| n <= MAX_CHARS)
 }
 
 /// A character as `fold::from_pdfium` takes it.

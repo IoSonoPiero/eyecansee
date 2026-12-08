@@ -305,3 +305,28 @@ fn astral_pdf() -> Vec<u8> {
     pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
     pdf
 }
+
+/// S8.1: a page of more characters than `MAX_CHARS` is a page without text for selecting, copying
+/// and searching alike (its characters neither answered nor kept), the page after it as always.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_page_of_too_many_characters_has_no_text() {
+    let dir = Dir::new("text-too-many");
+    let mut pages = pdfium();
+    // PDFium reads at most 32 767 bytes of a string: lines of 32 000 letters, past the limit together.
+    let line = "A".repeat(32_000);
+    let many: Vec<(f32, f32, &str)> = (0..crate::text::MAX_CHARS / 32_000 + 1).map(|i| (10.0, 790.0 - i as f32 * 20.0, line.as_str())).collect();
+    let many = many.as_slice();
+    let pdf = dir.file("many.pdf", &text_pdf(&[TextPage([0.0, 0.0, 600.0, 800.0], 0, many), TextPage([0.0, 0.0, 600.0, 800.0], 0, &[(100.0, 700.0, "Hello world")])]));
+    let (_, _, chars0) = chars(&mut pages, &pdf, 0);
+    assert!(chars0.is_empty(), "{} characters", chars0.len());
+    assert_eq!(string(&chars(&mut pages, &pdf, 1).2), "Hello world");
+    let Answer::Text { pages: text, .. } = pages.text(&pdf, (0, 0), (1, 99)) else { panic!() };
+    assert_eq!(text, [(0, String::new()), (1, "Hello world".to_string())]);
+    // Searched as read now and as kept, in a file opened again.
+    for _ in 0..2 {
+        let Answer::Found { pages: found, total: 2 } = pages.find(&pdf, 0, 2, ALL, "a") else { panic!() };
+        assert_eq!(found.iter().map(|p| (p.page, p.chars, p.hits.len())).collect::<Vec<_>>(), [(0, 0, 0), (1, 11, 0)]);
+        pages.forget();
+    }
+}
