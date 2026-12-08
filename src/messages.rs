@@ -105,6 +105,8 @@ impl App {
                 Msg::Pdf(got) => self.on_pdf_read(ctx, got),
                 #[cfg(feature = "print")]
                 Msg::PrintPreparing(n) => self.on_print_preparing(n),
+                #[cfg(all(feature = "print", feature = "pdf"))]
+                Msg::PrintCounted(job) => self.on_print_counted(ctx, *job),
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),

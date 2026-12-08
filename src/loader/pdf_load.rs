@@ -41,6 +41,19 @@ fn for_engine(read: Result<PathBuf, Vec<u8>>) -> Result<OnDisk, String> {
     }
 }
 
+/// The PDF at `path` as the engine reads it, for a print (#385, PST): the file of this computer,
+/// or a copy of a phone's or a server's, kept until the print ends. Blocking: on the print's
+/// thread, the read through `rt`.
+#[cfg(feature = "print")]
+pub(crate) fn on_disk(rt: &tokio::runtime::Handle, op: &Store, path: &str, listed: Option<&File>) -> Result<OnDisk, String> {
+    crate::pdf::ready()?;
+    let read = rt.block_on(read(op, path, listed)).map_err(|e| match e {
+        NotRead::Size(e) => e,
+        NotRead::Read(e) => with_id(e),
+    })?;
+    for_engine(read)
+}
+
 /// The first page of the PDF at `path` for the viewer (`listed`: as its folder lists it); the PDF
 /// itself, with its pages and its copy kept while it is open, goes to the viewer before it
 /// (`Got::Doc`).

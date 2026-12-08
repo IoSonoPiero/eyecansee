@@ -1,7 +1,8 @@
-//! Printing images (#385, feature `print`): what File > Print… and Ctrl + P print, and what the
-//! print of each system shares. The image open in the viewer (as shown: its turn, the frame or the
-//! page in front) or the images chosen in the grid (the first frame or page), one a sheet, laid out
-//! by `print_layout`. The system's part shows its print window and prints: on Linux the desktop's
+//! Printing images (#385, feature `print`) and PDFs (PST, with the feature `pdf`): what File >
+//! Print… and Ctrl + P print, and what the print of each system shares. The image open in the
+//! viewer (as shown: its turn, the frame or the page in front) or the images chosen in the grid
+//! (the first frame or page), one a sheet, laid out by `print_layout`; a PDF's pages one a sheet,
+//! drawn by the PDF engine as images (`pdf_pages`), in the order of `sheets`. The system's part shows its print window and prints: on Linux the desktop's
 //! print portal with a PDF (`linux`), on Windows the classic print window (`print_win`). Those parts
 //! have one signature, `print_pages`; the commands, the question and the messages are in `app`.
 
@@ -10,7 +11,12 @@ mod app;
 mod linux;
 #[cfg(target_os = "linux")]
 mod pdf;
+#[cfg(feature = "pdf")]
+mod pdf_pages;
+mod sheets;
 
+#[cfg(feature = "pdf")]
+pub(crate) use app::Job;
 pub(crate) use app::State;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::print_pages;
@@ -22,6 +28,31 @@ use image::{Rgb, RgbImage, RgbaImage};
 use crate::encode::density::Density;
 use crate::print_layout::{Item, POINTS_PER_INCH, Page, Rect, Sheet};
 use crate::selection::{Kind, kind};
+
+/// The texts that say what prints: where PDFs print too (feature `pdf`) they name them, otherwise
+/// they stay those of the images only (PST, `bozze/stampa-pdf-testi.md` in the notes).
+#[cfg(feature = "pdf")]
+pub(crate) mod text {
+    pub(crate) const ABOUT: &str = "menu-print-about-pdf";
+    pub(crate) const OFF: &str = "print-off-pdf";
+    pub(crate) const NOTHING: &str = "print-nothing-pdf";
+    pub(crate) const SKIPPED: &str = "print-skipped-pdf";
+    pub(crate) const MANY: &str = "print-many-confirm-pdf";
+    pub(crate) const UNREADABLE: &str = "print-unreadable-pdf";
+    /// A PDF without the PDF engine: the viewer's own text.
+    pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
+}
+
+#[cfg(not(feature = "pdf"))]
+pub(crate) mod text {
+    pub(crate) const ABOUT: &str = "menu-print-about";
+    pub(crate) const OFF: &str = "print-off";
+    pub(crate) const NOTHING: &str = "print-nothing";
+    pub(crate) const SKIPPED: &str = "print-skipped";
+    pub(crate) const MANY: &str = "print-many-confirm";
+    pub(crate) const UNREADABLE: &str = "print-unreadable";
+    pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
+}
 
 /// One image to print, as it is to be seen: upright and turned as shown, with the density of its
 /// file (`print_layout::natural_dpi`).
@@ -47,29 +78,22 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Above this many images a question comes first: the print window does not say how many sheets.
+/// Above this many sheets (images and pages of PDFs) a question comes first: the print window does
+/// not say how many sheets.
 pub(crate) const MANY: usize = 20;
 
 /// The dots per inch a sheet gets at most: beyond them a photo print shows no more detail, and the
 /// file handed to the system only grows.
 pub(crate) const PRINT_DPI: f64 = 300.0;
 
-/// Only images print: not videos, sounds, 3D models, CAD drawings, PDFs or folders.
+/// The images that print: not videos, sounds, 3D models, CAD drawings, PDFs (whose pages print
+/// apart, `sheets`) or folders.
 pub(crate) fn printable(path: &str) -> bool {
     // Without the feature pdf a PDF is a picture for ImageMagick; it does not print either way.
     kind(path) == Kind::Picture && !path.to_ascii_lowercase().ends_with(".pdf")
 }
 
-/// The files chosen in the grid that print, and how many are left out (folders are not counted:
-/// they are not files).
-pub(crate) fn split(files: &[String]) -> (Vec<String>, usize) {
-    let files: Vec<&String> = files.iter().filter(|p| kind(p) != Kind::Folder).collect();
-    let images: Vec<String> = files.iter().filter(|p| printable(p)).map(|p| (*p).clone()).collect();
-    let left = files.len() - images.len();
-    (images, left)
-}
-
-/// The question before printing `n` images (`MANY`).
+/// The question before printing `n` sheets (`MANY`).
 pub(crate) fn asks(n: usize) -> bool {
     n > MANY
 }
@@ -120,22 +144,18 @@ mod tests {
         v.iter().map(|p| p.to_string()).collect()
     }
 
-    /// Only images print; the files left out are counted, the folders are not.
+    /// Only images print as images; PDFs print their pages (`sheets`).
     #[test]
     fn what_prints() {
         for p in ["a.jpg", "b.PNG", "c.heic", "d.gif", "e.tif", "f.cr2", "g.svg", "h.webp"] {
             assert!(printable(p), "{p}");
         }
-        for p in ["v.mp4", "s.mp3", "m.stl", "d.dxf", "doc.pdf", "folder/"] {
+        for p in ["v.mp4", "s.mp3", "m.stl", "d.dxf", "doc.pdf", "doc.PDF", "folder/"] {
             assert!(!printable(p), "{p}");
         }
-        let (images, left) = split(&s(&["a.jpg", "v.mp4", "folder/", "b.png", "doc.pdf", "m.obj"]));
-        assert_eq!(images, s(&["a.jpg", "b.png"]));
-        assert_eq!(left, 3);
-        assert_eq!(split(&s(&["folder/", "other/"])), (vec![], 0));
     }
 
-    /// The question comes above 20 images, not at 20.
+    /// The question comes above 20 sheets, not at 20.
     #[test]
     fn many_images_ask_first() {
         assert!(!asks(1) && !asks(MANY));

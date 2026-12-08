@@ -76,6 +76,9 @@ pub enum Msg {
     /// The print window closed with this many pages to print, being made (#385).
     #[cfg(feature = "print")]
     PrintPreparing(usize),
+    /// The PDFs of a print read and their pages counted, before the print window (#385, PST).
+    #[cfg(all(feature = "print", feature = "pdf"))]
+    PrintCounted(Box<crate::print::Job>),
     /// How a print went (#385).
     #[cfg(feature = "print")]
     Printed(crate::print::Outcome),
