@@ -220,7 +220,9 @@ pub(crate) enum Got {
     Page { path: String, page: u32, side: u32, hidden: Option<Vec<u32>>, image: Result<crate::mipmap::Halved, String> },
     /// Its layers (`Loader::pdf_layers`, PDF38).
     Layers { path: String, known: Result<Option<crate::pdf_layers::Known>, String> },
-    Thumb { path: String, page: u32, image: Result<ColorImage, String> },
+    /// A page's thumbnail for the strip at the pages' left (`Loader::pdf_thumb`, PDF36), drawn with
+    /// the layers `hidden` as the pages (PDF38).
+    Thumb { path: String, page: u32, hidden: Option<Vec<u32>>, image: Result<ColorImage, String> },
     /// The answer to a request about the text (`Loader::pdf_text`, #425), with the request.
     Text { path: String, ask: TextAsk, answer: Result<TextAnswer, String> },
 }

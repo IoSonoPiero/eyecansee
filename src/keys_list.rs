@@ -62,12 +62,11 @@ impl App {
         let boxed = self.phone_left_box.is_some();
         let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
         // Ctrl+F's box on a PDF (#425): its Enter and Esc.
-        // Ctrl+L on a PDF with layers (PDF38).
         #[cfg(feature = "pdf")]
-        let (finding, layered) = (self.pdf_find_open(), self.pdf_layers().is_some());
+        let finding = self.pdf_find_open();
         #[cfg(not(feature = "pdf"))]
-        let (finding, layered) = (false, false);
-        let first = [typing.then_some("hint-address"), finding.then_some("hint-pdf-find"), layered.then_some("hint-pdf-layers")];
+        let finding = false;
+        let first = [typing.then_some("hint-address"), finding.then_some("hint-pdf-find")];
         first.into_iter().flatten().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
     }
 
@@ -123,11 +122,13 @@ impl App {
         // Not while the file is still read (or could not be shown): nothing there to click (DC of 28/11).
         let clicks = self.viewing.is_none_or(|i| self.viewer_clickable(i));
         // F9 only on a PDF with a strip of thumbnails to show (PDF36): not on one of one page.
+        // Ctrl + L only on a PDF with layers (PDF38).
         #[cfg(feature = "pdf")]
-        let strip = self.pdf_strip_offered();
+        let (strip, layered) = (self.pdf_strip_offered(), self.pdf_layers().is_some());
         #[cfg(not(feature = "pdf"))]
-        let strip = false;
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        let (strip, layered) = (false, false);
+        let layers = |k: &str| id != "hint-pdf" || layered || k != "Ctrl + L";
+        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
     /// Whether the viewer shows something a double click reaches: a video, a motion photo playing,
@@ -720,7 +721,7 @@ mod tests {
     /// The lists of a screen without groups of its own: every `hint-*` text but the grid's, those
     /// of "Now" and the editor's common keys, which come after a tool's.
     fn screen_lists() -> Vec<&'static str> {
-        let now = ["hint-address", "hint-pdf-find", "hint-pdf-layers", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
+        let now = ["hint-address", "hint-pdf-find", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
         let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
         // The lists with Ctrl + P (#385) are texts of the lists above, not lists of their own.
         ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !id.ends_with("-print") && !now.contains(id) && *id != "hint-edit-common").collect()

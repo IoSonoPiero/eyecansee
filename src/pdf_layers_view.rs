@@ -20,27 +20,38 @@ impl App {
         self.pdf.docs.get(&path)?.layers.as_ref()
     }
 
-    /// The Layers button on the PDF open: its panel opened or closed; false when the PDF open has
-    /// no layers (a drawing's then, `layers_clicked`).
+    /// The panel is on screen: one panel at the right at a time, so not while the search and its
+    /// results are open; it comes back when the search closes.
+    pub(crate) fn pdf_layers_shown(&self) -> bool {
+        self.pdf.layers_panel && self.pdf_layers().is_some() && !self.pdf_find_open()
+    }
+
+    /// The Layers button, Ctrl+L or the View menu on the PDF open: its panel shown or closed (the
+    /// search closed when it hides the panel); false when the PDF open has no layers (a drawing's
+    /// then, `layers_clicked`).
     pub(crate) fn pdf_layers_toggle(&mut self) -> bool {
-        let has = self.pdf_layers().is_some();
-        if has {
-            self.pdf.layers_panel = !self.pdf.layers_panel;
+        if self.pdf_layers().is_none() {
+            return false;
         }
-        has
+        let shown = self.pdf_layers_shown();
+        if !shown && self.pdf_find_open() {
+            self.pdf_find_stop();
+        }
+        self.pdf.layers_panel = !shown;
+        true
     }
 
     /// Ctrl+L on a PDF with layers: the panel.
     pub(crate) fn pdf_layers_keys(&mut self, ctx: &egui::Context) {
         if self.pdf_layers().is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
-            self.pdf.layers_panel = !self.pdf.layers_panel;
+            self.pdf_layers_toggle();
         }
     }
 
-    /// The panel, while open on a PDF with layers: drawn, what is changed drawn again.
+    /// The panel, while shown on a PDF with layers: drawn, what is changed drawn again.
     pub(crate) fn pdf_layers_panel(&mut self, ui: &mut egui::Ui) {
         let (Some(path), Some(known)) = (self.pdf_open(), self.pdf_layers().cloned()) else { return };
-        if !self.pdf.layers_panel {
+        if !self.pdf_layers_shown() {
             return;
         }
         let (mut close, mut changed) = (false, None);
@@ -61,8 +72,7 @@ impl App {
         let before = open.hidden();
         open.layers = Some(Known::Some(l));
         if open.hidden() != before {
-            open.pages.clear();
-            open.asking = None;
+            open.layers_changed();
         }
     }
 

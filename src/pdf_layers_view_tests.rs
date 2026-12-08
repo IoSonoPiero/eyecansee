@@ -34,7 +34,9 @@ fn the_layers_of_a_pdf() {
     h.until(|a| a.pdf_layers().is_some(), "the layers read");
     h.frame(Vec::new());
     let button = h.painted.iter().find(|(t, _)| t == "Layers").map(|(_, r)| *r).expect("the Layers button");
-    assert!(h.app.now_keys(&h.ctx).contains(&"hint-pdf-layers"), "Ctrl + L not in the Keys list");
+    let ctrl_l = |h: &Harness| h.app.list_rows("hint-pdf").iter().any(|(k, w)| k == "Ctrl + L" && w == "layers");
+    assert!(ctrl_l(&h), "Ctrl + L not in the PDF's keys");
+    assert!(!h.app.now_keys(&h.ctx).iter().any(|k| k.contains("layers")), "the layers in «Now»");
 
     // The button opens the panel: titles, the layers with their boxes.
     h.click(button.center());
@@ -49,8 +51,13 @@ fn the_layers_of_a_pdf() {
     h.frame(Vec::new());
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]));
     h.until(|a| a.pdf.docs[&b].pages.get(&0).is_some_and(|d| d.picture.is_some()), "page 1 drawn again");
-    // Read again (the PDF shown another time): as chosen.
+    // A strip's thumbnail drawn with the file's layers, come late: not kept (PDF36 with PDF38).
     let ctx = h.ctx.clone();
+    h.app.pdf.docs.get_mut(&b).unwrap().strip.thumbs.clear();
+    let image = Ok(eframe::egui::ColorImage::new([2, 2], vec![eframe::egui::Color32::RED; 4]));
+    h.app.on_pdf(&ctx, crate::pdf::Got::Thumb { path: b.clone(), page: 0, hidden: None, image });
+    assert!(!h.app.pdf.docs[&b].strip.thumbs.contains_key(&0), "a thumbnail with the file's layers kept");
+    // Read again (the PDF shown another time): as chosen.
     let known = Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())));
     h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known });
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten");
@@ -61,6 +68,22 @@ fn the_layers_of_a_pdf() {
     h.key_with(Key::L, Modifiers::COMMAND);
     assert!(h.app.pdf.layers_panel);
     assert_eq!(h.app.viewing, Some(1));
+
+    // One panel at the right at a time: the search's results hide it, it comes back after.
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_find_open() && !h.app.pdf_layers_shown() && !h.visible("All on"));
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(!h.app.pdf_find_open() && h.visible("All on"), "the layers not back after the search");
+    // Ctrl+L with the search open: the search closed, the layers shown.
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.key_with(Key::L, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(!h.app.pdf_find_open() && h.visible("All on"));
+    // The View menu's entry, as the button.
+    h.app.layers_clicked();
+    assert!(!h.app.pdf_layers_shown());
 }
 
 #[test]
@@ -80,5 +103,5 @@ fn an_older_engine_and_a_pdf_without_layers() {
     h.frame(Vec::new());
     assert!(h.app.pdf_layers().is_none() && !h.app.pdf.layers_panel);
     assert!(!h.painted.iter().any(|(t, _)| t == "Layers"), "a Layers button on a PDF without layers");
-    assert!(!h.app.now_keys(&h.ctx).contains(&"hint-pdf-layers"));
+    assert!(!h.app.list_rows("hint-pdf").iter().any(|(k, _)| k == "Ctrl + L"), "Ctrl + L on a PDF without layers");
 }

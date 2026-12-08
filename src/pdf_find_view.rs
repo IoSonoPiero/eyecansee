@@ -121,13 +121,14 @@ impl App {
     /// (`pdf_select_input`, after this) and the viewer (choice 6), unless something else has the
     /// keyboard (another field, a menu, a window that asks, the guide); with the box focused,
     /// Enter and Shift+Enter go to the next and the previous result (choice 7), Ctrl+F selects its
-    /// text.
+    /// text, Ctrl+L on a PDF with layers closes it and shows the layers (PDF38).
     pub(crate) fn pdf_find_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         // Another file shown, or the grid: the box closed.
         if self.pdf.find.open && self.pdf_open().is_none_or(|p| p != self.pdf.find.path) {
             self.pdf_find_close(ctx, false);
         }
         let focused = ctx.memory(|m| m.has_focus(field_id()));
+        let layered = self.pdf_layers().is_some();
         let others = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) || self.help.open || self.asking();
         let find = &mut self.pdf.find;
         if find.esc_held {
@@ -143,7 +144,7 @@ impl App {
         if !find.open || !(focused || !others) {
             return;
         }
-        let (mut step, mut close, mut released, mut select) = (0, false, false, false);
+        let (mut step, mut close, mut released, mut select, mut layers) = (0, false, false, false, false);
         raw_input.events.retain(|e| {
             let egui::Event::Key { key, pressed, modifiers, .. } = e else { return true };
             match key {
@@ -160,6 +161,7 @@ impl App {
                     }
                 }
                 Key::F if focused && modifiers.matches_logically(Modifiers::COMMAND) => select |= *pressed,
+                Key::L if focused && layered && modifiers.matches_logically(Modifiers::COMMAND) => layers |= *pressed,
                 _ => return true,
             }
             false
@@ -174,18 +176,27 @@ impl App {
         if close {
             self.pdf_find_close(ctx, !released);
         }
+        if layers {
+            self.pdf_layers_toggle();
+            ctx.memory_mut(|m| m.surrender_focus(field_id()));
+        }
     }
 
     /// The box closed (Esc, `held`: still down, or its ✕): the keyboard back to the viewer, no more
     /// pages looked through.
     fn pdf_find_close(&mut self, ctx: &egui::Context, held: bool) {
-        self.pdf.find.close();
+        self.pdf_find_stop();
         self.pdf.find.esc_held = held;
         ctx.memory_mut(|m| m.surrender_focus(field_id()));
+        ctx.request_repaint();
+    }
+
+    /// The box closed, no more pages looked through (also for the layers panel, `pdf_layers_toggle`).
+    pub(crate) fn pdf_find_stop(&mut self) {
+        self.pdf.find.close();
         if let Some(open) = self.pdf.docs.get_mut(&self.pdf.find.path) {
             open.text.queue.retain(|a| !matches!(a, TextAsk::Find { .. }));
         }
-        ctx.request_repaint();
     }
 
     /// The next block of pages the search waits for, in the queue of the PDF at `path` (once; not

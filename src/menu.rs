@@ -247,9 +247,17 @@ impl App {
         });
         // #350: only the names that match, as Ctrl+I in Dolphin and Gwenview.
         entry(ui, act, self.grid_off(), item(t("menu-filter"), t("key-filter")), Act::Filter);
-        // A CAD drawing in the viewer: its layers panel.
-        let tick = if self.cad_layers_shown() { "✔ " } else { "" };
-        entry(ui, act, self.cad_layers_off(), item(format!("{tick}{}", t("menu-layers")), t("key-layers")), Act::Layers);
+        // A CAD drawing or a PDF with layers (PDF38) in the viewer: its layers panel.
+        #[cfg(feature = "pdf")]
+        let pdf = self.pdf_layers().is_some().then(|| self.pdf_layers_shown());
+        #[cfg(not(feature = "pdf"))]
+        let pdf: Option<bool> = None;
+        let (shown, off, name) = match pdf {
+            Some(shown) => (shown, None, "menu-layers-pdf"),
+            None => (self.cad_layers_shown(), self.cad_layers_off(), "menu-layers"),
+        };
+        let tick = if shown { "✔ " } else { "" };
+        entry(ui, act, off, item(format!("{tick}{}", t(name)), t("key-layers")), Act::Layers);
         // A PDF of more than one page in the viewer: its strip of thumbnails (PDF36), as F9.
         #[cfg(feature = "pdf")]
         if self.pdf_strip_offered() {

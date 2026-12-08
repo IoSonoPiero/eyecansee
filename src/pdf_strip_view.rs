@@ -239,7 +239,7 @@ pub(crate) fn ask(open: &mut Open, loader: &crate::loader::Loader, path: &str, p
     let Some(page) = strip::next_ask(&s.wanted, |p| s.thumbs.contains_key(&p)).filter(|p| *p < l.pages()) else { return false };
     s.thumbs.insert(page, Thumb::default());
     s.asking = Some(page);
-    loader.pdf_thumb(path.to_string(), open.doc.clone(), page as u32, strip::side(l.sizes[page], ppp));
+    loader.pdf_thumb(path.to_string(), open.doc.clone(), page as u32, strip::side(l.sizes[page], ppp), open.hidden());
     true
 }
 

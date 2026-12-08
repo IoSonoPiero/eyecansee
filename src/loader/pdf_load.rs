@@ -112,12 +112,12 @@ impl Loader {
 
     /// The thumbnail of page `page` of the PDF `doc` open in the viewer at `path`, its long side
     /// `side` at most, for the strip at the pages' left (PDF36), sent as `Got::Thumb`; ahead of the
-    /// thumbnails of the grid as the pages.
-    pub(crate) fn pdf_thumb(&self, path: String, doc: Arc<Doc>, page: u32, side: u32) {
+    /// thumbnails of the grid as the pages, with the same layers `hidden` (PDF38).
+    pub(crate) fn pdf_thumb(&self, path: String, doc: Arc<Doc>, page: u32, side: u32, hidden: Option<Vec<u32>>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn_blocking(move || {
-            let image = crate::pdf_engine::for_viewer(|| doc.file.page(page, side)).map(picture);
-            let _ = tx.send(Msg::Pdf(Got::Thumb { path, page, image }));
+            let image = crate::pdf_engine::for_viewer(|| doc.file.page_hiding(page, side, hidden.as_deref())).map(picture);
+            let _ = tx.send(Msg::Pdf(Got::Thumb { path, page, hidden, image }));
             ctx.request_repaint();
         });
     }

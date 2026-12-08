@@ -120,6 +120,14 @@ impl Open {
         }
     }
 
+    /// Other layers hidden (PDF38): its pages and the strip's thumbnails drawn again.
+    pub(crate) fn layers_changed(&mut self) {
+        self.pages.clear();
+        self.asking = None;
+        self.strip.thumbs.clear();
+        self.strip.asking = None;
+    }
+
     /// The layers to hide when its pages are drawn: `None` while none was changed (PDF38).
     pub(crate) fn hidden(&self) -> Option<Vec<u32>> {
         match &self.layers {
@@ -196,12 +204,15 @@ impl App {
                     open.layers = known;
                     // The pages drawn before the layers came, with the file's.
                     if open.hidden().is_some() {
-                        open.pages.clear();
-                        open.asking = None;
+                        open.layers_changed();
                     }
                 }
             }
-            Got::Thumb { path, page, image } => self.pdf_thumb_arrived(ctx, &path, page as usize, image),
+            Got::Thumb { path, page, hidden, image } => {
+                if self.pdf.docs.get(&path).is_some_and(|o| o.hidden() == hidden) {
+                    self.pdf_thumb_arrived(ctx, &path, page as usize, image);
+                }
+            }
             Got::Text { path, ask, answer } => self.pdf_text_arrived(&path, &ask, answer),
         }
     }

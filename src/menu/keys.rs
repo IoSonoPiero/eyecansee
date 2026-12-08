@@ -323,7 +323,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["sort-by"],
             &["show-menu"],
             &["menu-filter"],
-            &["menu-layers"],
+            &["menu-layers", "menu-layers-pdf"],
             &["menu-measure"],
             &["menu-meta"],
         ],
