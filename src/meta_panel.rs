@@ -317,17 +317,7 @@ impl App {
                 crate::bar_rows::steady(ui, &format!("{:.0}%", self.zoom_shown * 100.0), "0000%");
                 self.section_bar(ui);
             } else if crate::cad::is_cad(&f.path) {
-                // A drawing has no pixels: its own size, in its unit.
-                for text in [self.cad_size_text(current), self.cad_sheet_name(current), self.compare_text(current)].into_iter().flatten() {
-                    ui.separator();
-                    ui.label(text);
-                }
-                for warning in [self.compare_units(current), self.cad_pictures_note(current)].into_iter().flatten() {
-                    ui.separator();
-                    ui.label(crate::theme::alert(warning));
-                }
-                ui.separator();
-                ui.label(format!("{:.0}%", self.zoom_shown * 100.0));
+                self.cad_status(ui, current);
             } else if let Some(Ok(tex)) = self.full.get(&current) {
                 // Its own size, as the metadata panel: not the reduced one beyond 8192 px, nor the
                 // 2048 px an SVG is drawn at.
@@ -368,6 +358,22 @@ impl App {
             buttons[2] = top_copy;
         }
         (buttons, zoom)
+    }
+
+    /// A drawing in the status bar of the viewer: its size, sheet, comparison, their warnings
+    /// and the zoom.
+    fn cad_status(&self, ui: &mut Ui, current: usize) {
+        // A drawing has no pixels: its own size, in its unit.
+        for text in [self.cad_size_text(current), self.cad_sheet_name(current), self.compare_text(current)].into_iter().flatten() {
+            ui.separator();
+            ui.label(text);
+        }
+        for warning in [self.compare_units(current), self.cad_pictures_note(current)].into_iter().flatten() {
+            ui.separator();
+            ui.label(crate::theme::alert(warning));
+        }
+        ui.separator();
+        ui.label(format!("{:.0}%", self.zoom_shown * 100.0));
     }
 
     /// What the model's reader did differently from the file (a glTF node with two parents,
