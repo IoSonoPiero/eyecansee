@@ -136,10 +136,10 @@ if [[ "${2:-}" == "--check" ]]; then
     rm -f "$EYECANSEE_SKIPPED"
     r=0
     cargo test --locked "${FEATURES[@]}" || r=$?
-    # The tests of the PDF pages (names with "pdf") and of printing (names with "print") with their
-    # features on, which only the test copy has (audit 8/12 G.1): only EyeCanSee is built again.
-    # Those that need the PDF engine are #[ignore].
-    cargo test --locked "${FEATURES[@]}" --features pdf,print -- pdf print || r=$?
+    # All the tests again with the features of the test copy, pdf and print (audit 8/12 G.1): they
+    # also change what other tests see (the menus, the keys); only EyeCanSee is built again. Those
+    # that need the PDF engine are #[ignore].
+    cargo test --locked "${FEATURES[@]}" --features pdf,print || r=$?
     # The PDF engine's tests; those that need PDFium are #[ignore].
     cargo test --locked --manifest-path pdf-engine/Cargo.toml || r=$?
     if [[ -s $EYECANSEE_SKIPPED ]]; then
