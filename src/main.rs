@@ -229,6 +229,8 @@ mod pdf_text;
 #[cfg(feature = "pdf")]
 mod pdf_view;
 mod presets;
+#[cfg(feature = "print")]
+mod print_layout;
 mod proc_lock;
 mod process_end;
 mod psd;

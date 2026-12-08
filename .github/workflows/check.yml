@@ -5,7 +5,7 @@
 # and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping, plus a
 # warning for files over 800 lines; the same on Windows, with the libraries of the Windows release
 # (the code under #[cfg(windows)] is compiled only there). On both, also the tests of the PDF pages
-# (feature `pdf`, off in the packages) and Clippy and the tests of the PDF engine (pdf-engine/, a
+# and of printing (features `pdf` and `print`, off in the packages) and Clippy and the tests of the PDF engine (pdf-engine/, a
 # program of its own with its own Cargo.lock), which no other build ran (audit 8/12 G.1). rustfmt
 # is not used: the code does not follow its style.
 name: check
@@ -102,13 +102,13 @@ jobs:
           workspaces: |
             . -> target
             pdf-engine -> target
-      # Also with the PDF pages (#396), off in the packages until they are finished: their Windows
-      # code is compiled by no other build of the CI.
+      # Also with the PDF pages (#396) and printing (#385), off in the packages until they are
+      # finished: their Windows code is compiled by no other build of the CI.
       - name: Clippy
         run: |
           cargo clippy --locked --all-targets --no-default-features --features heif,magick -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf -- -D warnings
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf,print -- -D warnings
       # The tests find the ImageMagick DLLs on the PATH, its coders through the registry the
       # installer wrote; the configuration goes to a temporary folder.
       # Also when Clippy fails: a lint should not hide a failing test.
@@ -121,9 +121,10 @@ jobs:
           $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
           cargo test --locked --no-default-features --features heif,magick
           $r = $LASTEXITCODE
-          # The PDF pages (#396), off in the packages: their tests (names with "pdf") with the
-          # feature on, which builds without the PDF engine; those that need it are #[ignore].
-          cargo test --locked --no-default-features --features heif,magick,pdf pdf
+          # The PDF pages (#396) and printing (#385), off in the packages: their tests (names with
+          # "pdf", print_layout) with the features on, which build without the PDF engine; those
+          # that need it are #[ignore].
+          cargo test --locked --no-default-features --features heif,magick,pdf,print -- pdf print_layout
           if ($LASTEXITCODE -ne 0) { $r = $LASTEXITCODE }
           if (Test-Path $env:EYECANSEE_SKIPPED) {
             $skipped = Get-Content $env:EYECANSEE_SKIPPED | Sort-Object
