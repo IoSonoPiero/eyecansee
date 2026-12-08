@@ -291,6 +291,29 @@ fn room_is_made_before_hayro_opens_a_file_later() {
     assert!(pages.held() <= 2 * len, "{} bytes held", pages.held());
 }
 
+/// Z8.2 (audit 8/12): a file open that hayro will not open lets the other files go once, when
+/// hayro first tries it, not again at every page asked (nor is it read again each time).
+#[test]
+fn a_file_hayro_will_not_open_makes_room_once() {
+    let dir = Dir::new("room-hayro-no");
+    let files: Vec<PathBuf> = (0..2).map(|i| dir.file(&format!("{i}.pdf"), &three_pages())).collect();
+    let junk = dir.file("junk.pdf", b"this is not a PDF at all");
+    let len = std::fs::metadata(&files[0]).unwrap().len();
+    let mut pages = Pages::keeping(2 * len);
+    for f in &files {
+        assert_eq!(pages.count(f), Answer::Pages(3));
+    }
+    pages.open_without_engine(&junk);
+    assert!(matches!(pages.render(&junk, 0, 200), Answer::Error(Code::Open, _)));
+    assert_eq!(pages.open_files(), [files[1].as_path(), junk.as_path()], "room made for hayro's try");
+    assert_eq!(pages.count(&files[0]), Answer::Pages(3));
+    assert!(matches!(pages.render(&junk, 1, 200), Answer::Error(Code::Open, _)));
+    assert_eq!(pages.open_files(), [files[1].as_path(), files[0].as_path(), junk.as_path()], "tried once already");
+    // The same through the sizes.
+    assert_eq!(pages.sizes(&junk), Answer::Sizes(Vec::new()));
+    assert_eq!(pages.open_files(), [files[1].as_path(), files[0].as_path(), junk.as_path()]);
+}
+
 #[test]
 fn requests_are_read() {
     let mut input: &[u8] = b"pages 5\na.pdfrender 2 300 9\nb\nc d.pdfsizes 5\ns.pdfrender x 3 1\nzpages 99999999\n";

@@ -41,6 +41,8 @@ pub(crate) struct Doc {
     pub(crate) key: Key,
     pub(crate) pdfium: Option<PdfDocument<'static>>,
     pub(crate) hayro: Option<Pdf>,
+    /// hayro read the file and would not open it (`hayro_of_last`): not tried again.
+    hayro_refused: bool,
     pub(crate) kept: Kept,
 }
 
@@ -96,7 +98,7 @@ impl Pages {
         let meta = std::fs::metadata(path).unwrap();
         let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok() };
         self.open.retain(|d| d.key != key);
-        self.open.push(Doc { key, pdfium: None, hayro: None, kept: Kept::default() });
+        self.open.push(Doc { key, pdfium: None, hayro: None, hayro_refused: false, kept: Kept::default() });
     }
 
     #[cfg(test)]
@@ -146,15 +148,22 @@ impl Pages {
     /// hayro's copy of the file last asked (`doc`), opened now when needed: room first, as `doc`
     /// makes it (R2P.2, audit 8/12), the files opened before it let go, oldest first, until the
     /// bytes held with hayro's copy fit `kept_bytes`; the file asked stays (one file of `MAX_FILE`
-    /// open by both engines fits `KEPT_BYTES`).
+    /// open by both engines fits `KEPT_BYTES`). A file hayro read and would not open is not tried
+    /// again, so room is made for it once, not at every page asked (Z8.2, audit 8/12); one it
+    /// could not read is (a passing error).
     fn hayro_of_last(&mut self) -> Option<&Pdf> {
-        let len = self.open.last()?.key.len;
-        if self.open.last()?.hayro.is_none() {
+        let last = self.open.last()?;
+        let len = last.key.len;
+        if last.hayro.is_none() && !last.hayro_refused {
             while self.open.len() > 1 && held(&self.open).saturating_add(len) > self.kept_bytes {
                 self.open.remove(0);
             }
             let d = self.open.last_mut()?;
-            d.hayro = open_hayro(&d.key.path).ok();
+            match open_hayro(&d.key.path) {
+                Ok(h) => d.hayro = Some(h),
+                Err(Answer::Error(Code::Open | Code::Password, _)) => d.hayro_refused = true,
+                Err(_) => {}
+            }
         }
         self.open.last()?.hayro.as_ref()
     }
@@ -213,7 +222,7 @@ impl Pages {
                 // A file PDFium opens with no pages may have them for hayro (a fuzzed file of
                 // pdf.js, 6/12).
                 Ok(doc) if doc.pages().is_empty() => first = Some(Answer::Error(Code::Open, "PDFium: no pages".into())),
-                Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None, kept: Kept::default() }),
+                Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None, hayro_refused: false, kept: Kept::default() }),
                 Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
                     first = Some(Answer::Error(Code::Password, String::new()));
                 }
@@ -222,7 +231,7 @@ impl Pages {
         }
         // PDFium kept the bytes it was given: read again for hayro (rare: PDFium opens nearly all).
         match open_hayro(&key.path) {
-            Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h), kept: Kept::default() }),
+            Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h), hayro_refused: false, kept: Kept::default() }),
             Err(e) => Err(match (first, e) {
                 (Some(f @ Answer::Error(Code::Password, _)), _) | (_, f @ Answer::Error(Code::Password, _)) => f,
                 (Some(f), _) => f,
