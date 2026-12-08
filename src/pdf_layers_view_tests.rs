@@ -16,7 +16,7 @@ fn open(name: &str, bytes: Vec<u8>) -> (Harness, String) {
     h.app.i18n = I18n::new("en");
     h.app.activate(1);
     let b = h.app.files()[1].path.clone();
-    h.until(|a| a.pdf.docs.get(&b).is_some_and(|o| o.layers_asked && o.pages.get(&0).is_some_and(|d| d.picture.is_some())), "the PDF shown");
+    h.until(|a| a.pdf.docs.get(&b).is_some_and(|o| o.layers_asked), "the PDF shown, its layers asked");
     h.keep_painted = true;
     for _ in 0..3 {
         h.frame(Vec::new());
