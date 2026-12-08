@@ -2948,8 +2948,8 @@ status-preparing-print = { $n ->
    *[other] Preparing { $n } pages…
 }
 status-printed = { $n ->
-    [one] Sent to the printer.
-   *[other] { $n } pages sent to the printer.
+    [one] Page handed to the system for printing.
+   *[other] { $n } pages handed to the system for printing.
 }
 print-failed = Cannot print: { $detail }
 print-unreadable = { $n ->

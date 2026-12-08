@@ -2961,8 +2961,8 @@ status-preparing-print = { $n ->
    *[other] Preparo { $n } pagine…
 }
 status-printed = { $n ->
-    [one] Mandata alla stampante.
-   *[other] { $n } pagine mandate alla stampante.
+    [one] Pagina consegnata al sistema per la stampa.
+   *[other] { $n } pagine consegnate al sistema per la stampa.
 }
 print-failed = Impossibile stampare: { $detail }
 print-unreadable = { $n ->
