@@ -156,7 +156,7 @@ impl App {
                             self.keys_open = !self.keys_open;
                         }
                         if self.keys_open || button.hovered() {
-                            self.keys_window(ctx, &[id], status.response.rect.top());
+                            self.keys_window(ctx, crate::keys_list::viewer_lists(id), status.response.rect.top());
                         }
                     }
                     if self.cad_layers_shown() {

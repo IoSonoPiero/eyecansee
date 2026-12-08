@@ -1,19 +1,18 @@
 //! The tests of the Keys button and its lists (`keys_list`).
 
 /// #385: with printing built in, Ctrl + P after Save and Save as in the viewer's image and
-/// panorama, after Convert among the grid's images, after Search on a PDF (PST); the rest of each list as it is, in both
+/// panorama (their group of turning and editing, TKG), after Convert among the grid's images; the rest of each list as it is, in both
 /// languages. Without it, no Ctrl + P at all.
 #[test]
 fn ctrl_p_only_with_printing() {
     for lang in ["en", "it"] {
         let i18n = crate::i18n::I18n::new(lang);
         let print = if lang == "en" { "print" } else { "stampa" };
-        for id in ["hint-image", "hint-pano", "hint-grid-images", "hint-pdf"] {
+        for id in ["hint-image-edit", "hint-pano-edit", "hint-grid-images"] {
             let rows = |id: &str| super::key_rows(&i18n.t_args(id, &[("double", "x")])).into_iter().map(|(k, w)| (k.to_string(), w.to_string())).collect::<Vec<_>>();
             let mut want = rows(id);
             let at = want.iter().position(|(k, _)| k.starts_with(match id {
                 "hint-grid-images" => "Ctrl + B",
-                "hint-pdf" => "Ctrl + F",
                 _ => "Ctrl + S",
             })).unwrap() + 1;
             want.insert(at, ("Ctrl + P".into(), print.into()));
@@ -23,6 +22,43 @@ fn ctrl_p_only_with_printing() {
             assert_eq!(shown == id, !cfg!(feature = "print"), "{id}");
         }
     }
+}
+
+/// The viewer's screens (`App::keys_hint`), each with its lists in groups (`viewer_lists`).
+const SCREENS: [&str; 11] = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
+
+/// The text of all the lists of the viewer's screen `screen`, one after the other, as `hint-*`
+/// texts are written (the double click as `x`).
+fn screen_text(i18n: &crate::i18n::I18n, screen: &str) -> String {
+    super::viewer_lists(screen).iter().map(|id| i18n.t_args(super::with_print(id), &[("double", "x")])).collect::<Vec<_>>().join(" | ")
+}
+
+/// TKG (Piero, 8/12): every screen of the viewer has its keys in three to five groups, each list
+/// a group with its title, in both languages; every list is in the messages and none is left
+/// empty by the rows shown only at a moment (F9, Ctrl + L, the double click). Ctrl + P (#385) in
+/// the image's and the panorama's with printing built in.
+#[test]
+fn viewer_keys_in_groups() {
+    for lang in ["en", "it"] {
+        let i18n = crate::i18n::I18n::new(lang);
+        for screen in SCREENS {
+            let lists = super::viewer_lists(screen);
+            assert!((3..=5).contains(&lists.len()), "{screen}: {} groups", lists.len());
+            for id in lists {
+                let title = super::group_title(id).unwrap_or_else(|| panic!("{screen}: {id} without a title"));
+                assert_ne!(i18n.t(title), title, "{lang}: {title} not translated");
+                let text = i18n.t_args(super::with_print(id), &[("double", "x")]);
+                let rows = super::key_rows(&text);
+                assert!(!rows.is_empty() && !text.starts_with("hint-"), "{lang} {screen}: {id} missing");
+                let at_a_moment = |(k, w): &(&str, &str)| *k == "F9" || *k == "Ctrl + L" || *w == "x";
+                assert!(rows.iter().any(|r| !at_a_moment(r)), "{lang} {screen}: {id} empty without F9, Ctrl + L and the double click");
+            }
+            assert_eq!(super::preferred_columns(lists), 2, "{screen}: not in two columns");
+        }
+        let printed = |screen: &str| super::key_rows(&screen_text(&i18n, screen)).iter().any(|(k, _)| *k == "Ctrl + P");
+        assert_eq!((printed("hint-image"), printed("hint-pano")), (cfg!(feature = "print"), cfg!(feature = "print")), "{lang}");
+    }
+    assert!(super::viewer_lists("hint-grid-move").is_empty());
 }
 
 /// Every key list of the viewers splits into rows, in both languages.
@@ -43,11 +79,10 @@ fn key_rows_of_the_hints() {
 #[test]
 fn keys_of_what_is_being_done() {
     use crate::i18n::I18n;
-    let viewer = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
     for (lang, bookmarks) in [("en", "Ctrl + Shift + D"), ("it", "Ctrl + Maiusc + D")] {
         let i18n = I18n::new(lang);
-        for id in viewer {
-            let text = i18n.t_args(id, &[("double", "x")]);
+        for id in SCREENS {
+            let text = screen_text(&i18n, id);
             for key in ["F2", "F5", "F6", "Tab", "Ctrl + X", bookmarks] {
                 assert!(!text.contains(key), "{lang} {id}: {key} in {text}");
             }
@@ -56,7 +91,7 @@ fn keys_of_what_is_being_done() {
             assert!(!i18n.t(id).contains("F6"), "{lang} {id}");
         }
         for id in ["hint-cad", "hint-cad-layouts"] {
-            assert!(i18n.t_args(id, &[("double", "x")]).contains("| 1: 100% |"), "{lang} {id}");
+            assert!(super::key_rows(&screen_text(&i18n, id)).contains(&("1", "100%")), "{lang} {id}");
         }
     }
     assert!(super::window_keys(false, false, false, false, false).is_empty());
@@ -79,8 +114,8 @@ fn measure_keys_of_a_drawing_without_layouts() {
     assert_eq!(super::measure_keys(false, false), "hint-measure-cad");
     for (lang, layout) in [("en", "L, Shift + L"), ("it", "L, Maiusc + L")] {
         let i18n = I18n::new(lang);
-        assert!(!i18n.t("hint-measure-cad").contains(layout), "{lang}: L without layouts");
-        assert!(i18n.t("hint-measure-cad-layouts").contains(layout), "{lang}: L with layouts");
+        assert!(!screen_text(&i18n, "hint-measure-cad").contains(layout), "{lang}: L without layouts");
+        assert!(screen_text(&i18n, "hint-measure-cad-layouts").contains(layout), "{lang}: L with layouts");
     }
 }
 
@@ -113,7 +148,7 @@ fn hints_alike_in_both_languages() {
     };
     let (en, it) = (lists(include_str!("../locales/en.ftl")), lists(include_str!("../locales/it.ftl")));
     assert_eq!(en, it);
-    for id in ["hint-audio", "hint-edit-common", "show-hint"] {
+    for id in ["hint-audio-play", "hint-edit-common", "show-hint"] {
         assert!(en.contains_key(id), "{id}");
     }
 }
@@ -132,7 +167,7 @@ fn no_double_click_while_the_file_is_read() {
     h.until(|a| a.viewing.is_some_and(|i| matches!(a.full.get(&i), Some(Ok(_)))), "the picture shown");
     let double = h.app.i18n.t("keys-double-grid");
     let id = h.app.keys_hint(h.app.viewing.unwrap()).unwrap();
-    let has_double = |h: &Harness| h.app.keys_rows(&[id]).iter().any(|(_, what)| *what == double);
+    let has_double = |h: &Harness| h.app.keys_rows(super::viewer_lists(id)).iter().any(|(_, what)| *what == double);
     assert!(has_double(&h), "the picture shown: the double click listed");
     // As while it is read: not in memory yet.
     let i = h.app.viewing.unwrap();
@@ -375,7 +410,7 @@ fn viewer_and_editor_keys_inside_the_window() {
         return;
     }
     let mut h = Harness::new(&folder("keys-viewer", &["a.png"]));
-    let lists: [&[&str]; 4] = [&["hint-video"], &["hint-image"], &["hint-pano"], &["hint-edit-crop", "hint-edit-common"]];
+    let lists: [&[&str]; 5] = [super::viewer_lists("hint-video"), super::viewer_lists("hint-image"), super::viewer_lists("hint-pano"), super::viewer_lists("hint-pdf"), &["hint-edit-crop", "hint-edit-common"]];
     let [least_wide, least_high] = crate::frame::LEAST_WINDOW;
     for lang in ["en", "it"] {
         h.app.i18n = crate::i18n::I18n::new(lang);
@@ -389,7 +424,7 @@ fn viewer_and_editor_keys_inside_the_window() {
                         .run_ui(raw, |ui| {
                             h.app.keys_window(ui.ctx(), ids, high - 30.0);
                             let room = egui::vec2(wide - 60.0, (high - 30.0 - 90.0).max(120.0));
-                            let list = crate::keys_layout::lay(ui, &h.app.keys_groups(ids), room, 1);
+                            let list = crate::keys_layout::lay(ui, &h.app.keys_groups(ids), room, super::preferred_columns(ids));
                             columns = Some((list.size(), room));
                         })
                         .textures_delta
@@ -438,9 +473,10 @@ fn double_click_in_the_key_lists() {
     ];
     for (lang, grid, full) in said {
         let i18n = I18n::new(lang);
-        for id in ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-model", "hint-cad", "hint-cad-layouts"] {
+        for id in ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts"] {
             for (to_full, want) in [(false, grid), (true, full)] {
-                let text = i18n.t_args(id, &[("double", &i18n.t(super::double_keys(to_full)))]);
+                let double = i18n.t(super::double_keys(to_full));
+                let text = super::viewer_lists(id).iter().map(|l| i18n.t_args(l, &[("double", &double)])).collect::<Vec<_>>().join(" | ");
                 assert!(text.contains(want), "{lang} {id} {to_full}: {text}");
                 assert!(!text.contains("$double") && !text.contains('{'), "{lang} {id} {to_full}: {text}");
             }
@@ -448,19 +484,22 @@ fn double_click_in_the_key_lists() {
     }
 }
 
-/// The lists of a screen without groups of its own: every `hint-*` text but the grid's, those
-/// of "Now" and the editor's common keys, which come after a tool's.
+/// The lists of a screen without groups of its own: every `hint-*` text but the grid's, the
+/// viewer's (in groups, TKG), those of "Now" and the editor's common keys, which come after a
+/// tool's.
 fn screen_lists() -> Vec<&'static str> {
     let now = ["hint-address", "hint-pdf-find", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
     let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
     // The lists with Ctrl + P (#385) are texts of the lists above, not lists of their own.
-    ids.filter(|id| id.starts_with("hint-") && !id.starts_with("hint-grid-") && !id.ends_with("-print") && !now.contains(id) && *id != "hint-edit-common").collect()
+    let grouped = |id: &str| super::group_title(id).is_some() || id.starts_with("hint-grid-");
+    ids.filter(|id| id.starts_with("hint-") && !grouped(id) && !id.ends_with("-print") && !now.contains(id) && *id != "hint-edit-common").collect()
 }
 
 /// AD of 6/12, the Options open over the viewer: under "Now" the viewer's keys came with no
-/// title and read as more keys of "Now". The list of a screen without groups (a viewer,
-/// Measure, the editor, the duplicates) has a title there, what its keys are for, in both
-/// languages; none without "Now", and the grid keeps its own groups. One column still.
+/// title and read as more keys of "Now". The list of a screen without groups (the editor, the
+/// duplicates) has a title there, what its keys are for, in both languages; none without "Now",
+/// and the grid and the viewer (TKG) keep their own groups, with the same rows. One column still
+/// for a screen without groups.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn screen_keys_have_a_title_under_now() {
@@ -484,13 +523,23 @@ fn screen_keys_have_a_title_under_now() {
         let grid = super::grid_lists(false, false);
         assert_eq!(titles(&h, &open, &grid).len(), 6, "{lang}: the grid's five groups under Now");
         assert!(titles(&h, &[], &grid).iter().all(Option::is_some), "{lang}: the grid's groups");
+        for screen in SCREENS {
+            let ids = super::viewer_lists(screen);
+            let (under, alone) = (titles(&h, &open, ids), titles(&h, &[], ids));
+            assert!(alone.iter().all(Option::is_some), "{lang} {screen}: a group without a title");
+            // Measure's keys are under "Now" already: one "Now", the window's keys first in it.
+            let measuring = screen.starts_with("hint-measure-");
+            assert_eq!(alone[0].as_deref() == Some(now), measuring, "{lang} {screen}: {alone:?}");
+            let more = usize::from(!measuring);
+            assert!(under.len() == ids.len() + more && under[0].as_deref() == Some(now) && under[more..] == alone[..], "{lang} {screen}: {under:?}");
+            let rows: Vec<_> = h.app.shown_groups(&open, ids).into_iter().flat_map(|g| g.rows).collect();
+            assert_eq!(rows, [h.app.keys_rows(&open), h.app.keys_rows(ids)].concat(), "{lang} {screen}: the rows changed");
+        }
     }
-    let said = [("hint-image", "Immagine"), ("hint-pano", "Panorama a 360°"), ("hint-video", "Video"), ("hint-audio", "Audio"), ("hint-model", "Modello 3D")];
-    let more = [("hint-cad", "Disegno CAD"), ("hint-cad-layouts", "Disegno CAD"), ("hint-measure-3d", "Misura"), ("hint-edit-crop", "Editor"), ("hint-dup", "Duplicati")];
-    for (id, title) in said.into_iter().chain(more) {
+    for (id, title) in [("hint-edit-crop", "Editor"), ("hint-dup", "Duplicati")] {
         assert_eq!(titles(&h, &open, &[id])[1].as_deref(), Some(title), "{id}");
     }
-    assert_eq!(super::preferred_columns(&["hint-image"]), 1);
+    assert_eq!(super::preferred_columns(super::viewer_lists("hint-image")), 2);
     assert_eq!(super::preferred_columns(&["hint-edit-crop", "hint-edit-common"]), 1);
     assert_eq!(super::preferred_columns(&super::grid_lists(false, false)), 2);
 }
@@ -507,7 +556,7 @@ fn titled_screen_keys_in_columns_in_a_low_window() {
         return;
     }
     let mut h = Harness::new(&folder("keys-screen-low", &["a.png"]));
-    let lists: [&[&str]; 4] = [&["hint-video"], &["hint-image"], &["hint-pano"], &["hint-edit-crop", "hint-edit-common"]];
+    let lists: [&[&str]; 5] = [super::viewer_lists("hint-video"), super::viewer_lists("hint-image"), super::viewer_lists("hint-pano"), super::viewer_lists("hint-pdf"), &["hint-edit-crop", "hint-edit-common"]];
     let (wide, high) = (2560.0, 520.0);
     let room = egui::vec2(wide - 60.0, high - 30.0 - 90.0);
     for lang in ["en", "it"] {

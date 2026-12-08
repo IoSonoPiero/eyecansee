@@ -17,7 +17,7 @@ fn highlighted() -> Vec<usize> {
 
 /// F9 is among the keys the Keys button lists for the PDF shown.
 fn f9_listed(a: &App) -> bool {
-    a.list_rows("hint-pdf").iter().any(|(k, _)| k == "F9")
+    a.list_rows("hint-pdf-view").iter().any(|(k, _)| k == "F9")
 }
 
 /// The mouse wheel turned down over the strip, the pointer at its middle.

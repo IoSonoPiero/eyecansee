@@ -15,8 +15,8 @@ impl App {
     /// The keys of the viewer, one a row, over its bottom right corner above the status bar
     /// (`bar_top`: where the bar begins; the error bar can lie under it, TK of 5/12): in place of
     /// a band whose letters got smaller to fit. `ids`: the Fluent ids of the lists, one after the
-    /// other (a tool of the editor, then the keys of every tool). The grid's in groups with a
-    /// title, in two columns (Piero, 5/12); a list taller than the room in more columns, as many
+    /// other (a tool of the editor, then the keys of every tool). The grid's and the viewer's in
+    /// groups with a title, in two columns (Piero, 5/12; TKG); a list taller than the room in more columns, as many
     /// as let every row be seen (`keys_layout`); only what fits in no way scrolls (#331).
     /// First, in the group "Now", the keys of what is open over the screen, while it is open
     /// (`now_keys`).
@@ -71,13 +71,19 @@ impl App {
     }
 
     /// The groups of the keys window: first "Now" with the lists `now`, only when it has a key
-    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`). Under "Now" a
+    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`); while measuring,
+    /// one "Now" with the keys of the windows open and Measure's (TKG). Under "Now" a
     /// screen's list without groups takes a title, the name of what its keys are for
     /// (`screen_title`): without one its rows looked like more keys of "Now" (AD of 6/12).
     pub(crate) fn shown_groups(&self, now: &[&str], ids: &[&str]) -> Vec<Group> {
         let rows: Vec<(String, String)> = now.iter().flat_map(|id| self.list_rows(id)).collect();
         let mut own = self.keys_groups(ids);
         if rows.is_empty() {
+            return own;
+        }
+        // Measure's keys are already under "Now" (TKG): those of the windows open go first in it.
+        if let Some(first) = own.first_mut().filter(|_| ids.first().and_then(|id| group_title(id)) == Some("keys-group-now")) {
+            first.rows.splice(0..0, rows);
             return own;
         }
         if let (Some(first), Some(title)) = (own.first_mut().filter(|g| g.title.is_none()), ids.first().and_then(|id| screen_title(id))) {
@@ -127,7 +133,7 @@ impl App {
         let (strip, layered) = (self.pdf_strip_offered(), self.pdf_layers().is_some());
         #[cfg(not(feature = "pdf"))]
         let (strip, layered) = (false, false);
-        let layers = |k: &str| id != "hint-pdf" || layered || k != "Ctrl + L";
+        let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
         key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
@@ -138,8 +144,8 @@ impl App {
     }
 
     /// The keys of the file shown (a 3D model, a CAD drawing, a video or sound, an image): the
-    /// Fluent id of their list (`keys_window`). Images too (only the 3D and CAD
-    /// viewers had the button).
+    /// name of their screen, whose lists in groups `viewer_lists` gives (`keys_window`). Images
+    /// too (only the 3D and CAD viewers had the button).
     pub(crate) fn keys_hint(&self, current: usize) -> Option<&'static str> {
         // While measuring, the keys of Measure: the status bar says only what to click.
         if self.model.measure.on && self.measure_off().is_none() {
@@ -170,17 +176,39 @@ fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static s
     }
 }
 
-/// The list `id` with Ctrl + P where printing is built in (#385, feature `print`): the image's, the
-/// 360° panorama's and the grid's images. Without it, the list as it is.
+/// The Fluent ids of the lists of the viewer's screen `screen` (`App::keys_hint`), one for each
+/// group, with its title (`group_title`; TKG, Piero 8/12, the titles his): as the grid's. Measure
+/// has its own keys under "Now" and the groups of its kind of file. The rows shared by more
+/// screens are one list (leaving, a video's and a sound's other files, measuring and saving, the
+/// zoom of a drawing, turning a model).
+pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
+    match screen {
+        "hint-image" => &["hint-image-files", "hint-image-zoom", "hint-image-edit", "hint-image-view"],
+        "hint-pano" => &["hint-pano-files", "hint-pano-zoom", "hint-pano-edit", "hint-pano-view"],
+        "hint-video" => &["hint-video-play", "hint-video-volume", "hint-video-turn", "hint-media-files", "hint-viewer-leave"],
+        "hint-audio" => &["hint-audio-play", "hint-audio-volume", "hint-media-files", "hint-viewer-leave"],
+        "hint-pdf" => &["hint-pdf-pages", "hint-pdf-zoom", "hint-pdf-text", "hint-pdf-view", "hint-pdf-files"],
+        "hint-model" => &["hint-model-turn", "hint-model-section", "hint-viewer-measure", "hint-model-files", "hint-viewer-leave"],
+        "hint-cad" => &["hint-cad-zoom", "hint-cad-layers", "hint-viewer-measure", "hint-cad-files", "hint-viewer-leave"],
+        "hint-cad-layouts" => &["hint-cad-zoom", "hint-cad-layouts-layers", "hint-viewer-measure", "hint-cad-layouts-files", "hint-viewer-leave"],
+        "hint-measure-cad" => &["hint-measure-cad-points", "hint-cad-zoom", "hint-measure-cad-files", "hint-measure-cad-view"],
+        "hint-measure-cad-layouts" => &["hint-measure-cad-points", "hint-cad-zoom", "hint-measure-cad-layouts", "hint-measure-cad-files", "hint-measure-cad-view"],
+        "hint-measure-3d" => &["hint-measure-3d-points", "hint-model-turn", "hint-measure-3d-section", "hint-measure-3d-files", "hint-measure-3d-view"],
+        _ => &[],
+    }
+}
+
+/// The list `id` with Ctrl + P where printing is built in (#385, feature `print`): the image's and
+/// the 360° panorama's group of turning and editing, and the grid's images. Without it, the list
+/// as it is.
 fn with_print(id: &str) -> &str {
     if !cfg!(feature = "print") {
         return id;
     }
     match id {
-        "hint-image" => "hint-image-print",
-        "hint-pano" => "hint-pano-print",
+        "hint-image-edit" => "hint-image-edit-print",
+        "hint-pano-edit" => "hint-pano-edit-print",
         "hint-grid-images" => "hint-grid-images-print",
-        "hint-pdf" => "hint-pdf-print",
         _ => id,
     }
 }
@@ -207,43 +235,50 @@ fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
     ids
 }
 
-/// The Fluent id of the title of the group the list `id` starts (`keys_groups`); none for a list
-/// that goes on with the group before it.
+/// The Fluent id of the title of the group the list `id` starts (`keys_groups`): the grid's and
+/// the viewer's (`viewer_lists`, Piero's titles of 8/12); none for a list that goes on with the
+/// group before it. Measure's own keys are those of "Now" (`App::shown_groups`).
 fn group_title(id: &str) -> Option<&'static str> {
-    match id {
-        "hint-grid-move" => Some("keys-group-move"),
-        "hint-grid-select" => Some("keys-group-select"),
-        "hint-grid-files" => Some("keys-group-files"),
-        "hint-grid-images" => Some("keys-group-images"),
-        "hint-grid-other" => Some("keys-group-other"),
-        _ => None,
-    }
+    Some(match id {
+        "hint-grid-move" => "keys-group-move",
+        "hint-grid-select" => "keys-group-select",
+        "hint-grid-files" => "keys-group-files",
+        "hint-grid-images" => "keys-group-images",
+        "hint-grid-other" => "keys-group-other",
+        "hint-measure-cad-points" | "hint-measure-3d-points" => "keys-group-now",
+        "hint-image-files" | "hint-pano-files" => "keys-group-other-images",
+        "hint-image-zoom" | "hint-pano-zoom" | "hint-pdf-zoom" | "hint-cad-zoom" => "keys-group-zoom-move",
+        "hint-image-edit" | "hint-pano-edit" => "keys-group-edit",
+        "hint-image-view" | "hint-pano-view" | "hint-pdf-view" | "hint-viewer-leave" | "hint-measure-cad-view" | "hint-measure-3d-view" => "keys-group-leave",
+        "hint-pdf-pages" => "keys-group-pages",
+        "hint-pdf-text" => "keys-group-text",
+        "hint-pdf-files" | "hint-media-files" | "hint-model-files" | "hint-cad-files" | "hint-cad-layouts-files" | "hint-measure-cad-files" | "hint-measure-3d-files" => "keys-group-other-files",
+        "hint-video-play" | "hint-audio-play" => "keys-group-playback",
+        "hint-video-volume" | "hint-audio-volume" => "keys-group-volume",
+        "hint-video-turn" => "keys-group-turn-save",
+        "hint-model-turn" => "keys-group-turn-zoom",
+        "hint-model-section" | "hint-measure-3d-section" => "keys-group-section",
+        "hint-viewer-measure" => "keys-group-measure-save",
+        "hint-cad-layers" | "hint-cad-layouts-layers" | "hint-measure-cad-layouts" => "keys-group-layers",
+        _ => return None,
+    })
 }
 
 /// The Fluent id of the title the list `id` takes under "Now" when it has no groups of its own
-/// (`App::shown_groups`, AD of 6/12): what its keys are for. The kind of file shown in the
-/// viewer (a motion photo playing has the keys of a video), Measure while measuring, the editor
-/// for each of its tools, the page of the duplicates. None for the grid's lists, which have
-/// their titles (`group_title`), and for those of "Now".
+/// (`App::shown_groups`, AD of 6/12): what its keys are for. The editor for each of its tools,
+/// the page of the duplicates. None for the grid's and the viewer's lists, which have their
+/// titles (`group_title`, TKG), and for those of "Now".
 fn screen_title(id: &str) -> Option<&'static str> {
     Some(match id {
-        "hint-image" => "keys-screen-image",
-        "hint-pano" => "keys-screen-pano",
-        "hint-video" => "keys-screen-video",
-        "hint-audio" => "keys-screen-audio",
-        "hint-model" => "keys-screen-model",
-        "hint-cad" | "hint-cad-layouts" => "keys-screen-cad",
-        "hint-pdf" => "keys-screen-pdf",
         "hint-dup" => "keys-screen-dup",
-        _ if id.starts_with("hint-measure-") => "keys-screen-measure",
         _ if id.starts_with("hint-edit-") => "keys-screen-editor",
         _ => return None,
     })
 }
 
 /// The columns the keys window asks for (`keys_layout::lay`): two for a screen whose lists are
-/// in groups (the grid, Piero 5/12), one for the others, also when their list has a title under
-/// "Now" (AD of 6/12).
+/// in groups (the grid, Piero 5/12; the viewer, TKG), one for the others, also when their list
+/// has a title under "Now" (AD of 6/12).
 fn preferred_columns(ids: &[&str]) -> usize {
     if ids.iter().filter(|id| group_title(id).is_some()).count() > 1 { 2 } else { 1 }
 }

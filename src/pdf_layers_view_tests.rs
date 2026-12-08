@@ -34,7 +34,7 @@ fn the_layers_of_a_pdf() {
     h.until(|a| a.pdf_layers().is_some(), "the layers read");
     h.frame(Vec::new());
     let button = h.painted.iter().find(|(t, _)| t == "Layers").map(|(_, r)| *r).expect("the Layers button");
-    let ctrl_l = |h: &Harness| h.app.list_rows("hint-pdf").iter().any(|(k, w)| k == "Ctrl + L" && w == "layers");
+    let ctrl_l = |h: &Harness| h.app.list_rows("hint-pdf-view").iter().any(|(k, w)| k == "Ctrl + L" && w == "layers");
     assert!(ctrl_l(&h), "Ctrl + L not in the PDF's keys");
     assert!(!h.app.now_keys(&h.ctx).iter().any(|k| k.contains("layers")), "the layers in «Now»");
 
@@ -117,5 +117,5 @@ fn an_older_engine_and_a_pdf_without_layers() {
     h.frame(Vec::new());
     assert!(h.app.pdf_layers().is_none() && !h.app.pdf.layers_panel);
     assert!(!h.painted.iter().any(|(t, _)| t == "Layers"), "a Layers button on a PDF without layers");
-    assert!(!h.app.list_rows("hint-pdf").iter().any(|(k, _)| k == "Ctrl + L"), "Ctrl + L on a PDF without layers");
+    assert!(!h.app.list_rows("hint-pdf-view").iter().any(|(k, _)| k == "Ctrl + L"), "Ctrl + L on a PDF without layers");
 }
