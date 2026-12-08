@@ -84,7 +84,7 @@ fn a_pdf_that_asks_a_password() {
     assert_eq!(h.app.full.get(&1).and_then(|r| r.as_ref().err()).map(String::as_str), Some(ASK));
     h.frame(Vec::new());
     assert!(h.visible(&h.app.i18n.t("pdf-password-title")));
-    assert!(h.app.answering(), "Enter and Esc of the window in the Keys list");
+    assert!(h.app.now_keys(&h.ctx).contains(&"hint-asking"), "Enter and Esc of the window not under Now in the Keys list");
     h.key(Key::Escape);
     for _ in 0..5 {
         h.frame(Vec::new());
@@ -135,12 +135,18 @@ fn a_pdf_that_asks_a_password() {
     h.app.close_viewer();
     assert!(h.close(), "closed");
     drop(h);
+    nothing_kept(&base, &files);
+}
+
+/// With EyeCanSee closed: no first page of the locked PDFs (`files` 1 and 2) in the thumbnail
+/// cache, neither password in any file of the run's folders, nor in the log.
+fn nothing_kept(base: &str, files: &[crate::source::File]) {
     // After the cache's thread has written all it was given (it does one thing after another).
     let (tx, rx) = std::sync::mpsc::channel();
-    crate::thumbcache::forget(&base, Vec::new(), move || tx.send(()).unwrap());
+    crate::thumbcache::forget(base, Vec::new(), move || tx.send(()).unwrap());
     rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
     for f in &files[1..] {
-        assert!(crate::thumbcache::load(&base, f).is_none(), "{} in the cache", f.path);
+        assert!(crate::thumbcache::load(base, f).is_none(), "{} in the cache", f.path);
     }
 
     let run = crate::audit_family_1::guard();

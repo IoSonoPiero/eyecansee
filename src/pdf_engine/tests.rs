@@ -685,3 +685,30 @@ fn the_password_of_a_pdf() {
     assert_eq!(o.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(format!("{:?}", pw(secret_wrong)), "Password(…)");
 }
+
+/// PDFPW with the real engine 1.4 (add-on 8193-5 or a build of `pdf-engine/`) and the locked
+/// file of its tests (AES-256, two pages, printing and copying forbidden): asked without the
+/// password, a wrong one said, the right one opens it; the owner's rules hold after it; the
+/// engine closed when idle and started again gets the password again.
+#[test]
+#[ignore = "needs the PDF engine 1.4: EYECANSEE_PDF_ENGINE=<its program>"]
+fn pdf_engine_password_live() {
+    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else {
+        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
+        return;
+    };
+    let pdf = scratch("password-live").join("locked.pdf");
+    std::fs::write(&pdf, include_bytes!("../../pdf-engine/src/fixtures/locked-r6.pdf")).unwrap();
+    let e = engine(WAIT, Duration::from_millis(300));
+    assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD);
+    assert_eq!(e.unlock(&program, &pdf, &Password::new("wrong")), Ok(Unlocked::Wrong));
+    assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD, "opened by a wrong password");
+    assert_eq!(e.unlock(&program, &pdf, &Password::new("pässwörd€")), Ok(Unlocked::Open));
+    assert_eq!(e.count(&program, &pdf), Ok(2));
+    let page = e.draw(&program, &pdf, 1, 200).unwrap();
+    assert_eq!(page.width().max(page.height()), 200);
+    assert!(!e.chars(&program, &pdf, 0).unwrap().expect("engine 1.2").copy, "copying allowed after the password");
+    assert!(matches!(e.ask(&program, "permissions", &pdf), Ok(Answer::Permissions { print: false })), "printing allowed after the password");
+    assert!(soon(|| e.pid().is_none()), "not closed when idle");
+    assert_eq!(e.count(&program, &pdf), Ok(2), "the password not given again to the new engine");
+}
