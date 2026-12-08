@@ -22,8 +22,8 @@ pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// Files kept open.
 const KEPT: usize = 3;
 /// The bytes of the files kept open, the one being opened with them (PM.3): each is held whole
-/// in memory, by PDFium, and once more by hayro when it is needed. Two of the largest the engine
-/// opens; more small ones.
+/// in memory, by PDFium, and once more by hayro when it is needed, also when hayro opens it later
+/// (R2P.2). Two of the largest the engine opens; more small ones.
 const KEPT_BYTES: u64 = 2 * MAX_FILE;
 /// What the engine says of a path that is not a file.
 const NOT_A_FILE: &str = "not a file";
@@ -51,6 +51,11 @@ impl Doc {
     }
 }
 
+/// The bytes the files `open` hold together.
+fn held(open: &[Doc]) -> u64 {
+    open.iter().map(Doc::bytes).sum()
+}
+
 pub struct Pages {
     pub(crate) pdfium: Option<&'static Pdfium>,
     open: Vec<Doc>,
@@ -76,6 +81,22 @@ impl Pages {
     #[cfg(test)]
     pub fn keeping(bytes: u64) -> Self {
         Pages { kept_bytes: bytes, ..Pages::new(None) }
+    }
+
+    /// The bytes the files open hold together.
+    #[cfg(test)]
+    pub fn held(&self) -> u64 {
+        held(&self.open)
+    }
+
+    /// `path` open as the newest file, by no engine yet: as one PDFium holds and cannot draw, but
+    /// without PDFium (`room_is_made_before_hayro_opens_a_file_later`).
+    #[cfg(test)]
+    pub fn open_without_engine(&mut self, path: &Path) {
+        let meta = std::fs::metadata(path).unwrap();
+        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok() };
+        self.open.retain(|d| d.key != key);
+        self.open.push(Doc { key, pdfium: None, hayro: None, kept: Kept::default() });
     }
 
     #[cfg(test)]
@@ -115,14 +136,27 @@ impl Pages {
                 Err(e @ Answer::Error(Code::Page | Code::Size, _)) => return e,
                 Err(e) => first = Some(e),
             }
-            if doc.hayro.is_none() {
-                doc.hayro = open_hayro(&doc.key.path).ok();
-            }
         }
-        match &doc.hayro {
+        match self.hayro_of_last() {
             Some(h) => hayro_page(h, page, side).unwrap_or_else(|e| first.unwrap_or(e)),
             None => first.unwrap_or_else(|| Answer::Error(Code::Open, String::new())),
         }
+    }
+
+    /// hayro's copy of the file last asked (`doc`), opened now when needed: room first, as `doc`
+    /// makes it (R2P.2, audit 8/12), the files opened before it let go, oldest first, until the
+    /// bytes held with hayro's copy fit `kept_bytes`; the file asked stays (one file of `MAX_FILE`
+    /// open by both engines fits `KEPT_BYTES`).
+    fn hayro_of_last(&mut self) -> Option<&Pdf> {
+        let len = self.open.last()?.key.len;
+        if self.open.last()?.hayro.is_none() {
+            while self.open.len() > 1 && held(&self.open).saturating_add(len) > self.kept_bytes {
+                self.open.remove(0);
+            }
+            let d = self.open.last_mut()?;
+            d.hayro = open_hayro(&d.key.path).ok();
+        }
+        self.open.last()?.hayro.as_ref()
     }
 
     /// The size of every page in points, turned by its /Rotate as `render` draws it, without
@@ -135,14 +169,12 @@ impl Pages {
             Err(e) => return e,
         };
         let Some(p) = &doc.pdfium else {
-            let Some(h) = &doc.hayro else { return Answer::Sizes(Vec::new()) };
+            let Some(h) = self.hayro_of_last() else { return Answer::Sizes(Vec::new()) };
             return Answer::Sizes(h.pages().iter().map(|page| page.render_dimensions()).collect());
         };
         let pdfium: Vec<Option<(f32, f32)>> = p.pages().as_range().map(|i| p.pages().page_size(i).ok().map(|r| (r.width().value, r.height().value))).collect();
-        if pdfium.iter().any(Option::is_none) && doc.hayro.is_none() {
-            doc.hayro = open_hayro(&doc.key.path).ok();
-        }
-        let hayro = |i: usize| doc.hayro.as_ref().and_then(|h| h.pages().get(i)).map(|page| page.render_dimensions());
+        let h = if pdfium.iter().any(Option::is_none) { self.hayro_of_last() } else { None };
+        let hayro = |i: usize| h.and_then(|h| h.pages().get(i)).map(|page| page.render_dimensions());
         Answer::Sizes(pdfium.iter().enumerate().map(|(i, s)| s.or_else(|| hayro(i)).unwrap_or((0.0, 0.0))).collect())
     }
 
@@ -162,8 +194,8 @@ impl Pages {
             self.open.push(d);
         } else {
             // Room first, then the new file: never more than `KEPT` files and `kept_bytes` at once
-            // (before, a fourth file was read while three stayed open).
-            let held = |open: &[Doc]| open.iter().map(Doc::bytes).sum::<u64>();
+            // (before, a fourth file was read while three stayed open); hayro opened later on a
+            // file already open makes room too (`hayro_of_last`).
             while !self.open.is_empty() && (self.open.len() >= KEPT || held(&self.open).saturating_add(key.len) > self.kept_bytes) {
                 self.open.remove(0);
             }

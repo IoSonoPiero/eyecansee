@@ -268,6 +268,29 @@ fn room_is_made_before_a_file_is_opened() {
     assert_eq!(pages.open_files(), [files[2].as_path(), files[0].as_path()]);
 }
 
+/// R2P.2 (audit 8/12): hayro opened later on a file already open (a page PDFium cannot draw or
+/// measure) holds the file once more: room is made for it too, the oldest file let go, the file
+/// asked kept. A file open with no engine stands in here for one PDFium holds and cannot draw.
+#[test]
+fn room_is_made_before_hayro_opens_a_file_later() {
+    let dir = Dir::new("room-hayro");
+    let files: Vec<PathBuf> = (0..3).map(|i| dir.file(&format!("{i}.pdf"), &three_pages())).collect();
+    let len = std::fs::metadata(&files[0]).unwrap().len();
+    let mut pages = Pages::keeping(2 * len);
+    for f in &files[..2] {
+        assert_eq!(pages.count(f), Answer::Pages(3));
+    }
+    pages.open_without_engine(&files[2]);
+    assert_eq!(size(&pages.render(&files[2], 0, 200)), (141, 200));
+    assert_eq!(pages.open_files(), [files[1].as_path(), files[2].as_path()], "the oldest let go first");
+    assert!(pages.held() <= 2 * len, "{} bytes held", pages.held());
+    // The same through the sizes.
+    pages.open_without_engine(&files[0]);
+    assert!(matches!(pages.sizes(&files[0]), Answer::Sizes(s) if s.len() == 3));
+    assert_eq!(pages.open_files(), [files[2].as_path(), files[0].as_path()]);
+    assert!(pages.held() <= 2 * len, "{} bytes held", pages.held());
+}
+
 #[test]
 fn requests_are_read() {
     let mut input: &[u8] = b"pages 5\na.pdfrender 2 300 9\nb\nc d.pdfsizes 5\ns.pdfrender x 3 1\nzpages 99999999\n";
