@@ -306,6 +306,12 @@ pub(crate) struct Texts {
     /// screen; once gone from it, asked again when they come back (PV.4, audit 8/12: such a page
     /// could not be selected any more).
     pub(crate) failed: HashSet<u32>,
+    /// Pages on screen let go for `KEPT_CHARS` (`keep_within`) while the screen showed the pages
+    /// `let_go_on`: not asked again while it shows the same pages, which would let them go again;
+    /// asked again once it shows others (Z8.1, audit 8/12: a page zoomed in on alone stayed
+    /// without text until the PDF was opened again).
+    pub(crate) let_go: HashSet<u32>,
+    pub(crate) let_go_on: Vec<u32>,
     /// Waiting their turn.
     pub(crate) queue: VecDeque<TextAsk>,
     /// Asked of the engine, not answered yet.
@@ -333,12 +339,16 @@ impl Texts {
     }
 
     /// The characters of `pages` (those on screen) not read nor asked: in the queue, ahead of
-    /// the rest. A page that failed and left the screen is tried again when it comes back.
+    /// the rest. A page that failed and left the screen is tried again when it comes back; one let
+    /// go for the ceiling, once the screen shows other pages.
     pub(crate) fn want_chars(&mut self, pages: &[u32]) {
         self.failed.retain(|p| pages.contains(p));
+        if self.let_go_on != pages {
+            self.let_go.clear();
+        }
         for &p in pages.iter().rev() {
             let ask = TextAsk::Chars(p);
-            if self.old_engine || self.pages.contains_key(&p) || self.failed.contains(&p) || self.asking.as_ref() == Some(&ask) || self.queue.contains(&ask) {
+            if self.old_engine || self.pages.contains_key(&p) || self.failed.contains(&p) || self.let_go.contains(&p) || self.asking.as_ref() == Some(&ask) || self.queue.contains(&ask) {
                 continue;
             }
             self.queue.push_front(ask);
@@ -389,8 +399,8 @@ impl Texts {
     }
 
     /// At most `KEPT_CHARS` characters kept: the pages furthest from `near` go, those off the
-    /// screen first. A page on screen let go is taken as one whose characters the engine could not
-    /// give (`failed`), so it is not asked again at every pass: no real PDF gets here.
+    /// screen first. A page on screen let go is not asked again while the screen shows the same
+    /// pages (`let_go`), or it would be asked at every pass: no real PDF gets here.
     fn keep_within(&mut self, near: u32, shown: &[u32]) {
         let most = self.kept_chars.unwrap_or(KEPT_CHARS);
         let mut held: usize = self.pages.values().map(|p| p.chars.len()).sum();
@@ -398,7 +408,10 @@ impl Texts {
             let far = |on: bool| self.pages.keys().copied().filter(|p| shown.contains(p) == on).max_by_key(|p| p.abs_diff(near));
             let Some(page) = far(false).or_else(|| far(true)) else { break };
             if shown.contains(&page) {
-                self.failed.insert(page);
+                if self.let_go_on != shown {
+                    (self.let_go, self.let_go_on) = (HashSet::new(), shown.to_vec());
+                }
+                self.let_go.insert(page);
             }
             held -= self.pages.remove(&page).map_or(0, |p| p.chars.len());
         }

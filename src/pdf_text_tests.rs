@@ -122,8 +122,8 @@ fn page_of(n: usize) -> PageText {
 }
 
 /// The characters kept have a ceiling, all pages together, those on screen too. The pages nearest
-/// the first on screen stay; one on screen let go is taken as a page without text, not asked again
-/// at every pass (the engine would work for ever).
+/// the first on screen stay; one on screen let go is not asked again while the screen shows the
+/// same pages (the engine would work for ever).
 #[test]
 fn the_characters_kept_have_a_ceiling_also_on_screen() {
     let mut t = Texts::keeping(10_000);
@@ -167,4 +167,31 @@ fn boxes_off_the_page_or_far_from_the_one_before_are_apart() {
     ];
     let p = PageText { copy: true, size: [595.0, 842.0], chars };
     assert_eq!(p.boxes(0..6), vec![[62.7, 285.4, 118.7, 299.4], [62.7, 305.4, 76.7, 319.4]]);
+}
+
+/// The pages on screen let go for the ceiling, asked of the engine until none is left to ask.
+/// How many were asked.
+fn ask_all(t: &mut Texts, shown: &[u32]) -> usize {
+    for asked in 0..=shown.len() {
+        t.want_chars(shown);
+        let Some(ask) = t.next() else { return asked };
+        t.arrived(&ask, &TextAnswer::Chars(Some(page_of(1000))), shown);
+    }
+    panic!("pages asked again and again on a screen that did not change");
+}
+
+/// Z8.1 (audit 8/12): a page on screen let go for the ceiling is asked again once the screen shows
+/// other pages, also when it stays on it (zoomed in on alone); on a screen that does not change,
+/// the pages let go are asked once.
+#[test]
+fn a_page_let_go_for_the_ceiling_comes_back_when_the_screen_changes() {
+    let mut t = Texts::keeping(10_000);
+    let shown: Vec<u32> = (0..100).collect();
+    assert_eq!(ask_all(&mut t, &shown), 100);
+    assert!(!t.pages.contains_key(&50), "let go for the ceiling");
+    assert_eq!(ask_all(&mut t, &[50]), 1, "zoomed in on it alone: asked again");
+    assert!(t.pages.contains_key(&50));
+    // Back to all the pages: those let go are asked once more, then no more.
+    assert_eq!(ask_all(&mut t, &shown), 90);
+    assert_eq!(ask_all(&mut t, &shown), 0);
 }
