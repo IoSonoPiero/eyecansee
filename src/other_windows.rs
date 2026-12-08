@@ -71,6 +71,10 @@ mod tests {
         let other = super::shared(&path).unwrap();
         assert!(!super::alone_with(&this), "alone with another window open");
         assert!(!super::alone_with(&other));
+        // Unlocked, not only closed: a process another test starts may have a copy of the file
+        // for a moment, and with it the lock (audit 8/12 R2.1); a window that closes takes its
+        // copies with it.
+        other.unlock().unwrap();
         drop(other);
         assert!(super::alone_with(&this), "not alone once the other closed");
         let third = std::fs::OpenOptions::new().write(true).open(&path).unwrap();

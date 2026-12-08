@@ -149,14 +149,14 @@ pub(crate) fn remove_password() -> std::io::Result<()> {
 /// The lock of the saved servers between windows (#130), held by a change from the reading to the
 /// writing (`AddressForm::change`, "Save and open"): until it is dropped no other window changes
 /// them (audit 8/12 T8.3). `None` when it cannot be made: as before, without it.
-pub(crate) fn hold() -> Option<std::fs::File> {
+pub(crate) fn hold() -> Option<crate::proc_lock::Held> {
     Files::config().hold()
 }
 
 impl Files<'_> {
     /// `hold`: `servers.lock` beside the files. Without it two windows saving at once could lose
     /// a server, or, one removing the master password while the other saved, both files.
-    fn hold(&self) -> Option<std::fs::File> {
+    fn hold(&self) -> Option<crate::proc_lock::Held> {
         let dir = self.plain.as_ref().or(self.vault.as_ref())?.parent()?;
         std::fs::create_dir_all(dir).ok()?;
         crate::proc_lock::hold(&dir.join("servers.lock"))

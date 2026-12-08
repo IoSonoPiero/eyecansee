@@ -6,16 +6,16 @@
 //! save failed (audit 8/12 F.1). A window closed by force lets go of its locks, and what its save
 //! left is tidied up at the next listing, as before.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use crate::proc_lock::Held;
 use crate::source::{Store, SAVING};
 
 /// Images being saved (`SAVING`), and the locks held for those on this computer; both let go
 /// when dropped.
 pub(crate) struct Saving {
     paths: Vec<String>,
-    locks: Vec<(PathBuf, File)>,
+    locks: Vec<(PathBuf, Held)>,
 }
 
 /// `paths` of `op` being saved over, until the returned value is dropped.
@@ -48,7 +48,7 @@ pub(crate) fn being_saved(file: &Path) -> bool {
 }
 
 /// The lock of `file`, held shared (two windows may save the same image).
-fn take(file: &Path) -> Option<(PathBuf, File)> {
+fn take(file: &Path) -> Option<(PathBuf, Held)> {
     let path = lock_path(file)?;
     std::fs::create_dir_all(path.parent()?).ok()?;
     crate::proc_lock::hold_shared(&path).map(|f| (path, f))
@@ -93,9 +93,12 @@ mod tests {
         let other: Vec<_> = ["a.jpg", "b.jpg"].iter().map(|n| take(&op.local_file(&format!("f1-other-window/{n}")).unwrap()).unwrap()).collect();
         rt.block_on(op.list("f1-other-window/")).unwrap();
         assert_eq!(names(), [".a.jpg.eyecansee-new", ".b.jpg.eyecansee-new", ".b.jpg.eyecansee-old", "a.jpg"], "touched while the other window saves");
+        // Copies of its lock files still open, as a process it has just started has them (R2.1).
+        let copies: Vec<_> = other.iter().map(|(_, f)| f.try_clone().unwrap()).collect();
         drop(other);
         rt.block_on(op.list("f1-other-window/")).unwrap();
         assert_eq!(names(), ["a.jpg", "b.jpg"], "tidied up once it is done");
+        drop(copies);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

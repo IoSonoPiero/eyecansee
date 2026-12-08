@@ -377,7 +377,7 @@ fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
 /// the video engine and FFmpeg downloaded together emptied each other's folder (2026-10-29).
 /// `.lock-<kind>` in `dir`, held by one window at a time while it installs `c`; `None` when it
 /// cannot be made: the install goes on without it, as before #130.
-fn lock(dir: &Path, c: &Component) -> Option<std::fs::File> {
+fn lock(dir: &Path, c: &Component) -> Option<crate::proc_lock::Held> {
     crate::proc_lock::hold(&dir.join(format!(".lock-{}", c.kind)))
 }
 

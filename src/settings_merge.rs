@@ -133,7 +133,7 @@ fn list_merged(key: &str, base: &[Value], mine: &[Value], theirs: &[Value]) -> V
 
 /// Held while a window reads, merges and writes `path`: `<name>.lock` beside it, locked for this
 /// process alone. `None` when it cannot be made: the save goes on without it, as before #130.
-pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
+pub(crate) fn lock(path: &Path) -> Option<crate::proc_lock::Held> {
     crate::proc_lock::hold(&path.with_extension("lock"))
 }
 
