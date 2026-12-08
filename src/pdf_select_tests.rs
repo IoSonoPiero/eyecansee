@@ -174,6 +174,13 @@ fn long_ago(s: &mut Selection) {
     g.started = Instant::now().checked_sub(NOTE_AFTER).unwrap_or(g.started);
 }
 
+/// The gathering under way as if it had only just started, however long the test took to get here
+/// (a computer under load, R2P.3): `elapsed()` of an instant still to come is zero.
+fn just_started(s: &mut Selection) {
+    let g = s.gather.as_mut().unwrap();
+    g.started = Instant::now().checked_add(Duration::from_secs(3600)).unwrap_or(g.started);
+}
+
 /// A long document's text gathered `BLOCK` pages at a time (PV.3, audit 8/12): the pages waiting
 /// to be drawn are not held up by one request of two seconds; "Gathering…" only once it has gone
 /// on for two seconds, as when the engine's first answer came back short.
@@ -181,6 +188,7 @@ fn long_ago(s: &mut Selection) {
 fn a_long_document_is_gathered_a_few_pages_at_a_time() {
     let mut s = Selection::default();
     let ask = s.all(100, None).unwrap();
+    just_started(&mut s);
     assert_eq!(ask, TextAsk::Text { from: (0, 0), to: (BLOCK - 1, u32::MAX) });
     let block = |pages: std::ops::Range<u32>| Ok(TextAnswer::Text(Some(TextBlock { copy: true, pages: pages.map(|p| (p, format!("p{p}"))).collect() })));
     let next = s.got(&ask, &block(0..BLOCK)).unwrap();
