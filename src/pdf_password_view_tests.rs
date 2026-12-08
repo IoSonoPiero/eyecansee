@@ -26,6 +26,9 @@ fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+/// Pieces of the text of the fake engine's pages (`fake::TEXT`), read from b.pdf alone.
+const TEXT_SEEN: [&str; 3] = ["of a fake inter", "national text", "Second line, caf"];
+
 fn holds(bytes: &[u8], text: &str) -> bool {
     bytes.windows(text.len()).any(|w| w == text.as_bytes())
 }
@@ -117,6 +120,8 @@ fn a_pdf_that_asks_a_password() {
     assert_eq!(h.app.pdf.docs[&b].doc.pages, 3);
     h.until(|a| a.pdf.docs[&b].strip.thumbs.get(&0).is_some_and(|t| t.picture.is_some()), "the strip");
     h.until(|a| a.pdf.docs[&b].text.pages.contains_key(&0), "the text of the first page");
+    let read = h.app.pdf.docs[&b].text.pages[&0].text(0..usize::MAX);
+    assert!(TEXT_SEEN.iter().all(|t| read.contains(t)), "the test looks for a text not read: {read:?}");
     let find = crate::pdf_text::TextAsk::Find { first: 0, count: 3, query: "fake".into() };
     h.app.pdf.docs.get_mut(&b).unwrap().text.ask(find);
     h.until(|a| a.pdf.docs[&b].text.asking.is_none() && a.pdf.docs[&b].text.queue.is_empty(), "the search answered");
@@ -148,6 +153,10 @@ fn nothing_kept(base: &str, files: &[crate::source::File]) {
     for f in &files[1..] {
         assert!(crate::thumbcache::load(base, f).is_none(), "{} in the cache", f.path);
     }
+    // The strip's thumbnails neither: of the whole session, a.pdf's thumbnail alone in the cache.
+    let cached: Vec<String> = crate::thumbcache::entries(base).into_iter().map(|f| f.path).collect();
+    assert_eq!(cached, [files[0].path.clone()], "more than a.pdf's thumbnail in the cache");
+    assert_eq!(crate::thumbcache::stats().0, 1, "thumbnails of another source in the cache");
 
     let run = crate::audit_family_1::guard();
     let on_disk = files_under(&run);
@@ -158,10 +167,14 @@ fn nothing_kept(base: &str, files: &[crate::source::File]) {
         for secret in [RIGHT, WRONG] {
             assert!(!holds(bytes, secret), "{secret:?} in {}", path.display());
         }
+        // The text read for the selection and the search (`fake::TEXT`), of no file but b.pdf.
+        for text in TEXT_SEEN {
+            assert!(!holds(bytes, text), "the PDF's text {text:?} in {}", path.display());
+        }
     }
     let log = std::fs::read_to_string(std::env::var_os("EYECANSEE_LOG").unwrap()).unwrap();
     assert!(log.contains("pdf: password given for"), "the log has not the PDF's lines:\n{log}");
-    for secret in [RIGHT, WRONG] {
+    for secret in [RIGHT, WRONG].into_iter().chain(TEXT_SEEN) {
         assert!(!log.contains(secret), "{secret:?} in the log:\n{log}");
     }
 }
