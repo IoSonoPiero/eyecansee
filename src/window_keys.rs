@@ -143,6 +143,8 @@ fn tab_goes_through_the_windows_with_fields() {
     assert!(!h.app.bookmarks.configuring, "Esc did not close Bookmarks");
 
     let mut h = on_grid("keys-unlock");
+    // A master password there to ask for: without one the question goes at once (audit 8/12 T8.2).
+    crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
     h.app.ask_master(crate::vault_page::Then::Manager);
     tab_goes_through(&mut h, modal("unlock"), |a| a.unlock.is_some(), 2, false);
     h.key(Key::Tab);

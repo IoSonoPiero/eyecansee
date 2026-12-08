@@ -85,9 +85,9 @@ impl App {
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(address.to_string())) {
             return;
         }
-        // A server while the saved ones are locked: the master password first (they may hold its
-        // password and key).
-        if crate::servers::locked() && crate::vault_page::remote(address) {
+        // A server while the saved ones are locked, or their master password changed in another
+        // window: the master password first (they may hold its password and key; audit 8/12 T8.2).
+        if crate::vault_page::remote(address) && crate::servers::needs_master() {
             self.ask_master(crate::vault_page::Then::Open(address.to_string()));
             return;
         }

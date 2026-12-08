@@ -37,7 +37,7 @@ impl App {
     /// `false`: the password asked, the manager not open.
     pub(crate) fn open_server_manager(&mut self, prepare: impl FnOnce(&mut AddressForm)) -> bool {
         // A plain file that cannot be read asks for no master password (audit 8/12 T8.4).
-        if crate::servers::locked() || (crate::servers::encrypted() && crate::servers::load_now().is_err()) {
+        if crate::servers::needs_master() {
             self.ask_master(crate::vault_page::Then::Manager);
             return false;
         }

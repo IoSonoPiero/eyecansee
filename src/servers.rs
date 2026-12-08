@@ -117,6 +117,13 @@ pub(crate) fn changed_in_another_window(password: &str) {
     Files { plain: path(), vault: vault_path(), key: &key }.set_password(password).unwrap();
 }
 
+/// The master password to ask before a saved server is used: locked, or changed in another window
+/// and this window's key no longer opens the file (#130; `load_now` lets the key go). Not for a
+/// plain file that cannot be read: there is no master password to ask then.
+pub(crate) fn needs_master() -> bool {
+    locked() || (encrypted() && load_now().is_err())
+}
+
 /// Missing file, or encrypted and locked: no servers. Unreadable plain file: set aside as `.bad`,
 /// as for the settings.
 pub(crate) fn load() -> Vec<Saved> {

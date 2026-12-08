@@ -68,6 +68,15 @@ impl App {
 
     pub(crate) fn unlock_window(&mut self, ctx: &egui::Context) {
         let Some(mut u) = self.unlock.clone() else { return };
+        // The master password removed in another window meanwhile (#130): nothing to unlock, what
+        // waited goes on; it said "The file of the servers cannot be read" (audit 8/12 T8.2).
+        if !servers::encrypted() {
+            log!("servers: no master password any more, nothing to unlock");
+            self.unlock = None;
+            self.saved_servers = servers::load();
+            self.after_unlock(ctx, u.then);
+            return;
+        }
         let t = |id| self.i18n.t(id);
         let id = "unlock";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
@@ -101,15 +110,7 @@ impl App {
                     log!("servers unlocked");
                     self.unlock = None;
                     self.saved_servers = servers::load();
-                    match u.then {
-                        Then::Open(address) => self.open_source(ctx, &address),
-                        Then::SaveOpen(s, address) => match self.keep_server(s) {
-                            Ok(()) => self.open_source(ctx, &address),
-                            Err(e) => self.error = Some(self.i18n.told_under("srv-save-failed", &e)),
-                        },
-                        Then::Manager => self.server_manager = Some(AddressForm::manager()),
-                        Then::Panel => {}
-                    }
+                    self.after_unlock(ctx, u.then);
                 }
                 Err(e) => {
                     u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.told_in("vault-unreadable", &e)));
@@ -120,6 +121,19 @@ impl App {
             },
             Some(false) => self.unlock = None,
             None => self.unlock = Some(u),
+        }
+    }
+
+    /// What waited for the master password.
+    fn after_unlock(&mut self, ctx: &egui::Context, then: Then) {
+        match then {
+            Then::Open(address) => self.open_source(ctx, &address),
+            Then::SaveOpen(s, address) => match self.keep_server(s) {
+                Ok(()) => self.open_source(ctx, &address),
+                Err(e) => self.error = Some(self.i18n.told_under("srv-save-failed", &e)),
+            },
+            Then::Manager => self.server_manager = Some(AddressForm::manager()),
+            Then::Panel => {}
         }
     }
 
@@ -214,6 +228,67 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::Then;
+    use crate::audit_family_1::own_folder;
+
+    /// Audit 8/12 T8.2: the master password changed in another window while this one still has the
+    /// old key. A saved server opened from the panel, or "Save and open", asks for the new master
+    /// password first; they tried the server without its password and key (a login refused, one
+    /// more failed attempt in the server's log), or said the servers are locked.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_saved_server_after_a_master_password_changed_elsewhere() {
+        if own_folder("vault_page::tests::a_saved_server_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("vault-open-elsewhere");
+        let (ctx, base) = (h.ctx.clone(), h.app.base.clone());
+        h.app.open_back(&ctx, "ftp://nas.invalid/");
+        assert!(matches!(h.app.unlock.as_ref().map(|u| &u.then), Some(Then::Open(_))), "the server opened without the master password");
+        assert_eq!(h.app.base, base, "a source opened");
+        h.app.unlock = None;
+        let nas = crate::servers::Saved { scheme: "ftp".into(), host: "nas.invalid".into(), password: "new".into(), ..Default::default() };
+        h.app.address_answered(&ctx, crate::address::AddressForm::default(), Some(nas), "ftp://nas.invalid/".into());
+        assert!(matches!(h.app.unlock.as_ref().map(|u| &u.then), Some(Then::SaveOpen(..))), "Save and open without the master password");
+        assert!(h.app.open_address.is_none() && h.app.base == base, "the error said, or a source opened");
+    }
+
+    /// Audit 8/12 T8.2: the master password asked, then removed in another window: nothing to
+    /// unlock, what waited goes on (here the server manager, on the servers now in plain text); it
+    /// said "The file of the servers cannot be read" at every try.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_master_password_removed_while_asked() {
+        if own_folder("vault_page::tests::the_master_password_removed_while_asked") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("vault-removed", &["a.jpg"]));
+        let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
+        crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        h.app.ask_master(Then::Manager);
+        h.frame(Vec::new());
+        crate::servers::remove_password().unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.unlock.is_none(), "still asking for a master password that is not there");
+        assert_eq!(h.app.server_manager.as_ref().map(|f| f.servers.clone()), Some(vec![nas.clone()]), "the server manager not open on the servers");
+        assert_eq!(h.app.saved_servers, vec![nas]);
+    }
+
+    /// Audit 8/12 T8.2, with T8.4: a plain file of the servers that cannot be read asks for no
+    /// master password (there is none).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_master_password_for_an_unreadable_plain_file() {
+        if own_folder("vault_page::tests::no_master_password_for_an_unreadable_plain_file") {
+            return;
+        }
+        let file = crate::settings::config_path("servers.json").unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"[{\"host\": \"Citt\xe0\"}]").unwrap();
+        assert!(!crate::servers::needs_master());
+    }
+
     #[test]
     fn server_addresses() {
         for a in ["sftp://nas/", "ftp://me@nas.lan/Foto/", " FTPS://nas:21/"] {

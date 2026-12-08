@@ -277,10 +277,10 @@ impl App {
     /// Open location answered: the server saved first ("Save and open", after the master
     /// password when the saved servers are locked), then the address opened. Not saved: the
     /// window stays, with the reason.
-    fn address_answered(&mut self, ctx: &egui::Context, mut f: AddressForm, save: Option<Saved>, address: String) {
+    pub(crate) fn address_answered(&mut self, ctx: &egui::Context, mut f: AddressForm, save: Option<Saved>, address: String) {
         self.open_address = None;
         match save {
-            Some(s) if servers::locked() => self.ask_master(crate::vault_page::Then::SaveOpen(s, address)),
+            Some(s) if servers::needs_master() => self.ask_master(crate::vault_page::Then::SaveOpen(s, address)),
             Some(s) => match self.keep_server(s) {
                 Ok(()) => self.open_source(ctx, &address),
                 Err(e) => {
