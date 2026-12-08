@@ -31,6 +31,9 @@ impl Phone {
         }
         log!("phone {}: upload of {path}: {} bytes, windowed {}", self.serial, upload.size(), upload.is_windowed());
         let mut window = None;
+        // The window in flight: when it opened and the bytes written before it; how many ended.
+        let mut opened = (std::time::Instant::now(), 0);
+        let mut windows = 0u32;
         while let Some(chunk) = data.next().await {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
@@ -47,14 +50,16 @@ impl Phone {
             };
             if window.is_none() {
                 window = Some(self.turn.lock().await);
+                opened = (std::time::Instant::now(), upload.bytes_written());
             }
             let r = {
                 let _waiting = Waiting::start(&self.serial, "upload", path);
                 upload.write_chunk(chunk).await
             };
             r.map_err(|e| (e.source, e.partial))?;
-            if !upload.holds_session() {
-                window = None;
+            if !upload.holds_session() && window.take().is_some() {
+                windows += 1;
+                log!("phone {}: upload of {path}: window {windows}, {} bytes in {:.2} s", self.serial, upload.bytes_written() - opened.1, opened.0.elapsed().as_secs_f32());
             }
         }
         if window.is_none() {
