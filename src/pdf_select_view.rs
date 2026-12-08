@@ -37,6 +37,13 @@ const SELECTED: Color32 = Color32::from_rgba_premultiplied(0, 72, 166, 90);
 /// the view while it drags a selection.
 const DRAG_SCROLL: f32 = 0.4;
 
+/// Text selected on the page (P77, Piero, 9/12): the keyboard goes to the page, the search's box
+/// stays open, so that Ctrl+C copies the selection (or says copying is forbidden) and not the
+/// box's text.
+pub(crate) fn keys_to_the_page(ctx: &egui::Context) {
+    ctx.memory_mut(|m| m.surrender_focus(crate::pdf_find_view::field_id()));
+}
+
 fn corners(r: egui::Rect) -> [f32; 4] {
     [r.min.x, r.min.y, r.max.x, r.max.y]
 }
@@ -58,13 +65,17 @@ impl App {
         {
             sel.word(page, &pages[&page], i);
             sel.took_double.set(true);
+            keys_to_the_page(ui.ctx());
         } else if response.clicked() {
             sel.clear();
         }
         if response.drag_started_by(primary) {
             let origin = ui.input(|i| i.pointer.press_origin()).filter(inside);
             match origin.and_then(|o| select::press_spot(&on_screen, pages, o.into())) {
-                Some(spot) => sel.press(spot),
+                Some(spot) => {
+                    sel.press(spot);
+                    keys_to_the_page(ui.ctx());
+                }
                 None if origin.is_some_and(|o| select::page_at(&on_screen, o.into()).is_some()) && !sel.no_text_told && select::without_text(&open.text, open.doc.pages) => {
                     sel.no_text_told = true;
                     sel.tell(if open.text.old_engine { Tell::OldEngine } else { Tell::NoText });

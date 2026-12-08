@@ -224,3 +224,94 @@ fn one_page_gathered_in_the_singular() {
     assert_eq!(busy("it", "1"), "Raccolgo il testo di 1 pagina…");
     assert_eq!(busy("it", "40"), "Raccolgo il testo di 40 pagine…");
 }
+
+/// P77 (Piero, 9/12): the search's box open with the keyboard, text selected on the page (by
+/// dragging, then with a double click): the keyboard is the page's and the box stays open, so
+/// Ctrl+C copies the selection, or, in a PDF whose author forbids copying, says so. Enter and
+/// Shift+Enter go to the next and the previous result while the box is open, also with the
+/// keyboard on the page (choice 7 changed by Piero on 9/12); Esc closes the box first and the
+/// selection after (choice 6 of 7/12); with the box closed Enter goes back to the grid.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_c_after_selecting_with_the_search_open() {
+    if own_folder_with("pdf_select_view::tests::ctrl_c_after_selecting_with_the_search_open", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-select-find", &[]);
+    std::fs::write(dir.join("a.pdf"), fake::file(3, None)).unwrap();
+    std::fs::write(dir.join("b.pdf"), fake::no_copy(fake::file(3, None))).unwrap();
+    let mut h = Harness::new(&dir);
+    let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(crate::pdf_find_view::field_id()));
+    for (i, allowed) in [(0, true), (1, false)] {
+        let p = open_pdf(&mut h, i);
+        h.key_with(Key::F, Modifiers::COMMAND);
+        h.frame(vec![Event::Text("fake".into())]);
+        h.until(|a| matches!(a.pdf.find.said(), crate::pdf_find::Said::Count { searching: false, .. }), "«fake» found");
+        assert!(focused(&h) && h.app.pdf_find_open(), "Ctrl+F: the box with the keyboard");
+
+        // Dragging, then a double click on a word, each with the box having the keyboard.
+        for (by_drag, wanted) in [(true, "Page 1 of a fake"), (false, "international")] {
+            h.key_with(Key::F, Modifiers::COMMAND);
+            h.frame(Vec::new());
+            assert!(focused(&h), "Ctrl+F: the keyboard back to the box");
+            if by_drag {
+                let (from, to) = (on_char(&h.app, &p, 0, 0, false), on_char(&h.app, &p, 0, 15, true));
+                drag(&mut h, from, to);
+            } else {
+                // Past the time of a double click since the last click.
+                for _ in 0..30 {
+                    h.frame(Vec::new());
+                }
+                let word = on_char(&h.app, &p, 0, 18, false);
+                double_click(&mut h, word);
+            }
+            assert_eq!(selected(&h.app, &p).as_deref(), Some(wanted));
+            assert!(h.app.pdf_find_open(), "the box closed by selecting");
+            h.app.status_note = None;
+            copy(&mut h);
+            assert!(h.app.clip.is_none(), "the file copied");
+            if allowed {
+                assert_eq!(h.copied.as_deref(), Some(wanted), "Ctrl+C after selecting, the box open");
+                assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPIED)));
+            } else {
+                assert_eq!(h.copied, None, "copied, forbidden by the author");
+                assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPY_DENIED)), "Ctrl+C said nothing");
+            }
+            assert!(!focused(&h), "the box kept the keyboard after the selection");
+        }
+
+        // The box open, the keyboard on the page: Enter and Shift+Enter go to the next and the
+        // previous result (Piero, 9/12), the keyboard and the selection stay.
+        let count = |h: &Harness| match h.app.pdf.find.said() {
+            crate::pdf_find::Said::Count { n, .. } => n,
+            said => panic!("no count: {said:?}"),
+        };
+        let first = count(&h);
+        h.key(Key::Enter);
+        assert_eq!(count(&h), first % 3 + 1, "Enter with the keyboard on the page");
+        h.key_with(Key::Enter, Modifiers::SHIFT);
+        assert_eq!(count(&h), first, "Shift+Enter with the keyboard on the page");
+        assert!(h.app.viewing == Some(i) && !focused(&h), "Enter went back to the grid or to the box");
+        assert_eq!(selected(&h.app, &p).as_deref(), Some("international"), "Enter took the selection away");
+
+        // Esc: the box first, then the selection (choice 6); the viewer stays.
+        h.key(Key::Escape);
+        assert!(!h.app.pdf_find_open() && !h.app.pdf.docs[&p].select.is_empty(), "the first Esc is the box's");
+        h.key(Key::Escape);
+        assert!(h.app.pdf.docs[&p].select.is_empty() && h.app.viewing == Some(i), "the second Esc is the selection's");
+
+        // Ctrl+F again: the box with the keyboard, Enter to the next result.
+        h.key_with(Key::F, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        let first = count(&h);
+        h.key(Key::Enter);
+        assert!(focused(&h) && h.app.viewing == Some(i), "Enter in the box went back to the grid");
+        assert_eq!(count(&h), first % 3 + 1, "Enter in the box");
+        // The box closed: Enter is the viewer's again, back to the grid.
+        h.key(Key::Escape);
+        h.key(Key::Enter);
+        h.until(|a| a.viewing.is_none(), "Enter with the box closed: back to the grid");
+        h.app.close_viewer();
+        h.frame(Vec::new());
+    }
+}

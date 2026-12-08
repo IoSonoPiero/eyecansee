@@ -11,7 +11,8 @@
 //! (`text_edit/builder.rs`): with the box focused both are taken before egui sees them
 //! (`pdf_find_input`), as the address bar's Esc (`address_complete::keys`), so the box keeps the
 //! keyboard; its arrows give it back after a click. While the box has the keyboard the viewer's
-//! keys do not run (`viewer_keys` stops when egui wants the keyboard).
+//! keys do not run (`viewer_keys` stops when egui wants the keyboard). Text selected on the page
+//! takes the keyboard from the box, which stays open (`pdf_select_view::keys_to_the_page`).
 
 use eframe::egui::{self, Color32, Key, Modifiers};
 
@@ -119,9 +120,11 @@ impl App {
     /// What the keyboard gives before egui (`input_hook`): the repeats of the Esc that closed the
     /// box left out; with the box open, Esc closes it, before the selection takes it
     /// (`pdf_select_input`, after this) and the viewer (choice 6), unless something else has the
-    /// keyboard (another field, a menu, a window that asks, the guide); with the box focused,
-    /// Enter and Shift+Enter go to the next and the previous result (choice 7), Ctrl+F selects its
-    /// text, Ctrl+L on a PDF with layers closes it and shows the layers (PDF38).
+    /// keyboard (another field, a menu, a window that asks, the guide); with the box open, Enter and
+    /// Shift+Enter go to the next and the previous result, also with the keyboard on the page after
+    /// a selection (choice 7, changed by Piero on 9/12: only with the box closed Enter is the
+    /// viewer's); with the box focused, Ctrl+F selects its text, Ctrl+L on a PDF with layers closes
+    /// it and shows the layers (PDF38).
     pub(crate) fn pdf_find_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         // Another file shown, or the grid: the box closed.
         if self.pdf.find.open && self.pdf_open().is_none_or(|p| p != self.pdf.find.path) {
@@ -155,7 +158,7 @@ impl App {
                         released = close;
                     }
                 }
-                Key::Enter if focused && (!modifiers.any() || modifiers.matches_exact(Modifiers::SHIFT)) => {
+                Key::Enter if (!modifiers.any() || modifiers.matches_exact(Modifiers::SHIFT)) => {
                     if *pressed {
                         step += if modifiers.shift { -1 } else { 1 };
                     }
@@ -168,7 +171,8 @@ impl App {
         });
         if step != 0 {
             find.step(step);
-            find.focus = true;
+            // The keyboard stays where it was: in the box, or on the page with its selection.
+            find.focus |= focused;
         }
         if select {
             (find.focus, find.select) = (true, true);

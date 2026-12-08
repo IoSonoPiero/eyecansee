@@ -37,7 +37,8 @@ fn open_pdf(name: &str) -> (Harness, String, std::path::PathBuf) {
 /// #425, choices 5, 6, 7 and 8 of 7/12: Ctrl+F opens the box with the keyboard in it; what is typed
 /// there is the box's, not the viewer's keys; «CAFE» finds «café» on each page, the count grows to
 /// 5, the first result is on the page shown and painted apart; Enter and Shift+Enter go to the next
-/// and the previous result, the box keeps the keyboard, a result off the window comes into view;
+/// and the previous result, the box keeps the keyboard, a result off the window comes into view,
+/// also with the keyboard elsewhere while the box is open (choice 7 changed by Piero, 9/12);
 /// Esc closes the box (the viewer stays, also with Esc held down), also when the keyboard is not in
 /// it, before the selection (choice 6), then the viewer's Esc and Enter are as before; another file
 /// closes the box; Ctrl+F in the grid opens nothing.
@@ -104,11 +105,19 @@ fn ctrl_f_in_the_viewer_of_a_pdf() {
     h.key(Key::Escape);
     assert!(h.app.pdf.docs[&b].select.is_empty(), "the second Esc is the selection's");
     assert_eq!(h.app.viewing, Some(1), "Esc closed the viewer");
+    // The box open, the keyboard elsewhere: Enter is still the box's (Piero, 9/12); closed, it
+    // goes back to the grid.
     h.key_with(Key::F, Modifiers::COMMAND);
     h.frame(Vec::new());
     h.blur();
+    let said = h.app.pdf.find.said();
     h.key(Key::Enter);
-    h.until(|a| a.viewing.is_none(), "Enter outside the box: back to the grid");
+    h.frame(Vec::new());
+    assert!(h.app.viewing == Some(1) && !focused(&h), "Enter outside the box, the box open: back to the grid, or the keyboard to the box");
+    assert_ne!(h.app.pdf.find.said(), said, "Enter outside the box, the box open: not the next result");
+    h.key(Key::Escape);
+    h.key(Key::Enter);
+    h.until(|a| a.viewing.is_none(), "Enter with the box closed: back to the grid");
     h.frame(Vec::new());
     assert!(!h.app.pdf.find.open, "the box stayed open in the grid");
     h.key_with(Key::F, Modifiers::COMMAND);

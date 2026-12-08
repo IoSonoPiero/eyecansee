@@ -356,7 +356,13 @@ pub(crate) mod fake {
         bytes
     }
 
-    /// The file has the mark `word` (`with_layers`, `no_print`).
+    /// `bytes` of `file` whose author forbids copying its text (choice 10 of PDF22).
+    pub(crate) fn no_copy(mut bytes: Vec<u8>) -> Vec<u8> {
+        bytes.extend_from_slice(b" +nocopy");
+        bytes
+    }
+
+    /// The file has the mark `word` (`with_layers`, `no_print`, `no_copy`).
     pub(crate) fn marked(path: &Path, word: &str) -> bool {
         std::fs::read_to_string(path).is_ok_and(|t| t.split(' ').any(|w| w == word))
     }
@@ -502,7 +508,7 @@ pub(crate) mod fake {
             }
             (x, y) = if matches!(c, '\n' | '\u{2}') { (20.0, y + 20.0) } else { (x + 10.0, y) };
         }
-        Ok(Some(PageText { copy: true, size: sizes[page as usize], chars }))
+        Ok(Some(PageText { copy: !marked(path, "+nocopy"), size: sizes[page as usize], chars }))
     }
 
     /// The most pages one `find` looks through, as the engine stops after about 2 s.
@@ -554,7 +560,7 @@ pub(crate) mod fake {
                     let end = if p == to.0 { to.1 as usize } else { usize::MAX };
                     pages.push((p, t.text(start..end)));
                 }
-                TextAnswer::Text(Some(TextBlock { copy: true, pages }))
+                TextAnswer::Text(Some(TextBlock { copy: !marked(path, "+nocopy"), pages }))
             }
             TextAsk::Find { first, count, query } => {
                 let total = page_count(path)?;

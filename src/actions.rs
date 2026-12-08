@@ -385,7 +385,10 @@ impl App {
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => self.pdf_copy_text(ctx),
             #[cfg(feature = "pdf")]
-            Act::PdfSelectAll => self.pdf_select_all(),
+            Act::PdfSelectAll => {
+                self.pdf_select_all();
+                crate::pdf_select_view::keys_to_the_page(ctx);
+            }
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),
             Act::PasteNow(dir) => self.paste(dir),
