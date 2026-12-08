@@ -1,6 +1,7 @@
 //! The list of the results of Ctrl+F in a PDF in the viewer (PDF37): a panel on the right of the
-//! pages while the search box is open on the PDF shown and has found something, as wide as its
-//! edge is dragged. A row for each result: a piece of its sentence, the match highlighted as on the
+//! pages while the search box is open on the PDF shown, as wide as its edge is dragged; there from
+//! the start, so that the box does not move when the first result comes (Piero, 7/12: the box
+//! stays where it is). A row for each result: a piece of its sentence, the match highlighted as on the
 //! page, and its page's number; a click shows it, as Enter would, and gives the keyboard back to
 //! the box; the row of the result shown follows Enter. Only the rows in sight are drawn and ask
 //! for their sentences. The logic is in `pdf_find_list.rs`. Also the panels of the PDF on the
@@ -49,12 +50,11 @@ impl App {
         self.pdf_layers_panel(ui);
     }
 
-    /// The list of results, while the box of Ctrl+F is open on the PDF shown and has found
-    /// something: drawn, a row clicked shown, the sentences of the rows in sight asked for.
+    /// The list of results, while the box of Ctrl+F is open on the PDF shown: drawn, a row clicked
+    /// shown, the sentences of the rows in sight asked for.
     fn pdf_find_list(&mut self, ui: &mut egui::Ui) {
         let Some(path) = self.pdf_open() else { return };
-        let find = &self.pdf.find;
-        if !find.open_at(&path) || find.results().0.is_empty() {
+        if !self.pdf.find.open_at(&path) {
             return;
         }
         let mut drawn = (None, 0..0);

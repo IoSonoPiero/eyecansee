@@ -1,5 +1,5 @@
 //! The list of the results of Ctrl+F in the viewer of a PDF (PDF37), the whole app without a screen
-//! with the stand-in engine: shown with the results, each row with its sentence and page, a click
+//! with the stand-in engine: shown with the box, its rows with the results, each row with its sentence and page, a click
 //! that shows its result, the row of the result shown following Enter, gone with the box.
 
 use eframe::egui::{self, Key, Modifiers};
@@ -34,17 +34,17 @@ fn the_list_of_the_results() {
     let b = h.app.files()[1].path.clone();
     h.until(|a| a.pdf_open().as_deref() == Some(b.as_str()), "the PDF shown");
 
-    // The box open, nothing found yet: no list.
+    // The box open, nothing found yet: the list, with no rows.
     h.key_with(Key::F, Modifiers::COMMAND);
     ROWS.with(|r| r.borrow_mut().clear());
+    h.keep_painted = true;
     h.frame(Vec::new());
-    assert!(h.app.pdf_find_open() && rows().is_empty(), "a list before anything was found");
+    assert!(h.app.pdf_find_open() && rows().is_empty() && h.visible("Results"), "no list, or rows before anything was found");
 
     // Across the hyphen that breaks it at the end of the line, on each of the 5 pages.
     h.frame(vec![egui::Event::Text("international".into())]);
     h.until(|a| a.pdf.find.said() == Said::Count { n: 1, total: 5, searching: false }, "the five found");
     h.until(all_read, "the sentences of the rows read");
-    h.keep_painted = true;
     h.frame(Vec::new());
     assert_eq!(rows().iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1, 2, 3, 4], "a row for each result");
     let (hits, _) = h.app.pdf.find.results();
