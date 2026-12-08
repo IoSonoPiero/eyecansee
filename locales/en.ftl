@@ -2886,12 +2886,12 @@ tip-new-window-text =
     - An image opened from another program appears in the window you used last that is not editing one, or in a new window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
-pdf-error-read = The PDF cannot be read ({ $detail }).
+pdf-error-read = The PDF cannot be read: { $detail }.
 pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.
 pdf-error-password = The PDF is protected by a password.
 pdf-error-page = This page is not in the PDF.
 pdf-error-timeout = The PDF took too long to answer.
-pdf-error-size = The PDF is too large for the PDF engine (over 1 GB).
+pdf-error-size = The PDF is larger than 1 GB: the PDF engine does not open files this large.
 pdf-find-hint = Search the document
 pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }

@@ -2899,12 +2899,12 @@ tip-new-window-text =
     - Una foto aperta da un altro programma compare nella finestra usata per ultima in cui non ne stai modificando una, o in una finestra nuova.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
-pdf-error-read = Non si riesce a leggere il PDF ({ $detail }).
+pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
 pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.
 pdf-error-page = Questa pagina non c'è nel PDF.
 pdf-error-timeout = Il PDF ci ha messo troppo a rispondere.
-pdf-error-size = Il PDF è troppo grande per il motore PDF (oltre 1 GB).
+pdf-error-size = Il PDF è più grande di 1 GB: il motore PDF non apre file così grandi.
 pdf-find-hint = Cerca nel documento
 pdf-find-count = { $n } di { $total }
 pdf-find-searching = Cerco… pagina { $page } di { $pages }

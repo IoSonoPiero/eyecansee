@@ -296,17 +296,18 @@ fn engine_errors_become_ids() {
 #[test]
 fn a_pdf_too_large_and_one_too_slow_said_as_they_are() {
     let en = crate::i18n::I18n::new("en");
-    assert_eq!(en.error("pdf-error-size", "x"), "The PDF is too large for the PDF engine (over 1 GB).");
+    assert_eq!(en.error("pdf-error-size", "x"), "The PDF is larger than 1 GB: the PDF engine does not open files this large.");
     assert_eq!(en.error("pdf-error-timeout", "30"), "The PDF took too long to answer.");
     let it = crate::i18n::I18n::new("it");
-    assert_eq!(it.error("pdf-error-size", "x"), "Il PDF è troppo grande per il motore PDF (oltre 1 GB).");
+    assert_eq!(it.error("pdf-error-size", "x"), "Il PDF è più grande di 1 GB: il motore PDF non apre file così grandi.");
     assert_eq!(it.error("pdf-error-timeout", "30"), "Il PDF ci ha messo troppo a rispondere.");
     // An error about the file: the engine stays.
     assert!(FILE_ERRORS.contains(&"pdf-error-size"));
 }
 
 /// PDFE (Piero 7/12): a PDF that does not open is said without the engine's words, which go to
-/// the log; the engine stopped and a PDF not read keep theirs in brackets (blocco 4, voce 9).
+/// the log; the engine stopped keeps them in brackets, a PDF not read after a colon (blocco 4,
+/// voce 9; PDT, Piero 8/12: the message of a file that does not open already brackets its line).
 #[test]
 fn pdfe_damaged_pdf_said_without_the_engine_words() {
     let raw = "PDFium: PdfiumLibraryInternalError(FormatError)";
@@ -320,7 +321,7 @@ fn pdfe_damaged_pdf_said_without_the_engine_words() {
     let it = crate::i18n::I18n::new("it");
     assert_eq!(it.error("pdf-error-open", &detail), "Il PDF non si apre: forse è rovinato, o non è un PDF.");
     assert_eq!(it.error("pdf-engine-failed", "the engine ended"), "Il motore PDF ha smesso di funzionare (the engine ended).");
-    assert_eq!(it.error("pdf-error-read", "gone"), "Non si riesce a leggere il PDF (gone).");
+    assert_eq!(it.error("pdf-error-read", "gone"), "Non si riesce a leggere il PDF: gone.");
 }
 
 #[test]
