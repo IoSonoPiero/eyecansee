@@ -73,7 +73,7 @@
   <h2>Download</h2>
   <div class="get">
     <div class="way" id="windows">
-      <div class="who"><h3>Windows</h3><p>Microsoft Store, installer, zip or Scoop</p></div>
+      <div class="who"><h3>Windows</h3><p>Microsoft Store, installer, zip, Scoop or Chocolatey</p></div>
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="img/store-badge-en-light.svg" media="(prefers-color-scheme: dark)"><img src="img/store-badge-en.svg" width="176" height="48" alt="Download from the Microsoft Store"></picture></a>
         <p>The recommended way: the package is signed by Microsoft, so Windows shows no SmartScreen warning, and the Store keeps it up to date.</p>
@@ -82,6 +82,9 @@
 <pre><code>scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
 scoop install iosonopiero/eyecansee</code></pre>
         <p><code>scoop update eyecansee</code> updates it.</p>
+        <p>With <a href="https://community.chocolatey.org/packages/eyecansee">Chocolatey</a>, from a terminal opened as administrator:</p>
+<pre><code>choco install eyecansee</code></pre>
+        <p><code>choco upgrade eyecansee</code> updates it.</p>
       </div>
     </div>
     <div class="way" id="flatpak">

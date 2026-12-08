@@ -150,6 +150,14 @@ scoop install iosonopiero/eyecansee
 
 Update it with `scoop update eyecansee`.
 
+With [Chocolatey](https://community.chocolatey.org/packages/eyecansee), from a terminal opened as administrator; the package runs the release's installer for all users, checked with its SHA-256:
+
+```pwsh
+choco install eyecansee
+```
+
+Update it with `choco upgrade eyecansee`. Each new version reaches Chocolatey after its moderators approve it, so it can come some days after the release.
+
 ### Linux
 
 #### Flatpak
