@@ -48,7 +48,7 @@ pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// past the largest number (the next block of a search).
 const MAX_PAGES: u32 = 1 << 20;
 /// The errors about the file itself: the engine is fine and stays open.
-const FILE_ERRORS: [&str; 4] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page"];
+const FILE_ERRORS: [&str; 5] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size"];
 
 /// How long a request may take: the engine gives up on a page after 20 s, this is the margin.
 const WAIT: Duration = Duration::from_secs(30);
@@ -401,10 +401,12 @@ fn error_id(code: &str, detail: String) -> (String, String) {
         "read" => "pdf-error-read",
         "password" => "pdf-error-password",
         "page" => "pdf-error-page",
+        // Past the engine's largest file (1 GB), said apart: not "damaged" (PM.4, audit 8/12).
+        "size" => "pdf-error-size",
         "timeout" => "pdf-error-timeout",
         // The engine did not understand: what follows may be out of step, a new engine next time.
         "request" => return failed(format!("request: {detail}")),
-        // open, size, panic and what a newer engine may say.
+        // open, panic and what a newer engine may say.
         _ => return ("pdf-error-open".to_string(), if detail.is_empty() { code.to_string() } else { format!("{code}: {detail}") }),
     };
     (id.to_string(), detail)

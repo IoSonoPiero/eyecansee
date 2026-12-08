@@ -286,7 +286,21 @@ fn requests_from_many_threads_take_turns() {
 fn engine_errors_become_ids() {
     assert_eq!(error_id("read", "gone".into()), ("pdf-error-read".to_string(), "gone".to_string()));
     assert_eq!(error_id("timeout", "20 s".into()).0, "pdf-error-timeout");
-    assert_eq!(error_id("size", String::new()), ("pdf-error-open".to_string(), "size".to_string()));
+    assert_eq!(error_id("size", "1288490188 bytes".into()), ("pdf-error-size".to_string(), "1288490188 bytes".to_string()));
+}
+
+/// The messages say the cause (PM.4, audit 8/12): a PDF past the engine's 1 GB is too large, not
+/// damaged; a time out is the PDF's, whatever was asked (opening it, its text, a page).
+#[test]
+fn a_pdf_too_large_and_one_too_slow_said_as_they_are() {
+    let en = crate::i18n::I18n::new("en");
+    assert_eq!(en.error("pdf-error-size", "x"), "The PDF is too large for the PDF engine (over 1 GB).");
+    assert_eq!(en.error("pdf-error-timeout", "30"), "The PDF took too long to answer.");
+    let it = crate::i18n::I18n::new("it");
+    assert_eq!(it.error("pdf-error-size", "x"), "Il PDF è troppo grande per il motore PDF (oltre 1 GB).");
+    assert_eq!(it.error("pdf-error-timeout", "30"), "Il PDF ci ha messo troppo a rispondere.");
+    // An error about the file: the engine stays.
+    assert!(FILE_ERRORS.contains(&"pdf-error-size"));
 }
 
 /// PDFE (Piero 7/12): a PDF that does not open is said without the engine's words, which go to
