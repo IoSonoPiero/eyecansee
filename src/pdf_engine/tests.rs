@@ -370,6 +370,26 @@ fn wrong_text_answers_end_the_engine() {
     }
 }
 
+/// A page of more characters than any page of a real PDF (`text::MAX_CHARS`) is a page without
+/// text: its lines read and let go, not kept, and what comes after read as always.
+#[test]
+fn a_page_of_too_many_characters_has_no_text() {
+    use crate::pdf_text::PageText;
+    let n = text::MAX_CHARS + 1;
+    let mut talk = format!("{HELLO}\nchars {n} 1 595 842\n");
+    talk.push_str(&"65 0 1 2 3 4\n".repeat(n as usize));
+    talk.push_str("pages 2\n");
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(talk.as_bytes(), &tx);
+    let said: Vec<Said> = rx.try_iter().collect();
+    assert!(matches!(&said[1], Said::Answer(Answer::Chars(p)) if *p == PageText { copy: true, size: [595.0, 842.0], chars: Vec::new() }), "the characters kept");
+    assert!(matches!(said[2], Said::Answer(Answer::Pages(2))), "the answer after it");
+    // Its lines are read as the others: a wrong one ends the engine.
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nchars {n} 1 595 842\n65 0 1 2 3\n").as_bytes(), &tx);
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(_))));
+}
+
 /// A PDF of `n` A4 pages, blank.
 fn blank_pdf(n: usize) -> Vec<u8> {
     pdf_of(&vec![(595.0, 842.0, 0); n])

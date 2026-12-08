@@ -11,6 +11,10 @@ use crate::pdf_text::{FoundBlock, FoundPage, Hit, PageText, TextBlock, TextChar}
 const MAX_TEXT: usize = 64 << 20;
 /// The most matches on a page (the engine's `MAX_HITS`).
 const MAX_HITS: usize = 10_000;
+/// The most characters of a page (the engine's `text::MAX_CHARS`, which says why): past it, a page
+/// without text, its lines read and let go. 24 bytes each, and the viewer keeps 24 pages
+/// (`pdf_text::KEPT_PAGES`): at most about 580 MB, however the PDF is made.
+pub(super) const MAX_CHARS: u32 = 1_000_000;
 
 /// The answer `kind` (`chars`, `text` or `found`) whose first line goes on with `rest`.
 pub(super) fn answer(kind: &str, rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
@@ -56,15 +60,21 @@ fn chars(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     let [n, c, width, height] = w[..] else { return Err(format!("bad chars {rest:?}")) };
     let n: u32 = n.parse().map_err(|_| format!("bad chars {rest:?}"))?;
     let size = places(rest, &[width, height])?;
+    let kept = n <= MAX_CHARS;
     // Not `n` at once: a wrong `n` ends with the input, not with the memory.
-    let mut chars = Vec::with_capacity(n.min(65_536) as usize);
+    let mut chars = Vec::with_capacity(if kept { n.min(65_536) as usize } else { 0 });
     for _ in 0..n {
         let l = line(output)?;
         let w: Vec<&str> = l.split(' ').collect();
         let [code, flags, ..] = w[..] else { return Err(format!("bad char {l:?}")) };
         let (Ok(code), Ok(flags), 6) = (code.parse::<u32>(), flags.parse::<u8>(), w.len()) else { return Err(format!("bad char {l:?}")) };
         let b = places(&l, &w[2..])?;
-        chars.push(TextChar { code, flags, rect: [b[0], b[1], b[2], b[3]] });
+        if kept {
+            chars.push(TextChar { code, flags, rect: [b[0], b[1], b[2], b[3]] });
+        }
+    }
+    if !kept {
+        log!("pdf engine: a page of {n} characters, more than {MAX_CHARS}: taken as a page without text");
     }
     Ok(Answer::Chars(PageText { copy: copy(c)?, size: [size[0], size[1]], chars }))
 }
