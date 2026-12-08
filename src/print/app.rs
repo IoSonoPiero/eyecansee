@@ -367,4 +367,52 @@ mod tests {
         assert!(red[0] >= 198 && red[1] == 0 && red[3] == 128, "{red:?}");
         assert_eq!(px.get_pixel(1, 0).0, [1, 2, 3, 255]);
     }
+
+    /// PST in the whole app, with the stand-in for the PDF engine: the PDF shown in the viewer
+    /// prints its pages, counted already (its `Doc` taken from the viewer, nothing read again);
+    /// in the grid the images and the PDFs chosen print, a video is left out, and the PDF is read
+    /// and counted on the print's thread: an image, the PDF's three pages, an image, its broken
+    /// page not drawn. A PDF the engine cannot open is one sheet not read.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_pdf_prints_its_pages_from_the_viewer_and_the_grid() {
+        use super::super::sheets::Part;
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        use crate::pdf::fake;
+        if own_folder_with("print::app::tests::a_pdf_prints_its_pages_from_the_viewer_and_the_grid", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("print-pst", &["a.png", "c.png", "d.mp4"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, Some(2))).unwrap();
+        std::fs::write(dir.join("e.pdf"), b"not a PDF").unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        h.until(|a| a.pdf.docs.contains_key(&a.files()[1].path), "the PDF shown");
+        assert_eq!(h.app.print_off(), None, "Print… off on a PDF");
+        let job = h.app.print_job().unwrap();
+        assert!(!job.to_read(), "the PDF of the viewer read again");
+        let job = job.counted();
+        assert_eq!(job.parts, [Part::Page(0, 0), Part::Page(0, 1), Part::Page(0, 2)]);
+        assert_eq!(crate::print::doc_name(&job.paths), "b.pdf");
+
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        h.app.select_all();
+        assert_eq!(h.app.print_fit(), Some(false), "the video not said with \"*\"");
+        let job = h.app.print_job().unwrap();
+        assert_eq!((job.paths.len(), job.left_out, job.no_engine), (4, 1, 0));
+        assert!(job.to_read());
+        let store = h.app.loader.as_ref().unwrap().store();
+        let listed: Vec<_> = job.paths.iter().map(|p| h.app.listed(p)).collect();
+        let rt = h.app.rt.handle().clone();
+        let job = std::thread::spawn(move || super::count(&rt, &store, job, &listed).counted()).join().unwrap();
+        assert_eq!(job.parts, [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Page(1, 2), Part::Image(2), Part::Unreadable(3)]);
+        let store = h.app.loader.as_ref().unwrap().store();
+        let rt = h.app.rt.handle().clone();
+        let sheet = |i: usize| super::sheet(&rt, &store, &job, &[None, None, None, None], i);
+        let drawn: Vec<bool> = (0..job.parts.len()).map(|i| sheet(i).is_some()).collect();
+        assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
+        assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
+    }
 }
