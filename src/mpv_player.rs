@@ -806,15 +806,23 @@ mod tests {
         vec![(path.to_path_buf(), Beside { name: "film.srt".into(), lang: None, forced: false })]
     }
 
-    /// The subtitle tracks of `p` and the one on, once its first frame is shown and its tracks set.
+    /// The subtitle tracks of `p` and the one on, once its first frame is shown and one of its
+    /// subtitle tracks has been on for 300 ms: mpv sets the track asked a moment after. Counted
+    /// from when it is there, not from a fixed time after the first frame, which a busy machine
+    /// missed (audit 8/12 V.3); none on, or not for long: the limit is waited, the test says so.
     fn subtitles_of(p: &Player) -> (Vec<Track>, Option<i64>) {
-        let wait = Wait::new();
-        while (p.tracks().is_empty() || p.video_size().is_none()) && !wait.over() {
+        let subs = || p.tracks().iter().filter(|t| t.is(crate::video_tracks::Kind::Sub)).cloned().collect::<Vec<_>>();
+        let on = || p.video_size().is_some() && p.subtitle().is_some_and(|id| subs().iter().any(|t| t.id == id));
+        let (wait, mut since) = (Wait::new(), None::<Instant>);
+        while !wait.over() {
+            if !on() {
+                since = None;
+            } else if since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(300) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        // mpv sets the tracks asked a moment after.
-        std::thread::sleep(Duration::from_millis(300));
-        (p.tracks().iter().filter(|t| t.is(crate::video_tracks::Kind::Sub)).cloned().collect(), p.subtitle())
+        (subs(), p.subtitle())
     }
 
     /// Audit 6/12 V.2 (#193): subtitles copied from a phone that come while the player chooses its

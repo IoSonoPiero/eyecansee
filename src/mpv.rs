@@ -768,13 +768,17 @@ pub(crate) mod tests {
         while player.error().is_none() && player.tracks().is_empty() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let t = Instant::now();
-        while player.error().is_none() && !player.ended() && t.elapsed() < Duration::from_secs(60) {
+        let wait = crate::test_wait::Wait::within(60);
+        while player.error().is_none() && !player.ended() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         let (said, at) = (player.error(), player.position());
-        // The pause asked is taken a moment after.
-        std::thread::sleep(Duration::from_millis(300));
+        // The pause asked is taken a moment after: waited for, not a fixed time a busy machine
+        // misses (audit 8/12 V.3).
+        let wait = crate::test_wait::Wait::new();
+        while said.is_some() && !player.paused() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         println!("{said:?} at {at:.1} s: {}", mpv_state(&player));
         assert_eq!(said, Some(Failure::NoPicture), "{}", mpv_state(&player));
         assert!(at < 10.0, "said only at {at:.1} s of the file");
