@@ -2873,8 +2873,8 @@ letter-menu-check-updates = U
 letter-menu-about = A
 tip-subtitles-title = Subtitles and languages
 tip-subtitles-text =
-    A video with subtitles shows them, in the language you chose last time or in that of EyeCanSee.
-    - The subtitles' button in the bar under the video picks another track or turns them off; **V** turns them off and on.
+    A video with subtitles shows them in the language you chose last time, otherwise in the track the file marks as forced or as default, otherwise in the language of EyeCanSee.
+    - The subtitles' button picks another track or turns them off; **V** turns them off and on.
     - A `.srt`, `.ass` or `.vtt` file beside the video, with the same name, is a track too.
     - With the audio in two languages, the button beside it picks one.
 tip-new-window-title = More than one window

@@ -2886,8 +2886,8 @@ letter-menu-check-updates = C
 letter-menu-about = I
 tip-subtitles-title = Sottotitoli e lingue
 tip-subtitles-text =
-    Un video con i sottotitoli li mostra, nella lingua che hai scelto l'ultima volta o in quella di EyeCanSee.
-    - Il pulsante dei sottotitoli nella barra sotto il video sceglie un'altra traccia o li spegne; **V** li spegne e li riaccende.
+    Un video con i sottotitoli li mostra nella lingua che hai scelto l'ultima volta, altrimenti nella traccia che il file segna come forzata o come predefinita, altrimenti nella lingua di EyeCanSee.
+    - Il pulsante dei sottotitoli sceglie un'altra traccia o li spegne; **V** li spegne e li riaccende.
     - Anche un file `.srt`, `.ass` o `.vtt` accanto al video, con lo stesso nome, è una traccia.
     - Con l'audio in due lingue, il pulsante accanto ne sceglie una.
 tip-new-window-title = Più finestre
