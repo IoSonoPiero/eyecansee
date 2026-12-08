@@ -168,11 +168,14 @@ impl AddressForm {
     }
 
     /// Save: the chosen server changed, or a new one added; then the file written and the fields
-    /// shown as saved (trimmed).
+    /// shown as saved (trimmed). Not saved: the fields stay as typed, with the reason (audit 8/12
+    /// T8.1: they went empty, or back to the old values).
     pub(crate) fn store(&mut self) {
         let Some(s) = self.saved() else { return };
         let error = self.change(Some(s)).err().map(|e| e.to_string());
-        self.choose(self.chosen);
+        if error.is_none() {
+            self.choose(self.chosen);
+        }
         (self.error, self.key_problem) = (error, None);
     }
 
@@ -498,6 +501,21 @@ mod tests {
         assert!(!early, "saved while another window held the lock");
         assert_eq!(error, None);
         assert_eq!(hosts, ["other.invalid", "new.invalid"], "a server lost");
+    }
+
+    /// Audit 8/12 T8.1: a Save that fails (here the master password changed in another window,
+    /// #130) leaves the fields as typed, as in 0.78.0; they went empty, or back to the old values.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_failed_save_keeps_the_fields() {
+        if crate::audit_family_1::own_folder("address::tests::a_failed_save_keeps_the_fields") {
+            return;
+        }
+        let _h = crate::server_manager::changed_elsewhere("addr-failed-save");
+        let mut f = super::AddressForm { host: "new.invalid".into(), user: "me".into(), password: "typed pw".into(), ..Default::default() };
+        f.store();
+        assert!(f.error.is_some(), "saved with the old key");
+        assert_eq!((f.host.as_str(), f.user.as_str(), f.password.as_str()), ("new.invalid", "me", "typed pw"), "the fields typed are lost");
     }
 
     #[test]
