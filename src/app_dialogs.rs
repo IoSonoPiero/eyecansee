@@ -69,6 +69,9 @@ impl App {
             self.purge_confirm = None;
             // Read again at the next opening: something may have changed meanwhile.
             self.addons_tab = Default::default();
+            // How the PDF engine downloaded again ended: said until Options closes (PMB).
+            #[cfg(feature = "pdf")]
+            crate::downloads::forget_ended(&mut self.downloads.pdf_again);
         }
         #[cfg(feature = "pdf")]
         self.pdf_engine_again(ctx, pdf_again);

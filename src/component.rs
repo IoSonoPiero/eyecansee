@@ -235,17 +235,24 @@ pub fn on_disk(c: &Component) -> Option<PathBuf> {
     known[i].1.get(|| p.is_file()).then_some(p)
 }
 
-/// Downloads, checks and unpacks `c`; `done` counts the bytes downloaded. Nothing is left in place
-/// of the file unless it is complete and its SHA-256 matches.
+/// `install_as`, not again: the `*_live` tests.
+#[cfg(test)]
 pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
+    install_as(c, done, false)
+}
+
+/// Downloads, checks and unpacks `c`; `done` counts the bytes downloaded. Nothing is left in place
+/// of the file unless it is complete and its SHA-256 matches. `again`: downloaded even though it
+/// is there (`install_over`).
+fn install_as(c: &Component, done: &AtomicU64, again: bool) -> Result<(), String> {
     let dir = dir().ok_or_else(|| said("download-no-data-folder", ""))?;
     // Counted before the download is said to have ended: what is asked then looks again.
-    install_in(c, &dir, &crate::update::agent(), done).inspect(|()| {
+    install_over(c, &dir, &crate::update::agent(), done, again).inspect(|()| {
         INSTALLED.fetch_add(1, Ordering::SeqCst);
     })
 }
 
-/// Components installed since the start (`install`): an add-on missing from the disk is looked
+/// Components installed since the start (`install_as`): an add-on missing from the disk is looked
 /// for again only after one more (`Presence`).
 static INSTALLED: AtomicU64 = AtomicU64::new(0);
 
@@ -302,15 +309,25 @@ impl Presence {
     }
 }
 
-/// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
+/// `install_over`, not again: the tests.
+#[cfg(test)]
 fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) -> Result<(), String> {
+    install_over(c, dir, agent, done, false)
+}
+
+/// `install_as` into the components' folder `dir`, downloading with `agent` (the tests pass their
+/// own). `again`: downloaded even though it is there (Options > PDF, PMB), with the one
+/// there left as it is: in use until the new one is in place, and after a download that fails.
+/// Taking it as broken (`broke`) to download it again left it missing for Options > Add-ons after
+/// a failure, until the program was closed, while the PDFs still opened with it.
+fn install_over(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64, again: bool) -> Result<(), String> {
     let what = format!("component {}", c.kind);
     std::fs::create_dir_all(dir).map_err(|e| dl::local(&what, &e))?;
     // One window at a time (#130): two downloads of the same component would share the folder
     // aside. The one waiting finds it there once the other is done; one that did not load here
     // (`broken`) is downloaded again all the same.
     let _lock = lock(dir, c);
-    if !broken(c.kind) && dir.join(folder(c)).join(c.file).is_file() {
+    if !again && !broken(c.kind) && dir.join(folder(c)).join(c.file).is_file() {
         log!("component: {} already downloaded by another window", c.kind);
         return Ok(());
     }
@@ -463,14 +480,22 @@ pub struct Download {
     pub result: std::sync::Mutex<Option<Result<(), String>>>,
 }
 
-/// `install` in a thread of its own; `repaint` when it ends.
+/// `install_as` in a thread of its own; `repaint` when it ends.
 pub fn start(c: Component, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
+    start_as(c, false, repaint)
+}
+
+/// `start`; `again`: downloaded even though it is there (`install_over`).
+pub(crate) fn start_as(c: Component, again: bool, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
     // The tests that press a Download button never reach the network: the download fails at once
     // (the `*_live` tests call `install` directly).
     #[cfg(test)]
-    let work = |_: &AtomicU64| Err("no downloads in tests".to_string());
+    let work = move |_: &AtomicU64| {
+        let _ = again;
+        Err("no downloads in tests".to_string())
+    };
     #[cfg(not(test))]
-    let work = move |done: &AtomicU64| install(&c, done);
+    let work = move |done: &AtomicU64| install_as(&c, done, again);
     begin(c.kind, work, repaint)
 }
 
@@ -602,7 +627,7 @@ pub enum Have {
 static BROKEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
 /// The add-on `kind`, downloaded, did not load: missing until it is downloaded again.
-#[cfg_attr(not(any(test, feature = "pdf", all(windows, feature = "magick"))), expect(dead_code, reason = "the additional formats of Windows and the PDF engine downloaded again only"))]
+#[cfg_attr(not(any(test, all(windows, feature = "magick"))), expect(dead_code, reason = "the additional formats of Windows only"))]
 pub(crate) fn broke(kind: &'static str) {
     let mut broken = BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !broken.contains(&kind) {
@@ -874,6 +899,30 @@ mod tests {
         assert_eq!(have_in(&dir, &c, None), Have::Missing, "offered again");
         install_in(&serve(), &dir, &quick(), &AtomicU64::new(0)).unwrap();
         assert!(!broken(c.kind), "downloaded again: tried anew");
+        assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// PMB: downloaded again even though it is there (Options > PDF); when that download fails,
+    /// the one there stays as it was, downloaded and not taken as broken: Options > Add-ons said
+    /// it was missing until the program was closed, while the PDFs still opened with it.
+    #[test]
+    fn downloaded_again_or_the_one_there_kept() {
+        let dir = scratch("again");
+        let serve = |byte: u8| served("again-pmb", "lib.bin", false, gzip(|gz| gz.write_all(&[byte; 100]).unwrap()), usize::MAX, std::time::Duration::ZERO);
+        let c = serve(1);
+        install_in(&c, &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        let file = dir.join(folder(&c)).join(c.file);
+        // Larger than said: the download fails before anything is unpacked.
+        let mut bad = serve(2);
+        bad.size -= 1;
+        assert!(install_over(&bad, &dir, &quick(), &AtomicU64::new(0), true).is_err());
+        assert!(!broken(c.kind), "a failure does not break the one there");
+        assert_eq!(have_in(&dir, &c, None), Have::Downloaded, "still downloaded");
+        assert_eq!(std::fs::read(&file).unwrap(), [1; 100], "the one there untouched");
+        // Downloaded again although it is there, not only "already downloaded".
+        install_over(&serve(3), &dir, &quick(), &AtomicU64::new(0), true).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), [3; 100], "the new one in its place");
         assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
         std::fs::remove_dir_all(dir).unwrap();
     }
