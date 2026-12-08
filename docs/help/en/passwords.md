@@ -31,5 +31,6 @@ Each of these changes first writes the new file, reads it back and checks it, an
 
 - If you forget the master password, the saved servers cannot be recovered. Keep it in a password manager.
 - The encryption uses Argon2id and ChaCha20-Poly1305.
+- If the file `servers.vault` disappears while a window has the master password open, EyeCanSee writes it again as soon as it notices, encrypted, with the servers that window remembered.
 - The settings folder is `~/.config/eyecansee` on Linux and `%APPDATA%\eyecansee` on Windows.
 - Bookmarks and the last folder reopened at startup never keep a password.

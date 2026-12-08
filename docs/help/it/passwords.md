@@ -31,5 +31,6 @@ Ognuno di questi cambi prima scrive il file nuovo, lo rilegge e lo controlla, e 
 
 - Se dimentichi la password principale, i server salvati non si recuperano. Conservala in un gestore di password.
 - La cifratura usa Argon2id e ChaCha20-Poly1305.
+- Se il file `servers.vault` sparisce mentre una finestra ha la password principale aperta, EyeCanSee lo scrive di nuovo appena se ne accorge, cifrato, con i server che quella finestra ricordava.
 - La cartella delle impostazioni è `~/.config/eyecansee` su Linux e `%APPDATA%\eyecansee` su Windows.
 - I segnalibri e l'ultima cartella riaperta all'avvio non tengono mai una password.

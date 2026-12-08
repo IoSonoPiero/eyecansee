@@ -114,6 +114,17 @@ impl App {
         self.notice = Some(crate::save_dialogs::Notice { warning: true, ..crate::save_dialogs::Notice::new(title, text) });
     }
 
+    /// `servers.vault` gone while this window had the master password, written again from the
+    /// servers it remembered (audit 8/12 SVR): "Servers file written again", said once each time,
+    /// as "Servers saved in plain text" is said; behind a message already open.
+    pub(crate) fn rewritten_servers_notice(&mut self) {
+        if !crate::servers::take_rewritten() {
+            return;
+        }
+        let (title, text) = (self.i18n.t("vault-rewritten-title"), self.i18n.t("vault-rewritten-text"));
+        self.tell_notice(crate::save_dialogs::Notice { warning: true, ..crate::save_dialogs::Notice::new(title, text) });
+    }
+
     /// The saved servers, the chosen one highlighted, and "New server" below.
     fn server_list(&self, ui: &mut egui::Ui, f: &mut AddressForm) {
         ui.set_width(190.0);
@@ -402,5 +413,39 @@ mod tests {
         let ctx = h.ctx.clone();
         h.app.run(&ctx, crate::actions::Act::Servers);
         super::password_asked(&h);
+    }
+
+    /// Audit 8/12 SVR: the master password open in this window, then `servers.vault` gone (removed
+    /// by hand, a sync tool) and no `servers.json`: File > Server manager opens on the servers this
+    /// window remembered with the master password on (the file written again, encrypted) and says
+    /// "Servers file written again" once. It opened on an empty list with "No master password",
+    /// and the next save wrote the plain file. With `servers.json` there (the master password
+    /// removed in another window) nothing is written again and nothing said.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_servers_file_written_again_when_gone() {
+        if own_folder("server_manager::tests::the_servers_file_written_again_when_gone") {
+            return;
+        }
+        let mut h = Harness::new(&folder("srv-gone", &["a.jpg"]));
+        let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), password: "segreta".into(), ..Default::default() };
+        crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        let (vault, plain) = (crate::settings::config_path("servers.vault").unwrap(), crate::settings::config_path("servers.json").unwrap());
+        let ctx = h.ctx.clone();
+        let open = |h: &mut Harness| {
+            (h.app.server_manager, h.app.notice) = (None, None);
+            h.app.run(&ctx, crate::actions::Act::Servers);
+            h.frame(Vec::new());
+            let servers = h.app.server_manager.as_ref().map(|f| f.servers.clone());
+            (servers, crate::servers::encrypted(), plain.exists(), h.app.notice.as_ref().map(|n| n.title.clone()))
+        };
+        std::fs::remove_file(&vault).unwrap();
+        let title = h.app.i18n.t("vault-rewritten-title");
+        assert_eq!(open(&mut h), (Some(vec![nas.clone()]), true, false, Some(title)), "(servers, encrypted, plain file, message)");
+        assert_eq!(open(&mut h), (Some(vec![nas.clone()]), true, false, None), "said twice");
+        std::fs::write(&plain, serde_json::to_vec(std::slice::from_ref(&nas)).unwrap()).unwrap();
+        std::fs::remove_file(&vault).unwrap();
+        assert_eq!(open(&mut h), (Some(vec![nas]), false, true, None), "the master password removed elsewhere");
     }
 }

@@ -1977,6 +1977,7 @@ sftp-rsa-title = Better change this RSA key
 edit-overwrite-title = Overwrite the original
 dup-ask-title = Find duplicates
 vault-plain-title = Servers saved in plain text
+vault-rewritten-title = Servers file written again
 kept-failed-phone = **{ $name }** was not saved on the phone.
 
     { $error }
@@ -2197,6 +2198,7 @@ vault-too-weak = Not strong enough: use a longer password, for example several u
 vault-different = The two passwords are different.
 vault-forget = If you forget it, the saved servers cannot be recovered: keep it in a password manager.
 vault-save = Save the master password
+vault-rewritten-text = The encrypted file of the saved servers was no longer there. EyeCanSee has written it again, encrypted with the same master password, with the servers this window remembered.
 vault-plain-warning =
     The passwords and passphrases of your servers are written **in plain text**, readable by anyone, in the servers file.
 

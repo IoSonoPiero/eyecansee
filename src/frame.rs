@@ -264,6 +264,7 @@ impl App {
         self.save_big_window(ctx);
         self.ffmpeg_window(ctx);
         self.batch_turn_window(ctx);
+        self.rewritten_servers_notice();
         self.notice_window(ctx);
         self.batch_summary_window(ctx);
         self.jobs_report_window(ctx);
