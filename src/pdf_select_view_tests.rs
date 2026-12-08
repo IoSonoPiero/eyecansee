@@ -213,3 +213,13 @@ fn select_and_copy_with_the_engine_live() {
     let copied = h.copied.clone().unwrap_or_default();
     assert!(copied.ends_with('\u{1F600}') && copied.chars().count() == 2, "{copied:?}");
 }
+
+/// "Gathering the text of 1 page…", not "1 pages" (PV.8, audit 8/12).
+#[test]
+fn one_page_gathered_in_the_singular() {
+    let busy = |lang: &str, n: &str| crate::i18n::I18n::new(lang).t_args(super::SELECT_ALL_BUSY, &[("pages", n)]);
+    assert_eq!(busy("en", "1"), "Gathering the text of 1 page…");
+    assert_eq!(busy("en", "40"), "Gathering the text of 40 pages…");
+    assert_eq!(busy("it", "1"), "Raccolgo il testo di 1 pagina…");
+    assert_eq!(busy("it", "40"), "Raccolgo il testo di 40 pagine…");
+}
