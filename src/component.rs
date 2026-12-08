@@ -784,12 +784,13 @@ mod tests {
     }
 
     /// The PDF engine with the same number shown ("1.0" until the PDF viewer ships): a copy with
-    /// the engine of before (8193-1) still gets the update, told by the folder's name.
+    /// an engine of before still gets the update, told by the folder's name.
     #[cfg(feature = "pdf")]
     #[test]
     fn the_pdf_engine_updated_by_its_name() {
         let c = PDF.unwrap();
-        let old = Component { version: "8193-1", ..c };
+        // An engine of before with the same number shown (8193-1 on Linux; Windows has it still).
+        let old = Component { version: "8193-0", ..c };
         assert_eq!((c.shown, old.shown), ("1.0", "1.0"));
         assert_ne!(c.version, old.version);
         let dir = scratch("pdf-update");
