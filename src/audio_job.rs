@@ -43,7 +43,8 @@ fn output(a: &mut Vec<String>, file: &str) {
 /// for codec none", 2026-10-30), and the muxer writes the timecode again from its tag.
 pub fn strip_args(input: &str, file: &str, data: bool) -> Vec<String> {
     let mut a: Vec<String> = START.map(String::from).to_vec();
-    a.extend(["-i", input, "-map", "0", "-map", "-0:a"].map(String::from));
+    a.extend(crate::ffmpeg::input(input));
+    a.extend(["-map", "0", "-map", "-0:a"].map(String::from));
     if !data {
         a.extend(["-map".into(), "-0:d".into()]);
     }
@@ -55,7 +56,7 @@ pub fn strip_args(input: &str, file: &str, data: bool) -> Vec<String> {
 /// Audio track `i` of the input into `files[i]`, all in one run.
 pub fn extract_args(input: &str, files: &[String]) -> Vec<String> {
     let mut a: Vec<String> = START.map(String::from).to_vec();
-    a.extend(["-i".into(), input.into()]);
+    a.extend(crate::ffmpeg::input(input));
     for (i, file) in files.iter().enumerate() {
         a.extend(["-vn".into(), "-map".into(), format!("0:a:{i}"), "-c:a".into(), "copy".into()]);
         output(&mut a, file);
@@ -110,7 +111,7 @@ pub fn new_names(job: AudioJob, name: &str, codecs: &[String], taken: &HashSet<S
 /// The codecs of the audio tracks of a local file. `ffmpeg -i` without an output ends with an
 /// error, after listing the streams.
 fn tracks(program: &Path, input: &Path) -> Result<Vec<String>, String> {
-    let out = crate::ffmpeg::command(program).args(["-hide_banner", "-i"]).arg(input).output().map_err(|e| e.to_string())?;
+    let out = crate::ffmpeg::describe(program, input).output().map_err(|e| e.to_string())?;
     Ok(audio_codecs(&String::from_utf8_lossy(&out.stderr)))
 }
 
@@ -298,7 +299,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-name-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("ffmpeg");
-        let text = "#!/bin/sh\nprev=\nfor a; do [ \"$prev\" = -i ] && input=$a; prev=$a; last=$a; done\nif [ $# -le 3 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp \"$input\" \"$last\"\n";
+        let text = "#!/bin/sh\nprev=\nfor a; do [ \"$prev\" = -i ] && input=$a; prev=$a; last=$a; done\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp \"$input\" \"$last\"\n";
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
@@ -383,7 +384,7 @@ mod tests {
         let moov_at = made.len() - 8 - 12 - 8 - 28;
         std::fs::write(dir.join("made.mp4"), &made).unwrap();
         let script = dir.join("ffmpeg");
-        let text = format!("#!/bin/sh\nfor a; do last=$a; done\nif [ $# -le 3 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp '{}' \"$last\"\n", dir.join("made.mp4").display());
+        let text = format!("#!/bin/sh\nfor a; do last=$a; done\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp '{}' \"$last\"\n", dir.join("made.mp4").display());
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
