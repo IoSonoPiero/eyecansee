@@ -179,6 +179,10 @@ impl App {
             let store = loader.store();
             let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
             self.print.running = true;
+            // A PDF of a phone or a server is copied first: said until the print window, where
+            // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
+            self.status_note = Some(self.i18n.t("status-print-counting"));
+            self.note_until = None;
             let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
             self.rt.spawn_blocking(move || {
                 let job = count(&rt, &store, job, &listed);
@@ -194,6 +198,9 @@ impl App {
     #[cfg(feature = "pdf")]
     pub(crate) fn on_print_counted(&mut self, ctx: &egui::Context, job: Job) {
         self.print.running = false;
+        if self.status_note.as_deref() == Some(self.i18n.t("status-print-counting").as_str()) {
+            self.status_note = None;
+        }
         self.print_counted(ctx, job.counted());
     }
 
@@ -457,6 +464,43 @@ mod tests {
         let drawn: Vec<bool> = (0..job.parts.len()).map(|i| sheet(i).is_some()).collect();
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
+    }
+
+    /// While the pages of the PDFs chosen are counted (a PDF of a phone or a server is copied
+    /// first) the bar at the bottom says "Preparing to print…", until the question or the print
+    /// window; a second Ctrl + P meanwhile starts no second print (Piero, 9/12).
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn preparing_to_print_while_the_pages_are_counted() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        use crate::pdf::fake;
+        if own_folder_with("print::app::tests::preparing_to_print_while_the_pages_are_counted", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("print-counting", &["a.png"]);
+        // 25 pages: the question of many sheets, never the system's print window, in a test.
+        std::fs::write(dir.join("b.pdf"), fake::file(25, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
+        let (ctx, preparing) = (h.ctx.clone(), h.app.i18n.t("status-print-counting"));
+        h.app.ask_print(&ctx);
+        assert!(h.app.print.running);
+        assert_eq!(h.app.status_note.as_ref(), Some(&preparing), "said while the pages are counted");
+        assert_eq!(h.app.note_until, None, "until the pages are counted");
+        // Ctrl + P again meanwhile.
+        h.app.ask_print(&ctx);
+        h.until(|a| a.print.asking.is_some(), "the pages counted");
+        assert!(!h.app.print.running);
+        assert_ne!(h.app.status_note.as_ref(), Some(&preparing), "no more once counted");
+        assert_eq!(h.app.print.asking.as_ref().map(|j| j.parts.len()), Some(25));
+        h.app.print.asking = None;
+        // A second count would bring its question back.
+        for _ in 0..10 {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(h.app.print.asking.is_none(), "a second print started");
     }
 
     /// A PDF whose owner forbids printing (PST): in the viewer Print… is off with why, and Ctrl + P
