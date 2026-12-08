@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW, HBITMAP, H
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IBindCtx, IDataObject, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_COPY, IDropSource, OleInitialize};
-use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDragSourceHelper, IShellItemImageFactory, SHCreateDataObject, SHCreateItemFromParsingName, SHDRAGIMAGE, SHDoDragDrop, SIIGBF_RESIZETOFIT};
+use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDragSourceHelper, IShellItemImageFactory, SHCreateDataObject, SHCreateItemFromParsingName, SHDRAGIMAGE, SHDoDragDrop, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT};
 use windows::core::{HSTRING, IUnknown};
 
 /// `bind` ran.
@@ -98,13 +98,16 @@ fn data_object(paths: &[String]) -> windows::core::Result<IDataObject> {
     }
 }
 
-/// Beside the pointer, the thumbnail Windows shows for `path` (a folder's icon for a folder).
+/// Beside the pointer, the thumbnail Windows shows for `path` (a folder's icon for a folder), only
+/// if Windows has it already; otherwise the icon of its type. Never made now: that reads the file,
+/// which on a slow network folder held the window and the drag for seconds (audit 8/12 F8.2).
 fn thumbnail(path: &str, data: &IDataObject) -> windows::core::Result<()> {
     // SAFETY: COM calls on the thread of the window; the bitmap is the helper's once it takes it,
     // freed here otherwise; its pixels are read and written within its own size.
     unsafe {
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None::<&IBindCtx>)?;
-        let bitmap = item.GetImage(SIZE { cx: THUMB, cy: THUMB }, SIIGBF_RESIZETOFIT)?;
+        let size = SIZE { cx: THUMB, cy: THUMB };
+        let bitmap = item.GetImage(size, SIIGBF_RESIZETOFIT | SIIGBF_INCACHEONLY).or_else(|_| item.GetImage(size, SIIGBF_ICONONLY))?;
         let (w, h) = visible(bitmap);
         let image = SHDRAGIMAGE { sizeDragImage: SIZE { cx: w, cy: h }, ptOffset: POINT { x: w / 2, y: h * 3 / 4 }, hbmpDragImage: bitmap, crColorKey: COLORREF(u32::MAX) };
         let helper: windows::core::Result<IDragSourceHelper> = CoCreateInstance(&CLSID_DragDropHelper, None::<&IUnknown>, CLSCTX_INPROC_SERVER);
