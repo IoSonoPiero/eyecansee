@@ -2913,6 +2913,7 @@ pdf-find-close = Chiudi la ricerca (Esc)
 pdf-no-text = In questo documento non c'è testo da selezionare o cercare: forse è una scansione.
 pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo.
 pdf-copied = Testo copiato
+pdf-copy-failed = Testo non copiato: il motore PDF non ha risposto.
 pdf-ctx-copy-text = Copia il testo
 pdf-ctx-select-all = Seleziona tutto il testo
 pdf-select-all-busy = Raccolgo il testo di { $pages } pagine…

@@ -40,6 +40,9 @@ pub(crate) enum Tell {
     Busy(u32),
     /// The gathering of so many pages ended: its note goes.
     Gathered(u32),
+    /// Ctrl+C was pressed but the engine did not give the text: nothing copied, said (PV.4,
+    /// audit 8/12; the clipboard kept what it had, without a word).
+    NotCopied,
 }
 
 /// Pages of text asked of the engine at a time, as the search asks them (`pdf_find::BLOCK`): the
@@ -216,6 +219,9 @@ impl Selection {
                 return None;
             }
             _ => {
+                if g.then_copy {
+                    self.told.push(Tell::NotCopied);
+                }
                 self.gather = None;
                 return None;
             }

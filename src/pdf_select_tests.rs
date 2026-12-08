@@ -271,6 +271,15 @@ fn select_all_and_a_document_without_text() {
     let ask = s.all(3, None).unwrap();
     assert_eq!(s.got(&ask, &Err("broken".into())), None);
     assert!(!s.gathering());
+    assert!(s.told().is_empty(), "Ctrl+A alone: nothing to say");
+    // Ctrl+C over several pages, the engine not answering: said (PV.4, audit 8/12).
+    let mut c = Selection::default();
+    c.press(spot(0, 0));
+    c.drag_to(spot(2, 1));
+    let ask = c.copy(&Texts::default()).unwrap();
+    assert_eq!(c.got(&ask, &Err("timeout".into())), None);
+    assert_eq!(c.told(), [Tell::NotCopied]);
+    assert!(!c.gathering() && !c.is_empty(), "the selection stays, to copy again");
     let ask = s.all(3, None).unwrap();
     assert_eq!(s.got(&ask, &Ok(TextAnswer::Text(Some(TextBlock { copy: true, pages: Vec::new() })))), None);
     assert!(!s.gathering() && s.told() == [Tell::NoText]);

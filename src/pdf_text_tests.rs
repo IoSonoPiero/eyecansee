@@ -82,10 +82,18 @@ fn requests_one_at_a_time() {
     assert_eq!(t.copy, Some(true));
     t.want_chars(&[3]);
     assert_eq!(t.next(), Some(TextAsk::Chars(4)));
-    // Not answered: not asked again by itself.
+    // Not answered: not asked again by itself while on screen; once it has left the screen and
+    // come back, asked again (PV.4, audit 8/12).
     t.not_answered(&TextAsk::Chars(4));
     t.want_chars(&[4]);
     assert!(matches!(t.next(), Some(TextAsk::Find { .. })));
+    t.asking = None;
+    t.want_chars(&[9]);
+    assert_eq!(t.next(), Some(TextAsk::Chars(9)), "page 4 gone from the screen");
+    t.asking = None;
+    t.want_chars(&[4]);
+    assert_eq!(t.next(), Some(TextAsk::Chars(4)), "back on screen: asked again");
+    t.asking = None;
     // An engine before 1.2: nothing more asked.
     t.arrived(&TextAsk::Find { first: 0, count: 50, query: "x".into() }, &TextAnswer::Found(None), &[]);
     assert!(t.old_engine);

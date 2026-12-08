@@ -302,7 +302,9 @@ const KEPT_CHARS: usize = 4_000_000;
 pub(crate) struct Texts {
     /// The characters of the pages read, by page.
     pub(crate) pages: HashMap<u32, Arc<PageText>>,
-    /// Pages whose characters the engine could not give: not asked again by themselves.
+    /// Pages whose characters the engine could not give: not asked again while they stay on
+    /// screen; once gone from it, asked again when they come back (PV.4, audit 8/12: such a page
+    /// could not be selected any more).
     pub(crate) failed: HashSet<u32>,
     /// Waiting their turn.
     pub(crate) queue: VecDeque<TextAsk>,
@@ -331,8 +333,9 @@ impl Texts {
     }
 
     /// The characters of `pages` (those on screen) not read nor asked: in the queue, ahead of
-    /// the rest.
+    /// the rest. A page that failed and left the screen is tried again when it comes back.
     pub(crate) fn want_chars(&mut self, pages: &[u32]) {
+        self.failed.retain(|p| pages.contains(p));
         for &p in pages.iter().rev() {
             let ask = TextAsk::Chars(p);
             if self.old_engine || self.pages.contains_key(&p) || self.failed.contains(&p) || self.asking.as_ref() == Some(&ask) || self.queue.contains(&ask) {

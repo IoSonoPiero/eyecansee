@@ -2900,6 +2900,7 @@ pdf-find-close = Close the search (Esc)
 pdf-no-text = This document has no text to select or search: it may be a scan.
 pdf-copy-denied = The author of this document does not allow copying its text.
 pdf-copied = Text copied
+pdf-copy-failed = Text not copied: the PDF engine did not answer.
 pdf-ctx-copy-text = Copy the text
 pdf-ctx-select-all = Select all the text
 pdf-select-all-busy = Gathering the text of { $pages } pages…

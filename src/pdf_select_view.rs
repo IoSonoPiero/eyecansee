@@ -22,6 +22,8 @@ pub(crate) const NO_TEXT: &str = "pdf-no-text";
 pub(crate) const COPY_DENIED: &str = "pdf-copy-denied";
 pub(crate) const COPIED: &str = "pdf-copied";
 pub(crate) const SELECT_ALL_BUSY: &str = "pdf-select-all-busy";
+/// Ctrl+C on several pages whose text the engine did not give (PV.4, audit 8/12).
+pub(crate) const NOT_COPIED: &str = "pdf-copy-failed";
 /// The right-click menu's entries (`pdf_menu_items`).
 pub(crate) const COPY_TEXT: &str = "pdf-ctx-copy-text";
 pub(crate) const SELECT_ALL: &str = "pdf-ctx-select-all";
@@ -127,6 +129,7 @@ impl App {
                     self.i18n.t(COPIED)
                 }
                 Tell::Denied => self.i18n.t(COPY_DENIED),
+                Tell::NotCopied => self.i18n.t(NOT_COPIED),
                 Tell::NoText => self.i18n.t(NO_TEXT),
                 Tell::Busy(n) => busy(n),
                 Tell::Gathered(n) => {
