@@ -234,6 +234,10 @@ mod presets;
 mod print;
 #[cfg(feature = "print")]
 mod print_layout;
+#[cfg(all(feature = "print", windows))]
+mod print_win;
+#[cfg(all(feature = "print", any(windows, test)))]
+mod print_win_page;
 mod proc_lock;
 mod process_end;
 mod psd;
