@@ -89,6 +89,13 @@ fn command_line(way: &Way, address: &str, token: Option<&str>, parent: Option<&s
     }
 }
 
+/// What the new window opens for `address`: a phone is used by one window at a time (the guide,
+/// "Start"), so from a phone the new window opens `home` instead of an error saying the phone is
+/// busy (audit 8/12 A8.3).
+fn opened_in_new(address: String, home: impl FnOnce() -> String) -> String {
+    if address.starts_with("mtp://") { home() } else { address }
+}
+
 fn given(address: &str) -> impl Iterator<Item = OsString> {
     (!address.is_empty()).then(|| address.into()).into_iter()
 }
@@ -146,6 +153,7 @@ impl crate::App {
     /// File > New window: another window on the folder open here, as the address bar shows it.
     pub(crate) fn new_window(&self, ctx: &eframe::egui::Context) {
         let address = if self.loader.is_some() { self.display(&self.dir) } else { String::new() };
+        let address = opened_in_new(address, || crate::navigation::home_or("/"));
         log!("new window on {:?}", crate::address::without_password(&address));
         #[cfg(windows)]
         let parent = crate::window_place::here(ctx);
@@ -168,7 +176,7 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    use super::{Way, command_line};
+    use super::{Way, command_line, opened_in_new};
 
     /// The AppImage file, not the program inside its mount; Flatpak through the portal, with the
     /// variables given to it; the token only when there is one.
@@ -191,5 +199,17 @@ mod tests {
         let (_, args, _) = command_line(&Way::Flatpak("/app/bin/eyecansee".into()), "", None, None);
         assert_eq!(args, ["--env=EYECANSEE_NEW_WINDOW=1", "/app/bin/eyecansee"].map(OsString::from));
         assert!(command_line(&Way::Exe("eyecansee".into()), "", None, None).1.is_empty());
+    }
+
+    /// Audit 8/12 A8.3: from a phone the new window opens the home folder; from anywhere else the
+    /// same folder.
+    #[test]
+    fn from_a_phone_the_new_window_opens_home() {
+        let home = || "/home/u".to_string();
+        assert_eq!(opened_in_new("mtp://ABCD1234EFGH/Internal storage/DCIM/".into(), home), "/home/u");
+        assert_eq!(opened_in_new("mtp://ABCD1234EFGH/".into(), home), "/home/u");
+        for address in ["/home/u/Pictures/", "sftp://me@nas/photos/", r"D:\Photos", ""] {
+            assert_eq!(opened_in_new(address.into(), home), address);
+        }
     }
 }

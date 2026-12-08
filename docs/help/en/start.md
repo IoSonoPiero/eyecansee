@@ -33,7 +33,7 @@ A photo or folder opened with EyeCanSee from another program appears in the EyeC
 - EyeCanSee remembers the folder and the size of the last window closed.
 - With a master password for the servers, each window asks for it the first time it needs it (see [Saved passwords](passwords.md)).
 - An update is installed only when the other EyeCanSee windows are closed: until then, its button asks you to close them first.
-- A phone can be used by one window at a time.
+- A phone can be used by one window at a time: **File > New window** from a phone opens the home folder.
 - Each window uses its own memory.
 
 ## Looking at a photo
