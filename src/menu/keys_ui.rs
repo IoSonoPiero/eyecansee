@@ -707,7 +707,13 @@ mod tests {
                 h.key(Key::ArrowDown);
                 h.frame(Vec::new());
                 let letters = open_letters(&h.ctx);
-                unique(&letters, &format!("{lang}, menu {menu}"));
+                // Print… (#385) has no letter until Piero chooses it: the one entry without.
+                let without = usize::from(cfg!(feature = "print") && menu == 0);
+                if without == 1 {
+                    let print = h.app.i18n.t("menu-print");
+                    assert!(open_texts(&h.ctx).iter().any(|t| t.starts_with(&print)), "{lang}: {print} not drawn");
+                }
+                unique(&letters, without, &format!("{lang}, menu {menu}"));
                 in_its_menu(&h, name);
                 if menu == 3 {
                     // View: its three submenus, each opened with its letter.
@@ -718,7 +724,7 @@ mod tests {
                         h.key(key);
                         h.frame(Vec::new());
                         assert!(nav(&h.ctx).sub.is_some(), "{lang}: {c} opened no submenu");
-                        unique(&open_letters(&h.ctx), &format!("{lang}, submenu {c}"));
+                        unique(&open_letters(&h.ctx), 0, &format!("{lang}, submenu {c}"));
                         in_its_menu(&h, sub);
                         h.key(Key::Escape);
                     }
@@ -746,9 +752,9 @@ mod tests {
     }
 
     #[track_caller]
-    fn unique(letters: &[Option<char>], what: &str) {
+    fn unique(letters: &[Option<char>], without: usize, what: &str) {
         assert!(!letters.is_empty(), "{what}: no entries drawn");
-        assert!(letters.iter().all(Option::is_some), "{what}: an entry without a letter: {letters:?}");
+        assert_eq!(letters.iter().filter(|l| l.is_none()).count(), without, "{what}: entries without a letter: {letters:?}");
         let mut seen: Vec<char> = letters.iter().flatten().map(char::to_ascii_uppercase).collect();
         seen.sort_unstable();
         let n = seen.len();
