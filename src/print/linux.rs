@@ -166,7 +166,7 @@ fn paper_of(width: Option<f64>, height: Option<f64>, margins: [Option<f64>; 4]) 
 /// (`print-pages` "ranges", `page-ranges` such as "0-1,3", counted from 0, though the window shows
 /// them from 1), in their order, each once, those past the last left out. The current page and the
 /// selection are not offered (GNOME's window does not show them anyway): all.
-fn chosen_pages(print_pages: Option<&str>, ranges: Option<&str>, count: usize) -> Vec<usize> {
+pub(super) fn chosen_pages(print_pages: Option<&str>, ranges: Option<&str>, count: usize) -> Vec<usize> {
     let (Some("ranges"), Some(ranges)) = (print_pages, ranges) else { return (0..count).collect() };
     let mut on = vec![false; count];
     for part in ranges.split(',').map(str::trim).filter(|p| !p.is_empty()) {

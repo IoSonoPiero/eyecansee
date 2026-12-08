@@ -1,13 +1,14 @@
-//! File > Print… and Ctrl + P (#385, feature `print`): what is printed, the question before many
-//! images, the print on a thread of its own (`print::print_pages`, one for each system) and what is
-//! said at its end.
+//! File > Print… and Ctrl + P (#385, feature `print`): what is printed, the PDFs' pages counted
+//! first (PST, feature `pdf`), the question before many sheets, the print on a thread of its own
+//! (`print::print_pages`, one for each system) and what is said at its end.
 
 use std::sync::Arc;
 
 use eframe::egui::{self, ColorImage};
 use image::{DynamicImage, RgbaImage};
 
-use super::{Outcome, Picture};
+use super::sheets::{Counted, Part};
+use super::{Outcome, Picture, text};
 use crate::App;
 use crate::loader::Msg;
 use crate::source::{File, Store};
@@ -21,45 +22,111 @@ pub(crate) struct Job {
     /// The frame or page the viewer shows of an animated image or one with pages; `None`: the
     /// file's first, as in the grid.
     frame: Option<Arc<ColorImage>>,
-    /// Files chosen in the grid that are not images, said at the end.
+    /// Files chosen in the grid that do not print, said at the end.
     left_out: usize,
+    /// PDFs chosen in the grid left out for want of the PDF engine, said at the end.
+    no_engine: usize,
+    /// The PDFs among `paths`, by their place, once read: the one open in the viewer as it is
+    /// there, the others when counted (`count`); an error for one the engine cannot open.
+    #[cfg(feature = "pdf")]
+    docs: Vec<Option<Result<Arc<crate::pdf::Doc>, String>>>,
+    /// The sheets, in their order, once counted.
+    parts: Vec<Part>,
+}
+
+impl Job {
+    fn new(paths: Vec<String>, turn: Turn, frame: Option<Arc<ColorImage>>, left_out: usize, no_engine: usize) -> Job {
+        #[cfg(feature = "pdf")]
+        let docs = vec![None; paths.len()];
+        #[cfg(feature = "pdf")]
+        return Job { paths, turn, frame, left_out, no_engine, docs, parts: Vec::new() };
+        #[cfg(not(feature = "pdf"))]
+        Job { paths, turn, frame, left_out, no_engine, parts: Vec::new() }
+    }
+
+    /// A PDF of the job still to be read and counted, on a thread (`count`).
+    fn to_read(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        return self.paths.iter().zip(&self.docs).any(|(p, d)| d.is_none() && super::sheets::document(p));
+        #[cfg(not(feature = "pdf"))]
+        false
+    }
+
+    /// The sheets of the files as counted: an image one, a PDF its pages.
+    fn counted(mut self) -> Job {
+        let counted: Vec<Counted> = (0..self.paths.len())
+            .map(|_i| {
+                #[cfg(feature = "pdf")]
+                if let Some(doc) = &self.docs[_i] {
+                    return super::pdf_pages::sheets(doc);
+                }
+                Counted::Image
+            })
+            .collect();
+        self.parts = super::sheets::parts(&counted);
+        self
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// More than `MANY` images: the question before the print window.
+    /// More than `MANY` sheets: the question before the print window.
     asking: Option<Job>,
     /// A print under way: Ctrl + P waits for it to end.
     running: bool,
-    /// The files left out of the print under way.
-    left_out: usize,
+    /// The files left out of the print under way, and the PDFs for want of the engine.
+    left_out: (usize, usize),
 }
 
 impl App {
-    /// Why File > Print… is off: neither the viewer nor the grid has an image to print.
+    /// Why File > Print… is off: neither the viewer nor the grid has an image (or a PDF) to print;
+    /// a PDF in the viewer without the PDF engine says so.
     pub(crate) fn print_off(&self) -> Option<String> {
-        self.print_job().err().map(|_| self.i18n.t("print-off"))
+        self.print_job().err().map(|id| self.i18n.t(if id == text::NO_ENGINE { id } else { text::OFF }))
     }
 
-    /// How File > Print… fits what is chosen: `Some(false)` with files that are not images among
-    /// the images of the grid ("*").
+    /// How File > Print… fits what is chosen: `Some(false)` with files that do not print among
+    /// those of the grid ("*").
     pub(crate) fn print_fit(&self) -> Option<bool> {
-        self.print_job().ok().map(|job| job.left_out == 0)
+        self.print_job().ok().map(|job| job.left_out + job.no_engine == 0)
     }
 
-    /// What File > Print… prints now: in the viewer the image shown, in the grid the images among
-    /// the files chosen; `Err` with why nothing (a Fluent id).
+    /// What File > Print… prints now: in the viewer the image or PDF shown, in the grid the images
+    /// (and PDFs) among the files chosen; `Err` with why nothing (a Fluent id).
     fn print_job(&self) -> Result<Job, &'static str> {
         if let Some(i) = self.viewing {
-            let path = self.files().get(i).map(|f| f.path.clone()).filter(|p| super::printable(p)).ok_or("print-off")?;
-            let frame = self.frame_shown(&path);
-            return Ok(Job { paths: vec![path], turn: self.turn, frame, left_out: 0 });
+            let path = self.files().get(i).map(|f| f.path.clone()).ok_or(text::OFF)?;
+            if super::printable(&path) {
+                let frame = self.frame_shown(&path);
+                return Ok(Job::new(vec![path], self.turn, frame, 0, 0));
+            }
+            return self.print_pdf_shown(path);
         }
-        let (paths, left_out) = super::split(&self.grid_items(None));
-        if paths.is_empty() {
-            return Err("print-nothing");
+        let chosen = super::sheets::split(&self.grid_items(None), engine_there());
+        if chosen.files.is_empty() {
+            return Err(if chosen.no_engine > 0 { text::NO_ENGINE } else { text::NOTHING });
         }
-        Ok(Job { paths, turn: Turn::default(), frame: None, left_out })
+        Ok(Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine))
+    }
+
+    /// The PDF shown in the viewer, as it is there (#PST): its pages are counted already.
+    #[cfg(feature = "pdf")]
+    fn print_pdf_shown(&self, path: String) -> Result<Job, &'static str> {
+        if !super::sheets::document(&path) {
+            return Err(text::OFF);
+        }
+        if !engine_there() {
+            return Err(text::NO_ENGINE);
+        }
+        let doc = self.pdf.docs.get(&path).map(|open| Ok(open.doc.clone()));
+        let mut job = Job::new(vec![path], Turn::default(), None, 0, 0);
+        job.docs[0] = doc;
+        Ok(job)
+    }
+
+    #[cfg(not(feature = "pdf"))]
+    fn print_pdf_shown(&self, _path: String) -> Result<Job, &'static str> {
+        Err(text::OFF)
     }
 
     /// File > Print… and Ctrl + P: the question first above `MANY` images, then the print.
@@ -73,8 +140,8 @@ impl App {
             return;
         }
         match self.print_job() {
-            Ok(job) if super::asks(job.paths.len()) => self.print.asking = Some(job),
-            Ok(job) => self.start_print(ctx, job),
+            Ok(job) if job.to_read() => self.count_pages(ctx, job),
+            Ok(job) => self.print_counted(ctx, job.counted()),
             Err(id) => {
                 self.status_note = Some(self.i18n.t(id));
                 self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
@@ -82,11 +149,47 @@ impl App {
         }
     }
 
-    /// The question before many images (`print-many-confirm`).
+    /// The PDFs of `job` read and their pages counted on a thread of their own, before the print
+    /// window, which offers them all; then `on_print_counted`. Ctrl + P waits for it.
+    fn count_pages(&mut self, ctx: &egui::Context, job: Job) {
+        #[cfg(feature = "pdf")]
+        {
+            let Some(loader) = &self.loader else { return };
+            let store = loader.store();
+            let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
+            self.print.running = true;
+            let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
+            self.rt.spawn_blocking(move || {
+                let job = count(&rt, &store, job, &listed);
+                let _ = tx.send(Msg::PrintCounted(Box::new(job)));
+                ctx.request_repaint();
+            });
+        }
+        #[cfg(not(feature = "pdf"))]
+        self.print_counted(ctx, job.counted());
+    }
+
+    /// The pages of the PDFs counted (`count_pages`).
+    #[cfg(feature = "pdf")]
+    pub(crate) fn on_print_counted(&mut self, ctx: &egui::Context, job: Job) {
+        self.print.running = false;
+        self.print_counted(ctx, job.counted());
+    }
+
+    /// The question first above `MANY` sheets, then the print.
+    fn print_counted(&mut self, ctx: &egui::Context, job: Job) {
+        if super::asks(job.parts.len()) {
+            self.print.asking = Some(job);
+        } else {
+            self.start_print(ctx, job);
+        }
+    }
+
+    /// The question before many sheets (`print-many-confirm`).
     pub(crate) fn print_window(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.print.asking else { return };
-        let n = job.paths.len().to_string();
-        let ask = crate::confirm::Ask::question(self.i18n.t("menu-print"), self.i18n.t_args("print-many-confirm", &[("n", &n)]));
+        let n = job.parts.len().to_string();
+        let ask = crate::confirm::Ask::question(self.i18n.t("menu-print"), self.i18n.t_args(text::MANY, &[("n", &n)]));
         let (yes, no) = (self.i18n.t("desktop-icon-yes"), self.i18n.t("desktop-icon-no"));
         let answer = crate::confirm::answer(ctx, &mut self.key_answer, "print-many");
         match crate::confirm::yes_no(ctx, "print-many", ask, yes, true, no, answer, false) {
@@ -105,15 +208,16 @@ impl App {
         self.print.asking.is_some()
     }
 
-    /// The print window of the system and the print, on a thread of their own: each image read
-    /// once its page is chosen, one at a time; the outcome comes as `Msg::Printed`.
+    /// The print window of the system and the print, on a thread of their own: each image read,
+    /// or page of a PDF drawn, once its sheet is chosen, one at a time; the outcome comes as
+    /// `Msg::Printed`.
     fn start_print(&mut self, ctx: &egui::Context, job: Job) {
         let Some(loader) = &self.loader else { return };
         let store = loader.store();
         let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
-        log!("print: {} images, {} left out", job.paths.len(), job.left_out);
+        log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         self.print.running = true;
-        self.print.left_out = job.left_out;
+        self.print.left_out = (job.left_out, job.no_engine);
         let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
         self.rt.spawn_blocking(move || {
             let name = super::doc_name(&job.paths);
@@ -121,7 +225,7 @@ impl App {
                 let _ = tx.send(Msg::PrintPreparing(n));
                 ctx.request_repaint();
             };
-            let outcome = super::print_pages(&name, job.paths.len(), said, |i| picture(&rt, &store, &job, listed.get(i).cloned().flatten(), i));
+            let outcome = super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i));
             log!("print: {outcome:?}");
             let _ = tx.send(Msg::Printed(outcome));
             ctx.request_repaint();
@@ -138,7 +242,7 @@ impl App {
     /// in the error bar.
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
         self.print.running = false;
-        let left_out = std::mem::take(&mut self.print.left_out);
+        let (left_out, no_engine) = std::mem::take(&mut self.print.left_out);
         let n = |v: usize| v.to_string();
         let mut note = Vec::new();
         match outcome {
@@ -151,15 +255,64 @@ impl App {
                     note.push(self.i18n.t_args("status-printed", &[("n", &n(pages))]));
                 }
                 if left_out > 0 {
-                    note.push(self.i18n.t_args("print-skipped", &[("n", &n(left_out))]));
+                    note.push(self.i18n.t_args(text::SKIPPED, &[("n", &n(left_out))]));
+                }
+                if no_engine > 0 {
+                    note.push(self.i18n.t_args("print-skipped-no-engine", &[("n", &n(no_engine))]));
                 }
                 if unreadable > 0 {
-                    self.error = Some(self.i18n.t_args("print-unreadable", &[("n", &n(unreadable))]));
+                    self.error = Some(self.i18n.t_args(text::UNREADABLE, &[("n", &n(unreadable))]));
                 }
             }
         }
         self.status_note = (!note.is_empty()).then(|| note.join(" "));
         self.note_until = self.status_note.is_some().then(|| ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+    }
+}
+
+/// The PDF engine is there to draw the PDFs' pages: not without the feature `pdf`, where PDFs do
+/// not print.
+fn engine_there() -> bool {
+    #[cfg(feature = "pdf")]
+    return crate::pdf::ready().is_ok();
+    #[cfg(not(feature = "pdf"))]
+    false
+}
+
+/// The PDFs of `job` not yet read, read (`listed`: as their folders list them) and counted with
+/// the engine: a copy of a phone's or a server's is kept until the print ends. On a thread of its
+/// own, blocking.
+#[cfg(feature = "pdf")]
+fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Option<File>]) -> Job {
+    for (i, path) in job.paths.iter().enumerate() {
+        if job.docs[i].is_some() || !super::sheets::document(path) {
+            continue;
+        }
+        let doc = crate::loader::pdf_on_disk(rt, store, path, listed.get(i).and_then(Option::as_ref)).and_then(super::pdf_pages::counted);
+        if let Err(e) = &doc {
+            log!("print: {path} not counted: {e}");
+        }
+        job.docs[i] = Some(doc);
+    }
+    job
+}
+
+/// Sheet `i` of `job` as it is to be printed: an image read, a page of a PDF drawn; `None` when
+/// it cannot be. On the print's thread.
+fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize) -> Option<Picture> {
+    match *job.parts.get(i)? {
+        Part::Image(f) => picture(rt, store, job, listed.get(f).cloned().flatten(), f),
+        #[cfg(feature = "pdf")]
+        Part::Page(f, page) => match job.docs.get(f)? {
+            Some(Ok(doc)) => super::pdf_pages::page(doc, page),
+            _ => None,
+        },
+        #[cfg(not(feature = "pdf"))]
+        Part::Page(..) => None,
+        Part::Unreadable(f) => {
+            log!("print: {} cannot be read", job.paths.get(f)?);
+            None
+        }
     }
 }
 

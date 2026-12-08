@@ -180,6 +180,7 @@ fn with_print(id: &str) -> &str {
         "hint-image" => "hint-image-print",
         "hint-pano" => "hint-pano-print",
         "hint-grid-images" => "hint-grid-images-print",
+        "hint-pdf" => "hint-pdf-print",
         _ => id,
     }
 }
@@ -275,17 +276,21 @@ fn key_rows(text: &str) -> Vec<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     /// #385: with printing built in, Ctrl + P after Save and Save as in the viewer's image and
-    /// panorama, after Convert among the grid's images; the rest of each list as it is, in both
+    /// panorama, after Convert among the grid's images, after Search on a PDF (PST); the rest of each list as it is, in both
     /// languages. Without it, no Ctrl + P at all.
     #[test]
     fn ctrl_p_only_with_printing() {
         for lang in ["en", "it"] {
             let i18n = crate::i18n::I18n::new(lang);
             let print = if lang == "en" { "print" } else { "stampa" };
-            for id in ["hint-image", "hint-pano", "hint-grid-images"] {
+            for id in ["hint-image", "hint-pano", "hint-grid-images", "hint-pdf"] {
                 let rows = |id: &str| super::key_rows(&i18n.t_args(id, &[("double", "x")])).into_iter().map(|(k, w)| (k.to_string(), w.to_string())).collect::<Vec<_>>();
                 let mut want = rows(id);
-                let at = want.iter().position(|(k, _)| k.starts_with(if id == "hint-grid-images" { "Ctrl + B" } else { "Ctrl + S" })).unwrap() + 1;
+                let at = want.iter().position(|(k, _)| k.starts_with(match id {
+                    "hint-grid-images" => "Ctrl + B",
+                    "hint-pdf" => "Ctrl + F",
+                    _ => "Ctrl + S",
+                })).unwrap() + 1;
                 want.insert(at, ("Ctrl + P".into(), print.into()));
                 assert_eq!(rows(&format!("{id}-print")), want, "{lang} {id}");
                 assert!(!rows(id).iter().any(|(k, _)| k == "Ctrl + P"), "{lang} {id}");

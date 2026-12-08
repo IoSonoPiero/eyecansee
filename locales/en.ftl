@@ -1322,6 +1322,7 @@ hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: ed
 hint-image-print = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Space on an animation: pause and play | Space on a motion photo: play its video | Page Down, Page Up on a TIFF with pages: next, previous page | P on a 360° panorama: 360° view | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100% | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | Ctrl + P: print | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-pano-print = Drag: look around | Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | 0: starting view | 1: 100% in the middle | P: flat photo | →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Ctrl + R, Ctrl + Shift + R: rotate right, left (shown flat) | Ctrl + E: edit image | Ctrl + S, Ctrl + Shift + S: save, save as | Ctrl + P: print | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-pdf-print = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page | Ctrl + wheel, + and −: zoom | Drag outside the text: move | 0: as wide as the window (100% at most) | 1: 100%, the real size | →, Space: next file | ←, Backspace: previous file | Ctrl + Home, Ctrl + End: first, last file | Drag over the text: select | Double click on a word: select it | Ctrl + A: all the text | Ctrl + C: copy the selected text, or the file | Ctrl + F: search | Ctrl + P: print | F9: show or hide the page thumbnails | Ctrl + L: layers | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 hint-dup = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on an image: open it in the viewer (Esc comes back here, with the ticks) | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
 hint-video = Space, click: pause and play | Ctrl + ← →: 5 seconds back, forward | J, L: 10 seconds back, 30 forward | Ctrl + Page Up, Page Down: previous, next chapter (file, when the video has none) | Full stop, comma: one frame forward, back | Shift + comma, full stop: slower, faster | T: time left or length | ↑ ↓, wheel: volume | M: audio on and off | V: subtitles on and off | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Z: undo an unsaved rotation | Ctrl + Y, Ctrl + Shift + Z: redo the rotation | Ctrl + S: save the rotation | Ctrl + Shift + S: save the frame shown as an image | →, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | F11: full screen | F1: guide | Double click: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
@@ -2279,6 +2280,7 @@ menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
 menu-print-about = The image open in the viewer, or the images selected in the grid, one a page, as you see them: with the rotation shown. The system's print window chooses the printer, the paper and the copies.
+menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, one image or PDF page a sheet, as you see them: with the rotation shown. The system's print window chooses the printer, the paper, the copies and the pages.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -2934,15 +2936,26 @@ pdf-select-all-busy = { $pages ->
 
 # Printing (#385, feature `print`): the messages.
 print-off = Only for images: the one open in the viewer, or those selected in the grid
+print-off-pdf = Only for images and PDF documents: the one open in the viewer, or those selected in the grid
 print-off-editor = Close the editor to print: the image with its changes can be printed after saving it
 print-no-portal = This desktop does not offer printing: EyeCanSee prints through the system's print window, which is missing here.
 print-no-printer = No printer is installed in Windows.
 print-nothing = No image to print: select one or more images in the grid.
+print-nothing-pdf = No image or PDF document to print: select one or more in the grid.
 print-skipped = { $n ->
     [one] 1 file left out: only images are printed.
    *[other] { $n } files left out: only images are printed.
 }
+print-skipped-pdf = { $n ->
+    [one] 1 file left out: only images and PDF documents are printed.
+   *[other] { $n } files left out: only images and PDF documents are printed.
+}
+print-skipped-no-engine = { $n ->
+    [one] 1 PDF document left out: the PDF engine is missing.
+   *[other] { $n } PDF documents left out: the PDF engine is missing.
+}
 print-many-confirm = Print { $n } images, one a page?
+print-many-confirm-pdf = Print { $n } sheets, one image or PDF page each?
 status-preparing-print = { $n ->
     [one] Preparing the page…
    *[other] Preparing { $n } pages…
@@ -2955,4 +2968,8 @@ print-failed = Cannot print: { $detail }
 print-unreadable = { $n ->
     [one] 1 image could not be read and was not printed.
    *[other] { $n } images could not be read and were not printed.
+}
+print-unreadable-pdf = { $n ->
+    [one] 1 image or PDF page could not be read and was not printed.
+   *[other] { $n } images or PDF pages could not be read and were not printed.
 }

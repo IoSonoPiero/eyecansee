@@ -220,7 +220,7 @@ impl Act {
             Act::Convert(_) => Some("menu-save-copy-about"),
             Act::Batch(_) => Some("menu-batch-about"),
             #[cfg(feature = "print")]
-            Act::Print => Some("menu-print-about"),
+            Act::Print => Some(crate::print::text::ABOUT),
             _ => None,
         }
     }
@@ -230,7 +230,7 @@ impl Act {
 #[cfg(not(feature = "print"))]
 pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about"];
 #[cfg(feature = "print")]
-pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about", "menu-print-about"];
+pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about", crate::print::text::ABOUT];
 
 impl App {
     pub(crate) fn global_keys(&mut self, ctx: &egui::Context) {
