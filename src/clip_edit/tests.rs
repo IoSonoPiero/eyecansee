@@ -160,19 +160,25 @@ fn one_file_out_with_the_others_still_selected() {
     // Ctrl+V with what the clipboard now holds pastes.
     let text = h.copied.clone().unwrap();
     h.frame(vec![Event::Paste(text)]);
-    assert!(h.app.paste_ask.is_some(), "Ctrl+V after taking out did not paste");
+    assert!(h.app.paste_ask.is_some() || h.app.transfer.is_some(), "Ctrl+V after taking out did not paste");
     // While the paste asks or runs nothing is taken out.
     assert!(h.app.take_out_all_off().is_some());
-    h.app.paste_ask = None;
+    // The paste goes to its end: the loader's answer (no name taken) may already have come in the
+    // frame of Ctrl+V, when egui runs it in two passes, and the copy started there (TSC). Then the
+    // same state either way: a.png and e.png pasted beside themselves, seven files listed.
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 7, "the two pasted listed with the five");
+    let a = h.app.files().iter().position(|f| f.path.ends_with("/a.png")).expect("a.png listed");
     // A cut: the item says so, and the file taken out loses the mark (back to full colour).
     h.app.marked.clear();
+    h.app.selected = a;
     h.frame(vec![Event::Cut]);
-    let menu = menu_acts(&h, 0);
+    assert_eq!(copied(&h), [path(&h, a)], "Ctrl+X on a.png");
+    let menu = menu_acts(&h, a);
     let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "yes")]);
     assert!(matches!(&menu[..], [(l, Act::TakeOut(_))] if *l == want), "{menu:?}");
     run(&mut h, menu[0].1.clone());
     assert!(h.app.clip.is_none(), "the last file out: no copy left");
-    assert!(!h.app.clip_holds(&path(&h, 0)));
+    assert!(!h.app.clip_holds(&path(&h, a)));
 }
 
 /// Esc in the grid: the box of the letters first, then the filter, then everything out of the
