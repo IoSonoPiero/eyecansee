@@ -2,7 +2,7 @@
 //! the window, then egui's loop until the window closes (`main` only calls `run`).
 
 use crate::settings::{self, Settings};
-use crate::{App, argument, engine, gpu_start, logging, mpv_load, new_window, old_magick, other_windows, process_end, single, temp_file, window_options};
+use crate::{App, argument, engine, gpu_start, logging, mpv_load, new_window, old_magick, other_windows, single, temp_file, window_options};
 #[cfg(feature = "shots")]
 use crate::shots;
 #[cfg(any(target_os = "linux", windows))]
@@ -95,7 +95,7 @@ pub(crate) fn run() -> eframe::Result {
     // not meet its objects destroyed by `exit`.
     #[cfg(unix)]
     if result.is_ok() {
-        process_end::now(0);
+        crate::process_end::now(0);
     }
     result
 }
