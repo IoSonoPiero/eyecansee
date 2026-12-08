@@ -4,7 +4,7 @@
 use std::io::BufRead;
 use std::str::FromStr;
 
-use super::Answer;
+use super::{Answer, MAX_PAGES};
 use crate::pdf_text::{FoundBlock, FoundPage, Hit, PageText, TextBlock, TextChar};
 
 /// The most bytes of one page's text: past it the answer is wrong.
@@ -87,7 +87,7 @@ fn text(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     for _ in 0..n {
         let l = line(output)?;
         let [page, bytes] = numbers::<u64>(&l, 2)?[..] else { unreachable!("two numbers") };
-        let (Ok(page), Ok(bytes @ 0..=MAX_TEXT)) = (u32::try_from(page), usize::try_from(bytes)) else { return Err(format!("bad page text {l:?}")) };
+        let (Ok(page @ 0..MAX_PAGES), Ok(bytes @ 0..=MAX_TEXT)) = (u32::try_from(page), usize::try_from(bytes)) else { return Err(format!("bad page text {l:?}")) };
         let mut raw = vec![0; bytes];
         output.read_exact(&mut raw).map_err(|e| format!("text cut short: {e}"))?;
         pages.push((page, String::from_utf8(raw).map_err(|_| "text not in UTF-8".to_string())?));
@@ -99,12 +99,19 @@ fn text(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
 /// `<first> <count>` and its boxes, four numbers each.
 fn found(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     let [n, total] = numbers::<u32>(rest, 2)?[..] else { unreachable!("two numbers") };
+    if total > MAX_PAGES {
+        return Err(format!("bad found {rest:?}"));
+    }
     let mut pages = Vec::with_capacity(n.min(4096) as usize);
     for _ in 0..n {
         let l = line(output)?;
         let [page, chars, hits] = numbers::<u32>(&l, 3)?[..] else { unreachable!("three numbers") };
         if hits as usize > MAX_HITS {
             return Err(format!("too many matches {l:?}"));
+        }
+        // A page of the document: the next block is asked from the one after it.
+        if page >= total {
+            return Err(format!("page past the document {l:?}"));
         }
         let mut list = Vec::with_capacity(hits as usize);
         for _ in 0..hits {

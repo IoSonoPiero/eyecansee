@@ -390,6 +390,32 @@ fn a_page_of_too_many_characters_has_no_text() {
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(_))));
 }
 
+/// Numbers no PDF has end the engine, as wrong sizes do: a count of pages past `MAX_PAGES` (a
+/// list of sizes that large would end the memory), a page of a search not in the document, a
+/// page of the text past `MAX_PAGES` (the next page asked would be past the largest number).
+#[test]
+fn numbers_no_pdf_has_end_the_engine() {
+    let wrong = [
+        format!("pages {}\n", MAX_PAGES + 1),
+        "pages 4000000000\n".to_string(),
+        format!("found 1 {}\n0 0 0\n", MAX_PAGES + 1),
+        "found 1 3\n3 0 0\n".to_string(),
+        format!("found 1 3\n{} 0 0\n", u32::MAX),
+        format!("text 1 1\n{} 0\n", MAX_PAGES),
+    ];
+    for w in wrong {
+        let (tx, rx) = std::sync::mpsc::channel();
+        listen(format!("{HELLO}\n{w}").as_bytes(), &tx);
+        assert!(matches!(rx.try_iter().nth(1), Some(Said::Gone(_))), "{w:?}");
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\npages {MAX_PAGES}\nfound 1 {MAX_PAGES}\n{} 0 0\ntext 1 1\n{} 0\n", MAX_PAGES - 1, MAX_PAGES - 1).as_bytes(), &tx);
+    let said: Vec<Said> = rx.try_iter().collect();
+    assert!(matches!(said[1], Said::Answer(Answer::Pages(MAX_PAGES))));
+    assert!(matches!(said[2], Said::Answer(Answer::Found(_))));
+    assert!(matches!(said[3], Said::Answer(Answer::Text(_))));
+}
+
 /// A file larger than the engine opens is refused as the engine refuses it, with its words.
 #[test]
 fn a_file_too_large_for_the_engine() {

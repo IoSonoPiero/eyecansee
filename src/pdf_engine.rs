@@ -42,6 +42,11 @@ const MAX_PATH: usize = 64 * 1024;
 const MAX_SIDE: u32 = 8192;
 /// The largest file the engine opens (its `pages::MAX_FILE`): it reads it whole.
 pub(crate) const MAX_FILE: u64 = 1 << 30;
+/// The most pages of a PDF: past it a count is wrong (the largest PDF of the collection has 1 224;
+/// the engine keeps the text of the first 2^20 pages only, `text::Kept`). A count past it asked the
+/// memory for the sizes of every page at once (`pdf::page_sizes`), and a page past it for a sum
+/// past the largest number (the next block of a search).
+const MAX_PAGES: u32 = 1 << 20;
 /// The errors about the file itself: the engine is fine and stays open.
 const FILE_ERRORS: [&str; 4] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page"];
 
@@ -460,8 +465,8 @@ fn next(output: &mut impl BufRead) -> Said {
     let mut num = || words.next().and_then(|w| w.parse::<u32>().ok());
     match kind {
         "pages" => match num() {
-            Some(n) => Said::Answer(Answer::Pages(n)),
-            None => Said::Gone(format!("bad answer {line:?}")),
+            Some(n @ 0..=MAX_PAGES) => Said::Answer(Answer::Pages(n)),
+            _ => Said::Gone(format!("bad answer {line:?}")),
         },
         "image" => match (num(), num()) {
             (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
