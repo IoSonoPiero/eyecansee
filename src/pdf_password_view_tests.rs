@@ -76,8 +76,8 @@ fn a_pdf_that_asks_a_password() {
     let first = files[0].clone();
     h.until(|a| crate::thumbcache::load(&a.base, &first).is_some(), "the PDF without a password in the cache");
     for i in [1, 2] {
-        // The grid keeps the error as it says it.
-        assert_eq!(h.app.thumbs[&i].as_ref().err(), Some(&locked), "{}", files[i].path);
+        // The grid keeps the error's id, for its lock (#425).
+        assert_eq!(h.app.thumbs[&i].as_ref().err().and_then(|e| crate::grid::locked_sign(e)), Some(crate::icons::Icon::Lock), "{}", files[i].path);
         assert!(crate::thumbcache::load(&h.app.base, &files[i]).is_none(), "{} in the cache", files[i].path);
     }
 
@@ -130,7 +130,7 @@ fn a_pdf_that_asks_a_password() {
     h.app.close_viewer();
     h.app.on_forgotten(vec![b.clone()]);
     h.until(|a| a.thumbs.contains_key(&1), "the thumbnail asked again");
-    assert_eq!(h.app.thumbs[&1].as_ref().err(), Some(&locked));
+    assert_eq!(h.app.thumbs[&1].as_ref().err().and_then(|e| crate::grid::locked_sign(e)), Some(crate::icons::Icon::Lock), "the lock, also once opened");
     assert!(crate::thumbcache::load(&h.app.base, &files[1]).is_none(), "the first page of the PDF opened with a password in the cache");
     // Seen again in the same session: no window.
     h.app.activate(1);

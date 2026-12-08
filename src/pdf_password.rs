@@ -33,6 +33,12 @@ pub(crate) fn give(place: Place, password: Password) {
     given().insert(place, password);
 }
 
+/// Whether `e`, an error as the loader sends it, is that of a PDF that asks a password: `LOCKED`,
+/// `ASK`, `WRONG`, or the engine's own with its detail. By its id, never by the words said.
+pub(crate) fn locked(e: &str) -> bool {
+    e.starts_with(LOCKED)
+}
+
 /// Whether the loader's error `e` says the viewer should ask the password.
 pub(crate) fn asks(e: &str) -> bool {
     e == ASK || e == WRONG
@@ -45,7 +51,7 @@ pub(crate) fn asks(e: &str) -> bool {
 pub(crate) fn open(file: &OnDisk, place: &Place) -> Result<(), String> {
     match file.pages() {
         // Whatever the detail after the id (none, from the engine).
-        Err(e) if e.split_once('\u{1}').is_some_and(|(id, _)| id == LOCKED.trim_end_matches('\u{1}')) => {}
+        Err(e) if locked(&e) => {}
         _ => return Ok(()),
     }
     let known = given().get(place).cloned();

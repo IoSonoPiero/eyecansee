@@ -464,6 +464,11 @@ impl App {
             // Too large for the computer's memory (#177), or a model beyond its cap: a sign and why, in
             // place of the warning.
             Some(Err(e)) if let Some(icon) = too_large_sign(e) => self.paint_too_large(painter, thumb_rect, side, dim, icon),
+            // A PDF that asks a password (#425): a lock, not the warning of the damaged files.
+            #[cfg(feature = "pdf")]
+            Some(Err(e)) if let Some(icon) = locked_sign(e) => {
+                icons::paint(painter, icon, Rect::from_center_size(thumb_rect.center(), vec2(side * 0.45, side * 0.45)));
+            }
             // An audio file without a cover has no picture: a note in place of the warning.
             Some(Err(_)) if self.files().get(file).is_some_and(|f| crate::decode::is_audio(&f.path)) => {
                 icons::paint(painter, Icon::Audio, Rect::from_center_size(thumb_rect.center(), vec2(side * 0.45, side * 0.45)));
@@ -631,6 +636,14 @@ pub(crate) fn too_large_sign(error: &str) -> Option<Icon> {
     }
 }
 
+/// The sign of a PDF that asks a password to be opened (`pdf_password::locked`, by the error's
+/// id): the lock, also once opened with its password, as its first page is never kept
+/// (`pdf_load::thumbnail`). A damaged PDF keeps the warning.
+#[cfg(feature = "pdf")]
+pub(crate) fn locked_sign(error: &str) -> Option<Icon> {
+    crate::pdf_password::locked(error).then_some(Icon::Lock)
+}
+
 /// Order in which thumbnails are generated: selected, visible, nearby rows, the rest of those to
 /// keep in memory (even if already on disk, they must be reloaded), then the rest of the folder
 /// not yet generated.
@@ -686,6 +699,58 @@ mod tests {
         assert_eq!(engine_sign("damaged", "a/song.mp3"), None);
         #[cfg(feature = "pdf")]
         assert_eq!(engine_sign(&crate::pdf::missing(), "a/contract.pdf"), Some(Icon::Picture));
+    }
+
+    /// #425: a PDF that asks a password gets the lock, by the error's id, whatever its detail or
+    /// the language; a damaged PDF keeps the warning; one without the engine the picture with the
+    /// download badge, as before.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn locked_sign_of_a_pdf_with_a_password() {
+        use super::locked_sign;
+        use crate::pdf_password::{ASK, LOCKED, WRONG};
+        for e in [LOCKED, ASK, WRONG, "pdf-error-password\u{1}the engine's detail"] {
+            assert_eq!(locked_sign(e), Some(Icon::Lock), "{e:?}");
+            assert_eq!(engine_sign(e, "a/contract.pdf"), None, "{e:?}");
+        }
+        let said = crate::i18n::I18n::new("it").load_error(LOCKED);
+        for e in ["pdf-error-open\u{1}damaged", "pdf-error-passwords\u{1}", "pdf-error-password", said.as_str(), &crate::pdf::missing()] {
+            assert_eq!(locked_sign(e), None, "{e:?}");
+        }
+        assert_eq!(engine_sign(&crate::pdf::missing(), "a/contract.pdf"), Some(Icon::Picture));
+    }
+
+    /// #425, in the grid: the two PDFs that ask a password (the engine able to take it, and one
+    /// before 1.4) are drawn with the lock; the damaged one with the warning, the plain one with
+    /// its page.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_grid_draws_a_lock_on_a_pdf_with_a_password() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        use crate::pdf::fake;
+        use eframe::egui::Shape;
+        if own_folder_with("grid::tests::the_grid_draws_a_lock_on_a_pdf_with_a_password", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("grid-lock", &[]);
+        std::fs::write(dir.join("a.pdf"), fake::file(1, None)).unwrap();
+        std::fs::write(dir.join("b.pdf"), fake::locked(fake::file(2, None), "pw", false)).unwrap();
+        std::fs::write(dir.join("c.pdf"), fake::locked(fake::file(1, None), "pw", true)).unwrap();
+        std::fs::write(dir.join("d.pdf"), b"not a PDF").unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 4 && (0..4).all(|i| a.thumbs.contains_key(&i)), "the thumbnails");
+        assert!(h.app.thumbs[&0].is_ok());
+        for i in [1, 2] {
+            assert_eq!(h.app.thumbs[&i].as_ref().err().and_then(|e| super::locked_sign(e)), Some(Icon::Lock), "{:?}", h.app.thumbs[&i].as_ref().err());
+        }
+        assert_eq!(h.app.thumbs[&3].as_ref().err().and_then(|e| super::locked_sign(e)), None);
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let lock = crate::icons::texture(&h.ctx, Icon::Lock, h.app.thumb_size * 0.45).id();
+        let locks = h.shapes.iter().filter(|s| matches!(s, Shape::Mesh(m) if m.texture_id == lock)).count();
+        assert_eq!(locks, 2, "the locks drawn");
+        assert_eq!(h.painted.iter().filter(|(t, _)| t == "⚠").count(), 1, "the warning of the damaged PDF only");
     }
 
     /// A 3D model beyond the cap of its format gets no thumbnail: in its place the model's sign
