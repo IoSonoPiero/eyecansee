@@ -60,18 +60,23 @@ fn in1_old_imagemagick_only_where_our_installer_put_it() {
 /// programs only EyeCanSee's files get them, and the folder and the rest stay as they were.
 /// Whose the folder is: recorded by the installation that found it (`OwnFolder` in the uninstall
 /// key); a folder not there yet is ours; after an older installer that recorded nothing, only a
-/// folder with nothing but what EyeCanSee's installers put there. Never because of eyecansee.exe.
+/// folder with nothing but what EyeCanSee's installers put there; an empty folder already there
+/// is ours too, and administrators own it first (audit 8/12 C8.7). Never because of eyecansee.exe.
 #[test]
 fn s2_in1_rights_only_on_what_is_ours() {
     let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
     let decided = step.find("if CurStep = ssInstall then").expect("decided at ssInstall");
     let applied = step.find("else if (CurStep = ssPostInstall) and SetRights then").expect("applied after the files");
     let rule = &step[decided..applied];
-    for part in ["Own := FolderIsOurs(App);", "SetRights := IsAdminInstallMode and not UnderProgramFiles(App);"] {
+    for part in ["WasEmpty := DirExists(App) and (CountIn(App, '*') = 0);", "Own := FolderIsOurs(App);", "SetRights := IsAdminInstallMode and not UnderProgramFiles(App);"] {
         assert!(rule.contains(part), "{part}\n{rule}");
     }
     let apply = &step[applied..];
-    assert!(apply.contains("if Own then\n      Restrict(App, '(OI)(CI)')\n    else\n      RestrictOurFiles(App);"), "{apply}");
+    let own = ["if Own then\n    begin", "if WasEmpty then\n        AdminsOwn(App);", "Restrict(App, '(OI)(CI)');\n    end\n    else\n      RestrictOurFiles(App);"];
+    let at: Vec<usize> = own.iter().map(|p| apply.find(p).unwrap_or_else(|| panic!("{p}\n{apply}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{apply}");
+    let owner = code_of("procedure AdminsOwn(Target: String);");
+    assert!(owner.contains("Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" /setowner *S-1-5-32-544'"), "{owner}");
 
     let restrict = code_of("procedure Restrict(Target, Flags: String);");
     let icacls = "Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX'";
@@ -83,7 +88,7 @@ fn s2_in1_rights_only_on_what_is_ours() {
     assert!(!files.contains("(OI)") && !files.contains("(CI)"), "files only, nothing inherited: {files}");
 
     let ours = code_of("function FolderIsOurs(App: String): Boolean;");
-    let order = ["GetPreviousData('OwnFolder', '')", "Result := Recorded = '1'", "else if not DirExists(App) then\n    Result := True", "HoldsOnly(App, Names)", "Result := False;"];
+    let order = ["GetPreviousData('OwnFolder', '')", "Result := Recorded = '1'", "else if not DirExists(App) then\n    Result := True", "HoldsOnly(App, Names)", "else if CountIn(App, '*') = 0 then\n    Result := True", "Result := False;"];
     let at: Vec<usize> = order.iter().map(|p| ours.find(p).unwrap_or_else(|| panic!("{p}\n{ours}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{ours}");
     assert!(!ours.contains("eyecansee.exe'"), "{ours}");

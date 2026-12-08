@@ -212,6 +212,15 @@ jobs:
           Locked $own $true; Locked "$own\eyecansee.exe" $false; Locked "$own\unins000.dat" $false
           Uninstall $own
 
+          # An empty folder made beforehand (by hand, or with "Make New Folder" in the installer) is its own
+          # too: all of it gets the rights, and administrators own it.
+          $own = "C:\EyeCanSeeEmptyIN1"
+          New-Item -ItemType Directory $own | Out-Null
+          Install $own ALLUSERS
+          Locked $own $true; Locked "$own\eyecansee.exe" $false
+          if ((Get-Acl -LiteralPath $own).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne "S-1-5-32-544") { "::error::$own not owned by the administrators"; icacls $own; exit 1 }
+          Uninstall $own
+
           # An update of 0.78.0 in a folder of its own: ImageMagick goes, the folder gets the rights.
           $own = "C:\EyeCanSeeOldIN1"
           Old $own

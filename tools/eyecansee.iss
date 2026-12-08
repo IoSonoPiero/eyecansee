@@ -868,7 +868,7 @@ const
   MagickNames = 'CORE_RL_*.dll|mfc140u.dll|msvcp140*.dll|vcomp140.dll|vcruntime140*.dll|sRGB.icc|colors.xml|configure.xml|delegates.xml|english.xml|locale.xml|log.xml|mime.xml|policy.xml|thresholds.xml|type-ghostscript.xml|type.xml|modules';
 
 var
-  OldMagickHere, Own, SetRights: Boolean;
+  OldMagickHere, Own, SetRights, WasEmpty: Boolean;
 
 // Check of [InstallDelete].
 function OldMagick: Boolean;
@@ -984,7 +984,9 @@ end;
 // - as the installation of EyeCanSee in it recorded (OwnFolder, from 0.79.0 on);
 // - a folder not there yet, made by this installation;
 // - after an older installer of EyeCanSee in it, which recorded nothing (0.78.0 and before): only
-//   if it holds nothing but what those installers put there.
+//   if it holds nothing but what those installers put there;
+// - a folder already there but empty (made beforehand, by hand or with "Make New Folder"): nothing
+//   of other programs is in it, and left as it is anyone could write in it.
 // A folder found with anything else in it is not: one of other programs.
 function FolderIsOurs(App: String): Boolean;
 var
@@ -1009,6 +1011,8 @@ begin
     Result := HoldsOnly(App, Names) and HoldsOnly(App + '\modules', 'coders|filters') and
       HoldsOnly(App + '\modules\coders', 'IM_MOD_RL_*.dll') and HoldsOnly(App + '\modules\filters', 'FILTER_*.dll');
   end
+  else if CountIn(App, '*') = 0 then
+    Result := True
   else
     Result := False;
 end;
@@ -1022,6 +1026,15 @@ var
 begin
   if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     Log('icacls on ' + Target + ' failed: ' + IntToStr(Code));
+end;
+
+// Administrators (S-1-5-32-544) the owner of Target.
+procedure AdminsOwn(Target: String);
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /setowner *S-1-5-32-544', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Log('icacls /setowner on ' + Target + ' failed: ' + IntToStr(Code));
 end;
 
 // In a folder of other programs: EyeCanSee's files only, the exe, the licences, the uninstaller
@@ -1048,13 +1061,20 @@ begin
   if CurStep = ssInstall then
   begin
     OldMagickHere := CarriedMagick(InstalledVersionIn(HKLM, App)) or CarriedMagick(InstalledVersionIn(HKCU, App));
+    WasEmpty := DirExists(App) and (CountIn(App, '*') = 0);
     Own := FolderIsOurs(App);
     SetRights := IsAdminInstallMode and not UnderProgramFiles(App);
   end
   else if (CurStep = ssPostInstall) and SetRights then
   begin
     if Own then
-      Restrict(App, '(OI)(CI)')
+    begin
+      // A folder made beforehand by a user is that user's, who could give the rights back to
+      // everyone: administrators own it first.
+      if WasEmpty then
+        AdminsOwn(App);
+      Restrict(App, '(OI)(CI)');
+    end
     else
       RestrictOurFiles(App);
   end;
