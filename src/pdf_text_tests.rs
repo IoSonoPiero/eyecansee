@@ -108,6 +108,41 @@ fn the_pages_on_screen_are_kept() {
     assert!(t.pages.contains_key(&35) && !t.pages.contains_key(&0));
 }
 
+/// A page of `n` characters.
+fn page_of(n: usize) -> PageText {
+    PageText { copy: true, size: [600.0, 800.0], chars: vec![TextChar { code: 'a' as u32, flags: 0, rect: [0.0, 0.0, 1.0, 1.0] }; n] }
+}
+
+/// The characters kept have a ceiling, all pages together, those on screen too. The pages nearest
+/// the first on screen stay; one on screen let go is taken as a page without text, not asked again
+/// at every pass (the engine would work for ever).
+#[test]
+fn the_characters_kept_have_a_ceiling_also_on_screen() {
+    let mut t = Texts::keeping(10_000);
+    let shown: Vec<u32> = (0..100).collect();
+    for p in 0..100 {
+        t.want_chars(&shown);
+        let ask = t.next().expect("a page on screen asked");
+        assert_eq!(ask, TextAsk::Chars(p), "nearest first, none asked again");
+        t.arrived(&ask, &TextAnswer::Chars(Some(page_of(1000))), &shown);
+        let held: usize = t.pages.values().map(|p| p.chars.len()).sum();
+        assert!(held <= 10_000, "{held} characters kept after page {p}");
+    }
+    let mut kept: Vec<u32> = t.pages.keys().copied().collect();
+    kept.sort_unstable();
+    assert_eq!(kept, (0..10).collect::<Vec<_>>(), "the nearest to the first on screen");
+    t.want_chars(&shown);
+    assert_eq!(t.next(), None, "the pages let go are not asked again");
+    // Off the screen, the furthest go first, as past `KEPT_PAGES`.
+    let mut t = Texts::keeping(10_000);
+    for p in 0..10 {
+        t.arrived(&TextAsk::Chars(p), &TextAnswer::Chars(Some(page_of(1000))), &[]);
+    }
+    t.arrived(&TextAsk::Chars(20), &TextAnswer::Chars(Some(page_of(1000))), &[20]);
+    assert!(t.pages.contains_key(&20) && !t.pages.contains_key(&0) && t.pages.len() == 10);
+    assert!(!t.failed.contains(&0), "a page off the screen is asked again once on screen");
+}
+
 /// `chrome-print.pdf` (7/12): PDFium gives "日" a box above the page and some Arabic letters boxes
 /// far to its right; joined to the letters after them they painted a column over half the page.
 #[test]

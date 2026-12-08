@@ -288,6 +288,12 @@ impl TextAnswer {
 
 /// The most pages whose characters are kept for a PDF: those on screen and around them.
 const KEPT_PAGES: usize = 24;
+/// The most characters kept for a PDF, all its pages together, those on screen too: 24 bytes
+/// each, about 96 MB (and the page arriving, at most `pdf_engine::text::MAX_CHARS`). Real PDFs are
+/// far below it: 24 pages in a row of the collection's densest PDF (a budget of 1 224 pages) have
+/// at most about 360 000, 24 pages as dense as its densest page (65 213, a topographic map) 1.6
+/// million.
+const KEPT_CHARS: usize = 4_000_000;
 
 /// What the viewer keeps of the text of an open PDF (in `pdf_view::Open`) and the requests about
 /// it waiting for the engine, one at a time (a request asked cannot be taken back; the engine
@@ -306,9 +312,17 @@ pub(crate) struct Texts {
     pub(crate) old_engine: bool,
     /// The file lets its text be copied, once the engine has said it.
     pub(crate) copy: Option<bool>,
+    /// `KEPT_CHARS` when `None`; smaller in the tests.
+    pub(crate) kept_chars: Option<usize>,
 }
 
 impl Texts {
+    /// `Texts::default()` keeping at most `chars` characters together.
+    #[cfg(test)]
+    pub(crate) fn keeping(chars: usize) -> Self {
+        Texts { kept_chars: Some(chars), ..Texts::default() }
+    }
+
     /// `ask` in the queue, once.
     pub(crate) fn ask(&mut self, ask: TextAsk) {
         if !self.old_engine && self.asking.as_ref() != Some(&ask) && !self.queue.contains(&ask) {
@@ -344,8 +358,8 @@ impl Texts {
     }
 
     /// `answer` to `ask` arrived: kept (the characters of a page; past `KEPT_PAGES` those of the
-    /// pages furthest from `shown`, the pages on screen, which stay), and handed back for the one
-    /// who asked. An older engine stops all.
+    /// pages furthest from `shown`, the pages on screen, which stay; past `KEPT_CHARS` also those on
+    /// screen, `keep_within`), and handed back for the one who asked. An older engine stops all.
     pub(crate) fn arrived(&mut self, ask: &TextAsk, answer: &TextAnswer, shown: &[u32]) {
         if self.asking.as_ref() == Some(ask) {
             self.asking = None;
@@ -364,9 +378,26 @@ impl Texts {
                     let Some(far) = self.pages.keys().copied().filter(|p| !shown.contains(p)).max_by_key(|p| p.abs_diff(near)) else { break };
                     self.pages.remove(&far);
                 }
+                self.keep_within(near, shown);
             }
             (_, TextAnswer::Text(Some(t))) => self.copy = Some(t.copy),
             _ => {}
+        }
+    }
+
+    /// At most `KEPT_CHARS` characters kept: the pages furthest from `near` go, those off the
+    /// screen first. A page on screen let go is taken as one whose characters the engine could not
+    /// give (`failed`), so it is not asked again at every pass: no real PDF gets here.
+    fn keep_within(&mut self, near: u32, shown: &[u32]) {
+        let most = self.kept_chars.unwrap_or(KEPT_CHARS);
+        let mut held: usize = self.pages.values().map(|p| p.chars.len()).sum();
+        while held > most {
+            let far = |on: bool| self.pages.keys().copied().filter(|p| shown.contains(p) == on).max_by_key(|p| p.abs_diff(near));
+            let Some(page) = far(false).or_else(|| far(true)) else { break };
+            if shown.contains(&page) {
+                self.failed.insert(page);
+            }
+            held -= self.pages.remove(&page).map_or(0, |p| p.chars.len());
         }
     }
 

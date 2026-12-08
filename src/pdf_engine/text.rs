@@ -12,8 +12,9 @@ const MAX_TEXT: usize = 64 << 20;
 /// The most matches on a page (the engine's `MAX_HITS`).
 const MAX_HITS: usize = 10_000;
 /// The most characters of a page (the engine's `text::MAX_CHARS`, which says why): past it, a page
-/// without text, its lines read and let go. 24 bytes each, and the viewer keeps 24 pages
-/// (`pdf_text::KEPT_PAGES`): at most about 580 MB, however the PDF is made.
+/// without text, its lines read and let go. 24 bytes each, about 24 MB a page; all the pages the
+/// viewer keeps together have their own ceiling (`pdf_text::KEPT_CHARS`, about 96 MB), those on
+/// screen too.
 pub(super) const MAX_CHARS: u32 = 1_000_000;
 
 /// The answer `kind` (`chars`, `text` or `found`) whose first line goes on with `rest`.

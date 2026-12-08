@@ -49,6 +49,11 @@ const BLOCK: u32 = crate::pdf_find::BLOCK;
 /// "Gathering…" is said once the gathering has gone on this long: when the engine's first answer
 /// came back short, before the blocks of pages.
 const NOTE_AFTER: Duration = Duration::from_secs(2);
+/// The most bytes of text gathered, all pages together: past them the pages are taken as pages
+/// without text and what was gathered is copied. The largest PDF of the collection (a budget of
+/// 1 224 pages) has 11.6 million characters, about 12 MB. Besides it, the block being read
+/// (`BLOCK` pages, each at most `pdf_engine::text::MAX_TEXT`) and the text copied.
+const MAX_GATHERED: usize = 128 << 20;
 
 /// The text of several pages asked of the engine (`TextAsk::Text`) a block at a time (`BLOCK`
 /// pages, fewer when the engine stops sooner), the next block from the page after.
@@ -60,6 +65,8 @@ struct Gather {
     /// The block asked and not answered yet.
     asked: TextAsk,
     pages: Vec<(u32, String)>,
+    /// The bytes of `pages`.
+    bytes: usize,
     done: bool,
     /// Ctrl+C was pressed: copied once gathered.
     then_copy: bool,
@@ -88,6 +95,8 @@ pub(crate) struct Selection {
     /// The last double click of the viewer selected a word: not the viewer's (back to the grid).
     /// Taken once read (`pdf_takes_double_click`), so it never stays from a pass before.
     pub(crate) took_double: Cell<bool>,
+    /// `MAX_GATHERED` when `None`; smaller in the tests.
+    pub(crate) most_gathered: Option<usize>,
 }
 
 impl Selection {
@@ -152,7 +161,7 @@ impl Selection {
 
     fn gather(&mut self, from: Spot, to: Spot, then_copy: bool) -> TextAsk {
         let asked = text_block((from.page, from.at), to);
-        self.gather = Some(Gather { from, to, started: Instant::now(), asked: asked.clone(), pages: Vec::new(), done: false, then_copy, busy: false, copy: true });
+        self.gather = Some(Gather { from, to, started: Instant::now(), asked: asked.clone(), pages: Vec::new(), bytes: 0, done: false, then_copy, busy: false, copy: true });
         asked
     }
 
@@ -194,8 +203,10 @@ impl Selection {
 
     /// The engine's answer to `ask`: a block of the text being gathered taken, and the next block
     /// to ask, if any. An error, an engine without text, or a block of no pages end the gathering
-    /// (the same block is never asked again).
+    /// (the same block is never asked again); so does `MAX_GATHERED`, the pages past it without
+    /// text.
     pub(crate) fn got(&mut self, ask: &TextAsk, answer: &Result<TextAnswer, String>) -> Option<TextAsk> {
+        let most = self.most_gathered.unwrap_or(MAX_GATHERED);
         let g = self.gather.as_mut().filter(|g| !g.done && g.asked == *ask)?;
         let block = match answer {
             Ok(TextAnswer::Text(Some(block))) => block,
@@ -210,10 +221,18 @@ impl Selection {
             }
         };
         g.copy &= block.copy;
-        g.pages.extend(block.pages.iter().cloned());
+        let mut full = false;
+        for (page, text) in &block.pages {
+            full = g.bytes.saturating_add(text.len()) > most;
+            if full {
+                break;
+            }
+            g.bytes += text.len();
+            g.pages.push((*page, text.clone()));
+        }
         let pages = g.to.page - g.from.page + 1;
         match block.pages.last() {
-            Some((last, _)) if *last < g.to.page => {
+            Some((last, _)) if *last < g.to.page && !full => {
                 g.asked = text_block((last + 1, 0), g.to);
                 g.busy |= g.started.elapsed() >= NOTE_AFTER;
                 let (next, busy) = (g.asked.clone(), g.busy);

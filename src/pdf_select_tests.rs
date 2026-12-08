@@ -212,6 +212,21 @@ fn a_long_document_is_gathered_a_few_pages_at_a_time() {
     assert_eq!(s.got(&ask, &block(0..BLOCK)), Some(TextAsk::Text { from: (BLOCK, 0), to: (50, 7) }));
 }
 
+/// The text gathered has a ceiling, all pages together. Past it, the pages are taken as pages
+/// without text, and what was gathered is copied: no real PDF gets there.
+#[test]
+fn the_text_gathered_has_a_ceiling() {
+    let mut s = Selection { most_gathered: Some(10), ..Selection::default() };
+    s.press(spot(0, 0));
+    s.drag_to(spot(50, 2));
+    let ask = s.copy(&Texts::default()).unwrap();
+    s.told();
+    let block = Ok(TextAnswer::Text(Some(TextBlock { copy: true, pages: vec![(0, "abcd".into()), (1, "efgh".into()), (2, "ijkl".into())] })));
+    assert_eq!(s.got(&ask, &block), None, "nothing more asked");
+    assert_eq!(s.told(), [Tell::Copied("abcd\nefgh".into())]);
+    assert!(!s.gathering());
+}
+
 /// The text asked for a gathering taken away (Esc, a click, a new selection) leaves the queue, so
 /// it does not keep the engine busy for nothing (PV.3); the block a gathering waits for stays.
 #[test]
