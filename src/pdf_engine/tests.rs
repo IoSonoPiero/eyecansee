@@ -438,7 +438,7 @@ fn numbers_no_pdf_has_end_the_engine() {
 fn a_file_too_large_for_the_engine() {
     assert_eq!(fits(MAX_FILE), Ok(()));
     assert_eq!(fits(MAX_FILE + 1), Err(error_id("size", format!("{} bytes", MAX_FILE + 1))));
-    assert_eq!(fits(MAX_FILE + 1).unwrap_err().0, "pdf-error-open");
+    assert_eq!(fits(MAX_FILE + 1).unwrap_err().0, "pdf-error-size");
 }
 
 /// A PDF of `n` A4 pages, blank.
