@@ -100,6 +100,18 @@ impl Loader {
         });
     }
 
+    /// The thumbnail of page `page` of the PDF `doc` open in the viewer at `path`, its long side
+    /// `side` at most, for the strip at the pages' left (PDF36), sent as `Got::Thumb`; ahead of the
+    /// thumbnails of the grid as the pages.
+    pub(crate) fn pdf_thumb(&self, path: String, doc: Arc<Doc>, page: u32, side: u32) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn_blocking(move || {
+            let image = crate::pdf_engine::for_viewer(|| doc.file.page(page, side)).map(picture);
+            let _ = tx.send(Msg::Pdf(Got::Thumb { path, page, image }));
+            ctx.request_repaint();
+        });
+    }
+
     /// `ask` about the text of the PDF `doc` open in the viewer at `path` (#425), answered as
     /// `Got::Text`, ahead of the thumbnails as its pages.
     pub(crate) fn pdf_text(&self, path: String, doc: Arc<Doc>, ask: crate::pdf_text::TextAsk) {

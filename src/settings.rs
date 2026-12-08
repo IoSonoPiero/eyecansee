@@ -30,6 +30,9 @@ pub struct Settings {
     pub wheel_zoom: bool,
     /// A double click in the viewer goes to full screen and back (#349); otherwise back to the grid.
     pub double_click_full: bool,
+    /// A PDF's strip of page thumbnails at the left of its pages is shown (PDF36, F9). Also without
+    /// the `pdf` feature, so that a copy without it keeps the choice when it saves the settings.
+    pub pdf_strip: bool,
     /// Largest zoom in the viewer, in percent of the image's pixels.
     pub max_zoom: u32,
     /// Pictures shown smaller than 100% are filtered (`mipmap`, `smooth_gpu`, #151); off: the
@@ -304,6 +307,8 @@ impl Default for Settings {
             thumb_details: Default::default(),
             wheel_zoom: true,
             double_click_full: false,
+            // Shown, as in GNOME's Document Viewer; F9 hides it.
+            pdf_strip: true,
             // As GNOME's image viewer (Loupe).
             max_zoom: 2000,
             smooth: true,
@@ -728,7 +733,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

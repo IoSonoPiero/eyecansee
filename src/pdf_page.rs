@@ -25,6 +25,8 @@ const FIELD_HINT: &str = "pdf-page-field-hint";
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Asked {
     Go(Move),
+    /// The strip of the thumbnails shown or hidden (PDF36), as F9.
+    Strip,
     /// Esc left the field and is still down: its repeats are not the viewer's.
     EscHeld,
 }
@@ -50,6 +52,8 @@ struct Placed {
 #[cfg(test)]
 thread_local! {
     static PLACED: std::cell::Cell<Option<Placed>> = const { std::cell::Cell::new(None) };
+    /// Where the button of the strip of the thumbnails was drawn in the last pass (PDF36).
+    pub(crate) static STRIP_BUTTON: std::cell::Cell<Option<egui::Rect>> = const { std::cell::Cell::new(None) };
 }
 
 /// The page typed in the field, from 0, of a document of `pages` pages: a number before the first
@@ -70,6 +74,14 @@ impl App {
         let Some((id, place)) = self.pdf_status(path) else { return false };
         let Some(open) = self.pdf.docs.get(path) else { return false };
         ui.separator();
+        // At the left of the page, as the strip at the left of the pages (PDF36).
+        let tip = if self.settings.pdf_strip { "pdf-strip-hide" } else { "pdf-strip-show" };
+        let strip = ui.add(crate::icons::on_bar(ui.ctx(), Line::Pages, SIDE).selected(self.settings.pdf_strip)).on_hover_text(self.i18n.t(tip));
+        if strip.clicked() {
+            ui.data_mut(|d| d.insert_temp(asked_id(), Asked::Strip));
+        }
+        #[cfg(test)]
+        STRIP_BUTTON.with(|b| b.set(Some(strip.rect)));
         if let Some(asked) = page_group(ui, &self.i18n, id, place, open.drawing) {
             ui.data_mut(|d| d.insert_temp(asked_id(), asked));
             ui.ctx().request_repaint();
@@ -90,6 +102,7 @@ impl App {
         });
         match asked {
             Some(Asked::Go(mv)) => self.pdf_move(ctx, vec![mv]),
+            Some(Asked::Strip) => self.pdf_strip_toggle(ctx),
             Some(Asked::EscHeld) => self.pdf.find.esc_held = true,
             None => {}
         }

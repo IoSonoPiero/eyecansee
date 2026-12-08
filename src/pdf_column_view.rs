@@ -34,12 +34,14 @@ impl App {
         input.zooming.ask = self.zoom_bar.ask.take();
         // Over the text the pointer selects it (#425): dragging there does not move the pages.
         let selecting = self.pdf_select_pointer(ui, response, &path);
-        // The pages drawn of the PDFs next to it go: only the one on screen keeps its pages.
+        // The pages drawn of the PDFs next to it go: only the one on screen keeps its pages, and
+        // its thumbnails (PDF36).
         for (p, open) in self.pdf.docs.iter_mut().filter(|(p, _)| **p != path) {
             if !open.pages.is_empty() {
                 log!("pdf: the pages of {p:?} let go");
                 open.pages.clear();
             }
+            open.strip.let_go();
         }
         let max_zoom = self.settings.max_zoom;
         let Some(open) = self.pdf.docs.get_mut(&path) else { return false };
@@ -137,6 +139,7 @@ impl App {
     /// the pages drawn let go (`pdf_column::to_drop`).
     fn pdf_ask(&mut self, ctx: &egui::Context, path: &str, l: &Layout, top: f32, height: f32, now: f64) {
         let ppp = ctx.pixels_per_point();
+        let strip = self.pdf_strip_shown(ctx);
         let Some(open) = self.pdf.docs.get_mut(path) else { return };
         let wanted = column::wanted(l, top, height, open.shown);
         let still = now - open.zoomed;
@@ -152,8 +155,11 @@ impl App {
                 open.pages.entry(page).or_default().asked = side;
                 open.asking = Some((page, side));
                 loader.pdf_page(path.to_string(), open.doc.clone(), page as u32, side);
-            } else if let Some(loader) = &self.loader {
-                // No page to draw: the text (#425), the characters of the pages on screen first.
+            } else if let Some(loader) = &self.loader
+                && !(strip && crate::pdf_strip_view::ask(open, loader, path, ppp))
+            {
+                // No page to draw: a thumbnail of the strip (PDF36), then the text (#425), the
+                // characters of the pages on screen first.
                 let on_screen: Vec<u32> = open.on_screen.iter().map(|(p, _)| *p as u32).collect();
                 open.text.want_chars(&on_screen);
                 if let Some(ask) = open.text.next() {

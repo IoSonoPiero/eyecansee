@@ -548,7 +548,7 @@ pub(crate) fn small_to_drop(held: &[(usize, usize)], kept: &[usize], shown: usiz
 
 /// Of `held` (page and bytes), all but those `kept`: those farther than `far` from `shown`, and the
 /// farthest while all take more than `budget`.
-fn farthest(held: &[(usize, usize)], kept: &[usize], shown: usize, budget: usize, far: usize) -> Vec<usize> {
+pub(crate) fn farthest(held: &[(usize, usize)], kept: &[usize], shown: usize, budget: usize, far: usize) -> Vec<usize> {
     let mut total: usize = held.iter().map(|(_, b)| b).sum();
     let mut others: Vec<(usize, usize)> = held.iter().copied().filter(|(p, _)| !kept.contains(p)).collect();
     others.sort_by_key(|(p, _)| std::cmp::Reverse(p.abs_diff(shown)));

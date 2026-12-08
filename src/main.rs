@@ -226,6 +226,10 @@ mod pdf_select;
 #[cfg(feature = "pdf")]
 mod pdf_select_view;
 #[cfg(feature = "pdf")]
+mod pdf_strip;
+#[cfg(feature = "pdf")]
+mod pdf_strip_view;
+#[cfg(feature = "pdf")]
 mod pdf_text;
 #[cfg(feature = "pdf")]
 mod pdf_view;

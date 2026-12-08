@@ -58,6 +58,8 @@ pub(crate) struct Open {
     /// The text selected (`pdf_select`, #425).
     #[allow(dead_code, reason = "selecting the text of a PDF, still to come (#425)")]
     pub(crate) select: crate::pdf_select::Selection,
+    /// The strip of page thumbnails at the left (`pdf_strip_view`, PDF36).
+    pub(crate) strip: crate::pdf_strip_view::Strip,
 }
 
 /// A page of the column: drawn, still being drawn, or not drawn.
@@ -104,6 +106,7 @@ impl Open {
             on_screen: Vec::new(),
             text: Default::default(),
             select: Default::default(),
+            strip: Default::default(),
         }
     }
 }
@@ -156,6 +159,7 @@ impl App {
                 self.pdf.docs.insert(path, Open::new(doc));
             }
             Got::Page { path, page, side, image } => self.pdf_page_arrived(ctx, &path, page as usize, side, image),
+            Got::Thumb { path, page, image } => self.pdf_thumb_arrived(ctx, &path, page as usize, image),
             Got::Text { path, ask, answer } => self.pdf_text_arrived(&path, &ask, answer),
         }
     }
@@ -189,7 +193,9 @@ impl App {
         match image {
             Ok(h) => {
                 let [w, ht] = h.image.size;
-                open.column.drawn(page, [w as u32, ht as u32]);
+                if open.column.drawn(page, [w as u32, ht as u32]) {
+                    open.strip.sizes_changed();
+                }
                 drawn.bytes = (w * ht * 4) + h.halves.iter().map(|c| c.size[0] * c.size[1] * 4).sum::<usize>();
                 let picture = crate::mipmap::Picture::halved(ctx, "pdf page", h);
                 let copies: Vec<&egui::TextureHandle> = picture.copies().collect();
@@ -210,7 +216,8 @@ impl App {
     /// The keys of the column on the PDF open (choices 5, 6, 7), taken from the input so that
     /// `viewer_keys` does not see them: Page Down and Page Up, also past the last and the first
     /// page (choice 1); Home and End without Ctrl (with it, the first and the last file); Up and
-    /// Down. Left, right, Space and Backspace stay to the files (choice 8).
+    /// Down. Left, right, Space and Backspace stay to the files (choice 8). F9: the strip of the
+    /// thumbnails shown and hidden (PDF36).
     pub(crate) fn pdf_keys(&mut self, ctx: &egui::Context) {
         if self.pdf_open().is_none() {
             return;
@@ -218,6 +225,9 @@ impl App {
         // Ctrl+F, and Ctrl+A on the text (#425).
         self.pdf_find_keys(ctx);
         self.pdf_select_keys(ctx);
+        if self.pdf_strip_offered() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F9)) {
+            self.pdf_strip_toggle(ctx);
+        }
         let keys = [(Key::PageDown, Move::Page(1)), (Key::PageUp, Move::Page(-1)), (Key::Home, Move::First), (Key::End, Move::Last), (Key::ArrowDown, Move::Arrow(1)), (Key::ArrowUp, Move::Arrow(-1))];
         let moves: Vec<Move> = ctx.input_mut(|i| keys.iter().flat_map(|&(key, mv)| std::iter::repeat_n(mv, i.count_and_consume_key(Modifiers::NONE, key))).collect());
         self.pdf_move(ctx, moves);

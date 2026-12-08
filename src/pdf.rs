@@ -189,6 +189,8 @@ pub(crate) enum Got {
     Doc(String, Arc<Doc>),
     /// A page asked by the viewer at a side (`Loader::pdf_page`), with its smaller copies.
     Page { path: String, page: u32, side: u32, image: Result<crate::mipmap::Halved, String> },
+    /// A page's thumbnail for the strip at the pages' left (`Loader::pdf_thumb`, PDF36).
+    Thumb { path: String, page: u32, image: Result<ColorImage, String> },
     /// The answer to a request about the text (`Loader::pdf_text`, #425), with the request.
     Text { path: String, ask: TextAsk, answer: Result<TextAnswer, String> },
 }
