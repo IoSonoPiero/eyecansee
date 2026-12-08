@@ -190,6 +190,7 @@ impl AddressForm {
     /// them (#130); then written. Not readable (locked, or the master password changed in another
     /// window): nothing changed, the error said.
     fn change(&mut self, now: Option<Saved>) -> std::io::Result<()> {
+        let _lock = servers::hold();
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
         let (list, chosen) = servers::changed(servers::load_now()?, was.as_ref(), now);
         servers::save(&list)?;
@@ -292,6 +293,8 @@ impl App {
     /// added; the file written (encrypted when there is a master password: never in plain text
     /// then, `servers::save` refuses while locked), the panel updated.
     pub(crate) fn keep_server(&mut self, s: Saved) -> Result<(), String> {
+        // From the reading to the writing, no other window changes them (audit 8/12 T8.3).
+        let _lock = servers::hold();
         let mut list = servers::load();
         let kept = servers::keep(&mut list, s);
         log!("open location: saved server {kept:?}");
@@ -467,6 +470,34 @@ mod tests {
         for a in ["/home/me/Foto/", "C:\\Foto", "mtp://X/", "~/beach.jpg"] {
             assert_eq!(whole(a), None, "{a}");
         }
+    }
+
+    /// Audit 8/12 T8.3: a Save of the server manager waits while another window holds the lock of
+    /// the servers (its change between reading and writing), then saves on what that one wrote.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_waits_for_another_window() {
+        if crate::audit_family_1::own_folder("address::tests::a_save_waits_for_another_window") {
+            return;
+        }
+        let other = crate::servers::Saved { name: "other".into(), scheme: "ftp".into(), host: "other.invalid".into(), ..Default::default() };
+        crate::servers::save(&[]).unwrap();
+        let held = crate::servers::hold().expect("the lock");
+        let save = std::thread::spawn(|| {
+            let mut f = super::AddressForm { host: "new.invalid".into(), ..Default::default() };
+            f.store();
+            f.error
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let early = save.is_finished();
+        // What the other window writes before it lets go.
+        crate::servers::save(std::slice::from_ref(&other)).unwrap();
+        drop(held);
+        let error = save.join().unwrap();
+        let hosts: Vec<_> = crate::servers::load().into_iter().map(|s| s.host).collect();
+        assert!(!early, "saved while another window held the lock");
+        assert_eq!(error, None);
+        assert_eq!(hosts, ["other.invalid", "new.invalid"], "a server lost");
     }
 
     #[test]

@@ -146,7 +146,22 @@ pub(crate) fn remove_password() -> std::io::Result<()> {
     Files::config().remove_password()
 }
 
+/// The lock of the saved servers between windows (#130), held by a change from the reading to the
+/// writing (`AddressForm::change`, "Save and open"): until it is dropped no other window changes
+/// them (audit 8/12 T8.3). `None` when it cannot be made: as before, without it.
+pub(crate) fn hold() -> Option<std::fs::File> {
+    Files::config().hold()
+}
+
 impl Files<'_> {
+    /// `hold`: `servers.lock` beside the files. Without it two windows saving at once could lose
+    /// a server, or, one removing the master password while the other saved, both files.
+    fn hold(&self) -> Option<std::fs::File> {
+        let dir = self.plain.as_ref().or(self.vault.as_ref())?.parent()?;
+        std::fs::create_dir_all(dir).ok()?;
+        crate::proc_lock::hold(&dir.join("servers.lock"))
+    }
+
     fn encrypted(&self) -> bool {
         self.vault.as_ref().is_some_and(|p| p.exists())
     }
@@ -209,6 +224,7 @@ impl Files<'_> {
     /// Locked, the list read is empty: written, it would take the place of the servers (audit
     /// 2.20). Refused, as `save` does.
     fn set_password(&self, password: &str) -> std::io::Result<()> {
+        let _lock = self.hold();
         if self.locked() {
             return Err(locked_error());
         }
@@ -220,6 +236,7 @@ impl Files<'_> {
     }
 
     fn remove_password(&self) -> std::io::Result<()> {
+        let _lock = self.hold();
         if self.locked() {
             return Err(locked_error());
         }
@@ -257,7 +274,8 @@ fn locked_error() -> std::io::Error {
 /// one is.
 fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().ok_or(std::io::ErrorKind::NotFound)?)?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
+    let tmp = path.with_extension(format!("{}.tmp", crate::other_windows::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -615,6 +633,40 @@ mod tests {
         assert_eq!(removed_twice, Ok(()), "removed in both windows: an error");
         assert_eq!(after, three);
         assert!(!still_locked);
+    }
+
+    /// Audit 8/12 T8.3: a new master password, or none, waits while another window holds the lock
+    /// of the servers (its change between reading and writing), then is made. Without the lock,
+    /// one window removing the master password while the other saved could leave no file at all.
+    #[test]
+    fn master_password_changes_wait_for_another_window() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let nas = Saved { name: "NAS".into(), scheme: "ftp".into(), host: "nas.lan".into(), ..Default::default() };
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
+        files.save(std::slice::from_ref(&nas)).unwrap();
+        let mut seen = Vec::new();
+        for set in [true, false] {
+            let held = files.hold().expect("the lock");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let r = if set { files.set_password("Tramonto-viola-sul-Gran-Sasso-1976") } else { files.remove_password() };
+                    tx.send(r.is_ok()).unwrap();
+                });
+                let early = rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
+                let files_then = (plain.exists(), vault.exists());
+                drop(held);
+                seen.push((set, early, files_then, rx.recv_timeout(std::time::Duration::from_secs(60)).ok()));
+            });
+        }
+        let after = files.load_now().ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen, [(true, false, (true, false), Some(true)), (false, false, (false, true), Some(true))], "(set, done while held, (plain, vault) while held, done)");
+        assert_eq!(after, Some(vec![nas]));
     }
 
     #[test]
