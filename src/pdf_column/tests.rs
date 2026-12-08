@@ -344,3 +344,57 @@ fn a_result_brought_into_view() {
     z.go(&f, Move::Show { page: 99, rect: word });
     assert_eq!(z.page, 0, "no such page: nothing moves");
 }
+
+/// The pages of a PDF of a million pages of varied widths: a pass of the viewer (about ten asks of
+/// the layout and of the zoom's limits, `pdf_column_view::pdf_column`, and the pages on screen)
+/// takes less than a frame at 60 per second in `--release`, also while zooming (PV.7, audit 8/12:
+/// the width a PDF opens at was found by sorting every page's width at each of them).
+#[test]
+#[ignore = "a time, measured in --release"]
+fn a_million_pages_in_less_than_a_frame() {
+    let sizes: Vec<[f32; 2]> = (0..1_000_000u32).map(|i| [400.0 + (i.wrapping_mul(2_654_435_761) % 500) as f32, 700.0]).collect();
+    let c = column(&sizes);
+    let f = frame(&c);
+    let mut p = Place::default();
+    p.go(&f, Move::Top(5.0e8));
+    let mut slowest = std::time::Duration::ZERO;
+    for pass in 0..10 {
+        // A new zoom at each pass, as while zooming.
+        p.zoom = Some(0.5 + pass as f32 / 100.0);
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            let l = p.layout(&f);
+            let _ = f.bounds();
+            let top = p.top(&l);
+            assert!(!l.visible(top, WINDOW[1]).is_empty());
+            let _ = p.shown(&l, WINDOW[1]);
+        }
+        slowest = slowest.max(start.elapsed());
+    }
+    println!("the slowest pass of a million pages: {slowest:?}");
+    assert!(slowest < std::time::Duration::from_millis(16), "{slowest:?}");
+}
+
+/// The layout at a zoom is worked out once and shared by the many asks of a pass (PV.7, audit
+/// 8/12), again after a page's size changes; the pages on screen, found by halves, are those a
+/// look through every page finds.
+#[test]
+fn the_layout_is_shared_and_the_pages_on_screen_found_by_halves() {
+    let mut c = Column::new(vec![A4, A4_WIDE, A5, A3, [600.0, 0.0], A4], vec![false, false, false, false, false, true]);
+    let (a, b) = (c.layout(1.0), c.layout(1.0));
+    assert!(Arc::ptr_eq(&a, &b), "the same zoom: the same layout");
+    assert!(!Arc::ptr_eq(&a, &c.layout(0.5)));
+    let before = c.layout(1.0);
+    assert!(c.drawn(5, [100, 200]));
+    let after = c.layout(1.0);
+    assert!(!Arc::ptr_eq(&before, &after) && after.sizes[5][1] > before.sizes[5][1], "a page's size changed");
+    let looked = |l: &Layout, top: f32, height: f32| {
+        let first = l.tops.iter().zip(&l.sizes).position(|(t, s)| t + s[1] > top).unwrap_or(l.tops.len());
+        first..l.tops.partition_point(|t| *t < top + height).max(first)
+    };
+    for top in (-20..(after.total as i32 + 40)).step_by(7) {
+        for height in [1.0, 300.0, 5000.0] {
+            assert_eq!(after.visible(top as f32, height), looked(&after, top as f32, height), "top {top}, height {height}");
+        }
+    }
+}

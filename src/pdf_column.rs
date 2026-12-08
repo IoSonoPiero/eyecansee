@@ -8,7 +8,9 @@
 //! zoom counts the page's real size: 100% is a PDF point on 96/72 screen points, as browsers and
 //! PDF readers count it (`REAL`).
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::zoom::{self, Ask, Bounds};
 
@@ -55,12 +57,24 @@ const THUMB: f32 = 48.0;
 const SHOW_MARGIN: f32 = 60.0;
 
 /// The pages of a PDF: their sizes in PDF points.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Column {
     pub(crate) sizes: Vec<[f32; 2]>,
     /// Pages whose size the engine did not say (an engine before 1.1, `0 0`): as large as the first
     /// page until drawn (`drawn`).
     pub(crate) guessed: Vec<bool>,
+    /// The width the zoom a PDF opens at fits to (`usual_width`), found once: `drawn` changes only
+    /// the heights (PV.7, audit 8/12: sorting every page's width at each layout made a PDF of many
+    /// pages slow).
+    usual: f32,
+    /// The last layout and its zoom: a pass of the viewer asks for it about ten times (PV.7).
+    last: RefCell<Option<(f32, Arc<Layout>)>>,
+}
+
+impl PartialEq for Column {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.sizes, &self.guessed) == (&other.sizes, &other.guessed)
+    }
 }
 
 impl Column {
@@ -70,7 +84,8 @@ impl Column {
             sizes.push([612.0, 792.0]);
         }
         guessed.resize(sizes.len(), false);
-        Column { sizes, guessed }
+        let usual = usual_width(&sizes);
+        Column { sizes, guessed, usual, last: RefCell::new(None) }
     }
 
     pub(crate) fn pages(&self) -> usize {
@@ -83,20 +98,12 @@ impl Column {
         self.sizes.get(page).map(|s| s.map(|pt| (pt * MM).round() as u32))
     }
 
-    /// The width the zoom a PDF opens at fits to the window: the middle one of the pages', so that
-    /// one wide page (a fold-out) does not make all the others small.
-    fn usual_width(&self) -> f32 {
-        let mut widths: Vec<f32> = self.sizes.iter().map(|s| s[0]).filter(|w| *w > 0.0).collect();
-        widths.sort_by(f32::total_cmp);
-        widths.get(widths.len() / 2).copied().unwrap_or(1.0)
-    }
-
     /// The zoom a PDF opens at in a window of `window` screen points (the column's part, without
     /// the scroll bar): its pages as wide as the window, never larger than their real size (choice
     /// 2, as Firefox: on a wide screen margins stay at the sides).
     pub(crate) fn start(&self, window: [f32; 2]) -> f32 {
         let room = (window[0] - 2.0 * GAP).max(1.0);
-        (room / (self.usual_width() * REAL)).min(1.0)
+        (room / (self.usual * REAL)).min(1.0)
     }
 
     /// The zoom's limits, as zooms of the real size (1 = 100%): `fit` is the zoom a PDF opens at
@@ -107,8 +114,21 @@ impl Column {
         Bounds { fit, actual: 1.0, low: fit.min(LEAST), max: (max_zoom as f32 / 100.0).max(fit) }
     }
 
-    /// Where the pages are at `zoom`.
-    pub(crate) fn layout(&self, zoom: f32) -> Layout {
+    /// Where the pages are at `zoom`: worked out once for a zoom, shared until the zoom or a
+    /// page's size changes (PV.7).
+    pub(crate) fn layout(&self, zoom: f32) -> Arc<Layout> {
+        let mut last = self.last.borrow_mut();
+        match &*last {
+            Some((z, l)) if *z == zoom => l.clone(),
+            _ => {
+                let l = Arc::new(self.layout_at(zoom));
+                *last = Some((zoom, l.clone()));
+                l
+            }
+        }
+    }
+
+    fn layout_at(&self, zoom: f32) -> Layout {
         let scale = zoom * REAL;
         let sizes: Vec<[f32; 2]> = self.sizes.iter().map(|s| [s[0] * scale, s[1] * scale]).collect();
         let mut tops = Vec::with_capacity(sizes.len());
@@ -128,12 +148,21 @@ impl Column {
             return false;
         }
         self.guessed[page] = false;
+        self.last.take();
         let s = &mut self.sizes[page];
         let height = s[0] * px[1] as f32 / px[0] as f32;
         let changed = (height - s[1]).abs() > 0.5;
         s[1] = height;
         changed
     }
+}
+
+/// The width the zoom a PDF opens at fits to the window: the middle one of the pages', so that one
+/// wide page (a fold-out) does not make all the others small.
+fn usual_width(sizes: &[[f32; 2]]) -> f32 {
+    let mut widths: Vec<f32> = sizes.iter().map(|s| s[0]).filter(|w| *w > 0.0).collect();
+    widths.sort_by(f32::total_cmp);
+    widths.get(widths.len() / 2).copied().unwrap_or(1.0)
 }
 
 /// The pages of a column at a zoom, in screen points from the top left of the column.
@@ -182,9 +211,14 @@ impl Layout {
         (self.width(width) - self.sizes[page][0]) / 2.0
     }
 
-    /// The pages a window `height` high from `top` shows.
+    /// The pages a window `height` high from `top` shows: found by halves, the pages' bottoms going
+    /// down the column as their tops (PV.7).
     pub(crate) fn visible(&self, top: f32, height: f32) -> Range<usize> {
-        let first = self.tops.iter().zip(&self.sizes).position(|(t, s)| t + s[1] > top).unwrap_or(self.tops.len());
+        let after = self.tops.partition_point(|t| *t <= top);
+        let first = match after.checked_sub(1) {
+            Some(p) if self.tops[p] + self.sizes[p][1] > top => p,
+            _ => after,
+        };
         let end = self.tops.partition_point(|t| *t < top + height);
         first..end.max(first)
     }
@@ -307,7 +341,7 @@ impl Place {
         self.zoom.map_or(b.fit, |z| z.clamp(b.low, b.max))
     }
 
-    pub(crate) fn layout(&self, f: &Frame) -> Layout {
+    pub(crate) fn layout(&self, f: &Frame) -> Arc<Layout> {
         f.column.layout(self.zoom(f))
     }
 
