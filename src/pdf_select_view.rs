@@ -96,8 +96,12 @@ impl App {
     }
 
     /// Over the pages of the PDF at `path` drawn in `view`, after them: the text selected; and
-    /// what the selection has to say, said (`pdf_select_tell`).
+    /// what the selection has to say, said (`pdf_select_tell`). Before the requests of the pass
+    /// are sent (`pdf_ask`), the text of a gathering no longer wanted leaves the queue.
     pub(crate) fn pdf_select_paint(&mut self, ui: &egui::Ui, view: egui::Rect, path: &str) {
+        if let Some(open) = self.pdf.docs.get_mut(path) {
+            open.text.drop_text(open.select.asked());
+        }
         self.pdf_select_tell(ui.ctx(), path);
         let Some(open) = self.pdf.docs.get(path).filter(|o| !o.select.is_empty()) else { return };
         let painter = ui.painter_at(view);

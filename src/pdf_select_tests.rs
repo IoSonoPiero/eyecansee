@@ -142,7 +142,9 @@ fn over_several_pages_the_text_is_gathered_a_block_at_a_time() {
     assert_eq!(ask, TextAsk::Text { from: (0, 1), to: (3, 2) });
     assert_eq!(s.copy(&t), None, "pressed again while gathering");
     assert_eq!(s.told(), [Tell::Busy(4)]);
-    // The engine stopped after two pages: the rest asked from the third.
+    // The engine stopped after two pages, the gathering going on for two seconds already: the rest
+    // asked from the third, "Gathering…" said.
+    long_ago(&mut s);
     let block = |pages: &[(u32, &str)]| Ok(TextAnswer::Text(Some(TextBlock { copy: true, pages: pages.iter().map(|(p, t)| (*p, t.to_string())).collect() })));
     let next = s.got(&ask, &block(&[(0, "ne"), (1, "two")])).unwrap();
     assert_eq!(next, TextAsk::Text { from: (2, 0), to: (3, 2) });
@@ -164,6 +166,67 @@ fn over_several_pages_the_text_is_gathered_a_block_at_a_time() {
     s.drag_to(spot(2, 1));
     assert_eq!(s.got(&ask, &block(&[(0, "ne")])), None);
     assert!(s.told().is_empty() && !s.gathering());
+}
+
+/// The gathering under way as if it had started `NOTE_AFTER` ago.
+fn long_ago(s: &mut Selection) {
+    let g = s.gather.as_mut().unwrap();
+    g.started = Instant::now().checked_sub(NOTE_AFTER).unwrap_or(g.started);
+}
+
+/// A long document's text gathered `BLOCK` pages at a time (PV.3, audit 8/12): the pages waiting
+/// to be drawn are not held up by one request of two seconds; "Gathering…" only once it has gone
+/// on for two seconds, as when the engine's first answer came back short.
+#[test]
+fn a_long_document_is_gathered_a_few_pages_at_a_time() {
+    let mut s = Selection::default();
+    let ask = s.all(100, None).unwrap();
+    assert_eq!(ask, TextAsk::Text { from: (0, 0), to: (BLOCK - 1, u32::MAX) });
+    let block = |pages: std::ops::Range<u32>| Ok(TextAnswer::Text(Some(TextBlock { copy: true, pages: pages.map(|p| (p, format!("p{p}"))).collect() })));
+    let next = s.got(&ask, &block(0..BLOCK)).unwrap();
+    assert_eq!(next, TextAsk::Text { from: (BLOCK, 0), to: (2 * BLOCK - 1, u32::MAX) });
+    assert!(s.told().is_empty(), "a short gathering says nothing");
+    // The engine stopped sooner: the next block from the page after.
+    let next2 = s.got(&next, &block(BLOCK..BLOCK + 3)).unwrap();
+    assert_eq!(next2, TextAsk::Text { from: (BLOCK + 3, 0), to: (BLOCK + 3 + BLOCK - 1, u32::MAX) });
+    long_ago(&mut s);
+    let last = s.got(&next2, &block(BLOCK + 3..2 * BLOCK + 3)).unwrap();
+    assert_eq!(last, TextAsk::Text { from: (2 * BLOCK + 3, 0), to: (99, u32::MAX) }, "the last block up to the end");
+    assert_eq!(s.told(), [Tell::Busy(100)]);
+    assert_eq!(s.got(&last, &block(2 * BLOCK + 3..100)), None);
+    assert_eq!(s.told(), [Tell::Gathered(100)]);
+    // A selection ending inside a page: the last block ends there.
+    let mut s = Selection::default();
+    s.press(spot(0, 3));
+    s.drag_to(spot(50, 7));
+    let ask = s.copy(&Texts::default()).unwrap();
+    assert_eq!(ask, TextAsk::Text { from: (0, 3), to: (BLOCK - 1, u32::MAX) });
+    assert_eq!(s.got(&ask, &block(0..BLOCK)), Some(TextAsk::Text { from: (BLOCK, 0), to: (50, 7) }));
+}
+
+/// The text asked for a gathering taken away (Esc, a click, a new selection) leaves the queue, so
+/// it does not keep the engine busy for nothing (PV.3); the block a gathering waits for stays.
+#[test]
+fn a_gathering_taken_away_leaves_the_queue() {
+    let mut t = Texts::default();
+    let mut s = Selection::default();
+    let ask = s.all(100, None).unwrap();
+    t.ask(TextAsk::Chars(3));
+    t.ask(ask.clone());
+    t.drop_text(s.asked());
+    assert_eq!(Vec::from(t.queue.clone()), [TextAsk::Chars(3), ask.clone()], "still wanted");
+    s.clear();
+    t.drop_text(s.asked());
+    assert_eq!(Vec::from(t.queue.clone()), [TextAsk::Chars(3)]);
+    // A new selection: the old block goes, the new one stays.
+    let old = s.all(100, None).unwrap();
+    t.ask(old);
+    s.press(spot(1, 0));
+    s.drag_to(spot(60, 0));
+    let new = s.copy(&t).unwrap();
+    t.ask(new.clone());
+    t.drop_text(s.asked());
+    assert_eq!(Vec::from(t.queue.clone()), [TextAsk::Chars(3), new]);
 }
 
 #[test]

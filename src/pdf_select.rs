@@ -15,6 +15,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::pdf_text::{CONTINUED, PageText, TextAnswer, TextAsk, Texts, to_page};
 
@@ -41,19 +42,28 @@ pub(crate) enum Tell {
     Gathered(u32),
 }
 
-/// The text of several pages asked of the engine (`TextAsk::Text`) a block at a time: the engine
-/// stops at the end of a page after about two seconds, the next block is asked from the page after.
+/// Pages of text asked of the engine at a time, as the search asks them (`pdf_find::BLOCK`): the
+/// pages waiting to be drawn are not held up for long (PV.3, audit 8/12; the engine stops sooner by
+/// itself, after about two seconds).
+const BLOCK: u32 = crate::pdf_find::BLOCK;
+/// "Gathering…" is said once the gathering has gone on this long: when the engine's first answer
+/// came back short, before the blocks of pages.
+const NOTE_AFTER: Duration = Duration::from_secs(2);
+
+/// The text of several pages asked of the engine (`TextAsk::Text`) a block at a time (`BLOCK`
+/// pages, fewer when the engine stops sooner), the next block from the page after.
 #[derive(Debug)]
 struct Gather {
     from: Spot,
     to: Spot,
+    started: Instant,
     /// The block asked and not answered yet.
     asked: TextAsk,
     pages: Vec<(u32, String)>,
     done: bool,
     /// Ctrl+C was pressed: copied once gathered.
     then_copy: bool,
-    /// Said "Gathering…": the first block came back short.
+    /// Said "Gathering…": the gathering has gone on for `NOTE_AFTER`.
     busy: bool,
     /// The author lets the text be copied, as each block says.
     copy: bool,
@@ -131,8 +141,8 @@ impl Selection {
         self.head = Some(Spot { page, at: past_halves(text, range.end) as u32 });
     }
 
-    /// Ctrl+A on a document of `pages` pages: all its text, gathered from the engine at once (the
-    /// request to send), unless its author is known to forbid copying it (`copy`).
+    /// Ctrl+A on a document of `pages` pages: all its text, gathered from the engine a block at a
+    /// time (the first request to send), unless its author is known to forbid copying it (`copy`).
     pub(crate) fn all(&mut self, pages: u32, copy: Option<bool>) -> Option<TextAsk> {
         self.clear();
         let (from, to) = (Spot { page: 0, at: 0 }, Spot { page: pages.saturating_sub(1), at: u32::MAX });
@@ -141,9 +151,15 @@ impl Selection {
     }
 
     fn gather(&mut self, from: Spot, to: Spot, then_copy: bool) -> TextAsk {
-        let asked = TextAsk::Text { from: (from.page, from.at), to: (to.page, to.at) };
-        self.gather = Some(Gather { from, to, asked: asked.clone(), pages: Vec::new(), done: false, then_copy, busy: false, copy: true });
+        let asked = text_block((from.page, from.at), to);
+        self.gather = Some(Gather { from, to, started: Instant::now(), asked: asked.clone(), pages: Vec::new(), done: false, then_copy, busy: false, copy: true });
         asked
+    }
+
+    /// The block of text the gathering waits for, if any: the only `TextAsk::Text` to keep in the
+    /// queue (`Texts::drop_text`).
+    pub(crate) fn asked(&self) -> Option<&TextAsk> {
+        self.gather.as_ref().filter(|g| !g.done).map(|g| &g.asked)
     }
 
     /// Ctrl+C (or Copy the text) with text selected: copied at once when it is on one page whose
@@ -198,11 +214,13 @@ impl Selection {
         let pages = g.to.page - g.from.page + 1;
         match block.pages.last() {
             Some((last, _)) if *last < g.to.page => {
-                g.asked = TextAsk::Text { from: (last + 1, 0), to: (g.to.page, g.to.at) };
-                g.busy = true;
-                let next = g.asked.clone();
+                g.asked = text_block((last + 1, 0), g.to);
+                g.busy |= g.started.elapsed() >= NOTE_AFTER;
+                let (next, busy) = (g.asked.clone(), g.busy);
                 // Said again at every block, so the note stays while the gathering lasts.
-                self.told.push(Tell::Busy(pages));
+                if busy {
+                    self.told.push(Tell::Busy(pages));
+                }
                 Some(next)
             }
             _ => {
@@ -245,6 +263,13 @@ impl Selection {
     pub(crate) fn tell(&mut self, tell: Tell) {
         self.told.push(tell);
     }
+}
+
+/// The block of text from `from` (page and character) towards `to`: at most `BLOCK` pages.
+fn text_block(from: (u32, u32), to: Spot) -> TextAsk {
+    let end = from.0.saturating_add(BLOCK - 1);
+    let to = if end < to.page { (end, u32::MAX) } else { (to.page, to.at) };
+    TextAsk::Text { from, to }
 }
 
 /// `at`, past the second halves of a character PDFium gave as two (`CONTINUED`): a place never

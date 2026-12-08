@@ -328,6 +328,12 @@ impl Texts {
         }
     }
 
+    /// The text of a gathering that is no more (the selection taken away or changed, PV.3) out of
+    /// the queue: of the `TextAsk::Text`, only `wanted` stays, the block the gathering waits for.
+    pub(crate) fn drop_text(&mut self, wanted: Option<&TextAsk>) {
+        self.queue.retain(|a| !matches!(a, TextAsk::Text { .. }) || Some(a) == wanted);
+    }
+
     /// The next request to send, when none is being answered.
     pub(crate) fn next(&mut self) -> Option<TextAsk> {
         if self.asking.is_some() || self.old_engine {
