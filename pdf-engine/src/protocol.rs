@@ -80,6 +80,17 @@
 //!   0 when the owner forbids it: bits 3 (print) and 5 (copy) of /P in its /Encrypt, read by PDFium
 //!   (`text::allowed`); a file not encrypted, or one only hayro opens, allows both. `copy` is the
 //!   one `chars` and `text` give. An engine before 1.4 answers `error request unknown request …`.
+//!   With the owner's password too (`unlock`), the bits as the file says them.
+//!
+//! From engine 1.4 (PDFPW), the password of a file that asks one to be opened:
+//! - `unlock <plen> <len>\n<password><path>`: opens the file with the password (`plen` bytes of
+//!   UTF-8, at most `MAX_PASSWORD`, no NUL), its user's or its owner's. Answered by `pages <n>` when
+//!   it opens the file, as `pages` (also a file that asks none); then every request about that path
+//!   uses it, until the engine ends; another `unlock` of the same path replaces it when it opens the
+//!   file. A wrong password is `error password` with no detail, the one before kept. `len` counts
+//!   password and path together, as `find`: the password is never on the line of words, which an
+//!   engine before 1.4 repeats in its `error request unknown request …`, and never on the
+//!   engine's command line, which `ps` shows. The engine never writes it, nor says it.
 //!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
@@ -97,6 +108,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use crate::fold::{Ch, Options};
+use crate::pages::Password;
 
 /// The first line the engine writes: its name and the version of this protocol.
 pub const HELLO: &str = "eyecansee-pdf-engine 1";
@@ -105,6 +117,8 @@ pub const HELLO: &str = "eyecansee-pdf-engine 1";
 pub const MAX_PATH: usize = 64 * 1024;
 /// The longest query of `find`, in bytes.
 pub const MAX_QUERY: usize = 1024;
+/// The longest password of `unlock`, in bytes (PDF 2.0 keeps the first 127).
+pub const MAX_PASSWORD: usize = 1024;
 /// The most matches of `find` on one page, and in one answer before it stops.
 pub const MAX_HITS: usize = 10_000;
 
@@ -116,6 +130,8 @@ pub enum Request {
     Render { path: PathBuf, page: u32, max_side: u32, hidden: Option<Vec<u32>> },
     Layers(PathBuf),
     Permissions(PathBuf),
+    /// The password for the file (engine 1.4, `unlock`); `{:?}` hides it.
+    Unlock { path: PathBuf, password: Password },
     Sizes(PathBuf),
     Chars { path: PathBuf, page: u32 },
     /// From character `from.1` of page `from.0` up to character `to.1` of page `to.0`.
@@ -232,6 +248,19 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
         }
         ["layers"] => Ok(Request::Layers(path_from(raw)?)),
         ["permissions"] => Ok(Request::Permissions(path_from(raw)?)),
+        ["unlock", plen] => {
+            let plen = num(plen)? as usize;
+            if plen > raw.len() || plen > MAX_PASSWORD {
+                return Err(format!("bad password length {plen}"));
+            }
+            let rest = raw.split_off(plen);
+            // Never the password itself in the error: the error is answered, and may be logged.
+            let password = String::from_utf8(raw).map_err(|_| "password not in UTF-8".to_string())?;
+            if password.contains('\0') {
+                return Err("password with a NUL".into());
+            }
+            Ok(Request::Unlock { password: Password(password), path: path_from(rest)? })
+        }
         ["chars", page] => Ok(Request::Chars { page: num(page)?, path: path_from(raw)? }),
         ["text", p0, c0, p1, c1] => Ok(Request::Text { from: (num(p0)?, num(c0)?), to: (num(p1)?, num(c1)?), path: path_from(raw)? }),
         ["find", first, count, flags, qlen] => {

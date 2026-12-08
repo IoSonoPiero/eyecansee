@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use pdfium_render::prelude::*;
 
 use crate::fold::{self, Ch, Options};
-use crate::pages::{Doc, Pages};
+use crate::pages::{Doc, Pages, Password};
 use crate::protocol::{Answer, CharBox, Code, FoundPage, MAX_HITS};
 
 /// How long a `text` or `find` answer goes on before it stops at the end of a page, well within
@@ -229,7 +229,7 @@ impl Pages {
             Err(e) => return e,
         };
         let a = match (lib, &doc.pdfium) {
-            (Some(lib), Some(d)) => allowed(lib, d, &doc.key.path),
+            (Some(lib), Some(d)) => allowed(lib, d, &doc.key.path, doc.key.password.as_ref().map(Password::as_str)),
             // hayro alone: not known, allowed.
             _ => Allowed { print: true, copy: true },
         };
@@ -243,7 +243,7 @@ fn copy(lib: Option<&Pdfium>, doc: &mut Doc) -> bool {
         return c;
     }
     let c = match (lib, &doc.pdfium) {
-        (Some(lib), Some(d)) => copy_allowed(lib, d, &doc.key.path),
+        (Some(lib), Some(d)) => copy_allowed(lib, d, &doc.key.path, doc.key.password.as_ref().map(Password::as_str)),
         // hayro alone: not known, allowed.
         _ => true,
     };
@@ -260,14 +260,15 @@ fn copy(lib: Option<&Pdfium>, doc: &mut Doc) -> bool {
 /// cannot be asked, is allowed. Tried on 7/12/2026: AES-128 (R4) owner-only of the collection,
 /// RC4 R2 and R3 made by hand, with and without copying; AES-256 R5 and R6 of the collection
 /// (`aes_256_with_only_the_owners_password`), which pdfium-render does not know (an error).
-pub fn copy_allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> bool {
-    allowed(lib, doc, path).copy
+/// `password`: the one that opened it (`Pages::unlock`).
+pub fn copy_allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Option<&str>) -> bool {
+    allowed(lib, doc, path, password).copy
 }
 
 /// What the owner allows: bits 3 (print) and 5 (copy) of /P, read as `copy_allowed` says. Bit 12
 /// (printing at full quality) is not asked: a file that allows printing at all is printed.
-pub fn allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> Allowed {
-    let p = permission_bits(lib, doc, path);
+pub fn allowed(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Option<&str>) -> Allowed {
+    let p = permission_bits(lib, doc, path, password);
     Allowed { print: p & (1 << 2) != 0, copy: p & (1 << 4) != 0 }
 }
 
@@ -278,8 +279,12 @@ pub struct Allowed {
     pub copy: bool,
 }
 
-/// /P as PDFium reads it; every bit on for a file not encrypted or one that cannot be asked.
-fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> u32 {
+/// /P as PDFium reads it, the file opened again with the `password` that opened `doc`; every bit
+/// on for a file not encrypted or one that cannot be asked. /P as the file says it also when the
+/// password is its owner's (`FPDF_GetDocUserPermissions`; `FPDF_GetDocPermissions` says then every
+/// bit on): the password opens the file, the owner's limits stay (PDFPW). Before, a file that
+/// asks a password to open was opened here without it, not opened, and allowed all.
+fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path, password: Option<&str>) -> u32 {
     const ALL: u32 = u32::MAX;
     if matches!(doc.permissions().security_handler_revision(), Ok(PdfSecurityHandlerRevision::Unprotected)) {
         return ALL;
@@ -289,11 +294,11 @@ fn permission_bits(lib: &Pdfium, doc: &PdfDocument, path: &Path) -> u32 {
     // SAFETY: `data` lives until after the document is closed; a document not opened (null) is
     // not used.
     let p = unsafe {
-        let h = b.FPDF_LoadMemDocument64(&data, None);
+        let h = b.FPDF_LoadMemDocument64(&data, password);
         if h.is_null() {
             return ALL;
         }
-        let p = b.FPDF_GetDocPermissions(h);
+        let p = b.FPDF_GetDocUserPermissions(h);
         b.FPDF_CloseDocument(h);
         p
     };

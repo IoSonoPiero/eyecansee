@@ -72,6 +72,7 @@ fn respond(pages: &mut Pages, request: &Request) -> Answer {
         Request::Render { path, page, max_side, hidden } => pages.render(path, *page, *max_side, hidden.as_deref()),
         Request::Layers(path) => pages.layers(path),
         Request::Permissions(path) => pages.permissions(path),
+        Request::Unlock { path, password } => pages.unlock(path, password),
         Request::Sizes(path) => pages.sizes(path),
         Request::Chars { path, page } => pages.chars(path, *page),
         Request::Text { path, from, to } => pages.text(path, *from, *to),
@@ -115,3 +116,6 @@ fn watchdog<W: Write>(busy: &Mutex<Option<Instant>>, out: &Mutex<W>, limit: Dura
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod password_tests;
