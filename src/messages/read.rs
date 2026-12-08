@@ -35,6 +35,13 @@ impl App {
             }
         } else {
             self.pending.remove(&index);
+            // A PDF's picture without the PDF (let go by `on_pdf_read`, or as the viewer moved far
+            // from it): not kept, so that it is asked again, with the PDF, when it is shown.
+            #[cfg(feature = "pdf")]
+            if image.is_ok() && crate::decode::is_pdf(&name) && !self.pdf.docs.contains_key(&name) {
+                log!("image {index} {name:?}: a PDF's first page come without it, let go");
+                return;
+            }
             match image.as_ref().ok().and_then(crate::decode::own_size) {
                 Some(size) => self.own_sizes.insert(name.clone(), size),
                 None => self.own_sizes.remove(&name),
@@ -42,6 +49,21 @@ impl App {
             let tex = image.map(|img| Picture::new(ctx, &name, img, halves));
             self.full.insert(index, tex);
         }
+    }
+
+    /// What the loader read of a PDF for the viewer; the PDF itself (`pdf::Got::Doc`) let go when
+    /// it comes after the viewer was closed (and no slideshow shows it): kept, it held its copy of
+    /// a file of a phone or a server in the temporary folder until the viewer opened again (PV.5).
+    #[cfg(feature = "pdf")]
+    pub(super) fn on_pdf_read(&mut self, ctx: &egui::Context, got: crate::pdf::Got) {
+        if let crate::pdf::Got::Doc(path, _) = &got
+            && self.viewing.is_none()
+            && self.show.is_none()
+        {
+            log!("pdf: {path:?} read after the viewer was closed, let go");
+            return;
+        }
+        self.on_pdf(ctx, got);
     }
 
     pub(crate) fn on_meta(&mut self, index: usize, meta: Result<Option<meta::Meta>, String>) {
@@ -94,5 +116,51 @@ impl App {
                 self.pano.read.remove(&path);
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "pdf"))]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::audit_family_1::{Harness, folder, own_folder_with};
+    use crate::loader::Msg;
+    use crate::pdf::{Got, OnDisk, fake};
+
+    /// The copies of PDFs of phones and servers in the temporary folder.
+    fn copies() -> usize {
+        let prefix = crate::pdf::temp_prefix();
+        std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).count()
+    }
+
+    /// PV.5: a PDF whose reading ends after the viewer was closed (Esc on a PDF of a server, still
+    /// coming) is let go with its copy and its picture, not kept until the viewer opens again;
+    /// opened again, it is read again and shown with its pages.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_pdf_read_after_the_viewer_closed_is_let_go() {
+        if own_folder_with("messages::read::tests::a_pdf_read_after_the_viewer_closed_is_let_go", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-closed", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        let b = h.app.files()[1].path.clone();
+        h.until(|a| a.pdf.docs.contains_key(&b) && a.full.get(&1).is_some_and(Result::is_ok), "the PDF shown");
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        // As the loader sends them for a PDF of a server: the PDF with its copy, then its first page.
+        let before = copies();
+        let (first, doc) = OnDisk::copy(&fake::file(3, None)).unwrap().opened().unwrap();
+        assert_eq!(copies(), before + 1);
+        h.app.tx.send(Msg::Pdf(Got::Doc(b.clone(), Arc::new(doc)))).unwrap();
+        h.app.tx.send(Msg::Loaded { generation: h.app.generation, index: 1, thumb: false, image: Ok(first), halves: Vec::new() }).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.pdf.docs.is_empty(), "the PDF kept with the viewer closed");
+        assert_eq!(copies(), before, "its copy left in the temporary folder");
+        assert!(!h.app.full.contains_key(&1), "its first page kept without it");
+        h.app.activate(1);
+        h.until(|a| a.pdf.docs.contains_key(&b) && a.full.get(&1).is_some_and(Result::is_ok), "the PDF shown again, with its pages");
     }
 }
