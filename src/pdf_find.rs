@@ -175,10 +175,10 @@ impl Find {
     }
 
     /// The engine's `answer` to `ask`: taken when it is the block the search waits for (not one of
-    /// a query typed before, nor of another PDF); true then. A block of no pages or an error stop
-    /// the search; an engine before 1.2 has no text. The boxes wholly off their page (`size` of
-    /// each, `pdf_text::on_page`) are left out: PDFium gives some characters a box far from where
-    /// they are drawn (Arabic, CJK in `chrome-print.pdf`, 7/12).
+    /// a query typed before, nor of another PDF); true then. A block of no pages, one with pages not
+    /// asked, or an error stop the search; an engine before 1.2 has no text. The boxes wholly off
+    /// their page (`size` of each, `pdf_text::on_page`) are left out: PDFium gives some characters
+    /// a box far from where they are drawn (Arabic, CJK in `chrome-print.pdf`, 7/12).
     pub(crate) fn got(&mut self, ask: &TextAsk, answer: &Result<TextAnswer, String>, size: impl Fn(u32) -> Option<[f32; 2]>) -> bool {
         let TextAsk::Find { first, count, query } = ask else { return false };
         let Some(s) = self.search.as_mut().filter(|s| !s.done && s.query == *query && s.next == *first) else { return false };
@@ -188,14 +188,18 @@ impl Find {
                 s.done = true;
             }
             Ok(TextAnswer::Found(Some(block))) => {
-                if block.total > 0 {
-                    self.pages = block.total;
-                }
-                let Some(last) = block.pages.iter().map(|p| p.page).max().filter(|l| *l >= *first) else {
-                    log!("pdf: the search of {count} pages from {first}: no page looked through");
+                // Only pages asked, in order (PV.9, audit 8/12): another would be counted twice
+                // after the round, out of the order of the results, or past the largest number.
+                let in_order = block.pages.windows(2).all(|w| w[0].page < w[1].page);
+                let asked = block.pages.iter().all(|p| (*first..first.saturating_add(*count)).contains(&p.page));
+                let Some(last) = block.pages.last().map(|p| p.page).filter(|_| in_order && asked) else {
+                    log!("pdf: the search of {count} pages from {first}: no page asked looked through, or pages not asked");
                     (s.done, s.failed) = (true, true);
                     return true;
                 };
+                if block.total > 0 {
+                    self.pages = block.total;
+                }
                 s.text |= block.pages.iter().any(|p| p.chars > 0);
                 let seen = |page: u32, h: &Hit| {
                     let size = size(page).unwrap_or_default();

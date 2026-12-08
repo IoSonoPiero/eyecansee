@@ -196,6 +196,47 @@ fn the_search_stops() {
     assert_eq!(f.take_show(), None, "nothing to go to");
 }
 
+/// PV.9 (audit 8/12): a block with a page the search did not ask (before the first asked, past the
+/// last, the largest number, or out of order) is a wrong answer: the search stops there, as after
+/// an error, without its results. Before, the largest page overflowed counting the next block, a
+/// page past those asked after the round counted its results twice, and pages out of order broke
+/// the order of the results.
+#[test]
+fn a_block_with_pages_not_asked_stops_the_search() {
+    // The first block of a search from page 70 of 100, looked through: page 80 has a result.
+    let started = || {
+        let mut f = Find::default();
+        f.open_on("a.pdf", 100);
+        f.typed("x", 70);
+        let ask = f.ask().unwrap();
+        f.got(&ask, &answer(&ask, 100, 100, |p| u32::from(p == 80)), size);
+        assert_eq!(f.said(), Said::Count { n: 1, total: 1, searching: true });
+        f
+    };
+    let block = |pages: &[u32]| Ok(TextAnswer::Found(Some(FoundBlock { pages: pages.iter().map(|&page| FoundPage { page, chars: 100, hits: vec![hit(0)] }).collect(), total: 100 })));
+    let wrong: [&[u32]; 4] = [&[0, u32::MAX], &[0, 1, 80], &[39, 40], &[5, 3]];
+    for pages in wrong {
+        let mut f = started();
+        let ask = f.ask().unwrap();
+        assert_eq!(ask, TextAsk::Find { first: 0, count: 40, query: "x".into() }, "round from the first page");
+        assert!(f.got(&ask, &block(pages), size));
+        assert_eq!((f.ask(), f.said()), (None, Said::Stopped { n: 1, total: 1 }), "{pages:?}: stopped, its results left out");
+        assert_eq!(found(&f), [(80, 0)]);
+    }
+    // A page before the first asked, in the first block.
+    let mut f = Find::default();
+    f.open_on("a.pdf", 100);
+    f.typed("x", 70);
+    let ask = f.ask().unwrap();
+    assert!(f.got(&ask, &block(&[10, 70]), size));
+    assert_eq!((f.ask(), f.said(), found(&f)), (None, Said::Stopped { n: 0, total: 0 }, vec![]));
+    // The pages asked, fewer than asked: taken.
+    let mut f = started();
+    let ask = f.ask().unwrap();
+    assert!(f.got(&ask, &block(&[0, 1, 2]), size));
+    assert_eq!(f.said(), Said::Count { n: 4, total: 4, searching: true });
+}
+
 /// With the stand-in engine (the engine's `FIND_FLAGS`): «CAFE» finds «café» on each page, the
 /// word broken by a hyphen at the end of a line is found whole, its boxes on two lines; a word
 /// that is not there, nothing.
