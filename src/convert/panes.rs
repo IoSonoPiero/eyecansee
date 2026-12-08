@@ -89,6 +89,24 @@ fn drag(response: &egui::Response, actual: bool, pan: &mut egui::Vec2) {
 }
 
 impl App {
+    /// The original's format and size as shown, what the viewer did to it, its size on disk and
+    /// the box to see both images at 100%.
+    pub(super) fn original_info(&self, ui: &mut egui::Ui, w: &mut Window, pixels: &str, size: Option<u64>) {
+        let i18n = &self.i18n;
+        let ext = crate::source::name(&w.path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_uppercase());
+        // Its format and size as shown above, and what the viewer did to it.
+        match (turn_note(w.options.turn), w.frame) {
+            (Some(turn), _) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)]))),
+            (None, Some(at)) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &super::frame_clock(at))]))),
+            (None, None) => ui.label(format!("{ext} · {pixels}")),
+        };
+        if let Some(size) = size {
+            ui.label(i18n.t_args("convert-file-size", &[("size", &self.human_size(size))]));
+        }
+        ui.add_space(6.0);
+        ui.checkbox(&mut w.actual, i18n.t("convert-actual"));
+    }
+
     /// Format and size of the new file, against the original's; its error if it failed.
     pub(super) fn result_info(&self, ui: &mut egui::Ui, w: &Window, pixels: &str, size: Option<u64>) {
         let i18n = &self.i18n;

@@ -523,18 +523,7 @@ impl crate::App {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.vertical(|ui| {
                 ui.set_width(half);
-                let ext = crate::source::name(&w.path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_uppercase());
-                // Its format and size as shown above, and what the viewer did to it.
-                match (panes::turn_note(w.options.turn), w.frame) {
-                    (Some(turn), _) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)]))),
-                    (None, Some(at)) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &frame_clock(at))]))),
-                    (None, None) => ui.label(format!("{ext} · {pixels}")),
-                };
-                if let Some(size) = size {
-                    ui.label(i18n.t_args("convert-file-size", &[("size", &self.human_size(size))]));
-                }
-                ui.add_space(6.0);
-                ui.checkbox(&mut w.actual, t("convert-actual"));
+                self.original_info(ui, w, &pixels, size);
             });
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
