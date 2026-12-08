@@ -30,6 +30,7 @@ mod busy;
 mod cache;
 mod events;
 mod left;
+mod paced;
 #[cfg(test)]
 mod probe;
 mod refused;
@@ -760,23 +761,16 @@ impl Phone {
         let (storage, parent) = self.locate(&source::parent(path)).await?;
         // mtp-rs takes each chunk as the phone takes the one before (back pressure).
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
-        // Marked as soon as it exists: its ObjectAdded event may come at once.
-        let upload = async {
-            let mut info = NewObjectInfo::file(source::name(path), size);
-            info.modified = modified.and_then(wire_date);
-            let r = storage.upload(parent, info, data).await;
-            if let Some(h) = r.as_ref().ok().copied().or(r.as_ref().err().and_then(|e| e.partial)) {
-                self.own.mark(h);
-            }
-            r
-        };
+        let mut info = NewObjectInfo::file(source::name(path), size);
+        info.modified = modified.and_then(wire_date);
         let _deaf = (size >= LONG_COPY).then(|| turn::Deaf::start(&self.serial, path));
-        match self.queued("upload", path, upload).await {
+        // In windows, the phone's turn held only while one is in flight (`paced`).
+        match self.send_paced(&storage, parent, info, path, data).await {
             Ok(h) => {
                 self.handles.lock().unwrap().insert(path.to_string(), h);
                 Ok(())
             }
-            Err(e) => Err(self.not_uploaded(&storage, path, e).await),
+            Err((cause, partial)) => Err(self.not_uploaded(&storage, path, cause, partial).await),
         }
     }
 
