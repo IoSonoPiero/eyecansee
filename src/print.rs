@@ -56,7 +56,8 @@ pub(crate) const PRINT_DPI: f64 = 300.0;
 
 /// Only images print: not videos, sounds, 3D models, CAD drawings, PDFs or folders.
 pub(crate) fn printable(path: &str) -> bool {
-    kind(path) == Kind::Picture
+    // Without the feature pdf a PDF is a picture for ImageMagick; it does not print either way.
+    kind(path) == Kind::Picture && !path.to_ascii_lowercase().ends_with(".pdf")
 }
 
 /// The files chosen in the grid that print, and how many are left out (folders are not counted:
