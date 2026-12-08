@@ -24,8 +24,9 @@ const SHEET: Color32 = Color32::from_gray(205);
 
 #[cfg(test)]
 thread_local! {
-    /// The rows of the strip drawn in the last pass, with where (PDF36): none when it is not shown.
-    pub(crate) static ROWS: std::cell::RefCell<Vec<(usize, egui::Rect)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The rows of the strip drawn in the last pass, with where and whether highlighted (PDF36):
+    /// none when it is not shown.
+    pub(crate) static ROWS: std::cell::RefCell<Vec<(usize, egui::Rect, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The strip of a PDF open in the viewer.
@@ -123,6 +124,9 @@ impl App {
     fn pdf_strip_inside(&mut self, ui: &mut egui::Ui) -> Option<usize> {
         let path = self.pdf_open()?;
         crate::theme::on_dark(ui);
+        // A bar of its own beside the thumbnails, seen as soon as there is more to scroll, as the
+        // grid's (`theme::solid_bars`): egui's floating one was a thin line on the dark strip.
+        crate::grid_bar::bar_style(ui, egui::style::ScrollStyle::solid());
         let open = self.pdf.docs.get_mut(&path)?;
         let l = open.strip.layout(&open.column.sizes);
         let height = ui.available_height();
@@ -176,7 +180,7 @@ fn rows(ui: &mut egui::Ui, open: &mut Open, l: &Layout, viewport: egui::Rect) ->
             went = Some(page);
         }
         #[cfg(test)]
-        ROWS.with(|r| r.borrow_mut().push((page, rect)));
+        ROWS.with(|r| r.borrow_mut().push((page, rect, page == open.shown)));
         let got = open.strip.thumbs.get(&page);
         let picture = got.and_then(|t| t.picture.as_ref()).or_else(|| open.pages.get(&page).and_then(|d| d.small.as_ref()));
         let failed = got.is_some_and(|t| t.failed.is_some());
