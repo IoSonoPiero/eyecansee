@@ -536,5 +536,5 @@ fn the_viewer_s_pages_before_the_thumbnails() {
     assert!(failed.join().is_err());
     let start = Instant::now();
     ahead.after(Duration::from_secs(20));
-    assert!(start.elapsed() < Duration::from_secs(1), "a thumbnail waiting for a request gone");
+    assert!(start.elapsed() < crate::test_wait::limit(1), "a thumbnail waiting for a request gone");
 }

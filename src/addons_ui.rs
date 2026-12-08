@@ -440,7 +440,7 @@ pub(crate) mod tests {
             h.frame(Vec::new());
         }
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < std::time::Duration::from_secs(4), "Options > Add-ons open in {:?}", start.elapsed());
+        assert!(start.elapsed() < crate::test_wait::limit(4), "Options > Add-ons open in {:?}", start.elapsed());
         assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
     }
 }
