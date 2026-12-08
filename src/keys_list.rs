@@ -116,12 +116,17 @@ impl App {
     }
 
     /// The rows of the list `id`, the double click as chosen in the Options (#349).
-    fn list_rows(&self, id: &str) -> Vec<(String, String)> {
+    pub(crate) fn list_rows(&self, id: &str) -> Vec<(String, String)> {
         let double = self.i18n.t(double_keys(self.settings.double_click_full));
         let text = self.i18n.t_args(with_print(id), &[("double", &double)]);
         // Not while the file is still read (or could not be shown): nothing there to click (DC of 28/11).
         let clicks = self.viewing.is_none_or(|i| self.viewer_clickable(i));
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        // F9 only on a PDF with a strip of thumbnails to show (PDF36): not on one of one page.
+        #[cfg(feature = "pdf")]
+        let strip = self.pdf_strip_offered();
+        #[cfg(not(feature = "pdf"))]
+        let strip = false;
+        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
     /// Whether the viewer shows something a double click reaches: a video, a motion photo playing,

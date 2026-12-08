@@ -76,7 +76,8 @@ impl App {
         ui.separator();
         // At the left of the page, as the strip at the left of the pages (PDF36).
         let tip = if self.settings.pdf_strip { "pdf-strip-hide" } else { "pdf-strip-show" };
-        let strip = ui.add(crate::icons::on_bar(ui.ctx(), Line::Pages, SIDE).selected(self.settings.pdf_strip)).on_hover_text(self.i18n.t(tip));
+        // White with the icon in the bar's blue, as Keys, Layers and the ✕ of the copy (XB2).
+        let strip = ui.add(crate::icons::bar_icon(ui, Line::Pages, SIDE)).on_hover_text(self.i18n.t(tip));
         if strip.clicked() {
             ui.data_mut(|d| d.insert_temp(asked_id(), Asked::Strip));
         }

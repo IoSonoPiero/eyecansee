@@ -217,7 +217,7 @@ impl App {
     /// `viewer_keys` does not see them: Page Down and Page Up, also past the last and the first
     /// page (choice 1); Home and End without Ctrl (with it, the first and the last file); Up and
     /// Down. Left, right, Space and Backspace stay to the files (choice 8). F9: the strip of the
-    /// thumbnails shown and hidden (PDF36).
+    /// thumbnails shown and hidden (PDF36), not at full screen, where nothing would show it.
     pub(crate) fn pdf_keys(&mut self, ctx: &egui::Context) {
         if self.pdf_open().is_none() {
             return;
@@ -225,7 +225,7 @@ impl App {
         // Ctrl+F, and Ctrl+A on the text (#425).
         self.pdf_find_keys(ctx);
         self.pdf_select_keys(ctx);
-        if self.pdf_strip_offered() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F9)) {
+        if self.pdf_strip_offered() && !crate::viewer::bare(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F9)) {
             self.pdf_strip_toggle(ctx);
         }
         let keys = [(Key::PageDown, Move::Page(1)), (Key::PageUp, Move::Page(-1)), (Key::Home, Move::First), (Key::End, Move::Last), (Key::ArrowDown, Move::Arrow(1)), (Key::ArrowUp, Move::Arrow(-1))];

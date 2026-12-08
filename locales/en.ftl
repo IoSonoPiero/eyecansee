@@ -2911,6 +2911,7 @@ pdf-find-close = Close the search (Esc)
 pdf-page-field-hint = Click to type the page number
 pdf-strip-show = Show the page thumbnails (F9)
 pdf-strip-hide = Hide the page thumbnails (F9)
+menu-pdf-strip = Page thumbnails
 pdf-no-text = This document has no text to select or search: it may be a scan.
 pdf-text-old-engine = The PDF engine you have cannot read the text: it needs to be updated or downloaded again.
 pdf-copy-denied = The author of this document does not allow copying its text.

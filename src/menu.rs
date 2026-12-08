@@ -250,6 +250,12 @@ impl App {
         // A CAD drawing in the viewer: its layers panel.
         let tick = if self.cad_layers_shown() { "✔ " } else { "" };
         entry(ui, act, self.cad_layers_off(), item(format!("{tick}{}", t("menu-layers")), t("key-layers")), Act::Layers);
+        // A PDF of more than one page in the viewer: its strip of thumbnails (PDF36), as F9.
+        #[cfg(feature = "pdf")]
+        if self.pdf_strip_offered() {
+            let tick = if self.settings.pdf_strip { "✔ " } else { "" };
+            entry(ui, act, None, item(format!("{tick}{}", t("menu-pdf-strip")), "F9".into()), Act::PdfStrip);
+        }
         let tick = if self.model.measure.on && self.measure_off().is_none() { "✔ " } else { "" };
         entry(ui, act, self.measure_off(), item(format!("{tick}{}", t("menu-measure")), "M".into()), Act::Measure);
         ui.add_enabled_ui(!viewing, |ui| {

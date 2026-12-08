@@ -15,6 +15,11 @@ fn highlighted() -> Vec<usize> {
     ROWS.with(|r| r.borrow().iter().filter(|(_, _, on)| *on).map(|(p, _, _)| *p).collect())
 }
 
+/// F9 is among the keys the Keys button lists for the PDF shown.
+fn f9_listed(a: &App) -> bool {
+    a.list_rows("hint-pdf").iter().any(|(k, _)| k == "F9")
+}
+
 /// The mouse wheel turned down over the strip, the pointer at its middle.
 fn wheel_over_the_strip(h: &mut Harness) {
     let over = egui::Event::PointerMoved(egui::pos2(crate::pdf_strip::WIDTH / 2.0, 400.0));
@@ -98,12 +103,22 @@ fn the_strip_of_the_thumbnails() {
     assert!(h.app.settings.pdf_strip && !rows().is_empty(), "the button: shown");
     assert!(crate::settings::Settings::load().pdf_strip);
 
-    // At full screen not there; back, there again.
+    // View > Page thumbnails, as F9.
+    let ctx = h.ctx.clone();
+    h.app.run(&ctx, crate::actions::Act::PdfStrip);
+    assert!(!h.app.settings.pdf_strip, "View > Page thumbnails: hidden");
+    h.app.run(&ctx, crate::actions::Act::PdfStrip);
+    assert!(h.app.settings.pdf_strip, "View > Page thumbnails: shown");
+    assert!(f9_listed(&h.app), "F9 not in the keys of a PDF of many pages");
+
+    // At full screen not there, and F9 changes nothing; back, there again.
     h.full = true;
     ROWS.with(|r| r.borrow_mut().clear());
     h.frame(Vec::new());
     h.frame(Vec::new());
     assert!(rows().is_empty(), "the strip at full screen");
+    h.key(Key::F9);
+    assert!(h.app.settings.pdf_strip, "F9 at full screen changed the strip unseen");
     h.full = false;
     h.frame(Vec::new());
     h.frame(Vec::new());
@@ -116,5 +131,6 @@ fn the_strip_of_the_thumbnails() {
     assert!(rows().is_empty() && !h.app.pdf_strip_offered(), "a strip for one page");
     h.key(Key::F9);
     assert!(h.app.settings.pdf_strip, "F9 on a PDF of one page");
+    assert!(!f9_listed(&h.app), "F9 in the keys of a PDF of one page");
     assert!(h.app.pdf.docs.get(&a).is_none_or(|o| o.strip.thumbs.is_empty()), "the thumbnails of the other PDF kept");
 }

@@ -130,6 +130,9 @@ pub(crate) enum Act {
     /// The View menu's first and last page of the PDF open, as Home and End on it (PDF35).
     #[cfg(feature = "pdf")]
     Page(crate::pdf_column::Move),
+    /// View > Page thumbnails (F9): the strip of a PDF's page thumbnails shown and hidden (PDF36).
+    #[cfg(feature = "pdf")]
+    PdfStrip,
     Up,
     Manual,
     CheckUpdates,
@@ -401,6 +404,8 @@ impl App {
             Act::Go(to) => self.go(to),
             #[cfg(feature = "pdf")]
             Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
+            #[cfg(feature = "pdf")]
+            Act::PdfStrip => self.pdf_strip_toggle(ctx),
             Act::Up => self.go_up(),
             Act::Manual => self.open_help("index"),
             Act::About => self.about = true,
