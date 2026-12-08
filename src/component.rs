@@ -142,8 +142,9 @@ pub const PDF: Option<Component> = Some(Component {
 });
 
 /// The engine "1.0" on Windows, with pdfium.dll next to it, built in winvm by
-/// `tools/build-pdf-engine-windows.ps1` and rewritten in place like Linux's. Today it is engine 1.1
-/// of the protocol (commit e7e9fa05: no text yet), until 1.2 is built in winvm.
+/// `tools/build-pdf-engine-windows.ps1` and rewritten in place like Linux's. Today it is engine 1.2
+/// of the protocol, built in winvm on 8/12 from commit 56626ef0 (the text of the pages, finding
+/// words), as Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
@@ -151,8 +152,8 @@ pub const PDF: Option<Component> = Some(Component {
     file: "eyecansee-pdf-engine.exe",
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-1.tar.gz",
     archive: true,
-    sha256: "4a672905f2981b74aea682c4393fd0153c0b4d64b2bd5678ac571ea8415539fe",
-    size: 7_126_940,
+    sha256: "1761f5c363de528fc033e95b2fe062df5d9d60a308317206bc9e8a6ce38093dd",
+    size: 7_215_175,
     shown: "1.0",
 });
 
