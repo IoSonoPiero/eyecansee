@@ -225,8 +225,8 @@ fn measure_keys(model: bool, sheets: bool) -> &'static str {
 }
 
 /// The grid's lists of keys, in their groups (Piero, 5/12): `left`, the panel on the left has
-/// the keyboard (its arrows, Enter on a bookmark or a device); `letters`, the box of the letters
-/// is open (its arrows and Backspace). Dragging is in the guide only.
+/// the keyboard (its arrows, Enter on a bookmark, a device or a network folder); `letters`, the
+/// box of the letters is open (its arrows and Backspace). Dragging is in the guide only.
 fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
     let mut ids = vec!["hint-grid-move"];
     ids.extend(left.then_some("hint-grid-tree"));
