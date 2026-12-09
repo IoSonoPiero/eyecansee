@@ -626,10 +626,23 @@ fn on_home_disk(file: &std::path::Path) -> bool {
     std::env::home_dir().is_some_and(|home| dev(file).is_some() && dev(file) == dev(&home))
 }
 
-/// Same drive letter as the home folder.
+/// Same drive letter as the home folder. A local folder's files come as `\\?\C:\…` (verbatim,
+/// `source::paths`) and the home as `C:\…`: their first parts never matched, so every local
+/// video went through `SLOW` (audit of 9/12, [Inference] from the Windows log).
 #[cfg(windows)]
 fn on_home_disk(file: &std::path::Path) -> bool {
-    std::env::home_dir().is_some_and(|home| file.components().next() == home.components().next())
+    std::env::home_dir().is_some_and(|home| same_drive(&file.to_string_lossy(), &home.to_string_lossy()))
+}
+
+/// Two Windows paths on the same drive letter, verbatim (`\\?\C:\`) or not; a network path
+/// (`\\server\share`, `\\?\UNC\…`) has none.
+#[cfg(any(windows, test))]
+fn same_drive(a: &str, b: &str) -> bool {
+    let drive = |p: &str| {
+        let p = p.strip_prefix(r"\\?\").unwrap_or(p).as_bytes();
+        (p.len() >= 2 && p[0].is_ascii_alphabetic() && p[1] == b':').then(|| p[0].to_ascii_uppercase())
+    };
+    drive(a).is_some_and(|d| drive(b) == Some(d))
 }
 
 /// A frame of a video (see `mpv::still`), opaque so the cache keeps it as JPEG. On the home disk
@@ -1091,5 +1104,28 @@ mod tests {
             let (still, tries) = rt.block_on(super::still_tries(&op, path, size, crate::loader::THUMB_SIDE));
             assert!(still.is_ok() && tries == 1, "{path}: {:?}, {tries} attempts", still.err());
         }
+    }
+
+    /// Audit of 9/12: on Windows a local folder's video (`\\?\C:\…`) is on the home disk
+    /// (`C:\…`); a network folder's is not. The comparison, on every system.
+    #[test]
+    fn same_drive_with_verbatim_paths() {
+        use super::same_drive;
+        assert!(same_drive(r"\\?\C:\Users\someone\Desktop\a.mkv", r"C:\Users\someone"));
+        assert!(same_drive(r"c:\Videos\a.mp4", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\?\D:\Videos\a.mp4", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\?\UNC\nas\Media\a.mkv", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\nas\Media\a.mkv", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\nas\Media\a.mkv", r"\\nas\Media"));
+    }
+
+    /// The same on Windows with the real home folder (runs only there: winvm).
+    #[cfg(windows)]
+    #[test]
+    fn home_disk_with_verbatim_paths() {
+        let home = std::env::home_dir().unwrap();
+        let local = format!(r"\\?\{}\a.mp4", home.display());
+        assert!(super::on_home_disk(std::path::Path::new(&local)), "{local}");
+        assert!(!super::on_home_disk(std::path::Path::new(r"\\?\UNC\nas\Media\a.mp4")));
     }
 }
