@@ -35,6 +35,12 @@ fn shown(path: &std::path::Path) -> bool {
     !crate::batch::writing(path) && (!path.is_file() || path.file_name().is_some_and(|n| crate::decode::is_media(&n.to_string_lossy())))
 }
 
+/// The path of the folder `dir` of this computer's source `base` (`/`, `C:\`, `\\server\share\`)
+/// as the watcher takes it.
+fn watch_path(base: &str, dir: &str) -> std::path::PathBuf {
+    std::iter::once(base).chain(dir.split('/').filter(|s| !s.is_empty())).collect()
+}
+
 /// The name of the phone's call that moves a file (`mtp.rs`, `move_into`), as `mtp::waiting` and
 /// `mtp::working` tell it: `across`, to its other storage, where the phone can take minutes,
 /// "move", busy and not stalled (`working`, `phone_stall_on`); inside one storage (into its
@@ -63,8 +69,7 @@ impl App {
         if !here {
             return;
         }
-        let path: std::path::PathBuf =
-            std::iter::once(self.base.as_str()).chain(self.dir.split('/').filter(|s| !s.is_empty())).collect();
+        let path = watch_path(&self.base, &self.dir);
         match watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
             Ok(()) => self.watched = Some(path),
             Err(e) => log!("watch {path:?}: ERROR {e}"),
@@ -229,6 +234,25 @@ mod tests {
         let (line, text) = super::removed_texts(&crate::i18n::I18n::new("en"), "DCIM/a_b*.jpg");
         assert_eq!(line, "a_b*.jpg was removed from the device.");
         assert_eq!(text, format!("**{}** was removed from the device.", crate::save_dialogs::md("a_b*.jpg")));
+    }
+
+    /// A folder of a network share opened on Windows (`\\?\UNC\server\share\…` once made
+    /// canonical) is shown, titled and watched as Windows writes it, `\\server\share\…`: as
+    /// `UNC\server\share\…` the title was wrong and the watcher found no such path (log of 9/12).
+    #[test]
+    fn a_network_share_shown_and_watched_as_windows_writes_it() {
+        let base = crate::source::shown_path(r"\\?\UNC\nas\Media\").to_string();
+        assert_eq!(base, r"\\nas\Media\");
+        let folder = crate::navigation::shown(&base, "Film/Old/");
+        assert_eq!(crate::navigation::window_title(None, None, &folder), r"\\nas\Media\Film\Old\ - EyeCanSee");
+        let watched = super::watch_path(&base, "Film/Old/");
+        assert!(watched.to_string_lossy().starts_with(r"\\nas\Media\"), "{watched:?}");
+        #[cfg(windows)]
+        assert_eq!(watched, std::path::Path::new(r"\\nas\Media\Film\Old"));
+        // A disk of this computer as before.
+        assert_eq!(crate::source::shown_path(r"\\?\C:\").to_string(), r"C:\");
+        assert_eq!(crate::source::shown_path("/").to_string(), "/");
+        assert_eq!(super::watch_path("/", "home/me/"), std::path::Path::new("/home/me"));
     }
 
     #[test]

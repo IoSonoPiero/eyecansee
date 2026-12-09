@@ -123,15 +123,10 @@ fn uri_list(files: &[PathBuf]) -> String {
 
 /// `path` as Windows programs read it in `CF_HDROP`: backslashes, and no `\\?\` in front
 /// (`Store::local_file` gives it; File Explorer copied without it, 2/12), a network share's
-/// `\\?\UNC\` back to `\\`.
+/// `\\?\UNC\` back to `\\` (`source::shown_path`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn hdrop_path(path: &str) -> String {
-    let path = path.replace('/', "\\");
-    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{share}")
-    } else {
-        path.strip_prefix(r"\\?\").map_or_else(|| path.clone(), str::to_string)
-    }
+    crate::source::shown_path(&path.replace('/', "\\")).into_owned()
 }
 
 /// The `CF_HDROP` block of `paths`: a `DROPFILES` (where the list starts, no point, wide

@@ -180,14 +180,19 @@ fn local(path: &Path) -> Result<Source, Error> {
     let op = Operator::new(services::Fs::default().root(&root.to_string_lossy()))
         .map_err(|e| ("error-source", e.to_string()))?;
     // ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
-    let base = shown_path(&root.to_string_lossy()).to_string();
+    let base = shown_path(&root.to_string_lossy()).into_owned();
     Ok(Source { op: Store::Dal(op), base, dir, start, home: false })
 }
 
-/// A path as it is shown: without the "\\?\" Windows puts before a path made canonical (the
-/// operations keep it: it lets them reach paths over 260 characters).
-pub fn shown_path(path: &str) -> &str {
-    path.trim_start_matches(r"\\?\")
+/// A path as it is shown, as Windows programs write it: without the "\\?\" Windows puts before a
+/// path made canonical, a network share's "\\?\UNC\server\share\" as "\\server\share\" (the
+/// operations keep the long form: it lets them reach paths over 260 characters). Shown as
+/// "UNC\server\share\", a share's folders had that title and were not watched (9/12).
+pub fn shown_path(path: &str) -> std::borrow::Cow<'_, str> {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => path.trim_start_matches(r"\\?\").into(),
+    }
 }
 
 #[cfg(test)]
