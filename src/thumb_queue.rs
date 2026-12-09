@@ -41,6 +41,10 @@ pub(crate) struct ThumbQueue {
     /// Videos of this generation whose preview is being searched, by position in `files`: not
     /// taken again meanwhile when a new queue puts them back (Windows log of 9/12).
     previewing: HashSet<usize>,
+    /// Slow videos of this generation being made (`make_slow`), by position in `files`: not taken
+    /// again meanwhile, nor put back among those waiting, when a new queue puts them back (audit
+    /// of 9/12: one made twice held one of the two SLOW places for about 40 s).
+    making: HashSet<usize>,
     /// A worker waits for a SLOW place for the slow videos (`idle`): only one, so a place asked
     /// for by the viewer meanwhile is not put behind every worker of the folder. Kept by the
     /// queues after it: it belongs to the worker, not to a queue.
@@ -60,9 +64,10 @@ impl ThumbQueue {
         let same = self.generation == generation;
         let asked = first || (same && self.asked);
         let previewing = if same { std::mem::take(&mut self.previewing) } else { HashSet::new() };
+        let making = if same { std::mem::take(&mut self.making) } else { HashSet::new() };
         let slow_waiter = self.slow_waiter;
         let taken = if same { self.taken } else { 0 };
-        *self = ThumbQueue { generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, slow_waiter };
+        *self = ThumbQueue { generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, making, slow_waiter };
     }
 
     /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
@@ -78,7 +83,7 @@ impl ThumbQueue {
         let (generation, at) = (self.generation, self.taken);
         let item = loop {
             let i = self.items.pop_front()?;
-            if !self.previewing.contains(&i) {
+            if !self.previewing.contains(&i) && !self.making.contains(&i) {
                 break self.files.get(i).map(|f| (i, f.clone()));
             }
         };
@@ -91,20 +96,35 @@ impl ThumbQueue {
         item.map(|item| (generation, at, item))
     }
 
-    /// The video at `index` of a slow disk, taken `at`, waits for the slow videos' turn (not for
-    /// a queue of another generation). Whether pictures are still queued before it.
+    /// The video at `index` of a slow disk, taken `at`, its preview searched and not found, waits
+    /// for the slow videos' turn (not for a queue of another generation). Out of `previewing` here,
+    /// not before: in between a new queue took it again, and it was made twice. Not if it is already
+    /// waiting or being made. Whether pictures are still queued before it.
     fn wait_slow(&mut self, generation: u64, at: usize, index: usize, file: File) -> bool {
         if self.generation == generation {
-            self.slow.insert(at, (index, file));
+            self.previewing.remove(&index);
+            if !self.making.contains(&index) && !self.slow.values().any(|(i, _)| *i == index) {
+                self.slow.insert(at, (index, file));
+            }
         }
         !self.items.is_empty()
     }
 
     /// The first slow video waiting, with its generation; none for a closed queue (its loader
     /// dropped): nothing more is made for it.
+    /// It is then being made (`making`) until `slow_made`.
     fn next_slow(&mut self) -> Option<(u64, (usize, File))> {
         let generation = self.generation;
-        if self.closed { None } else { self.slow.pop_first().map(|(_, item)| (generation, item)) }
+        let (_, item) = if self.closed { None } else { self.slow.pop_first() }?;
+        self.making.insert(item.0);
+        Some((generation, item))
+    }
+
+    /// The slow video at `index` was made (or not).
+    fn slow_made(&mut self, generation: u64, index: usize) {
+        if self.generation == generation {
+            self.making.remove(&index);
+        }
     }
 
     /// The preview of the video at `index` was searched (found or not).
@@ -153,7 +173,11 @@ pub(crate) async fn thumb_worker(
             None if decode::is_played(&file.path) => (preview(&op, &base, &file).await, "the preview inside the video"),
             found => (found, "from the cache"),
         };
-        queue.lock().unwrap().previewed(generation, index);
+        // A slow video leaves `previewing` when it waits for its turn (`wait_slow`).
+        let slow = found.is_none() && slow_video(&op, &file.path);
+        if !slow {
+            queue.lock().unwrap().previewed(generation, index);
+        }
         let sent = match found {
             Some(img) => {
                 log!("thumbnail {index} {:?}: {how}, in {:.2} s", file.path, start.elapsed().as_secs_f64());
@@ -161,7 +185,7 @@ pub(crate) async fn thumb_worker(
             }
             // Made after the pictures still queued: a phone video is copied whole first (8.8 s for
             // one on a POCO X6 Pro, Windows), and every photo waited behind it (2026-11-08).
-            None if slow_video(&op, &file.path) => {
+            None if slow => {
                 log!("thumbnail {index} {:?}: waits for the slow videos' turn", file.path);
                 let pictures_left = queue.lock().unwrap().wait_slow(generation, at, index, file);
                 pictures_left || make_slow(&op, &base, &queue, &send, None).await
@@ -236,6 +260,7 @@ async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &imp
         log!("thumbnail {index} {path:?}: slow video started");
         let made = generate(op, base, file, || true).await;
         done(index, &path, start, &made);
+        queue.lock().unwrap().slow_made(generation, index);
         if !send(generation, index, made) {
             return false;
         }
@@ -1017,5 +1042,42 @@ pub(super) mod tests {
         }
         let waiting: Vec<usize> = q.slow.values().map(|(i, _)| *i).collect();
         assert_eq!(waiting, [0, 1, 2, 3], "a video lost among the slow ones waiting, or out of order");
+    }
+
+    /// Audit of 9/12: a slow video being made (about 40 s) was taken again by a queue written
+    /// meanwhile, as the grid still waited for it, and made a second time, holding one of the two
+    /// SLOW places. Nor is it put back among those waiting by a worker that took it before. Once
+    /// made, a queue after puts it back as before.
+    #[test]
+    fn a_video_being_made_is_not_made_again() {
+        let file = |path: &str| File { path: path.into(), size: 10, modified: String::new() };
+        let files = || vec![file("a.mp4"), file("b.png")];
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0, 1], files);
+        let (generation, at, (index, video)) = q.take().unwrap();
+        q.wait_slow(generation, at, index, video.clone());
+        assert_eq!(q.next_slow().map(|n| (n.0, n.1.0)), Some((1, 0)));
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(1), "the video taken again while it is made");
+        q.wait_slow(generation, at + 5, index, video.clone());
+        assert!(q.slow.is_empty(), "the video put back among those waiting while it is made");
+        q.slow_made(1, 0);
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0));
+    }
+
+    /// A slow video found without a preview leaves `previewing` as it starts waiting, in one step:
+    /// a queue written after it puts it back once (`slow` is emptied by a rewrite), not twice.
+    #[test]
+    fn a_slow_video_waiting_is_in_the_queue_once() {
+        let files = || vec![File { path: "a.mp4".into(), size: 10, modified: String::new() }];
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0], files);
+        let (generation, at, (index, video)) = q.take().unwrap();
+        q.wait_slow(generation, at, index, video.clone());
+        q.wait_slow(generation, at + 1, index, video);
+        assert_eq!(q.slow.len(), 1, "the same video waiting twice");
+        q.replace(1, vec![0], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0), "the video waiting lost by a rewrite");
     }
 }
