@@ -18,7 +18,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 - Sigma X3F files (Foveon sensors) do not open.
 - Phase One P40+ files open at full size only where ImageMagick can read them (the Fedora package); in the AppImage and the Flatpak they show their small preview.
 - Sony DSC-F828 files (SRF) open with a strong cyan cast: the camera has a four-colour sensor.
-- **Copying an image to the clipboard**: in an X11 session an image larger than about 16 MB (as PNG) cannot go on the clipboard, and EyeCanSee says so; save it with **Save as…** and open the file in the other program. On Wayland and on Windows there is no such limit. On Linux the image stays on the clipboard after EyeCanSee is closed only if the desktop keeps a copy of it (GNOME does).
+- **Copying an image to the clipboard**: in an X11 session an image larger than about 16 MB (as PNG) cannot go on the clipboard, and EyeCanSee says so; save it with **Save as…** and open the file in the other program. On Wayland and on Windows there is no such limit. On Linux the image stays on the clipboard after EyeCanSee is closed only if the desktop keeps a copy of it (GNOME does). On Wayland the image goes on the clipboard only while the EyeCanSee window is in front. Wait for **Image copied** in the status bar before switching to the other program: if you switch earlier, you paste there what was already on the clipboard, and the image arrives only when you come back to EyeCanSee, in place of anything you copied in the meantime.
 
 ## Browsing
 
