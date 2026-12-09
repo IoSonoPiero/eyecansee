@@ -31,24 +31,33 @@ pub(crate) struct Seen {
     check: Option<Check>,
 }
 
-/// An address as remembered: a `file://` one as its path, `\` as `/`, without the last `/`.
-pub(crate) fn key(address: &str) -> String {
+/// An address as remembered: a `file://` one as its path, `\` as `/`, without the last `/`; on
+/// Windows (`windows`) in small letters, as Windows reads it (`network::share_key`: `y:\film` is
+/// `Y:\Film\`), on Linux as it is (capitals count).
+pub(crate) fn key(address: &str, windows: bool) -> String {
     let a = address.trim();
     let path = url::Url::parse(a).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok());
     let a = path.map_or_else(|| a.to_string(), |p| p.to_string_lossy().into_owned());
-    a.replace('\\', "/").trim_end_matches('/').to_string()
+    let a = a.replace('\\', "/").trim_end_matches('/').to_string();
+    if windows { a.to_lowercase() } else { a }
 }
 
 /// The folder of the place `base` that `address` names by its text, as the listings know it
 /// ("Film/" for `Y:\Film` on `Y:\`, "" for its root); `None` outside it.
-pub(crate) fn dir_in(base: &str, address: &str) -> Option<String> {
-    let address = key(address);
-    let rest = address.strip_prefix(&key(base))?;
+pub(crate) fn dir_in(base: &str, address: &str, windows: bool) -> Option<String> {
+    let address = key(address, windows);
+    let rest = address.strip_prefix(&key(base, windows))?;
     if !rest.is_empty() && !rest.starts_with('/') {
         return None;
     }
     let rest = rest.trim_start_matches('/');
     Some(if rest.is_empty() { String::new() } else { format!("{rest}/") })
+}
+
+/// Of the folders `dirs` with a listing, the one `dir` names (`dir_in`), with its own capitals;
+/// on Windows (`windows`) whatever capitals `dir` has.
+pub(crate) fn pick_dir<'a>(mut dirs: impl Iterator<Item = &'a str>, dir: &str, windows: bool) -> Option<String> {
+    dirs.find(|d| if windows { d.to_lowercase() == dir.to_lowercase() } else { *d == dir }).map(String::from)
 }
 
 /// Whether the folder `path` is found gone, the one above it found there: its share answered
@@ -80,11 +89,12 @@ impl App {
             return None;
         }
         let seen = &self.network_folders.seen;
-        let asked = seen.asked.get(&key(address)).cloned().filter(|(b, d)| self.listing_seen(b, d));
+        let windows = cfg!(windows);
+        let asked = seen.asked.get(&key(address, windows)).cloned().filter(|(b, d)| self.listing_seen(b, d));
         let current = Some(self.base.as_str()).filter(|b| !b.is_empty());
         let by_text = || {
             let bases = seen.stores.keys().map(String::as_str).chain(current);
-            let found = bases.filter_map(|b| Some((b.to_string(), dir_in(b, address)?))).filter(|(b, d)| self.listing_seen(b, d));
+            let found = bases.filter_map(|b| Some((b.to_string(), pick_dir(self.dirs_seen(b), &dir_in(b, address, windows)?, windows)?)));
             found.max_by_key(|(b, _)| b.len())
         };
         let (base, dir) = asked.or_else(by_text)?;
@@ -93,6 +103,13 @@ impl App {
             false => seen.stores.get(&base)?.clone(),
         };
         Some(Source { op, base, dir, start: None, home: false })
+    }
+
+    /// The folders of `base` with a listing to show: kept, or of the place open.
+    fn dirs_seen<'a>(&'a self, base: &'a str) -> impl Iterator<Item = &'a str> {
+        let kept = self.network_folders.seen.listings.keys().filter(move |(b, _)| b == base).map(|(_, d)| d.as_str());
+        let open = self.listings.iter().filter(move |(_, l)| base == self.base && l.is_ok()).map(|(d, _)| d.as_str());
+        kept.chain(open)
     }
 
     /// Whether the folder `dir` of `base` has a listing to show: kept, or of the place open.
@@ -108,7 +125,7 @@ impl App {
             return;
         }
         let seen = &mut self.network_folders.seen;
-        seen.asked.insert(key(address), (s.base.clone(), s.dir.clone()));
+        seen.asked.insert(key(address, cfg!(windows)), (s.base.clone(), s.dir.clone()));
         seen.stores.insert(s.base.clone(), s.op.clone());
     }
 
@@ -226,17 +243,35 @@ mod tests {
 
     #[test]
     fn addresses_by_their_text() {
-        assert_eq!(super::key(r" Y:\Film\ "), "Y:/Film");
-        assert_eq!(super::key("file:///mnt/nas-prova/foto/"), "/mnt/nas-prova/foto");
-        assert_eq!(super::dir_in(r"Y:\", r"Y:\"), Some(String::new()));
-        assert_eq!(super::dir_in(r"Y:\", "Y:"), Some(String::new()));
-        assert_eq!(super::dir_in(r"Y:\", r"Y:\Film"), Some("Film/".into()));
-        assert_eq!(super::dir_in(r"\\nas-prova\foto\", r"\\nas-prova\foto\Film\2024\"), Some("Film/2024/".into()));
-        assert_eq!(super::dir_in("/", "/mnt/nas-prova/foto/"), Some("mnt/nas-prova/foto/".into()));
-        assert_eq!(super::dir_in("/", "file:///mnt/nas-prova/"), Some("mnt/nas-prova/".into()));
-        assert_eq!(super::dir_in(r"Y:\", r"Z:\Film"), None);
-        assert_eq!(super::dir_in(r"\\nas-prova\foto\", r"\\nas-prova\fotografie"), None);
-        assert_eq!(super::dir_in("/", "mnt/relative"), None);
+        assert_eq!(super::key(r" Y:\Film\ ", false), "Y:/Film");
+        assert_eq!(super::key("file:///mnt/nas-prova/foto/", false), "/mnt/nas-prova/foto");
+        assert_eq!(super::dir_in(r"Y:\", r"Y:\", false), Some(String::new()));
+        assert_eq!(super::dir_in(r"Y:\", "Y:", false), Some(String::new()));
+        assert_eq!(super::dir_in(r"Y:\", r"Y:\Film", false), Some("Film/".into()));
+        assert_eq!(super::dir_in(r"\\nas-prova\foto\", r"\\nas-prova\foto\Film\2024\", false), Some("Film/2024/".into()));
+        assert_eq!(super::dir_in("/", "/mnt/nas-prova/foto/", false), Some("mnt/nas-prova/foto/".into()));
+        assert_eq!(super::dir_in("/", "file:///mnt/nas-prova/", false), Some("mnt/nas-prova/".into()));
+        assert_eq!(super::dir_in(r"Y:\", r"Z:\Film", false), None);
+        assert_eq!(super::dir_in(r"\\nas-prova\foto\", r"\\nas-prova\fotografie", false), None);
+        assert_eq!(super::dir_in("/", "mnt/relative", false), None);
+    }
+
+    /// Point 5 of 9/12: on Windows a place is the same with other capitals or other separators, as
+    /// Windows reads it (`network::share_key`); on Linux capitals count.
+    #[test]
+    fn addresses_as_windows_reads_them() {
+        let same = |a: &str, b: &str, windows| super::key(a, windows) == super::key(b, windows);
+        assert!(same(r"y:\film", r"Y:\Film\", true));
+        assert!(same("//nas-prova/foto/Film", r"\\nas-prova\foto\Film\", true));
+        assert!(same(r"\\NAS-PROVA\Foto\film", r"\\nas-prova\foto\Film", true));
+        assert!(!same("/mnt/NAS-prova/foto", "/mnt/nas-prova/foto", false));
+        let dir = super::dir_in(r"Y:\", r"y:\FILM\2024", true).expect("not on Y:");
+        let dirs = ["Film/", "Film/2024/", ""];
+        assert_eq!(super::pick_dir(dirs.into_iter(), &dir, true), Some("Film/2024/".into()));
+        let dir = super::dir_in(r"\\nas-prova\foto\", "//NAS-prova/FOTO/film", true).expect("not on the share");
+        assert_eq!(super::pick_dir(dirs.into_iter(), &dir, true), Some("Film/".into()));
+        let dir = super::dir_in("/", "/mnt/nas-prova/FILM", false).expect("not on /");
+        assert_eq!(super::pick_dir(["mnt/nas-prova/Film/"].into_iter(), &dir, false), None);
     }
 
     /// A share entered again: the app, the share's folder (as the app names it), its address, the
