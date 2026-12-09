@@ -409,11 +409,7 @@ impl App {
         match confirm::yes_no(ctx, "delete", ask, yes, !reading, no, keys, safe) {
             Some(true) => {
                 self.stop_delete_check();
-                if let Some(loader) = &self.loader {
-                    log!("delete confirmed: {} items", paths.len());
-                    self.deleting.left += paths.len();
-                    loader.delete(paths, how);
-                }
+                self.start_delete(paths, how);
                 self.marked.clear();
                 self.delete_confirm = None;
             }
@@ -423,6 +419,16 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// The deletion confirmed: on its way in the background, counted in the status bar; on a
+    /// share of the network, waited for `share_wait::GIVE_UP` (`wait_for_deletion`).
+    pub(crate) fn start_delete(&mut self, paths: Vec<String>, how: source::Deletion) {
+        let Some(loader) = &self.loader else { return };
+        log!("delete confirmed: {} items", paths.len());
+        self.deleting.left += paths.len();
+        loader.delete(paths.clone(), how);
+        self.wait_for_deletion(paths);
     }
 
     /// The text of the deletion window: what happens, and the warning about the folders if needed.

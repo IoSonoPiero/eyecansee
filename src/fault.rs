@@ -314,6 +314,16 @@ pub(crate) fn gone(detail: &str) -> bool {
     matches!(recognise(detail), Some((Kind::NotFound, _)))
 }
 
+/// Whether an error of a file of a share of the network says the share is out of reach, by the
+/// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
+/// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
+/// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH).
+/// Also as the `trash` crate gives it on Windows, HRESULT 0x80070035 (`of_hresult`).
+pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
+    let codes: &[i32] = if windows { &[53] } else { &[100, 101, 112, 113] };
+    os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && detail.contains("(0x80070035)"))
+}
+
 /// N in "(os error N)".
 fn os_code(text: &str) -> Option<i32> {
     let (_, after) = text.rsplit_once("(os error ")?;
@@ -1280,5 +1290,21 @@ mod tests {
         assert_eq!(text, "Impossibile salvare i server.\n(cifratura non riuscita)");
         let parts = bar_parts(&text);
         assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
+    }
+
+    /// Defects 4 and 5 of winvm (9/12): a NAS switched off answers on Windows "not found" with
+    /// ERROR_BAD_NETPATH (53): the share out of reach, not the file gone. On Linux 53 is another
+    /// error; there the network down or no route to the computer.
+    #[test]
+    fn a_share_out_of_reach_is_recognised_by_its_code() {
+        let off = "NotFound (permanent) at read, context: { service: fs, path: foto/a.jpg } => The network path was not found. (os error 53)";
+        assert!(super::unreached(true, off) && !super::unreached(false, off));
+        let trash = r#"Error during a `trash` operation: Os { code: -2147024843, description: "windows error: Impossibile trovare il percorso di rete. (0x80070035)" }"#;
+        assert!(super::unreached(true, trash) && !super::unreached(false, trash));
+        let linux = "Unexpected (permanent) at read => No route to host (os error 113)";
+        assert!(super::unreached(false, linux) && !super::unreached(true, linux));
+        for gone in ["NotFound (permanent) at read => No such file or directory (os error 2)", "NotFound (permanent) at read", "(os error 3)"] {
+            assert!(!super::unreached(true, gone) && !super::unreached(false, gone), "{gone}");
+        }
     }
 }

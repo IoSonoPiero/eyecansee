@@ -18,11 +18,14 @@ use crate::listing::Arrival;
 mod read;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
-/// once they are all told (`relist`, `App::relist_deleted`).
+/// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
+/// deletion waited for and those given up (`share_wait`).
 #[derive(Default)]
 pub(crate) struct Deleting {
     pub(crate) left: usize,
     relist: std::collections::BTreeSet<String>,
+    pub(crate) wait: Option<crate::share_wait::DeletionWait>,
+    pub(crate) late: crate::share_wait::Late,
 }
 
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
@@ -318,8 +321,13 @@ impl App {
         if done.is_empty() {
             return;
         }
-        // An emptied trash going away comes as one more: never below zero.
-        self.deleting.left = self.deleting.left.saturating_sub(done.len());
+        // An emptied trash going away comes as one more: never below zero. The late answers of a
+        // deletion given up are not counted (`share_wait`).
+        let late = done.iter().filter(|(path, _)| self.came_late(path, true)).count();
+        self.deleting.left = self.deleting.left.saturating_sub(done.len() - late);
+        if late < done.len() {
+            self.deletion_answered();
+        }
         let items: Vec<(String, bool)> = done.iter().map(|(path, how)| (path.clone(), *how == source::Deletion::TrashFolder)).collect();
         self.remove_items(&items);
         for (path, _) in done {
@@ -353,9 +361,19 @@ impl App {
             (path, how, Ok(())) => self.on_deleted_ok(vec![(path, how)]),
             (path, _, Err((id, detail))) => {
                 log!("delete {path:?}: ERROR {id} {detail}");
-                // The loader stops at the first error: the others will not come.
-                self.deleting.left = 0;
-                self.relist_deleted();
+                // The loader stops at the first error: the others will not come. That of a
+                // deletion given up (`share_wait`) is not of the one under way.
+                if !self.came_late(&path, false) {
+                    self.deleting.left = 0;
+                    self.deletion_answered();
+                    self.relist_deleted();
+                }
+                // A share of the network out of reach (on Windows "not found"): not the file gone.
+                let folder = source::parent(&path);
+                if crate::fault::unreached(cfg!(windows), &detail) && self.on_network_share(&folder) {
+                    self.error = Some(self.i18n.error(source::NETWORK_UNREACHED, &self.display(&folder)));
+                    return;
+                }
                 // Gone already (deleted by another program, and the watcher did not tell, #207):
                 // said with its name, and its folder read again, which takes it from the grid.
                 if crate::fault::gone(&detail) {
