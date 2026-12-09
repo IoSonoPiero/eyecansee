@@ -78,13 +78,15 @@ pub(crate) struct NetworkReread {
     /// The listing on its way is the timed reading's, or the one of coming back to the folder:
     /// if it cannot reach the share, the grid stays (`App::network_listed`).
     quiet: bool,
+    /// The last reading reached the share (`soon`).
+    reached: bool,
 }
 
 impl NetworkReread {
     /// For a folder just opened, its listing on its way (`reading`) or already there.
     pub(crate) fn new(reading: bool, now: Instant) -> Self {
         let next = (!reading).then(|| now + network_wait(Duration::ZERO));
-        NetworkReread { asked: reading.then_some(now), next, took: Duration::ZERO, quiet: false }
+        NetworkReread { asked: reading.then_some(now), next, took: Duration::ZERO, quiet: false, reached: true }
     }
 
     /// A listing of the folder arrived at `now`, also one asked by someone else (F5, the watcher).
@@ -93,15 +95,29 @@ impl NetworkReread {
             self.took = now.saturating_duration_since(asked);
         }
         self.next = Some(now + network_wait(self.took));
-        self.quiet = false;
+        (self.quiet, self.reached) = (false, true);
     }
 
     /// The timed reading, or the one of coming back, did not reach the share at `now`: tried again
     /// at the next turn, which keeps the wait of the last reading that reached it (a server that
     /// takes 20 s to answer "not there" put it 200 s away).
     pub(crate) fn missed(&mut self, now: Instant) {
-        (self.asked, self.quiet) = (None, false);
+        (self.asked, self.quiet, self.reached) = (None, false, false);
         self.next = Some(now + network_wait(self.took));
+    }
+
+    /// A read found a file of the folder gone (`App::notice_gone`): its turn comes at `now`, unless
+    /// a listing is on its way, which tells, or the last reading did not reach the share: then at
+    /// its turn, not one reading after another for each thumbnail of a NAS switched off. `true`
+    /// when brought forward.
+    pub(crate) fn soon(&mut self, now: Instant) -> bool {
+        match &mut self.next {
+            Some(next) if self.reached => {
+                *next = (*next).min(now);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// At `now`, with a listing of the folder on its way (`reading`) or not, EyeCanSee's window
@@ -250,7 +266,10 @@ impl App {
     /// A read found a file of the open folder gone (deleted on the phone itself, say): the folder
     /// is read again, which drops it from the grid; if it was the file in the viewer, the viewer
     /// closes (no playing on with the next one); the status bar and a message
-    /// say so. Phones send no events: this is how the app finds out.
+    /// say so. Phones send no events: this is how the app finds out. On a share of the network
+    /// the file may only be out of reach, the NAS not answering: the timed reading comes at once,
+    /// which keeps grid and viewer if it does not reach the share, and drops the file if it does,
+    /// without a message (Piero, 9/12).
     pub(crate) fn notice_gone(&mut self, ctx: &egui::Context) {
         // The note goes away by itself a while after the message is closed.
         if let Some(until) = self.note_until {
@@ -268,6 +287,15 @@ impl App {
         // A read found it gone, and the folder is not being read again already.
         let Some(path) = gone.iter().find(|p| l.files.iter().any(|f| f.path == **p)) else { return };
         if self.relisting.contains(&self.dir) {
+            return;
+        }
+        // A folder of a network share (`on_network_share`, asked when it was opened: asked now, its
+        // `canonicalize` would wait on the share that does not answer).
+        if let Some(n) = &mut self.network_reread {
+            log!("gone or out of reach on a network share: {path:?}");
+            if n.soon(Instant::now()) {
+                ctx.request_repaint();
+            }
             return;
         }
         log!("gone from the device: {path:?}");
@@ -462,6 +490,26 @@ mod tests {
         assert_eq!(n.turn(t0 + s(26.4), false, true), Turn::Wait(s(4.0)));
     }
 
+    /// A file found gone brings the timed reading forward (Piero, 9/12), not while a listing is on
+    /// its way, nor after a reading that did not reach the share: a NAS switched off would be read
+    /// again for each thumbnail that fails.
+    #[test]
+    fn a_file_gone_brings_the_timed_reading_forward() {
+        use super::{NetworkReread, Turn};
+        let (s, t0) = (Duration::from_secs_f64, Instant::now());
+        let mut n = NetworkReread::new(false, t0);
+        assert!(n.soon(t0 + s(1.0)));
+        assert_eq!(n.turn(t0 + s(1.0), false, true), Turn::Read);
+        assert!(!n.soon(t0 + s(1.5)), "brought forward with its reading on its way");
+        n.missed(t0 + s(2.0));
+        assert!(!n.soon(t0 + s(3.0)), "brought forward after a reading that missed");
+        assert_eq!(n.turn(t0 + s(3.0), false, true), Turn::Wait(s(4.0)));
+        assert_eq!(n.turn(t0 + s(7.0), false, true), Turn::Read);
+        n.listed(t0 + s(7.2));
+        assert!(n.soon(t0 + s(8.0)), "the share reached again: brought forward");
+        assert_eq!(n.turn(t0 + s(8.0), false, true), Turn::Read);
+    }
+
     /// Coming back to a folder read before: read again on this computer and on a share of the
     /// network, also one GNOME opened (gvfs), which until 9/12 kept the list of before until F5;
     /// not on a phone (also through gvfs) nor on a server.
@@ -599,8 +647,8 @@ mod tests {
     }
 
     /// Coming back to a folder of a NAS that cannot be reached: the grid read before stays. Only a
-    /// subfolder in it: a thumbnail asked again on coming back finds its file gone and reads the
-    /// folder again by itself (`notice_gone`), which is not this reading.
+    /// subfolder in it: a thumbnail asked again on coming back comes from the cache, or finds its
+    /// file gone (`a_file_gone_on_a_network_share_out_of_reach_keeps_grid_and_viewer`).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_network_folder_not_found_on_coming_back_stays() {
@@ -623,6 +671,79 @@ mod tests {
         h.until(|a| a.listing_pending.is_empty(), "the reading of coming back");
         assert!(matches!(h.app.listings.get(&top), Some(Ok(l)) if l.dirs.len() == 1), "the grid read before not kept");
         std::fs::rename(&away, &dir).unwrap();
+    }
+
+    /// The timed reading set an hour away: a reading that comes back sets it near (`read_again`).
+    fn far(h: &mut crate::audit_family_1::Harness) {
+        h.until(|app| app.listing_pending.is_empty(), "no reading on its way");
+        h.app.network_reread = Some(super::NetworkReread::new(false, Instant::now() + Duration::from_secs(3600)));
+    }
+
+    /// A reading of the folder came back after `far`.
+    fn read_again(app: &crate::App) -> bool {
+        app.listing_pending.is_empty() && app.network_reread.as_ref().is_some_and(|n| n.next.is_some_and(|t| t < Instant::now() + Duration::from_secs(600)))
+    }
+
+    /// Piero, 9/12: a thumbnail or the viewer's image of a NAS that does not answer finds its file
+    /// "not found": the folder is read again as at the timed reading, which keeps grid and viewer
+    /// when it does not reach the share, without «… was removed» (it emptied the grid and closed
+    /// the viewer).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_file_gone_on_a_network_share_out_of_reach_keeps_grid_and_viewer() {
+        if crate::audit_family_1::own_folder("watch::tests::a_file_gone_on_a_network_share_out_of_reach_keeps_grid_and_viewer") {
+            return;
+        }
+        let (mut h, dir) = network_folder("nas-gone-away", &["a.png", "b.png"]);
+        h.app.viewing = Some(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        far(&mut h);
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        crate::source::mark_gone(h.app.files()[0].path.clone());
+        h.until(read_again, "the folder read again");
+        assert_eq!((h.app.files().len(), h.app.viewing), (2, Some(0)), "the grid or the viewer changed");
+        assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+        std::fs::rename(&away, &dir).unwrap();
+    }
+
+    /// The NAS answers and the file is really gone: the grid drops it, the viewer goes to the file
+    /// that took its place, as at the timed reading, without a message.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_file_gone_on_a_network_share_that_answers_leaves_the_grid() {
+        if crate::audit_family_1::own_folder("watch::tests::a_file_gone_on_a_network_share_that_answers_leaves_the_grid") {
+            return;
+        }
+        let (mut h, dir) = network_folder("nas-gone-really", &["a.png", "b.png"]);
+        h.app.viewing = Some(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        far(&mut h);
+        std::fs::remove_file(dir.join("a.png")).unwrap();
+        crate::source::mark_gone(h.app.files()[0].path.clone());
+        h.until(read_again, "the folder read again");
+        assert_eq!((h.app.files().len(), h.app.viewing), (1, Some(0)), "the file gone still in the grid, or the viewer closed");
+        assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+    }
+
+    /// A file gone from a folder of this computer: as before, the viewer closes and a message says so.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_file_gone_on_this_computer_is_told() {
+        if crate::audit_family_1::own_folder("watch::tests::a_file_gone_on_this_computer_is_told") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("gone-here", &["a.png", "b.png"]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|a| a.listing_pending.is_empty() && a.files().len() == 2, "listed");
+        // Its events would read the folder again before the read that finds the file gone.
+        h.app.watcher = None;
+        h.app.viewing = Some(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        std::fs::remove_file(dir.join("a.png")).unwrap();
+        crate::source::mark_gone(h.app.files()[0].path.clone());
+        h.until(|a| a.notice.is_some() && a.listing_pending.is_empty() && a.files().len() == 1, "the file gone told");
+        assert_eq!(h.app.viewing, None, "the viewer still open");
     }
 
     #[test]
