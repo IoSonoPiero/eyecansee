@@ -18,7 +18,6 @@ use crate::transform::Turn;
 /// Seconds the status bar says the image is copied, as the editor's copy.
 const NOTE_SECS: f64 = 4.0;
 
-#[derive(Default)]
 pub(crate) struct State {
     /// The number of the picture asked for the copy (`convert::ask`), until it comes.
     asked: Option<u64>,
@@ -31,6 +30,15 @@ pub(crate) struct State {
     /// The fingerprint of the last image EyeCanSee put on the clipboard (`copy_image::put`): a
     /// paste that gives it back is ours, not another program's (`clip_edit::own_image`).
     pub(crate) own: Option<u64>,
+    /// Whether that image is on the clipboard still, asked without reading it
+    /// (`copy_image::still_ours`; the tests put their own answer).
+    pub(crate) still: fn() -> bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { asked: None, busy: false, frame: false, offered: None, own: None, still: copy_image::still_ours }
+    }
 }
 
 impl App {
@@ -187,6 +195,14 @@ impl App {
             let print = self.copy_image.offered.take().unwrap_or_default();
             self.image_on_clipboard(ctx, print);
         }
+    }
+
+    /// The clipboard holds the image copied in the viewer still, known without reading it (#430,
+    /// C1-C3): it holds no copy of files as text then, and a paste of the files copied, or taking
+    /// them out of the copy, need not read it (eframe would read and decode the whole image on the
+    /// window's thread). Not known (X11): `false`, and the clipboard is read as before.
+    pub(crate) fn own_image_held(&self) -> bool {
+        self.copy_image.own.is_some() && (self.copy_image.still)()
     }
 
     /// The image `print` is on the clipboard: said for a few seconds.

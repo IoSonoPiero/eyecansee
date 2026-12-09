@@ -145,6 +145,42 @@ fn paste_into_a_folder_after_a_slow_read() {
     assert!(!dir.join("a (2).png").exists(), "pasted into the folder open too");
 }
 
+/// #430, C2-C3: the viewer's image still on the clipboard, known without reading it: Edit > Paste
+/// pastes the files copied without asking for the clipboard, so no image is read back and decoded
+/// on the window's thread (the window stopped; on Linux over ~134 MP arboard gave nothing and the
+/// paste did nothing). Taking a file out of the copy does not read it either. Once another copy
+/// has taken its place, the clipboard is read as before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_pasted_without_reading_the_image_back() {
+    if own_folder("copy_image_app::tests::files_pasted_without_reading_the_image_back") {
+        return;
+    }
+    let mut h = grid("copy-image-held", &["a.png", "b.png"]);
+    let asked = |h: &Harness| h.commands.contains(&egui::ViewportCommand::RequestPaste);
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    let a = h.app.files()[index(&h, "a.png")].path.clone();
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    back_to_grid(&mut h);
+    h.app.copy_image.still = || true;
+    h.app.act = Some(Act::TakeOut(a));
+    h.frame(Vec::new());
+    assert!(!asked(&h), "the clipboard read to take a file out");
+    assert_eq!(copied(&h).len(), 1, "a.png still in the copy");
+    // Another copy on the clipboard: read, as before (it gives nothing here: nothing pasted).
+    h.app.copy_image.still = || false;
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(asked(&h), "the clipboard not read with another copy there");
+    h.app.copy_image.still = || true;
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(!asked(&h), "the clipboard read to paste");
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "b.png pasted beside itself");
+}
+
 /// Piero, 9/12, (c): something copied in another program since (text, or an image not ours): the
 /// copy of files ends as before, marks and all, and Ctrl + V pastes nothing.
 #[test]

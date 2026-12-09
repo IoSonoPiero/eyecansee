@@ -11,7 +11,7 @@
 //! text. The selection is set on the queue's thread, where the focus and the serial are known: an
 //! image ready while another window has the keyboard waits for EyeCanSee's window to have it back.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use wayland_client::protocol::wl_callback::{self, WlCallback};
@@ -28,9 +28,15 @@ pub(crate) const PNG: &str = "image/png";
 /// the app last looked (`take`).
 static PENDING: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
 static SET: AtomicBool = AtomicBool::new(false);
+/// The number of our source that is the clipboard's selection now, 0 for none: set with it, back
+/// to 0 when another copy takes its place (its `cancelled`; an older source's, arriving after a
+/// newer one is set, changes nothing). Numbers from `NEXT`.
+static HELD: AtomicU64 = AtomicU64::new(0);
+static NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// The image of the clipboard source: what is written to each program that pastes it.
-pub(super) struct Image(Arc<[u8]>);
+/// The image of the clipboard source: what is written to each program that pastes it, and the
+/// source's number (`HELD`).
+pub(super) struct Image(Arc<[u8]>, u64);
 
 /// The image offered went on the clipboard: the app is told at its next frame.
 fn tell_set() {
@@ -43,6 +49,13 @@ fn tell_set() {
 /// Whether the image offered went on the clipboard since the last frame.
 pub(crate) fn take() -> bool {
     SET.swap(false, Ordering::SeqCst)
+}
+
+/// Whether the clipboard holds our image still, asked without reading it (#430, C3): no other
+/// copy, here or in another program, has taken its place since it was set. Only while the thread
+/// reading the queue runs: without it no `cancelled` would arrive.
+pub(crate) fn holds() -> bool {
+    HELD.load(Ordering::SeqCst) != 0 && ready()
 }
 
 /// Whether the image can be offered here: a Wayland window, its data device bound.
@@ -69,9 +82,11 @@ impl State {
         }
         let Some(png) = PENDING.lock().ok().and_then(|mut p| p.take()) else { return };
         let Some(b) = BOUND.get() else { return };
-        let source = b.manager.create_data_source(qh, Image(png));
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let source = b.manager.create_data_source(qh, Image(png, n));
         source.offer(PNG.into());
         b.device.set_selection(Some(&source), self.latest);
+        HELD.store(n, Ordering::SeqCst);
         log!("clipboard image: offered (serial {})", self.latest);
         tell_set();
     }
@@ -127,9 +142,9 @@ impl Dispatch<WlDataSource, Image> for State {
                     }
                 });
             }
-            // Another copy took its place, here or in another program (a paste of ours tells it by
-            // its fingerprint, `clip_edit::own_image`).
+            // Another copy took its place, here or in another program (`holds` says so from now).
             wl_data_source::Event::Cancelled => {
+                let _ = HELD.compare_exchange(data.1, 0, Ordering::SeqCst, Ordering::SeqCst);
                 log!("clipboard image: off the clipboard");
                 source.destroy();
             }

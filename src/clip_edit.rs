@@ -217,7 +217,12 @@ impl App {
         let Some(clip) = &self.clip else { return };
         log!("take out of the {}: {} of {}", if clip.cut { "cut" } else { "copy" }, paths.len(), clip.paths.len());
         let left = without(clip, paths, |p| self.display(p));
-        ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
+        // The viewer's image on the clipboard (#430): no copy's text there to write again.
+        if self.own_image_held() {
+            log!("take out: the viewer's image still on the clipboard, left as it is");
+        } else {
+            ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
+        }
         self.clip = left;
     }
 
@@ -236,7 +241,11 @@ impl App {
         let Some(clip) = self.clip.take() else { return };
         let n = clip.paths.len().to_string();
         log!("take everything out of the {}: {n}", if clip.cut { "cut" } else { "copy" });
-        ask_to_rewrite(ctx, clip.text, String::new());
+        if self.own_image_held() {
+            log!("take out: the viewer's image still on the clipboard, left as it is");
+        } else {
+            ask_to_rewrite(ctx, clip.text, String::new());
+        }
         let cut = if clip.cut { "yes" } else { "no" };
         self.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
         self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);

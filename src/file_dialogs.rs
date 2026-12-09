@@ -51,10 +51,15 @@ impl App {
     }
 
     /// Paste from a menu or the toolbar: as Ctrl+V, only while the clipboard still holds the copy
-    /// (#61). egui reads it and gives it as a paste in a later frame (`raw_input_hook`).
+    /// (#61). egui reads it and gives it as a paste in a later frame (`raw_input_hook`). With the
+    /// image copied in the viewer still there, the files, without reading it (#430, C1-C3).
     pub(crate) fn ask_paste(&mut self, ctx: &egui::Context, dir: Option<String>) {
         let dir = dir.unwrap_or_else(|| self.dir.clone());
-        if self.can_paste(&dir) {
+        // Not with a name being typed: the paste went to its field, as before.
+        if self.viewing.is_none() && self.rename.is_none() && self.new_folder.is_none() && self.own_image_held() {
+            log!("paste: the viewer's image still on the clipboard, the files without reading it");
+            self.paste(Some(dir));
+        } else if self.can_paste(&dir) {
             self.paste_to = Some((dir, std::time::Instant::now()));
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }

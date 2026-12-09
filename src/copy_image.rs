@@ -193,7 +193,10 @@ fn through_arboard(image: &RgbaImage, print: u64) -> Copied {
         held.as_mut().map_or(Err("no clipboard".to_string()), |c| c.set_image(data).map_err(|e| e.to_string()))
     });
     match r {
-        Ok(()) => Copied::Done(print),
+        Ok(()) => {
+            clipboard_number::remember();
+            Copied::Done(print)
+        }
         Err(e) => Copied::Not(Failure::Failed(e)),
     }
 }
@@ -202,6 +205,55 @@ fn through_arboard(image: &RgbaImage, print: u64) -> Copied {
 #[cfg(test)]
 fn through_arboard(_image: &RgbaImage, print: u64) -> Copied {
     Copied::Done(print)
+}
+
+/// Whether the clipboard holds the image put last still, known without reading it (#430, C3: eframe
+/// reads and decodes a whole PNG on the window's thread to paste it): on Wayland our own source not
+/// replaced since (`wayland_clip::holds`); on Windows the clipboard's number unchanged since the
+/// image went on it (`GetClipboardSequenceNumber`, one more for every change). Through X11 it is
+/// not known: `false`, and the clipboard is read as before.
+#[cfg(target_os = "linux")]
+pub(crate) fn still_ours() -> bool {
+    crate::drag_out::wayland_clip::holds()
+}
+
+#[cfg(windows)]
+pub(crate) fn still_ours() -> bool {
+    clipboard_number::holds()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn still_ours() -> bool {
+    false
+}
+
+/// The clipboard's number on Windows when arboard put the image on it.
+#[cfg(windows)]
+mod clipboard_number {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+
+    /// 0: none (Windows gives 0 when it cannot say).
+    static PUT: AtomicU32 = AtomicU32::new(0);
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn remember() {
+        // SAFETY: no arguments; it only reads the number of the window station.
+        PUT.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
+    }
+
+    pub(super) fn holds() -> bool {
+        let put = PUT.load(Ordering::SeqCst);
+        // SAFETY: as above.
+        put != 0 && put == unsafe { GetClipboardSequenceNumber() }
+    }
+}
+
+#[cfg(not(windows))]
+mod clipboard_number {
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn remember() {}
 }
 
 /// Pixels compared by `fingerprint`, spread over the image: enough to tell two images apart, few
