@@ -65,22 +65,28 @@ pub(crate) fn start(address: &str, handle: &tokio::runtime::Handle, ctx: &egui::
         if let Some(door) = &gate {
             wait_at(door);
         }
-        let opened = {
-            let _guard = handle.enter();
-            source::open(&address)
-        };
-        // Windows: whether its drive is of the network, asked here (`GetDriveTypeW` opens its
-        // root, which waits as the opening does), then known to `devices::on_network_now`.
-        #[cfg(windows)]
-        if let Ok(s) = &opened {
-            crate::devices::on_network(std::path::Path::new(&s.base));
-        }
+        let opened = open_here(&address, &handle);
         FLIGHT.lock().unwrap_or_else(PoisonError::into_inner).remove(&address);
         *slot.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(opened);
         slot.done.notify_all();
         ctx.request_repaint();
     });
     Job(job)
+}
+
+/// Opens `address` of this computer. On Windows, whether its drive is of the network is asked here
+/// too (`GetDriveTypeW` opens its root, which waits as the opening does), then known to
+/// `devices::on_network_now`, with the links on its disk (`win_root::network_here_now`).
+fn open_here(address: &str, handle: &tokio::runtime::Handle) -> Opened {
+    let opened = {
+        let _guard = handle.enter();
+        source::open(address)
+    };
+    #[cfg(windows)]
+    if let Ok(s) = &opened {
+        crate::devices::on_network(std::path::Path::new(&s.base));
+    }
+    opened
 }
 
 impl Job {
@@ -190,10 +196,7 @@ impl App {
             Some(mut p) => {
                 log!("start: {:?} behind {:?} still opening", home, p.address);
                 // At once, not left to wait in its turn: home is of this computer.
-                let opened = {
-                    let _guard = self.rt.enter();
-                    source::open(home)
-                };
+                let opened = open_here(home, self.rt.handle());
                 self.opened(ctx, home, false, opened);
                 p.quiet = !keep;
                 self.address = p.address.trim().to_string();

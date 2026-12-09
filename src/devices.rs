@@ -385,12 +385,17 @@ pub fn on_network(path: &Path) -> bool {
 /// `on_network` asked from the window, without asking Windows: `GetDriveTypeW` opens the root, and
 /// on a share that does not answer waits as long as it (audit of 9/12, item 1). A root
 /// `\\server\share\` is of the network; a drive letter as `on_network` last found it, asked when
-/// its place was opened (`opening::start`).
+/// its place was opened (`opening::start`). Through the links on a disk of this computer found
+/// then, where the path really is (`win_root::network_here_now`): a folder entered from the grid
+/// through `C:\NAS`, a link to a share, is on the network (Dischi 2 of 9/12).
 #[cfg(windows)]
 pub fn on_network_now(path: &Path) -> bool {
-    let Some(root) = path.ancestors().last() else { return false };
-    let root = root.to_string_lossy();
-    unc_root(&root) || NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&root.to_ascii_lowercase())
+    let known = |root: &str| NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&root.to_ascii_lowercase());
+    crate::win_root::network_here_now(path, known).unwrap_or_else(|| {
+        let Some(root) = path.ancestors().last() else { return false };
+        let root = root.to_string_lossy();
+        unc_root(&root) || known(&root)
+    })
 }
 
 /// The roots of paths (`Z:\`, `\\server\share\`) found on the network in this run (`remote_root`).
