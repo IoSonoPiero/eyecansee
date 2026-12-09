@@ -130,8 +130,9 @@ fn select_and_copy_the_text_of_a_pdf() {
 
 /// Piero, 9/12: in the viewer on a PDF with no text selected Ctrl+C does nothing: no file marked
 /// for the copy, nothing on the clipboard, what was copied in the grid kept; also before the PDF
-/// is read. Ctrl+X there still marks it for a move (not changed). The image next to it: Ctrl+C
-/// still marks it for the copy.
+/// is read; Copy of the right-click menu stays, without "Ctrl + C" next to it. Ctrl+X there still
+/// marks it for a move (not changed). The image next to it: Ctrl+C still marks it for the copy,
+/// and its Copy shows "Ctrl + C".
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn ctrl_c_on_a_pdf_without_a_selection_does_nothing() {
@@ -156,6 +157,8 @@ fn ctrl_c_on_a_pdf_without_a_selection_does_nothing() {
     let after = (h.app.clip.as_ref().map(|c| c.paths.clone()), h.copied.take());
     let kept = (Some(vec![b.clone()]), None);
     assert_eq!((before, after), (kept.clone(), kept), "Ctrl+C on the PDF: (the files copied, the clipboard), before it is read and after");
+    // Copy of the right-click menu: still there, without "Ctrl + C" next to it (Piero, 9/12).
+    assert_eq!(copy_item(&h.app), Some(String::new()), "Copy on the PDF");
     // Ctrl+X on the PDF: marked for a move, as before.
     h.frame(vec![Event::Cut]);
     assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [a.clone()] && c.cut), "Ctrl+X on the PDF did not cut it");
@@ -164,6 +167,12 @@ fn ctrl_c_on_a_pdf_without_a_selection_does_nothing() {
     h.until(|app| app.zoom_of == Some(1), "b.png shown");
     copy(&mut h);
     assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && !c.cut), "Ctrl+C on the image did not copy it");
+    assert_eq!(copy_item(&h.app), Some(h.app.i18n.t("key-copy")), "Copy on the image");
+}
+
+/// The keys next to Copy in the viewer's right-click menu, if Copy (the file's) is there.
+fn copy_item(a: &App) -> Option<String> {
+    a.viewer_menu(false).into_iter().flatten().find_map(|(_, keys, act)| matches!(act, crate::actions::Act::Copy(None)).then_some(keys))
 }
 
 /// #425: an engine without text (here 1.0): dragging over a page moves it and says once that the

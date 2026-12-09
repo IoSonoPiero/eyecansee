@@ -75,7 +75,7 @@ impl App {
         let selected = self.measure_copies() || ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
         // A PDF in the viewer (Piero, 9/12): Ctrl+C copies its text selected (`pdf_select_input`),
         // never the file; without a selection it does nothing. Ctrl+X still cuts the file.
-        let pdf = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| crate::decode::is_pdf(&f.path));
+        let pdf = self.viewing_pdf();
         let act = &mut self.act;
         let copied = self.clip.as_ref().map(|c| c.text.as_str());
         let viewing = self.viewing.is_some();
