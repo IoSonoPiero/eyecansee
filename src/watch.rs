@@ -703,6 +703,7 @@ mod tests {
         let mut h = crate::audit_family_1::Harness::new(&dir);
         h.until(|app| app.listing_pending.is_empty() && (0..files.len()).all(|i| matches!(app.thumbs.get(&i), Some(Ok(_)))), "listed, with its thumbnails");
         h.app.watcher = None;
+        h.app.share_watch.only(None);
         (h, dir)
     }
 
@@ -948,6 +949,7 @@ mod tests {
         let mut h = crate::audit_family_1::Harness::start(&format!("{}/", dir.display()));
         h.until(|a| a.listing_pending.is_empty() && a.files().is_empty() && matches!(a.listings.get(&a.dir), Some(Ok(l)) if l.dirs.len() == 1), "listed");
         h.app.watcher = None;
+        h.app.share_watch.only(None);
         let top = h.app.dir.clone();
         h.app.set_dir(format!("{top}sub/"));
         h.until(|a| a.listing_pending.is_empty() && matches!(a.thumbs.get(&0), Some(Ok(_))), "the subfolder listed, with its thumbnail");
@@ -968,6 +970,7 @@ mod tests {
         let mut h = crate::audit_family_1::Harness::start(&format!("{}/", dir.display()));
         h.until(|a| a.listing_pending.is_empty() && matches!(a.listings.get(&a.dir), Some(Ok(l)) if l.dirs.len() == 1), "listed");
         h.app.watcher = None;
+        h.app.share_watch.only(None);
         let top = h.app.dir.clone();
         (h, dir, top)
     }
