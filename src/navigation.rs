@@ -131,6 +131,7 @@ impl App {
                 self.listing_pending.clear();
                 self.relist_again.clear();
                 self.network_folders.loud.clear();
+                self.network_folders.waiting = None;
                 self.error = None;
                 self.status_note = None;
                 self.set_dir(s.dir);
@@ -264,6 +265,7 @@ impl App {
 
     pub(crate) fn set_dir(&mut self, dir: String) {
         log!("folder {dir:?}");
+        let before = self.shown_before();
         // An opening still on its way is dropped: the user went elsewhere meanwhile.
         self.opening = None;
         self.leave_names(&dir);
@@ -308,6 +310,7 @@ impl App {
             self.relist(dir);
         }
         self.watch(network);
+        self.wait_for(before, network);
         self.filter_entered();
     }
 

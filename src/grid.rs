@@ -190,11 +190,13 @@ impl App {
     /// Item counts of the open folder (folders, images); `None` when there is nothing to lay
     /// out: the folder still being read, an error, or empty at the root (the message drawn instead).
     pub(crate) fn grid_counts(&self, ui: &mut Ui) -> Option<(usize, usize)> {
-        // A place still opening (`opening`): the grid turns as while a folder is read.
-        let Some(Ok(listing)) = self.listings.get(&self.dir).filter(|_| !self.opening()) else {
+        // A place still opening (`opening`), or a folder of a share waited for (`share_wait`): the
+        // grid turns as while a folder is read.
+        let turning = self.opening() || self.waiting();
+        let Some(Ok(listing)) = self.listings.get(&self.dir).filter(|_| !turning) else {
             // The message is in the bar (`folder_error`): here only its start, faint, on one line.
             // A phone writing a big file: its folders wait, and the status bar says so (`menu::phone_line`).
-            ui.centered_and_justified(|ui| match self.folder_error().filter(|_| !self.opening()) {
+            ui.centered_and_justified(|ui| match self.folder_error().filter(|_| !turning) {
                 Some(e) => ui.add(egui::Label::new(error_bar::short_text(ui, &e).size(16.0)).truncate().selectable(false)),
                 None => ui.spinner(),
             });

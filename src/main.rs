@@ -199,6 +199,7 @@ mod occt;
 mod other_windows;
 mod open_copy;
 mod opening;
+mod share_wait;
 mod options_tabs;
 mod new_folder;
 mod new_image;

@@ -241,6 +241,7 @@ impl App {
         if self.relist_again.remove(&dir) {
             self.relist(dir.clone());
         }
+        self.listing_came(&dir);
         if self.network_listed(&dir, &r) {
             return;
         }

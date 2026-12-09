@@ -162,6 +162,8 @@ pub(crate) struct NetworkFolders {
     /// subfolders: a reading of one of them that comes once it is left keeps its listing as the
     /// open one's (check of 9/12 D1: left while its reading hung, the folder came back empty).
     known: std::collections::HashSet<String>,
+    /// The open folder waited for after a move (`share_wait`): the grid turns.
+    pub(crate) waiting: Option<crate::share_wait::Wait>,
 }
 
 impl NetworkFolders {
