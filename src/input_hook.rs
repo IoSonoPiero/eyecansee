@@ -73,12 +73,16 @@ impl App {
         // Text selected with the mouse (a message in the error bar), or Measure's results: Ctrl+C
         // copies them, not the files. egui drops the selection at a click elsewhere.
         let selected = self.measure_copies() || ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        // A PDF in the viewer (Piero, 9/12): Ctrl+C copies its text selected (`pdf_select_input`),
+        // never the file; without a selection it does nothing. Ctrl+X still cuts the file.
+        let pdf = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| crate::decode::is_pdf(&f.path));
         let act = &mut self.act;
         let copied = self.clip.as_ref().map(|c| c.text.as_str());
         let viewing = self.viewing.is_some();
         raw_input.events.retain(|e| {
             *act = match e {
                 egui::Event::Copy if selected => return true,
+                egui::Event::Copy if pdf => return false,
                 egui::Event::Copy => Some(Act::Copy(None)),
                 egui::Event::Cut if shift_del => Some(Act::Delete(None, true)),
                 egui::Event::Cut => Some(Act::Cut(None)),
@@ -105,5 +109,31 @@ impl App {
             }
             _ => true,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::Event;
+
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// In the viewer on an image Ctrl+C marks the file shown for the copy, to paste it in a
+    /// folder from the grid, and Ctrl+X for a move (Piero's choice of 9/12 changes only PDFs).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_c_on_an_image_in_the_viewer_copies_the_file() {
+        if own_folder("input_hook::tests::ctrl_c_on_an_image_in_the_viewer_copies_the_file") {
+            return;
+        }
+        let mut h = Harness::new(&folder("viewer-ctrl-c", &["a.png", "b.png"]));
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == Some(1), "b.png shown");
+        let b = h.app.files()[1].path.clone();
+        h.frame(vec![Event::Copy]);
+        assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && !c.cut), "Ctrl+C did not copy b.png");
+        assert!(h.copied.as_deref().is_some_and(|t| t.ends_with("b.png")), "the clipboard: {:?}", h.copied);
+        h.frame(vec![Event::Cut]);
+        assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && c.cut), "Ctrl+X did not cut b.png");
     }
 }

@@ -66,7 +66,7 @@ fn open_pdf(h: &mut Harness, i: usize) -> String {
 /// the file) and says so; Esc takes the selection away and leaves the viewer open; a double click
 /// on a word selects it, a word broken by a hyphen at the end of a line whole, and does not go
 /// back to the grid, where off the text it still does; a click takes the selection away, and
-/// Ctrl+C copies the file again; Ctrl+A selects the text of all the pages, copied as one; the
+/// Ctrl+C does nothing (Piero, 9/12: no file copied); Ctrl+A selects the text of all the pages, copied as one; the
 /// right-click menu has Copy the text with a selection and Select all the text.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -102,8 +102,8 @@ fn select_and_copy_the_text_of_a_pdf() {
     h.app.run(&ctx, crate::actions::Act::PdfCopyText);
     h.frame(Vec::new());
     assert_eq!(h.copied.as_deref(), Some("international"), "Copy the text of the menu");
-    // A click elsewhere (past the time of a double click): nothing selected, Ctrl+C copies the
-    // file as before.
+    // A click elsewhere (past the time of a double click): nothing selected, Ctrl+C does nothing
+    // (Piero, 9/12): not the file, not the text.
     for _ in 0..30 {
         h.frame(Vec::new());
     }
@@ -114,8 +114,7 @@ fn select_and_copy_the_text_of_a_pdf() {
     assert_eq!(h.app.viewing, Some(0));
     assert!(h.app.pdf.docs[&a].select.is_empty());
     copy(&mut h);
-    assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [a.clone()]), "without a selection Ctrl+C copies the file: {:?}", h.copied);
-    assert_ne!(h.copied.as_deref(), Some("international"));
+    assert!(h.app.clip.is_none() && h.copied.is_none(), "without a selection Ctrl+C copied {:?}, the clipboard {:?}", h.app.clip.as_ref().map(|c| &c.paths), h.copied);
 
     h.key_with(Key::A, Modifiers::COMMAND);
     h.until(|app| !app.pdf.docs[&a].select.gathering(), "the text of all the pages gathered");
@@ -127,6 +126,44 @@ fn select_and_copy_the_text_of_a_pdf() {
     h.key(Key::Escape);
     double_click(&mut h, below);
     h.until(|app| app.viewing.is_none(), "a double click off the text: back to the grid");
+}
+
+/// Piero, 9/12: in the viewer on a PDF with no text selected Ctrl+C does nothing: no file marked
+/// for the copy, nothing on the clipboard, what was copied in the grid kept; also before the PDF
+/// is read. Ctrl+X there still marks it for a move (not changed). The image next to it: Ctrl+C
+/// still marks it for the copy.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_c_on_a_pdf_without_a_selection_does_nothing() {
+    if own_folder_with("pdf_select_view::tests::ctrl_c_on_a_pdf_without_a_selection_does_nothing", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-ctrl-c", &["b.png"]);
+    std::fs::write(dir.join("a.pdf"), fake::file(2, None)).unwrap();
+    let mut h = Harness::new(&dir);
+    let (a, b) = (h.app.files()[0].path.clone(), h.app.files()[1].path.clone());
+    assert!(crate::decode::is_pdf(&a) && b.ends_with("b.png"), "{a} {b}");
+    // In the grid: b.png copied.
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, 1, crate::Focus::Grid);
+    copy(&mut h);
+    assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()]), "Ctrl+C in the grid did not copy b.png");
+    // The PDF in the viewer, before it is read and once read: Ctrl+C does nothing.
+    h.app.activate(0);
+    copy(&mut h);
+    let before = (h.app.clip.as_ref().map(|c| c.paths.clone()), h.copied.take());
+    open_pdf(&mut h, 0);
+    copy(&mut h);
+    let after = (h.app.clip.as_ref().map(|c| c.paths.clone()), h.copied.take());
+    let kept = (Some(vec![b.clone()]), None);
+    assert_eq!((before, after), (kept.clone(), kept), "Ctrl+C on the PDF: (the files copied, the clipboard), before it is read and after");
+    // Ctrl+X on the PDF: marked for a move, as before.
+    h.frame(vec![Event::Cut]);
+    assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [a.clone()] && c.cut), "Ctrl+X on the PDF did not cut it");
+    // The image after it in the viewer: Ctrl+C copies it.
+    h.key(Key::ArrowRight);
+    h.until(|app| app.zoom_of == Some(1), "b.png shown");
+    copy(&mut h);
+    assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && !c.cut), "Ctrl+C on the image did not copy it");
 }
 
 /// #425: an engine without text (here 1.0): dragging over a page moves it and says once that the

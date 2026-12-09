@@ -7,7 +7,8 @@
 //!
 //! egui's traps (checked on 7/12): Esc takes the keyboard from a text box before the viewer reads
 //! the keys, so it is caught before egui (`pdf_select_input`), as the address bar's; `Event::Copy`
-//! is taken only with text selected and no box having the keyboard, otherwise it copies the file.
+//! is taken only with text selected and no box having the keyboard; on a PDF it never copies the
+//! file (`input_hook`, Piero 9/12).
 
 use eframe::egui::{self, Color32, Key, Modifiers};
 
@@ -197,7 +198,7 @@ impl App {
     }
 
     /// What the keyboard gives before egui (`input_hook`), the viewer on a PDF with text selected:
-    /// Ctrl+C copies it, taken out of `raw_input` so that it does not copy the file (`Act::Copy`);
+    /// Ctrl+C copies it, taken out of `raw_input` (without a selection `input_hook` drops it);
     /// Esc takes the selection away (after the search's box, which takes it first), not the
     /// viewer's, its repeats neither while it is held. Without a selection, or with a text box,
     /// a menu or a window having the keyboard, they are left.
