@@ -4,7 +4,7 @@ Il menu ![Filtri](icon://wand-sparkles) **Filtri** nella colonna degli strumenti
 
 ## Aggiungere un filtro
 
-1. Per filtrare solo una parte, prima sceglila con ![Zona](icon://square-dashed) **Zona** (M). Vedi [Selezionare un'area](editor-marquee.md). Senza una zona scelta, il filtro va su tutta l'immagine.
+1. Per filtrare solo una zona, prima sceglila con ![Zona](icon://square-dashed) **Zona** (M). Vedi [Selezionare un'area](editor-marquee.md). Senza una zona scelta, il filtro va su tutta l'immagine.
 2. Fai clic su ![Filtri](icon://wand-sparkles) **Filtri** e scegline uno. La prima riga del menu dice dove andrà.
 3. Il filtro si applica subito ed è selezionato. Regola l'**Intensità** nella barra delle proprietà.
 4. Fai clic su **Fatto** (o premi Esc, o fai clic altrove) per lasciarlo così.

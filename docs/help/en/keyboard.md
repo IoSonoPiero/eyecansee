@@ -24,7 +24,7 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | A letter | In an open menu: choose the entry with that letter underlined |
 | Esc | One step back: it closes the submenu, then the menu; a second Esc leaves the menu bar |
 
-While the menu bar has the keyboard, its keys reach nothing else: Esc does not take the files out of the copy, the arrows do not move the grid. Alt held with a click, the mouse wheel or another key keeps its own use (the editor's eyedropper, the section of a 3D model, **Ctrl + Alt + I**). With a window that asks, the Options, New image or this guide open, Alt and F10 do nothing; the editor and full screen have no menu bar. The bookmarks you added have no letter.
+While the menu bar has the keyboard, its keys reach nothing else: Esc does not cancel the copy of the files, the arrows do not move the grid. Alt held with a click, the mouse wheel or another key keeps its own use (the editor's eyedropper, the section of a 3D model, **Ctrl + Alt + I**). With a window that asks, the Options, New image or this guide open, Alt and F10 do nothing; the editor and full screen have no menu bar. The bookmarks you added have no letter.
 
 ## In the grid and the viewer
 

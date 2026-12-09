@@ -47,4 +47,4 @@ Esc cancels. With a drawing tool, **Alt + click** takes a colour at once and kee
 - **Linux**: the eyedropper button and **Shift + I** open the system's colour picker, to take a colour from anywhere on the screen. **I** takes it on the image, with the box.
 - **Windows**: the eyedropper takes a colour from the image. To take one from elsewhere on the screen, press the mouse button on the image and release it where the colour is; the box shows the colour under the pointer.
 
-The eyedropper is in the bar only where there is a colour to choose: not with Select when nothing is selected, not for a spotlight, a filter or a pasted part, not with Rotate and crop.
+The eyedropper is in the bar only where there is a colour to choose: not with Select when nothing is selected, not for a spotlight, a filter or a pasted piece, not with Rotate and crop.

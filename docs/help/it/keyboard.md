@@ -24,7 +24,7 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | Una lettera | In un menu aperto: sceglie la voce con quella lettera sottolineata |
 | Esc | Un passo indietro: chiude il sottomenu, poi il menu; un secondo Esc esce dalla barra dei menu |
 
-Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altro: Esc non toglie i file dalla copia, le frecce non muovono la griglia. Alt tenuto premuto con un clic, la rotellina del mouse o un altro tasto mantiene il suo uso (il contagocce dell'editor, la sezione di un modello 3D, **Ctrl + Alt + I**). Con una finestra che chiede, le Opzioni, Nuova immagine o questa guida aperte, Alt e F10 non fanno niente; l'editor e lo schermo intero non hanno la barra dei menu. I segnalibri che hai aggiunto non hanno una lettera.
+Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altro: Esc non annulla la copia dei file, le frecce non muovono la griglia. Alt tenuto premuto con un clic, la rotellina del mouse o un altro tasto mantiene il suo uso (il contagocce dell'editor, la sezione di un modello 3D, **Ctrl + Alt + I**). Con una finestra che chiede, le Opzioni, Nuova immagine o questa guida aperte, Alt e F10 non fanno niente; l'editor e lo schermo intero non hanno la barra dei menu. I segnalibri che hai aggiunto non hanno una lettera.
 
 ## Nella griglia e nel visore
 
@@ -213,9 +213,9 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Canc | Elimina l'oggetto selezionato |
 | **Ctrl + Z** | Annulla |
 | **Ctrl + Y**, **Ctrl + Maiusc + Z** | Ripeti |
-| **Ctrl + C** | Copia il risultato (con Zona, la parte scelta) |
-| **Ctrl + X** | Con Zona: taglia la parte |
-| **Ctrl + V** | Incolla come oggetto la parte tagliata o copiata con Zona, o un'immagine copiata in un altro programma |
+| **Ctrl + C** | Copia il risultato (con Zona, la zona scelta) |
+| **Ctrl + X** | Con Zona: taglia la zona |
+| **Ctrl + V** | Incolla come oggetto la zona tagliata o copiata con Zona, o un'immagine copiata in un altro programma |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota a destra, a sinistra |
 | **Ctrl + Alt + I** | Ridimensiona l'immagine (vedi [Modificare un'immagine](editor.md)) |
 | **Maiusc + rotellina** | Con Ruota e ritaglia: ruota di 0,1° |

@@ -1,6 +1,6 @@
 # Selezionare un'area
 
-![Zona](icon://square-dashed) **Zona** (M) sceglie una parte dell'immagine, per copiarla, tagliarla, incollarla di nuovo come oggetto o limitare un filtro a quella parte.
+![Zona](icon://square-dashed) **Zona** (M) sceglie una zona dell'immagine, per copiarla, tagliarla, incollarla di nuovo come oggetto o limitare un filtro a quella zona.
 
 ## Scegliere una zona
 
