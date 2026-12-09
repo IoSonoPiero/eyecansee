@@ -147,7 +147,7 @@ impl App {
     /// hear nothing of what other computers change there.
     pub(crate) fn watch(&mut self, network: bool) {
         use notify::Watcher;
-        self.network = network.then(|| NetworkReread::new(self.listing_pending.contains(&self.dir), Instant::now()));
+        self.network_reread = network.then(|| NetworkReread::new(self.listing_pending.contains(&self.dir), Instant::now()));
         let here = self.on_this_computer(&self.dir);
         let Some(watcher) = &mut self.watcher else { return };
         if let Some(old) = self.watched.take() {
@@ -167,7 +167,7 @@ impl App {
     /// Reads the open folder of a network share again in its time (`NetworkReread`).
     pub(crate) fn reread_network(&mut self, ctx: &egui::Context) {
         let reading = self.listing_pending.contains(&self.dir);
-        let Some(n) = &mut self.network else { return };
+        let Some(n) = &mut self.network_reread else { return };
         match n.turn(Instant::now(), reading) {
             Turn::Wait(wait) => ctx.request_repaint_after(wait),
             Turn::Arrival => {}
@@ -182,7 +182,7 @@ impl App {
     /// is set from it.
     pub(crate) fn network_listed(&mut self, dir: &str) {
         if dir == self.dir
-            && let Some(n) = &mut self.network
+            && let Some(n) = &mut self.network_reread
         {
             n.listed(Instant::now());
         }

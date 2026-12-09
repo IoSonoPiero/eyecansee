@@ -706,7 +706,7 @@ struct App {
     watcher: Option<notify::RecommendedWatcher>,
     watched: Option<std::path::PathBuf>,
     /// The open folder on a share of the network: read again in its time (`watch::reread_network`).
-    network: Option<watch::NetworkReread>,
+    network_reread: Option<watch::NetworkReread>,
     /// Folder changed on disk: when to read it again (egui time), so a burst of events
     /// (a big file being copied) gives one listing every 0.3 s.
     changed_at: Option<f64>,
