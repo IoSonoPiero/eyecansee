@@ -55,6 +55,15 @@ impl ThumbQueue {
     fn first_asked(&self, generation: u64, order: &[usize]) -> bool {
         !order.is_empty() && (self.generation != generation || !self.asked)
     }
+
+    /// The next file to make: its generation, its position among those taken, and its position
+    /// in `files` with the file.
+    fn take(&mut self) -> Option<(u64, usize, (usize, File))> {
+        let (generation, at) = (self.generation, self.taken);
+        let item = self.items.pop_front().and_then(|i| Some((i, self.files.get(i)?.clone())));
+        self.taken += usize::from(item.is_some());
+        item.map(|item| (generation, at, item))
+    }
 }
 
 pub(crate) async fn thumb_worker(
@@ -79,10 +88,7 @@ pub(crate) async fn thumb_worker(
             if q.closed {
                 return;
             }
-            let (generation, at) = (q.generation, q.taken);
-            let item = q.items.pop_front().and_then(|i| Some((i, q.files.get(i)?.clone())));
-            q.taken += usize::from(item.is_some());
-            item.map(|item| (generation, at, item))
+            q.take()
         };
         let Some((generation, at, (index, file))) = next else {
             if !idle(&op, &base, &queue, &send, notified).await {
