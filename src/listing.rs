@@ -11,7 +11,7 @@ use crate::App;
 /// (audit 1.14: all were kept until F5).
 const KEPT_FILES: usize = 200_000;
 
-fn kept_files() -> usize {
+pub(crate) fn kept_files() -> usize {
     #[cfg(test)]
     return KEPT_FILES_CAP.with(std::cell::Cell::get);
     #[cfg(not(test))]

@@ -250,13 +250,22 @@ impl App {
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Bookmark(i)) {
             return;
         }
-        if let Some(id) = missing(&b.address, &self.devices) {
-            log!("bookmark {:?} cannot be opened: {id}", b.address);
-            let md = crate::save_dialogs::md;
-            self.tell("bm-missing-title", self.i18n.t_args(id, &[("name", &md(b.label())), ("address", &md(&b.address))]));
-            return;
+        // A folder of a share seen before is not looked at on the window's thread (Piero, 9/12).
+        let gone = match self.seen_place(&b.address) {
+            Some(s) => self.bookmark_gone(ctx, &b, &s),
+            None => missing(&b.address, &self.devices),
+        };
+        if let Some(id) = gone {
+            return self.tell_missing_bookmark(&b, id);
         }
         self.open_source(ctx, &b.address);
+    }
+
+    /// The bookmark `b` that cannot be opened, said with the reason `id`; it stays.
+    pub(crate) fn tell_missing_bookmark(&mut self, b: &Bookmark, id: &str) {
+        log!("bookmark {:?} cannot be opened: {id}", b.address);
+        let md = crate::save_dialogs::md;
+        self.tell("bm-missing-title", self.i18n.t_args(id, &[("name", &md(b.label())), ("address", &md(&b.address))]));
     }
 
     /// "+ Add current folder" (in the viewer "+ Add this image"), or the folder `path` of a

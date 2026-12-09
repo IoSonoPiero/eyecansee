@@ -19,7 +19,7 @@ pub(crate) type Opened = Result<Source, source::Error>;
 
 /// How long the window waits for an address of this computer to open before it goes on: a folder
 /// of this computer opens in well under a millisecond, and goes on as before.
-const FIRST_WAIT: Duration = Duration::from_millis(200);
+pub(crate) const FIRST_WAIT: Duration = Duration::from_millis(200);
 
 /// How long the window waits for the folder a dragged file is over (`App::dest`).
 pub(crate) const HOVER_WAIT: Duration = Duration::from_millis(50);
@@ -131,8 +131,19 @@ pub(crate) struct Pending {
 impl App {
     /// Opens `address` (`open_place`): a phone or a server at once; one of this computer on a
     /// thread, waited for a moment (`FIRST_WAIT`), then left to `poll_opening` with the grid
-    /// turning and the address in the bar. An opening still on its way is dropped.
+    /// turning and the address in the bar. A folder of a share seen before opens from what is
+    /// remembered (`share_seen`). An opening still on its way is dropped.
     pub(crate) fn open_now_or_later(&mut self, ctx: &egui::Context, address: &str, back: bool) {
+        self.opening = None;
+        self.drop_bookmark_check(address);
+        match self.seen_place(address) {
+            Some(s) => self.reenter(ctx, address, back, s),
+            None => self.open_fresh(ctx, address, back),
+        }
+    }
+
+    /// `open_now_or_later` asking the disk, also for a folder of a share seen before.
+    pub(crate) fn open_fresh(&mut self, ctx: &egui::Context, address: &str, back: bool) {
         self.opening = None;
         let trimmed = address.trim();
         if !away(trimmed) {
@@ -244,7 +255,7 @@ impl App {
 
 /// How long the window waits for an opening before going on: `most`. Tests wait until it is
 /// done, as the window did before, unless they hold the openings back (`hold_openings`).
-fn window_wait(most: Duration) -> Duration {
+pub(crate) fn window_wait(most: Duration) -> Duration {
     #[cfg(test)]
     let _ = most;
     #[cfg(test)]
@@ -258,7 +269,7 @@ fn window_wait(most: Duration) -> Duration {
 
 /// Tests: a door the openings wait at, as on a share that does not answer (`hold_openings`).
 #[cfg(test)]
-type Door = Arc<(Mutex<bool>, Condvar)>;
+pub(crate) type Door = Arc<(Mutex<bool>, Condvar)>;
 
 #[cfg(test)]
 thread_local! {
@@ -268,9 +279,16 @@ thread_local! {
 
 /// Tests: the door waited at by a thread opening (`start`), until it is let go.
 #[cfg(test)]
-fn wait_at(door: &Door) {
+pub(crate) fn wait_at(door: &Door) {
     let open = door.0.lock().unwrap_or_else(PoisonError::into_inner);
     drop(door.1.wait_while(open, |open| !*open).unwrap_or_else(PoisonError::into_inner));
+}
+
+/// Tests: the door of this thread's openings while held (`hold_openings`), for another thread
+/// that asks the share as they do (`App::bookmark_gone`).
+#[cfg(test)]
+pub(crate) fn door() -> Option<Door> {
+    GATE.with(|g| g.borrow().clone())
 }
 
 /// Tests: the openings started from now on by this thread wait, as on a share that does not

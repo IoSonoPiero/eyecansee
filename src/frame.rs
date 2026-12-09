@@ -50,6 +50,7 @@ impl App {
         self.receive(ctx);
         self.poll_opening(ctx);
         self.give_up_waiting(ctx);
+        self.poll_bookmark_check(ctx);
         self.end_turn_saved_as();
         self.open_held(ctx);
         self.phone_events(ctx);

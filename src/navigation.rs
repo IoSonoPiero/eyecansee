@@ -103,6 +103,7 @@ impl App {
         match opened {
             Ok(mut s) => {
                 self.remember_share(address, &s);
+                self.remember_seen(address, &s);
                 // A phone or a server from its row: its last folder is kept under the row's address.
                 let row = (back && s.base.contains("://")).then(|| without_password(address));
                 if let Some(row) = &row
@@ -122,10 +123,12 @@ impl App {
                 if other || row.is_some() {
                     self.place_key = row;
                 }
+                self.keep_seen();
                 let handle = self.rt.handle().clone();
                 self.loader = Some(Loader::new(handle, s.op, s.base.clone(), self.tx.clone(), ctx.clone()));
                 self.base = s.base;
                 self.listings.clear();
+                self.restore_seen();
                 // A file to select belongs to the place before.
                 self.select_after = None;
                 self.listing_pending.clear();

@@ -30,6 +30,9 @@ pub(crate) struct Wait {
     from: Option<String>,
     /// F5: the listing before it, shown again on giving up.
     kept: Option<Listing>,
+    /// A place entered again from another (`share_seen`): the address of the place before, opened
+    /// again on giving up.
+    place: Option<String>,
     pub(crate) since: Instant,
 }
 
@@ -69,7 +72,19 @@ impl App {
             return;
         }
         let wait = network && self.listing_pending.contains(dir) && (!self.listings.contains_key(dir) || before.as_deref() != Some(dir));
-        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), kept: None, since: Instant::now() });
+        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), kept: None, place: None, since: Instant::now() });
+    }
+
+    /// A place entered again from another (`share_seen`), its listing on its way: waited for, also
+    /// when the folder left had the same name (`C:\` for `Y:\`, which `wait_for` took for the
+    /// same folder); given up, back to that place, `place`, not to a folder of this one.
+    pub(crate) fn wait_entered_again(&mut self, place: Option<String>) {
+        let Some(place) = place else { return };
+        if !self.listing_pending.contains(&self.dir) {
+            return;
+        }
+        let since = self.network_folders.waiting.as_ref().filter(|w| w.dir == self.dir).map_or_else(Instant::now, |w| w.since);
+        self.network_folders.waiting = Some(Wait { dir: self.dir.clone(), from: None, kept: None, place: Some(place), since });
     }
 
     /// F5 (`refresh`): the listing before it, shown again if the folder is given up.
@@ -131,19 +146,26 @@ impl App {
             return ctx.request_repaint_after(if turn.is_zero() { left } else { turn });
         }
         if let Some(w) = self.network_folders.waiting.take() {
-            self.give_up(w);
+            self.give_up(ctx, w);
         }
     }
 
     /// The share did not answer: said in the bar, with the folder's address, and back to the
-    /// folder shown before (not waited for again), or for F5 its listing before. With neither,
-    /// the folder says it in place of its listing, until its answer comes.
-    fn give_up(&mut self, w: Wait) {
+    /// folder shown before (not waited for again), or for F5 its listing before; a place entered
+    /// again, back to the place before, opened as any address (not from what is remembered, which
+    /// would come back here). With none, the folder says it in place of its listing, until its
+    /// answer comes.
+    fn give_up(&mut self, ctx: &egui::Context, w: Wait) {
         let said = self.i18n.error(source::NETWORK_UNREACHED, &self.display(&w.dir));
         log!("network folder {:?}: no answer in {GIVE_UP:?}, given up", w.dir);
         // Its answer, late, is as any other reading's: one that does not reach the share keeps
         // what is shown again (`network_listed`), not only F5's.
         self.network_folders.loud.remove(&w.dir);
+        if let Some(place) = w.place {
+            self.open_fresh(ctx, &place, false);
+            self.error = Some(said);
+            return;
+        }
         match (w.from.filter(|f| self.listings.contains_key(f)), w.kept) {
             (Some(from), _) => {
                 self.set_dir(from);

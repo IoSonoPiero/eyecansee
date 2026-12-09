@@ -164,6 +164,9 @@ pub(crate) struct NetworkFolders {
     known: std::collections::HashSet<String>,
     /// The open folder waited for after a move (`share_wait`): the grid turns.
     pub(crate) waiting: Option<crate::share_wait::Wait>,
+    /// The folders of a share seen in this run, shown at once when entered again by their address
+    /// (`share_seen`).
+    pub(crate) seen: crate::share_seen::Seen,
 }
 
 impl NetworkFolders {
