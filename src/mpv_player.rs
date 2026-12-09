@@ -76,6 +76,10 @@ struct Shared {
     /// it go: a copy of subtitles that comes just then (audit 6/12 V.2).
     #[cfg(test)]
     hold: Option<Hold>,
+    /// A test's player with no sound output (`ao=null`, as the tests that open mpv themselves):
+    /// on a computer without one (winvm) a file with sound was dropped (`Player::open_silent`).
+    #[cfg(test)]
+    silent: bool,
 }
 
 /// Where a test holds the player's thread (`Shared::hold`): it says it is `at` the place, then
@@ -233,6 +237,13 @@ impl Player {
         Player::open_in(Arc::new(Shared::default()), input, volume, mute, at, choice, repaint)
     }
 
+    /// As `open`, without a sound output (`Shared::silent`).
+    #[cfg(test)]
+    pub(crate) fn open_silent(input: Input) -> Result<Player, String> {
+        let shared = Shared { silent: true, ..Default::default() };
+        Player::open_in(Arc::new(shared), input, 0, true, None, Choice::default(), || {})
+    }
+
     /// As `open_with`, with the state shared with its thread given (a test's hold, `Shared::hold`).
     fn open_in(shared: Arc<Shared>, input: Input, volume: u32, mute: bool, at: Option<Place>, choice: Choice, repaint: impl Fn() + Send + 'static) -> Result<Player, String> {
         let s = shared.clone();
@@ -249,6 +260,10 @@ impl Player {
         options.extend(BACK_CACHE);
         options.push(LINES_UNDER_WAY);
         options.extend(start.iter().map(|(k, v)| (*k, v.as_str())));
+        #[cfg(test)]
+        if shared.silent {
+            options.push(("ao", "null"));
+        }
         let mut mpv = Mpv::new(&options, move || s.change(|st| st.dirty = true))?;
         mpv.load(input)?;
         let mpv = Arc::new(mpv);
