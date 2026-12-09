@@ -237,16 +237,22 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
 /// Does the drive of this path have a Recycle Bin? On Windows only fixed disks do: on USB sticks,
 /// cards and network drives "to the Recycle Bin" deletes for good, without a word (the `trash`
 /// crate asks with `FOF_NO_UI`, which also hides Windows' warning; NTFS stick, 2026-10-25).
+/// Through a link or a junction on a disk of this computer, where the path really is
+/// (`win_root::real_root_here`): `C:\NAS`, a link to a share, has none (Dischi 2 of 9/12).
 #[cfg(windows)]
 pub fn has_recycle_bin(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    const DRIVE_FIXED: u32 = 3;
     // "D:\" for D:\Photos\a.jpg, "\\server\share\" for a network path.
-    let Some(root) = path.ancestors().last() else { return false };
-    let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated wide string that outlives the call.
-    unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_FIXED }
+    let kind = match crate::win_root::real_root_here(path) {
+        // A share never has one: not asked, it may not answer.
+        Some((root, _, _)) if unc_root(&root) => return false,
+        Some((root, _, kind)) => kind.unwrap_or_else(|| crate::win_root::drive_kind(root.encode_utf16().collect())),
+        None => match path.ancestors().last() {
+            Some(root) => crate::win_root::drive_kind(root.as_os_str().encode_wide().collect()),
+            None => return false,
+        },
+    };
+    kind == crate::win_root::DRIVE_FIXED
 }
 
 #[cfg(not(windows))]
@@ -353,16 +359,23 @@ fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path
 
 /// Windows: a network drive, mapped to a letter or a path `\\server\share` (`GetDriveTypeW`, as
 /// `has_recycle_bin`), also one switched off (`remote_root`).
+/// Through a link or a junction on a disk of this computer, where the path really is
+/// (`win_root::real_root_here`, as Linux does with `canonicalize`): `C:\NAS\Film`, with `C:\NAS` a link to
+/// `\\nas\foto`, is on the network (Dischi 2 of 9/12).
 #[cfg(windows)]
 pub fn on_network(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    let Some(root) = path.ancestors().last() else { return false };
-    let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated wide string that outlives the call.
-    let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
+    let (root, kind) = match crate::win_root::real_root_here(path) {
+        // Reached through a link: a share, not asked (it may not answer).
+        Some((root, true, _)) if unc_root(&root) => return true,
+        Some((root, _, kind)) => (root, kind),
+        None => match path.ancestors().last() {
+            Some(root) => (root.to_string_lossy().into_owned(), None),
+            None => return false,
+        },
+    };
+    let kind = kind.unwrap_or_else(|| crate::win_root::drive_kind(root.encode_utf16().collect()));
     let mut known = NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let remote = remote_root(&root.to_string_lossy(), kind, &mut known);
+    let remote = remote_root(&root, kind, &mut known);
     if remote && kind == DRIVE_NO_ROOT_DIR {
         log!("{root:?} not reached: still a share of the network");
     }

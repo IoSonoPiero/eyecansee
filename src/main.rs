@@ -361,6 +361,7 @@ mod audit_family_1;
 mod audit_servers;
 #[cfg(test)]
 mod window_keys;
+mod win_root;
 #[cfg(test)]
 mod viewer_keys_tests;
 
