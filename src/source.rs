@@ -16,6 +16,7 @@ use opendal::Operator;
 mod listing;
 mod local;
 mod paths;
+mod share_server;
 pub use listing::{File, Listing, natural};
 pub(crate) use local::{local_path, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};

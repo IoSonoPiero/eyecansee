@@ -80,6 +80,9 @@ pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalIte
 
 /// Subfolders (without hidden ones) and images of `dir`, sorted by name.
 pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
+    if op.info().scheme() == "fs" {
+        super::share_server::note(&local_path(op, dir));
+    }
     let mut listing = Listing::default();
     for (path, name, is_dir, size, modified) in local_items(op, dir).await? {
         let shown = !hidden(op, &path) && !crate::batch::writing(&local_path(op, &path));
