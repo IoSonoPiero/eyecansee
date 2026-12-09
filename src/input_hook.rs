@@ -22,18 +22,15 @@ impl App {
         crate::system_theme::fill(ctx, raw_input);
         #[cfg(feature = "shots")]
         self.shots_input(raw_input);
-        // Asked for in a frame before: it comes as a paste some frames later (on Windows not in the
-        // next one: "Paste into this folder" went into the folder open, 2026-11-08), or never
-        // (nothing on the clipboard): forgotten after a second, so a later Ctrl+V goes where it is.
-        if self.paste_to.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(1)) {
-            self.paste_to = None;
-        }
         // The clipboard read to write it again after taking items out of the copy: no paste (#384).
         self.clipboard_read_for_take_out(ctx, raw_input);
         // A paste of text, or of the image copied in the viewer (#430: the files copied still paste).
+        // "Paste into this folder" asked for it in a frame before: it comes some frames later (on
+        // Windows not in the next one: it went into the folder open, 2026-11-08), or never
+        // (nothing on the clipboard: forgotten after a second, `paste_target`).
         let own = self.copy_image.own;
         let pasting = raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_)) || crate::clip_edit::own_image(own, e));
-        let paste_to = if pasting { self.paste_to.take().map(|(dir, _)| dir) } else { None };
+        let paste_to = crate::clip_edit::paste_target(&mut self.paste_to, pasting, std::time::Instant::now());
         // The clipboard just read holds something else: the copy and its marks go (#384), wherever
         // the paste goes.
         self.forget_stale_clip(&raw_input.events);

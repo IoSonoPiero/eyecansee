@@ -114,6 +114,37 @@ fn files_cut_survive_the_image() {
     assert!(h.app.clip.is_none(), "the cut is over once moved");
 }
 
+/// #430, C1: Paste into this folder after the viewer's Ctrl + C of a large photo, with the clipboard
+/// read back by eframe on the window's thread for two seconds before the paste arrives: the files
+/// go into that folder, not into the folder open (doubles "a (2).png" there before).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn paste_into_a_folder_after_a_slow_read() {
+    if own_folder("copy_image_app::tests::paste_into_a_folder_after_a_slow_read") {
+        return;
+    }
+    let dir = folder("copy-image-slow", &["a.png", "b.png"]);
+    let to = folder("copy-image-slow-to", &[]);
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 2, "the files listed");
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, index(&h, "a.png"), crate::Focus::Grid);
+    h.frame(vec![Event::Copy]);
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    back_to_grid(&mut h);
+    let sub = h.app.dir.replace("copy-image-slow/", "copy-image-slow-to/");
+    let ctx = h.ctx.clone();
+    h.app.ask_paste(&ctx, Some(sub));
+    // The read back took two seconds.
+    let slow = std::time::Duration::from_secs(2);
+    if let Some((_, at)) = &mut h.app.paste_to {
+        *at = at.checked_sub(slow).expect("an instant two seconds ago");
+    }
+    h.frame(vec![black()]);
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && to.join("a.png").exists(), "a.png pasted into the folder asked");
+    assert!(!dir.join("a (2).png").exists(), "pasted into the folder open too");
+}
+
 /// Piero, 9/12, (c): something copied in another program since (text, or an image not ours): the
 /// copy of files ends as before, marks and all, and Ctrl + V pastes nothing.
 #[test]

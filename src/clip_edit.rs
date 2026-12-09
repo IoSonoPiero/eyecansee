@@ -5,6 +5,8 @@
 //! nothing left, so the file manager does not paste those files either. And a copy that the clipboard no longer holds
 //! (something copied in another program since) goes, marks and all, when the clipboard is read.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, Key};
 
 use crate::App;
@@ -85,6 +87,24 @@ pub(crate) fn own_image(own: Option<u64>, event: &egui::Event) -> bool {
         _ => false,
     }
 }
+
+/// The folder of "Paste into this folder" (`paste_to`, asked at its instant) when a paste came
+/// (`pasting`), however late: eframe reads the clipboard on the window's thread before the frame,
+/// seconds for a large image (#430, C1), and that wait is no reason to paste into the folder open.
+/// With no paste, the folder waits up to `PASTE_WAIT` (`None` then: nothing on the clipboard to
+/// read), so a later Ctrl+V goes where it is.
+pub(crate) fn paste_target(paste_to: &mut Option<(String, Instant)>, pasting: bool, now: Instant) -> Option<String> {
+    if pasting {
+        return paste_to.take().map(|(dir, _)| dir);
+    }
+    if paste_to.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) > PASTE_WAIT) {
+        *paste_to = None;
+    }
+    None
+}
+
+/// How long "Paste into this folder" waits for the clipboard's read with nothing read.
+pub(crate) const PASTE_WAIT: Duration = Duration::from_secs(1);
 
 /// A rewrite of the clipboard waiting for it to be read (`ask_to_rewrite`): the copy's text there
 /// (`old`), what it gets if it still holds that (`new`: the items left, empty for none), and when.

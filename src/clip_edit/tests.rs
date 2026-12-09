@@ -521,3 +521,22 @@ fn ctrl_shift_c_takes_the_selected_out() {
     h.key_with(Key::C, ctrl_shift);
     assert_eq!(copied(&h).len(), 5, "Ctrl + Shift + C in the viewer");
 }
+
+/// #430, C1: "Paste into this folder" asked, and the clipboard read late (a large image read back
+/// by eframe on the window's thread, seconds): the paste goes into that folder all the same. With
+/// nothing read, the folder is forgotten after a second, so a later Ctrl+V goes where it is.
+#[test]
+fn paste_into_a_folder_waits_for_a_late_read() {
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    let late = t0 + Duration::from_secs(3);
+    let mut to = Some(("/mnt/nas-prova/foto/".to_string(), t0));
+    assert_eq!(paste_target(&mut to, true, late).as_deref(), Some("/mnt/nas-prova/foto/"), "the late paste lost its folder");
+    assert!(to.is_none(), "the folder kept after its paste");
+    let mut to = Some(("/mnt/nas-prova/foto/".to_string(), t0));
+    assert_eq!(paste_target(&mut to, false, t0 + Duration::from_millis(500)), None);
+    assert!(to.is_some(), "forgotten before a second");
+    assert_eq!(paste_target(&mut to, false, late), None);
+    assert!(to.is_none(), "kept with nothing read");
+    assert_eq!(paste_target(&mut to, true, late), None, "a Ctrl+V after: into the folder open");
+}
