@@ -128,6 +128,11 @@ pub fn mount_holding<'a>(shares: &'a [Share], dir: &str) -> Option<&'a str> {
 /// give `\\nas\Media`, as does `UNC\nas\Media\` (what `source::shown_path` gave for a share before
 /// it wrote `\\nas\Media\`). `None` for any other path, also `\\?\C:\…` and `\\.\…`.
 pub fn share_of(address: &str) -> Option<String> {
+    split_share(address).map(|(share, _)| share)
+}
+
+/// `share_of`, and whether the path goes on below the share (`\\nas\Media\Films`: `true`).
+fn split_share(address: &str) -> Option<(String, bool)> {
     let starts = |prefix: &str| address.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix));
     let rest = if starts(r"\\?\UNC\") {
         &address[8..]
@@ -141,7 +146,17 @@ pub fn share_of(address: &str) -> Option<String> {
     let mut parts = rest.split(['\\', '/']);
     let server = parts.next().filter(|s| !s.is_empty())?;
     let share = parts.next().filter(|s| !s.is_empty())?;
-    Some(format!(r"\\{server}\{share}"))
+    Some((format!(r"\\{server}\{share}"), parts.any(|p| !p.is_empty())))
+}
+
+/// The share to remember of an address opened (`address`, as given), from the address itself or
+/// its source's `base` (`\\nas\Media\`), or from the folder its source really reads (`root`:
+/// `\\?\UNC\nas\Media\` behind a network drive `Z:\`) only when the drive leads to the share
+/// itself: a drive mapped to a folder inside it (`net use Y: \\nas\Media\Films`) added a row
+/// `\\nas\Media` nobody opened (R5 of 9/12).
+pub fn to_remember(address: &str, base: &str, root: &str) -> Option<String> {
+    let whole = || split_share(root).filter(|(_, deeper)| !deeper).map(|(share, _)| share);
+    share_of(address).or_else(|| share_of(base)).or_else(whole)
 }
 
 /// The same share, capitals or not: Windows does not tell them apart.
@@ -351,6 +366,21 @@ mod tests {
         for path in [r"C:\Users", r"\\?\C:\Users", r"\\.\PhysicalDrive0", r"\\nas", r"\\nas\", r"\\", "/mnt/nas", "//nas/Media", "sftp://nas/Media", ""] {
             assert_eq!(share_of(path), None, "{path}");
         }
+    }
+
+    /// R5 of 9/12: a share is remembered by its address, or by a drive that leads to the share
+    /// itself; a drive mapped to a folder inside it adds no row of the whole share.
+    #[test]
+    fn the_share_remembered_of_an_address() {
+        let share = Some(r"\\nas-prova\foto".to_string());
+        assert_eq!(to_remember(r"\\nas-prova\foto\Film", r"\\nas-prova\foto\", r"\\?\UNC\nas-prova\foto\"), share);
+        assert_eq!(to_remember("//nas-prova/foto/Film", r"\\nas-prova\foto\", r"\\?\UNC\nas-prova\foto\"), share, "typed with slashes");
+        assert_eq!(to_remember(r"Z:\Film", r"Z:\", r"\\?\UNC\nas-prova\foto\"), share, "a drive mapped to the share");
+        assert_eq!(to_remember(r"Z:\", r"Z:\", r"\\?\UNC\nas-prova\foto"), share);
+        assert_eq!(to_remember(r"Y:\", r"Y:\", r"\\?\UNC\nas-prova\foto\Film\"), None, "a drive mapped to a folder of the share");
+        assert_eq!(to_remember(r"Y:\2024", r"Y:\", r"\\?\UNC\nas-prova\foto\Film"), None);
+        assert_eq!(to_remember(r"C:\Users", r"C:\", r"\\?\C:\"), None);
+        assert_eq!(to_remember("/home/me", "/", "/"), None);
     }
 
     /// #429: the recent shares: the latest first, once whatever its capitals (written as the
