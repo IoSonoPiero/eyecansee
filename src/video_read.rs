@@ -15,9 +15,27 @@ use crate::source::{File, Store};
 use crate::thumbcache;
 use crate::loader::THUMB_SIDE;
 
+/// The videos found without a preview this session: source, path, size and modification time.
+/// Each rewrite of the thumbnail queue put them back and the preview was searched again, up to
+/// 13 times for a file of a NAS folder (Windows log of 9/12). Emptied past `NO_PREVIEW_KEPT`.
+static NO_PREVIEW: std::sync::Mutex<Option<std::collections::HashSet<NoPreview>>> = std::sync::Mutex::new(None);
+const NO_PREVIEW_KEPT: usize = 4096;
+
+/// A video of `NO_PREVIEW`: source, path, size, modification time.
+type NoPreview = (String, String, u64, String);
+
+/// The key of `file` in `NO_PREVIEW`.
+fn no_preview_key(base: &str, file: &File) -> NoPreview {
+    (base.to_string(), file.path.clone(), file.size, file.modified.clone())
+}
+
 /// The preview a camera stored inside the video (`mp4::thumbnail`), saved in the cache: 64 KB
-/// read instead of opening the video.
+/// read instead of opening the video. A video found without one is not searched again.
 pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<ColorImage> {
+    let key = no_preview_key(base, file);
+    if NO_PREVIEW.lock().unwrap().as_ref().is_some_and(|none| none.contains(&key)) {
+        return None;
+    }
     let start = std::time::Instant::now();
     let found = match phone_thumbnail(op, &file.path).await {
         Some(jpeg) => Some((jpeg, "the phone's thumbnail")),
@@ -27,6 +45,14 @@ pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<Color
         None => preview_jpeg(op, &file.path, file.size).await.map(|j| (j, "the video's preview")),
     };
     log!("preview {:?}: {} in {:.2} s", file.path, found.as_ref().map_or("none", |f| f.1), start.elapsed().as_secs_f64());
+    if found.is_none() {
+        let mut none = NO_PREVIEW.lock().unwrap();
+        let none = none.get_or_insert_default();
+        if none.len() >= NO_PREVIEW_KEPT {
+            none.clear();
+        }
+        none.insert(key);
+    }
     let jpeg = found?.0;
     let (base, file) = (base.to_string(), file.clone());
     tokio::task::spawn_blocking(move || {
@@ -1127,5 +1153,27 @@ mod tests {
         let local = format!(r"\\?\{}\a.mp4", home.display());
         assert!(super::on_home_disk(std::path::Path::new(&local)), "{local}");
         assert!(!super::on_home_disk(std::path::Path::new(r"\\?\UNC\nas\Media\a.mp4")));
+    }
+
+    /// Windows log of 9/12: the preview inside a video was searched again and again for the same
+    /// file (up to 13 times). A video without one is searched once in the session: here a server's
+    /// (the fake FTP server, which counts its reads), the second time with no read.
+    #[test]
+    fn a_video_without_preview_is_searched_once() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-no-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join("a.mp4")).unwrap();
+        let (target, seen) = crate::ftp::tests::fake::start();
+        *seen.disk.lock().unwrap() = Some(dir.clone());
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let file = File { path: "disk/a.mp4".into(), size: std::fs::metadata(dir.join("a.mp4")).unwrap().len(), modified: "2026-12-09 12:00".into() };
+        let base = format!("ftp-no-preview-{}/", std::process::id());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt.block_on(super::preview(&op, &base, &file)).is_none(), "the video has a preview");
+        let first = seen.retrs.load(Ordering::SeqCst);
+        assert!(rt.block_on(super::preview(&op, &base, &file)).is_none());
+        let again = seen.retrs.load(Ordering::SeqCst) - first;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(first > 0 && again == 0, "{first} reads the first time, {again} the second");
     }
 }

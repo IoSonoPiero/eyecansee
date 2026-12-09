@@ -2,7 +2,7 @@
 //! it (from the cache when there, otherwise made from the file: videos of slow disks two at a
 //! time, after the pictures), and the upkeep of the cache. Split from `loader.rs` on 2026-11-01.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +34,9 @@ pub(crate) struct ThumbQueue {
     pub(crate) closed: bool,
     /// A queue with files was given for this generation (the log says the first one).
     asked: bool,
+    /// Videos of this generation whose preview is being searched, by position in `files`: not
+    /// taken again meanwhile when a new queue puts them back (Windows log of 9/12).
+    previewing: HashSet<usize>,
 }
 
 impl ThumbQueue {
@@ -46,8 +49,10 @@ impl ThumbQueue {
         if first {
             log!("thumbnails asked: {} of {} files, generation {generation}", order.len(), files.len());
         }
-        let asked = first || (self.generation == generation && self.asked);
-        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false, asked };
+        let same = self.generation == generation;
+        let asked = first || (same && self.asked);
+        let previewing = if same { std::mem::take(&mut self.previewing) } else { HashSet::new() };
+        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false, asked, previewing };
     }
 
     /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
@@ -58,11 +63,29 @@ impl ThumbQueue {
 
     /// The next file to make: its generation, its position among those taken, and its position
     /// in `files` with the file.
+    /// A video's preview is then being searched (`previewing`) until `previewed`.
     fn take(&mut self) -> Option<(u64, usize, (usize, File))> {
         let (generation, at) = (self.generation, self.taken);
-        let item = self.items.pop_front().and_then(|i| Some((i, self.files.get(i)?.clone())));
+        let item = loop {
+            let i = self.items.pop_front()?;
+            if !self.previewing.contains(&i) {
+                break self.files.get(i).map(|f| (i, f.clone()));
+            }
+        };
+        if let Some((i, file)) = &item
+            && decode::is_played(&file.path)
+        {
+            self.previewing.insert(*i);
+        }
         self.taken += usize::from(item.is_some());
         item.map(|item| (generation, at, item))
+    }
+
+    /// The preview of the video at `index` was searched (found or not).
+    fn previewed(&mut self, generation: u64, index: usize) {
+        if self.generation == generation {
+            self.previewing.remove(&index);
+        }
     }
 }
 
@@ -104,6 +127,7 @@ pub(crate) async fn thumb_worker(
             None if decode::is_played(&file.path) => (preview(&op, &base, &file).await, "the preview inside the video"),
             found => (found, "from the cache"),
         };
+        queue.lock().unwrap().previewed(generation, index);
         let sent = match found {
             Some(img) => {
                 log!("thumbnail {index} {:?}: {how}, in {:.2} s", file.path, start.elapsed().as_secs_f64());
@@ -922,5 +946,24 @@ pub(super) mod tests {
         q.replace(5, vec![0, 1], files);
         assert!(!q.first_asked(5, &[1]));
         assert!(q.first_asked(6, &[0]) && !q.first_asked(6, &[]));
+    }
+
+    /// Windows log of 9/12: 817 searches of the preview inside a video for the 109 files of a
+    /// NAS folder, up to 13 for one file. Every rewrite of the queue puts back the videos not
+    /// shown yet: one whose preview is being searched is not taken again meanwhile; the pictures
+    /// after it are.
+    #[test]
+    fn a_video_whose_preview_is_searched_is_not_taken_again() {
+        let file = |path: &str| File { path: path.into(), size: 10, modified: String::new() };
+        let files = || vec![file("a.mp4"), file("b.png")];
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0));
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(1), "the video taken again while its preview is searched");
+        // Searched: a queue after puts it back as before.
+        q.previewed(1, 0);
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0));
     }
 }
