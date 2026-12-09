@@ -86,6 +86,22 @@ impl ThumbQueue {
         item.map(|item| (generation, at, item))
     }
 
+    /// The video at `index` of a slow disk, taken `at`, waits for the slow videos' turn (not for
+    /// a queue of another generation). Whether pictures are still queued before it.
+    fn wait_slow(&mut self, generation: u64, at: usize, index: usize, file: File) -> bool {
+        if self.generation == generation {
+            self.slow.insert(at, (index, file));
+        }
+        !self.items.is_empty()
+    }
+
+    /// The first slow video waiting, with its generation; none for a closed queue (its loader
+    /// dropped): nothing more is made for it.
+    fn next_slow(&mut self) -> Option<(u64, (usize, File))> {
+        let generation = self.generation;
+        if self.closed { None } else { self.slow.pop_first().map(|(_, item)| (generation, item)) }
+    }
+
     /// The preview of the video at `index` was searched (found or not).
     fn previewed(&mut self, generation: u64, index: usize) {
         if self.generation == generation {
@@ -142,13 +158,7 @@ pub(crate) async fn thumb_worker(
             // one on a POCO X6 Pro, Windows), and every photo waited behind it (2026-11-08).
             None if slow_video(&op, &file.path) => {
                 log!("thumbnail {index} {:?}: waits for the slow videos' turn", file.path);
-                let pictures_left = {
-                    let mut q = queue.lock().unwrap();
-                    if q.generation == generation {
-                        q.slow.insert(at, (index, file));
-                    }
-                    !q.items.is_empty()
-                };
+                let pictures_left = queue.lock().unwrap().wait_slow(generation, at, index, file);
                 pictures_left || make_slow(&op, &base, &queue, &send, None).await
             }
             None => {
@@ -208,12 +218,7 @@ impl Drop for SlowWaiter<'_> {
 async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, mut first: Option<tokio::sync::SemaphorePermit<'static>>) -> bool {
     loop {
         let Some(place) = first.take().or_else(|| SLOW.try_acquire().ok()) else { return true };
-        // A closed queue (its loader dropped): nothing more is made for it.
-        let next = {
-            let mut q = queue.lock().unwrap();
-            let generation = q.generation;
-            if q.closed { None } else { q.slow.pop_first().map(|(_, item)| (generation, item)) }
-        };
+        let next = queue.lock().unwrap().next_slow();
         let Some((generation, (index, file))) = next else {
             drop(place);
             let q = queue.lock().unwrap();
