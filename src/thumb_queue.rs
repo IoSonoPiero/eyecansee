@@ -24,10 +24,14 @@ pub(crate) struct ThumbQueue {
     /// The files of the folder of this generation, copied once for all the queues of it: each
     /// row scrolled copied the file of nearly every one (audit 1.9).
     pub(crate) files: Arc<Vec<File>>,
-    /// Items taken from `items` so far: the position of each one in the queue.
+    /// Items taken so far in this generation: the number of each one, in the order taken. Not
+    /// counted from 0 again when the queue is rewritten: a video taken from the queue before
+    /// still goes to `slow` with its number (audit of 9/12: it took another one's place there,
+    /// which was then never made).
     pub(crate) taken: usize,
-    /// Videos of a slow disk not in the cache, by position: made two at a time (`SLOW`), always
-    /// the first one, so they come in the order of the queue whatever order the cache checks end in.
+    /// Videos of a slow disk not in the cache, by their number (`taken`): made two at a time
+    /// (`SLOW`), always the first one, so they come in the order taken whatever order the cache
+    /// checks end in.
     pub(crate) slow: BTreeMap<usize, (usize, File)>,
     /// Source closed: the workers exit and release the source. They used to stay alive forever,
     /// and a phone stayed open: reopening it after switching elsewhere gave "device in use".
@@ -57,7 +61,8 @@ impl ThumbQueue {
         let asked = first || (same && self.asked);
         let previewing = if same { std::mem::take(&mut self.previewing) } else { HashSet::new() };
         let slow_waiter = self.slow_waiter;
-        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false, asked, previewing, slow_waiter };
+        let taken = if same { self.taken } else { 0 };
+        *self = ThumbQueue { generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, slow_waiter };
     }
 
     /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
@@ -66,7 +71,7 @@ impl ThumbQueue {
         !order.is_empty() && (self.generation != generation || !self.asked)
     }
 
-    /// The next file to make: its generation, its position among those taken, and its position
+    /// The next file to make: its generation, its number among those taken, and its position
     /// in `files` with the file.
     /// A video's preview is then being searched (`previewing`) until `previewed`.
     fn take(&mut self) -> Option<(u64, usize, (usize, File))> {
@@ -992,5 +997,25 @@ pub(super) mod tests {
         q.previewed(1, 0);
         q.replace(1, vec![0, 1], files);
         assert_eq!(q.take().map(|t| t.2.0), Some(0));
+    }
+
+    /// Audit of 9/12: a rewrite of the queue while videos' previews were searched (a click, an
+    /// arrow, a scroll as the thumbnails of a slow folder start) numbered the queue from 0 again;
+    /// a video found without a preview then went among the slow ones waiting with its number of
+    /// the queue before, in place of another one, which was never made (its cell spinning).
+    #[test]
+    fn a_rewrite_during_previews_loses_no_video() {
+        let files = || (0..4).map(|i| File { path: format!("{i}.mp4"), size: 10, modified: String::new() }).collect();
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0, 1, 2, 3], files);
+        let first: Vec<_> = (0..2).map(|_| q.take().unwrap()).collect();
+        q.replace(1, vec![0, 1, 2, 3], files);
+        let after: Vec<_> = (0..2).map(|_| q.take().unwrap()).collect();
+        // Found without a preview, in any order: every one waits for its turn.
+        for (generation, at, (index, file)) in after.into_iter().chain(first) {
+            q.wait_slow(generation, at, index, file);
+        }
+        let waiting: Vec<usize> = q.slow.values().map(|(i, _)| *i).collect();
+        assert_eq!(waiting, [0, 1, 2, 3], "a video lost among the slow ones waiting, or out of order");
     }
 }
