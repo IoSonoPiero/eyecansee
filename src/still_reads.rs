@@ -108,8 +108,12 @@ impl Shim {
     }
 
     fn start(&self, path: &std::path::Path, slow: bool) {
+        self.paced(path, if slow { (DELAY.as_micros() as u64, SPEED) } else { (0, 0) });
+    }
+
+    /// Counts the reads of `path`, each waiting `delay` microseconds and its bytes at `bps`.
+    fn paced(&self, path: &std::path::Path, (delay, bps): (u64, u64)) {
         let m = std::ffi::CString::new(path.to_string_lossy().as_bytes()).unwrap();
-        let (delay, bps) = if slow { (DELAY.as_micros() as u64, SPEED) } else { (0, 0) };
         // SAFETY: a C string alive for the call (the shim copies it).
         unsafe { (self.set)(delay, bps, 1, m.as_ptr()) }
     }
@@ -168,6 +172,53 @@ fn still_reads() {
     }
 }
 
+/// The mean brightness of a frame, 0 to 255: under about 16 the frame is black.
+fn brightness(img: &image::RgbaImage) -> f64 {
+    let sum: u64 = img.pixels().map(|p| (u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])) / 3).sum();
+    sum as f64 / (img.width() * img.height()).max(1) as f64
+}
+
+/// A thumbnail taken near the start of each video, at each point: bytes read, time and
+/// brightness, from the file read at `SPEED` (the shim, no wait for each read: a folder of the
+/// network) and through a `Reader` (as a server). The frames are saved in `$TMPDIR/points/`.
+/// `EYECANSEE_STILL_FILES=<video>[:<video>…] LD_PRELOAD=<libshim.so> cargo test --release start_points -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "needs libmpv and videos: EYECANSEE_STILL_FILES"]
+fn start_points() {
+    let files = std::env::var("EYECANSEE_STILL_FILES").expect("EYECANSEE_STILL_FILES");
+    let shim = Shim::find();
+    let out = std::env::temp_dir().join("points");
+    std::fs::create_dir_all(&out).unwrap();
+    let _ = crate::mpv::still(Input::Stream(Arc::new(Counted { file: std::fs::File::open(file!()).unwrap(), size: 10, reads: AtomicU64::new(0), bytes: AtomicU64::new(0) })), 64);
+    println!("| video | start | as | reads | MB read | s | brightness | result |");
+    for path in files.split(':').map(std::path::PathBuf::from) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        for start in ["0%", "0.25%", "0.5%", "1%", "2%", "10%"] {
+            let more = [("start", start)];
+            let row = |how: &str, reads: u64, bytes: u64, s: f64, r: &Result<image::RgbaImage, String>| {
+                let light = r.as_ref().map(|i| format!("{:.1}", brightness(i))).unwrap_or_default();
+                println!("| {name} | {start} | {how} | {reads} | {:.2} | {s:.2} | {light} | {} |", bytes as f64 / 1e6, said(r));
+            };
+            if let Some(shim) = &shim {
+                shim.paced(&path, (0, SPEED));
+                let t = Instant::now();
+                let r = crate::mpv::still_with(Input::File(path.clone()), 256, &more);
+                let s = t.elapsed().as_secs_f64();
+                let (reads, bytes) = shim.stop();
+                row("file at 14 MB/s", reads, bytes, s, &r);
+                if let Ok(img) = &r {
+                    img.save(out.join(format!("{name}-{start}.png"))).unwrap();
+                }
+            }
+            let reader = Arc::new(Counted { file: std::fs::File::open(&path).unwrap(), size: std::fs::metadata(&path).unwrap().len(), reads: AtomicU64::new(0), bytes: AtomicU64::new(0) });
+            let t = Instant::now();
+            let r = crate::mpv::still_with(Input::Stream(reader.clone()), 256, &more);
+            let s = t.elapsed().as_secs_f64();
+            row("Reader, 3 ms", reader.reads.load(Ordering::Relaxed), reader.bytes.load(Ordering::Relaxed), s, &r);
+        }
+    }
+}
+
 /// MB a second of `bytes` in `t`.
 fn speed(bytes: u64, t: Duration) -> f64 {
     bytes as f64 / 1e6 / t.as_secs_f64()
@@ -177,7 +228,7 @@ fn speed(bytes: u64, t: Duration) -> f64 {
 /// `DELAY`, files sent at `SPEED`. For each video: (1) the copy (`send_chunks`), up to 200 MB;
 /// (2) the viewer's reading ahead (`Ahead`), 32 MiB read as mpv's stream asks them (1 MiB);
 /// (3) a thumbnail (`mpv::still` through `video_input`), with each read buffer of mpv: bytes
-/// sent, RETR, time.
+/// sent, RETR, time; (4) the thumbnail as the grid makes it (`video_still`).
 /// `EYECANSEE_STILL_FILES=<video>[:<video>…] cargo test --release ftp_speeds -- --ignored --nocapture --test-threads=1`
 #[test]
 #[ignore = "needs libmpv and videos: EYECANSEE_STILL_FILES"]
@@ -229,6 +280,13 @@ fn ftp_speeds() {
             let (retrs, sent) = counts();
             println!("| {name} | still, buffer {buffer} | {retrs} | {:.2} | {:.2} | {:.2} | {} |", sent as f64 / 1e6, took.as_secs_f64(), speed(sent, took), said(&r));
         }
+        // The thumbnail as the grid makes it (`video_still`: at a tenth, then near the start).
+        let t = Instant::now();
+        let r = rt.block_on(crate::video_read::video_still(&op, &path, size, crate::loader::THUMB_SIDE)).map(|i| i.to_rgba8());
+        let took = t.elapsed();
+        std::thread::sleep(Duration::from_millis(300));
+        let (retrs, sent) = counts();
+        println!("| {name} | thumbnail (video_still) | {retrs} | {:.2} | {:.2} | {:.2} | {} |", sent as f64 / 1e6, took.as_secs_f64(), speed(sent, took), said(&r));
         let (input, _) = crate::video_read::video_input_copied(rt.handle().clone(), &op, &path, size);
         let t = Instant::now();
         let r = crate::mpv::still_with(input, 256, &[]);
@@ -239,3 +297,49 @@ fn ftp_speeds() {
     }
 }
 
+
+/// A film of a network folder without an index (Matroska without cues, 3 GB) read at `SPEED`
+/// through the fake FTP server: its thumbnail's frame at a tenth needs 310 MB, past the 20 s of
+/// `mpv::still`, so the thumbnail failed (Piero, 9/12, on Windows from a NAS). It now looks again
+/// near the start and gives a frame. Says how long the thumbnail waited in all. A private film,
+/// named by `EYECANSEE_FAR_FILM`; skipped without it. With the shim (`Shim`) also from the file.
+/// `EYECANSEE_FAR_FILM=<film.mkv> [LD_PRELOAD=<libshim.so>] cargo test --release far_film_thumbnail -- --ignored --nocapture`
+#[test]
+#[ignore = "needs libmpv and a private film: EYECANSEE_FAR_FILM"]
+fn far_film_thumbnail() {
+    use crate::source::Store;
+    let Some(film) = std::env::var_os("EYECANSEE_FAR_FILM").map(std::path::PathBuf::from).filter(|f| f.is_file()) else {
+        crate::test_skip::skip("no EYECANSEE_FAR_FILM");
+        return;
+    };
+    if !crate::mpv_load::available() {
+        crate::test_skip::skip("no libmpv");
+        return;
+    }
+    let (target, seen) = crate::ftp::tests::fake::start();
+    *seen.pace.lock().unwrap() = Some((DELAY, SPEED));
+    *seen.disk.lock().unwrap() = film.parent().map(std::path::Path::to_path_buf);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let op = Store::Ftp(crate::ftp::Server::shared(target));
+    let path = format!("disk/{}", film.file_name().unwrap().to_string_lossy());
+    let size = std::fs::metadata(&film).unwrap().len();
+    let t = Instant::now();
+    let still = rt.block_on(crate::video_read::video_still(&op, &path, size, crate::loader::THUMB_SIDE));
+    let took = t.elapsed().as_secs_f64();
+    let (retrs, sent) = (seen.retrs.load(Ordering::SeqCst), seen.sent.load(Ordering::SeqCst));
+    println!("thumbnail in {took:.2} s in all, {retrs} RETR, {:.2} MB sent: {:?}", sent as f64 / 1e6, still.as_ref().map(|i| (i.width(), i.height())));
+    assert!(still.is_ok(), "{:?} after {took:.2} s", still.err());
+    // As a folder of the network on Windows, where mpv reads the file itself: the film's file at
+    // `SPEED` through the shim, when it is there (LD_PRELOAD).
+    if let Some(shim) = Shim::find() {
+        let dir = film.parent().unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        shim.paced(&film, (0, SPEED));
+        let t = Instant::now();
+        let still = rt.block_on(crate::video_read::video_still(&op, &film.file_name().unwrap().to_string_lossy(), size, crate::loader::THUMB_SIDE));
+        let took = t.elapsed().as_secs_f64();
+        let (reads, bytes) = shim.stop();
+        println!("from the file at 14 MB/s: thumbnail in {took:.2} s in all, {reads} reads, {:.2} MB: {:?}", bytes as f64 / 1e6, still.as_ref().map(|i| (i.width(), i.height())));
+        assert!(still.is_ok(), "{:?} after {took:.2} s", still.err());
+    }
+}

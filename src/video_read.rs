@@ -645,13 +645,39 @@ pub(crate) async fn video_still(op: &Store, path: &str, size: u64, side: u32) ->
     if whole_only(op) {
         return still_from_copy(op, path, size, side).await;
     }
+    still_tries(op, path, size, side).await.0
+}
+
+/// Where a thumbnail looks again when its frame at a tenth did not come in time. A film of a
+/// network folder in Matroska without an index (3 GB, 93 minutes) is read from its start up to
+/// the time asked: 310 MB to a tenth, past the 20 s of `mpv::still` at 14 MB/s. At 0.5% it reads
+/// 23.5 MB (2.2 s) and its frame is the film's; at 0.25% the distributor's logo, at 0% black
+/// (measured 9/12/2026, `still_reads::start_points`).
+const NEAR_START: &str = "0.5%";
+
+/// The frame of `mpv::still`, from a new reading of the file each time; a thumbnail whose frame
+/// at a tenth did not come in time looks once more near the start (`NEAR_START`; Piero, 9/12).
+/// A video whose frame comes, or that fails otherwise, is read once, as before. With the
+/// attempts made.
+async fn still_tries(op: &Store, path: &str, size: u64, side: u32) -> (Result<image::DynamicImage, String>, u32) {
+    let first = still_at(op, path, size, side, None).await;
+    if side == 0 || first.as_ref().err().is_none_or(|e| e != crate::mpv::STILL_TIMEOUT) {
+        return (first, 1);
+    }
+    log!("still {path:?}: no frame at a tenth in time, again at {NEAR_START}");
+    (still_at(op, path, size, side, Some(NEAR_START)).await, 2)
+}
+
+/// One attempt of `still_tries`: `mpv::still`, from `start` when given.
+async fn still_at(op: &Store, path: &str, size: u64, side: u32, start: Option<&'static str>) -> Result<image::DynamicImage, String> {
     let input = video_input(Handle::current(), op, path, size);
-    let start = std::time::Instant::now();
-    let still = tokio::task::spawn_blocking(move || crate::mpv::still(input, side).map(|i| image::DynamicImage::ImageRgba8(i).to_rgb8().into()))
+    let begun = std::time::Instant::now();
+    let more: Vec<_> = start.map(|s| ("start", s)).into_iter().collect();
+    let still = tokio::task::spawn_blocking(move || crate::mpv::still_with(input, side, &more).map(|i| image::DynamicImage::ImageRgba8(i).to_rgb8().into()))
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
     if op.local_file(path).is_none() {
-        log!("still {path:?}: {} in {:.2} s, read a piece at a time", if still.is_ok() { "a frame" } else { "failed" }, start.elapsed().as_secs_f64());
+        log!("still {path:?}: {} in {:.2} s, read a piece at a time", if still.is_ok() { "a frame" } else { "failed" }, begun.elapsed().as_secs_f64());
     }
     still
 }
@@ -1039,5 +1065,27 @@ mod tests {
         assert_eq!((first.width(), first.height()), (16, 9));
         assert!(rt.block_on(head_preview(&op, "last.mp4", size("last.mp4"), 16)).is_none(), "moov after the first bytes");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Piero, 9/12: only a thumbnail whose frame at a tenth did not come in time looks again near
+    /// the start. A video whose frame comes is read once, at a tenth as before: from the home disk
+    /// and from a server (the fake FTP server). Skipped without libmpv.
+    #[test]
+    fn a_good_video_is_read_once() {
+        use crate::source::Store;
+        if !crate::mpv_load::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let video = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/img/mtp-open.mp4");
+        let (dir, size) = (video.parent().unwrap().to_path_buf(), std::fs::metadata(&video).unwrap().len());
+        let (target, seen) = crate::ftp::tests::fake::start();
+        *seen.disk.lock().unwrap() = Some(dir.clone());
+        let home = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (op, path) in [(home, "mtp-open.mp4"), (Store::Ftp(crate::ftp::Server::shared(target)), "disk/mtp-open.mp4")] {
+            let (still, tries) = rt.block_on(super::still_tries(&op, path, size, crate::loader::THUMB_SIDE));
+            assert!(still.is_ok() && tries == 1, "{path}: {:?}, {tries} attempts", still.err());
+        }
     }
 }
