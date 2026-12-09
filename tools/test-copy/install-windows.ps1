@@ -102,10 +102,15 @@ $exe = Join-Path $PSScriptRoot "eyecansee.exe"
 if ($args.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList (($args | ForEach-Object { '"' + $_ + '"' }) -join ' ') -RedirectStandardError $log } else { Start-Process -FilePath $exe -RedirectStandardError $log }
 '@
 Set-Content -Path (Join-Path $dest "avvia.ps1") -Value $run -Encoding ASCII
+# The icon starts avvia.ps1 through wscript with window style 0, so no console flashes (Piero,
+# 9/12/2026): "-WindowStyle Hidden" hides PowerShell's window only after it has appeared.
+$ps = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+$vbs = 'CreateObject("WScript.Shell").Run """' + $ps + '"" -NoProfile -ExecutionPolicy Bypass -File ""' + (Join-Path $dest 'avvia.ps1') + '""", 0, False'
+Set-Content -Path (Join-Path $dest "avvia.vbs") -Value $vbs -Encoding ASCII
 $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "EyeCanSee prova.lnk"))
-$link.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-$link.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $dest 'avvia.ps1')`""
+$link.TargetPath = Join-Path $env:SystemRoot "System32\wscript.exe"
+$link.Arguments = "`"$(Join-Path $dest 'avvia.vbs')`""
 $link.WorkingDirectory = $dest
 $link.IconLocation = "$exe,0"
 $link.Save()
