@@ -44,6 +44,7 @@ impl App {
             focus: Focus::Grid,
             tree_rows: Vec::new(),
             tree_split: 0,
+            tree_scroll: Default::default(),
             scroll_top: false,
             meta: None,
             meta_asked: None,

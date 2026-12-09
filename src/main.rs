@@ -434,6 +434,8 @@ struct App {
     /// onwards those of "This computer", before them those of the devices.
     tree_rows: Vec<(egui::Id, String)>,
     tree_split: usize,
+    /// The "This computer" tree scrolling by itself to the folder open, on whole rows.
+    tree_scroll: tree::TreeScroll,
     /// Folder just opened: the grid starts again from the first preview (unless `remember_scroll`).
     scroll_top: bool,
     /// Metadata of the selected image (index among the images), last request made, and since

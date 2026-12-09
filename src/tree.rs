@@ -392,7 +392,12 @@ impl App {
         if !base.contains("://") {
             block_title(ui, &self.i18n.t("this-computer"));
         }
-        ScrollArea::both().id_salt("tree").auto_shrink(false).show(ui, |ui| {
+        self.tree_scroll.tops.clear();
+        let out = ScrollArea::both().id_salt("tree").auto_shrink(false).show(ui, |ui| {
+            let origin = ui.max_rect().min;
+            if let Some(at) = self.tree_scroll.next.take() {
+                ui.scroll_to_rect(Rect::from_min_size(origin + at, egui::Vec2::splat(1.0)), Some(egui::Align::Min));
+            }
             self.drag_scroll(ui);
             // Tree of the open source; the other internal drives open with a click.
             if !internal.iter().any(|d| d.path == base) {
@@ -407,7 +412,24 @@ impl App {
                     self.open_source(&ctx, &d.path);
                 }
             }
+            origin
         });
+        self.tree_scroll_to_open(ui.ctx(), &out);
+    }
+
+    /// The folder open drawn in the "This computer" tree to be shown (`tree_node`): the tree
+    /// scrolls in the next frame to have it in the middle, as far as it can, and stops on the top
+    /// of a row, so that the first row shown is whole (Piero, 9/12). `out`: the tree's area, its
+    /// rows starting at `out.inner`.
+    fn tree_scroll_to_open(&mut self, ctx: &egui::Context, out: &egui::scroll_area::ScrollAreaOutput<egui::Pos2>) {
+        let Some(row) = self.tree_scroll.reveal.take() else { return };
+        let (origin, view) = (out.inner, out.inner_rect.size());
+        let max = out.content_size - view;
+        let tops: Vec<f32> = self.tree_scroll.tops.iter().map(|t| t - origin.y).collect();
+        let x = (row.center().x - origin.x - view.x / 2.0).clamp(0.0, max.x.max(0.0));
+        let y = whole_rows(row.center().y - origin.y - view.y / 2.0, &tops, max.y);
+        self.tree_scroll.next = Some(egui::vec2(x, y));
+        ctx.request_repaint();
     }
 
     /// One device of the Devices block: a tree node when it is open or, with this computer
@@ -499,6 +521,9 @@ impl App {
         }
         let mut clicked = false;
         let mut rect = Rect::NOTHING;
+        if salt == "tree" {
+            self.tree_scroll.tops.push(ui.cursor().top());
+        }
         let header = state.show_header(ui, |ui| {
             // In the part receiving the keyboard: solid blue with white text; elsewhere faint.
             if self.focus == Focus::Tree {
@@ -512,7 +537,12 @@ impl App {
             #[cfg(test)]
             DRAWN.with(|d| d.borrow_mut().push((dir.clone(), rect, response.id)));
             if reveal && selected {
-                response.scroll_to_me(Some(egui::Align::Center));
+                // "This computer" on whole rows (`tree_scroll_to_open`); the other blocks as egui does.
+                if salt == "tree" {
+                    self.tree_scroll.reveal = Some(rect);
+                } else {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
                 self.reveal = false;
             }
             if response.clicked() {
@@ -558,6 +588,9 @@ impl App {
                         && closed
                         && !near_view(ui, pitch)
                     {
+                        if salt == "tree" {
+                            self.tree_scroll.tops.push(ui.cursor().top());
+                        }
                         self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
                         continue;
                     }
@@ -633,6 +666,25 @@ fn inside(dir: &str, root: &str) -> bool {
     } else {
         dir.get(..root.len()).is_some_and(|p| p.eq_ignore_ascii_case(root))
     }
+}
+
+/// The "This computer" tree scrolling by itself to the folder open (`tree_scroll_to_open`).
+#[derive(Default)]
+pub(crate) struct TreeScroll {
+    /// The tops of its rows drawn in this frame, on the screen.
+    tops: Vec<f32>,
+    /// The row of the folder open, drawn in this frame, to be shown.
+    reveal: Option<Rect>,
+    /// Where to scroll it in the next frame, from the top left of its rows.
+    next: Option<egui::Vec2>,
+}
+
+/// How far the tree scrolls down by itself to show a row (`wanted`, from the top of its rows): up
+/// to the top of the row there (one of `tops`, from the top of the rows), so that the first row
+/// shown is whole (Piero, 9/12); never beyond `max`, the most it can scroll.
+fn whole_rows(wanted: f32, tops: &[f32], max: f32) -> f32 {
+    let wanted = wanted.clamp(0.0, max.max(0.0));
+    tops.iter().copied().filter(|t| *t <= wanted + 0.5).fold(0.0, f32::max)
 }
 
 /// Whether the folder `dir` of this computer is on one of the external disks among `devices` (a
@@ -774,6 +826,56 @@ mod tests {
         // An unmounted partition has no path: it holds nothing.
         let unmounted = Device { block: Some("/dev/sdb1".into()), ..disk("", false) };
         assert_eq!(super::computer_folders(&last, &[unmounted], &[], "/home/me").len(), 2);
+    }
+
+    /// The offset of the tree scrolled by itself: up to the top of a row, within what it can scroll.
+    #[test]
+    fn whole_rows_only() {
+        let tops = [0.0, 23.0, 46.0, 69.0, 92.0];
+        assert_eq!(super::whole_rows(30.5, &tops, 200.0), 23.0);
+        assert_eq!(super::whole_rows(46.2, &tops, 200.0), 46.0);
+        assert_eq!(super::whole_rows(-12.0, &tops, 200.0), 0.0, "above the first row");
+        assert_eq!(super::whole_rows(80.0, &tops, 50.0), 46.0, "beyond what it can scroll");
+        assert_eq!(super::whole_rows(80.0, &tops, -10.0), 0.0, "the tree all in sight");
+    }
+
+    /// Piero, 9/12: the tree scrolled by itself to the folder open stops on whole rows, its first
+    /// row shown never cut at the top (the side panel's picture had "/" half shown). Several
+    /// heights of the window, as the room of the tree changes with the blocks above it; the user's
+    /// own scrolling is not changed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_tree_scrolls_by_itself_to_whole_rows() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::the_tree_scrolls_by_itself_to_whole_rows") {
+            return;
+        }
+        const N: usize = 40;
+        let root = folder("tree-whole", &["a.png"]);
+        for i in 0..N {
+            std::fs::create_dir(root.join(format!("d{i:02}"))).unwrap();
+        }
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > N, "the subfolders rows of the tree");
+        for (k, height) in [600.0, 609.0, 618.0, 627.0, 636.0, 645.0].into_iter().enumerate() {
+            h.size = egui::vec2(1280.0, height);
+            let name = format!("d{:02}", 20 + k);
+            h.app.set_dir(format!("{here}{name}/"));
+            h.until(|app| !app.reveal, "the folder open shown in the tree");
+            // The scrolling may glide (egui's animation): its end.
+            for _ in 0..90 {
+                h.frame(Vec::new());
+            }
+            h.keep_painted = true;
+            h.frame(Vec::new());
+            let painted: Vec<(&String, &Rect, &Rect)> = h.painted.iter().zip(&h.painted_clip).map(|((t, r), c)| (t, r, c)).collect();
+            let (_, open, clip) = painted.iter().find(|(t, _, c)| **t == name && c.left() < 400.0).copied().unwrap_or_else(|| panic!("{height}: {name} not painted"));
+            assert!(clip.contains_rect(*open), "{height}: the folder open not in sight");
+            let cut: Vec<&String> = painted.iter().filter(|(_, r, c)| *c == clip && r.top() < clip.top() - 0.5 && r.bottom() > clip.top() + 0.5).map(|(t, _, _)| *t).collect();
+            assert!(cut.is_empty(), "{height}: {cut:?} cut at the top of the tree");
+            h.keep_painted = false;
+        }
     }
 
     /// Piero, 9/12: a folder of a share of the network goes under its row of the Network block,
