@@ -106,11 +106,13 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `draco_without_a_panic_live` (src/model_gltf_unpack.rs): models of your own: EYECANSEE_DRACO
 - `drag_server_live` (src/drag.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `export_big_live` (src/model_export.rs): a measure: EYECANSEE_BIG_KIND, in --release
+- `far_film_thumbnail` (src/still_reads.rs): a film of your own on a network, without an index: libmpv and EYECANSEE_FAR_FILM, with LD_PRELOAD=<the shim> also from the file
 - `fbx_memory_live` (src/model_fbx.rs): models of your own: EYECANSEE_FBX_FILES
 - `ffmpeg_live` (src/ffmpeg.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
 - `formats_for_191` (src/model_ply.rs): writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT
 - `formats_outcome_live` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
 - `frame_live` (src/video_frame.rs): needs libmpv and a video: EYECANSEE_FRAME_VIDEO
+- `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
 - `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES
 - `heic_files_live` (src/heic_write/live.rs): needs FFmpeg and files: EYECANSEE_HEIC_FILES
@@ -170,7 +172,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `sftp_key_refused_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
 - `shx_live` (src/cad_text.rs): SHX fonts of your own: EYECANSEE_SHX
 - `shx_pen_steps_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
+- `start_points` (src/still_reads.rs): a measure: libmpv, EYECANSEE_STILL_FILES and LD_PRELOAD=<the shim>
 - `stall_then_answer_live` (src/mpv_player.rs): lasts more than 20 s
+- `still_reads` (src/still_reads.rs): a measure: libmpv, EYECANSEE_STILL_FILES and LD_PRELOAD=<the shim>
 - `stuck_stream_live` (src/mpv_player.rs): lasts more than 30 s and only prints
 - `thumb_peak_live` (src/thumb_memory.rs): a measure: one file a process, EYECANSEE_PEAK_FILE, in --release
 - `thumb_timing` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
