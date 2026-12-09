@@ -64,6 +64,8 @@ mod downloads;
 mod ask_look;
 mod confirm;
 mod convert;
+mod copy_image;
+mod copy_image_app;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
@@ -602,6 +604,8 @@ struct App {
     /// File > Print… (#385): the question before many images, the print under way.
     #[cfg(feature = "print")]
     print: print::State,
+    /// The viewer's image copied to the clipboard (#430): the copy under way, the last one put.
+    copy_image: copy_image_app::State,
     /// Videos of Motion Photos, played in the viewer.
     motion: motion_view::State,
     /// 360° panoramas, shown as a sphere in the viewer (#188).

@@ -18,6 +18,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - I file Sigma X3F (sensori Foveon) non si aprono.
 - I file della Phase One P40+ si aprono a piena risoluzione solo dove ImageMagick sa leggerli (il pacchetto per Fedora); nell'AppImage e nel Flatpak si vede la loro anteprima piccola.
 - I file della Sony DSC-F828 (SRF) si aprono con una forte dominante ciano: la fotocamera ha un sensore a quattro colori.
+- **Copiare un'immagine negli appunti**: in una sessione X11 un'immagine più grande di circa 16 MB (come PNG) non può andare negli appunti, ed EyeCanSee lo dice; salvala con **Salva come…** e apri il file nell'altro programma. Su Wayland e su Windows questo limite non c'è. Su Linux l'immagine resta negli appunti dopo la chiusura di EyeCanSee solo se il desktop se ne tiene una copia (GNOME sì).
 
 ## Navigare
 

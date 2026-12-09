@@ -27,6 +27,10 @@ mod ole;
 #[cfg(target_os = "linux")]
 mod wayland;
 
+/// The image copied in the viewer offered on the clipboard on Wayland (#430).
+#[cfg(target_os = "linux")]
+pub(crate) use wayland::clip as wayland_clip;
+
 /// The format the other programs read: the `file://` addresses of the items.
 #[cfg(target_os = "linux")]
 const URI_LIST: &str = "text/uri-list";

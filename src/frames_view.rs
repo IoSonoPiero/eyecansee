@@ -159,8 +159,7 @@ impl App {
     }
 
     /// The frame or page the viewer shows of `path`, when it has more than one: what File >
-    /// Print… prints of it (#385).
-    #[cfg(feature = "print")]
+    /// Print… prints of it (#385) and Ctrl + C copies (#430).
     pub(crate) fn frame_shown(&self, path: &str) -> Option<Arc<eframe::egui::ColorImage>> {
         let shown = self.frames.shown.as_ref().filter(|s| s.path == path)?;
         self.frames.read.get(path)?.image(shown.at)

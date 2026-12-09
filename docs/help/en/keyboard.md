@@ -116,12 +116,13 @@ In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device e
 | **Ctrl + S** | Save the turned image over the original |
 | **Ctrl + Shift + S** | Save as (see [Save as](save-as.md)) |
 | **Ctrl + E** | Edit image |
-| **Ctrl + C**, **Ctrl + X** | Copy or cut the image shown, to paste it in a folder from the grid (**Ctrl + V** does nothing in the viewer) |
+| **Ctrl + C** | Copy the image to the clipboard, to paste it into another program (an editor, a chat, a document); on a video the frame. The file is copied from **Edit > Copy file** |
+| **Ctrl + X** | Cut the file shown, to paste it in a folder from the grid (**Ctrl + V** does nothing in the viewer) |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 
 The mouse wheel zooms around the pointer, + and − around the middle of the window; Ctrl and the wheel always zoom, even when the wheel is set to change image (see [Options](options.md)).
 
-**Tab**, the double click, **Ctrl + C**, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, 3D models and drawings.
+**Tab**, the double click, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, 3D models and drawings.
 
 ## In the viewer: videos and audio
 

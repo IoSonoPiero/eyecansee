@@ -9,7 +9,7 @@ Copies or moves files and folders, with everything inside them, to another folde
 3. Open the folder where they should go: on this computer, a disk, a phone or a server (see [Folders and the side panel](folders.md)).
 4. Press **Ctrl + V**, or click ![Paste](icon://clipboard-paste), or choose **Edit > Paste**. When it ends, what was pasted is selected in the folder (the last item, if there are several).
 
-To paste straight into a folder without opening it, right-click it (in the grid or in the tree) and choose **Paste into this folder**. In the viewer, **Ctrl + C** and **Ctrl + X** take the image shown. **Ctrl + V** and **Edit > Paste** do nothing there: go back to the grid to paste.
+To paste straight into a folder without opening it, right-click it (in the grid or in the tree) and choose **Paste into this folder**. In the viewer, **Ctrl + C** copies the image to the clipboard, for another program (see [The viewer](viewer.md)); to copy the file shown use **Edit > Copy file**, and **Ctrl + X** cuts it. **Ctrl + V** and **Edit > Paste** do nothing there: go back to the grid to paste.
 
 ## Dragging onto a folder
 

@@ -30,7 +30,10 @@ impl App {
         }
         // The clipboard read to write it again after taking items out of the copy: no paste (#384).
         self.clipboard_read_for_take_out(ctx, raw_input);
-        let paste_to = if raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) { self.paste_to.take().map(|(dir, _)| dir) } else { None };
+        // A paste of text, or of the image copied in the viewer (#430: the files copied still paste).
+        let own = self.copy_image.own;
+        let pasting = raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_)) || crate::clip_edit::own_image(own, e));
+        let paste_to = if pasting { self.paste_to.take().map(|(dir, _)| dir) } else { None };
         // The clipboard just read holds something else: the copy and its marks go (#384), wherever
         // the paste goes.
         self.forget_stale_clip(&raw_input.events);
@@ -76,6 +79,8 @@ impl App {
         // A PDF in the viewer (Piero, 9/12): Ctrl+C copies its text selected (`pdf_select_input`),
         // never the file; without a selection it does nothing. Ctrl+X still cuts the file.
         let pdf = self.viewing_pdf();
+        // Elsewhere in the viewer Ctrl + C copies the image, for another program (#430).
+        let copy = self.copy_key_act();
         let act = &mut self.act;
         let copied = self.clip.as_ref().map(|c| c.text.as_str());
         let viewing = self.viewing.is_some();
@@ -83,10 +88,12 @@ impl App {
             *act = match e {
                 egui::Event::Copy if selected => return true,
                 egui::Event::Copy if pdf => return false,
-                egui::Event::Copy => Some(Act::Copy(None)),
+                egui::Event::Copy => Some(copy.clone()),
                 egui::Event::Cut if shift_del => Some(Act::Delete(None, true)),
                 egui::Event::Cut => Some(Act::Cut(None)),
                 egui::Event::Paste(text) if transfer::pastes_items(viewing, copied, text) => Some(Act::PasteNow(paste_to.clone())),
+                // The image copied in the viewer on the clipboard: the files copied before it.
+                e @ egui::Event::PasteImage(_) if !viewing && copied.is_some() && crate::clip_edit::own_image(own, e) => Some(Act::PasteNow(paste_to.clone())),
                 // In the viewer (Edit > Paste is greyed out there), or something copied in another
                 // program since: not the old files.
                 egui::Event::Paste(_) => return false,

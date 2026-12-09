@@ -64,6 +64,8 @@ pub enum Msg {
     EditCopy(Result<ColorImage, String>),
     /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).
     EditPicked(Result<[u8; 3], String>),
+    /// The viewer's image put on the clipboard, offered to the compositor, or why not (#430).
+    ImageCopied(crate::copy_image::Copied),
     /// File > Open from clipboard: the image read, or why there is none (`clip_open`).
     ClipImage(Result<image::RgbaImage, String>),
     /// An image read by the viewer is animated or has several pages: the editor is off for it.

@@ -289,7 +289,9 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
         &[
             &["menu-undo", "menu-undo-move", "menu-undo-copy"],
             &["menu-cut"],
-            &["menu-copy"],
+            // In the viewer Copy image (Copy frame on a video), then Copy file (#430).
+            &["menu-copy", "menu-copy-image", "menu-copy-frame"],
+            &["menu-copy-file"],
             &["menu-paste"],
             &["menu-take-out-chosen"],
             &["menu-take-out-all"],
@@ -348,12 +350,14 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
 ];
 
 /// The entries of `MENUS` that a menu draws only in some places: Restore in a trash, the desktop
-/// icon on Windows, Print… only with the feature `print` (#385; its letter is checked without).
+/// icon on Windows, Copy file in the viewer, Print… only with the feature `print` (#385; its letter is checked without).
 #[cfg(test)]
 pub(crate) const NOW_AND_THEN: &[&str] = &[
     "menu-restore",
     "menu-restore-all",
     "menu-desktop-icon",
+    // Copy file: only in the viewer (#430).
+    "menu-copy-file",
     #[cfg(not(feature = "print"))]
     "menu-print",
 ];

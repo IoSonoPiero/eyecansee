@@ -39,6 +39,8 @@ Un video con i sottotitoli li mostra sopra l'immagine: le tracce di sottotitoli 
 
 Con **Metadati** su **Tutti** l'immagine tiene ciò che il video dice di sé: la fotocamera, la data e l'ora di quel fotogramma e il luogo (la traccia della dashcam in quel momento, la posizione scritta nel video o il punto di partenza di un drone). **Tutti tranne il luogo** lascia fuori il luogo.
 
+**Ctrl + C** (anche **Modifica > Copia il fotogramma**) mette in pausa il video e mette negli appunti il fotogramma mostrato, coi sottotitoli come scelto l'ultima volta in **Salva il fotogramma come…**.
+
 ## Audio
 
 I comandi dell'audio sono a destra della barra: ![Silenzia](icon://volume-2) toglie l'audio e ![Riattiva l'audio](icon://volume-x) lo rimette, e il cursore regola il volume da 0 a 100, di cinque in cinque, con una tacca ogni 10 e il volume scritto accanto.

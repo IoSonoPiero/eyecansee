@@ -60,6 +60,10 @@ A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large imag
 
 A photo opens fitted to the window, and a small photo at its real size, not enlarged. You can make it smaller than fitted, down to 1% (a long panorama stops when its short side is 16 pixels on the screen): zooming out, the wheel and **−** stop once at fitted, then go on; smaller than the window, the photo stays in the middle. An SVG drawing is enlarged to fit the window, even when it is smaller. A CAD drawing is never shown smaller than fitted. The largest zoom (2000% by default) is set in [Options](options.md); for an SVG drawing smaller than 2048 pixels it is based on the 2048 pixels the drawing is rendered at, so its percentage can go much higher. In Options you can also make the wheel change photo instead of zooming: then **Ctrl** and the wheel still zoom. The next photo starts fitted again.
 
+## Copying the image
+
+**Ctrl + C** (also **Edit > Copy image** and the right-click menu) puts the whole image on the clipboard, at its own size and turned as you see it, to paste it into another program; the file is not marked for a copy. On an animation or a TIFF with pages it copies the frame or page shown, on a 360° panorama the flat photo, on a 3D model or a CAD drawing the image **Save as…** would make. To copy the file itself, to paste it in a folder, use **Edit > Copy file**. On X11 an image larger than 16 MB cannot go on the clipboard: save it with **Save as…** instead.
+
 ## The status bar of the viewer
 
 At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).

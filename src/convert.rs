@@ -230,12 +230,14 @@ impl crate::App {
     }
 
     /// A picture read for a page (`Msg::Original`): to the one that asked for it (`asked`), Save
-    /// as… or the editor; one asked for a page closed since goes to none (#200).
+    /// as…, the editor or the copy of the viewer's image (#430); one asked for a page closed since goes to none (#200).
     pub(crate) fn on_original(&mut self, ctx: &egui::Context, asked: u64, r: Result<(Arc<Original>, Halved, u64), String>) {
         if self.convert.as_ref().is_some_and(|w| w.asked == asked) {
             self.convert_original(ctx, r);
         } else if self.editor.as_ref().is_some_and(|w| w.asked == asked) {
             self.editor_original(ctx, r);
+        } else if self.copy_image_asked(asked) {
+            self.on_copy_original(ctx, r);
         } else {
             log!("picture {asked} dropped: its page is closed");
             #[cfg(test)]

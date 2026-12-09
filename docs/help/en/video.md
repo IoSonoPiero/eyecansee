@@ -39,6 +39,8 @@ A video with subtitles shows them over the frame: the subtitle tracks of the fil
 
 With **Metadata** on **All**, the image keeps what the video says about itself: the camera, the date and time of that frame, and the place (a dashcam's track at that moment, the video's own position, or a drone's starting point). **All but the place** leaves the place out.
 
+**Ctrl + C** (also **Edit > Copy frame**) pauses the video and puts the frame shown on the clipboard, with the subtitles as last chosen in **Save frame as…**.
+
 ## Audio
 
 The audio controls are at the right of the bar: ![Mute](icon://volume-2) turns the audio off and ![Unmute](icon://volume-x) on again, and the slider sets the volume from 0 to 100, in steps of 5, with a mark every 10 and the volume written next to it.

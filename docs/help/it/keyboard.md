@@ -116,12 +116,13 @@ Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositiv
 | **Ctrl + S** | Salva l'immagine ruotata sopra l'originale |
 | **Ctrl + Maiusc + S** | Salva come (vedi [Salva come](save-as.md)) |
 | **Ctrl + E** | Modifica immagine |
-| **Ctrl + C**, **Ctrl + X** | Copia o taglia l'immagine mostrata, per incollarla in una cartella dalla griglia (nel visore **Ctrl + V** non fa niente) |
+| **Ctrl + C** | Copia l'immagine negli appunti, per incollarla in un altro programma (un editor, una chat, un documento); su un video il fotogramma. Il file si copia da **Modifica > Copia il file** |
+| **Ctrl + X** | Taglia il file mostrato, per incollarlo in una cartella dalla griglia (nel visore **Ctrl + V** non fa niente) |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 
 La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della finestra; Ctrl con la rotellina ingrandisce sempre, anche quando la rotellina è impostata per cambiare immagine (vedi [Opzioni](options.md)).
 
-**Tab**, il doppio clic, **Ctrl + C**, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, modelli 3D e disegni.
+**Tab**, il doppio clic, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, modelli 3D e disegni.
 
 ## Nel visore: video e audio
 

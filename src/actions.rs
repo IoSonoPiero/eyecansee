@@ -105,6 +105,8 @@ pub(crate) enum Act {
     /// Puts back from the trash an item, or everything if it is a trash folder (`None` = selected).
     Restore(Option<String>),
     Copy(Option<String>),
+    /// The viewer's image (a video's frame) to the system clipboard, for another program (#430).
+    CopyImage,
     Cut(Option<String>),
     /// Into a folder (`None` = the one open), from a menu or the toolbar: first the clipboard is
     /// read (`App::ask_paste`), then it is a Ctrl+V.
@@ -194,7 +196,7 @@ impl Act {
             Act::Transform(Op::FlipV, _) => Line::FlipV,
             Act::RotateCrop(_) => Line::Crop,
             Act::Edit(_) => Line::Edit,
-            Act::EditCopy | Act::Copy(_) => Line::Copy,
+            Act::EditCopy | Act::Copy(_) | Act::CopyImage => Line::Copy,
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => Line::Copy,
             Act::EditCut => Line::Cut,
@@ -382,6 +384,7 @@ impl App {
             Act::Restore(path) => self.ask_restore(path),
             Act::UndoFiles => self.undo_files(ctx),
             Act::Copy(path) => self.clip(ctx, path, false),
+            Act::CopyImage => self.copy_image(ctx),
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => self.pdf_copy_text(ctx),
             #[cfg(feature = "pdf")]
@@ -395,10 +398,8 @@ impl App {
             Act::TakeOut(path) => self.take_out(ctx, &[path]),
             Act::TakeOutChosen(path) => self.take_out_chosen(ctx, path),
             Act::TakeOutAll => self.take_out_all(ctx),
-            Act::Quit => {
-                log!("quit from the menu");
-                self.quit(ctx);
-            }
+            // "menu Quit" in the log, above.
+            Act::Quit => self.quit(ctx),
             Act::Update => self.install_update(ctx),
             Act::Open => self.open_selected(),
             Act::OpenDir(dir) => self.set_dir(dir),

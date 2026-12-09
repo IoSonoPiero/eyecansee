@@ -153,7 +153,9 @@ impl App {
         entry(ui, act, self.undo_files_off(), self.undo_files_item(), Act::UndoFiles);
         ui.separator();
         entry(ui, act, self.clip_off(), item(t("menu-cut"), t("key-cut")), Act::Cut(None));
-        entry(ui, act, self.clip_off(), item(t("menu-copy"), self.copy_key()), Act::Copy(None));
+        for (label, keys, off, a) in self.copy_entries() {
+            entry(ui, act, off, item(label, keys), a);
+        }
         entry(ui, act, self.paste_off(), item(t("menu-paste"), t("key-paste")), Act::Paste(None));
         // #384: out of the copy, the selected ones or everything (Esc in the grid).
         entry(ui, act, self.take_out_chosen_off(), item(self.clip_text("menu-take-out-chosen", &[]), t("key-take-out-chosen")), Act::TakeOutChosen(None));

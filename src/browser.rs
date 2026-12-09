@@ -259,8 +259,13 @@ impl App {
         }
         items.push(None);
         items.push(Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))));
-        // No "Ctrl + C" on a PDF in the viewer, where it copies the text (`copy_key`).
-        items.push(Some((t("menu-copy"), self.copy_key(), Act::Copy(path.clone()))));
+        if in_viewer {
+            // Copy image (Copy frame) and Copy file, as in Edit (#430); no "Ctrl + C" on a PDF,
+            // where it copies the text (`copy_key`).
+            items.extend(self.copy_entries().into_iter().map(|(label, keys, off, a)| Some((label, keys, off.map_or(a, Act::Off)))));
+        } else {
+            items.push(Some((t("menu-copy"), self.copy_key(), Act::Copy(path.clone()))));
+        }
         // Only in the grid, where the marks of the copy are (#384).
         if let Some(clicked) = path.as_deref().filter(|_| !in_viewer) {
             items.extend(self.take_out_items(path.clone(), clicked));

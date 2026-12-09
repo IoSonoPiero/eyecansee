@@ -56,6 +56,9 @@ fn keeps_deletions(app: &App, msg: &Msg) -> bool {
 
 impl App {
     pub(crate) fn receive(&mut self, ctx: &egui::Context) {
+        // The compositor took the image the viewer offered on Wayland (#430): not a message of the
+        // loader's channel, it is told by the thread of the Wayland queue.
+        self.copy_image_back(ctx);
         // The deletions done in a row, taken out of their listings together (audit 1.8), before
         // any other message, which comes after them as before, but those that keep them held.
         let mut deleted = Vec::new();
@@ -95,6 +98,7 @@ impl App {
                 Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
+                Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
                 Msg::Animated(path) => {
                     self.animated.insert(path);
                 }

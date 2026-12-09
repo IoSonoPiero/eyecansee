@@ -82,13 +82,17 @@ fn greyed_with_why() {
 #[test]
 fn clipboard_of_another_program() {
     let c = clip(&["a.jpg", "b.jpg"], false);
-    assert!(!stale(&c.text, &[]));
-    assert!(!stale(&c.text, &[Event::Paste(c.text.clone())]));
-    assert!(!stale(&c.text, &[Event::Paste(format!("{}\n", c.text))]));
-    assert!(stale(&c.text, &[Event::Paste("some text copied elsewhere".into())]));
+    assert!(!stale(&c.text, &[], None));
+    assert!(!stale(&c.text, &[Event::Paste(c.text.clone())], None));
+    assert!(!stale(&c.text, &[Event::Paste(format!("{}\n", c.text))], None));
+    assert!(stale(&c.text, &[Event::Paste("some text copied elsewhere".into())], None));
     let img = egui::ColorImage::filled([2, 2], egui::Color32::RED);
-    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img))]));
-    assert!(!stale(&c.text, &[Event::Copy, Event::Text("x".into())]));
+    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img.clone()))], None));
+    // The image copied in the viewer (#430) is ours: the copy of files stays; another is not.
+    let own = crate::copy_image::fingerprint_pasted(&img);
+    assert!(!stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img.clone()))], Some(own)));
+    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([3, 1], egui::Color32::BLUE)))], Some(own)));
+    assert!(!stale(&c.text, &[Event::Copy, Event::Text("x".into())], None));
 }
 
 /// The app with a.png… e.png, the cursor on a.png in the grid.

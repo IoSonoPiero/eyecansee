@@ -65,12 +65,25 @@ pub(crate) fn take_out_id(viewing: bool, copied: bool, busy: bool, chosen: Optio
 /// The clipboard read by egui (Ctrl+V, or Paste chosen in a menu) no longer holds the copy of
 /// `copied`: some text that is not its lines, or an image (egui gives one only when there is no
 /// text). An empty clipboard gives no event, so it is not seen.
-pub(crate) fn stale(copied: &str, events: &[egui::Event]) -> bool {
+pub(crate) fn stale(copied: &str, events: &[egui::Event], own: Option<u64>) -> bool {
     events.iter().any(|e| match e {
         egui::Event::Paste(text) => !transfer::on_clipboard(copied, text),
-        egui::Event::PasteImage(_) => true,
+        egui::Event::PasteImage(_) => !own_image(own, e),
         _ => false,
     })
+}
+
+/// #430 (Piero, 9/12): EyeCanSee remembers its copy or cut of files by itself, and copying the
+/// viewer's image does not end it, though the image takes the place of the copy's text on the
+/// clipboard. A paste that gives back that image (`own`, the fingerprint of the last one put,
+/// `copy_image::put`) is not another program's copy: Ctrl + V and Paste still paste the files,
+/// and their marks stay. Something copied in another program since (text, another image) ends the
+/// copy as before. The one place where the two copies meet.
+pub(crate) fn own_image(own: Option<u64>, event: &egui::Event) -> bool {
+    match event {
+        egui::Event::PasteImage(image) => own.is_some_and(|own| own == crate::copy_image::fingerprint_pasted(image)),
+        _ => false,
+    }
 }
 
 /// A rewrite of the clipboard waiting for it to be read (`ask_to_rewrite`): the copy's text there
@@ -102,7 +115,7 @@ fn ask_to_rewrite(ctx: &egui::Context, old: String, new: String) {
 /// Ctrl+V), it gets the items left, or is emptied; otherwise (another program's copy since) it stays
 /// as it is, and the text of the items left is given back: the copy with that text goes (as
 /// `forget_stale_clip`). Nothing read within a second (an empty clipboard sends nothing): forgotten.
-fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) -> Option<String> {
+fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput, own: Option<u64>) -> Option<String> {
     let w = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id()))?;
     let read = raw.events.iter().position(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
     if read.is_none() && w.at.elapsed() < std::time::Duration::from_secs(1) {
@@ -115,6 +128,8 @@ fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) -> Option<St
             ctx.copy_text(w.new);
             None
         }
+        // The viewer's image (#430): left there, the copy stays.
+        Some(e) if own_image(own, &e) => None,
         Some(_) => Some(w.new),
         None => None,
     }
@@ -242,7 +257,7 @@ impl App {
     /// goes, as below: Ctrl+V would not paste it (audit 6/12, F.3). Only that copy: not one made
     /// since.
     pub(crate) fn clipboard_read_for_take_out(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(left) = rewrite_clipboard(ctx, raw)
+        if let Some(left) = rewrite_clipboard(ctx, raw, self.copy_image.own)
             && self.clip.as_ref().is_some_and(|c| c.text == left)
         {
             log!("the clipboard holds something else: the copy left goes");
@@ -254,7 +269,7 @@ impl App {
     /// in another program): Ctrl+V would not paste these items, so the copy goes, and its marks.
     /// Read only when egui reads it: nothing asks the clipboard over and over.
     pub(crate) fn forget_stale_clip(&mut self, events: &[egui::Event]) {
-        if self.clip.as_ref().is_some_and(|c| stale(&c.text, events)) {
+        if self.clip.as_ref().is_some_and(|c| stale(&c.text, events, self.copy_image.own)) {
             log!("the clipboard holds something else: the copy goes");
             self.clip = None;
         }

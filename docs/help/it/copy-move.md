@@ -9,7 +9,7 @@ Copia o sposta file e cartelle, con tutto quello che contengono, in un'altra car
 3. Apri la cartella dove devono andare: sul computer, su un disco, su un telefono o su un server (vedi [Cartelle e pannello laterale](folders.md)).
 4. Premi **Ctrl + V**, oppure fai clic su ![Incolla](icon://clipboard-paste), oppure scegli **Modifica > Incolla**. Alla fine ciò che hai incollato è selezionato nella cartella (l'ultimo elemento, se sono più di uno).
 
-Per incollare direttamente in una cartella senza aprirla, fai clic destro su di essa (nella griglia o nell'albero) e scegli **Incolla in questa cartella**. Nel visore **Ctrl + C** e **Ctrl + X** prendono l'immagine mostrata. **Ctrl + V** e **Modifica > Incolla** lì non fanno niente: per incollare si torna alla griglia.
+Per incollare direttamente in una cartella senza aprirla, fai clic destro su di essa (nella griglia o nell'albero) e scegli **Incolla in questa cartella**. Nel visore **Ctrl + C** copia l'immagine negli appunti, per un altro programma (vedi [Il visore](viewer.md)); per copiare il file mostrato usa **Modifica > Copia il file**, e **Ctrl + X** lo taglia. **Ctrl + V** e **Modifica > Incolla** lì non fanno niente: per incollare si torna alla griglia.
 
 ## Trascinare su una cartella
 

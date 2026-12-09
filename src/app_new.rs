@@ -158,6 +158,7 @@ impl App {
             pdf: Default::default(),
             #[cfg(feature = "print")]
             print: Default::default(),
+            copy_image: Default::default(),
             motion: Default::default(),
             pano: Default::default(),
             duplicates: None,
