@@ -146,14 +146,16 @@ async fn idle(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(
 async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, mut first: Option<tokio::sync::SemaphorePermit<'static>>) -> bool {
     loop {
         let Some(place) = first.take().or_else(|| SLOW.try_acquire().ok()) else { return true };
+        // A closed queue (its loader dropped): nothing more is made for it.
         let next = {
             let mut q = queue.lock().unwrap();
             let generation = q.generation;
-            q.slow.pop_first().map(|(_, item)| (generation, item))
+            if q.closed { None } else { q.slow.pop_first().map(|(_, item)| (generation, item)) }
         };
         let Some((generation, (index, file))) = next else {
             drop(place);
-            if queue.lock().unwrap().slow.is_empty() {
+            let q = queue.lock().unwrap();
+            if q.closed || q.slow.is_empty() {
                 return true;
             }
             continue;
@@ -873,4 +875,24 @@ pub(super) mod tests {
         });
         assert_eq!(budget.free(), 100);
     }
+
+    /// Audit of 9/12 (Windows log): a closed queue (its loader dropped, another folder or source
+    /// open) makes none of the slow videos it still held; an old loader's workers went on making
+    /// the left folder's videos, holding the SLOW places.
+    #[test]
+    fn a_closed_queue_makes_no_slow_video() {
+        let _one = crate::video_read::SLOW_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        let video = |i: usize| (i, File { path: format!("{i}.mp4"), size: 10, modified: String::new() });
+        let queue = Mutex::new(ThumbQueue { slow: (0..3).map(|i| (i, video(i))).collect(), closed: true, ..Default::default() });
+        let sent = std::sync::atomic::AtomicUsize::new(0);
+        let send = |_, _, _| {
+            sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt.block_on(make_slow(&op, "memory-closed/", &queue, &send, None)));
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 0, "videos made for a closed queue");
+    }
+
 }

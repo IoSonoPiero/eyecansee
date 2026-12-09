@@ -67,7 +67,11 @@ pub struct Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
-        self.queue.lock().unwrap().closed = true;
+        // The slow videos still waiting are not made for a folder left (audit of 9/12).
+        let mut q = self.queue.lock().unwrap();
+        q.closed = true;
+        q.slow.clear();
+        drop(q);
         self.wake.notify_waiters();
     }
 }
