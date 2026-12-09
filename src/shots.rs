@@ -372,6 +372,14 @@ pub(crate) fn phone_folders(dirs: &mut Vec<String>) {
     }
 }
 
+/// The made-up shares of the network a scene shows in the Network block (#429), from its line
+/// `network <share>…`; none without it. The shares of the computer taking the pictures never show
+/// (`network::scan`).
+pub(crate) fn network() -> Vec<String> {
+    let text = std::env::var_os("EYECANSEE_SHOTS_SCENE").and_then(|s| std::fs::read_to_string(s).ok()).unwrap_or_default();
+    text.lines().find_map(|l| l.strip_prefix("network ")).map(|l| l.split_whitespace().map(String::from).collect()).unwrap_or_default()
+}
+
 /// A phone's address as the address bar shows it in the pictures: its serial number made up
 /// (`ABCD1234EFGH`), so that no picture shows the real one.
 pub(crate) fn made_up_serial(address: String) -> String {

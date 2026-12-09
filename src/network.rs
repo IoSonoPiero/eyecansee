@@ -82,9 +82,8 @@ fn mount_name(source: &str, mount: &str) -> String {
 
 /// A share the desktop opened through gvfs, from its entry in the gvfs folder `gvfs`:
 /// "smb-share:server=nas,share=photos" → "photos (nas)", "sftp:host=nas,user=me" → "nas".
-/// `None` for phones, cameras and anything else.
-// On Windows only its test uses it.
-#[cfg_attr(windows, allow(dead_code))]
+/// `None` for phones, cameras and anything else. Also the made-up shares of the guide's pictures
+/// (`made_up`).
 fn gvfs_share(gvfs: &str, entry: &str) -> Option<Share> {
     let (kind, keys) = entry.split_once(':')?;
     if !GVFS_KINDS.contains(&kind) {
@@ -113,8 +112,8 @@ fn drive_name(letter: char, unc: Option<&str>) -> String {
 }
 
 /// The share (`\\server\share`) of a path on it: `\\nas\Media\Films` and `\\?\UNC\nas\Media\Films`
-/// give `\\nas\Media`, as does `UNC\nas\Media\`, the base of a source opened there (`source::shown_path`
-/// takes away only `\\?\`). `None` for any other path, also `\\?\C:\…` and `\\.\…`.
+/// give `\\nas\Media`, as does `UNC\nas\Media\` (what `source::shown_path` gave for a share before
+/// it wrote `\\nas\Media\`). `None` for any other path, also `\\?\C:\…` and `\\.\…`.
 pub fn share_of(address: &str) -> Option<String> {
     let starts = |prefix: &str| address.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix));
     let rest = if starts(r"\\?\UNC\") {
@@ -161,11 +160,11 @@ pub fn recent_shown(recent: &[String], mounted: &[Share]) -> Vec<String> {
     recent.iter().filter(|r| !mapped(r)).take(RECENT_MAX).cloned().collect()
 }
 
-/// The shares of the network this computer reaches now, by name. None in the guide's pictures:
-/// the shares of the computer taking them must not show there.
+/// The shares of the network this computer reaches now, by name. In the guide's pictures only the
+/// made-up ones of the scene (`made_up`): the shares of the computer taking them must not show there.
 pub fn scan() -> Vec<Share> {
     if cfg!(feature = "shots") {
-        return Vec::new();
+        return made_up(&scene_shares());
     }
     #[cfg(windows)]
     let mut shares = mapped_drives();
@@ -173,6 +172,20 @@ pub fn scan() -> Vec<Share> {
     let mut shares = mounted_and_gvfs();
     shares.sort_by_key(|s| s.name.to_lowercase());
     shares
+}
+
+/// The guide's pictures (feature `shots`): `shares` of the made-up server `nas`, as gvfs shows a
+/// share the desktop opened (`photos (nas)`); their folders are never read.
+fn made_up(shares: &[String]) -> Vec<Share> {
+    shares.iter().filter_map(|s| gvfs_share("/run/user/1000/gvfs", &format!("smb-share:server=nas,share={s}"))).collect()
+}
+
+/// The shares the scene of the guide's pictures names (`shots::network`); none elsewhere.
+fn scene_shares() -> Vec<String> {
+    #[cfg(feature = "shots")]
+    return crate::shots::network();
+    #[cfg(not(feature = "shots"))]
+    Vec::new()
 }
 
 /// Linux: the shares mounted as folders, then those of gvfs. Only the names of gvfs' entries are
@@ -290,6 +303,14 @@ mod tests {
     }
 
     /// #429: the share of a path, in each form Windows writes it.
+    /// #429: the made-up shares of the guide's pictures, named as gvfs names a share of `nas`.
+    #[test]
+    fn made_up_shares_of_the_pictures() {
+        let names: Vec<String> = made_up(&["media".into(), "foto".into()]).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["media (nas)", "foto (nas)"]);
+        assert!(scene_shares().is_empty() || cfg!(feature = "shots"));
+    }
+
     #[test]
     fn the_share_of_a_path() {
         let share = Some(r"\\nas\Media".to_string());
