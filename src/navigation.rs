@@ -347,12 +347,17 @@ impl App {
         let old = self.listings.remove(&self.dir);
         let dir = self.dir.clone();
         self.set_dir(dir);
-        if let (Some(i), Some(path), Some(old)) = (viewing, path, old) {
-            self.listings.insert(self.dir.clone(), old);
-            self.viewing = Some(i);
-            self.start = Some(path);
-            // The same image: its zoom and turns not saved stay.
-            (self.zoom_of, self.turn, self.zoom) = view;
+        match (viewing, path, old) {
+            (Some(i), Some(path), Some(old)) => {
+                self.listings.insert(self.dir.clone(), old);
+                self.viewing = Some(i);
+                self.start = Some(path);
+                // The same image: its zoom and turns not saved stay.
+                (self.zoom_of, self.turn, self.zoom) = view;
+            }
+            // A folder of a share that does not answer: back if it is given up (`share_wait`).
+            (_, _, Some(Ok(old))) => self.keep_while_waiting(old),
+            _ => {}
         }
     }
 

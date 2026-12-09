@@ -1,20 +1,56 @@
 //! A folder of a share of the network waited for after a move (Up, a subfolder, F5, the tree, a
 //! bookmark, back to a folder): the grid turns until its listing comes, as while a place opens
 //! (`opening`), not the folder before nor an old listing of this one (P89 of 9/12: 45 s of the
-//! old grid under the new address, nothing said). A folder of this computer is not waited for.
+//! old grid under the new address, nothing said). With no answer within `GIVE_UP` EyeCanSee gives
+//! up: the share out of reach said in the bar, and back to the folder it came from, as an opening
+//! that fails. The reading stuck is left to end on its own: its answer, late, goes to its folder's
+//! listing, not shown. A folder of this computer is not waited for.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui;
 
 use crate::App;
+use crate::source::{self, Listing};
+
+/// How long a share of the network is waited for, a folder's listing after a move or an opening
+/// (`opening`), before EyeCanSee gives up (Piero, 9/12: «20 secondi, non 10»).
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(20);
 
 /// The open folder, of a share, waited for (`App::wait_for`).
 pub(crate) struct Wait {
     dir: String,
+    /// The folder shown before, gone back to on giving up; `None`: none of this place (an
+    /// opening), or the same one (F5).
+    from: Option<String>,
+    /// F5: the listing before it, shown again on giving up.
+    kept: Option<Listing>,
+    pub(crate) since: Instant,
+}
+
+/// What is left of `GIVE_UP` to a wait started `since`, at `now`: zero once over.
+pub(crate) fn left(since: Instant, now: Instant) -> Duration {
+    GIVE_UP.saturating_sub(now.saturating_duration_since(since))
+}
+
+/// Whether `address` of this computer (`opening::away`) is on a share of the network, by the mount
+/// table on Linux, on Windows `\\server\share` or a letter found on the network before
+/// (`devices::on_network_now`, which never asks the share): its opening is given up after `GIVE_UP`.
+pub(crate) fn network_address(address: &str) -> bool {
+    #[cfg(test)]
+    if crate::watch::AS_NETWORK.get() {
+        return true;
+    }
+    let file = url::Url::parse(address).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok());
+    crate::devices::on_network_now(&file.unwrap_or_else(|| address.into()))
 }
 
 impl App {
-    /// The folder shown, before `set_dir` moves: none while a folder is waited for.
+    /// The folder shown, gone back to if the next one is given up (`set_dir`, before it moves).
+    /// While a folder is waited for, the one shown before it.
     pub(crate) fn shown_before(&self) -> Option<String> {
         match &self.network_folders.waiting {
-            Some(_) => None,
+            Some(w) => w.from.clone(),
             None => self.listings.contains_key(&self.dir).then(|| self.dir.clone()),
         }
     }
@@ -28,7 +64,14 @@ impl App {
             return;
         }
         let wait = network && self.listing_pending.contains(dir) && (!self.listings.contains_key(dir) || before.as_deref() != Some(dir));
-        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone() });
+        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), kept: None, since: Instant::now() });
+    }
+
+    /// F5 (`refresh`): the listing before it, shown again if the folder is given up.
+    pub(crate) fn keep_while_waiting(&mut self, listing: Listing) {
+        if let Some(w) = &mut self.network_folders.waiting {
+            w.kept = Some(listing);
+        }
     }
 
     /// Whether the open folder is waited for: the grid turns (`grid_counts`).
@@ -42,6 +85,40 @@ impl App {
         if self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == dir) {
             self.network_folders.waiting = None;
         }
+    }
+
+    /// Every frame: the folder waited for `GIVE_UP` is given up (`give_up`); a frame is asked for
+    /// then, also with the window left alone.
+    pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
+        let Some(w) = &self.network_folders.waiting else { return };
+        let left = left(w.since, Instant::now());
+        if !left.is_zero() {
+            return ctx.request_repaint_after(left);
+        }
+        if let Some(w) = self.network_folders.waiting.take() {
+            self.give_up(w);
+        }
+    }
+
+    /// The share did not answer: said in the bar, with the folder's address, and back to the
+    /// folder shown before (not waited for again), or for F5 its listing before. With neither,
+    /// the folder says it in place of its listing, until its answer comes.
+    fn give_up(&mut self, w: Wait) {
+        let said = self.i18n.error(source::NETWORK_UNREACHED, &self.display(&w.dir));
+        log!("network folder {:?}: no answer in {GIVE_UP:?}, given up", w.dir);
+        // Its answer, late, is as any other reading's: one that does not reach the share keeps
+        // what is shown again (`network_listed`), not only F5's.
+        self.network_folders.loud.remove(&w.dir);
+        match (w.from.filter(|f| self.listings.contains_key(f)), w.kept) {
+            (Some(from), _) => {
+                self.set_dir(from);
+                self.network_folders.waiting = None;
+            }
+            (None, Some(kept)) => self.insert_listing(&w.dir, Ok(kept)),
+            (None, None) if !self.listings.contains_key(&w.dir) => return self.insert_listing(&w.dir, Err(said)),
+            (None, None) => {}
+        }
+        self.error = Some(said);
     }
 }
 
@@ -104,6 +181,66 @@ mod tests {
         h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the listing come");
         h.frame(Vec::new());
         assert!(drawn(&h, "a.png") && h.app.error.is_none(), "the folder not shown once listed");
+    }
+
+    /// NET20 (Piero, 9/12: «20 secondi, non 10»): with no answer within `GIVE_UP`, the share out of
+    /// reach is said, with the folder's address, and the folder before is back; the answer that
+    /// comes late does not take the user there.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_move_on_a_share_with_no_answer_is_given_up() {
+        if own_folder("share_wait::tests::a_move_on_a_share_with_no_answer_is_given_up") {
+            return;
+        }
+        let (mut h, top) = in_sub("nas-gives-up", true);
+        let sub = h.app.dir.clone();
+        let held = hold(&mut h);
+        h.app.go_up();
+        h.frame(Vec::new());
+        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        h.frame(Vec::new());
+        assert_eq!((h.app.dir.clone(), h.app.error.is_none()), (top.clone(), true), "given up before its time");
+        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&top));
+        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub.clone(), Some(said.clone())), "not given up");
+        assert!(drawn(&h, "b.png") && !h.app.waiting(), "the folder before not shown again");
+        release(&mut h, held);
+        h.until(|a| a.listing_pending.is_empty(), "the late answers come");
+        h.frame(Vec::new());
+        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "the late answer took the user away");
+    }
+
+    /// NET20 with F5: the folder read again turns; given up, its listing before is back, with the
+    /// share out of reach said, and stays when the late answer does not reach the share.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn f5_on_a_share_with_no_answer_is_given_up() {
+        if own_folder("share_wait::tests::f5_on_a_share_with_no_answer_is_given_up") {
+            return;
+        }
+        let (mut h, _top) = in_sub("nas-f5", true);
+        let sub = h.app.dir.clone();
+        // The share out of reach: its answer, late, does not reach it.
+        let path = std::path::PathBuf::from(format!("/{}", sub.trim_end_matches('/')));
+        let away = path.with_extension("away");
+        std::fs::rename(&path, &away).unwrap();
+        let held = hold(&mut h);
+        h.app.refresh();
+        h.frame(Vec::new());
+        assert!(!drawn(&h, "b.png"), "a grid drawn, not the grid turning");
+        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&sub));
+        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "not given up");
+        assert!(drawn(&h, "b.png"), "the listing before F5 not back");
+        release(&mut h, held);
+        h.until(|a| a.listing_pending.is_empty(), "the late answer come");
+        h.frame(Vec::new());
+        std::fs::rename(&away, &path).unwrap();
+        assert!(drawn(&h, "b.png"), "the late answer that did not reach the share emptied the grid");
     }
 
     /// A folder of this computer is not waited for: its grid read before shows at once, as before.

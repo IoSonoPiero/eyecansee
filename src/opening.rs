@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -122,6 +122,10 @@ pub(crate) struct Pending {
     /// opened meanwhile (home behind it at the start) took it, and a share removed from the
     /// Network block did not come back (R4 of 9/12).
     chosen: Option<String>,
+    /// Of a share of the network (`share_wait::network_address`): given up after
+    /// `share_wait::GIVE_UP`, from `since`.
+    network: bool,
+    since: Instant,
 }
 
 impl App {
@@ -145,7 +149,8 @@ impl App {
                 log!("opening {trimmed:?}: no answer yet, the window goes on");
                 self.address = trimmed.to_string();
                 let chosen = self.network_chosen.take();
-                self.opening = Some(Pending { job, address: address.to_string(), back, note: None, quiet: false, chosen });
+                let (network, since) = (crate::share_wait::network_address(trimmed), Instant::now());
+                self.opening = Some(Pending { job, address: address.to_string(), back, note: None, quiet: false, chosen, network, since });
             }
         }
     }
@@ -153,7 +158,8 @@ impl App {
     /// Every frame: an opening on its way that is done goes on as `open_place` would have (turns
     /// not saved in the viewer asked about first, as there).
     pub(crate) fn poll_opening(&mut self, ctx: &egui::Context) {
-        let Some(opened) = self.opening.as_ref().and_then(|p| p.job.ready()) else { return };
+        let Some(p) = &self.opening else { return };
+        let Some(opened) = p.job.ready() else { return self.opening_waited(ctx) };
         let Some(mut p) = self.opening.take() else { return };
         log!("opening {:?}: done", p.address);
         self.network_chosen = p.chosen.take();
@@ -170,6 +176,26 @@ impl App {
         if ok && let Some(note) = p.note {
             self.status_note = note;
         }
+    }
+
+    /// An opening of a share of the network with no answer within `share_wait::GIVE_UP` (Piero,
+    /// 9/12: «20 secondi, non 10»): given up as one that fails, the share out of reach said with
+    /// the address. Its thread is left to end on its own; what it gives is dropped.
+    fn opening_waited(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.opening.as_ref().filter(|p| p.network) else { return };
+        let left = crate::share_wait::left(p.since, Instant::now());
+        if !left.is_zero() {
+            return ctx.request_repaint_after(left);
+        }
+        let Some(mut p) = self.opening.take() else { return };
+        log!("opening {:?}: no answer in {:?}, given up", p.address, crate::share_wait::GIVE_UP);
+        self.network_chosen = p.chosen.take();
+        if p.quiet {
+            self.address = self.display(&self.dir);
+            return;
+        }
+        let address = p.address.trim().to_string();
+        self.opened(ctx, &p.address, p.back, Err((source::NETWORK_UNREACHED, address)));
     }
 
     /// Whether an opening is on its way (the grid turns meanwhile).
@@ -311,6 +337,39 @@ mod tests {
         drop(held);
         h.until(|app| !app.opening() && app.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the share opened once it answered");
         assert!(a.is_dir());
+    }
+
+    /// NET20 (Piero, 9/12: «20 secondi, non 10»): a share of the network that does not answer
+    /// within `GIVE_UP` is given up, as an opening that fails: the folder before stays, the share
+    /// out of reach said with the address. An address of this computer is waited for as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_share_with_no_answer_is_given_up() {
+        if own_folder("opening::tests::a_share_with_no_answer_is_given_up") {
+            return;
+        }
+        let (mut h, _a, b) = two_folders("share-gives-up");
+        let here = (h.app.dir.clone(), h.app.address.clone());
+        let age = |h: &mut Harness, by| h.app.opening.as_mut().expect("the opening did not wait").since -= by;
+        let held = super::hold_openings();
+        crate::watch::AS_NETWORK.set(true);
+        open(&mut h, &b);
+        age(&mut h, crate::share_wait::GIVE_UP / 2);
+        h.frame(Vec::new());
+        assert!(h.app.opening() && h.app.error.is_none(), "given up before its time");
+        age(&mut h, crate::share_wait::GIVE_UP / 2);
+        h.frame(Vec::new());
+        let address = format!("{}/", b.display());
+        assert!(!h.app.opening(), "not given up");
+        assert_eq!(h.app.error, Some(h.app.i18n.error(crate::source::NETWORK_UNREACHED, &address)));
+        assert_eq!((h.app.dir.clone(), h.app.address.clone()), here, "the folder before, its address in the bar");
+        crate::watch::AS_NETWORK.set(false);
+        h.app.error = None;
+        open(&mut h, &b.join("sub"));
+        age(&mut h, crate::share_wait::GIVE_UP * 2);
+        h.frame(Vec::new());
+        assert!(h.app.opening() && h.app.error.is_none(), "an address of this computer given up");
+        drop(held);
     }
 
     /// A share that does not answer and in the end fails: the folder before stays, with the error
