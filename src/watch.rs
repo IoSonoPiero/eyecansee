@@ -2,6 +2,7 @@
 //! EyeCanSee, and a phone without storage tried again.
 
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -41,6 +42,83 @@ fn watch_path(base: &str, dir: &str) -> std::path::PathBuf {
     std::iter::once(base).chain(dir.split('/').filter(|s| !s.is_empty())).collect()
 }
 
+/// Least time between two readings of the open folder of a network share (`NetworkReread`).
+const NETWORK_EVERY: Duration = Duration::from_secs(5);
+
+/// How long the open folder of a network share waits to be read again once its listing took
+/// `took`: 5 s at least, and ten times its listing, as a phone's folder (`mtp::whole`), so that
+/// reading it takes at most a tenth of the time. Changes made there by other computers send no
+/// events: inotify(7) "does not catch remote events that occur on network filesystems", and on
+/// Windows a server may not tell them (`ReadDirectoryChangesW`, ERROR_INVALID_FUNCTION).
+pub(crate) fn network_wait(took: Duration) -> Duration {
+    NETWORK_EVERY.max(took.saturating_mul(10))
+}
+
+/// What the open folder of a network share does next (`NetworkReread::turn`).
+#[derive(Debug, PartialEq)]
+pub(crate) enum Turn {
+    /// Read it again now.
+    Read,
+    /// Wait this long.
+    Wait(Duration),
+    /// Wait for the listing on its way, which sets the next reading (`NetworkReread::listed`).
+    Arrival,
+}
+
+/// The timed reading of the open folder of a network share: when its listing was asked, while
+/// it is on its way; when to read it again; how long its last reading took.
+#[derive(Debug)]
+pub(crate) struct NetworkReread {
+    asked: Option<Instant>,
+    next: Option<Instant>,
+    took: Duration,
+}
+
+impl NetworkReread {
+    /// For a folder just opened, its listing on its way (`reading`) or already there.
+    pub(crate) fn new(reading: bool, now: Instant) -> Self {
+        let next = (!reading).then(|| now + network_wait(Duration::ZERO));
+        NetworkReread { asked: reading.then_some(now), next, took: Duration::ZERO }
+    }
+
+    /// A listing of the folder arrived at `now`, also one asked by someone else (F5, the watcher).
+    pub(crate) fn listed(&mut self, now: Instant) {
+        if let Some(asked) = self.asked.take() {
+            self.took = now.saturating_duration_since(asked);
+        }
+        self.next = Some(now + network_wait(self.took));
+    }
+
+    /// At `now`, with a listing of the folder on its way (`reading`) or not.
+    pub(crate) fn turn(&mut self, now: Instant, reading: bool) -> Turn {
+        match self.next {
+            Some(_) if reading => {
+                self.next = None;
+                Turn::Arrival
+            }
+            Some(next) if now >= next => {
+                (self.asked, self.next) = (Some(now), None);
+                Turn::Read
+            }
+            Some(next) => Turn::Wait(next - now),
+            None => Turn::Arrival,
+        }
+    }
+}
+
+/// Whether a folder of `base` read before is read again when the user comes back to it
+/// (`set_dir`): on this computer, where it costs little (choice D4), and on a share of the
+/// network (`network`), also one opened through gvfs, where another computer may have changed
+/// it (Piero, 9/12: no old list); not a phone's, nor a server's.
+pub(crate) fn read_again_on_return(base: &str, dir: &str, network: bool) -> bool {
+    this_computer(base, dir) || network
+}
+
+/// `App::on_this_computer` of the folder `dir` of `base`.
+fn this_computer(base: &str, dir: &str) -> bool {
+    !base.contains("://") && !source::in_gvfs(base, dir)
+}
+
 /// The name of the phone's call that moves a file (`mtp.rs`, `move_into`), as `mtp::waiting` and
 /// `mtp::working` tell it: `across`, to its other storage, where the phone can take minutes,
 /// "move", busy and not stalled (`working`, `phone_stall_on`); inside one storage (into its
@@ -53,13 +131,23 @@ impl App {
     /// Whether the folder `dir` of the source open is on this computer: not a phone nor a
     /// server, also through gvfs, whose changes do not reach the watcher and cost seconds to read.
     pub(crate) fn on_this_computer(&self, dir: &str) -> bool {
-        !self.base.contains("://") && !source::in_gvfs(&self.base, dir)
+        this_computer(&self.base, dir)
+    }
+
+    /// Whether the folder `dir` of the source open is on a share of the network mounted as a
+    /// folder (`devices::on_network`: on Windows `\\server\share` or a letter of one; on Linux SMB,
+    /// NFS, sshfs, a share opened through gvfs, not a phone): another computer may change it.
+    pub(crate) fn on_network_share(&self, dir: &str) -> bool {
+        !self.base.contains("://") && crate::devices::on_network(&watch_path(&self.base, dir))
     }
 
     /// Watches the open folder if it is on this computer. Phones and servers send nothing (F5);
-    /// gvfs mounts neither: changes on the phone do not reach inotify.
-    pub(crate) fn watch(&mut self) {
+    /// gvfs mounts neither: changes on the phone do not reach inotify. One on a share of the
+    /// network (`network`) is also read again in its time (`reread_network`), as the watcher may
+    /// hear nothing of what other computers change there.
+    pub(crate) fn watch(&mut self, network: bool) {
         use notify::Watcher;
+        self.network = network.then(|| NetworkReread::new(self.listing_pending.contains(&self.dir), Instant::now()));
         let here = self.on_this_computer(&self.dir);
         let Some(watcher) = &mut self.watcher else { return };
         if let Some(old) = self.watched.take() {
@@ -73,6 +161,30 @@ impl App {
         match watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
             Ok(()) => self.watched = Some(path),
             Err(e) => log!("watch {path:?}: ERROR {e}"),
+        }
+    }
+
+    /// Reads the open folder of a network share again in its time (`NetworkReread`).
+    pub(crate) fn reread_network(&mut self, ctx: &egui::Context) {
+        let reading = self.listing_pending.contains(&self.dir);
+        let Some(n) = &mut self.network else { return };
+        match n.turn(Instant::now(), reading) {
+            Turn::Wait(wait) => ctx.request_repaint_after(wait),
+            Turn::Arrival => {}
+            Turn::Read => {
+                log!("network folder {:?}: read again", self.dir);
+                self.relist(self.dir.clone());
+            }
+        }
+    }
+
+    /// A listing of `dir` arrived: if it is the open folder of a network share, its next reading
+    /// is set from it.
+    pub(crate) fn network_listed(&mut self, dir: &str) {
+        if dir == self.dir
+            && let Some(n) = &mut self.network
+        {
+            n.listed(Instant::now());
         }
     }
 
@@ -228,6 +340,8 @@ fn removed_texts(i18n: &crate::i18n::I18n, path: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     /// The file gone from a phone: its name in bold in the message, as it is in the status bar.
     #[test]
     fn removed_name_in_bold_in_the_message_only() {
@@ -253,6 +367,45 @@ mod tests {
         assert_eq!(crate::source::shown_path(r"\\?\C:\").to_string(), r"C:\");
         assert_eq!(crate::source::shown_path("/").to_string(), "/");
         assert_eq!(super::watch_path("/", "home/me/"), std::path::Path::new("/home/me"));
+    }
+
+    /// The open folder of a network share read again by itself: at least every 5 s, and ten
+    /// times its listing (109 files of a NAS read in 0.78 s: every 7.8 s); while a listing is on
+    /// its way, its arrival sets the next one.
+    #[test]
+    fn a_network_folder_read_again_in_its_time() {
+        use super::{NetworkReread, Turn, network_wait};
+        let s = Duration::from_secs_f64;
+        assert_eq!((network_wait(s(0.1)), network_wait(s(0.78)), network_wait(s(3.0))), (s(5.0), s(7.8), s(30.0)));
+        let t0 = Instant::now();
+        let mut n = NetworkReread::new(true, t0);
+        assert_eq!(n.turn(t0 + s(0.5), true), Turn::Arrival, "its first listing on its way");
+        n.listed(t0 + s(0.78));
+        assert_eq!(n.turn(t0 + s(5.0), false), Turn::Wait(s(3.58)));
+        assert_eq!(n.turn(t0 + s(8.58), false), Turn::Read);
+        assert_eq!(n.turn(t0 + s(8.6), true), Turn::Arrival, "read again: wait for it");
+        n.listed(t0 + s(8.98));
+        assert_eq!(n.turn(t0 + s(9.0), false), Turn::Wait(s(4.98)), "0.4 s to read: 5 s");
+        // F5 meanwhile: its listing sets the time, without changing how long a reading takes.
+        assert_eq!(n.turn(t0 + s(10.0), true), Turn::Arrival);
+        n.listed(t0 + s(10.4));
+        assert_eq!(n.turn(t0 + s(10.4), false), Turn::Wait(s(5.0)));
+        // A folder whose listing is already there: read again in 5 s.
+        let mut n = NetworkReread::new(false, t0);
+        assert_eq!(n.turn(t0 + s(5.0), false), Turn::Read);
+    }
+
+    /// Coming back to a folder read before: read again on this computer and on a share of the
+    /// network, also one GNOME opened (gvfs), which until 9/12 kept the list of before until F5;
+    /// not on a phone (also through gvfs) nor on a server.
+    #[test]
+    fn read_again_on_coming_back() {
+        use super::read_again_on_return as again;
+        assert!(again("/", "run/user/1000/gvfs/smb-share:server=nas,share=photos/2024/", true), "a share opened by GNOME");
+        assert!(again("/", "mnt/nas/photos/", true) && again(r"\\nas\Media\", "Film/", true), "a share mounted, or on Windows");
+        assert!(again("/", "home/me/Pictures/", false), "this computer");
+        assert!(!again("/", "run/user/1000/gvfs/mtp:host=Phone_X/DCIM/", false), "a phone through gvfs");
+        assert!(!again("ftp://me@nas.lan/", "photos/", false) && !again("mtp://Phone_X/", "DCIM/", false), "a server, a phone");
     }
 
     #[test]

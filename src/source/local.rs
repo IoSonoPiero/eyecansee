@@ -46,8 +46,16 @@ pub(super) fn bad_name(op: &Operator, path: &str) -> bool {
     op.info().scheme() == "fs" && path.contains(char::REPLACEMENT_CHARACTER)
 }
 
-/// One item of a local folder: path (folders end in "/"), name, folder or not, size, date.
-type LocalItem = (String, String, bool, u64, String);
+/// One item of a local folder: path (folders end in "/"), name, folder or not, size, date, hidden
+/// (Windows' attribute, `hidden`).
+type LocalItem = (String, String, bool, u64, String, bool);
+
+/// The data of an entry of a local folder (size, date, folder or not), asked once: `own` is what
+/// came with the listing (on Windows no call to the disk, or to the share over the network; on
+/// Linux one `lstat`), `follow` reads what a link points to, for links only.
+fn entry_data(own: std::fs::Metadata, follow: impl FnOnce() -> std::io::Result<std::fs::Metadata>) -> std::io::Result<std::fs::Metadata> {
+    if own.file_type().is_symlink() { follow() } else { Ok(own) }
+}
 
 /// Everything in a local folder, hidden items too, read without OpenDAL's lister: OpenDAL 0.59.5
 /// gives a link to a folder the mode of a folder but a path without "/", and debug builds panic on
@@ -66,11 +74,13 @@ pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalIte
         let mut items = Vec::new();
         for e in entries {
             let e = e.map_err(io)?;
-            let Ok(m) = std::fs::metadata(e.path()) else { continue };
+            let Ok(own) = e.metadata() else { continue };
+            let hidden = hidden(&own);
+            let Ok(m) = entry_data(own, || std::fs::metadata(e.path())) else { continue };
             let name = e.file_name().to_string_lossy().into_owned();
             let path = format!("{dir}{name}{}", if m.is_dir() { "/" } else { "" });
             let modified = m.modified().ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
-            items.push((path, name, m.is_dir(), if m.is_file() { m.len() } else { 0 }, modified.unwrap_or_default()));
+            items.push((path, name, m.is_dir(), if m.is_file() { m.len() } else { 0 }, modified.unwrap_or_default(), hidden));
         }
         Ok(items)
     })
@@ -84,8 +94,8 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
         super::share_server::note(&local_path(op, dir));
     }
     let mut listing = Listing::default();
-    for (path, name, is_dir, size, modified) in local_items(op, dir).await? {
-        let shown = !hidden(op, &path) && !crate::batch::writing(&local_path(op, &path));
+    for (path, name, is_dir, size, modified, hidden) in local_items(op, dir).await? {
+        let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
         listing.add(path, &name, is_dir, size, modified, shown);
     }
     listing.sort();
@@ -176,17 +186,16 @@ fn set_created(path: &Path, t: std::time::SystemTime) -> std::io::Result<()> {
 
 /// On Windows, local files with the "hidden" attribute, which File Explorer does not show. Among
 /// them the compatibility junctions such as `Documents\My Pictures`, which deny listing to everyone.
+/// `own`: the entry's own data, a link not followed, as it comes with the listing.
 #[cfg(windows)]
-fn hidden(op: &Operator, path: &str) -> bool {
+fn hidden(own: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    op.info().scheme() == "fs"
-        && std::fs::symlink_metadata(Path::new(&op.info().root()).join(path.trim_end_matches('/')))
-            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+    own.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
 #[cfg(not(windows))]
-fn hidden(_: &Operator, _: &str) -> bool {
+fn hidden(_: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -263,6 +272,62 @@ mod tests {
         assert!(top.join("folder").join(TRASH_DIR).join("inner").symlink_metadata().unwrap().is_symlink());
         assert!(top.join("real/a.jpg").exists() && top.join("real/sub/b.jpg").exists());
         std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// What makes coming back to a folder of a NAS slow on Windows (9/12: 109 files in 7.8 s): each
+    /// entry was read again from the disk, over the network, for its data and once more for its
+    /// "hidden" attribute. Now the data that comes with the listing is used, and only a link is
+    /// followed, as before. Here with the entries of a real folder (on Linux `own` is an `lstat`).
+    #[test]
+    fn each_entry_asked_once_links_followed() {
+        let top = std::env::temp_dir().join(format!("eyecansee-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("sub")).unwrap();
+        std::fs::write(top.join("a.jpg"), b"abc").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.jpg", top.join("link.jpg")).unwrap();
+        let mut seen = Vec::new();
+        for e in std::fs::read_dir(&top).unwrap().map(Result::unwrap) {
+            let mut followed = false;
+            let m = entry_data(e.metadata().unwrap(), || {
+                followed = true;
+                std::fs::metadata(e.path())
+            })
+            .unwrap();
+            seen.push((e.file_name().to_string_lossy().into_owned(), followed, m.is_dir(), m.len()));
+        }
+        seen.sort();
+        let mut want = vec![("a.jpg".to_string(), false, false, 3), ("sub".to_string(), false, true, seen.iter().find(|s| s.0 == "sub").map_or(0, |s| s.3))];
+        #[cfg(unix)]
+        want.insert(1, ("link.jpg".to_string(), true, false, 3));
+        assert_eq!(seen, want, "(name, followed, folder, size)");
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// The time to read a folder again, as on coming back to it: 5 readings of
+    /// `EYECANSEE_LIST_DIR` (on Windows a folder of the NAS, `\\server\share\folder`), or of a
+    /// temporary folder of 109 small files. Measure before and after a change to the listing:
+    /// `cargo test listing_time_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measure, with a folder of the user's"]
+    fn listing_time_live() {
+        let given = std::env::var("EYECANSEE_LIST_DIR").ok();
+        let made = std::env::temp_dir().join(format!("eyecansee-listing-time-{}", std::process::id()));
+        if given.is_none() {
+            std::fs::create_dir_all(&made).unwrap();
+            for i in 0..109 {
+                std::fs::write(made.join(format!("photo-{i:03}.jpg")), b"not really a photo").unwrap();
+            }
+        }
+        let place = given.unwrap_or_else(|| made.to_string_lossy().into_owned());
+        let s = crate::source::open(&place).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for round in 1..=5 {
+            let at = std::time::Instant::now();
+            let l = rt.block_on(s.op.list(&s.dir)).unwrap();
+            eprintln!("listing {round}: {} folders, {} files in {:.1} ms", l.dirs.len(), l.files.len(), at.elapsed().as_secs_f64() * 1000.0);
+        }
+        let _ = std::fs::remove_dir_all(&made);
     }
 
     /// The modification date set on a read-only file too (a copy of one: the paste gives it the

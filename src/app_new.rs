@@ -180,6 +180,7 @@ impl App {
             restore_conflict: None,
             watcher: None,
             watched: None,
+            network: None,
             changed_at: None,
             relisting: HashSet::new(),
             relist_again: HashSet::new(),

@@ -471,7 +471,7 @@ impl Store {
                     if !seen.insert(local::walked_key(&local_path(op, &dir))) {
                         continue;
                     }
-                    for (path, _, is_dir, size, _) in local_items(op, &dir).await? {
+                    for (path, _, is_dir, size, _, _) in local_items(op, &dir).await? {
                         if p.cancel.load(Ordering::Relaxed) {
                             return Err(("error-cancelled", String::new()));
                         }

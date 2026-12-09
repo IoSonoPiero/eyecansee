@@ -287,13 +287,15 @@ impl App {
         let dir = self.dir.clone();
         self.request_listing(&dir);
         // A folder read before is shown at once, and read again: its changes made meanwhile were
-        // seen only after F5, as only the open folder is watched (audit 1.7). On this computer
-        // only, where it costs little (choice D4); the new listing takes its place in
-        // `on_listed`, and if it is the same nothing changes.
-        if self.listings.contains_key(&dir) && self.on_this_computer(&dir) {
+        // seen only after F5, as only the open folder is watched (audit 1.7). On this computer,
+        // where it costs little (choice D4), and on a share of the network, also one of gvfs
+        // (Piero, 9/12: no old list); the new listing takes its place in `on_listed`, and if it
+        // is the same nothing changes.
+        let network = self.on_network_share(&dir);
+        if self.listings.contains_key(&dir) && crate::watch::read_again_on_return(&self.base, &dir, network) {
             self.relist(dir);
         }
-        self.watch();
+        self.watch(network);
         self.filter_entered();
     }
 

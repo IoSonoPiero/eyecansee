@@ -286,6 +286,10 @@ fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
 /// Through links, where it really is (a folder `~/NAS` that leads to `/mnt/nas`).
 #[cfg(not(windows))]
 pub fn on_network(path: &Path) -> bool {
+    // Not even looked up: through gvfs every step on a phone can take seconds (FATTI).
+    if gvfs_device(&path.to_string_lossy()) {
+        return false;
+    }
     let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_in(&m, &real.to_string_lossy()))
 }
@@ -310,8 +314,13 @@ fn network_in(mounts: &str, path: &str) -> bool {
         matches!(kind, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "ncpfs" | "afs" | "ceph" | "glusterfs" | "9p" | "davfs")
             || kind.strip_prefix("fuse.").is_some_and(|f| matches!(f, "sshfs" | "rclone" | "s3fs" | "curlftpfs" | "glusterfs" | "davfs2" | "gvfsd-fuse"))
     };
-    let device = path.contains("/gvfs/mtp:") || path.contains("/gvfs/gphoto2:");
-    !device && mount_kind(mounts, path).is_some_and(network)
+    !gvfs_device(path) && mount_kind(mounts, path).is_some_and(network)
+}
+
+/// A phone or a camera through gvfs: only this computer writes there.
+#[cfg_attr(windows, allow(dead_code))]
+fn gvfs_device(path: &str) -> bool {
+    path.contains("/gvfs/mtp:") || path.contains("/gvfs/gphoto2:")
 }
 
 /// /proc/self/mounts writes spaces and the like in octal: "Sea\040photos" → "Sea photos".

@@ -57,6 +57,7 @@ impl App {
         self.video_note_left();
         self.retry(ctx);
         self.reread_changed(ctx);
+        self.reread_network(ctx);
         // F1 everywhere, also over the pages, the dialogs and in a field: the guide on the page of
         // what is in front (`help_spot`).
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
