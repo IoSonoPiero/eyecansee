@@ -1508,4 +1508,39 @@ mod tests {
             std::fs::remove_dir_all(d).unwrap();
         }
     }
+
+    /// Audit of 9/12 (Windows log): a slow video waiting for a SLOW place held by someone else
+    /// (another loader, the viewer) was made only when the grid rewrote the queue: no worker was
+    /// woken when the place was given back, and the video waited forever. Here both places are
+    /// held while the video arrives, then given back: its thumbnail comes (made or not, with or
+    /// without libmpv).
+    #[test]
+    fn a_slow_video_is_made_when_a_place_frees() {
+        let _one = crate::video_read::SLOW_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        rt.block_on(dal.write("a.mp4", vec![0u8; 4096])).unwrap();
+        let op = Store::Dal(dal);
+        let held = SLOW.try_acquire_many(2).expect("the SLOW places are free");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
+        let generation = loader.next_generation();
+        loader.set_thumb_queue(generation, vec![0], || vec![File { path: "a.mp4".into(), size: 4096, modified: String::new() }]);
+        let start = std::time::Instant::now();
+        while loader.queue.lock().unwrap().slow.is_empty() {
+            assert!(start.elapsed().as_secs() < 30, "the video never waited for its turn");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+        let given = std::time::Instant::now();
+        let mut loaded = None;
+        while loaded.is_none() && given.elapsed().as_secs() < 40 {
+            if let Ok(Msg::Loaded { index: 0, thumb: true, image, .. }) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                loaded = Some(image.map(|_| "made"));
+            }
+        }
+        assert!(loaded.is_some(), "no thumbnail 40 s after the places were given back");
+        println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
+    }
 }

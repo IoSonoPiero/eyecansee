@@ -75,11 +75,9 @@ pub(crate) async fn thumb_worker(
             item.map(|item| (generation, at, item))
         };
         let Some((generation, at, (index, file))) = next else {
-            // No pictures left: now the slow videos waiting.
-            if !make_slow(&op, &base, &queue, &send).await {
+            if !idle(&op, &base, &queue, &send, notified).await {
                 return;
             }
-            notified.await;
             continue;
         };
         let start = std::time::Instant::now();
@@ -106,7 +104,7 @@ pub(crate) async fn thumb_worker(
                     }
                     !q.items.is_empty()
                 };
-                pictures_left || make_slow(&op, &base, &queue, &send).await
+                pictures_left || make_slow(&op, &base, &queue, &send, None).await
             }
             None => {
                 let path = file.path.clone();
@@ -121,12 +119,33 @@ pub(crate) async fn thumb_worker(
     }
 }
 
-/// While a SLOW place is free, the slow videos waiting, first position first. Whoever adds one
-/// tries afterwards; whoever finds none gives the place back and looks again, so none is left
-/// waiting. False if the window is closed.
-async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool) -> bool {
+/// No pictures left: the slow videos waiting, then a wait for a new queue; while slow videos
+/// still wait, also for a SLOW place, which another loader or the viewer may give back without
+/// waking anyone (audit of 9/12: a video waited until the grid rewrote the queue, forever if it
+/// did not). False if the window is closed.
+async fn idle(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, notified: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> bool {
+    if !make_slow(op, base, queue, send, None).await {
+        return false;
+    }
+    if queue.lock().unwrap().slow.is_empty() {
+        notified.await;
+        return true;
+    }
+    tokio::select! {
+        () = notified => true,
+        place = SLOW.acquire() => match place {
+            Ok(place) => make_slow(op, base, queue, send, Some(place)).await,
+            Err(_) => true,
+        },
+    }
+}
+
+/// While a SLOW place is free, the slow videos waiting, first position first; `first`, a place
+/// already taken, is used first. Whoever adds one tries afterwards; whoever finds none gives the
+/// place back and looks again, so none is left waiting. False if the window is closed.
+async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, mut first: Option<tokio::sync::SemaphorePermit<'static>>) -> bool {
     loop {
-        let Ok(place) = SLOW.try_acquire() else { return true };
+        let Some(place) = first.take().or_else(|| SLOW.try_acquire().ok()) else { return true };
         let next = {
             let mut q = queue.lock().unwrap();
             let generation = q.generation;

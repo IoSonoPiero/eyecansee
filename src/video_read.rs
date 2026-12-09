@@ -610,6 +610,10 @@ impl crate::mpv::Reader for StoreReader {
 /// on USB 2 seek among them and none ends: 32 on a dashcam all failed after 20 s (2026-10-27).
 pub(crate) static SLOW: Semaphore = Semaphore::const_new(2);
 
+/// Tests that take the places of `SLOW` themselves, one at a time.
+#[cfg(test)]
+pub(crate) static SLOW_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A video whose stills go through `SLOW`: not on the disk of the home folder.
 pub(crate) fn slow_video(op: &Store, path: &str) -> bool {
     decode::is_played(path) && op.local_file(path).is_none_or(|f| !on_home_disk(&f))
