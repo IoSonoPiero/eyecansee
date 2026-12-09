@@ -235,6 +235,12 @@ pub struct Seen {
     faulted: Mutex<HashSet<&'static str>>,
     /// The server is gone (`Fault::Gone`): a new connection is closed at once.
     gone: std::sync::atomic::AtomicBool,
+    /// As a server over a network: every answer waits this long (a round trip), and the files of
+    /// `disk` are sent at these bytes a second.
+    pub pace: Mutex<Option<(std::time::Duration, u64)>>,
+    /// RETR of the files of `disk`, and their bytes sent.
+    pub retrs: AtomicUsize,
+    pub sent: std::sync::atomic::AtomicU64,
 }
 
 impl Seen {
@@ -370,8 +376,13 @@ impl Seen {
         if let Some(c) = self.content(path) {
             return Some(c.into());
         }
+        std::fs::read(self.disk_file(path)?).ok().map(Into::into)
+    }
+
+    /// The file of `disk` a path names.
+    fn disk_file(&self, path: &str) -> Option<std::path::PathBuf> {
         let name = path.trim_start_matches('/').strip_prefix("disk/")?;
-        std::fs::read(self.disk.lock().unwrap().as_ref()?.join(name)).ok().map(Into::into)
+        Some(self.disk.lock().unwrap().as_ref()?.join(name))
     }
 
     fn content(&self, path: &str) -> Option<&'static [u8]> {
@@ -540,6 +551,35 @@ fn slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListene
     say("226 sent")
 }
 
+/// Sends the file of `disk` from `from` at the pace of `Seen::pace`, a piece at a time, between
+/// "150" and "226"; a client that closes the data connection before the end (a partial read)
+/// is told "426", as a real server does, and its ABOR is answered after.
+fn send_file(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, file: &std::path::Path, from: u64, seen: &Seen) -> std::io::Result<()> {
+    use std::io::{Read, Seek};
+    let mut f = std::fs::File::open(file)?;
+    f.seek(std::io::SeekFrom::Start(from))?;
+    seen.retrs.fetch_add(1, Ordering::SeqCst);
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    let speed = seen.pace.lock().unwrap().map(|p| p.1);
+    let mut buf = vec![0; 64 << 10];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if let Some(speed) = speed {
+            std::thread::sleep(std::time::Duration::from_secs_f64(n as f64 / speed as f64));
+        }
+        if to.write_all(&buf[..n]).is_err() {
+            return say("426 transfer aborted");
+        }
+        seen.sent.fetch_add(n as u64, Ordering::SeqCst);
+    }
+    drop(to);
+    say("226 sent")
+}
+
 /// Sends `data` on the passive connection, between "150" and "226".
 fn send(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, data: &[u8]) -> std::io::Result<()> {
     say("150 here it comes")?;
@@ -549,15 +589,49 @@ fn send(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener
     say("226 sent")
 }
 
+/// The commands for reading the files of `disk` as from a server over a network: REST, then
+/// RETR from there (`send_file`), SIZE, and ABOR after a transfer cut short. Whether `command`
+/// was one of them.
+fn paced(command: &str, path: &str, rest: &mut u64, data: &mut Option<TcpListener>, say: &mut impl FnMut(&str) -> std::io::Result<()>, seen: &Seen) -> std::io::Result<bool> {
+    let file = seen.disk_file(path).filter(|f| f.is_file());
+    match (command.to_ascii_uppercase().as_str(), file) {
+        ("REST", _) => match path.parse() {
+            Ok(at) => {
+                *rest = at;
+                say("350 restarting there")?
+            }
+            Err(_) => say("501 not a number")?,
+        },
+        ("ABOR", _) => say("226 nothing under way")?,
+        ("RETR", Some(file)) => match data.take() {
+            Some(listener) => send_file(say, listener, &file, std::mem::take(rest), seen)?,
+            None => say("425 no data connection")?,
+        },
+        ("SIZE", Some(file)) => say(&format!("213 {}", std::fs::metadata(file)?.len()))?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     let mut out = control.try_clone()?;
-    let mut say = |line: &str| out.write_all(format!("{line}\r\n").as_bytes());
+    let rtt = seen.pace.lock().unwrap().map(|p| p.0);
+    let mut say = |line: &str| {
+        if let Some(rtt) = rtt {
+            std::thread::sleep(rtt);
+        }
+        out.write_all(format!("{line}\r\n").as_bytes())
+    };
     say("220 test server")?;
     let mut data: Option<TcpListener> = None;
     let mut renaming: Option<String> = None;
+    let mut rest = 0;
     for line in BufReader::new(control).lines() {
         let line = line?;
         let (command, path) = line.split_once(' ').unwrap_or((&line, ""));
+        if paced(command, path, &mut rest, &mut data, &mut say, seen)? {
+            continue;
+        }
         match command.to_ascii_uppercase().as_str() {
             "USER" => say("331 password, please")?,
             "PASS" => say("230 logged in")?,

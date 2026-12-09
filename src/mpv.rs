@@ -402,6 +402,11 @@ pub const CANNOT_OPEN: &str = "video-cannot-open";
 /// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
 /// began: Piero, 2026-11-18).
 pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
+    still_with(input, side, &[])
+}
+
+/// `still` with more mpv options, set after its own (the later wins).
+pub(crate) fn still_with(input: Input, side: u32, more: &[(&str, &str)]) -> Result<RgbaImage, String> {
     let signal = Arc::new(Signal::default());
     let s = signal.clone();
     // One decoding thread: stills are made many at a time, one per core. A small read buffer:
@@ -410,6 +415,7 @@ pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     // folder is not listed for subtitles, audio and covers beside the video.
     let start = if side == 0 { "0%" } else { "10%" };
     let options = [("pause", "yes"), ("start", start), ("aid", "no"), ("sid", "no"), ("hwdec", "no"), ("vd-lavc-threads", "1"), ("stream-buffer-size", "4k"), ("autoload-files", "no")];
+    let options: Vec<_> = options.iter().chain(more).copied().collect();
     let mut mpv = Mpv::new(&options, move || s.raise())?;
     mpv.load(input)?;
     let deadline = Instant::now() + Duration::from_secs(20);

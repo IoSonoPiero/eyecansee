@@ -304,6 +304,8 @@ mod test_skip;
 mod test_wait;
 #[cfg(test)]
 mod read_live;
+#[cfg(all(test, unix))]
+mod still_reads;
 mod thumbcache;
 mod ticked;
 mod tips;
