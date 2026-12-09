@@ -297,9 +297,11 @@ mod tests {
             seen.push((e.file_name().to_string_lossy().into_owned(), followed, m.is_dir(), m.len()));
         }
         seen.sort();
-        let mut want = vec![("a.jpg".to_string(), false, false, 3), ("sub".to_string(), false, true, seen.iter().find(|s| s.0 == "sub").map_or(0, |s| s.3))];
-        #[cfg(unix)]
-        want.insert(1, ("link.jpg".to_string(), true, false, 3));
+        // The link only where it was made: a `mut` changed under `cfg(unix)` alone was an unused
+        // one for Windows' clippy (winvm, 9/12).
+        let link = cfg!(unix).then(|| ("link.jpg".to_string(), true, false, 3));
+        let sub = ("sub".to_string(), false, true, seen.iter().find(|s| s.0 == "sub").map_or(0, |s| s.3));
+        let want: Vec<_> = [Some(("a.jpg".to_string(), false, false, 3)), link, Some(sub)].into_iter().flatten().collect();
         assert_eq!(seen, want, "(name, followed, folder, size)");
         std::fs::remove_dir_all(&top).unwrap();
     }
