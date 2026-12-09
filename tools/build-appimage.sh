@@ -25,8 +25,17 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup
 export CARGO_TARGET_DIR=/src/target/appimage PATH=/cache/cargo/bin:$PATH
-apt-get update -qq
-apt-get install -y -qq build-essential cmake nasm curl file jq pkg-config meson ninja-build \
+# Ubuntu's archive is sometimes in the middle of a sync (index of the wrong size, packages that
+# give 404): the CI fell twice on 9/12/2026. Up to three tries, a minute apart, each with a fresh
+# index.
+apt_try() {
+    for try in 1 2 3; do
+        apt-get update -qq && apt-get "$@" && return 0
+        [ "$try" = 3 ] || { echo "apt-get failed (try $try of 3): again in 60 s" >&2; sleep 60; }
+    done
+    return 1
+}
+apt_try install -y -qq build-essential cmake nasm curl file jq pkg-config meson ninja-build \
     libglib2.0-0 libclang-dev libpng-dev libjpeg-turbo8-dev libtiff-dev libwebp-dev libopenjp2-7-dev \
     liblcms2-dev libfreetype-dev libbz2-dev liblzma-dev zlib1g-dev libxkbcommon-x11-0 >/dev/null
 source tools/fetch.sh
@@ -119,7 +128,7 @@ if [[ "${2:-}" == "--check" ]]; then
     # has H.264 and HEVC, so it is the one the tests load (not the downloaded video engine); it
     # brings libasound, libpulse and libfontconfig. With them a test that skips itself because a
     # tool is missing fails (src/test_skip.rs).
-    apt-get install -y -qq --no-install-recommends libmpv1 ffmpeg pulseaudio >/dev/null
+    apt_try install -y -qq --no-install-recommends libmpv1 ffmpeg pulseaudio >/dev/null
     # A sound output, which a container lacks: without one mpv drops a file with sound only, and
     # the tests of a video with sound never see it play. PulseAudio with no card makes a null
     # output that takes the sound at the pace it plays; ALSA's null device takes it all at once
