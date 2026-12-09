@@ -1023,6 +1023,30 @@ mod tests {
         assert!(kept, "the listing of the folder left not kept");
     }
 
+    /// Check of 9/12 D1-D2 with the opening away from the window (audit of 9/12, item 1): a folder
+    /// of a share that opens late, once it answers, has its first listing taken as the open
+    /// network folder's: its timed reading set from it, and the folder known as one of a share,
+    /// so that left while a reading hangs it keeps its listing (`network_listed`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_opened_late_is_known_at_its_first_listing() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_opened_late_is_known_at_its_first_listing") {
+            return;
+        }
+        let (mut h, _dir) = network_folder("nas-late-a", &["a.png"]);
+        let b = crate::audit_family_1::folder("nas-late-b", &["b.png"]);
+        let held = crate::opening::hold_openings();
+        let ctx = h.ctx.clone();
+        h.app.open_source(&ctx, &format!("{}/", b.display()));
+        assert!(h.app.opening(), "the opening did not wait");
+        drop(held);
+        h.until(|a| !a.opening() && a.listing_pending.is_empty() && a.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the share opened and listed");
+        let at = format!("{}{}", h.app.base, h.app.dir);
+        let n = h.app.network_reread.as_ref().expect("no timed reading");
+        assert!(n.asked.is_none() && n.next.is_some() && n.reached, "the first listing not taken by the timed reading: {n:?}");
+        assert!(h.app.network_folders.known(&at), "the folder opened late not known as one of a share");
+    }
+
     /// The timed reading set an hour away: a reading that comes back sets it near (`read_again`).
     fn far(h: &mut crate::audit_family_1::Harness) {
         h.until(|app| app.listing_pending.is_empty(), "no reading on its way");
