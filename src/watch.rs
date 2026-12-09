@@ -326,14 +326,18 @@ impl App {
         if open {
             self.network_folders.known.insert(at.clone());
         }
-        let keep = shown && !loud && !matches!(r, Ok(l) if !l.missing) && (open || self.network_folders.known(&at));
+        let reached = matches!(r, Ok(l) if !l.missing);
+        let keep = shown && !loud && !reached && (open || self.network_folders.known(&at));
         if keep {
             log!("network folder {dir:?} not reached ({:?}): the grid stays", r.as_ref().err());
         }
         let Some(n) = self.network_reread.as_mut().filter(|_| open) else { return keep };
-        if keep {
+        // Also F5 or a first opening, shown as they came: the next reading in the wait of the last
+        // one that reached the share, and once one does, the failed pictures asked again (check
+        // of 9/12 D2: a NAS that took 20 s to fail put the next reading 200 s away).
+        if !reached {
             n.missed(Instant::now());
-            return true;
+            return keep;
         }
         let back = !n.reached;
         n.listed(Instant::now());
@@ -746,6 +750,28 @@ mod tests {
         h.until(|a| a.listing_pending.is_empty(), "F5 back");
         let shown = h.app.listings.get(&h.app.dir).map(|r| r.as_ref().map(|l| l.files.len()));
         assert!(matches!(shown, Some(Err(_))), "F5: no error shown: {shown:?}");
+    }
+
+    /// Check of 9/12 D2: F5 with the NAS gone, its answer after 20 s: the next reading came 200 s
+    /// later (ten times the failure), and the share was taken for reached.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_not_reached_at_f5_read_again_in_its_time() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_not_reached_at_f5_read_again_in_its_time") {
+            return;
+        }
+        let (mut h, dir) = network_folder("nas-f5-late", &["a.png"]);
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        h.app.refresh();
+        h.app.network_reread.as_mut().expect("a network folder").asked = Some(Instant::now() - Duration::from_secs(20));
+        h.until(|a| a.listing_pending.is_empty(), "F5 back");
+        let n = h.app.network_reread.as_ref().expect("a network folder");
+        let (near, reached) = (n.next.is_some_and(|t| t < Instant::now() + Duration::from_secs(10)), n.reached);
+        let shown = h.app.files().len();
+        std::fs::rename(&away, &dir).unwrap();
+        assert_eq!(shown, 0, "F5: the folder not shown as it is");
+        assert!(near && !reached, "next reading near: {near}, the share taken for reached: {reached}");
     }
 
     /// Piero, 9/12 (point 6): the timed reading only while EyeCanSee's window is in front, so that
