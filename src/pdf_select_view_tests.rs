@@ -315,3 +315,39 @@ fn ctrl_c_after_selecting_with_the_search_open() {
         h.frame(Vec::new());
     }
 }
+
+/// Piero, 9/12: "Text copied" leaves the status bar by itself after 2 seconds (`COPIED_SECS`); that
+/// copying is forbidden stays as the other notes of the bar (`watch::NOTE_SECS`). The window's
+/// clock is the test's (`Harness::clock`), no waiting.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn text_copied_goes_after_two_seconds() {
+    if own_folder_with("pdf_select_view::tests::text_copied_goes_after_two_seconds", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-select-note", &[]);
+    std::fs::write(dir.join("a.pdf"), fake::file(1, None)).unwrap();
+    std::fs::write(dir.join("b.pdf"), fake::no_copy(fake::file(1, None))).unwrap();
+    let mut h = Harness::new(&dir);
+    for (i, note, secs) in [(0, COPIED, super::COPIED_SECS), (1, COPY_DENIED, crate::watch::NOTE_SECS)] {
+        let p = open_pdf(&mut h, i);
+        let (from, to) = (on_char(&h.app, &p, 0, 0, false), on_char(&h.app, &p, 0, 15, true));
+        drag(&mut h, from, to);
+        let start = h.ctx.input(|i| i.time) + 1.0;
+        h.clock = Some(start);
+        copy(&mut h);
+        let wanted = Some(h.app.i18n.t(note));
+        assert_eq!(h.app.status_note, wanted);
+        let mut times = vec![0.1, 1.9, 2.1, secs - 0.1, secs + 0.1];
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        for after in times {
+            h.clock = Some(start + after);
+            h.frame(Vec::new());
+            assert_eq!(h.app.status_note == wanted, after < secs, "{note} after {after} s");
+        }
+        h.clock = None;
+        h.app.close_viewer();
+        h.frame(Vec::new());
+    }
+}

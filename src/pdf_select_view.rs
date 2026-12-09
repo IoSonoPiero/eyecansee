@@ -31,6 +31,10 @@ pub(crate) const NOT_COPIED: &str = "pdf-copy-failed";
 pub(crate) const COPY_TEXT: &str = "pdf-ctx-copy-text";
 pub(crate) const SELECT_ALL: &str = "pdf-ctx-select-all";
 
+/// How long "Text copied" stays in the status bar (Piero, 9/12: it goes after 2 seconds); the
+/// other notes of selecting stay as the other notes of the bar (`watch::NOTE_SECS`).
+pub(crate) const COPIED_SECS: f64 = 2.0;
+
 /// The colour over the text selected, as a marker over the page's own colours.
 const SELECTED: Color32 = Color32::from_rgba_premultiplied(0, 72, 166, 90);
 /// Screen points scrolled in a pass for each point the pointer is past the top or the bottom of
@@ -139,9 +143,11 @@ impl App {
         let Some(open) = self.pdf.docs.get_mut(path) else { return };
         for tell in open.select.told() {
             let busy = |n: u32| self.i18n.t_args(SELECT_ALL_BUSY, &[("pages", &n.to_string())]);
+            let mut secs = crate::watch::NOTE_SECS;
             let note = match tell {
                 Tell::Copied(text) => {
                     ctx.copy_text(text);
+                    secs = COPIED_SECS;
                     self.i18n.t(COPIED)
                 }
                 Tell::Denied => self.i18n.t(COPY_DENIED),
@@ -156,16 +162,17 @@ impl App {
                     continue;
                 }
             };
-            self.pdf_note(ctx, note);
+            self.pdf_note(ctx, note, secs);
         }
     }
 
     /// A short note in the status bar of the viewer (and of the grid), gone after a while
     /// (`watch::NOTE_SECS`), as the other notes of the bar: "Text copied" and the like, for
     /// selecting and for finding in a PDF. Not seen at full screen, where the bar is not shown.
-    pub(crate) fn pdf_note(&mut self, ctx: &egui::Context, note: String) {
+    /// It stays `secs` ("Text copied" less, `COPIED_SECS`); `notice_gone` takes it away.
+    fn pdf_note(&mut self, ctx: &egui::Context, note: String, secs: f64) {
         self.status_note = Some(note);
-        self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        self.note_until = Some(ctx.input(|i| i.time) + secs);
         ctx.request_repaint();
     }
 
