@@ -2963,6 +2963,11 @@ tip-new-window-text =
     Scegli **File > Nuova finestra** per un'altra finestra di EyeCanSee sulla cartella che stai guardando, con la sua griglia, il suo visore e il suo editor.
     - Copia una zona di una foto in una finestra e incollala nell'editor dell'altra.
     - Una foto aperta da un altro programma compare nella finestra usata per ultima in cui non ne stai modificando una, o in una finestra nuova.
+tip-copy-image-title = Copiare l'immagine in un altro programma
+tip-copy-image-text =
+    Nel visore **Ctrl + C** mette l'immagine negli appunti, alla sua dimensione piena e ruotata come la vedi: incollala con **Ctrl + V** in un programma di grafica, in un documento o in una chat.
+    - Su un video copia il fotogramma mostrato; su un modello 3D o un disegno, l'immagine che farebbe **Salva come…**.
+    - Per copiare il file stesso, da incollare in una cartella: **Modifica > Copia il file**.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
 pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
