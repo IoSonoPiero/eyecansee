@@ -179,8 +179,8 @@ fn local(path: &Path) -> Result<Source, Error> {
             let root = real.ancestors().last().unwrap_or(&real);
             let rel = real.strip_prefix(root).unwrap_or(&real);
             let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-            // ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
-            (root.to_string_lossy().into_owned(), shown_path(&root.to_string_lossy()).into_owned(), rel)
+            let (root, base) = whole_root(&root.to_string_lossy());
+            (root, base, rel)
         }
     };
     // A folder is a folder, also with the name of an image: the disk says.
@@ -226,6 +226,21 @@ fn on_letter(given: &str, canonical: &str, drive_root: impl FnOnce(char) -> Opti
     let rest = canonical.get(prefix.len()..).filter(|rest| starts(canonical, prefix) && (rest.is_empty() || rest.starts_with('\\')))?;
     let items = rest.split('\\').filter(|s| !s.is_empty()).map(String::from).collect();
     Some((root, format!(r"{letter}:\"), items))
+}
+
+/// The root of a folder of this computer (`root`: the first item of its path made canonical,
+/// "/" on Linux, "\\?\C:\" on Windows) and the base shown for it (`shown_path`). A network
+/// share opened at its root comes as `\\?\UNC\nas\photos`, without the "\" at the end that a
+/// share opened at one of its folders has: it gets it, so the same share has one base and its
+/// folders are not shown `\\nas\photosFilm\` (winvm, 9/12).
+// ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
+fn whole_root(root: &str) -> (String, String) {
+    let root = match crate::devices::unc_root(root) && !root.ends_with('\\') {
+        true => format!("{root}\\"),
+        false => root.to_string(),
+    };
+    let base = shown_path(&root).into_owned();
+    (root, base)
 }
 
 /// A path as it is shown, as Windows programs write it: without the "\\?\" Windows puts before a
@@ -306,6 +321,26 @@ mod tests {
         let (_, base, _) = on_letter(r"Z:\foto", r"\\?\UNC\nas\GiroProva\foto", share).unwrap();
         let folder = crate::navigation::shown(&base, "foto/");
         assert_eq!(crate::navigation::window_title(None, None, &folder), r"Z:\foto\ - EyeCanSee");
+    }
+
+    /// A network share opened at its root (`\\nas-prova\foto`, by its row, typed with "\" or "/",
+    /// with or without the "\" at the end): Windows makes it canonical without the final "\"
+    /// (`\\?\UNC\nas-prova\foto`), and its folder `Film` was shown and titled
+    /// `\\nas-prova\fotoFilm\` (winvm, 9/12). Its root and base end with "\", as when the share is
+    /// opened at one of its folders; a disk and Linux as before.
+    #[test]
+    fn a_share_opened_at_its_root() {
+        let whole = (r"\\?\UNC\nas-prova\foto\".to_string(), r"\\nas-prova\foto\".to_string());
+        for root in [r"\\?\UNC\nas-prova\foto", r"\\?\UNC\nas-prova\foto\"] {
+            assert_eq!(whole_root(root), whole, "{root}");
+        }
+        let (_, base) = whole_root(r"\\?\UNC\nas-prova\foto");
+        let at = |dir: &str| crate::navigation::window_title(None, None, &crate::navigation::shown(&base, dir));
+        assert_eq!(at("Film/"), r"\\nas-prova\foto\Film\ - EyeCanSee");
+        assert_eq!(at("Film/Vecchi/"), r"\\nas-prova\foto\Film\Vecchi\ - EyeCanSee");
+        assert_eq!(at(""), r"\\nas-prova\foto\ - EyeCanSee", "back up at the root");
+        assert_eq!(whole_root(r"\\?\C:\"), (r"\\?\C:\".to_string(), r"C:\".to_string()));
+        assert_eq!(whole_root("/"), ("/".to_string(), "/".to_string()));
     }
 
     /// What is not a folder of a network drive stays as it was: a share opened by its path

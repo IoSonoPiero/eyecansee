@@ -155,7 +155,7 @@ fn split_share(address: &str) -> Option<(String, bool)> {
 /// part shown under the row. `None` at the share's top or with nothing there. Capitals and a
 /// separator at the end not told apart: `\\nas\Media` is the place `\\nas\Media\`.
 pub fn last_inside(last: &std::collections::HashMap<String, String>, at: &[&str]) -> Option<(String, String)> {
-    let top = |p: &str| p.trim_end_matches(['/', '\\']).to_lowercase();
+    let top = |p: &str| share_key(p).unwrap_or_else(|| p.trim_end_matches(['/', '\\']).to_lowercase());
     at.iter().filter(|a| !top(a).is_empty()).find_map(|a| {
         let (key, full) = last.iter().find(|(k, _)| !k.contains("://") && top(k) == top(a))?;
         let rest = full.get(key.len()..)?.trim_matches(['/', '\\']);
@@ -173,9 +173,20 @@ pub fn to_remember(address: &str, base: &str, root: &str) -> Option<String> {
     share_of(address).or_else(|| share_of(base)).or_else(whole)
 }
 
-/// The same share, capitals or not: Windows does not tell them apart.
+/// The same share, capitals or not: Windows does not tell them apart; also written with "/" or
+/// with "\" at the end (`share_key`).
 fn same(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a.to_lowercase() == b.to_lowercase() || share_key(a).is_some_and(|k| share_key(b) == Some(k))
+}
+
+/// A path on a network share (`\\nas\Media\Films`, also `//nas/Media/Films/`) as Windows reads
+/// it, to tell whether two are the same place: "\" for "/", none at the end, small letters.
+/// `None` for a path not on a share. A share opened at its root shows `\\nas\Media\` since 9/12,
+/// `\\nas\Media` before: what was kept of it then is the same place.
+pub fn share_key(path: &str) -> Option<String> {
+    let path = path.trim().replace('/', "\\");
+    share_of(&path)?;
+    Some(path.trim_end_matches('\\').to_lowercase())
 }
 
 /// `share` opened now: first in `recent`, once, as last written; at most `RECENT_MAX`. Whether
@@ -410,6 +421,31 @@ mod tests {
 
     /// R5 of 9/12: a share is remembered by its address, or by a drive that leads to the share
     /// itself; a drive mapped to a folder inside it adds no row of the whole share.
+    /// A share opened at its root has the base `\\nas-prova\foto\` (winvm, 9/12; before
+    /// `\\nas-prova\foto`). What was kept of it before, written with or without the "\" at the
+    /// end, with "/" or in other capitals, is the same share: a recent one is not added twice, a
+    /// removed one stays removed when the share comes back by its drive at the start, the folder
+    /// last open under its row is found.
+    #[test]
+    fn a_share_kept_before_is_the_same() {
+        let saved = [r"\\nas-prova\foto", "//nas-prova/foto", r"\\NAS-PROVA\Foto", r"\\nas-prova\foto\"];
+        let opened = to_remember(r"\\nas-prova\foto\", r"\\nas-prova\foto\", r"\\?\UNC\nas-prova\foto\").unwrap();
+        for s in saved {
+            let mut recent = vec![s.to_string()];
+            remember(&mut recent, &opened);
+            assert_eq!(recent.len(), 1, "{s}: added twice");
+            for root in [r"\\?\UNC\nas-prova\foto", r"\\?\UNC\nas-prova\foto\"] {
+                let share = to_remember(r"Z:\", r"Z:\", root).unwrap();
+                let mut removed = vec![s.to_string()];
+                assert!(!may_remember(&mut removed, &share, None), "{s}: removed, back by its drive from {root}");
+                assert_eq!(removed.len(), 1);
+            }
+            let last = std::collections::HashMap::from([(r"\\nas-prova\foto\".to_string(), r"\\nas-prova\foto\Film/".to_string())]);
+            assert_eq!(last_inside(&last, &[s]).map(|(_, under)| under).as_deref(), Some("Film"), "{s}");
+        }
+        assert!(!same("//nas-prova/foto", r"\\nas-prova\fotografie"));
+    }
+
     #[test]
     fn the_share_remembered_of_an_address() {
         let share = Some(r"\\nas-prova\foto".to_string());

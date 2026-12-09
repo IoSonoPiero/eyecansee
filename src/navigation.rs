@@ -539,10 +539,12 @@ pub(crate) fn window_title(editing: Option<&str>, viewing: Option<(&str, String)
     }
 }
 
-/// A folder of a source as the address bar shows it: `base` plus the folder, with `\` on Windows.
+/// A folder of a source as the address bar shows it: `base` plus the folder, with `\` on Windows,
+/// one separator between them also after a base without one at its end.
 pub(crate) fn shown(base: &str, dir: &str) -> String {
     let sep = if base.contains("://") || !base.contains('\\') { "/" } else { "\\" };
-    format!("{base}{}", dir.replace('/', sep))
+    let between = if base.is_empty() || dir.is_empty() || base.ends_with(['/', '\\']) { "" } else { sep };
+    format!("{base}{between}{}", dir.replace('/', sep))
 }
 
 /// An address from outside (`""`: just come forward): `Some` to open now; kept in `held` while
@@ -797,6 +799,25 @@ mod tests {
         assert_eq!(step(1, 3, Go::First, false), 0);
         assert_eq!(step(1, 3, Go::Last, false), 2);
         assert_eq!(step(0, 1, Go::Next, true), 0);
+    }
+
+    /// A folder of a source as the bar shows it: one separator between the base and the folder,
+    /// also after a base without one at its end (a network share opened at its root,
+    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, winvm, 9/12); the base
+    /// alone at the root. Linux and the servers as before.
+    #[test]
+    fn a_folder_shown_under_its_base() {
+        for base in [r"\\nas-prova\foto", r"\\nas-prova\foto\"] {
+            assert_eq!(shown(base, "Film/"), r"\\nas-prova\foto\Film\", "{base}");
+            assert_eq!(shown(base, "Film/Vecchi/"), r"\\nas-prova\foto\Film\Vecchi\", "{base}");
+            assert_eq!(shown(base, ""), base, "the root");
+        }
+        assert_eq!(shown("//nas-prova/foto", "Film/"), "//nas-prova/foto/Film/");
+        assert_eq!(shown(r"C:\", "Users/me/"), r"C:\Users\me\");
+        assert_eq!(shown("/", "home/me/Pictures/"), "/home/me/Pictures/");
+        assert_eq!(shown("/", ""), "/");
+        assert_eq!(shown("sftp://me@nas-prova/", "foto/2024/"), "sftp://me@nas-prova/foto/2024/");
+        assert_eq!(shown("mtp://SERIAL/", "Internal storage/DCIM/"), "mtp://SERIAL/Internal storage/DCIM/");
     }
 
     #[test]

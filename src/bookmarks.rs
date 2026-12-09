@@ -49,7 +49,15 @@ pub(crate) struct State {
 
 /// The same place, with or without the separator at the end.
 pub(crate) fn same(a: &str, b: &str) -> bool {
-    a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
+    same_on(cfg!(windows), a, b)
+}
+
+/// `same` on Windows (`windows`) or elsewhere. On Windows a place on a network share also written
+/// with "/" or in other capitals (`network::share_key`): a bookmark of a share's root saved as
+/// `\\nas\photos` is the root shown `\\nas\photos\` (since 9/12).
+fn same_on(windows: bool, a: &str, b: &str) -> bool {
+    let share = || crate::network::share_key(a).is_some_and(|k| crate::network::share_key(b) == Some(k));
+    a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']) || (windows && share())
 }
 
 /// Where the place is among the bookmarks, with or without the separator at the end.
@@ -406,6 +414,25 @@ pub(crate) fn menu_button(ui: &egui::Ui) -> egui::Button<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A share opened at its root shows `\\nas-prova\foto\` (winvm, 9/12; it showed
+    /// `\\nas-prova\foto`): a bookmark saved before, without the "\" at the end, written with "/"
+    /// or in other capitals, is still its place on Windows, highlighted and not added twice.
+    /// Elsewhere capitals and "//" are other folders, as before.
+    #[test]
+    fn a_bookmark_of_a_share_saved_before() {
+        let here = r"\\nas-prova\foto\";
+        for saved in [r"\\nas-prova\foto", "//nas-prova/foto", r"\\NAS-PROVA\Foto", "//NAS-prova/foto/"] {
+            assert!(same_on(true, saved, here), "{saved}");
+            assert!(same_on(true, &format!("{}/Film", saved.trim_end_matches('/')), r"\\nas-prova\foto\Film\"), "{saved}");
+            assert!(!same_on(true, saved, r"\\nas-prova\fotografie\"), "{saved}");
+        }
+        let mut list = vec![Bookmark { name: "foto".into(), address: r"\\nas-prova\foto".into() }];
+        assert_eq!(position(&list, here), Some(0));
+        assert!(!add(&mut list, "foto", here) && list.len() == 1, "added twice");
+        assert!(!same_on(false, "//nas-prova/foto", here) && !same_on(false, "/home/Me", "/home/me/"));
+        assert!(same_on(false, "/home/me", "/home/me/"));
+    }
 
     fn names(list: &[Bookmark]) -> Vec<&str> {
         list.iter().map(Bookmark::label).collect()
