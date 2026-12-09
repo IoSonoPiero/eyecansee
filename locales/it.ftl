@@ -3016,8 +3016,8 @@ print-skipped-denied = { $n ->
     [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
    *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
 }
-print-many-confirm = Stampare { $n } immagini, una per foglio?
-print-many-confirm-pdf = Stampare { $n } fogli, un'immagine o una pagina di PDF per foglio?
+print-many-confirm = Stampare { $n } fogli? Ogni immagine va su un foglio a parte.
+print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina di PDF va su un foglio a parte.
 print-long-confirm = Stampare { $n } fogli? Con tante pagine la preparazione può essere lenta e usare molta memoria.
 status-print-counting = Preparo la stampa…
 status-preparing-print = { $n ->

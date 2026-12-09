@@ -3003,8 +3003,8 @@ print-skipped-denied = { $n ->
     [one] 1 PDF document left out: its author does not allow printing it. To change this: Tools > Options… > PDF.
    *[other] { $n } PDF documents left out: their authors do not allow printing them. To change this: Tools > Options… > PDF.
 }
-print-many-confirm = Print { $n } images, one a page?
-print-many-confirm-pdf = Print { $n } sheets, one image or PDF page each?
+print-many-confirm = Print { $n } sheets? Each image goes on a sheet of its own.
+print-many-confirm-pdf = Print { $n } sheets? Each image or PDF page goes on a sheet of its own.
 print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.
 status-print-counting = Preparing to print…
 status-preparing-print = { $n ->
