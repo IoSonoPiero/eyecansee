@@ -486,16 +486,20 @@ mod tests {
         (h, dir)
     }
 
-    /// The timed reading of the open folder, its turn come, asked and back.
+    /// The timed reading of the open folder, its turn come, asked and back. Looked at in its turn,
+    /// not in `listing_pending`: a frame of two passes (egui) reads the listing in the same frame.
     fn timed_reading(h: &mut crate::audit_family_1::Harness) {
         due(h);
-        h.frame(Vec::new());
-        assert!(h.app.listing_pending.contains(&h.app.dir), "the timed reading not asked");
-        h.until(|app| app.listing_pending.is_empty(), "the timed reading back");
+        h.until(|app| read_back(app) && app.listing_pending.is_empty(), "the timed reading back");
     }
 
-    /// The turn of the timed reading come. After the reading on its way, if any: under load a
-    /// wait of more than 5 s let a timed reading start, and its arrival set the next turn.
+    /// The timed reading came back: its next turn is set, ahead.
+    fn read_back(app: &crate::App) -> bool {
+        app.network_reread.as_ref().is_some_and(|n| n.next.is_some_and(|t| t > Instant::now()))
+    }
+
+    /// The turn of the timed reading come. After the reading on its way, if any: its arrival
+    /// would set the next turn.
     fn due(h: &mut crate::audit_family_1::Harness) {
         h.until(|app| app.listing_pending.is_empty(), "no reading on its way");
         h.app.network_reread = Some(super::NetworkReread::new(false, Instant::now() - Duration::from_secs(10)));
@@ -535,9 +539,21 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::a_network_folder_failing_at_its_timed_reading_stays") {
             return;
         }
+        /// The folder readable again at the end, also after a failure: left without
+        /// permissions, the folder of the run could not be deleted.
+        struct Unlocked(std::path::PathBuf);
+        impl Drop for Unlocked {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
         let (mut h, dir) = network_folder("nas-failing", &["a.png"]);
-        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
-        mode(0o000);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _unlocked = Unlocked(dir.clone());
+        // As root the folder is read all the same: nothing to try.
+        if std::fs::read_dir(&dir).is_ok() {
+            return;
+        }
         timed_reading(&mut h);
         assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.len() == 1), "the grid not kept");
         due(&mut h);
@@ -545,7 +561,6 @@ mod tests {
         h.key(eframe::egui::Key::F5);
         h.until(|a| a.listing_pending.is_empty(), "F5 back");
         let shown = h.app.listings.get(&h.app.dir).map(|r| r.as_ref().map(|l| l.files.len()));
-        mode(0o755);
         assert!(matches!(shown, Some(Err(_))), "F5: no error shown: {shown:?}");
     }
 
@@ -560,14 +575,14 @@ mod tests {
         let (mut h, _dir) = network_folder("nas-front", &["a.png"]);
         h.away = true;
         due(&mut h);
-        // A reading asked in a frame is still on its way at its end.
+        let still_due = |app: &crate::App| app.network_reread.as_ref().is_some_and(|n| n.next.is_some_and(|t| t <= Instant::now()));
         h.frame(Vec::new());
-        assert!(h.app.listing_pending.is_empty(), "read again with the window behind another");
         h.frame(Vec::new());
+        assert!(still_due(&h.app) && h.app.listing_pending.is_empty(), "read again with the window behind another");
         h.away = false;
         h.frame(Vec::new());
-        assert!(h.app.listing_pending.contains(&h.app.dir), "not read at once with the window in front again");
-        h.until(|app| app.listing_pending.is_empty(), "the reading back");
+        assert!(!still_due(&h.app), "not read at once with the window in front again");
+        h.until(|app| read_back(app) && app.listing_pending.is_empty(), "the reading back");
     }
 
     /// A folder of a NAS really emptied by another computer empties at its timed reading.
