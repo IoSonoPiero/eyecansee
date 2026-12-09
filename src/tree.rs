@@ -10,6 +10,7 @@ use crate::browser::{context_menu, focus_frame, selection_fill};
 use crate::devices::Device;
 use crate::drag::To;
 use crate::icons::{self, Icon};
+use crate::network::Share;
 use crate::App;
 use crate::source;
 
@@ -323,7 +324,7 @@ impl App {
         self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
         let mut go = r.clicked().then_some(home.clone());
         // The folders of this computer last open, to go back there.
-        for d in computer_folders(&self.last_dirs, &self.devices, &home) {
+        for d in computer_folders(&self.last_dirs, &self.devices, &self.network, &home) {
             if self.drop_leaf(ui, Icon::Folder, &shown(&d), &d) {
                 go = Some(d);
             }
@@ -643,9 +644,11 @@ fn on_external_disk(devices: &[Device], dir: &str) -> bool {
 
 /// The folders of this computer last open (`last_dirs`), for "This computer" to go back there,
 /// in natural order: not those of a phone or a server, nor those on an external disk among
-/// `devices`, nor the `home` folder again.
-fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], home: &str) -> Vec<String> {
-    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
+/// `devices`, nor those of a share of the network (one of `shares`, or `\\server\share\`: under
+/// its row of the Network block, Piero 9/12), nor the `home` folder again.
+fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], shares: &[Share], home: &str) -> Vec<String> {
+    let network = |base: &str| shares.iter().any(|s| s.path == base) || crate::network::share_of(base).is_some();
+    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !network(base) && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
     last.sort_by(|a, b| source::natural(a, b));
     last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(home))).cloned().collect()
 }
@@ -699,6 +702,7 @@ mod tests {
 
     use super::{DRAWN, Focus};
     use crate::devices::Device;
+    use crate::network::Share;
 
     /// #130: Edit… of a saved server in the panel, after another window changed the master
     /// password: the password asked first, not the server manager on an empty list.
@@ -758,16 +762,35 @@ mod tests {
         // As stored on Windows: the source's base ("E:\") and the folder ("prova-377/").
         let last = HashMap::from([at("E:\\", "E:\\prova-377/"), at("C:\\", "C:\\prova-377/Foto/")]);
         let devices = [disk("E:\\", false), disk("C:\\", true)];
-        assert_eq!(super::computer_folders(&last, &devices, "C:\\Users\\me"), ["C:\\prova-377/Foto/"]);
+        assert_eq!(super::computer_folders(&last, &devices, &[], "C:\\Users\\me"), ["C:\\prova-377/Foto/"]);
         // Linux: the stick's mount point.
         let last = HashMap::from([at("/run/media/me/STICK/", "/run/media/me/STICK/DCIM/"), at("/", "/home/me/Pictures/")]);
         let devices = [disk("/run/media/me/STICK/", false)];
-        assert_eq!(super::computer_folders(&last, &devices, "/home/me"), ["/home/me/Pictures/"]);
+        assert_eq!(super::computer_folders(&last, &devices, &[], "/home/me"), ["/home/me/Pictures/"]);
         // Unplugged, or never a device: under "This computer".
-        assert_eq!(super::computer_folders(&last, &[], "/home/me").len(), 2);
+        assert_eq!(super::computer_folders(&last, &[], &[], "/home/me").len(), 2);
         // An unmounted partition has no path: it holds nothing.
         let unmounted = Device { block: Some("/dev/sdb1".into()), ..disk("", false) };
-        assert_eq!(super::computer_folders(&last, &[unmounted], "/home/me").len(), 2);
+        assert_eq!(super::computer_folders(&last, &[unmounted], &[], "/home/me").len(), 2);
+    }
+
+    /// Piero, 9/12: a folder of a share of the network goes under its row of the Network block,
+    /// not under "This computer" too: a share mounted on Linux, a drive mapped to it or the share
+    /// by its address on Windows.
+    #[test]
+    fn a_share_folder_only_under_its_row() {
+        let at = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let last = HashMap::from([
+            at("/", "/home/me/Pictures/"),
+            at("/mnt/nas-prova/", "/mnt/nas-prova/2024/"),
+            at("Z:\\", "Z:\\Film/"),
+            at("\\\\nas-prova\\foto\\", "\\\\nas-prova\\foto\\2023/"),
+            at("C:\\", "C:\\Foto/"),
+        ]);
+        let share = |path: &str| Share { name: "nas-prova".into(), path: path.into(), unc: None };
+        let mut got = super::computer_folders(&last, &[], &[share("/mnt/nas-prova/"), share("Z:\\")], "/home/me");
+        got.sort();
+        assert_eq!(got, ["/home/me/Pictures/", "C:\\Foto/"]);
     }
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
