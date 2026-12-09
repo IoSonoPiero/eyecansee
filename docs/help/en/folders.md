@@ -8,6 +8,7 @@ The panel on the left of the window takes you to every place EyeCanSee can open:
 
 - **Bookmarks**: your bookmarks, in the order of **Bookmarks > Configure…**. A click opens one, a right click offers **Open**, **Configure…** and **Remove from the bookmarks**. This part appears only when you have a bookmark. See [Bookmarks](bookmarks.md).
 - **Devices**: the disks, USB sticks, SD cards ![Disk](icon://color-disk) and Android phones ![Phone](icon://color-phone) connected to the computer. This part appears only when something is connected. See [Disks and USB sticks](devices.md) and [Android phones](phone.md).
+- **Network**: the shared folders of the network (a NAS, another computer) this computer reaches, and on Windows those opened lately by their address ![Server](icon://color-server). This part appears only when it has something. See [Disks and USB sticks](devices.md).
 - **Servers**: the servers saved in **File > Server manager…** ![Server](icon://color-server). See [Servers (FTP and SFTP)](servers.md).
 - **This computer**: the folder tree of this computer. On Windows the drives of the computer ![Internal disk](icon://color-internal-disk) are here too.
 

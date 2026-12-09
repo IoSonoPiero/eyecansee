@@ -48,7 +48,7 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
 fn keeps_deletions(app: &App, msg: &Msg) -> bool {
     match msg {
-        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed => true,
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
         Msg::Devices(d) => !app.open_device_gone(d),
         _ => false,
     }
