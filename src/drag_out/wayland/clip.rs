@@ -112,6 +112,12 @@ impl Dispatch<WlDataSource, Image> for State {
     /// another copy took its place (`cancelled`): the source goes, and its PNG with it.
     fn event(_: &mut Self, source: &WlDataSource, event: wl_data_source::Event, data: &Image, _: &Connection, _: &QueueHandle<Self>) {
         match event {
+            // Only the PNG offered: a program may ask for any type (GNOME asked for text, tried
+            // on 9/12), and gets nothing (its descriptor closed) for another.
+            wl_data_source::Event::Send { mime_type, fd } if mime_type != PNG => {
+                log!("clipboard image: {mime_type} asked, not offered");
+                drop(fd);
+            }
             wl_data_source::Event::Send { mime_type, fd } => {
                 let png = Arc::clone(&data.0);
                 crate::logging::spawn_named("clipboard-image-send", move || {
