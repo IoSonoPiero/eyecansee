@@ -74,6 +74,33 @@ impl App {
         }
     }
 
+    /// Whether the grid turns over a listing it does not show: a place opening (`opening`), or the
+    /// open folder waited for. The keys and commands on its items do nothing meanwhile, and the
+    /// status bar does not count them (Piero, 9/12): Delete, F2 or Enter acted on items not seen.
+    pub(crate) fn list_hidden(&self) -> bool {
+        self.viewing.is_none() && (self.opening() || self.waiting())
+    }
+
+    /// The open folder's listing as the grid shows it: none while it turns (`list_hidden`).
+    pub(crate) fn shown_listing(&self) -> Option<&Listing> {
+        self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).filter(|_| !self.list_hidden())
+    }
+
+    /// A command of a menu, the toolbar or a key on the items of the open folder, or into it, while
+    /// the grid turns over it (`list_hidden`): not run (`App::run`). Those on the chosen items find
+    /// none (`shown_listing`); these read the folder's listing, or put something into it.
+    pub(crate) fn refused_hidden(&self, act: &crate::actions::Act) -> bool {
+        use crate::actions::Act;
+        let on_folder = matches!(act, Act::Paste(None) | Act::PasteNow(None) | Act::NewFolder(None) | Act::Open | Act::Go(_) | Act::Slideshow(None) | Act::Duplicates(None) | Act::RedoAllThumbs);
+        #[cfg(feature = "print")]
+        let on_folder = on_folder || matches!(act, Act::Print);
+        let refused = self.list_hidden() && on_folder;
+        if refused {
+            log!("{act:?}: the folder not shown yet, nothing done");
+        }
+        refused
+    }
+
     /// Whether the open folder is waited for: the grid turns (`grid_counts`).
     pub(crate) fn waiting(&self) -> bool {
         self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == self.dir)
@@ -241,6 +268,60 @@ mod tests {
         h.frame(Vec::new());
         std::fs::rename(&away, &path).unwrap();
         assert!(drawn(&h, "b.png"), "the late answer that did not reach the share emptied the grid");
+    }
+
+    /// Piero, 9/12: while the grid turns, the keys on its items do nothing (Delete, F2 and Enter
+    /// acted on items not seen), nor paste into it, nor does the status bar count them; Esc, F5 and
+    /// Backspace work.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn while_the_grid_turns_the_keys_on_its_items_do_nothing() {
+        if own_folder("share_wait::tests::while_the_grid_turns_the_keys_on_its_items_do_nothing") {
+            return;
+        }
+        let (mut h, top) = in_sub("nas-keys", true);
+        let ctx = h.ctx.clone();
+        let b = h.app.files()[0].path.clone();
+        h.app.clip(&ctx, Some(b), false);
+        let held = hold(&mut h);
+        h.app.go_up();
+        h.app.focus = crate::Focus::Grid;
+        h.frame(Vec::new());
+        assert!(h.app.cursor && h.app.target().is_none(), "the folder come up from, selected and not seen, still chosen");
+        let counted = h.app.i18n.t_args("status-folders", &[("n", "1")]);
+        assert!(!drawn(&h, &counted), "the status bar counts the items not shown");
+        for key in [eframe::egui::Key::Delete, eframe::egui::Key::F2, eframe::egui::Key::Enter] {
+            h.key(key);
+            h.frame(Vec::new());
+            assert!(h.app.delete_confirm.is_none() && h.app.rename.is_none() && h.app.dir == top, "{key:?} acted on an item not shown");
+        }
+        let copied = h.app.clip.as_ref().map(|c| c.text.clone()).expect("b.png copied");
+        h.frame(vec![eframe::egui::Event::Paste(copied)]);
+        h.frame(Vec::new());
+        assert!(h.app.transfer.is_none() && h.app.paste_ask.is_none(), "pasted into the folder not shown");
+        // The same from the menus: open the item selected, move the selection, a new folder.
+        let selected = h.app.selected;
+        for act in [crate::actions::Act::Open, crate::actions::Act::Go(crate::navigation::Go::Next), crate::actions::Act::NewFolder(None)] {
+            h.app.act = Some(act.clone());
+            h.frame(Vec::new());
+            assert!(h.app.dir == top && h.app.selected == selected && h.app.new_folder.is_none(), "{act:?} acted on the folder not shown");
+        }
+        h.key_with(eframe::egui::Key::N, eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT);
+        assert!(h.app.new_folder.is_none(), "Ctrl + Shift + N made a folder in the folder not shown");
+        h.key(eframe::egui::Key::Escape);
+        assert!(h.app.clip.is_none(), "Esc did not take the copy out");
+        h.key(eframe::egui::Key::F5);
+        assert!(h.app.network_folders.loud.contains(&top), "F5 did not read the folder again");
+        h.key(eframe::egui::Key::Backspace);
+        h.frame(Vec::new());
+        let up = crate::source::parent(&top);
+        assert_eq!(h.app.dir, up, "Backspace did not go up");
+        // With the tree in front, its own Backspace goes up, once.
+        h.app.focus = crate::Focus::Tree;
+        h.key(eframe::egui::Key::Backspace);
+        h.frame(Vec::new());
+        assert_eq!(h.app.dir, crate::source::parent(&up), "Backspace in the tree did not go up once");
+        release(&mut h, held);
     }
 
     /// A folder of this computer is not waited for: its grid read before shows at once, as before.

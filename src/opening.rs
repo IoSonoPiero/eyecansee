@@ -372,6 +372,33 @@ mod tests {
         drop(held);
     }
 
+    /// Piero, 9/12: while a place opens, the grid turning, the keys on the items of the folder
+    /// before do nothing (Delete and F2 acted on items not seen), nor does the status bar count them.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn while_a_share_opens_the_keys_on_the_items_do_nothing() {
+        if own_folder("opening::tests::while_a_share_opens_the_keys_on_the_items_do_nothing") {
+            return;
+        }
+        let (mut h, a, b) = two_folders("share-keys");
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+        assert!(h.app.target().is_some(), "a.png not chosen before");
+        let held = super::hold_openings();
+        open(&mut h, &b);
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let counted = h.app.i18n.t_args("status-images", &[("n", "1")]);
+        assert!(!h.painted.iter().any(|(t, _)| t.contains(&counted)), "the status bar counts the items not shown");
+        for key in [eframe::egui::Key::Delete, eframe::egui::Key::F2] {
+            h.key(key);
+            h.frame(Vec::new());
+            assert!(h.app.delete_confirm.is_none() && h.app.rename.is_none(), "{key:?} acted on an item not shown");
+        }
+        drop(held);
+        h.until(|app| !app.opening(), "the share opened");
+        assert!(a.join("a.png").is_file());
+    }
+
     /// A share that does not answer and in the end fails: the folder before stays, with the error
     /// in the bar as when it failed at once.
     #[test]

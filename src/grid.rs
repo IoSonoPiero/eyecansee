@@ -33,7 +33,7 @@ impl App {
         self.trash_bar(ui);
         self.filter_keys(ui.ctx());
         self.filter_bar(ui);
-        let Some((ndirs, nfiles)) = self.grid_counts(ui) else { return };
+        let Some((ndirs, nfiles)) = self.grid_counts(ui) else { return self.hidden_keys(ui.ctx()) };
         let n = ndirs + nfiles;
         // First cell "..", to go up with the mouse too; not at the root, where there is no up.
         let up = usize::from(!self.dir.is_empty());
@@ -192,7 +192,7 @@ impl App {
     pub(crate) fn grid_counts(&self, ui: &mut Ui) -> Option<(usize, usize)> {
         // A place still opening (`opening`), or a folder of a share waited for (`share_wait`): the
         // grid turns as while a folder is read.
-        let turning = self.opening() || self.waiting();
+        let turning = self.list_hidden();
         let Some(Ok(listing)) = self.listings.get(&self.dir).filter(|_| !turning) else {
             // The message is in the bar (`folder_error`): here only its start, faint, on one line.
             // A phone writing a big file: its folders wait, and the status bar says so (`menu::phone_line`).

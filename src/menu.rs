@@ -358,7 +358,8 @@ impl App {
     pub(crate) fn status_bar(&self, ui: &mut egui::Ui) -> Option<Act> {
         ui.visuals_mut().override_text_color = Some(Color32::WHITE);
         // A stalled phone never sends the listing: the warning is all the bar has then.
-        let Some(Ok(l)) = self.listings.get(&self.dir) else {
+        // Not the counts of a listing the grid does not show (`list_hidden`).
+        let Some(l) = self.shown_listing() else {
             ui.horizontal(|ui| self.phone_waiting(ui));
             return None;
         };

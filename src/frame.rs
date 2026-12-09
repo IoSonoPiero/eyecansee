@@ -269,7 +269,7 @@ impl App {
         self.options_window(ctx);
         self.tip_window(ctx);
         self.first_start_window(ctx);
-        if let Some(a) = self.act.take() {
+        if let Some(a) = self.act.take().filter(|a| !self.refused_hidden(a)) {
             self.run(ctx, a);
         }
         self.duplicates_window(ctx);

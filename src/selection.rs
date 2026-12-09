@@ -307,7 +307,7 @@ impl App {
 
     /// The item Delete and Rename act on: the image in the viewer, or the item selected in the grid.
     pub(crate) fn target(&self) -> Option<String> {
-        let Some(Ok(l)) = self.listings.get(&self.dir) else { return None };
+        let l = self.shown_listing()?;
         let path = match self.viewing {
             Some(i) => &l.files.get(i)?.path,
             None if self.cursor && self.focus == Focus::Grid => match l.dirs.get(self.selected) {
@@ -326,7 +326,7 @@ impl App {
 
     /// Path of a grid item (folders first, then images).
     pub(crate) fn item_path(&self, i: usize) -> Option<String> {
-        let Some(Ok(l)) = self.listings.get(&self.dir) else { return None };
+        let l = self.shown_listing()?;
         l.dirs.get(i).or_else(|| l.files.get(i.checked_sub(l.dirs.len())?).map(|f| &f.path)).cloned()
     }
 
@@ -337,7 +337,7 @@ impl App {
 
     /// The marked items still in the folder, in the grid's order.
     pub(crate) fn marked_paths(&self) -> Vec<String> {
-        let Some(Ok(l)) = self.listings.get(&self.dir) else { return Vec::new() };
+        let Some(l) = self.shown_listing() else { return Vec::new() };
         let paths: Vec<String> = l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).filter(|p| self.marked.contains(*p)).cloned().collect();
         #[cfg(test)]
         MARKED_COPIED.with(|n| n.set(n.get() + paths.len()));

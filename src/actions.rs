@@ -239,7 +239,9 @@ impl App {
         let (refresh, delete, shift, rename) = ctx.input(|i| (i.key_pressed(Key::F5), i.key_pressed(Key::Delete), i.modifiers.shift, i.key_pressed(Key::F2)));
         // Ctrl+Shift+N, as in the file managers.
         let new_folder = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::N));
-        if new_folder && !ctx.egui_wants_keyboard_input() {
+        // Nothing into the folder, nor on its items, while the grid turns over it (`list_hidden`).
+        let hidden = self.list_hidden();
+        if new_folder && !ctx.egui_wants_keyboard_input() && !hidden {
             self.ask_new_folder(None);
         }
         // Ctrl+N: a new image (after Ctrl+Shift+N, which took the key for a folder), as the menu.
@@ -252,7 +254,7 @@ impl App {
         }
         // Ctrl+P: File > Print… (#385).
         #[cfg(feature = "print")]
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::P)) && !ctx.egui_wants_keyboard_input() {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::P)) && !ctx.egui_wants_keyboard_input() && !hidden {
             self.ask_print(ctx);
         }
         self.bookmark_keys(ctx);
@@ -282,7 +284,9 @@ impl App {
         }
         // In the viewer as F5, where the menu's item is greyed out (#343).
         if refresh && shift && self.viewing.is_none() {
-            self.redo_all_thumbs(ctx);
+            if !hidden {
+                self.redo_all_thumbs(ctx);
+            }
         } else if refresh {
             self.refresh();
         }
