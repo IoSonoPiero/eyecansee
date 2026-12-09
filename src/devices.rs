@@ -295,16 +295,60 @@ pub fn on_network(path: &Path) -> bool {
 }
 
 /// Windows: a network drive, mapped to a letter or a path `\\server\share` (`GetDriveTypeW`, as
-/// `has_recycle_bin`).
+/// `has_recycle_bin`), also one switched off (`remote_root`).
 #[cfg(windows)]
 pub fn on_network(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    const DRIVE_REMOTE: u32 = 4;
     let Some(root) = path.ancestors().last() else { return false };
     let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: a NUL-terminated wide string that outlives the call.
-    unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_REMOTE }
+    let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
+    let mut known = NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let remote = remote_root(&root.to_string_lossy(), kind, &mut known);
+    if remote && kind == DRIVE_NO_ROOT_DIR {
+        log!("{root:?} not reached: still a share of the network");
+    }
+    remote
+}
+
+/// The roots of paths (`Z:\`, `\\server\share\`) found on the network in this run (`remote_root`).
+#[cfg(windows)]
+static NETWORK_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// `GetDriveTypeW`: a root that is not there, a drive of the network.
+#[cfg_attr(not(windows), allow(dead_code))]
+const DRIVE_NO_ROOT_DIR: u32 = 1;
+#[cfg_attr(not(windows), allow(dead_code))]
+const DRIVE_REMOTE: u32 = 4;
+
+/// Whether the root `root` of a path (`Z:\`, `\\server\share\`) is on the network, `GetDriveTypeW`
+/// giving `kind`; `known`: the roots found on the network before, in this run. A share switched
+/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (winvm, 9/12): a root
+/// `\\server\share\` is of the network all the same, a letter if it was before, so that its
+/// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
+/// given to another disk is forgotten.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn remote_root(root: &str, kind: u32, known: &mut std::collections::BTreeSet<String>) -> bool {
+    let key = root.to_ascii_lowercase();
+    match kind {
+        DRIVE_REMOTE => {
+            known.insert(key);
+            true
+        }
+        DRIVE_NO_ROOT_DIR => unc_root(root) || known.contains(&key),
+        _ => {
+            known.remove(&key);
+            false
+        }
+    }
+}
+
+/// A root `\\server\share\` (also `\\?\UNC\server\share\`), not a disk's `\\?\C:\` nor a device's `\\.\`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn unc_root(root: &str) -> bool {
+    let verbatim_unc = root.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(r"\\?\UNC\"));
+    verbatim_unc || (root.starts_with(r"\\") && !root.starts_with(r"\\?\") && !root.starts_with(r"\\.\"))
 }
 
 // On Windows only its test uses it.
@@ -629,6 +673,25 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Winvm, 9/12: with the share switched off, or the network drive Z: disconnected,
+    /// `GetDriveTypeW` gives DRIVE_NO_ROOT_DIR (1), not DRIVE_REMOTE (4): its folder, opened or
+    /// read again with F5 then, was not taken for one of the network, had no timed reading and
+    /// never came back by itself. A root `\\server\share\` is of the network all the same, a
+    /// letter if it was before in this run; a letter given to another disk forgets it.
+    #[test]
+    fn a_share_switched_off_stays_on_the_network() {
+        let mut known = std::collections::BTreeSet::new();
+        let mut remote = |root: &str, kind: u32| remote_root(root, kind, &mut known);
+        assert!(remote(r"\\nas\Media\", DRIVE_REMOTE) && remote(r"Z:\", DRIVE_REMOTE), "a share, a network drive");
+        assert!(remote(r"\\nas\Media\", DRIVE_NO_ROOT_DIR), "a share switched off");
+        assert!(remote(r"\\?\UNC\other\Photos\", DRIVE_NO_ROOT_DIR), "a share switched off, never seen before");
+        assert!(remote(r"z:\", DRIVE_NO_ROOT_DIR), "the network drive disconnected");
+        assert!(!remote(r"Y:\", DRIVE_NO_ROOT_DIR), "a letter never seen on the network");
+        assert!(!remote(r"\\?\C:\", DRIVE_NO_ROOT_DIR) && !remote(r"\\.\X:\", DRIVE_NO_ROOT_DIR), "a disk, a device");
+        assert!(!remote(r"C:\", 3) && !remote(r"Z:\", 3), "a disk of this computer, also on a letter once of the network");
+        assert!(!remote(r"Z:\", DRIVE_NO_ROOT_DIR), "the letter given to a disk still taken for the network");
+    }
 
     /// #303 (d): every mmcblk was an external disk, also the eMMC inside a laptop, so its system
     /// partitions showed among the disks to unplug. Only a card is external; the kind comes from
