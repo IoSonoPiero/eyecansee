@@ -150,6 +150,17 @@ pub(crate) struct NetworkFolders {
     /// not reach the share. Any other reading (the timed one, coming back, the watcher's, the
     /// one after a paste, a conversion or a deletion) that does not reach it keeps the grid.
     pub(crate) loud: std::collections::HashSet<String>,
+    /// The folders found on a share of the network while open (`base` and folder), and so their
+    /// subfolders: a reading of one of them that comes once it is left keeps its listing as the
+    /// open one's (check of 9/12 D1: left while its reading hung, the folder came back empty).
+    known: std::collections::HashSet<String>,
+}
+
+impl NetworkFolders {
+    /// Whether the folder `at` (`base` and folder) is one of a share of the network found open.
+    fn known(&self, at: &str) -> bool {
+        self.known.iter().any(|k| at.starts_with(k.as_str()))
+    }
 }
 
 impl NetworkReread {
@@ -306,14 +317,22 @@ impl App {
     /// viewer too, until the next turn (Piero, 9/12). The timed reading, coming back, the
     /// watcher's (on Windows a share removed tells it at once, winvm 9/12), and the readings after
     /// a paste, a conversion or a deletion (they emptied the grid, check of 9/12 D5). F5 and a
-    /// first opening show what came, as before.
+    /// first opening show what came, as before. Also a folder left while its reading was on its
+    /// way, if it was found on a share while open (`NetworkFolders::known`).
     pub(crate) fn network_listed(&mut self, dir: &str, r: &Result<crate::source::Listing, source::Error>) -> bool {
         let loud = self.network_folders.loud.remove(dir);
         let shown = matches!(self.listings.get(dir), Some(Ok(_)));
-        let Some(n) = self.network_reread.as_mut().filter(|_| dir == self.dir) else { return false };
-        if shown && !loud && !matches!(r, Ok(l) if !l.missing) {
-            n.missed(Instant::now());
+        let (open, at) = (dir == self.dir && self.network_reread.is_some(), format!("{}{dir}", self.base));
+        if open {
+            self.network_folders.known.insert(at.clone());
+        }
+        let keep = shown && !loud && !matches!(r, Ok(l) if !l.missing) && (open || self.network_folders.known(&at));
+        if keep {
             log!("network folder {dir:?} not reached ({:?}): the grid stays", r.as_ref().err());
+        }
+        let Some(n) = self.network_reread.as_mut().filter(|_| open) else { return keep };
+        if keep {
+            n.missed(Instant::now());
             return true;
         }
         let back = !n.reached;
@@ -859,6 +878,66 @@ mod tests {
         h.until(|a| a.listing_pending.is_empty(), "the reading of coming back");
         assert!(matches!(h.app.listings.get(&top), Some(Ok(l)) if l.dirs.len() == 1), "the grid read before not kept");
         std::fs::rename(&away, &dir).unwrap();
+    }
+
+    /// A folder of a NAS with a subfolder `sub` holding `b.png`, the app open on it, listed.
+    fn network_folder_with_sub(name: &str) -> (crate::audit_family_1::Harness, std::path::PathBuf, String) {
+        super::AS_NETWORK.set(true);
+        let sub = crate::audit_family_1::folder(&format!("{name}/sub"), &["b.png"]);
+        let dir = sub.parent().unwrap().to_path_buf();
+        let mut h = crate::audit_family_1::Harness::start(&format!("{}/", dir.display()));
+        h.until(|a| a.listing_pending.is_empty() && matches!(a.listings.get(&a.dir), Some(Ok(l)) if l.dirs.len() == 1), "listed");
+        h.app.watcher = None;
+        let top = h.app.dir.clone();
+        (h, dir, top)
+    }
+
+    /// Check of 9/12 D1 (a): coming back to a folder of a NAS that does not answer while its timed
+    /// reading still hangs. The one of coming back waits for it (`relist_again`): the first kept
+    /// the grid, the second emptied it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_left_and_back_while_its_reading_hangs_stays() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_left_and_back_while_its_reading_hangs_stays") {
+            return;
+        }
+        let (mut h, dir, top) = network_folder_with_sub("nas-hang");
+        far(&mut h);
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        // The timed reading, its answer not taken yet (no frame), as from a NAS that hangs.
+        h.app.relist(top.clone());
+        h.app.set_dir(format!("{top}sub/"));
+        h.app.set_dir(top.clone());
+        assert!(h.app.relist_again.contains(&top), "coming back did not wait for the reading on its way");
+        h.until(|a| a.listing_pending.is_empty() && a.relist_again.is_empty(), "both readings back");
+        let kept = matches!(h.app.listings.get(&top), Some(Ok(l)) if l.dirs.len() == 1);
+        std::fs::rename(&away, &dir).unwrap();
+        assert!(kept, "the grid read before not kept");
+    }
+
+    /// Check of 9/12 D1 (b): a folder of a NAS left while its reading hangs; its answer, "not
+    /// found", comes with another folder open, and the folder came back empty.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_left_while_its_reading_hangs_stays() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_left_while_its_reading_hangs_stays") {
+            return;
+        }
+        let (mut h, dir, top) = network_folder_with_sub("nas-left");
+        let sub = format!("{top}sub/");
+        h.app.set_dir(sub.clone());
+        h.until(|a| a.listing_pending.is_empty() && matches!(a.listings.get(&sub), Some(Ok(l)) if l.files.len() == 1), "the subfolder listed");
+        far(&mut h);
+        let away = dir.join("sub.away");
+        std::fs::rename(dir.join("sub"), &away).unwrap();
+        // Its timed reading, its answer not taken yet (no frame), as from a NAS that hangs.
+        h.app.relist(sub.clone());
+        h.app.go_up();
+        h.until(|a| a.listing_pending.is_empty(), "the readings back");
+        let kept = matches!(h.app.listings.get(&sub), Some(Ok(l)) if l.files.len() == 1);
+        std::fs::rename(&away, dir.join("sub")).unwrap();
+        assert!(kept, "the listing of the folder left not kept");
     }
 
     /// The timed reading set an hour away: a reading that comes back sets it near (`read_again`).
