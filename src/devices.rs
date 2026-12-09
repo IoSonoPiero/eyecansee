@@ -293,6 +293,13 @@ pub fn on_network(path: &Path) -> bool {
     std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
 }
 
+/// `on_network` asked from the window: on Linux the same (it reads only the mount table and the
+/// links of this computer, never the share).
+#[cfg(not(windows))]
+pub fn on_network_now(path: &Path) -> bool {
+    on_network(path)
+}
+
 /// Whether `path` leads to a share of the network, by the mount table `mounts`: its items followed
 /// one at a time, a link read (`read_link`) only on a file system of this computer; at the first
 /// item on a share, yes, without touching it. `canonicalize` walked the share too, and on one that
@@ -344,6 +351,17 @@ pub fn on_network(path: &Path) -> bool {
         log!("{root:?} not reached: still a share of the network");
     }
     remote
+}
+
+/// `on_network` asked from the window, without asking Windows: `GetDriveTypeW` opens the root, and
+/// on a share that does not answer waits as long as it (audit of 9/12, item 1). A root
+/// `\\server\share\` is of the network; a drive letter as `on_network` last found it, asked when
+/// its place was opened (`opening::start`).
+#[cfg(windows)]
+pub fn on_network_now(path: &Path) -> bool {
+    let Some(root) = path.ancestors().last() else { return false };
+    let root = root.to_string_lossy();
+    unc_root(&root) || NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&root.to_ascii_lowercase())
 }
 
 /// The roots of paths (`Z:\`, `\\server\share\`) found on the network in this run (`remote_root`).

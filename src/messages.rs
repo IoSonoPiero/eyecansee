@@ -717,7 +717,7 @@ impl App {
             // Said in the status bar for a while, as a file gone from a phone (opening the home
             // folder clears the bar first).
             if let Some(name) = name {
-                self.status_note = Some(self.i18n.t_args("device-unplugged", &[("name", &name)]));
+                self.note_after_open(Some(self.i18n.t_args("device-unplugged", &[("name", &name)])));
                 self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             }
         }

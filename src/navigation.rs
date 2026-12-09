@@ -92,10 +92,12 @@ impl App {
             return;
         }
         log!("open source {:?}", without_password(address));
-        let opened = {
-            let _guard = self.rt.enter();
-            source::open(address.trim())
-        };
+        self.open_now_or_later(ctx, address, back);
+    }
+
+    /// What opening `address` gave (`open_place`, at once or later): the place opens; failing, the
+    /// error is said and the place open stays.
+    pub(crate) fn opened(&mut self, ctx: &egui::Context, address: &str, back: bool, opened: crate::opening::Opened) {
         match opened {
             Ok(mut s) => {
                 self.remember_share(address, &s);
@@ -195,7 +197,7 @@ impl App {
         let address = self.outside_address(address);
         self.open_source(ctx, &address);
         if source::windows_temp_copy(&address) {
-            self.status_note = Some(self.i18n.t("status-temp-copy"));
+            self.note_after_open(Some(self.i18n.t("status-temp-copy")));
         }
     }
 
@@ -243,7 +245,7 @@ impl App {
         // The phone cannot be read directly: its turns not saved could not be saved there.
         self.turn = Default::default();
         self.open_source(ctx, &format!("{mounted}{dir}"));
-        self.status_note = note;
+        self.note_after_open(note);
         true
     }
 
@@ -256,6 +258,8 @@ impl App {
 
     pub(crate) fn set_dir(&mut self, dir: String) {
         log!("folder {dir:?}");
+        // An opening still on its way is dropped: the user went elsewhere meanwhile.
+        self.opening = None;
         self.leave_names(&dir);
         self.reveal = true;
         // On this computer, the last folder of each part (the computer, each external disk) for

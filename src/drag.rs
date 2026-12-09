@@ -41,6 +41,8 @@ pub(crate) struct Drag {
     hover: Option<(egui::Id, f64)>,
     /// The last address looked at, opened once (`source::open`), and where it goes.
     resolved: Option<(String, Option<transfer::Dest>)>,
+    /// The address looked at still opening (a share that does not answer): refused until done.
+    resolving: Option<(String, crate::opening::Job)>,
     /// Where the pointer was last seen (#382: where the release given to egui goes).
     pub(crate) last: Option<Pos2>,
     /// Out of the window, #382: the status bar said these items stay inside; the system's drag
@@ -51,7 +53,7 @@ pub(crate) struct Drag {
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
-        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, last: None, told: false, out_failed: false }
+        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false }
     }
 }
 
@@ -226,7 +228,7 @@ impl App {
         };
         d.seen = std::mem::take(&mut d.zones);
         let over = pos.and_then(|p| d.seen.iter().rev().find(|(r, _)| r.contains(p))).cloned();
-        let plan = over.as_ref().map(|(_, t)| self.plan(&mut d, t, mods.command, mods.shift));
+        let plan = over.as_ref().map(|(_, t)| self.plan(ctx, &mut d, t, mods.command, mods.shift));
         if released {
             match plan {
                 Some(Plan::Drop(drop)) => {
@@ -284,11 +286,11 @@ impl App {
     }
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
-    fn plan(&mut self, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
+    fn plan(&mut self, ctx: &egui::Context, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
         if let Some(id) = busy_id(self.undoing_files(), self.transfer.is_some() || self.paste_ask.is_some() || self.asking()) {
             return Plan::Busy(id);
         }
-        let Some(to) = self.dest(d, &t.to) else { return Plan::Refused };
+        let Some(to) = self.dest(ctx, d, &t.to) else { return Plan::Refused };
         // A phone opened through the file manager (gvfs): its root lists its storages.
         if self.devices.iter().any(|p| p.phone && p.path.trim_matches('/') == to.dir.trim_end_matches('/')) {
             return Plan::Refused;
@@ -303,15 +305,29 @@ impl App {
     }
 
     /// The place and folder of `to`: an address opened once (no connection yet), the store of the
-    /// place open when it is that one.
-    fn dest(&self, d: &mut Drag, to: &To) -> Option<transfer::Dest> {
+    /// place open when it is that one. One of this computer opens away from the window (a share
+    /// that does not answer stood it still while the pointer was over its row, audit of 9/12):
+    /// refused until it has opened.
+    pub(crate) fn dest(&self, ctx: &egui::Context, d: &mut Drag, to: &To) -> Option<transfer::Dest> {
         let loader = self.loader.as_ref()?;
         let address = match to {
             To::Here(dir) => return Some(transfer::Dest { op: loader.store(), base: self.base.clone(), dir: dir.clone(), home: false }),
             To::Address(a) => a,
         };
         if d.resolved.as_ref().is_none_or(|(a, _)| a != address) {
-            let opened = {
+            let opened = if crate::opening::away(address) {
+                let job = match d.resolving.take().filter(|(a, _)| a == address) {
+                    Some((_, job)) => job,
+                    None => crate::opening::start(address, self.rt.handle(), ctx),
+                };
+                match job.first(crate::opening::HOVER_WAIT) {
+                    Some(opened) => opened,
+                    None => {
+                        d.resolving = Some((address.clone(), job));
+                        return None;
+                    }
+                }
+            } else {
                 let _guard = self.rt.enter();
                 source::open(address)
             };

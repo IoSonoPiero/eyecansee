@@ -198,6 +198,7 @@ mod navigation;
 mod occt;
 mod other_windows;
 mod open_copy;
+mod opening;
 mod options_tabs;
 mod new_folder;
 mod new_image;
@@ -705,6 +706,10 @@ struct App {
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
     watched: Option<std::path::PathBuf>,
+    /// The open folder of a share of the network, watched on a thread of its own (`watch::ShareWatch`).
+    share_watch: watch::ShareWatch,
+    /// An address of this computer still opening (`opening`): a share that does not answer.
+    opening: Option<opening::Pending>,
     /// The open folder on a share of the network: read again in its time (`watch::reread_network`).
     network_reread: Option<watch::NetworkReread>,
     /// Folder changed on disk: when to read it again (egui time), so a burst of events

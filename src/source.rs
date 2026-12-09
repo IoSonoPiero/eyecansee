@@ -752,6 +752,7 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
     r
 }
 
+#[derive(Clone)]
 pub struct Source {
     pub op: Store,
     /// Prefix shown in the address bar: "/", "C:\", "ftp://user@host/".

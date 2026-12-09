@@ -27,6 +27,64 @@ pub(crate) fn folder_watcher(tx: Sender<Msg>, ctx: egui::Context) -> Option<noti
     .ok()
 }
 
+/// The open folder of a share of the network, watched on a thread of its own, with a watcher of
+/// its own: the watcher waits for its thread, and its thread looks at the folder first, which on
+/// a share that does not answer waits as long as the share (audit of 9/12, item 1: F5, Up, a
+/// subfolder stood the window still). The thread keeps its watcher until `stop`.
+pub(crate) struct ShareWatch {
+    tx: Sender<Msg>,
+    ctx: egui::Context,
+    /// Dropped, it tells the thread to let its watcher go.
+    keep: Option<Sender<()>>,
+}
+
+/// The folders of shares whose watcher is still waiting for them (`ShareWatch::start`): asked
+/// again meanwhile, no second thread waits on the same share.
+static SHARE_WAITING: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+impl ShareWatch {
+    pub(crate) fn new(tx: Sender<Msg>, ctx: egui::Context) -> Self {
+        ShareWatch { tx, ctx, keep: None }
+    }
+
+    /// Watches `path` on a thread, in place of the folder watched before.
+    pub(crate) fn start(&mut self, path: std::path::PathBuf) {
+        use notify::Watcher;
+        self.stop();
+        if !SHARE_WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.clone()) {
+            log!("watch {path:?}: still waiting for the share");
+            return;
+        }
+        let (keep, kept) = std::sync::mpsc::channel::<()>();
+        self.keep = Some(keep);
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let watcher = folder_watcher(tx, ctx).and_then(|mut w| match w.watch(&path, notify::RecursiveMode::NonRecursive) {
+                Ok(()) => Some(w),
+                Err(e) => {
+                    log!("watch {path:?}: ERROR {e}");
+                    None
+                }
+            });
+            SHARE_WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&path);
+            // Until `stop` (or the app's end): then the watcher goes, which waits for nothing.
+            let _ = kept.recv();
+            drop(watcher);
+        });
+    }
+
+    /// No folder of a share watched any more.
+    pub(crate) fn stop(&mut self) {
+        self.keep = None;
+    }
+
+    /// Whether a folder of a share is being watched (or its watcher still waits for it).
+    #[cfg(test)]
+    pub(crate) fn on(&self) -> bool {
+        self.keep.is_some()
+    }
+}
+
 /// Whether a changed path can be in the grid: anything but an existing file that is not an
 /// image (folders, images, and paths already gone, which may have been either). A file written
 /// all the time in the open folder, such as the log of `EYECANSEE_LOG=1 … 2> registro.log`,
@@ -188,7 +246,7 @@ impl App {
         if AS_NETWORK.get() {
             return true;
         }
-        !self.base.contains("://") && crate::devices::on_network(&watch_path(&self.base, dir))
+        !self.base.contains("://") && crate::devices::on_network_now(&watch_path(&self.base, dir))
     }
 
     /// Watches the open folder if it is on this computer. Phones and servers send nothing (F5);
@@ -201,6 +259,7 @@ impl App {
         let reading = self.listing_pending.contains(&self.dir);
         self.network_reread = network.then(|| NetworkReread { quiet: back, ..NetworkReread::new(reading, Instant::now()) });
         let here = self.on_this_computer(&self.dir);
+        self.share_watch.stop();
         let Some(watcher) = &mut self.watcher else { return };
         if let Some(old) = self.watched.take() {
             let _ = watcher.unwatch(&old);
@@ -210,6 +269,10 @@ impl App {
             return;
         }
         let path = watch_path(&self.base, &self.dir);
+        // A share: watched away from the window, which waited for a share not answering.
+        if network {
+            return self.share_watch.start(path);
+        }
         match watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
             Ok(()) => self.watched = Some(path),
             Err(e) => log!("watch {path:?}: ERROR {e}"),

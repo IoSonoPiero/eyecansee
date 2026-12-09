@@ -21,6 +21,7 @@ impl App {
         help_icons::install(ctx);
         no_quit_key(ctx);
         let (tx, rx) = mpsc::channel();
+        let share_watch = watch::ShareWatch::new(tx.clone(), ctx.clone());
         let mut app = Self {
             i18n: I18n::detect(settings.language.as_deref()),
             languages: i18n::languages(),
@@ -183,6 +184,8 @@ impl App {
             watcher: None,
             watched: None,
             network_reread: None,
+            share_watch,
+            opening: None,
             changed_at: None,
             relisting: HashSet::new(),
             relist_again: HashSet::new(),
@@ -215,11 +218,7 @@ impl App {
                 app.open_outside(ctx, &arg);
                 // An address that does not open (a folder the user may not read, say): its error,
                 // with home behind it; without a source the tree and the grid spun for ever (#105).
-                if app.loader.is_none() {
-                    let error = app.error.take();
-                    app.open_source(ctx, &home);
-                    app.error = error.or(app.error.take());
-                }
+                app.or_home(ctx, &home, true);
             }
             // An FTP server with a user: the password is never saved, so instead of a login sure to
             // be refused File > Open location asks for it, with the rest filled in; home behind it.
@@ -234,11 +233,11 @@ impl App {
                 // By serial: the address can be a subfolder, and on GNOME the same phone shows up
                 // as a gvfs mount (then `mounted_twin` switches to it by itself).
                 let phone_gone = devices::phone_missing(&last, &app.devices);
-                if !phone_gone {
-                    app.open_source(ctx, &last);
-                }
-                if app.loader.is_none() || phone_gone {
+                if phone_gone {
                     app.open_source(ctx, &home);
+                } else {
+                    app.open_source(ctx, &last);
+                    app.or_home(ctx, &home, false);
                 }
             }
             (None, None) => app.open_source(ctx, &home),
