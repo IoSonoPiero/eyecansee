@@ -41,12 +41,11 @@ impl App {
         if self.settings.meta_collapsed {
             return;
         }
-        let ndirs = match self.listings.get(&self.dir) {
-            Some(Ok(l)) => l.dirs.len(),
-            _ => 0,
-        };
-        let file = self.selected.checked_sub(ndirs).filter(|_| self.cursor);
-        let file = file.and_then(|i| self.files().get(i).map(|f| (i, f.clone())));
+        // Of the listing as the grid shows it: none while the grid turns over one not shown
+        // (Piero, 9/12: nothing of it shown meanwhile).
+        let shown = self.shown_listing();
+        let file = self.selected.checked_sub(shown.map_or(0, |l| l.dirs.len())).filter(|_| self.cursor);
+        let file = file.and_then(|i| shown?.files.get(i).map(|f| (i, f.clone())));
         if let (Some((i, f)), Some(loader)) = (&file, &self.loader)
             && self.meta_asked != Some((self.generation, *i))
         {

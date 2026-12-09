@@ -457,6 +457,34 @@ mod tests {
         release(&mut h, held);
     }
 
+    /// Piero, 9/12: while the grid turns over a listing not shown, nothing of it is shown: the
+    /// metadata panel under the grid does not name the file chosen in it (it did, with its
+    /// metadata); once the listing is back, it names it again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn while_the_grid_turns_the_file_chosen_is_not_named() {
+        if own_folder("share_wait::tests::while_the_grid_turns_the_file_chosen_is_not_named") {
+            return;
+        }
+        let (mut h, _top) = in_sub("nas-meta", true);
+        let held = hold(&mut h);
+        h.app.go_up();
+        let named = |h: &mut Harness| {
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            h.painted.iter().filter(|(t, _)| t.contains("a.png")).count()
+        };
+        // The listing before, shown for a second: a.png chosen in it, after the folder sub.
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 1, crate::Focus::Grid);
+        let before = named(&mut h);
+        assert!(before >= 2, "a.png not named in the grid and under it: {before}");
+        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::SHOW_AFTER;
+        assert_eq!(named(&mut h), 0, "the file chosen named while the grid turns");
+        release(&mut h, held);
+        h.until(|a| !a.list_hidden() && a.listing_pending.is_empty(), "the listing come");
+        assert_eq!(named(&mut h), before, "the file chosen not named again");
+    }
+
     /// A folder of this computer is not waited for: its grid read before shows at once, as before.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
