@@ -128,6 +128,7 @@ impl App {
                 self.select_after = None;
                 self.listing_pending.clear();
                 self.relist_again.clear();
+                self.network_folders.loud.clear();
                 self.error = None;
                 self.status_note = None;
                 self.set_dir(s.dir);
@@ -301,7 +302,7 @@ impl App {
         if back {
             self.relist(dir);
         }
-        self.watch(network, back);
+        self.watch(network);
         self.filter_entered();
     }
 
@@ -330,6 +331,9 @@ impl App {
         let viewing = self.viewing;
         let path = viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         let view = (self.zoom_of, self.turn, self.zoom);
+        // Shown as it comes, also on a share of the network that cannot be reached, where any
+        // other reading keeps the grid (`App::network_listed`).
+        self.network_folders.loud.insert(self.dir.clone());
         // Only the folder open (Piero, 26/11): every listing was emptied, and the left panel read
         // again each folder it shows open, on a phone one call after the other.
         let old = self.listings.remove(&self.dir);

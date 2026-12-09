@@ -712,6 +712,8 @@ struct App {
     opening: Option<opening::Pending>,
     /// The open folder on a share of the network: read again in its time (`watch::reread_network`).
     network_reread: Option<watch::NetworkReread>,
+    /// The readings of folders of a share of the network asked with F5 (`watch::NetworkFolders`).
+    network_folders: watch::NetworkFolders,
     /// Folder changed on disk: when to read it again (egui time), so a burst of events
     /// (a big file being copied) gives one listing every 0.3 s.
     changed_at: Option<f64>,

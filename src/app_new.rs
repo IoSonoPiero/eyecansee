@@ -186,6 +186,7 @@ impl App {
             network_reread: None,
             share_watch,
             opening: None,
+            network_folders: Default::default(),
             changed_at: None,
             relisting: HashSet::new(),
             relist_again: HashSet::new(),
