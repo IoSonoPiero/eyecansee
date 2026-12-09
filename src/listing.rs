@@ -76,6 +76,7 @@ impl App {
                 trashed: l.trashed.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 unseen: l.unseen.clone(),
                 kinds: Default::default(),
+                missing: l.missing,
             };
             self.filter_removed(&dir, &gone);
             self.swap_listing(&dir, new);

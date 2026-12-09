@@ -63,12 +63,17 @@ fn entry_data(own: std::fs::Metadata, follow: impl FnOnce() -> std::io::Result<s
 /// (or to itself) is left out, as OpenDAL did. A folder that is missing or not a folder is empty,
 /// unless its own name cannot be read (`bad_name`).
 pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalItem>, Error> {
+    Ok(local_entries(op, dir).await?.unwrap_or_default())
+}
+
+/// `local_items`, `None` for a folder that is missing or not a folder.
+async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>>, Error> {
     let (full, dir, bad) = (local_path(op, dir), dir.to_string(), bad_name(op, dir));
     let io = |e: std::io::Error| (if e.kind() == std::io::ErrorKind::NotFound { NOT_FOUND } else { "error-detail" }, e.to_string());
     tokio::task::spawn_blocking(move || {
         let entries = match std::fs::read_dir(&full) {
             Err(e) if bad && e.kind() == std::io::ErrorKind::NotFound => return Err((BAD_NAME, name(&dir).to_string())),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(Vec::new()),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
             r => r.map_err(io)?,
         };
         let mut items = Vec::new();
@@ -82,7 +87,7 @@ pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalIte
             let modified = m.modified().ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
             items.push((path, name, m.is_dir(), if m.is_file() { m.len() } else { 0 }, modified.unwrap_or_default(), hidden));
         }
-        Ok(items)
+        Ok(Some(items))
     })
     .await
     .map_err(|e| ("error-detail", e.to_string()))?
@@ -93,8 +98,9 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     if op.info().scheme() == "fs" {
         super::share_server::note(&local_path(op, dir));
     }
+    let Some(items) = local_entries(op, dir).await? else { return Ok(Listing { missing: true, ..Default::default() }) };
     let mut listing = Listing::default();
-    for (path, name, is_dir, size, modified, hidden) in local_items(op, dir).await? {
+    for (path, name, is_dir, size, modified, hidden) in items {
         let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
         listing.add(path, &name, is_dir, size, modified, shown);
     }

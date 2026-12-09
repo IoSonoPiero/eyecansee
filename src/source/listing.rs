@@ -88,6 +88,10 @@ pub struct Listing {
     /// starts without it; one whose `files` change in place is given `OnceLock::new()`
     /// (`App::renamed`).
     pub kinds: std::sync::OnceLock<Kinds>,
+    /// The folder was not found, or is not a folder (`local::list`): read as empty. A share of the
+    /// network that cannot be reached gives it too (on Windows ERROR_BAD_NETPATH is io's
+    /// NotFound), so its timed reading keeps the grid (`App::network_listed`).
+    pub missing: bool,
 }
 
 /// What the files of a listing are, as their names say (`Listing::kinds`).

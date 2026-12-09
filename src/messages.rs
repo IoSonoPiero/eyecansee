@@ -241,7 +241,9 @@ impl App {
         if self.relist_again.remove(&dir) {
             self.relist(dir.clone());
         }
-        self.network_listed(&dir);
+        if self.network_listed(&dir, &r) {
+            return;
+        }
         let mut r = r;
         if let Ok(l) = &mut r {
             // What View > Show leaves out is taken all the same: Save frame… of a video wrote

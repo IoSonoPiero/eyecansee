@@ -293,10 +293,11 @@ impl App {
         // (Piero, 9/12: no old list); the new listing takes its place in `on_listed`, and if it
         // is the same nothing changes.
         let network = self.on_network_share(&dir);
-        if self.listings.contains_key(&dir) && crate::watch::read_again_on_return(&self.base, &dir, network) {
+        let back = self.listings.contains_key(&dir) && crate::watch::read_again_on_return(&self.base, &dir, network);
+        if back {
             self.relist(dir);
         }
-        self.watch(network);
+        self.watch(network, back);
         self.filter_entered();
     }
 
