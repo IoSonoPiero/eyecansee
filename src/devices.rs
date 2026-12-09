@@ -344,9 +344,9 @@ fn remote_root(root: &str, kind: u32, known: &mut std::collections::BTreeSet<Str
     }
 }
 
-/// A root `\\server\share\` (also `\\?\UNC\server\share\`), not a disk's `\\?\C:\` nor a device's `\\.\`.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn unc_root(root: &str) -> bool {
+/// A root `\\server\share\` (also `\\?\UNC\server\share\`), not a disk's `\\?\C:\` nor a device's `\\.\`;
+/// also a whole path under it (`source::paths::missing`).
+pub(crate) fn unc_root(root: &str) -> bool {
     let verbatim_unc = root.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(r"\\?\UNC\"));
     verbatim_unc || (root.starts_with(r"\\") && !root.starts_with(r"\\?\") && !root.starts_with(r"\\.\"))
 }

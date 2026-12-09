@@ -90,6 +90,7 @@ error-unsupported = EyeCanSee non sa aprire gli indirizzi di tipo **{ $detail }*
 error-no-host = Nell'indirizzo manca il nome del server: **{ $detail }**
 error-path = Impossibile aprire **{ $detail }**
 error-address-missing = **{ $detail }** non esiste: controlla l'indirizzo.
+error-network-unreached = **{ $detail }** non si raggiunge: controlla l'indirizzo, la rete e che il computer o il NAS che la condivide sia acceso.
 error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.

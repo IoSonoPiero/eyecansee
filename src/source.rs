@@ -30,6 +30,9 @@ pub const NOT_FOUND: &str = "error-not-found";
 /// A folder or file of this computer, typed in the address bar or given otherwise, that does not
 /// exist; with the address. Not a file gone meanwhile (`NOT_FOUND`, said as `fault::Kind::NotFound`).
 pub const ADDRESS_MISSING: &str = "error-address-missing";
+/// A network address on Windows (`\\server\share\…`) that is not there: the network, the server
+/// or its share out of reach, said so with the address instead of `ADDRESS_MISSING` (P87, 9/12).
+pub const NETWORK_UNREACHED: &str = "error-network-unreached";
 /// A local name that is not valid UTF-8 (`bad_name`).
 pub const BAD_NAME: &str = "error-bad-name";
 

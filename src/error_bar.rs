@@ -494,4 +494,19 @@ mod tests {
             assert!(h.app.dir.ends_with("address-not-there/"), "{lang}: the folder open changed: {:?}", h.app.dir);
         }
     }
+
+    /// P87 (9/12): a network address out of reach is said with it in bold, its two "\\" kept, as
+    /// the start of the sentence, with no detail apart.
+    #[test]
+    fn a_network_address_out_of_reach_is_said_with_it() {
+        let unc = r"\\nas-prova\foto\Film";
+        for (lang, said) in [("en", r"\\nas-prova\foto\Film cannot be reached"), ("it", r"\\nas-prova\foto\Film non si raggiunge")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let short = i18n.error(crate::source::NETWORK_UNREACHED, unc);
+            assert_eq!((bar_parts(&short).lead, bar_parts(&short).detail.len()), (said, 0), "{lang}: {short}");
+            assert!(!short.contains("**"), "{lang}: stars painted: {short}");
+            let md = i18n.error_md(crate::source::NETWORK_UNREACHED, unc);
+            assert!(md.starts_with(&format!("**{}**", crate::save_dialogs::md(unc))), "{lang}: {md}");
+        }
+    }
 }
