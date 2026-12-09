@@ -9,7 +9,7 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Mutex;
 
-/// Servers already looked at in this run.
+/// Servers already looked at in this run, by name in small letters (`\\NAS` and `\\nas` are one).
 static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Writes the log line of the network folder holding the local folder `folder`, once per server
@@ -21,7 +21,7 @@ pub(super) fn note(folder: &Path) {
         return;
     }
     let Some((shown, host)) = server_of(&folder.to_string_lossy()) else { return };
-    if !SEEN.lock().unwrap_or_else(|e| e.into_inner()).insert(host.clone()) {
+    if !SEEN.lock().unwrap_or_else(|e| e.into_inner()).insert(host.to_ascii_lowercase()) {
         return;
     }
     std::thread::spawn(move || {
@@ -164,8 +164,8 @@ mod tests {
         assert!(in_range(ip("100.70.1.2")));
         assert!(in_range(ip("100.127.255.255")));
         assert!(!in_range(ip("100.128.0.0")));
-        assert!(!in_range(ip("192.168.1.4")));
-        assert!(!in_range(ip("fd7a:115c:a1e0::1")));
+        assert!(!in_range(ip("192.0.2.10")));
+        assert!(!in_range(ip("2001:db8::1")));
         assert!(!in_range(ip("::ffff:100.70.1.2")));
     }
 
@@ -231,11 +231,11 @@ mod tests {
     #[test]
     fn the_log_line() {
         let shown = r"\\nas.example\photos";
-        assert_eq!(line(shown, "nas.example", &[ip("fd00::5"), ip("192.168.1.4"), ip("100.70.1.2")]).as_deref(), Some(r#"network folder "\\nas.example\photos": server address 100.70.1.2, in the 100.64/10 range"#));
+        assert_eq!(line(shown, "nas.example", &[ip("fd00::5"), ip("192.0.2.10"), ip("100.70.1.2")]).as_deref(), Some(r#"network folder "\\nas.example\photos": server address 100.70.1.2, in the 100.64/10 range"#));
         assert_eq!(line(shown, "nas.example-net.ts.net", &[]).as_deref(), Some(r#"network folder "\\nas.example\photos": name ends in .ts.net"#));
         // Both: one line.
         assert_eq!(line(shown, "NAS.example-net.ts.net", &[ip("100.70.1.2")]).as_deref(), Some(r#"network folder "\\nas.example\photos": server address 100.70.1.2, in the 100.64/10 range, name ends in .ts.net"#));
-        assert_eq!(line(shown, "nas.example", &[ip("192.168.1.4")]), None);
+        assert_eq!(line(shown, "nas.example", &[ip("192.0.2.10")]), None);
         assert_eq!(line(shown, "nas.example", &[]), None);
     }
 }
