@@ -98,7 +98,7 @@ impl App {
         };
         match opened {
             Ok(mut s) => {
-                self.remember_share(address, &s.base);
+                self.remember_share(address, &s);
                 // A phone or a server from its row: its last folder is kept under the row's address.
                 let row = (back && s.base.contains("://")).then(|| without_password(address));
                 if let Some(row) = &row

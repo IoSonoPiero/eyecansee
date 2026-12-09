@@ -369,6 +369,17 @@ mod tests {
         assert_eq!(super::watch_path("/", "home/me/"), std::path::Path::new("/home/me"));
     }
 
+    /// A folder of a network drive (`Z:\`, kept on its letter by `source::open`) is watched on
+    /// its letter, as File Explorer writes it: Windows takes the letter of a network drive as it
+    /// takes its share (`devices::on_network` tells it with `GetDriveTypeW` on the letter).
+    #[test]
+    fn a_network_drive_watched_on_its_letter() {
+        let watched = super::watch_path(r"Z:\", "foto/2026/");
+        assert!(watched.to_string_lossy().starts_with(r"Z:\") && !watched.to_string_lossy().contains("UNC"), "{watched:?}");
+        #[cfg(windows)]
+        assert_eq!(watched, std::path::Path::new(r"Z:\foto\2026"));
+    }
+
     /// The open folder of a network share read again by itself: at least every 5 s, and ten
     /// times its listing (109 files of a NAS read in 0.78 s: every 7.8 s); while a listing is on
     /// its way, its arrival sets the next one.

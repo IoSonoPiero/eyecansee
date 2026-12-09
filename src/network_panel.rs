@@ -85,10 +85,13 @@ impl App {
         self.network = shares;
     }
 
-    /// An address opened (`base` the base of its source): if it is on a share of the network by
-    /// its address (`\\nas\Media\Films`), the share goes first among the recent ones.
-    pub(crate) fn remember_share(&mut self, address: &str, base: &str) {
-        let Some(share) = network::share_of(address.trim()).or_else(|| network::share_of(base)) else { return };
+    /// An address opened (`source` its source): if it is on a share of the network by its address
+    /// (`\\nas\Media\Films`), or by where its source really is (the share of a network drive,
+    /// `Z:\Films`, shown on its letter: `source::on_letter`), the share goes first among the recent
+    /// ones.
+    pub(crate) fn remember_share(&mut self, address: &str, source: &crate::source::Source) {
+        let root = source.op.local_file("").map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(share) = [address.trim(), &source.base, &root].into_iter().find_map(network::share_of) else { return };
         if network::remember(&mut self.settings.network_recent, &share) {
             log!("network: {share:?} remembered");
             self.settings.save();
