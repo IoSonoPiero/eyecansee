@@ -428,7 +428,8 @@ fn network_in(mounts: &str, path: &str) -> bool {
 /// A phone or a camera through gvfs: only this computer writes there.
 #[cfg_attr(windows, allow(dead_code))]
 fn gvfs_device(path: &str) -> bool {
-    path.contains("/gvfs/mtp:") || path.contains("/gvfs/gphoto2:")
+    // All of them, iPhones (afc) too: one was taken for a share of the network (D8 of 9/12).
+    PHONE_SCHEMES.iter().any(|scheme| path.contains(&format!("/gvfs/{scheme}:")))
 }
 
 /// A file system of the network, as /proc/self/mounts names it (also gvfs' own, `fuse.gvfsd-fuse`).
@@ -909,7 +910,8 @@ mod tests {
         for path in ["/mnt/nas/a.jpg", "/mnt/nfs/b/c.jpg", "/home/u/box/a.jpg", "/run/user/1000/gvfs/smb-share:server=nas,share=photos/a.jpg"] {
             assert!(network_in(mounts, path), "{path}");
         }
-        for path in ["/home/u/a.jpg", "/mnt/nas/usb/a.jpg", "/mnt/nasty/a.jpg", "/run/user/1000/gvfs/mtp:host=Phone_X/DCIM/a.jpg"] {
+        // An iPhone through gvfs (afc) is a phone too, never a share (D8 of 9/12).
+        for path in ["/home/u/a.jpg", "/mnt/nas/usb/a.jpg", "/mnt/nasty/a.jpg", "/run/user/1000/gvfs/mtp:host=Phone_X/DCIM/a.jpg", "/run/user/1000/gvfs/afc:host=00008030-001/DCIM/a.jpg"] {
             assert!(!network_in(mounts, path), "{path}");
         }
         assert_eq!(unescape_mount("/mnt/Linux"), "/mnt/Linux");
