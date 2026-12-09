@@ -745,6 +745,7 @@ mod tests {
     }
 
     /// The turn of the timed reading come, keeping what it knows (`due` starts it anew).
+    #[cfg(unix)]
     fn due_keeping(h: &mut crate::audit_family_1::Harness) {
         h.until(|app| app.listing_pending.is_empty(), "no reading on its way");
         h.app.network_reread.as_mut().expect("a network folder").next = Some(Instant::now() - Duration::from_secs(10));
