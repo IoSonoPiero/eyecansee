@@ -63,6 +63,9 @@ pub(crate) enum Turn {
     Wait(Duration),
     /// Wait for the listing on its way, which sets the next reading (`NetworkReread::listed`).
     Arrival,
+    /// The window behind another: no reading until it is in front again, so that a NAS's disks
+    /// can sleep (Piero, 9/12); then at once, if its turn came meanwhile.
+    Behind,
 }
 
 /// The timed reading of the open folder of a network share: when its listing was asked, while
@@ -101,13 +104,15 @@ impl NetworkReread {
         self.next = Some(now + network_wait(self.took));
     }
 
-    /// At `now`, with a listing of the folder on its way (`reading`) or not.
-    pub(crate) fn turn(&mut self, now: Instant, reading: bool) -> Turn {
+    /// At `now`, with a listing of the folder on its way (`reading`) or not, EyeCanSee's window
+    /// in front (`front`) or not.
+    pub(crate) fn turn(&mut self, now: Instant, reading: bool, front: bool) -> Turn {
         match self.next {
             Some(_) if reading => {
                 self.next = None;
                 Turn::Arrival
             }
+            Some(_) if !front => Turn::Behind,
             Some(next) if now >= next => {
                 (self.asked, self.next, self.quiet) = (Some(now), None, true);
                 Turn::Read
@@ -188,13 +193,14 @@ impl App {
         }
     }
 
-    /// Reads the open folder of a network share again in its time (`NetworkReread`).
+    /// Reads the open folder of a network share again in its time (`NetworkReread`), only while
+    /// the window is in front: focused again, it gets a frame, which reads at once if due.
     pub(crate) fn reread_network(&mut self, ctx: &egui::Context) {
-        let reading = self.listing_pending.contains(&self.dir);
+        let (reading, front) = (self.listing_pending.contains(&self.dir), ctx.input(|i| i.focused));
         let Some(n) = &mut self.network_reread else { return };
-        match n.turn(Instant::now(), reading) {
+        match n.turn(Instant::now(), reading, front) {
             Turn::Wait(wait) => ctx.request_repaint_after(wait),
-            Turn::Arrival => {}
+            Turn::Arrival | Turn::Behind => {}
             Turn::Read => {
                 log!("network folder {:?}: read again", self.dir);
                 self.relist(self.dir.clone());
@@ -422,20 +428,23 @@ mod tests {
         assert_eq!((network_wait(s(0.1)), network_wait(s(0.78)), network_wait(s(3.0))), (s(5.0), s(7.8), s(30.0)));
         let t0 = Instant::now();
         let mut n = NetworkReread::new(true, t0);
-        assert_eq!(n.turn(t0 + s(0.5), true), Turn::Arrival, "its first listing on its way");
+        assert_eq!(n.turn(t0 + s(0.5), true, true), Turn::Arrival, "its first listing on its way");
         n.listed(t0 + s(0.78));
-        assert_eq!(n.turn(t0 + s(5.0), false), Turn::Wait(s(3.58)));
-        assert_eq!(n.turn(t0 + s(8.58), false), Turn::Read);
-        assert_eq!(n.turn(t0 + s(8.6), true), Turn::Arrival, "read again: wait for it");
+        assert_eq!(n.turn(t0 + s(5.0), false, true), Turn::Wait(s(3.58)));
+        assert_eq!(n.turn(t0 + s(8.58), false, true), Turn::Read);
+        assert_eq!(n.turn(t0 + s(8.6), true, true), Turn::Arrival, "read again: wait for it");
         n.listed(t0 + s(8.98));
-        assert_eq!(n.turn(t0 + s(9.0), false), Turn::Wait(s(4.98)), "0.4 s to read: 5 s");
+        assert_eq!(n.turn(t0 + s(9.0), false, true), Turn::Wait(s(4.98)), "0.4 s to read: 5 s");
         // F5 meanwhile: its listing sets the time, without changing how long a reading takes.
-        assert_eq!(n.turn(t0 + s(10.0), true), Turn::Arrival);
+        assert_eq!(n.turn(t0 + s(10.0), true, true), Turn::Arrival);
         n.listed(t0 + s(10.4));
-        assert_eq!(n.turn(t0 + s(10.4), false), Turn::Wait(s(5.0)));
-        // A folder whose listing is already there: read again in 5 s.
+        assert_eq!(n.turn(t0 + s(10.4), false, true), Turn::Wait(s(5.0)));
+        // A folder whose listing is already there: read again in 5 s, with the window in front;
+        // behind another, when it comes in front again.
         let mut n = NetworkReread::new(false, t0);
-        assert_eq!(n.turn(t0 + s(5.0), false), Turn::Read);
+        assert_eq!(n.turn(t0 + s(1.0), false, false), Turn::Behind);
+        assert_eq!(n.turn(t0 + s(60.0), false, false), Turn::Behind);
+        assert_eq!(n.turn(t0 + s(61.0), false, true), Turn::Read);
     }
 
     /// A timed reading that did not reach the share, after 20 s: the next one in 5 s, the wait of
@@ -446,11 +455,11 @@ mod tests {
         let (s, t0) = (Duration::from_secs_f64, Instant::now());
         let mut n = NetworkReread::new(true, t0);
         n.listed(t0 + s(0.4));
-        assert_eq!(n.turn(t0 + s(5.4), false), Turn::Read);
+        assert_eq!(n.turn(t0 + s(5.4), false, true), Turn::Read);
         assert!(n.quiet, "the timed reading not marked");
         n.missed(t0 + s(25.4));
         assert!(!n.quiet);
-        assert_eq!(n.turn(t0 + s(26.4), false), Turn::Wait(s(4.0)));
+        assert_eq!(n.turn(t0 + s(26.4), false, true), Turn::Wait(s(4.0)));
     }
 
     /// Coming back to a folder read before: read again on this computer and on a share of the
@@ -509,7 +518,7 @@ mod tests {
         std::fs::rename(&dir, &away).unwrap();
         timed_reading(&mut h);
         assert_eq!((h.app.files().len(), h.app.viewing), (1, Some(0)), "the grid or the viewer changed");
-        let next = h.app.network_reread.as_mut().map(|n| n.turn(Instant::now(), false));
+        let next = h.app.network_reread.as_mut().map(|n| n.turn(Instant::now(), false, true));
         assert!(matches!(next, Some(super::Turn::Wait(_))), "not tried again at its next turn: {next:?}");
         h.key(eframe::egui::Key::F5);
         h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "F5: the folder as it is");
@@ -538,6 +547,27 @@ mod tests {
         let shown = h.app.listings.get(&h.app.dir).map(|r| r.as_ref().map(|l| l.files.len()));
         mode(0o755);
         assert!(matches!(shown, Some(Err(_))), "F5: no error shown: {shown:?}");
+    }
+
+    /// Piero, 9/12 (point 6): the timed reading only while EyeCanSee's window is in front, so that
+    /// a NAS's disks can sleep; the window in front again, its turn come meanwhile, it reads at once.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_read_again_only_in_front() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_read_again_only_in_front") {
+            return;
+        }
+        let (mut h, _dir) = network_folder("nas-front", &["a.png"]);
+        h.away = true;
+        due(&mut h);
+        // A reading asked in a frame is still on its way at its end.
+        h.frame(Vec::new());
+        assert!(h.app.listing_pending.is_empty(), "read again with the window behind another");
+        h.frame(Vec::new());
+        h.away = false;
+        h.frame(Vec::new());
+        assert!(h.app.listing_pending.contains(&h.app.dir), "not read at once with the window in front again");
+        h.until(|app| app.listing_pending.is_empty(), "the reading back");
     }
 
     /// A folder of a NAS really emptied by another computer empties at its timed reading.

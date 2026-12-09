@@ -183,6 +183,8 @@ pub(crate) struct Harness {
     /// The window's clock given to the next frames, in seconds (egui's `RawInput::time`); `None`:
     /// egui's own, a sixtieth of a second more at each frame.
     pub clock: Option<f64>,
+    /// The window not focused, another program's in front (egui's `RawInput::focused`).
+    pub away: bool,
 }
 
 /// The probe of HEIC stopped and waited for, as EyeCanSee does on the way out (`App::at_exit`): a
@@ -211,13 +213,13 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
     pub fn frame(&mut self, events: Vec<egui::Event>) {
         let twice = events.iter().any(|e| matches!(e, egui::Event::Key { key, .. } if self.two_passes.contains(key)));
-        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), time: self.clock, ..Default::default() };
+        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), time: self.clock, focused: !self.away, ..Default::default() };
         if self.full {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
         }
