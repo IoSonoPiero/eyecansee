@@ -125,12 +125,12 @@ mod tests {
 
     use crate::audit_family_1::{Harness, folder, own_folder};
 
-    /// In the viewer on an image Ctrl+C marks the file shown for the copy, to paste it in a
-    /// folder from the grid, and Ctrl+X for a move (Piero's choice of 9/12 changes only PDFs).
+    /// In the viewer on an image Ctrl+C copies the image, not the file (#430, Piero's choice 1 of
+    /// 9/12: `copy_image_app` tests it), and Ctrl+X marks the file shown for a move.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn ctrl_c_on_an_image_in_the_viewer_copies_the_file() {
-        if own_folder("input_hook::tests::ctrl_c_on_an_image_in_the_viewer_copies_the_file") {
+    fn ctrl_c_on_an_image_in_the_viewer_copies_no_file() {
+        if own_folder("input_hook::tests::ctrl_c_on_an_image_in_the_viewer_copies_no_file") {
             return;
         }
         let mut h = Harness::new(&folder("viewer-ctrl-c", &["a.png", "b.png"]));
@@ -138,8 +138,7 @@ mod tests {
         h.until(|a| a.zoom_of == Some(1), "b.png shown");
         let b = h.app.files()[1].path.clone();
         h.frame(vec![Event::Copy]);
-        assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && !c.cut), "Ctrl+C did not copy b.png");
-        assert!(h.copied.as_deref().is_some_and(|t| t.ends_with("b.png")), "the clipboard: {:?}", h.copied);
+        assert!(h.app.clip.is_none() && h.copied.is_none(), "Ctrl+C copied the file: {:?}, the clipboard {:?}", h.app.clip.as_ref().map(|c| &c.paths), h.copied);
         h.frame(vec![Event::Cut]);
         assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && c.cut), "Ctrl+X did not cut b.png");
     }

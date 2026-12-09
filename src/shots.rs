@@ -188,6 +188,8 @@ fn act(name: &str) -> Act {
         "new-image" => Act::NewImage,
         "open-clipboard" => Act::OpenClipboard,
         "copy-image" => Act::CopyImage,
+        "copy" => Act::Copy(None),
+        "paste" => Act::Paste(None),
         "rotate-crop" => Act::RotateCrop(None),
         "drawings" => Act::ExportDrawings(None),
         "compare" => Act::Compare,
