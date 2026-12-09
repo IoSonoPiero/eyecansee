@@ -1571,12 +1571,18 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let viewer = rt.spawn(SLOW.acquire());
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // The viewer's request polled here, not by a task of the runtime: in SLOW's line before the
+        // held places come back, and given one, or not, at that moment. With a task, the count was
+        // read after it woke up, and in the whole suite on Windows (no video engine in the tests:
+        // each video fails at once) the worker's one place had made all 8 by then (winvm, 9/12).
+        let mut viewer = std::pin::pin!(SLOW.acquire());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(viewer.as_mut().poll(&mut cx).is_pending(), "a SLOW place free while both were held");
         drop(held);
-        let place = rt.block_on(viewer).unwrap().unwrap();
-        let before = rx.try_iter().filter(|m| matches!(m, Msg::Loaded { thumb: true, .. })).count();
-        drop(place);
-        assert!(before <= 2, "{before} of 8 slow videos made before the viewer's place");
+        let std::task::Poll::Ready(place) = viewer.as_mut().poll(&mut cx) else {
+            let made = rx.try_iter().filter(|m| matches!(m, Msg::Loaded { thumb: true, .. })).count();
+            panic!("no place for the viewer when the two held came back ({made} of 8 slow videos made)");
+        };
+        drop(place.unwrap());
     }
 }
