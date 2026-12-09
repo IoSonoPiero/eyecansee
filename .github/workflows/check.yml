@@ -4,7 +4,9 @@
 # work branch of the next version (lavoro-<version>, kept off main until the freeze), with the same C libraries as the AppImage (tools/build-appimage.sh --check)
 # and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping, plus a
 # warning for files over 800 lines; the same on Windows, with the libraries of the Windows release
-# (the code under #[cfg(windows)] is compiled only there). On both, also the tests of the PDF pages
+# (the code under #[cfg(windows)] is compiled only there) and, for the video tests, the video engine
+# and FFmpeg the program downloads (release `components`, checked against the SHA-256 written in
+# src/component.rs). On both, also the tests of the PDF pages
 # and of printing (features `pdf` and `print`, off in the packages) and Clippy and the tests of the PDF engine (pdf-engine/, a
 # program of its own with its own Cargo.lock), which no other build ran (audit 8/12 G.1). rustfmt
 # is not used: the code does not follow its style.
@@ -114,13 +116,35 @@ jobs:
           cargo clippy --locked --all-targets --no-default-features --features heif,magick,print -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf,print -- -D warnings
+      # The video engine (libmpv) and FFmpeg for Windows, the same files the program downloads
+      # (release `components`), with the SHA-256 written in src/component.rs, checked also when
+      # they come from the cache; unpacked where the program puts them, the components folder under
+      # the LOCALAPPDATA of the tests (CIMPV, Piero 9/12/2026): without them the video tests were
+      # skipped on Windows. Also when Clippy fails, as the tests.
+      - id: components-key
+        name: Key of the video engine and FFmpeg
+        if: ${{ !cancelled() }}
+        run: python tools/ci-components.py key windows VIDEO FFMPEG
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ runner.temp }}/components-download
+          key: ${{ steps.components-key.outputs.key }}
+      - id: components
+        name: Video engine and FFmpeg
+        if: ${{ !cancelled() }}
+        run: python tools/ci-components.py install windows "$env:RUNNER_TEMP\components-download" "$env:RUNNER_TEMP\local\eyecansee\components" VIDEO FFMPEG
       # The tests find the ImageMagick DLLs on the PATH, its coders through the registry the
-      # installer wrote; the configuration goes to a temporary folder.
+      # installer wrote; the configuration goes to a temporary folder. libmpv in the components
+      # folder of that LOCALAPPDATA, as the program finds it; FFmpeg there too and on the PATH,
+      # where the video tests call it to make their videos.
       # Also when Clippy fails: a lint should not hide a failing test.
       - name: Tests
         if: ${{ !cancelled() }}
+        env:
+          FFMPEG_DIR: ${{ steps.components.outputs.ffmpeg }}
         run: |
-          $env:Path = "$env:IMAGE_MAGICK_DIR;$env:Path"
+          $env:Path = "$env:IMAGE_MAGICK_DIR;$env:FFMPEG_DIR;$env:Path"
           $env:APPDATA = "$env:RUNNER_TEMP\roaming"; $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
           # The tests skipped because a tool is missing (libmpv, FFmpeg), listed at the end (audit P.2).
           $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
