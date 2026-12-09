@@ -225,7 +225,7 @@ mod tests {
     }
 
     /// #351: Tab goes from the last item of the grid to the bookmarks, one by one, then on to the
-    /// devices or the folders; Shift+Tab back; the arrows move between them and Enter opens one.
+    /// devices, the network folders or the folders; Shift+Tab back; the arrows move between them and Enter opens one.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn tab_and_arrows_reach_the_bookmarks() {
@@ -240,7 +240,7 @@ mod tests {
         h.key(Key::Tab);
         assert_eq!(h.app.focus, Focus::Bookmarks(1), "Tab from the first bookmark");
         h.key(Key::Tab);
-        assert!(matches!(h.app.focus, Focus::Devices(0) | Focus::Tree), "Tab from the last bookmark: {:?}", h.app.focus);
+        assert!(matches!(h.app.focus, Focus::Devices(0) | Focus::Network(0) | Focus::Tree), "Tab from the last bookmark: {:?}", h.app.focus);
         let shift = egui::Modifiers::SHIFT;
         h.app.focus = Focus::Bookmarks(1);
         h.key_with(Key::Tab, shift);
