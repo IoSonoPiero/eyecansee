@@ -244,12 +244,16 @@ mod tests {
     #[test]
     fn addresses_by_their_text() {
         assert_eq!(super::key(r" Y:\Film\ ", false), "Y:/Film");
+        // A file:// address of a Linux path is a path only where the paths are Linux ones.
+        #[cfg(unix)]
         assert_eq!(super::key("file:///mnt/nas-prova/foto/", false), "/mnt/nas-prova/foto");
         assert_eq!(super::dir_in(r"Y:\", r"Y:\", false), Some(String::new()));
         assert_eq!(super::dir_in(r"Y:\", "Y:", false), Some(String::new()));
         assert_eq!(super::dir_in(r"Y:\", r"Y:\Film", false), Some("Film/".into()));
         assert_eq!(super::dir_in(r"\\nas-prova\foto\", r"\\nas-prova\foto\Film\2024\", false), Some("Film/2024/".into()));
         assert_eq!(super::dir_in("/", "/mnt/nas-prova/foto/", false), Some("mnt/nas-prova/foto/".into()));
+        // A file:// address of a Linux path is a path only where the paths are Linux ones.
+        #[cfg(unix)]
         assert_eq!(super::dir_in("/", "file:///mnt/nas-prova/", false), Some("mnt/nas-prova/".into()));
         assert_eq!(super::dir_in(r"Y:\", r"Z:\Film", false), None);
         assert_eq!(super::dir_in(r"\\nas-prova\foto\", r"\\nas-prova\fotografie", false), None);
