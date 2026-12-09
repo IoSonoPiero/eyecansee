@@ -29,6 +29,7 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 - Su Linux: le condivisioni montate come cartelle (SMB, NFS, sshfs) e quelle aperte dal desktop, per esempio dall'app File (`smb://…`).
 - Su Windows: le unità di rete collegate a una lettera, con il nome che hanno in Esplora file, per esempio `Media (\\nas) (Z:)`.
 - Su Windows, una cartella condivisa che apri col suo indirizzo, per esempio `\\nas\Media\Film` nella barra degli indirizzi, resta nel blocco come la sua condivisione (`\\nas\Media`), la più recente in cima, fino a 10. Per toglierne una, fai clic col tasto destro e scegli **Togli dall'elenco**.
+- Sotto una cartella condivisa in cui sei già entrato, il pannello mostra l'ultima cartella che hai aperto lì ![Cartella](icon://color-folder), come sotto un disco: un clic ti riporta lì, e puoi trascinarci sopra dei file per copiarli lì.
 - Un clic su una riga la apre. EyeCanSee non cerca i computer della rete e non chiede nome utente e password: collega prima la condivisione dal sistema (Esplora file, l'app File), come prima.
 
 ## Da sapere

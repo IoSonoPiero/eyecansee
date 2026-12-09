@@ -302,7 +302,7 @@ impl App {
     }
 
     /// `folder_line`, where a drag can drop too (#362). Returns whether it was clicked.
-    fn drop_line(&mut self, ui: &mut Ui, shown: &str, address: &str) -> bool {
+    pub(crate) fn drop_line(&mut self, ui: &mut Ui, shown: &str, address: &str) -> bool {
         let r = folder_line(ui, shown, address);
         self.drop_zone(ui, r.rect, To::Address(address.to_string()), shown);
         r.clicked()

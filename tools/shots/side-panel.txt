@@ -1,10 +1,11 @@
 # The side panel on the Holiday folder: Bookmarks (the three of the demo home, Holiday highlighted,
 # #351), Devices (the made-up USB stick and external disk), Network (#429: two made-up shares of
 # the made-up NAS, from the line `network`; the shares of the computer taking the pictures never
-# show, `network::scan`), Servers and This computer.
+# show, `network::scan`; under the second one the folder last open there, `<share>/<folder>`),
+# Servers and This computer.
 bookmarks
-en: network media photos
-it: network media foto
+en: network media photos/2024
+it: network media foto/2024
 open /home/demo/Pictures/Holiday
 5 shot side-panel 0 87 240 600
 5.5 end

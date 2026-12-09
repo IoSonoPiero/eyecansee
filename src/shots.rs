@@ -373,11 +373,31 @@ pub(crate) fn phone_folders(dirs: &mut Vec<String>) {
 }
 
 /// The made-up shares of the network a scene shows in the Network block (#429), from its line
-/// `network <share>…`; none without it. The shares of the computer taking the pictures never show
-/// (`network::scan`).
+/// `network <share>[/<folder>]…`; none without it. The shares of the computer taking the pictures
+/// never show (`network::scan`).
 pub(crate) fn network() -> Vec<String> {
-    let text = std::env::var_os("EYECANSEE_SHOTS_SCENE").and_then(|s| std::fs::read_to_string(s).ok()).unwrap_or_default();
-    text.lines().find_map(|l| l.strip_prefix("network ")).map(|l| l.split_whitespace().map(String::from).collect()).unwrap_or_default()
+    scene_network().into_iter().map(|(share, _)| share).collect()
+}
+
+/// The folder a scene gives as last open in a made-up share (`network photos/2024`), put under
+/// the share's row of the Network block as after a visit (Piero, 9/12); the share is never read.
+pub(crate) fn network_last(shares: &[crate::network::Share], last: &mut std::collections::HashMap<String, String>) {
+    for (share, folder) in scene_network().into_iter().filter_map(|(s, f)| Some((s, f?))) {
+        let end = format!("share={share}/");
+        if let Some(s) = shares.iter().find(|s| s.path.ends_with(&end)) {
+            last.insert(s.path.clone(), format!("{}{folder}/", s.path));
+        }
+    }
+}
+
+fn scene_network() -> Vec<(String, Option<String>)> {
+    network_line(&std::env::var_os("EYECANSEE_SHOTS_SCENE").and_then(|s| std::fs::read_to_string(s).ok()).unwrap_or_default())
+}
+
+/// The shares of the line `network` of a scene, each with the folder last open in it, if given.
+fn network_line(text: &str) -> Vec<(String, Option<String>)> {
+    let share = |w: &str| w.split_once('/').map_or((w.to_string(), None), |(s, f)| (s.to_string(), Some(f.to_string())));
+    text.lines().find_map(|l| l.strip_prefix("network ")).map(|l| l.split_whitespace().map(share).collect()).unwrap_or_default()
 }
 
 /// A phone's address as the address bar shows it in the pictures: its serial number made up
@@ -426,6 +446,14 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert!(matches!(&steps[0].1, Step::PhoneLeft(true, p) if p == "Internal shared storage/DCIM/a b.mp4"));
         assert!(matches!(&steps[1].1, Step::PhoneLeft(false, p) if p == "X/c.mp4"));
+    }
+
+    /// The line `network` of a scene: the shares, and the folder last open in one of them.
+    #[test]
+    fn scene_network_line() {
+        let got = network_line("open /home/demo\nnetwork media photos/2024\n5 shot");
+        assert_eq!(got, [("media".to_string(), None), ("photos".to_string(), Some("2024".to_string()))]);
+        assert!(network_line("open /home/demo").is_empty());
     }
 
     #[test]

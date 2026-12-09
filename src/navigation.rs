@@ -60,10 +60,12 @@ impl App {
         disks.map(|d| d.path.trim_start_matches('/')).filter(|p| dir.starts_with(*p)).max_by_key(|p| p.len()).map(|p| format!("/{p}"))
     }
 
-    /// #314: the key of `last_dirs` for the folder `dir` of this computer: its external disk, or
-    /// the computer itself ("/").
+    /// #314: the key of `last_dirs` for the folder `dir` of this computer: its external disk, the
+    /// share of the Network block it is on (its mount point, as its row: each share its own line
+    /// under it, Piero 9/12), or the computer itself ("/").
     fn local_key(&self, dir: &str) -> String {
-        self.disk_of(dir).unwrap_or_else(|| "/".to_string())
+        let share = || crate::network::mount_holding(&self.network, dir).map(String::from);
+        self.disk_of(dir).or_else(share).unwrap_or_else(|| "/".to_string())
     }
 
     /// Opens an address (path or URL). If it fails, stays on the current source. The image in the

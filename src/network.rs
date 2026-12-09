@@ -149,6 +149,20 @@ fn split_share(address: &str) -> Option<(String, bool)> {
     Some((format!(r"\\{server}\{share}"), parts.any(|p| !p.is_empty())))
 }
 
+/// Under a row of the Network block, as under a disk (Piero, 9/12): the folder last open inside
+/// the share at `at` (the row's address, then the share behind a mapped drive), from `last` (the
+/// panel's last folders, by the place they were open in, `App::last_dirs`): its address and the
+/// part shown under the row. `None` at the share's top or with nothing there. Capitals and a
+/// separator at the end not told apart: `\\nas\Media` is the place `\\nas\Media\`.
+pub fn last_inside(last: &std::collections::HashMap<String, String>, at: &[&str]) -> Option<(String, String)> {
+    let top = |p: &str| p.trim_end_matches(['/', '\\']).to_lowercase();
+    at.iter().filter(|a| !top(a).is_empty()).find_map(|a| {
+        let (key, full) = last.iter().find(|(k, _)| !k.contains("://") && top(k) == top(a))?;
+        let rest = full.get(key.len()..)?.trim_matches(['/', '\\']);
+        (!rest.is_empty()).then(|| (full.clone(), rest.to_string()))
+    })
+}
+
 /// The share to remember of an address opened (`address`, as given), from the address itself or
 /// its source's `base` (`\\nas\Media\`), or from the folder its source really reads (`root`:
 /// `\\?\UNC\nas\Media\` behind a network drive `Z:\`) only when the drive leads to the share

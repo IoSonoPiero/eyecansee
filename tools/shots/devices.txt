@@ -1,7 +1,8 @@
 # Disks and USB sticks: a folder of the (made-up) USB stick open, the stick and the external disk
-# in the Devices block; under it the Network block with two made-up shares (#429, `network`).
-en: network media photos
-it: network media foto
+# in the Devices block; under it the Network block with two made-up shares (#429, `network`), the
+# folder last open in the second one under its name (`<share>/<folder>`, Piero 9/12).
+en: network media photos/2024
+it: network media foto/2024
 open /run/media/demo/USB STICK/Photos
 width 1000
 6 shot
