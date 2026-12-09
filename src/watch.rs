@@ -78,7 +78,7 @@ pub(crate) struct NetworkReread {
     /// The listing on its way is the timed reading's, or the one of coming back to the folder:
     /// if it cannot reach the share, the grid stays (`App::network_listed`).
     quiet: bool,
-    /// The last reading reached the share (`soon`).
+    /// The last reading reached the share (`soon`, `App::ask_failed_again`).
     reached: bool,
 }
 
@@ -238,8 +238,26 @@ impl App {
             log!("network folder {dir:?} not reached ({:?}): the grid stays", r.as_ref().err());
             return true;
         }
+        let back = !n.reached;
         n.listed(Instant::now());
+        if back {
+            self.ask_failed_again();
+        }
         false
+    }
+
+    /// A reading reached the share again after one that did not: the thumbnails and the viewer's
+    /// pictures of the open folder that failed, also while it could not be reached, are asked
+    /// again, without F5 (Piero, 9/12: all of them, as which failed for that cannot be told).
+    fn ask_failed_again(&mut self) {
+        let failed: Vec<usize> = self.thumbs.iter().filter(|(_, r)| r.is_err()).map(|(i, _)| *i).collect();
+        for i in &failed {
+            self.thumbs.remove(i);
+            self.generated.remove(i);
+        }
+        self.full.retain(|_, r| r.is_ok());
+        self.thumb_queue_key = None;
+        log!("network folder {:?} reached again: {} thumbnails failed asked again", self.dir, failed.len());
     }
 
     /// Reads the open folder again after a change on disk, once the events have calmed down.
@@ -724,6 +742,57 @@ mod tests {
         h.until(read_again, "the folder read again");
         assert_eq!((h.app.files().len(), h.app.viewing), (1, Some(0)), "the file gone still in the grid, or the viewer closed");
         assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+    }
+
+    /// The turn of the timed reading come, keeping what it knows (`due` starts it anew).
+    fn due_keeping(h: &mut crate::audit_family_1::Harness) {
+        h.until(|app| app.listing_pending.is_empty(), "no reading on its way");
+        h.app.network_reread.as_mut().expect("a network folder").next = Some(Instant::now() - Duration::from_secs(10));
+        h.until(|app| read_back(app) && app.listing_pending.is_empty(), "the timed reading back");
+    }
+
+    /// Piero, 9/12: a thumbnail and the viewer's image that failed while the NAS did not answer
+    /// are asked again by themselves when a reading reaches it again; they stayed failed until F5.
+    /// The file unreadable stands for the NAS gone: its thumbnail never made, nothing in the cache.
+    #[test]
+    #[cfg(unix)]
+    fn failed_pictures_asked_again_when_the_nas_answers_again() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::audit_family_1::own_folder("watch::tests::failed_pictures_asked_again_when_the_nas_answers_again") {
+            return;
+        }
+        /// The file readable again at the end, also after a failure.
+        struct Unlocked(std::path::PathBuf);
+        impl Drop for Unlocked {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o644));
+            }
+        }
+        let (mut h, dir) = network_folder("nas-again", &["a.png"]);
+        let b = dir.join("b.png");
+        std::fs::copy(dir.join("a.png"), &b).unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _unlocked = Unlocked(b.clone());
+        // As root the file is read all the same: nothing to try.
+        if std::fs::File::open(&b).is_ok() {
+            return;
+        }
+        timed_reading(&mut h);
+        h.until(|a| a.files().len() == 2 && matches!(a.thumbs.get(&1), Some(Err(_))), "b.png listed, its thumbnail failed");
+        h.app.viewing = Some(1);
+        h.until(|a| matches!(a.full.get(&1), Some(Err(_))), "b.png failed in the viewer");
+        // The NAS gone at the timed reading, back at the next one.
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        due_keeping(&mut h);
+        assert!(h.app.network_reread.as_ref().is_some_and(|n| !n.reached) && h.app.files().len() == 2, "the share reached, or the grid not kept");
+        std::fs::rename(&away, &dir).unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
+        due_keeping(&mut h);
+        h.until(|a| matches!(a.full.get(&1), Some(Ok(_))), "the picture asked again");
+        // The grid asks for its thumbnails when it is drawn, not under the viewer.
+        h.app.close_viewer();
+        h.until(|a| matches!(a.thumbs.get(&1), Some(Ok(_))), "the thumbnail asked again");
     }
 
     /// A file gone from a folder of this computer: as before, the viewer closes and a message says so.
