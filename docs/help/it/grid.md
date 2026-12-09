@@ -67,7 +67,7 @@ Se una miniatura sembra sbagliata, fai clic destro sul file (o su più file sele
 
 ## Aggiornare
 
-**F5**, oppure ![Aggiorna](icon://refresh-cw) **Aggiorna** nella barra strumenti, rilegge la cartella. Una cartella di questo computer si aggiorna da sola quando un altro programma vi aggiunge, elimina o rinomina dei file; su un server premi **F5**.
+**F5**, oppure ![Aggiorna](icon://refresh-cw) **Aggiorna** nella barra strumenti, rilegge la cartella. Una cartella di questo computer si aggiorna da sola quando un altro programma vi aggiunge, elimina o rinomina dei file; una cartella di rete (per esempio di un NAS) viene anche riletta ogni pochi secondi mentre la finestra di EyeCanSee è in primo piano, perché ciò che un altro computer vi cambia può non essere annunciato; su un server premi **F5**.
 
 ## Il menu del clic destro
 

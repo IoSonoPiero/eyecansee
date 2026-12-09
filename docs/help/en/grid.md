@@ -67,7 +67,7 @@ If a thumbnail looks wrong, right-click the file (or several selected files) and
 
 ## Refreshing
 
-**F5**, or ![Refresh](icon://refresh-cw) **Refresh** in the toolbar, reads the folder again. A folder on this computer updates by itself when another program adds, deletes or renames files in it; on a server press **F5**.
+**F5**, or ![Refresh](icon://refresh-cw) **Refresh** in the toolbar, reads the folder again. A folder on this computer updates by itself when another program adds, deletes or renames files in it; a folder of a network share (a NAS, say) is also read again every few seconds while the EyeCanSee window is in front, since what another computer changes there may not be announced; on a server press **F5**.
 
 ## The right-click menu
 
