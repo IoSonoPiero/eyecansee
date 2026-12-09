@@ -112,6 +112,10 @@ pub(crate) struct Pending {
     note: Option<Option<String>>,
     /// A failure not said (`App::or_home`: the last place at the start, home behind it).
     quiet: bool,
+    /// The share chosen by its own address (`App::choose_share`), for when it opens: a place
+    /// opened meanwhile (home behind it at the start) took it, and a share removed from the
+    /// Network block did not come back (R4 of 9/12).
+    chosen: Option<String>,
 }
 
 impl App {
@@ -134,7 +138,8 @@ impl App {
             None => {
                 log!("opening {trimmed:?}: no answer yet, the window goes on");
                 self.address = trimmed.to_string();
-                self.opening = Some(Pending { job, address: address.to_string(), back, note: None, quiet: false });
+                let chosen = self.network_chosen.take();
+                self.opening = Some(Pending { job, address: address.to_string(), back, note: None, quiet: false, chosen });
             }
         }
     }
@@ -143,8 +148,9 @@ impl App {
     /// not saved in the viewer asked about first, as there).
     pub(crate) fn poll_opening(&mut self, ctx: &egui::Context) {
         let Some(opened) = self.opening.as_ref().and_then(|p| p.job.ready()) else { return };
-        let Some(p) = self.opening.take() else { return };
+        let Some(mut p) = self.opening.take() else { return };
         log!("opening {:?}: done", p.address);
+        self.network_chosen = p.chosen.take();
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(p.address.clone())) {
             return;
         }
@@ -424,5 +430,32 @@ mod tests {
         crate::watch::AS_NETWORK.set(false);
         let (h, _a, _b) = two_folders("this-computer-watched");
         assert!(!h.app.share_watch.on() && h.app.watched.is_some(), "a folder of this computer as before");
+    }
+
+    /// R4 of 9/12 with the opening away from the window: a share removed from the Network block,
+    /// opened from its own address, that does not answer at once, comes back to the list when it
+    /// opens, also with home opened behind it meanwhile (at the start), which took the share
+    /// chosen. On Linux a share does not open by its address: a folder opens in its place, under
+    /// the share's address, as `remember_share` would get it on Windows.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_removed_share_chosen_comes_back_when_it_opens_late() {
+        if own_folder("opening::tests::a_removed_share_chosen_comes_back_when_it_opens_late") {
+            return;
+        }
+        let (foto, film) = (r"\\nas-prova\foto", r"\\nas-prova\foto\Film");
+        let (mut h, a, b) = two_folders("share-chosen-late");
+        h.app.settings.network_recent.clear();
+        h.app.settings.network_removed = vec![foto.into()];
+        let held = super::hold_openings();
+        h.app.choose_share(film);
+        open(&mut h, &b);
+        h.app.opening.as_mut().expect("the opening did not wait").address = film.into();
+        let ctx = h.ctx.clone();
+        h.app.or_home(&ctx, &format!("{}/", a.display()), false);
+        drop(held);
+        h.until(|app| !app.opening() && app.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the share opened once it answered");
+        assert_eq!(h.app.settings.network_recent, [foto], "the share chosen not back in the list");
+        assert!(h.app.settings.network_removed.is_empty(), "still a removed one");
     }
 }
