@@ -732,6 +732,8 @@ graphics-no-window-linux = EyeCanSee non è riuscito ad aprire la sua finestra c
 
 devices = Dispositivi
 servers = Server
+network = Rete
+network-forget = Togli dall'elenco
 this-computer = Questo computer
 device-mount-hint = Disco non ancora aperto ({ $device }): fai clic per aprirlo
 error-mount = Impossibile aprire il disco.

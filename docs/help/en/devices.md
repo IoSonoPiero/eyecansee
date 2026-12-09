@@ -20,8 +20,16 @@ External disks, USB sticks and memory cards appear in the panel on the left as s
 
 - USB sticks, memory cards and disks connected by USB appear with the name they have in File Explorer, for example "Backup (D:)".
 - The internal drives (C: and any others) are under **This computer**: one click opens another drive.
-- Network drives and CDs or DVDs do not appear in the panel: open them with **File > Open address…**, for example `E:\` (see [Address bar and Open address](address.md)).
+- CDs and DVDs do not appear in the panel: open them with **File > Open address…**, for example `E:\` (see [Address bar and Open address](address.md)). Network drives are in the **Network** block (below).
 - USB sticks, memory cards and network drives have no Recycle Bin: a file deleted there goes into a hidden `.EyeCanSee-trash` folder next to it, which you can open from EyeCanSee (see [Deleting and the trash](delete.md)).
+
+## Network folders
+
+- The **Network** block, after **Devices**, shows the shared folders of the network (a NAS, another computer) that this computer already reaches, with the ![Server](icon://color-server) icon. It is there only when it has something in it.
+- On Linux: the shares mounted as folders (SMB, NFS, sshfs) and those the desktop opened, for example from the Files app (`smb://…`).
+- On Windows: the network drives mapped to a letter, with the name they have in File Explorer, for example `Media (\\nas) (Z:)`.
+- On Windows, a shared folder you open by its address, for example `\\nas\Media\Films` in the address bar, stays in the block as its share (`\\nas\Media`), the latest at the top, up to 10. To take one away, right-click it and choose **Remove from the list**.
+- Click a row to open it. EyeCanSee does not look for the computers of the network and does not ask for a user name and password: connect the share from the system first (File Explorer, the Files app), as before.
 
 ## Things to know
 

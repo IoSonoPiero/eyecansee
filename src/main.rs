@@ -202,6 +202,8 @@ mod options_tabs;
 mod new_folder;
 mod new_image;
 mod new_window;
+mod network;
+mod network_panel;
 mod greyed;
 mod held;
 mod paint;
@@ -630,6 +632,8 @@ struct App {
     about_icon: Option<TextureHandle>,
     settings: Settings,
     devices: Vec<devices::Device>,
+    /// The shares of the network this computer reaches now (`network`, #429).
+    network: Vec<network::Share>,
     /// The tree must open down to the current folder (after every folder change).
     reveal: bool,
     /// Options window open, and its tab.

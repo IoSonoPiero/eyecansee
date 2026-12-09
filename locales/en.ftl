@@ -734,6 +734,8 @@ graphics-no-window-linux = EyeCanSee could not open its window with this graphic
 
 devices = Devices
 servers = Servers
+network = Network
+network-forget = Remove from the list
 this-computer = This computer
 device-mount-hint = Disk not opened yet ({ $device }): click to open it
 error-mount = Cannot open the disk.

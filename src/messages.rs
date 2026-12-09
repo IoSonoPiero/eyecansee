@@ -138,6 +138,7 @@ impl App {
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
+                Msg::Network(shares) => self.on_network(shares),
             }
         }
         self.on_deleted_ok(deleted);

@@ -1,5 +1,6 @@
 # The side panel on the Holiday folder: Bookmarks (the three of the demo home, Holiday highlighted,
-# #351), Devices (the made-up USB stick and external disk), Servers and This computer.
+# #351), Devices (the made-up USB stick and external disk), Servers and This computer. No Network
+# block (#429): the shares of the computer taking the pictures are left out (`network::scan`).
 bookmarks
 open /home/demo/Pictures/Holiday
 5 shot side-panel 0 87 240 600

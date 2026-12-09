@@ -142,6 +142,7 @@ impl App {
             reveal: true,
             // Straight away, not only from the thread: the fallback already needs it if the first address is a busy mtp://.
             devices: devices::scan(),
+            network: Vec::new(),
             options: false,
             options_tab: OptTab::General,
             addons_tab: Default::default(),
@@ -193,6 +194,7 @@ impl App {
         theme::apply(ctx, app.settings.theme);
         crate::open_copy::set_limit(app.settings.copies_unit.bytes(app.settings.copies_space));
         devices::watch(app.tx.clone(), ctx.clone());
+        crate::network::watch(app.tx.clone(), ctx.clone());
         if app.settings.check_updates {
             app.check_updates(ctx);
         }

@@ -359,6 +359,7 @@ impl App {
             });
             ui.separator();
         }
+        self.network_block(ui);
         // The arrows go through the folders of the open server too (under its name), and Tab into
         // the tree finds the open one among them (`tab_to_tree`).
         self.tree_split = self.tree_rows.len();

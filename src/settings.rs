@@ -110,6 +110,9 @@ pub struct Settings {
     pub edit_tools: ToolsPlace,
     /// Bookmarks > places to go back to (`bookmarks.rs`), in the menu's order.
     pub bookmarks: Vec<crate::bookmarks::Bookmark>,
+    /// The shares of the network opened by their address (`\\nas\Media`), the latest first, for
+    /// the Network block of the left panel (`network`, #429).
+    pub network_recent: Vec<String>,
     /// The sizes of Resize (`presets`); `None`: the first ones, named in the language shown.
     pub resize_presets: Option<Vec<crate::presets::Preset>>,
     /// A tip at the first start of the day (`tips`, issue #113); off from its box or Options.
@@ -358,6 +361,7 @@ impl Default for Settings {
             edit_main_overwrite: false,
             edit_tools: ToolsPlace::Attached,
             bookmarks: Vec::new(),
+            network_recent: Vec::new(),
             resize_presets: None,
             // On at the very first start, and for who updates (the key missing): issue #113.
             tips: true,
@@ -740,7 +744,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "network_recent"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

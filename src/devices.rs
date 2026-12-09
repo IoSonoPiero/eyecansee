@@ -310,11 +310,7 @@ pub fn on_network(path: &Path) -> bool {
 // On Windows only its test uses it.
 #[cfg_attr(windows, allow(dead_code))]
 fn network_in(mounts: &str, path: &str) -> bool {
-    let network = |kind: &str| {
-        matches!(kind, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "ncpfs" | "afs" | "ceph" | "glusterfs" | "9p" | "davfs")
-            || kind.strip_prefix("fuse.").is_some_and(|f| matches!(f, "sshfs" | "rclone" | "s3fs" | "curlftpfs" | "glusterfs" | "davfs2" | "gvfsd-fuse"))
-    };
-    !gvfs_device(path) && mount_kind(mounts, path).is_some_and(network)
+    !gvfs_device(path) && mount_kind(mounts, path).is_some_and(network_kind)
 }
 
 /// A phone or a camera through gvfs: only this computer writes there.
@@ -323,8 +319,14 @@ fn gvfs_device(path: &str) -> bool {
     path.contains("/gvfs/mtp:") || path.contains("/gvfs/gphoto2:")
 }
 
+/// A file system of the network, as /proc/self/mounts names it (also gvfs' own, `fuse.gvfsd-fuse`).
+pub(crate) fn network_kind(kind: &str) -> bool {
+    matches!(kind, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "ncpfs" | "afs" | "ceph" | "glusterfs" | "9p" | "davfs")
+        || kind.strip_prefix("fuse.").is_some_and(|f| matches!(f, "sshfs" | "rclone" | "s3fs" | "curlftpfs" | "glusterfs" | "davfs2" | "gvfsd-fuse"))
+}
+
 /// /proc/self/mounts writes spaces and the like in octal: "Sea\040photos" → "Sea photos".
-fn unescape_mount(s: &str) -> String {
+pub(crate) fn unescape_mount(s: &str) -> String {
     let mut out = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;

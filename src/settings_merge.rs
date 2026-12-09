@@ -71,7 +71,7 @@ pub(crate) fn merged(mine: &Value, base: Option<&Value>, disk: Option<&Value>) -
 
 /// The settings that are lists the user makes, one key each (audit 8/12 A8.1): two windows that
 /// each add, remove or move some elements keep both changes, not only the last window's list.
-const LISTS: [&str; 5] = ["bookmarks", "meta_hidden", "edit_styles", "resize_presets", "addons_offered"];
+const LISTS: [&str; 6] = ["bookmarks", "meta_hidden", "edit_styles", "resize_presets", "addons_offered", "network_recent"];
 
 /// What tells an element of the list `key` from the others: a bookmark's address, a size's name,
 /// the kind of object of a style; the element itself for a list of names.

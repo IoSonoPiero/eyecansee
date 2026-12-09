@@ -15,6 +15,8 @@ pub enum Msg {
     Open(String),
     /// Connected external devices, sent by `devices::watch` when the list changes.
     Devices(Vec<crate::devices::Device>),
+    /// The shares of the network this computer reaches, sent by `network::watch` when they change (#429).
+    Network(Vec<crate::network::Share>),
     /// Outcome of mounting a partition: absolute path or error.
     Mounted(Result<String, String>),
     /// `halves`: the picture's halved copies for the viewer (`mipmap`), none for a thumbnail.

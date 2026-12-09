@@ -20,8 +20,16 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 
 - Chiavette USB, schede di memoria e dischi collegati via USB compaiono con il nome che hanno in Esplora file, per esempio "Backup (D:)".
 - Le unità interne (C: ed eventuali altre) sono sotto **Questo computer**: un clic apre un'altra unità.
-- Le unità di rete e i CD o DVD non compaiono nel pannello: aprili con **File > Apri indirizzo…**, per esempio `E:\` (vedi [Barra degli indirizzi e Apri indirizzo](address.md)).
+- I CD e i DVD non compaiono nel pannello: aprili con **File > Apri indirizzo…**, per esempio `E:\` (vedi [Barra degli indirizzi e Apri indirizzo](address.md)). Le unità di rete sono nel blocco **Rete** (più sotto).
 - Chiavette USB, schede di memoria e unità di rete non hanno il Cestino: un file eliminato lì va in una cartella nascosta `.EyeCanSee-trash` accanto al file, che puoi aprire da EyeCanSee (vedi [Eliminare e cestino](delete.md)).
+
+## Cartelle di rete
+
+- Il blocco **Rete**, dopo **Dispositivi**, mostra le cartelle condivise della rete (un NAS, un altro computer) che questo computer raggiunge già, con l'icona ![Server](icon://color-server). C'è solo quando ha qualcosa.
+- Su Linux: le condivisioni montate come cartelle (SMB, NFS, sshfs) e quelle aperte dal desktop, per esempio dall'app File (`smb://…`).
+- Su Windows: le unità di rete collegate a una lettera, con il nome che hanno in Esplora file, per esempio `Media (\\nas) (Z:)`.
+- Su Windows, una cartella condivisa che apri col suo indirizzo, per esempio `\\nas\Media\Film` nella barra degli indirizzi, resta nel blocco come la sua condivisione (`\\nas\Media`), la più recente in cima, fino a 10. Per toglierne una, fai clic col tasto destro e scegli **Togli dall'elenco**.
+- Un clic su una riga la apre. EyeCanSee non cerca i computer della rete e non chiede nome utente e password: collega prima la condivisione dal sistema (Esplora file, l'app File), come prima.
 
 ## Da sapere
 
