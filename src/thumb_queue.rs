@@ -39,6 +39,10 @@ impl ThumbQueue {
     /// generation kept, or copied by `files` for a new one.
     pub(crate) fn replace(&mut self, generation: u64, order: Vec<usize>, files: impl FnOnce() -> Vec<File>) {
         let files = if self.generation == generation && !self.files.is_empty() { self.files.clone() } else { Arc::new(files()) };
+        // Piero, 9/12: the moment a folder's thumbnails are asked for, to measure each one from it.
+        if self.generation != generation {
+            log!("thumbnails asked: {} of {} files, generation {generation}", order.len(), files.len());
+        }
         *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false };
     }
 }
@@ -78,17 +82,23 @@ pub(crate) async fn thumb_worker(
             notified.await;
             continue;
         };
+        let start = std::time::Instant::now();
+        log!("thumbnail {index} {:?}: started, {} bytes", file.path, file.size);
         // From the cache at once: a thumbnail already made never waits for a SLOW place.
         // Then a preview inside the video: it never needs a SLOW place either.
-        let found = match cached(&base, &file).await {
-            None if decode::is_played(&file.path) => preview(&op, &base, &file).await,
-            found => found,
+        let (found, how) = match cached(&base, &file).await {
+            None if decode::is_played(&file.path) => (preview(&op, &base, &file).await, "the preview inside the video"),
+            found => (found, "from the cache"),
         };
         let sent = match found {
-            Some(img) => send(generation, index, Ok(img)),
+            Some(img) => {
+                log!("thumbnail {index} {:?}: {how}, in {:.2} s", file.path, start.elapsed().as_secs_f64());
+                send(generation, index, Ok(img))
+            }
             // Made after the pictures still queued: a phone video is copied whole first (8.8 s for
             // one on a POCO X6 Pro, Windows), and every photo waited behind it (2026-11-08).
             None if slow_video(&op, &file.path) => {
+                log!("thumbnail {index} {:?}: waits for the slow videos' turn", file.path);
                 let pictures_left = {
                     let mut q = queue.lock().unwrap();
                     if q.generation == generation {
@@ -98,7 +108,12 @@ pub(crate) async fn thumb_worker(
                 };
                 pictures_left || make_slow(&op, &base, &queue, &send).await
             }
-            None => send(generation, index, generate(&op, &base, file, || wanted(&queue, generation)).await),
+            None => {
+                let path = file.path.clone();
+                let made = generate(&op, &base, file, || wanted(&queue, generation)).await;
+                done(index, &path, start, &made);
+                send(generation, index, made)
+            }
         };
         if !sent {
             return; // window closed
@@ -124,10 +139,23 @@ async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &imp
             }
             continue;
         };
-        if !send(generation, index, generate(op, base, file, || true).await) {
+        let (start, path) = (std::time::Instant::now(), file.path.clone());
+        log!("thumbnail {index} {path:?}: slow video started");
+        let made = generate(op, base, file, || true).await;
+        done(index, &path, start, &made);
+        if !send(generation, index, made) {
             return false;
         }
     }
+}
+
+/// Piero, 9/12: the end of a thumbnail made from the file, with its time and how it ended.
+fn done(index: usize, path: &str, start: std::time::Instant, made: &Result<ColorImage, String>) {
+    let how = match made {
+        Ok(_) => "made".to_string(),
+        Err(e) => format!("not made: {}", e.replace('\u{1}', ": ")),
+    };
+    log!("thumbnail {index} {path:?}: {how}, in {:.2} s", start.elapsed().as_secs_f64());
 }
 
 /// From the disk cache if present, otherwise generated and saved.
