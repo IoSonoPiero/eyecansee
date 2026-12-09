@@ -35,8 +35,8 @@ pub(crate) fn offers(have: &Have) -> bool {
     matches!(have, Have::Missing | Have::Older)
 }
 
-/// Where the download of a row is (and of the PDF engine downloaded again, Options > PDF).
-pub(crate) enum State {
+/// Where the download of a row is.
+enum State {
     Idle,
     Running(u64),
     Done,
@@ -73,7 +73,7 @@ pub(crate) fn download(dl: &Slot) -> crate::first_start::Download {
     }
 }
 
-pub(crate) fn state(dl: &Slot) -> State {
+fn state(dl: &Slot) -> State {
     let Some(d) = dl else { return State::Idle };
     match d.result.lock().unwrap().clone() {
         None => State::Running(d.done.load(Ordering::Relaxed)),
@@ -229,8 +229,8 @@ fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: 
 }
 
 /// A download under way: the bar and how far it is, on one line (the row as tall as one that is
-/// here); the cards and Options > PDF (PMB).
-pub(crate) fn progress_line(ui: &mut egui::Ui, done: u64, total: u64, i18n: &I18n) {
+/// here).
+fn progress_line(ui: &mut egui::Ui, done: u64, total: u64, i18n: &I18n) {
     let text = progress_text(i18n, done, total);
     let line = egui::vec2(ui.available_width(), ui.text_style_height(&egui::TextStyle::Body));
     ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -243,9 +243,8 @@ pub(crate) fn progress_line(ui: &mut egui::Ui, done: u64, total: u64, i18n: &I18
 }
 
 /// A download that failed, on one line, so the card stays as tall as the others; the whole error
-/// under the pointer (a long one, with the address, pushed the next card out of sight). The cards
-/// and Options > PDF (PMB).
-pub(crate) fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
+/// under the pointer (a long one, with the address, pushed the next card out of sight).
+fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
     let text = failed_text(i18n, e);
     // As every message inside a window: the bar's small triangle and the theme's text, never
     // red (Piero, 20/11).
@@ -447,6 +446,43 @@ pub(crate) mod tests {
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
         assert!(start.elapsed() < crate::test_wait::limit(4), "Options > Add-ons open in {:?}", start.elapsed());
         assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
+    }
+
+    /// Piero, 9/12 (no button to download the PDF engine again in Options > PDF): a PDF engine of
+    /// another version, a folder `pdf-engine-<version>` that is not the one this EyeCanSee wants,
+    /// is offered the update: Update on the PDF engine's card in Options > Add-ons.
+    #[test]
+    #[cfg(feature = "pdf")]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_older_pdf_engine_offers_update() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("addons_ui::tests::an_older_pdf_engine_offers_update") {
+            return;
+        }
+        let c = crate::component::PDF.unwrap();
+        let old = crate::component::path(&crate::component::Component { version: "8193-0", ..c }).unwrap();
+        assert_ne!(Some(old.clone()), crate::component::path(&c));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"an engine of before").unwrap();
+        let (a, have) = list().into_iter().find(|(a, _)| a.component.kind == c.kind).unwrap();
+        assert_eq!(have, Have::Older);
+        assert!(matches!(right(&have, &State::Idle, &Control::Button), Right::Button("addon-update")));
+        // Options > Add-ons: Update painted once, on the PDF engine's card (the nearest title).
+        let mut h = Harness::new(&folder("pdf-older-addons", &["a.png"]));
+        h.keep_painted = true;
+        (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
+        let (pdf, update) = (title(&h.app.i18n, &a), h.app.i18n.t("addon-update"));
+        let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+        while !h.painted.iter().any(|(t, _)| *t == pdf) {
+            wait.check(|| format!("{pdf:?} not shown: {:?}", h.painted));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            h.frame(Vec::new());
+        }
+        let found: Vec<egui::Rect> = h.painted.iter().filter(|(t, _)| *t == update).map(|(_, r)| *r).collect();
+        assert_eq!(found.len(), 1, "Update once: {:?}", h.painted);
+        let titles: Vec<String> = crate::component::addons().iter().map(|a| title(&h.app.i18n, a)).collect();
+        let nearest = h.painted.iter().filter(|(t, _)| titles.contains(t)).min_by(|(_, x), (_, y)| (x.center().y - found[0].center().y).abs().total_cmp(&(y.center().y - found[0].center().y).abs()));
+        assert_eq!(nearest.map(|(t, _)| t), Some(&pdf), "Update on another card: {:?}", h.painted);
     }
 }
 

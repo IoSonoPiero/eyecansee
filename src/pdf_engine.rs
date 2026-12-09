@@ -81,13 +81,6 @@ pub(crate) fn available() -> bool {
     THERE.get(|| program().is_some())
 }
 
-/// The engine stopped, if it runs (Options > PDF, download the engine again, PMB): its folder can
-/// be replaced, also on Windows, where a running program's files cannot be. It starts again at
-/// the next request.
-pub(crate) fn stop() {
-    *engine().running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-}
-
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     ENGINE.get_or_init(|| Engine::new(WAIT, IDLE))

@@ -21,10 +21,6 @@ pub(crate) struct Downloads {
     pub(crate) magick: Slot,
     /// The PDF engine (`pdf_engine.rs`, #396), in the test copy only for now.
     pub(crate) pdf: Slot,
-    /// The PDF engine's download started by Options > PDF (PMB), kept once ended: the tab says
-    /// how it went until Options closes (`pdf`, emptied once arrived, cannot).
-    #[cfg(feature = "pdf")]
-    pub(crate) pdf_again: Slot,
     /// A Save just said the additional formats are missing (a PSD saved over itself): the menu
     /// bar offers them until they arrive.
     pub(crate) magick_wanted: bool,
@@ -59,27 +55,12 @@ impl Downloads {
 
     /// Starts the download of `c` unless one is under way; true when it started.
     pub(crate) fn start(&mut self, c: crate::component::Component, ctx: &eframe::egui::Context) -> bool {
-        self.start_as(c, ctx, false)
-    }
-
-    /// The PDF engine downloaded again, even though it is there (Options > PDF, PMB); if that
-    /// download fails, the engine there stays in use (`component::install_over`).
-    #[cfg(feature = "pdf")]
-    pub(crate) fn start_again(&mut self, c: crate::component::Component, ctx: &eframe::egui::Context) -> bool {
-        let started = self.start_as(c, ctx, true);
-        if started {
-            self.pdf_again.clone_from(&self.pdf);
-        }
-        started
-    }
-
-    fn start_as(&mut self, c: crate::component::Component, ctx: &eframe::egui::Context, again: bool) -> bool {
         let Some(slot) = self.slot(c.kind) else { return false };
         if running(slot) {
             return false;
         }
         let ctx = ctx.clone();
-        *slot = Some(crate::component::start_as(c, again, move || ctx.request_repaint()));
+        *slot = Some(crate::component::start(c, move || ctx.request_repaint()));
         true
     }
 }

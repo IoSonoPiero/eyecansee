@@ -21,8 +21,6 @@ impl App {
     pub(crate) fn options_window(&mut self, ctx: &egui::Context) {
         let mut open = self.options;
         let before = self.settings.clone();
-        #[cfg(feature = "pdf")]
-        let (pdf_engine, mut pdf_again) = (self.pdf_options_engine(), false);
         let mut purged = None;
         let (i18n, languages) = (&self.i18n, &self.languages);
         let tab = &mut self.options_tab;
@@ -55,7 +53,7 @@ impl App {
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
-                        OptTab::Pdf => pdf_again = crate::pdf_options::tab(ui, s, i18n, &pdf_engine),
+                        OptTab::Pdf => crate::pdf_options::tab(ui, s, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -69,12 +67,7 @@ impl App {
             self.purge_confirm = None;
             // Read again at the next opening: something may have changed meanwhile.
             self.addons_tab = Default::default();
-            // How the PDF engine downloaded again ended: said until Options closes (PMB).
-            #[cfg(feature = "pdf")]
-            crate::downloads::forget_ended(&mut self.downloads.pdf_again);
         }
-        #[cfg(feature = "pdf")]
-        self.pdf_engine_again(ctx, pdf_again);
         // The same download the red buttons and the first-start window start (#212).
         if let Some(c) = download
             && self.downloads.start(c, ctx)
@@ -710,7 +703,7 @@ mod tests {
                 assert!(low <= rect.bottom(), "{lang} {asking:?}: a control at {low}, under the window's bottom {}", rect.bottom());
                 assert!(right <= rect.right(), "{lang} {asking:?}: a control up to {right}, past the window's right edge {}", rect.right());
             }
-            // The PDF tab, with its rules and the engine's button (PST, PMB).
+            // The PDF tab, with its rules (PST).
             #[cfg(feature = "pdf")]
             {
                 h.app.purge_confirm = None;
