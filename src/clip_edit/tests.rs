@@ -36,12 +36,15 @@ fn items_taken_out_of_a_copy() {
 }
 
 /// "Take this file out" only on an item with the mark; "Take the N selected out" with more than
-/// one of the selected in the copy, and not when they are the whole copy.
+/// one of the selected in the copy, also when they are the whole copy (Piero, 9/12): the two items
+/// always one under the other.
 #[test]
 fn right_click_items_by_the_marks() {
     let c = clip(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"], false);
     let menu = |clicked: &str, chosen: &[&str]| menu_counts(Some(&c), "/", clicked, &s(chosen));
-    assert_eq!(menu("b.jpg", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]), (true, None), "the whole copy selected");
+    assert_eq!(menu("b.jpg", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]), (true, Some(4)), "the whole copy selected");
+    let two = clip(&["a.jpg", "b.jpg"], true);
+    assert_eq!(menu_counts(Some(&two), "/", "a.jpg", &s(&["a.jpg", "b.jpg"])), (true, Some(2)), "two copied, the same two selected");
     assert_eq!(menu("b.jpg", &["b.jpg"]), (true, None));
     assert_eq!(menu("b.jpg", &["b.jpg", "c.jpg"]), (true, Some(2)));
     assert_eq!(menu("b.jpg", &["b.jpg", "c.jpg", "x.jpg"]), (true, Some(2)), "only those with the mark counted");
@@ -118,7 +121,7 @@ fn run(h: &mut Harness, act: Act) {
 
 /// #384, the case of the issue: five copied with Ctrl+A and Ctrl+C, all still selected. The right
 /// click on one takes out only that one; the clipboard gets the four left and Ctrl+V still pastes
-/// them. Two of the selected: the second item with their number. Cut files back to full colour.
+/// them. The second item with the number of the selected, also when they are the whole copy. Cut files back to full colour.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn one_file_out_with_the_others_still_selected() {
@@ -132,7 +135,8 @@ fn one_file_out_with_the_others_still_selected() {
     let five = h.app.clip.as_ref().unwrap().text.clone();
     let menu = menu_acts(&h, 1);
     let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "no")]);
-    assert!(matches!(&menu[..], [(l, Act::TakeOut(p))] if *l == want && *p == path(&h, 1)), "the whole copy selected: only Take this file out: {menu:?}");
+    let all = h.app.i18n.t_args("menu-take-out-n", &[("cut", "no"), ("n", "5")]);
+    assert!(matches!(&menu[..], [(l, Act::TakeOut(p)), (m, Act::TakeOutChosen(_))] if *l == want && *p == path(&h, 1) && *m == all), "the whole copy selected: both items: {menu:?}");
     run(&mut h, menu[0].1.clone());
     let b = path(&h, 1);
     assert_eq!(copied(&h).len(), 4);
@@ -156,6 +160,15 @@ fn one_file_out_with_the_others_still_selected() {
     assert!(matches!(&menu[..], [(_, Act::TakeOut(_)), (l, Act::TakeOutChosen(_))] if *l == n), "{menu:?}");
     run(&mut h, menu[1].1.clone());
     assert_eq!(copied(&h), [path(&h, 0), path(&h, 4)]);
+    // Two copied, the same two selected: a right click on one, still both items.
+    let before = std::mem::take(&mut h.app.marked);
+    for i in [0, 4] {
+        let p = path(&h, i);
+        h.app.marked.insert(p);
+    }
+    let menu = menu_acts(&h, 0);
+    assert!(matches!(&menu[..], [(_, Act::TakeOut(p)), (l, Act::TakeOutChosen(_))] if *p == path(&h, 0) && *l == n), "the whole copy of two selected: {menu:?}");
+    h.app.marked = before;
     h.frame(vec![Event::Paste(text)]);
     // Ctrl+V with what the clipboard now holds pastes.
     let text = h.copied.clone().unwrap();

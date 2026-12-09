@@ -39,12 +39,14 @@ pub(crate) fn holds(clip: Option<&Clip>, base: &str, path: &str) -> bool {
 /// The right-click menu of `clicked`, an item of the grid of the place `base`, with `chosen` the
 /// items its actions work on (`App::chosen`): whether "Take this file out" is there (it has the
 /// mark), and the number for "Take the N selected out" (more than one of `chosen` with the mark,
-/// not the whole copy: the ✕ and Esc do that).
+/// also the whole copy: the two items always one under the other, Piero 9/12).
 pub(crate) fn menu_counts(clip: Option<&Clip>, base: &str, clicked: &str, chosen: &[String]) -> (bool, Option<usize>) {
-    let Some(c) = clip.filter(|c| c.base == base) else { return (false, None) };
+    if clip.is_none_or(|c| c.base != base) {
+        return (false, None);
+    }
     let this = holds(clip, base, clicked);
     let n = chosen.iter().filter(|p| holds(clip, base, p)).count();
-    (this, (this && n > 1 && n < c.paths.len()).then_some(n))
+    (this, (this && n > 1).then_some(n))
 }
 
 /// Why taking out of the copy is off (Fluent id): in the viewer, nothing copied, a paste or an undo
