@@ -57,6 +57,16 @@ fn entry_data(own: std::fs::Metadata, follow: impl FnOnce() -> std::io::Result<s
     if own.file_type().is_symlink() { follow() } else { Ok(own) }
 }
 
+/// Whether an entry of a local folder whose data cannot be read (`e`) fails the whole listing:
+/// on a share of the network (`network`, asked only then), unless it is gone meanwhile or not
+/// allowed (a share of a Windows disk has "System Volume Information"). A share that dropped
+/// halfway through the reading left those entries out, and the files vanished from the grid,
+/// read as there (check of 9/12 D3); failed, the listing keeps the grid (`App::network_listed`).
+/// Elsewhere such an entry is left out, as before.
+fn fails_listing(e: &std::io::Error, network: impl FnOnce() -> bool) -> bool {
+    !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) && network()
+}
+
 /// Everything in a local folder, hidden items too, read without OpenDAL's lister: OpenDAL 0.59.5
 /// gives a link to a folder the mode of a folder but a path without "/", and debug builds panic on
 /// it (issue #82, apache/opendal#8456). A link counts as what it points to; one that leads nowhere
@@ -76,10 +86,14 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
             Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
             r => r.map_err(io)?,
         };
-        let mut items = Vec::new();
+        let (mut items, mut network) = (Vec::new(), None);
         for e in entries {
             let e = e.map_err(io)?;
-            let Ok(own) = e.metadata() else { continue };
+            let own = match e.metadata() {
+                Ok(own) => own,
+                Err(e) if fails_listing(&e, || *network.get_or_insert_with(|| crate::devices::on_network(&full))) => return Err(io(e)),
+                Err(_) => continue,
+            };
             let hidden = hidden(&own);
             let Ok(m) = entry_data(own, || std::fs::metadata(e.path())) else { continue };
             let name = e.file_name().to_string_lossy().into_owned();
@@ -210,6 +224,19 @@ mod tests {
     use super::*;
     use crate::source::Store;
     use opendal::services;
+
+    /// Check of 9/12 D3: an entry whose data cannot be read on a share of the network fails the
+    /// listing; gone meanwhile or not allowed, or on this computer, it is left out.
+    #[test]
+    fn an_entry_unreadable_on_a_network_share_fails_the_listing() {
+        use std::io::{Error, ErrorKind};
+        assert!(super::fails_listing(&Error::from(ErrorKind::TimedOut), || true), "on a share");
+        #[cfg(unix)]
+        assert!(super::fails_listing(&Error::from_raw_os_error(5), || true), "EIO on a share");
+        assert!(!super::fails_listing(&Error::from(ErrorKind::TimedOut), || false), "on this computer");
+        assert!(!super::fails_listing(&Error::from(ErrorKind::NotFound), || panic!("asked")), "gone meanwhile");
+        assert!(!super::fails_listing(&Error::from(ErrorKind::PermissionDenied), || panic!("asked")), "not allowed");
+    }
 
     /// A file a conversion is writing is left out of the listing until it is closed, however its
     /// path is written (OpenDAL canonicalizes the root: on Windows `\\?\` and long names, while the
