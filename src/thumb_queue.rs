@@ -32,6 +32,8 @@ pub(crate) struct ThumbQueue {
     /// Source closed: the workers exit and release the source. They used to stay alive forever,
     /// and a phone stayed open: reopening it after switching elsewhere gave "device in use".
     pub(crate) closed: bool,
+    /// A queue with files was given for this generation (the log says the first one).
+    asked: bool,
 }
 
 impl ThumbQueue {
@@ -40,10 +42,18 @@ impl ThumbQueue {
     pub(crate) fn replace(&mut self, generation: u64, order: Vec<usize>, files: impl FnOnce() -> Vec<File>) {
         let files = if self.generation == generation && !self.files.is_empty() { self.files.clone() } else { Arc::new(files()) };
         // Piero, 9/12: the moment a folder's thumbnails are asked for, to measure each one from it.
-        if self.generation != generation {
+        let first = self.first_asked(generation, &order);
+        if first {
             log!("thumbnails asked: {} of {} files, generation {generation}", order.len(), files.len());
         }
-        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false };
+        let asked = first || (self.generation == generation && self.asked);
+        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false, asked };
+    }
+
+    /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
+    /// an empty one first, so the log said "0 of 0" for every folder.
+    fn first_asked(&self, generation: u64, order: &[usize]) -> bool {
+        !order.is_empty() && (self.generation != generation || !self.asked)
     }
 }
 
@@ -895,4 +905,16 @@ pub(super) mod tests {
         assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 0, "videos made for a closed queue");
     }
 
+    /// The log says when a folder's thumbnails are asked for: at its first queue with files, not
+    /// at the empty one of `next_generation`, nor at the queues after it.
+    #[test]
+    fn thumbnails_asked_once_a_generation() {
+        let files = || vec![File { path: "a.png".into(), size: 1, modified: String::new() }; 2];
+        let mut q = ThumbQueue::default();
+        q.replace(5, Vec::new(), files);
+        assert!(!q.first_asked(5, &[]) && q.first_asked(5, &[0, 1]));
+        q.replace(5, vec![0, 1], files);
+        assert!(!q.first_asked(5, &[1]));
+        assert!(q.first_asked(6, &[0]) && !q.first_asked(6, &[]));
+    }
 }
