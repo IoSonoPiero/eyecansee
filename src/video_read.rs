@@ -130,7 +130,7 @@ where
 
 /// The metadata panel for a video: container tags and tracks (`mpv::info`), the file not read whole.
 pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::meta::Meta>, String> {
-    let size = op.size(path).await.map_err(|(_, detail)| detail)?;
+    let size = op.size(path).await.map_err(said)?;
     let input = video_input(Handle::current(), op, path, size);
     let file = op.local_file(path);
     let srt = drone_start(op, path).await;

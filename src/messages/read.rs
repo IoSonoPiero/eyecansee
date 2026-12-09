@@ -80,9 +80,23 @@ impl App {
         let played = self.files().get(index).is_some_and(|f| crate::decode::is_played(&f.path));
         let meta = match meta {
             Err(_) if played && !crate::mpv::available() => Err(self.engine_note()),
+            Err(e) => Err(self.meta_error(index, e)),
             m => m,
         };
         self.meta = Some((index, meta));
+    }
+
+    /// An error reading the details of the file `index`, as the panel says it (defect 5 of winvm,
+    /// 9/12: OpenDAL's text was shown): one of the source, sent with its Fluent id
+    /// (`id\u{1}detail`), in the user's words, the share out of reach with its folder
+    /// (`fault::unreached`); ours of `TOLD`, and any other text, as they came (`I18n::told`).
+    fn meta_error(&self, index: usize, e: String) -> String {
+        let Some((id, detail)) = e.split_once('\u{1}').filter(|(id, _)| !crate::fault::TOLD.iter().any(|(k, _)| k == id)) else { return e };
+        let folder = self.files().get(index).map(|f| crate::source::parent(&f.path));
+        match folder.filter(|d| crate::fault::unreached(cfg!(windows), detail) && self.on_network_share(d)) {
+            Some(d) => self.i18n.error(crate::source::NETWORK_UNREACHED, &self.display(&d)),
+            None => self.i18n.error(id, detail),
+        }
     }
 
     /// The details of `file` for the line under its thumbnail, when it has some.
@@ -162,5 +176,48 @@ mod tests {
         assert!(!h.app.full.contains_key(&1), "its first page kept without it");
         h.app.activate(1);
         h.until(|a| a.pdf.docs.contains_key(&b) && a.full.get(&1).is_some_and(Result::is_ok), "the PDF shown again, with its pages");
+    }
+}
+
+#[cfg(test)]
+mod meta_tests {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// Defect 5 of winvm (9/12): with the NAS switched off the boxes of the metadata showed
+    /// OpenDAL's text, "NotFound (permanent) at read, context: { service: fs … } (os error 53)".
+    /// The share out of reach is said with its folder (only of a share: a server's error is its own).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_metadata_of_a_share_out_of_reach_say_so() {
+        if own_folder("messages::read::meta_tests::the_metadata_of_a_share_out_of_reach_say_so") {
+            return;
+        }
+        crate::watch::AS_NETWORK.set(true);
+        let mut h = Harness::new(&folder("meta-nas", &["a.png"]));
+        let raw = if cfg!(windows) { "NotFound (permanent) at read, context: { service: fs, path: a.png } => The network path was not found. (os error 53)" } else { "Unexpected (permanent) at read, context: { service: fs, path: a.png } => No route to host (os error 113)" };
+        h.app.meta_asked = Some((h.app.generation, 0));
+        h.app.on_meta(0, Err(format!("{}\u{1}{raw}", crate::source::NOT_FOUND)));
+        let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&h.app.dir));
+        assert_eq!(h.app.meta.as_ref().map(|(_, m)| m.as_ref().err().cloned()), Some(Some(said)));
+    }
+
+    /// The same for a file gone meanwhile: what the loader read with its Fluent id, said in the
+    /// user's words, not OpenDAL's text. Asked of the loader for a file not there, as the panel
+    /// asks for the one selected (`meta_asked`): the cache of the real one cannot answer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_metadata_of_a_file_gone_say_it_in_words() {
+        if own_folder("messages::read::meta_tests::the_metadata_of_a_file_gone_say_it_in_words") {
+            return;
+        }
+        let mut h = Harness::new(&folder("meta-gone", &["a.png", "b.png"]));
+        (h.app.selected, h.app.cursor) = (1, true);
+        h.app.meta_asked = Some((h.app.generation, 1));
+        let gone = crate::source::File { path: h.app.files()[1].path.replace("b.png", "gone.png"), size: 10, modified: "gone".into() };
+        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone);
+        h.until(|app| matches!(app.meta, Some((1, Err(_)))), "the metadata of the file gone not read");
+        let Some((_, Err(e))) = &h.app.meta else { unreachable!() };
+        assert!(!e.contains("(permanent)") && !e.contains("os error"), "OpenDAL's text shown: {e}");
+        assert!(e.contains("gone.png"), "the file not named: {e}");
     }
 }

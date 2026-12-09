@@ -37,9 +37,10 @@ pub const SKIPPED: &str = "save-skipped";
 /// Side of the decoded thumbnails; the grid shows them at this size or smaller.
 pub const THUMB_SIDE: u32 = 256;
 
-/// A source error sent as the `String` of `Msg::Loaded`, with its Fluent id ("id\u{1}detail"):
-/// `on_loaded` translates it. Only the viewer's `load_full` sends it; a busy phone showed the raw
-/// "device busy" (Windows Photos importing, 2026-11-08).
+/// A source error sent as the `String` of `Msg::Loaded` or `Msg::Meta`, with its Fluent id
+/// ("id\u{1}detail"): `on_loaded` and `on_meta` translate it. Of `Msg::Loaded`, only the viewer's
+/// `load_full` sends it; a busy phone showed the raw "device busy" (Windows Photos importing,
+/// 2026-11-08).
 fn with_id((id, detail): crate::source::Error) -> String {
     format!("{id}\u{1}{detail}")
 }
@@ -552,7 +553,8 @@ impl Loader {
                 let sidecar = crate::sidecar::read(&op, &path).await;
                 match crate::meta_read::read(&op, &path, file.size).await {
                     Ok(bytes) => tokio::task::spawn_blocking(move || crate::meta::read_file_with(&bytes, &path, sidecar.as_ref())).await.map_err(|e| e.to_string()),
-                    Err((_, detail)) => Err(detail),
+                    // With its Fluent id, said in the panel in the user's words (`on_meta`).
+                    Err(e) => Err(with_id(e)),
                 }
             };
             if let Ok(Some(m)) = &meta {
