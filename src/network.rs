@@ -111,6 +111,19 @@ fn drive_name(letter: char, unc: Option<&str>) -> String {
     }
 }
 
+/// Linux: the mount point of the share of `shares` that holds the folder `dir` of this computer
+/// (written from "/", as its sources write it: `mnt/nas-prova/Films/`), the innermost one;
+/// `None` for a folder on no share. Only the names are compared: a share that does not answer
+/// cannot stop the drag that asks (#429).
+pub fn mount_holding<'a>(shares: &'a [Share], dir: &str) -> Option<&'a str> {
+    let dir = format!("{}/", dir.trim_matches('/'));
+    let inside = |s: &&Share| {
+        let at = s.path.trim_matches('/');
+        !at.is_empty() && dir.starts_with(&format!("{at}/"))
+    };
+    shares.iter().filter(inside).map(|s| s.path.as_str()).max_by_key(|p| p.len())
+}
+
 /// The share (`\\server\share`) of a path on it: `\\nas\Media\Films` and `\\?\UNC\nas\Media\Films`
 /// give `\\nas\Media`, as does `UNC\nas\Media\` (what `source::shown_path` gave for a share before
 /// it wrote `\\nas\Media\`). `None` for any other path, also `\\?\C:\…` and `\\.\…`.
@@ -283,6 +296,24 @@ mod tests {
             ("files (dav.example)", "/mnt/dav/"),
         ];
         assert_eq!(got, want.map(|(n, p)| (n.to_string(), p.to_string())));
+    }
+
+    /// #429, Piero's list 9: the share holding a folder of this computer, by its mount point, the
+    /// innermost; not a folder beside it whose name begins the same.
+    #[test]
+    fn the_share_holding_a_folder() {
+        let share = |path: &str| Share { name: String::new(), path: path.into(), unc: None };
+        let shares = [share("/mnt/nas-prova/"), share("/mnt/nas-prova/inner/"), share("/run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")];
+        assert_eq!(mount_holding(&shares, "mnt/nas-prova/"), Some("/mnt/nas-prova/"));
+        assert_eq!(mount_holding(&shares, "mnt/nas-prova"), Some("/mnt/nas-prova/"));
+        assert_eq!(mount_holding(&shares, "mnt/nas-prova/Films/2024/"), Some("/mnt/nas-prova/"));
+        assert_eq!(mount_holding(&shares, "mnt/nas-prova/inner/x/"), Some("/mnt/nas-prova/inner/"));
+        assert_eq!(mount_holding(&shares, "run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/a/"), Some("/run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/"));
+        assert_eq!(mount_holding(&shares, "mnt/nas-prova2/"), None);
+        assert_eq!(mount_holding(&shares, "mnt/"), None);
+        assert_eq!(mount_holding(&shares, "home/me/Pictures/"), None);
+        assert_eq!(mount_holding(&shares, ""), None);
+        assert_eq!(mount_holding(&[share("/")], "home/me/"), None, "a share at / holds nothing");
     }
 
     /// #429: the shares GNOME opened through gvfs; phones and cameras stay among the devices.

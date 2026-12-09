@@ -326,10 +326,13 @@ impl App {
     }
 
     /// Whether the items `paths` of `base` and the folder of `to` are on one device: the same
-    /// place, and on this computer the same external disk (or none).
+    /// place, and on this computer the same external disk (or none) and the same share of the
+    /// Network block (or none): a share mounted as a folder is another computer's disk, and files
+    /// dropped on it were moved away from this one (#429). On Windows the bases differ already.
     fn same_device(&self, base: &str, paths: &[String], to: &transfer::Dest) -> bool {
         let from = paths.first().map(|p| source::parent(p)).unwrap_or_default();
-        base == to.base && (base != "/" || self.disk_of(&from) == self.disk_of(&to.dir))
+        let share = |dir: &str| crate::network::mount_holding(&self.network, dir);
+        base == to.base && (base != "/" || (self.disk_of(&from) == self.disk_of(&to.dir) && share(&from) == share(&to.dir)))
     }
 
     /// The end of a move dropped from the place open into another (#362): what went away leaves
@@ -345,6 +348,7 @@ impl App {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{To, busy_id, copies, refused};
+    use crate::transfer;
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
 
@@ -466,6 +470,38 @@ pub(crate) mod tests {
         // At once, in the frame the move ended: not when a thumbnail read again finds it gone.
         assert_eq!(h.app.files().len(), 1, "b.png still in the grid");
         assert!(!tree.lock().unwrap().files.contains_key("/album/b.png"), "b.png still on the server");
+    }
+
+    /// #429, Piero's list 9: on Linux a folder on a share of the Network block is another device:
+    /// files dragged from this computer onto its row, a folder of it in the tree or a folder tile
+    /// on it are copied, not moved away; and back. Within one share, and within this computer, a
+    /// move as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the bases of Windows differ by drive and share already")]
+    fn a_share_of_the_network_is_another_device() {
+        if own_folder("drag::tests::a_share_of_the_network_is_another_device") {
+            return;
+        }
+        let dir = folder("drag-share", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.loader.is_some() && a.files().len() == 1, "the folder listed");
+        let share = |path: &str| crate::network::Share { name: "foto (nas-prova)".into(), path: path.into(), unc: None };
+        h.app.network = vec![share("/mnt/nas-prova/"), share("/run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")];
+        let op = h.app.loader.as_ref().unwrap().store();
+        let to = |dir: &str| transfer::Dest { op: op.clone(), base: "/".into(), dir: dir.into(), home: false };
+        let photo = |dir: &str| vec![format!("{dir}a.png")];
+        let local = "home/me/Pictures/";
+        // From this computer onto the share's row (its mount point), a folder inside it, a gvfs one.
+        assert!(!h.app.same_device("/", &photo(local), &to("mnt/nas-prova/")), "moved onto the share's row");
+        assert!(!h.app.same_device("/", &photo(local), &to("mnt/nas-prova/Films/")), "moved onto a folder of the share");
+        assert!(!h.app.same_device("/", &photo(local), &to("run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")), "moved onto a gvfs share");
+        // Back, and between two shares.
+        assert!(!h.app.same_device("/", &photo("mnt/nas-prova/Films/"), &to(local)), "moved from the share to this computer");
+        assert!(!h.app.same_device("/", &photo("mnt/nas-prova/"), &to("run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")), "moved between shares");
+        // The same share, the same computer, and a folder beside the share named alike.
+        assert!(h.app.same_device("/", &photo("mnt/nas-prova/Films/"), &to("mnt/nas-prova/Old/")), "copied within the share");
+        assert!(h.app.same_device("/", &photo(local), &to("home/me/Other/")), "copied within this computer");
+        assert!(h.app.same_device("/", &photo(local), &to("mnt/nas-prova2/")), "a folder beside the share taken for it");
     }
 
     /// #362: without keys a move on the same device, a copy onto another; Ctrl copies, Shift
