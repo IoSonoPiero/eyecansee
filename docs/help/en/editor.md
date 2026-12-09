@@ -20,14 +20,14 @@ An image that would need more than half of the computer's memory once read whole
 - **Tools** (the column on the left): one button per tool, two a row, then ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square), ![Resize](icon://scaling) and ![Filters](icon://wand-sparkles). The tool in use is highlighted. Point at a button to see its name and key; on a button that is off you also see why. In a window too low for the column, it scrolls with the mouse wheel.
 - The column can be detached: drag it by the dots at its top, or click the button beside them, and it becomes a small panel over the image, which you move by its dots wherever it is handy; it always stays inside the editor. In an editor too low for the panel, it is shown as the column on the left until there is room again, then it goes back where it was. In a window too low for the tools column, the button beside the dots is grey: make the window bigger to detach the column. Drag it back to the left edge, or click the button beside its dots, to attach it again. The next time, the editor opens with the column where you left it.
 - **Properties bar** (top): ![Undo](icon://undo-2) and ![Redo](icon://redo-2), then the style of the selected object, or of the next one the tool will draw; with the crop tool, the crop controls. See [Colours, lines and the eyedropper](editor-colors.md). On the right: ![Copy](icon://copy), ![Close](icon://x) and **Save copy** (or **Overwrite…**, short for Overwrite the original…, if chosen in the [Options](options.md)) with its arrow ![More ways to save](icon://chevron-down).
-- **Status bar** (bottom): the file name, the size of the result in pixels, a short hint for the tool, the zoom with its slider, and the **Keys** button. While the editor works on something in the background (resizing the image, copying the chosen part, preparing a pasted image or a save), the status bar says which, in yellow.
+- **Status bar** (bottom): the file name, the size of the result in pixels, a short hint for the tool, the zoom with its slider, and the **Keys** button. While the editor works on something in the background (resizing the image, copying the chosen area, preparing a pasted image or a save), the status bar says which, in yellow.
 
 ## The tools
 
 | Tool | Key | Page |
 |---|---|---|
 | ![Select](icon://mouse-pointer-2) Select | V | this page |
-| ![Selection](icon://square-dashed) Selection | M | [Selecting an area](editor-marquee.md) |
+| ![Area](icon://square-dashed) Area | M | [Selecting an area](editor-marquee.md) |
 | ![Arrow](icon://move-up-right) Arrow | A | [Lines and arrows](editor-lines.md) |
 | ![Line](icon://slash) Line | L | [Lines and arrows](editor-lines.md) |
 | ![Freehand](icon://pencil) Freehand | P | [Pen, highlighter and shapes](editor-draw.md) |
@@ -99,7 +99,7 @@ Good to know:
 
 The **Keys** button in the status bar lists the keys and mouse moves of the tool in use. Point at it to see the list, or click it to keep the list open.
 
-- **Ctrl + C** (or ![Copy](icon://copy) **Copy**) puts the whole result, at full size, on the clipboard, to paste in another program. With Selection it copies only the chosen part.
+- **Ctrl + C** (or ![Copy](icon://copy) **Copy**) puts the whole result, at full size, on the clipboard, to paste in another program. With Area it copies only the chosen area.
 - **Ctrl + R** and **Ctrl + Shift + R** turn the image a quarter turn to the right or left.
 - **Ctrl + Alt + I** opens Resize.
 - **Esc** does one thing at a time: it stops the eyedropper or a drag (what the drag did goes back: the object where it was, the view as it was; what was done before it stays), ends the text being typed, deselects the area or the object. When there is nothing left to stop, it closes the page.

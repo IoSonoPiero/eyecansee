@@ -20,7 +20,7 @@ The status bar shows how many items are selected and the size of their files, fo
 
 ## What happens to the selection
 
-- A **right click** on one of the selected items opens a menu that works on all of them, except **Take this file out of the copy**, which takes out only the file you clicked (see [Copying and moving](copy-move.md)). A right click on an item outside the selection selects only that one.
+- A **right click** on one of the selected items opens a menu that works on all of them, except **Don't copy this file any more**, which takes out only the file you clicked (see [Copying and moving](copy-move.md)). A right click on an item outside the selection selects only that one.
 - **Copy**, **Cut**, **Delete**, **Convert…**, **Resize** and **Redo thumbnails** work on all the items selected.
 - **Enter** (or **Open**) opens the first of the selected files in the viewer, which then moves only among them. The **Slideshow** also shows only those (the photos and videos among them), starting from the first.
 - **Rename** works on one item at a time: with several selected it is greyed out.

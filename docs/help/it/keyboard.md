@@ -65,8 +65,8 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
-| **Ctrl + Maiusc + C** | Togli i file selezionati dalla copia o dal taglio (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
-| Esc | Chiude la casella delle lettere, poi il filtro, poi toglie tutto dalla copia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
+| **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
+| Esc | Chiude la casella delle lettere, poi il filtro, poi non copia più niente (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
 | **Ctrl + Maiusc + N** | Nuova cartella |
@@ -199,7 +199,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 |---|---|
 | Tab, **Maiusc + Tab** | Passano tra i pulsanti delle barre, degli strumenti e l'immagine; sul cursore dello zoom ← e → cambiano lo zoom |
 | V | Seleziona |
-| M | Selezione (una parte dell'immagine) |
+| M | Zona (una parte dell'immagine) |
 | A, L, P | Freccia, Linea, Mano libera |
 | R, E | Rettangolo, Ellisse |
 | H, S | Evidenziatore, Riflettore |
@@ -213,9 +213,9 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Canc | Elimina l'oggetto selezionato |
 | **Ctrl + Z** | Annulla |
 | **Ctrl + Y**, **Ctrl + Maiusc + Z** | Ripeti |
-| **Ctrl + C** | Copia il risultato (con Selezione, la parte scelta) |
-| **Ctrl + X** | Con Selezione: taglia la parte |
-| **Ctrl + V** | Incolla come oggetto la parte tagliata o copiata con Selezione, o un'immagine copiata in un altro programma |
+| **Ctrl + C** | Copia il risultato (con Zona, la parte scelta) |
+| **Ctrl + X** | Con Zona: taglia la parte |
+| **Ctrl + V** | Incolla come oggetto la parte tagliata o copiata con Zona, o un'immagine copiata in un altro programma |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota a destra, a sinistra |
 | **Ctrl + Alt + I** | Ridimensiona l'immagine (vedi [Modificare un'immagine](editor.md)) |
 | **Maiusc + rotellina** | Con Ruota e ritaglia: ruota di 0,1° |

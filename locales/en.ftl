@@ -221,24 +221,24 @@ menu-cut = Cut
 menu-paste = Paste
 menu-paste-into = Paste into this folder
 menu-take-out-file = { $cut ->
-    [yes] Take this file out of the cut
-   *[no] Take this file out of the copy
+    [yes] Don't cut this file any more
+   *[no] Don't copy this file any more
 }
 menu-take-out-folder = { $cut ->
-    [yes] Take this folder out of the cut
-   *[no] Take this folder out of the copy
+    [yes] Don't cut this folder any more
+   *[no] Don't copy this folder any more
 }
 menu-take-out-n = { $cut ->
-    [yes] Take the { $n } selected out of the cut
-   *[no] Take the { $n } selected out of the copy
+    [yes] Don't cut the { $n } selected any more
+   *[no] Don't copy the { $n } selected any more
 }
 menu-take-out-chosen = { $cut ->
-    [yes] Take the selected out of the cut
-   *[no] Take the selected out of the copy
+    [yes] Don't cut the selected any more
+   *[no] Don't copy the selected any more
 }
 menu-take-out-all = { $cut ->
-    [yes] Take everything out of the cut
-   *[no] Take everything out of the copy
+    [yes] Don't cut anything any more
+   *[no] Don't copy anything any more
 }
 key-copy = Ctrl + C
 key-cut = Ctrl + X
@@ -643,12 +643,12 @@ status-copied = { $n } copied: Ctrl + V to paste
 device-unplugged = Device unplugged: { $name }. The home folder is open now.
 status-cut = { $n } cut: Ctrl + V to move
 status-taken-out = { $cut ->
-    [yes] Taken out of the cut: { $n }
-   *[no] Taken out of the copy: { $n }
+    [yes] No longer cut: { $n }
+   *[no] No longer copied: { $n }
 }
 status-clip-from = { $cut ->
-    [yes] From: { $dir }. Right-click a file to take it out of the cut
-   *[no] From: { $dir }. Right-click a file to take it out of the copy
+    [yes] From: { $dir }. Right-click a file to stop cutting it
+   *[no] From: { $dir }. Right-click a file to stop copying it
 }
 status-temp-copy = A temporary copy made by Windows, not the original: use Save as… to keep the changes.
 status-taken-from-gvfs = The phone is now open in EyeCanSee. To open it in the file manager, close EyeCanSee.
@@ -1338,7 +1338,7 @@ model-export-beyond-why = { $n ->
    *[other] They have more triangles than EyeCanSee can open in that format.
 }
 hint-edit-select = Click: select an object | Drag: move it | Drag a corner or an end: resize (Shift keeps the proportions of a box; a pasted piece keeps them by itself, and Shift frees them) | Drag the round handle above the object: rotate it (Shift: 15° at a time) | Double click on a text or bubble: change its text | I, Shift + I: eyedropper, on an object with a colour | Del: delete | Esc: deselect the object, then close the editor
-hint-edit-marquee = Drag: choose a part | Shift + drag: a square | Ctrl + C: copy the part | Ctrl + X: cut it | Ctrl + V: paste as an object | Click or Esc: deselect the part (Esc again: close the editor)
+hint-edit-marquee = Drag: choose an area | Shift + drag: a square | Ctrl + C: copy the area | Ctrl + X: cut it | Ctrl + V: paste as an object | Click or Esc: deselect the area (Esc again: close the editor)
 hint-edit-arrow = Drag: draw | Drag the middle point: bend | Drag an end: move it | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-line = Drag: draw | Drag the middle point: bend | Drag an end: move it | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-pen = Drag: draw | Drag a corner: stretch | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
@@ -1353,12 +1353,12 @@ hint-edit-stamp = Click: put the stamp | Drag a corner: resize | Drag the round 
 hint-edit-lens = Drag: draw a magnifier | Shift + drag: a square or a circle | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-cover = Drag: cover | Shift + drag: a square | Drag a corner: resize (Shift: same proportions) | Drag the round handle: rotate (Shift: 15° at a time) | I, Shift + I: eyedropper on the image, on the screen | Alt + click: take a colour, the tool stays | Del: delete | Esc: deselect, then close the editor
 hint-edit-crop = Drag a side or corner: crop | Drag inside: move the crop | Drag outside: move the view | Shift + wheel: rotate by 0.1° | Double click: whole image in view | Enter: apply | Esc: close the editor
-hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop) | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the result, paste an image (with Selection: as above) | Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the bar and of the tools | F1: guide
+hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop) | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the result, paste an image (with Area: as above) | Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the bar and of the tools | F1: guide
 hint-grid-move = Arrows: move | Home, End: first, last | Enter: open | Backspace: parent folder | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices and the folders
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark or a device: open it
-hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then take everything out of the copy
+hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then stop copying everything
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
-hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: take the selected out of the copy | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
+hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
 hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
@@ -1758,25 +1758,25 @@ edit-props-selected-hint = The changes go to the selected object, and stay for t
 edit-border = Border:
 edit-fill = Fill:
 edit-fill-none = No fill
-edit-tool-marquee = Selection
-edit-tip-marquee = Drag on the image to choose a part; Ctrl + C copies it, Ctrl + X cuts it, Ctrl + V pastes it as an object.
-edit-copy-part = Copy the part
-edit-cut-part = Cut the part
+edit-tool-marquee = Area
+edit-tip-marquee = Drag on the image to choose an area; Ctrl + C copies it, Ctrl + X cuts it, Ctrl + V pastes it as an object.
+edit-copy-part = Copy the area
+edit-cut-part = Cut the area
 edit-paste-part = Paste
-edit-off-no-marquee = Choose a part first, dragging on the image.
-edit-off-no-clip = Nothing to paste: copy or cut a part first.
+edit-off-no-marquee = Choose an area first, dragging on the image.
+edit-off-no-clip = Nothing to paste: copy or cut an area first.
 edit-paste-none = There is no image on the clipboard.
 edit-paste-too-big = Not pasted: the image is { $w } × { $h } pixels, and the editor accepts at most { $max } per side and { $mp } megapixels in all.
 edit-crop-max = The crop cannot be larger: at most { $w } × { $h } pixels, and { $mp } megapixels in all.
 edit-copy-too-large = The copy is too large for other programs ({ $size }, at most 16 MB): it can be pasted only here, with Ctrl + V.
-edit-part-copied = Part copied: Ctrl + V pastes it as an object, also in another program.
+edit-part-copied = Area copied: Ctrl + V pastes it as an object, also in another program.
 edit-filters = Filters
 edit-tools-grip = Drag to move the tools; let go at the left edge to attach them again
 edit-tools-detach = Detach the tools
 edit-tools-attach = Attach the tools to the left edge
 edit-tools-no-room = There is no room to detach it: make the window bigger
-edit-filters-part = On the part chosen:
-edit-filters-whole = On the whole image (choose a part with Selection first for a piece only):
+edit-filters-part = On the area chosen:
+edit-filters-whole = On the whole image (for one area only, choose it first with Area):
 edit-filter-blur = Blur
 edit-filter-pixelate = Pixelate
 edit-filter-sharpen = Sharpen
@@ -2051,7 +2051,7 @@ status-modified = Changed, not saved
 status-saving = Saving…
 status-preparing = Preparing to save…
 edit-working-resize = Resizing the image…
-edit-working-copy = Copying the chosen part…
+edit-working-copy = Copying the chosen area…
 edit-working-paste = Preparing the pasted image…
 zoom-field-hint = Zoom: click to type a percentage, then Enter (Esc cancels)
 zoom-slider-hint = Zoom: drag to make the image larger or smaller
@@ -2626,8 +2626,8 @@ off-save-frame-wait = The frame can be saved once the video has opened in the vi
 off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = Cannot undo: the last copy or move involved a phone or a server.
 off-undo-busy = Wait for the copy, move or undo in progress to finish.
-off-clip-empty = There is nothing in the copy.
-off-clip-none-chosen = None of the selected files is in the copy.
+off-clip-empty = Nothing to take out: Copy or Cut first.
+off-clip-none-chosen = None of the selected files has been copied or cut.
 off-trash-clip = Items in the trash cannot be cut or copied: restore them first.
 off-trash-rename = Items in the trash cannot be renamed: restore them first.
 off-trash-change = A file in the trash cannot be changed or saved: restore it first.

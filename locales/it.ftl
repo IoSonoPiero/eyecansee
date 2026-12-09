@@ -220,24 +220,24 @@ menu-cut = Taglia
 menu-paste = Incolla
 menu-paste-into = Incolla in questa cartella
 menu-take-out-file = { $cut ->
-    [yes] Togli questo file dal taglio
-   *[no] Togli questo file dalla copia
+    [yes] Non tagliare più questo file
+   *[no] Non copiare più questo file
 }
 menu-take-out-folder = { $cut ->
-    [yes] Togli questa cartella dal taglio
-   *[no] Togli questa cartella dalla copia
+    [yes] Non tagliare più questa cartella
+   *[no] Non copiare più questa cartella
 }
 menu-take-out-n = { $cut ->
-    [yes] Togli i { $n } selezionati dal taglio
-   *[no] Togli i { $n } selezionati dalla copia
+    [yes] Non tagliare più i { $n } selezionati
+   *[no] Non copiare più i { $n } selezionati
 }
 menu-take-out-chosen = { $cut ->
-    [yes] Togli i selezionati dal taglio
-   *[no] Togli i selezionati dalla copia
+    [yes] Non tagliare più i selezionati
+   *[no] Non copiare più i selezionati
 }
 menu-take-out-all = { $cut ->
-    [yes] Togli tutto dal taglio
-   *[no] Togli tutto dalla copia
+    [yes] Non tagliare più niente
+   *[no] Non copiare più niente
 }
 key-copy = Ctrl + C
 key-cut = Ctrl + X
@@ -641,12 +641,12 @@ status-copied = { $n } copiati: Ctrl + V per incollare
 device-unplugged = Dispositivo scollegato: { $name }. Ora è aperta la cartella home.
 status-cut = { $n } tagliati: Ctrl + V per spostare
 status-taken-out = { $cut ->
-    [yes] Tolti dal taglio: { $n }
-   *[no] Tolti dalla copia: { $n }
+    [yes] Non più tagliati: { $n }
+   *[no] Non più copiati: { $n }
 }
 status-clip-from = { $cut ->
-    [yes] Da: { $dir }. Clic destro su un file per toglierlo dal taglio
-   *[no] Da: { $dir }. Clic destro su un file per toglierlo dalla copia
+    [yes] Da: { $dir }. Clic destro su un file per non tagliarlo più
+   *[no] Da: { $dir }. Clic destro su un file per non copiarlo più
 }
 status-temp-copy = Copia temporanea fatta da Windows, non l'originale: per tenere le modifiche usa Salva come…
 status-taken-from-gvfs = Il telefono ora è aperto in EyeCanSee. Per aprirlo nel file manager, chiudi EyeCanSee.
@@ -1366,12 +1366,12 @@ hint-edit-stamp = Clic: mette il timbro | Trascinare un angolo: ridimensiona | T
 hint-edit-lens = Trascinare: disegna una lente | Maiusc + trascinare: un quadrato o un cerchio | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-cover = Trascinare: copre | Maiusc + trascinare: un quadrato | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: sposta il ritaglio | Trascinare fuori: sposta la vista | Maiusc + rotellina: ruota di 0,1° | Doppio clic: tutta l'immagine in vista | Invio: applica | Esc: chiude l'editor
-hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della barra e degli strumenti | F1: guida
+hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Zona: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della barra e degli strumenti | F1: guida
 hint-grid-move = Frecce: sposta | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnalibri, i dispositivi e le cartelle
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un segnalibro o un dispositivo: lo apre
-hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi toglie tutto dalla copia
+hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi non copia più niente
 hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
-hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: toglie i selezionati dalla copia | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
+hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
 hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
@@ -1771,7 +1771,7 @@ edit-props-selected-hint = Le modifiche vanno all'oggetto selezionato, e restano
 edit-border = Bordo:
 edit-fill = Riempimento:
 edit-fill-none = Nessun riempimento
-edit-tool-marquee = Selezione
+edit-tool-marquee = Zona
 edit-tip-marquee = Trascina sull'immagine per scegliere una zona; Ctrl + C la copia, Ctrl + X la taglia, Ctrl + V la incolla come oggetto.
 edit-copy-part = Copia la zona
 edit-cut-part = Taglia la zona
@@ -1789,7 +1789,7 @@ edit-tools-detach = Stacca gli strumenti
 edit-tools-attach = Riattacca gli strumenti al bordo sinistro
 edit-tools-no-room = Non c'è posto per staccarlo: ingrandisci la finestra
 edit-filters-part = Sulla zona scelta:
-edit-filters-whole = Su tutta l'immagine (scegli prima una zona con Selezione per un pezzo solo):
+edit-filters-whole = Su tutta l'immagine (per una zona sola, sceglila prima con Zona):
 edit-filter-blur = Sfoca
 edit-filter-pixelate = Pixel grossi
 edit-filter-sharpen = Nitidezza
@@ -2639,8 +2639,8 @@ off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto
 off-undo-nothing = Nessuno spostamento o copia di file da annullare.
 off-undo-remote = Non si può annullare: l'ultima copia o l'ultimo spostamento riguardava un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
-off-clip-empty = Non c'è niente in copia.
-off-clip-none-chosen = Nessuno dei file selezionati è in copia.
+off-clip-empty = Niente da togliere: prima Copia o Taglia.
+off-clip-none-chosen = Nessuno dei file selezionati è stato copiato o tagliato.
 off-trash-clip = Gli elementi del cestino non si tagliano né si copiano: prima ripristinali.
 off-trash-rename = Gli elementi del cestino non si rinominano: prima ripristinali.
 off-trash-change = Un file del cestino non si modifica né si salva: prima ripristinalo.

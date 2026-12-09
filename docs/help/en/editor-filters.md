@@ -1,10 +1,10 @@
 # Filters
 
-The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column changes the look of the photo, on the whole image or on a part of it.
+The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column changes the look of the photo, on the whole image or on an area of it.
 
 ## Adding a filter
 
-1. To filter only a part, first choose it with ![Selection](icon://square-dashed) **Selection** (M). See [Selecting an area](editor-marquee.md). Without a part chosen, the filter applies to the whole image.
+1. To filter only an area, first choose it with ![Area](icon://square-dashed) **Area** (M). See [Selecting an area](editor-marquee.md). Without an area chosen, the filter applies to the whole image.
 2. Click ![Filters](icon://wand-sparkles) **Filters** and choose one. The top line of the menu says where it will be applied.
 3. The filter is applied at once and selected. Set its **Intensity** in the properties bar.
 4. Click **Done** (or press Esc, or click elsewhere) to leave it as it is.

@@ -27,7 +27,7 @@ Un'immagine che, letta tutta, chiederebbe più di metà della memoria del comput
 | Strumento | Tasto | Pagina |
 |---|---|---|
 | ![Seleziona](icon://mouse-pointer-2) Seleziona | V | questa pagina |
-| ![Selezione](icon://square-dashed) Selezione | M | [Selezionare un'area](editor-marquee.md) |
+| ![Zona](icon://square-dashed) Zona | M | [Selezionare un'area](editor-marquee.md) |
 | ![Freccia](icon://move-up-right) Freccia | A | [Linee e frecce](editor-lines.md) |
 | ![Linea](icon://slash) Linea | L | [Linee e frecce](editor-lines.md) |
 | ![Mano libera](icon://pencil) Mano libera | P | [Penna, evidenziatore e forme](editor-draw.md) |
@@ -99,7 +99,7 @@ Da sapere:
 
 Il pulsante **Tasti** nella barra di stato elenca i tasti e i movimenti del mouse dello strumento in uso. Passaci sopra per vedere l'elenco, o fai clic per tenerlo aperto.
 
-- **Ctrl + C** (o ![Copia](icon://copy) **Copia**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Selezione copia solo la zona scelta.
+- **Ctrl + C** (o ![Copia](icon://copy) **Copia**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Zona copia solo la zona scelta.
 - **Ctrl + R** e **Ctrl + Maiusc + R** girano l'immagine di un quarto a destra o a sinistra.
 - **Ctrl + Alt + I** apre Ridimensiona.
 - **Esc** fa una cosa alla volta: ferma il contagocce o un trascinamento (ciò che il trascinamento ha fatto torna com'era: l'oggetto dov'era, la vista com'era; ciò che hai fatto prima resta), finisce il testo che stai scrivendo, toglie la selezione dalla zona o dall'oggetto. Quando non c'è più niente da fermare, chiude la pagina.

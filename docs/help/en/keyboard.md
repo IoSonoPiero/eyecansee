@@ -65,8 +65,8 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
-| **Ctrl + Shift + C** | Take the selected files out of the copy or the cut (see [Copying and moving](copy-move.md), "Correcting the copy") |
-| Esc | Closes the box of the letters, then the filter, then takes everything out of the copy (see [Copying and moving](copy-move.md), "Correcting the copy") |
+| **Ctrl + Shift + C** | Stop copying or cutting the selected files (see [Copying and moving](copy-move.md), "Correcting the copy") |
+| Esc | Closes the box of the letters, then the filter, then stops copying everything (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | **Ctrl + Z** | Undo the last move or copy of files (see [Copying and moving](copy-move.md)) |
 | F2 | Rename (see [Renaming and new folders](rename.md)) |
 | **Ctrl + Shift + N** | New folder |
@@ -199,7 +199,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 |---|---|
 | Tab, **Shift + Tab** | Go through the buttons of the bars, of the tools and the image; on the zoom slider ← and → change the zoom |
 | V | Select |
-| M | Selection (a part of the image) |
+| M | Area (a part of the image) |
 | A, L, P | Arrow, Line, Freehand |
 | R, E | Rectangle, Ellipse |
 | H, S | Highlighter, Spotlight |
@@ -213,9 +213,9 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Del | Delete the selected object |
 | **Ctrl + Z** | Undo |
 | **Ctrl + Y**, **Ctrl + Shift + Z** | Redo |
-| **Ctrl + C** | Copy the result (with Selection, the part chosen) |
-| **Ctrl + X** | With Selection: cut the part |
-| **Ctrl + V** | Paste the part cut or copied with Selection, or an image copied in another program, as an object |
+| **Ctrl + C** | Copy the result (with Area, the area chosen) |
+| **Ctrl + X** | With Area: cut the area |
+| **Ctrl + V** | Paste the area cut or copied with Area, or an image copied in another program, as an object |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn right, left |
 | **Ctrl + Alt + I** | Resize the image (see [Editing an image](editor.md)) |
 | **Shift + wheel** | With Rotate and crop: turn by 0.1° |

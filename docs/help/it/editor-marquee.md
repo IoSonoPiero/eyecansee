@@ -1,10 +1,10 @@
 # Selezionare un'area
 
-![Selezione](icon://square-dashed) **Selezione** (M) sceglie una parte dell'immagine, per copiarla, tagliarla, incollarla di nuovo come oggetto o limitare un filtro a quella parte.
+![Zona](icon://square-dashed) **Zona** (M) sceglie una parte dell'immagine, per copiarla, tagliarla, incollarla di nuovo come oggetto o limitare un filtro a quella parte.
 
 ## Scegliere una zona
 
-1. Scegli ![Selezione](icon://square-dashed) **Selezione** (M).
+1. Scegli ![Zona](icon://square-dashed) **Zona** (M).
 2. Trascina sull'immagine. Tieni premuto Maiusc per un quadrato.
 3. Un contorno tratteggiato mostra la zona scelta. I suoi lati seguono i bordi dei pixel dell'immagine, così una copia ha i pixel come sono.
 
