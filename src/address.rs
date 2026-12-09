@@ -293,7 +293,10 @@ impl App {
                     self.open_address = Some(f);
                 }
             },
-            None => self.open_source(ctx, &address),
+            None => {
+                self.choose_share(&address);
+                self.open_source(ctx, &address);
+            }
         }
     }
 

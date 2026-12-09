@@ -192,6 +192,9 @@ impl App {
     /// Windows is said so in the status bar (issue #47). Turns not saved in the viewer are asked
     /// about first, as by `open_source`.
     pub(crate) fn open_outside(&mut self, ctx: &egui::Context, address: &str) {
+        // Chosen by the user (a file opened from File Explorer, say): its share comes back to the
+        // Network block if removed (R4 of 9/12).
+        self.choose_share(address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Outside(address.to_string())) {
             return;
         }

@@ -176,9 +176,35 @@ pub fn remember(recent: &mut Vec<String>, share: &str) -> bool {
     true
 }
 
-/// "Remove from the list".
-pub fn forget(recent: &mut Vec<String>, share: &str) {
+/// "Remove from the list": out of `recent`, and among the `removed` ones (`may_remember`).
+pub fn forget(recent: &mut Vec<String>, removed: &mut Vec<String>, share: &str) {
     recent.retain(|s| !same(s, share));
+    if !removed.iter().any(|s| same(s, share)) {
+        removed.push(share.to_string());
+    }
+}
+
+/// Whether `share`, just opened, may go among the recent ones: not if the user removed it from
+/// the list (`removed`), unless they opened it now from its own address (`chosen`: the share of
+/// what they typed or picked, `chosen_share`); then it is no longer one of the removed ones.
+/// A removed share came back at the start ("remember location") and through a drive letter
+/// mapped to it (R4 of 9/12, Piero's choice A).
+pub fn may_remember(removed: &mut Vec<String>, share: &str, chosen: Option<&str>) -> bool {
+    if !removed.iter().any(|s| same(s, share)) {
+        return true;
+    }
+    if !chosen.is_some_and(|c| same(c, share)) {
+        return false;
+    }
+    removed.retain(|s| !same(s, share));
+    true
+}
+
+/// The share of an address the user opens by its own address (address bar, Open location, a
+/// bookmark, a row of the panel): `\\nas\Media\Films`, also typed `//nas/Media/Films`. Not a
+/// drive letter's (`Z:\`), not a link's.
+pub fn chosen_share(address: &str) -> Option<String> {
+    share_of(&address.trim().replace('/', "\\"))
 }
 
 /// The recent shares the panel shows: not those of a mapped drive in `mounted`, already there
@@ -399,7 +425,10 @@ mod tests {
         assert_eq!(recent.len(), RECENT_MAX);
         assert_eq!(recent[0], r"\\box\share11");
         assert!(!recent.iter().any(|r| r.contains("nas")), "the oldest go: {recent:?}");
-        forget(&mut recent, r"\\BOX\Share11");
+        let mut removed = Vec::new();
+        forget(&mut recent, &mut removed, r"\\BOX\Share11");
+        forget(&mut recent, &mut removed, r"\\box\share11");
+        assert_eq!(removed, [r"\\BOX\Share11"], "removed once");
         assert_eq!(recent[0], r"\\box\share10");
         assert_eq!(recent.len(), RECENT_MAX - 1);
         let mapped = [Share { name: drive_name('Z', Some(r"\\Box\Share10")), path: r"Z:\".into(), unc: Some(r"\\Box\Share10".into()) }];
@@ -408,6 +437,26 @@ mod tests {
         assert_eq!(shown[0], r"\\box\share9");
         let many: Vec<String> = (0..15).map(|i| format!(r"\\x\{i}")).collect();
         assert_eq!(recent_shown(&many, &[]).len(), RECENT_MAX);
+    }
+
+    /// R4 of 9/12 (Piero's choice A): a share removed from the list is not remembered again by an
+    /// open that is not from its own address (the start, a drive letter, a link: `chosen` none or
+    /// another share); opened from its own address it is, and is no longer a removed one.
+    #[test]
+    fn a_removed_share_comes_back_only_from_its_address() {
+        let foto = r"\\nas-prova\foto";
+        let mut removed = vec![foto.to_string()];
+        assert!(may_remember(&mut removed, r"\\nas-prova\media", None), "one never removed");
+        assert!(!may_remember(&mut removed, foto, None), "the start, a drive letter");
+        assert!(!may_remember(&mut removed, foto, Some(r"\\nas-prova\media")), "another share chosen");
+        assert_eq!(removed, [foto]);
+        assert!(may_remember(&mut removed, foto, Some(r"\\NAS-PROVA\Foto")), "its own address");
+        assert!(removed.is_empty());
+        assert_eq!(chosen_share(r" \\nas-prova\foto\Film "), Some(foto.to_string()));
+        assert_eq!(chosen_share("//nas-prova/foto/Film"), Some(foto.to_string()));
+        for address in [r"Z:\Film", r"C:\NAS", "sftp://nas-prova/foto", "/mnt/nas-prova"] {
+            assert_eq!(chosen_share(address), None, "{address}");
+        }
     }
 
     /// #429: a mapped drive named as File Explorer names it.

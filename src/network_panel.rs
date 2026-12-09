@@ -97,11 +97,31 @@ impl App {
     /// itself: `network::to_remember`), the share goes first among the recent ones.
     pub(crate) fn remember_share(&mut self, address: &str, source: &crate::source::Source) {
         let root = source.op.local_file("").map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
-        let Some(share) = network::to_remember(address.trim(), &source.base, &root) else { return };
-        if self.change_recent(|recent| network::remember(recent, &share)) {
+        self.remember_opened(address, &source.base, &root);
+    }
+
+    /// `remember_share` of an address opened, its source's `base` and `root`. A share the user
+    /// removed from the list stays out, unless opened now from its own address (`choose_share`,
+    /// R4 of 9/12).
+    pub(crate) fn remember_opened(&mut self, address: &str, base: &str, root: &str) {
+        let chosen = self.network_chosen.take();
+        let Some(share) = network::to_remember(address.trim(), base, root) else { return };
+        let removed = self.settings.network_removed.len();
+        if !network::may_remember(&mut self.settings.network_removed, &share, chosen.as_deref()) {
+            log!("network: {share:?} removed from the list, not remembered");
+            return;
+        }
+        let back = removed != self.settings.network_removed.len();
+        if self.change_recent(|recent| network::remember(recent, &share)) || back {
             log!("network: {share:?} remembered");
             self.settings.save();
         }
+    }
+
+    /// The user opens `address` by its own address (address bar, Open location, a bookmark, a row
+    /// of the panel): its share, if removed from the list, comes back (`remember_opened`).
+    pub(crate) fn choose_share(&mut self, address: &str) {
+        self.network_chosen = network::chosen_share(address);
     }
 
     /// The recent shares changed by `change` (whether it changed them), the keyboard staying on
@@ -164,10 +184,12 @@ impl App {
         ui.separator();
         if let Some(share) = forget {
             log!("network: {share:?} forgotten");
+            let mut gone = std::mem::take(&mut self.settings.network_removed);
             self.change_recent(|recent| {
-                network::forget(recent, &share);
+                network::forget(recent, &mut gone, &share);
                 true
             });
+            self.settings.network_removed = gone;
             self.settings.save();
         }
         if let Some(path) = open {
@@ -183,6 +205,7 @@ impl App {
         if self.base == "/" && path.starts_with('/') {
             self.set_dir(path.trim_start_matches('/').to_string());
         } else {
+            self.choose_share(path);
             self.open_source(ctx, path);
         }
     }
@@ -309,6 +332,64 @@ mod tests {
         let item = at(&h, &forget);
         h.click(item);
         assert_eq!(h.app.settings.network_recent, [r"\\nas-prova\nuova", media]);
+        assert_eq!(h.app.settings.network_removed, [foto], "remembered as removed");
+    }
+
+    /// R4 of 9/12 (Piero's choice A): a share removed from the list does not come back at the
+    /// start ("remember location") nor through a drive letter mapped to it; it comes back when
+    /// opened from its own address: the address bar, a row of the panel, a bookmark, from outside
+    /// (command line, File Explorer). On Linux the
+    /// share is not there: the open fails, and what it remembers is given by hand, as Windows
+    /// would give it (`remember_opened`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_removed_share_comes_back_only_from_its_address() {
+        if own_folder("network_panel::tests::a_removed_share_comes_back_only_from_its_address") {
+            return;
+        }
+        let (mut h, _) = with_shares("net-panel-removed");
+        let (foto, film, root) = (r"\\nas-prova\foto", r"\\nas-prova\foto\Film", r"\\?\UNC\nas-prova\foto\");
+        let removed = |h: &mut Harness| {
+            h.app.settings.network_recent.clear();
+            h.app.settings.network_removed = vec![foto.into()];
+        };
+        let opened = |h: &mut Harness, address: &str, base: &str| {
+            h.app.remember_opened(address, base, root);
+            h.app.settings.network_recent.iter().any(|r| r == foto)
+        };
+        let typed = |h: &mut Harness, address: &str| {
+            h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+            h.app.address.clear();
+            h.frame(Vec::new());
+            h.frame(vec![egui::Event::Text(address.to_string())]);
+            h.key(Key::Enter);
+        };
+        removed(&mut h);
+        assert!(!opened(&mut h, film, r"\\nas-prova\foto\"), "at the start, nothing chosen");
+        typed(&mut h, r"Z:\Film");
+        assert!(!opened(&mut h, r"Z:\Film", r"Z:\"), "through Z:, typed in the address bar");
+        assert_eq!(h.app.settings.network_removed, [foto]);
+        typed(&mut h, film);
+        assert!(opened(&mut h, film, r"\\nas-prova\foto\"), "its address typed in the address bar");
+        assert!(h.app.settings.network_removed.is_empty(), "no longer a removed one");
+        // A row of the panel (still among the recent ones of another window).
+        removed(&mut h);
+        h.app.settings.network_recent = vec![foto.into()];
+        h.frame(Vec::new());
+        h.app.focus = Focus::Network(2);
+        h.key(Key::Enter);
+        assert!(opened(&mut h, foto, r"\\nas-prova\foto\"), "a row of the panel");
+        assert!(h.app.settings.network_removed.is_empty());
+        // A bookmark: on Linux not there, said in a message, its share chosen all the same.
+        removed(&mut h);
+        h.app.settings.bookmarks.push(crate::bookmarks::Bookmark { name: String::new(), address: film.into() });
+        h.app.open_bookmark(&h.ctx.clone(), h.app.settings.bookmarks.len() - 1);
+        assert!(opened(&mut h, film, r"\\nas-prova\foto\"), "a bookmark");
+        // From outside: the command line, a file opened from File Explorer.
+        removed(&mut h);
+        h.app.notice = None;
+        h.app.open_outside(&h.ctx.clone(), film);
+        assert!(opened(&mut h, film, r"\\nas-prova\foto\"), "from outside");
     }
 
     /// The row of `before` found in `after` by what it opens, capitals or not.

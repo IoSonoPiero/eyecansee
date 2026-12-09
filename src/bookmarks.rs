@@ -236,6 +236,9 @@ impl App {
     /// connected is said in a message, and the bookmark stays.
     pub(crate) fn open_bookmark(&mut self, ctx: &egui::Context, i: usize) {
         let Some(b) = self.settings.bookmarks.get(i).cloned() else { return };
+        // Its share comes back to the Network block if removed (R4 of 9/12), also after a
+        // question first.
+        self.choose_share(&b.address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Bookmark(i)) {
             return;
         }

@@ -145,6 +145,7 @@ impl App {
             devices: devices::scan(),
             network: Vec::new(),
             scroll_to_share: false,
+            network_chosen: None,
             options: false,
             options_tab: OptTab::General,
             addons_tab: Default::default(),

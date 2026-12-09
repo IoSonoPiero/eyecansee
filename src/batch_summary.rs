@@ -235,6 +235,8 @@ impl App {
 
     /// The thumbnails of the destination, after asking about turns not saved in the viewer.
     pub(crate) fn open_folder_after_batch(&mut self, ctx: &egui::Context, address: String) {
+        // The destination the user chose: its share comes back if removed (R4 of 9/12).
+        self.choose_share(&address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(address.clone())) {
             return;
         }
