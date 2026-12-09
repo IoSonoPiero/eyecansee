@@ -75,8 +75,8 @@ pub(crate) struct NetworkReread {
     asked: Option<Instant>,
     next: Option<Instant>,
     took: Duration,
-    /// The listing on its way is the timed reading's, or the one of coming back to the folder:
-    /// if it cannot reach the share, the grid stays (`App::network_listed`).
+    /// The listing on its way is the timed reading's, the one of coming back to the folder, or
+    /// the watcher's: if it cannot reach the share, the grid stays (`App::network_listed`).
     quiet: bool,
     /// The last reading reached the share (`soon`, `App::ask_failed_again`).
     reached: bool,
@@ -104,6 +104,13 @@ impl NetworkReread {
     pub(crate) fn missed(&mut self, now: Instant) {
         (self.asked, self.quiet, self.reached) = (None, false, false);
         self.next = Some(now + network_wait(self.took));
+    }
+
+    /// The watcher asked a listing of the folder (`App::reread_changed`): as the timed reading's,
+    /// if it cannot reach the share, the grid stays. On Windows a share removed tells the watcher
+    /// at once (winvm, 9/12: 0.19 s), and its listing, "not found", emptied the grid.
+    pub(crate) fn watcher_reading(&mut self) {
+        self.quiet = true;
     }
 
     /// A read found a file of the folder gone (`App::notice_gone`): its turn comes at `now`, unless
@@ -225,8 +232,8 @@ impl App {
     }
 
     /// A listing `r` of `dir` arrived: if it is the open folder of a network share, its next
-    /// reading is set from it. `true` when it is dropped: the timed reading, or the one of coming
-    /// back, did not reach the share (an error, or the folder not found: on Windows
+    /// reading is set from it. `true` when it is dropped: the timed reading, the one of coming
+    /// back, or the watcher's, did not reach the share (an error, or the folder not found: on Windows
     /// ERROR_BAD_NETPATH is NotFound, which `local_items` reads as empty), and the grid read
     /// before stays, the viewer too, until the next turn (Piero, 9/12). F5 and a first opening
     /// show what came, as before.
@@ -260,7 +267,8 @@ impl App {
         log!("network folder {:?} reached again: {} thumbnails failed asked again", self.dir, failed.len());
     }
 
-    /// Reads the open folder again after a change on disk, once the events have calmed down.
+    /// Reads the open folder again after a change on disk, once the events have calmed down. On a
+    /// share of the network a reading that does not reach it keeps the grid (`watcher_reading`).
     pub(crate) fn reread_changed(&mut self, ctx: &egui::Context) {
         let Some(at) = self.changed_at else { return };
         let now = ctx.input(|i| i.time);
@@ -277,6 +285,9 @@ impl App {
         }
         self.changed_at = None;
         log!("changed on disk {:?}", self.dir);
+        if let Some(n) = &mut self.network_reread {
+            n.watcher_reading();
+        }
         self.relisting.insert(self.dir.clone());
         loader.list(self.dir.clone());
     }
@@ -541,8 +552,8 @@ mod tests {
         assert!(!again("ftp://me@nas.lan/", "photos/", false) && !again("mtp://Phone_X/", "DCIM/", false), "a server, a phone");
     }
 
-    /// A folder of this run with `files`, open as one of a network share; its watcher off: here
-    /// on this computer, its events would read it again without the timed reading's mark.
+    /// A folder of this run with `files`, open as one of a network share; its watcher off: its
+    /// events would read it again when they come, not when a test asks (`watcher_reading`).
     fn network_folder(name: &str, files: &[&str]) -> (crate::audit_family_1::Harness, std::path::PathBuf) {
         super::AS_NETWORK.set(true);
         let dir = crate::audit_family_1::folder(name, files);
@@ -661,6 +672,77 @@ mod tests {
         let (mut h, dir) = network_folder("nas-emptied", &["a.png"]);
         std::fs::remove_file(dir.join("a.png")).unwrap();
         timed_reading(&mut h);
+        assert!(h.app.files().is_empty(), "the file removed still in the grid");
+    }
+
+    /// The watcher's reading of the open folder (`reread_changed`), its events calmed down, back;
+    /// the timed reading an hour away before it (`far`), so that it is the watcher's that comes.
+    fn watcher_reading(h: &mut crate::audit_family_1::Harness) {
+        far(h);
+        h.app.changed_at = Some(0.0);
+        h.until(read_again, "the watcher's reading back");
+    }
+
+    /// Winvm, 9/12: a share removed (Remove-SmbShare) told the watcher at once, and its reading,
+    /// "not found", emptied the grid of the folder open, which the timed readings then kept
+    /// empty. Piero, 9/12: the watcher's reading keeps the grid and the viewer as the timed one,
+    /// and it is tried again at the next turn.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_not_found_at_a_watcher_reading_stays() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_not_found_at_a_watcher_reading_stays") {
+            return;
+        }
+        let (mut h, dir) = network_folder("nas-watch-gone", &["a.png"]);
+        h.app.viewing = Some(0);
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        watcher_reading(&mut h);
+        let kept = (h.app.files().len(), h.app.viewing);
+        std::fs::rename(&away, &dir).unwrap();
+        assert_eq!(kept, (1, Some(0)), "the grid or the viewer changed");
+        assert!(h.app.network_reread.as_ref().is_some_and(|n| !n.reached), "the share taken for reached");
+    }
+
+    /// A NAS that answers with an error at the watcher's reading: the grid stays, no error in its
+    /// place.
+    #[test]
+    #[cfg(unix)]
+    fn a_network_folder_failing_at_a_watcher_reading_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_failing_at_a_watcher_reading_stays") {
+            return;
+        }
+        /// The folder readable again at the end, also after a failure.
+        struct Unlocked(std::path::PathBuf);
+        impl Drop for Unlocked {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let (mut h, dir) = network_folder("nas-watch-failing", &["a.png"]);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _unlocked = Unlocked(dir.clone());
+        // As root the folder is read all the same: nothing to try.
+        if std::fs::read_dir(&dir).is_ok() {
+            return;
+        }
+        watcher_reading(&mut h);
+        assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.len() == 1), "the grid not kept");
+    }
+
+    /// A folder of a NAS really emptied by another computer, the share answering: the watcher's
+    /// reading empties the grid, as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_network_folder_emptied_empties_at_a_watcher_reading() {
+        if crate::audit_family_1::own_folder("watch::tests::a_network_folder_emptied_empties_at_a_watcher_reading") {
+            return;
+        }
+        let (mut h, dir) = network_folder("nas-watch-emptied", &["a.png"]);
+        std::fs::remove_file(dir.join("a.png")).unwrap();
+        watcher_reading(&mut h);
         assert!(h.app.files().is_empty(), "the file removed still in the grid");
     }
 

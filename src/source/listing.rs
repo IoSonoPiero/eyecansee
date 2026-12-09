@@ -90,7 +90,7 @@ pub struct Listing {
     pub kinds: std::sync::OnceLock<Kinds>,
     /// The folder was not found, or is not a folder (`local::list`): read as empty. A share of the
     /// network that cannot be reached gives it too (on Windows ERROR_BAD_NETPATH is io's
-    /// NotFound), so its timed reading keeps the grid (`App::network_listed`).
+    /// NotFound), so its timed reading, or the watcher's, keeps the grid (`App::network_listed`).
     pub missing: bool,
 }
 
