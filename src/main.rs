@@ -207,7 +207,6 @@ mod phone_copy_window;
 mod phone_left;
 mod pano;
 mod pano_view;
-#[cfg(feature = "pdf")]
 mod password_form;
 #[cfg(feature = "pdf")]
 mod pdf;

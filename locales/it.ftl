@@ -2228,7 +2228,7 @@ srv-edit = Modifica…
 # Sotto il campo delle finestre che chiedono una password (un PDF, i server salvati): quanto dura.
 password-note = EyeCanSee la ricorda solo finché non lo chiudi.
 vault-unlock-title = Server salvati
-vault-unlock-text = I server salvati sono cifrati con la password principale. Scrivila per usarli fino alla chiusura di EyeCanSee.
+vault-unlock-text = Sono cifrati con la password principale. Scrivila per usarli.
 vault-unlock = Sblocca
 vault-unlock-row = Sblocca i server salvati…
 vault-wrong = Password sbagliata.

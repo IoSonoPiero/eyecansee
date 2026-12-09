@@ -249,7 +249,6 @@ pub enum Line {
     #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
     Pages,
     /// The password typed shown or hidden, in the windows that ask one (`password_form`).
-    #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
     Eye,
 }
 

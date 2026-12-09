@@ -128,6 +128,14 @@ pub(crate) fn changed_in_another_window(password: &str) {
     Files { plain: path(), vault: vault_path(), key: &key }.set_password(password).unwrap();
 }
 
+/// The pictures (`shots`, `master <password>`): the servers encrypted with `password`, then locked as
+/// at the start of a session, so that the window that asks it opens.
+#[cfg(feature = "shots")]
+pub(crate) fn locked_with(password: &str) {
+    set_password(password).unwrap_or_else(|e| panic!("shots: master password: {e}"));
+    *KEY.lock().unwrap() = None;
+}
+
 /// The master password to ask before a saved server is used: locked, or changed in another window
 /// and this window's key no longer opens the file (#130; `load_now` lets the key go). Not for a
 /// plain file that cannot be read: there is no master password to ask then. First, `servers.vault`

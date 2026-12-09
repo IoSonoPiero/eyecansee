@@ -39,6 +39,8 @@ enum Step {
     /// What EyeCanSee did with a copy left to the phone (`phone_left`), said as after a real one:
     /// removed (`true`) or cut short, at this path of the phone.
     PhoneLeft(bool, String),
+    /// The saved servers encrypted with this master password and locked (`servers::locked_with`).
+    Master(String),
     /// Picture name and the part taken, in points (`None` = the whole window).
     Shot(String, Option<Rect>, Option<u32>),
     End,
@@ -117,7 +119,7 @@ fn parse(text: &str, name: &str) -> Vec<(f64, Step)> {
 /// One line: `key <name>` (egui's names: `Escape`, `Plus`, `E`, `F1`…), `key <mods> <name>`
 /// (`ctrl`, `shift`, `ctrl+shift`), `type <text>`, `move <x> <y> [seconds]`, `down`, `up`,
 /// `click <x> <y>`, `dclick <x> <y>`, `rclick <x> <y>` (the right button), `drag <x> <y> <x2> <y2> [seconds]`, `mods <mods>`,
-/// `wheel <points>`, `select|open|mark <end of a name>`, `act <action>` (`action`),
+/// `wheel <points>`, `select|open|mark <end of a name>`, `act <action>` (`action`), `master <password>`,
 /// `phone-left removed|cut <path of the phone>`, `shot [name] [x y w h]`, `end`.
 fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name: &str, width: Option<u32>) {
     let arg = rest.split_once(char::is_whitespace).map_or("", |(_, r)| r.trim()).to_string();
@@ -152,6 +154,7 @@ fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name
         "open" => push(0.0, Step::Open(arg)),
         "mark" => push(0.0, Step::Mark(arg)),
         "act" => push(0.0, Step::Act(arg)),
+        "master" => push(0.0, Step::Master(arg)),
         "date" => push(0.0, Step::Date(arg)),
         "phone-left" => {
             let (kind, path) = arg.split_once(char::is_whitespace).unwrap_or_else(|| panic!("shots: phone-left removed|cut <path>: {arg:?}"));
@@ -286,6 +289,7 @@ impl crate::App {
                 let t = if removed { crate::mtp::Tidied::Removed(path) } else { crate::mtp::Tidied::CutShort(path) };
                 let _ = self.tx.send(crate::loader::Msg::PhoneLeft(vec![t]));
             }
+            Step::Master(password) => crate::servers::locked_with(&password),
             Step::Shot(name, part, width) => shot(ctx, run, name, part, width),
             Step::End => run.end = true,
         }

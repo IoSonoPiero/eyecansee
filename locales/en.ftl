@@ -2215,7 +2215,7 @@ srv-edit = Edit…
 # Under the field of the windows that ask a password (a PDF, the saved servers): how long it lasts.
 password-note = EyeCanSee remembers it only until you close it.
 vault-unlock-title = Saved servers
-vault-unlock-text = The saved servers are encrypted with the master password. Type it to use them until EyeCanSee is closed.
+vault-unlock-text = They are encrypted with the master password. Type it to use them.
 vault-unlock = Unlock
 vault-unlock-row = Unlock the saved servers…
 vault-wrong = Wrong password.

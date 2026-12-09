@@ -2,9 +2,10 @@
 //! (the window `Unlock`), and set, changed or removed at the top of File > Server manager, with a
 //! strength meter and the password typed twice.
 
-use eframe::egui::{self, Color32, Key};
+use eframe::egui::{self, Color32};
 
 use crate::address::AddressForm;
+use crate::password_form::{Field, Said, Texts};
 use crate::{App, servers};
 
 /// What waits for the master password.
@@ -26,12 +27,15 @@ pub(crate) struct Unlock {
     password: String,
     wrong: Option<String>,
     then: Then,
-    first: bool,
+    /// The field takes the keyboard (`password_form`).
+    focus: bool,
+    /// The eye: the password typed shown.
+    shown: bool,
 }
 
 impl Unlock {
     pub(crate) fn new(then: Then) -> Self {
-        Unlock { password: String::new(), wrong: None, then, first: true }
+        Unlock { password: String::new(), wrong: None, then, focus: true, shown: false }
     }
 }
 
@@ -80,32 +84,18 @@ impl App {
             return;
         }
         let t = |id| self.i18n.t(id);
-        let id = "unlock";
-        let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
-        let mut answer = ctx.input(|i| if i.key_pressed(Key::Escape) || keys == Some(false) { Some(false) } else { None });
-        egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-            ui.set_width(420.0);
-            crate::theme::title(ui, t("vault-unlock-title"));
-            ui.label(t("vault-unlock-text"));
-            ui.add_space(6.0);
-            let field = ui.add(egui::TextEdit::singleline(&mut u.password).password(true).desired_width(f32::INFINITY));
-            if std::mem::take(&mut u.first) {
-                field.request_focus();
-            }
-            if let Some(e) = &u.wrong {
-                crate::error_bar::inline(ui, e);
-            }
-            ui.add_space(8.0);
-            let enter = keys == Some(true) || ui.input(|i| i.key_pressed(Key::Enter));
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!u.password.is_empty(), egui::Button::new(t("vault-unlock"))).clicked() || (enter && !u.password.is_empty()) {
-                    answer = Some(true);
-                }
-                if ui.button(t("delete-no")).clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
+        let keys = crate::confirm::answer(ctx, &mut self.key_answer, "unlock");
+        let texts = Texts {
+            title: t("vault-unlock-title"),
+            name: None,
+            text: t("vault-unlock-text"),
+            note: t("password-note"),
+            wrong: u.wrong.clone(),
+            open: t("vault-unlock"),
+            cancel: t("delete-no"),
+        };
+        let field = Field { typed: &mut u.password, shown: &mut u.shown, focus: &mut u.focus, busy: false };
+        let answer = crate::password_form::draw(ctx, "unlock", &texts, field, keys).map(|s| s == Said::Open);
         match answer {
             Some(true) => match servers::unlock(&u.password) {
                 Ok(()) => {
@@ -117,7 +107,7 @@ impl App {
                 Err(e) => {
                     u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.told_in("vault-unreadable", &e)));
                     u.password.clear();
-                    u.first = true;
+                    u.focus = true;
                     self.unlock = Some(u);
                 }
             },
