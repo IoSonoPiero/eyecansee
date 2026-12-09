@@ -1,7 +1,7 @@
 //! A folder of a share of the network waited for after a move (Up, a subfolder, F5, the tree, a
 //! bookmark, back to a folder): the grid turns until its listing comes, as while a place opens
-//! (`opening`), not the folder before nor an old listing of this one (P89 of 9/12: 45 s of the
-//! old grid under the new address, nothing said). With no answer within `GIVE_UP` EyeCanSee gives
+//! (`opening`), not the folder before (P89 of 9/12: 45 s of the old grid under the new address,
+//! nothing said); one seen before shows its old listing for `SHOW_AFTER` first. With no answer within `GIVE_UP` EyeCanSee gives
 //! up: the share out of reach said in the bar, and back to the folder it came from, as an opening
 //! that fails. The reading stuck is left to end on its own: its answer, late, goes to its folder's
 //! listing, not shown. A folder of this computer is not waited for.
@@ -16,6 +16,11 @@ use crate::source::{self, Listing};
 /// How long a share of the network is waited for, a folder's listing after a move or an opening
 /// (`opening`), before EyeCanSee gives up (Piero, 9/12: «20 secondi, non 10»).
 pub(crate) const GIVE_UP: Duration = Duration::from_secs(20);
+
+/// How long a folder of a share seen before shows its listing before, while read again after a
+/// move, before the grid turns over it (Piero, 9/12): the old list at once, the circle only if
+/// the new one has not come after a second. One never seen turns at once.
+pub(crate) const SHOW_AFTER: Duration = Duration::from_secs(1);
 
 /// The open folder, of a share, waited for (`App::wait_for`).
 pub(crate) struct Wait {
@@ -101,9 +106,12 @@ impl App {
         refused
     }
 
-    /// Whether the open folder is waited for: the grid turns (`grid_counts`).
+    /// Whether the open folder is waited for with the grid turning (`grid_counts`): at once with
+    /// no listing to show, after `SHOW_AFTER` over the one read before. Until then that one is
+    /// shown, its keys working.
     pub(crate) fn waiting(&self) -> bool {
-        self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == self.dir)
+        let old = self.listings.contains_key(&self.dir);
+        self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == self.dir && (!old || w.since.elapsed() >= SHOW_AFTER))
     }
 
     /// A listing of `dir` came: an answer, no longer waited for; what it shows goes as before
@@ -115,12 +123,12 @@ impl App {
     }
 
     /// Every frame: the folder waited for `GIVE_UP` is given up (`give_up`); a frame is asked for
-    /// then, also with the window left alone.
+    /// then, and at `SHOW_AFTER`, when the grid starts turning, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.network_folders.waiting else { return };
-        let left = left(w.since, Instant::now());
+        let (left, turn) = (left(w.since, Instant::now()), SHOW_AFTER.saturating_sub(w.since.elapsed()));
         if !left.is_zero() {
-            return ctx.request_repaint_after(left);
+            return ctx.request_repaint_after(if turn.is_zero() { left } else { turn });
         }
         if let Some(w) = self.network_folders.waiting.take() {
             self.give_up(w);
@@ -188,8 +196,9 @@ mod tests {
     }
 
     /// P89 (9/12): Up from a folder of a NAS out of reach showed the old grid of the folder above
-    /// under its address, for 45 s, nothing said. The grid turns while its listing is on its way,
-    /// the window free, and shows it once it comes.
+    /// under its address, for 45 s, nothing said. Piero, 9/12: the old grid at once, its keys
+    /// working; if the new listing has not come after `SHOW_AFTER`, the grid turns, the window
+    /// free, and shows it once it comes.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_move_on_a_share_turns_the_grid_until_its_listing() {
@@ -199,11 +208,15 @@ mod tests {
         let (mut h, top) = in_sub("nas-turns", true);
         let held = hold(&mut h);
         h.app.go_up();
+        h.app.focus = crate::Focus::Grid;
+        h.frame(Vec::new());
+        assert_eq!(h.app.dir, top, "not moved up");
+        assert!(drawn(&h, "a.png") && h.app.target().is_some_and(|t| t.ends_with("sub/")), "the old grid not shown at once, with its keys");
+        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::SHOW_AFTER;
         for _ in 0..3 {
             h.frame(Vec::new());
         }
-        assert_eq!(h.app.dir, top, "not moved up");
-        assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png"), "a grid drawn, not the grid turning");
+        assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png"), "a grid drawn after a second, not the grid turning");
         release(&mut h, held);
         h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the listing come");
         h.frame(Vec::new());
@@ -285,6 +298,7 @@ mod tests {
         h.app.clip(&ctx, Some(b), false);
         let held = hold(&mut h);
         h.app.go_up();
+        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::SHOW_AFTER;
         h.app.focus = crate::Focus::Grid;
         h.frame(Vec::new());
         assert!(h.app.cursor && h.app.target().is_none(), "the folder come up from, selected and not seen, still chosen");
