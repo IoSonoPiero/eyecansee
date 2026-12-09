@@ -180,8 +180,27 @@ thread_local! {
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The pixels of a picture of the viewer (egui's, with the colour multiplied by the alpha) as an
+/// image: a frame or page shown, printed (#385) or copied (#430), or an image pasted in the editor.
+pub fn unmultiplied(frame: &ColorImage) -> image::RgbaImage {
+    let [w, h] = frame.size;
+    let raw = frame.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    image::RgbaImage::from_raw(w as u32, h as u32, raw).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
+    /// A frame of the viewer back to its own colours: half transparent red stays red.
+    #[test]
+    fn frame_pixels_unmultiplied() {
+        let frame = super::ColorImage::new([2, 1], vec![eframe::egui::Color32::from_rgba_unmultiplied(200, 0, 0, 128), eframe::egui::Color32::from_rgb(1, 2, 3)]);
+        let px = super::unmultiplied(&frame);
+        assert_eq!(px.dimensions(), (2, 1));
+        let red = px.get_pixel(0, 0);
+        assert!(red[0] >= 198 && red[1] == 0 && red[3] == 128, "{red:?}");
+        assert_eq!(px.get_pixel(1, 0).0, [1, 2, 3, 255]);
+    }
+
     use super::*;
     use image::{Delay, Frame, ImageEncoder, Rgba, RgbaImage};
 

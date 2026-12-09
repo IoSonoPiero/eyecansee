@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, ColorImage};
-use image::{DynamicImage, RgbaImage};
+use image::DynamicImage;
 
 use super::sheets::{Counted, Part};
 use super::{Outcome, Picture, text};
@@ -368,7 +368,7 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
         }
     };
     let image = match &job.frame {
-        Some(frame) => DynamicImage::ImageRgba8(unmultiplied(frame)),
+        Some(frame) => DynamicImage::ImageRgba8(crate::frames::unmultiplied(frame)),
         None => match crate::decode::decode_full(&bytes, path) {
             Ok(image) => image,
             Err(e) => {
@@ -384,28 +384,8 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
     Some(Picture { pixels: image.into_rgba8(), density })
 }
 
-/// The pixels of a frame of the viewer (egui's, with the colour multiplied by the alpha) as an image.
-fn unmultiplied(frame: &ColorImage) -> RgbaImage {
-    let [w, h] = frame.size;
-    let raw = frame.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    RgbaImage::from_raw(w as u32, h as u32, raw).unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Color32;
-
-    /// A frame of the viewer back to its own colours: half transparent red stays red.
-    #[test]
-    fn frame_pixels_unmultiplied() {
-        let frame = super::ColorImage::new([2, 1], vec![Color32::from_rgba_unmultiplied(200, 0, 0, 128), Color32::from_rgb(1, 2, 3)]);
-        let px = super::unmultiplied(&frame);
-        assert_eq!(px.dimensions(), (2, 1));
-        let red = px.get_pixel(0, 0);
-        assert!(red[0] >= 198 && red[1] == 0 && red[3] == 128, "{red:?}");
-        assert_eq!(px.get_pixel(1, 0).0, [1, 2, 3, 255]);
-    }
-
     /// PST in the whole app, with the stand-in for the PDF engine: the PDF shown in the viewer
     /// prints its pages, counted already (its `Doc` taken from the viewer, nothing read again);
     /// in the grid the images and the PDFs chosen print, a video is left out, and the PDF is read

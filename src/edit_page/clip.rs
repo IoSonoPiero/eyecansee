@@ -211,8 +211,7 @@ fn patch_pixels(img: &ColorImage) -> Option<crate::edit::doc::Pixels> {
     if !crate::edit::resize::fits(img.size[0], img.size[1]) {
         return None;
     }
-    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, rgba).map(crate::edit::doc::Pixels::new)
+    Some(crate::edit::doc::Pixels::new(crate::frames::unmultiplied(img)))
 }
 
 impl super::Window {
