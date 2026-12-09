@@ -290,8 +290,42 @@ pub fn on_network(path: &Path) -> bool {
     if gvfs_device(&path.to_string_lossy()) {
         return false;
     }
-    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_in(&m, &real.to_string_lossy()))
+    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
+}
+
+/// Whether `path` leads to a share of the network, by the mount table `mounts`: its items followed
+/// one at a time, a link read (`read_link`) only on a file system of this computer; at the first
+/// item on a share, yes, without touching it. `canonicalize` walked the share too, and on one that
+/// did not answer failed (the folder lost its timed reading) or waited, the window still (D6 of 9/12).
+#[cfg_attr(windows, allow(dead_code))]
+fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> bool {
+    use std::path::{Component, PathBuf};
+    let mut todo: Vec<PathBuf> = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().rev().map(|c| PathBuf::from(c.as_os_str())).collect();
+    let mut real = PathBuf::from("/");
+    // As the kernel, which gives up after 40 links.
+    let mut links = 0;
+    while let Some(item) = todo.pop() {
+        match item.components().next() {
+            Some(Component::RootDir) => real = PathBuf::from("/"),
+            Some(Component::ParentDir) => _ = real.pop(),
+            Some(Component::Normal(name)) => {
+                let next = real.join(name);
+                if mount_kind(mounts, &next.to_string_lossy()).is_some_and(network_kind) {
+                    let full = todo.iter().rev().fold(next, |p, rest| p.join(rest));
+                    return !gvfs_device(&full.to_string_lossy());
+                }
+                match read_link(&next).filter(|_| links < 40) {
+                    Some(target) => {
+                        links += 1;
+                        todo.extend(target.components().rev().map(|c| PathBuf::from(c.as_os_str())));
+                    }
+                    None => real = next,
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Windows: a network drive, mapped to a letter or a path `\\server\share` (`GetDriveTypeW`, as
@@ -351,8 +385,8 @@ pub(crate) fn unc_root(root: &str) -> bool {
     verbatim_unc || (root.starts_with(r"\\") && !root.starts_with(r"\\?\") && !root.starts_with(r"\\.\"))
 }
 
-// On Windows only its test uses it.
-#[cfg_attr(windows, allow(dead_code))]
+// Its test only: a path already real (`network_through` follows the links).
+#[cfg(test)]
 fn network_in(mounts: &str, path: &str) -> bool {
     !gvfs_device(path) && mount_kind(mounts, path).is_some_and(network_kind)
 }
@@ -846,6 +880,34 @@ mod tests {
         }
         assert_eq!(unescape_mount("/mnt/Linux"), "/mnt/Linux");
         assert_eq!(unescape_udev("MY\\x20DISK\\x2020\\x2f07"), "MY DISK 20/07");
+    }
+
+    /// D6 (9/12): a share reached through a link of this computer (`~/NAS` → `/mnt/nas-prova`)
+    /// is of the network also when the share does not answer: `canonicalize` failed there (or
+    /// waited, the window still), and the folder lost its timed reading. The link is read on this
+    /// computer; the share itself is never touched (here it is not even there).
+    #[test]
+    #[cfg(not(windows))]
+    fn a_share_through_a_link_without_touching_it() {
+        let dir = std::env::temp_dir().join(format!("ecs-d6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let share = dir.join("mnt/nas-prova");
+        std::os::unix::fs::symlink(&share, dir.join("home/NAS")).unwrap();
+        std::os::unix::fs::symlink("../mnt/nas-prova/foto", dir.join("home/Foto")).unwrap();
+        let mounts = format!("/dev/nvme0n1p3 / btrfs rw 0 0\n//nas-prova/foto {} cifs rw 0 0\n", share.display());
+        let touched = std::cell::RefCell::new(Vec::new());
+        let read_link = |p: &Path| {
+            touched.borrow_mut().push(p.to_path_buf());
+            std::fs::read_link(p).ok()
+        };
+        for p in ["home/NAS/", "home/NAS/2026/a.jpg", "home/Foto", "home/./x/../NAS/2026", "mnt/nas-prova"] {
+            assert!(network_through(&mounts, &dir.join(p), read_link), "{p}");
+        }
+        assert!(!network_through(&mounts, &dir.join("home"), read_link));
+        assert!(!network_through(&mounts, &dir.join("mnt/nas-prova-2/a.jpg"), read_link));
+        assert!(touched.borrow().iter().all(|p| !p.starts_with(&share)), "the share touched: {:?}", touched.borrow());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
