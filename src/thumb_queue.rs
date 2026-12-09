@@ -37,6 +37,10 @@ pub(crate) struct ThumbQueue {
     /// Videos of this generation whose preview is being searched, by position in `files`: not
     /// taken again meanwhile when a new queue puts them back (Windows log of 9/12).
     previewing: HashSet<usize>,
+    /// A worker waits for a SLOW place for the slow videos (`idle`): only one, so a place asked
+    /// for by the viewer meanwhile is not put behind every worker of the folder. Kept by the
+    /// queues after it: it belongs to the worker, not to a queue.
+    slow_waiter: bool,
 }
 
 impl ThumbQueue {
@@ -52,7 +56,8 @@ impl ThumbQueue {
         let same = self.generation == generation;
         let asked = first || (same && self.asked);
         let previewing = if same { std::mem::take(&mut self.previewing) } else { HashSet::new() };
-        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false, asked, previewing };
+        let slow_waiter = self.slow_waiter;
+        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false, asked, previewing, slow_waiter };
     }
 
     /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
@@ -160,23 +165,40 @@ pub(crate) async fn thumb_worker(
 }
 
 /// No pictures left: the slow videos waiting, then a wait for a new queue; while slow videos
-/// still wait, also for a SLOW place, which another loader or the viewer may give back without
-/// waking anyone (audit of 9/12: a video waited until the grid rewrote the queue, forever if it
-/// did not). False if the window is closed.
+/// still wait, one worker also waits for a SLOW place, which another loader or the viewer may
+/// give back without waking anyone (audit of 9/12: a video waited until the grid rewrote the
+/// queue, forever if it did not). Only one: SLOW gives its places in order of asking, and the
+/// viewer's came after every worker (7 of 8 videos made before it). False if the window is closed.
 async fn idle(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, notified: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> bool {
     if !make_slow(op, base, queue, send, None).await {
         return false;
     }
-    if queue.lock().unwrap().slow.is_empty() {
+    let waiter = {
+        let mut q = queue.lock().unwrap();
+        let waiter = !q.slow.is_empty() && !q.slow_waiter;
+        q.slow_waiter |= waiter;
+        waiter
+    };
+    if !waiter {
         notified.await;
         return true;
     }
+    let _waiting = SlowWaiter(queue);
     tokio::select! {
         () = notified => true,
         place = SLOW.acquire() => match place {
             Ok(place) => make_slow(op, base, queue, send, Some(place)).await,
             Err(_) => true,
         },
+    }
+}
+
+/// The worker of `idle` waiting for a SLOW place: when it stops, another may.
+struct SlowWaiter<'a>(&'a Mutex<ThumbQueue>);
+
+impl Drop for SlowWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).slow_waiter = false;
     }
 }
 

@@ -1525,7 +1525,7 @@ mod tests {
         let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
         rt.block_on(dal.write("a.mp4", vec![0u8; 4096])).unwrap();
         let op = Store::Dal(dal);
-        let held = SLOW.try_acquire_many(2).expect("the SLOW places are free");
+        let held = rt.block_on(SLOW.acquire_many(2)).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
@@ -1546,5 +1546,37 @@ mod tests {
         }
         assert!(loaded.is_some(), "no thumbnail 40 s after the places were given back");
         println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
+    }
+
+    /// The viewer asks for a SLOW place while a folder's slow videos wait for one: it is not put
+    /// behind all of them. One worker of the folder waits for a place, the others for a new
+    /// queue; the viewer gets the next place but one.
+    #[test]
+    fn the_viewer_is_not_behind_every_slow_video() {
+        let _one = crate::video_read::SLOW_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let videos: Vec<File> = (0..8).map(|i| File { path: format!("{i}.mp4"), size: 4096, modified: String::new() }).collect();
+        for v in &videos {
+            rt.block_on(dal.write(&v.path, vec![0u8; 4096])).unwrap();
+        }
+        let held = rt.block_on(SLOW.acquire_many(2)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), Store::Dal(dal), "memory-viewer-place/".into(), tx, egui::Context::default());
+        let generation = loader.next_generation();
+        loader.set_thumb_queue(generation, (0..8).collect(), || videos.clone());
+        let start = std::time::Instant::now();
+        while loader.queue.lock().unwrap().slow.len() < 8 {
+            assert!(start.elapsed().as_secs() < 30, "the videos never waited for their turn");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let viewer = rt.spawn(SLOW.acquire());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(held);
+        let place = rt.block_on(viewer).unwrap().unwrap();
+        let before = rx.try_iter().filter(|m| matches!(m, Msg::Loaded { thumb: true, .. })).count();
+        drop(place);
+        assert!(before <= 2, "{before} of 8 slow videos made before the viewer's place");
     }
 }
