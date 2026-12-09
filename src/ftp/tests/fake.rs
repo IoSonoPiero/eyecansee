@@ -613,6 +613,25 @@ fn paced(command: &str, path: &str, rest: &mut u64, data: &mut Option<TcpListene
     Ok(true)
 }
 
+/// PASV: a passive connection opened, and its port told.
+fn passive(say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    say(&format!("227 Entering Passive Mode (127,0,0,1,{},{})", port >> 8, port & 255))?;
+    Ok(listener)
+}
+
+/// STOR `path`: the file received on the passive connection, kept in `Seen::stored`.
+fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, path: &str, seen: &Seen) -> std::io::Result<()> {
+    seen.stors.lock().unwrap().push(path.to_string());
+    say("150 send it")?;
+    let (mut from, _) = listener.accept()?;
+    let mut got = Vec::new();
+    std::io::Read::read_to_end(&mut from, &mut got)?;
+    seen.stored.lock().unwrap().insert(path.to_string(), got);
+    say("226 received")
+}
+
 fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     let mut out = control.try_clone()?;
     let rtt = seen.pace.lock().unwrap().map(|p| p.0);
@@ -638,12 +657,7 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "TYPE" | "NOOP" => say("200 fine")?,
             "PWD" => say("257 \"/\" is the current folder")?,
             "QUIT" => return say("221 bye"),
-            "PASV" => {
-                let listener = TcpListener::bind("127.0.0.1:0")?;
-                let port = listener.local_addr()?.port();
-                say(&format!("227 Entering Passive Mode (127,0,0,1,{},{})", port >> 8, port & 255))?;
-                data = Some(listener);
-            }
+            "PASV" => data = Some(passive(&mut say)?),
             "CWD" => say(if seen.folder(path).is_some() { "250 fine" } else { "550 no such folder" })?,
             c if special(c, path).is_some() => match (special(c, path), data.take()) {
                 (Some(send), Some(listener)) => send(&mut say, listener)?,
@@ -679,15 +693,7 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 _ => say("550 no such file")?,
             },
             "STOR" => match data.take() {
-                Some(listener) => {
-                    seen.stors.lock().unwrap().push(path.to_string());
-                    say("150 send it")?;
-                    let (mut from, _) = listener.accept()?;
-                    let mut got = Vec::new();
-                    std::io::Read::read_to_end(&mut from, &mut got)?;
-                    seen.stored.lock().unwrap().insert(path.to_string(), got);
-                    say("226 received")?
-                }
+                Some(listener) => receive(&mut say, listener, path, seen)?,
                 None => say("425 no data connection")?,
             },
             "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
