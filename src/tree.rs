@@ -21,6 +21,8 @@ pub(crate) enum Focus {
     Bookmarks(usize),
     /// Device highlighted in the Devices block (Enter opens it).
     Devices(usize),
+    /// Row highlighted in the Network block (Enter opens it, #429; `network_panel`).
+    Network(usize),
     Tree,
 }
 
@@ -70,7 +72,8 @@ impl App {
     /// External devices (if any) above the source's tree. The titles of the two blocks stay
     /// still: each block has its own scroll area.
     pub(crate) fn tree(&mut self, ui: &mut Ui) {
-        // A click on a bookmark or a device then corrects it to `Focus::Bookmarks` or `Focus::Devices`.
+        // A click on a bookmark, a device or a network folder then corrects it to `Focus::Bookmarks`,
+        // `Focus::Devices` or `Focus::Network`.
         if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
             self.focus = Focus::Tree;
         }
@@ -84,6 +87,7 @@ impl App {
             Focus::Tree => self.tree_keys(ui.ctx()),
             Focus::Bookmarks(i) => self.bookmark_panel_keys(ui.ctx(), i),
             Focus::Devices(i) => self.devices_keys(ui.ctx(), i),
+            Focus::Network(i) => self.network_keys(ui.ctx(), i),
             Focus::Grid => {}
         }
     }

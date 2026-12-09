@@ -80,7 +80,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 
 With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, dragging from the empty space of the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection), and dragging thumbnails onto a folder moves them on the same device and copies them onto another (held when letting go, **Ctrl** copies and **Shift** moves; **Esc** cancels). See [Selecting files](selection.md) and [Copying and moving](copy-move.md).
 
-## In the folder tree, the bookmarks and the devices
+## In the folder tree, the bookmarks, the devices and the network folders
 
 | Key | Action |
 |---|---|
@@ -89,11 +89,13 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
 | Tab | Leave the tree, whatever folder is selected: to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
-| **Shift + Tab** | Leave the tree, whatever folder is selected: to the last device, or without devices to the last bookmark (without either, to the last item of the grid) |
+| **Shift + Tab** | Leave the tree, whatever folder is selected: to the last network folder, or without network folders to the last device, or without devices to the last bookmark (without any of them, to the last item of the grid) |
 
-In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
+In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the network folders; without either, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
 
-In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last bookmark, or without bookmarks to the last item of the grid.
+In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the network folders (without them, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last bookmark, or without bookmarks to the last item of the grid.
+
+In the **Network** block: ↓ and ↑ change folder, **Enter** opens it, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last device (without devices, to the last bookmark, or without bookmarks to the last item of the grid).
 
 ## In the viewer: images
 

@@ -96,7 +96,7 @@ impl App {
     /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
     /// only while it is open and those of the panel on the left only while it has the keyboard.
     pub(crate) fn grid_key_lists(&self) -> Vec<&'static str> {
-        let left = matches!(self.focus, Focus::Tree | Focus::Bookmarks(_) | Focus::Devices(_));
+        let left = matches!(self.focus, Focus::Tree | Focus::Bookmarks(_) | Focus::Devices(_) | Focus::Network(_));
         grid_lists(left, self.names.jump.is_some())
     }
 

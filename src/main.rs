@@ -634,6 +634,9 @@ struct App {
     devices: Vec<devices::Device>,
     /// The shares of the network this computer reaches now (`network`, #429).
     network: Vec<network::Share>,
+    /// The row of the Network block with the keyboard was changed from the keyboard: scrolled into
+    /// view, as `scroll_to_device`.
+    scroll_to_share: bool,
     /// The tree must open down to the current folder (after every folder change).
     reveal: bool,
     /// Options window open, and its tab.

@@ -80,7 +80,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 
 Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, trascinando dallo spazio vuoto della griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione), e trascinando miniature su una cartella le si sposta sullo stesso dispositivo e le si copia su un altro (premuti quando si lascia, **Ctrl** copia e **Maiusc** sposta; **Esc** annulla). Vedi [Selezionare i file](selection.md) e [Copiare e spostare](copy-move.md).
 
-## Nell'albero delle cartelle, nei segnalibri e nei dispositivi
+## Nell'albero delle cartelle, nei segnalibri, nei dispositivi e nelle cartelle di rete
 
 | Tasto | Azione |
 |---|---|
@@ -89,11 +89,13 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
 | Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
-| **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza né l'uno né l'altro, all'ultimo elemento della griglia) |
+| **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |
 
-Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
+Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle di rete; senza né gli uni né le altre, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
 
-Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle del computer, **Maiusc + Tab** al precedente e dal primo all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia.
+Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle di rete (senza, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia.
+
+Nel blocco **Rete**: ↓ e ↑ cambiano cartella, **Invio** la apre, **Tab** passa alla successiva e dall'ultima alle cartelle del computer, **Maiusc + Tab** alla precedente e dalla prima all'ultimo dispositivo (senza dispositivi, all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia).
 
 ## Nel visore: immagini
 
