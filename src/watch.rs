@@ -140,6 +140,14 @@ pub(crate) struct NetworkReread {
     took: Duration,
     /// The last reading reached the share (`soon`, `App::ask_failed_again`).
     reached: bool,
+    /// The next reading that reaches the share asks the failed pictures again, though the last
+    /// one reached it too: one brought forward by `soon` (a picture found gone may only have
+    /// been out of reach for a moment), or one whose turn came with the window behind (check of
+    /// 9/12 D4: they stayed failed until F5).
+    ask_again: bool,
+    /// When `soon` last set `ask_again`: once in a wait at most, so that a file listed but not
+    /// found on a share that answers, asked again, does not read the folder again and again.
+    forward: Option<Instant>,
 }
 
 /// The readings of the folders of a share of the network, beyond the open one's turn
@@ -167,16 +175,20 @@ impl NetworkReread {
     /// For a folder just opened, its listing on its way (`reading`) or already there.
     pub(crate) fn new(reading: bool, now: Instant) -> Self {
         let next = (!reading).then(|| now + network_wait(Duration::ZERO));
-        NetworkReread { asked: reading.then_some(now), next, took: Duration::ZERO, reached: true }
+        NetworkReread { asked: reading.then_some(now), next, took: Duration::ZERO, reached: true, ask_again: false, forward: None }
     }
 
-    /// A listing of the folder arrived at `now`, also one asked by someone else (F5, the watcher).
-    pub(crate) fn listed(&mut self, now: Instant) {
+    /// A listing of the folder that reached the share arrived at `now`, also one asked by someone
+    /// else (F5, the watcher). `true` when the failed pictures are asked again: the last reading
+    /// did not reach the share, or `ask_again`.
+    pub(crate) fn listed(&mut self, now: Instant) -> bool {
         if let Some(asked) = self.asked.take() {
             self.took = now.saturating_duration_since(asked);
         }
         self.next = Some(now + network_wait(self.took));
-        self.reached = true;
+        let again = !self.reached || self.ask_again;
+        (self.reached, self.ask_again) = (true, false);
+        again
     }
 
     /// A reading of the folder did not reach the share at `now`: tried again at the next turn,
@@ -189,12 +201,17 @@ impl NetworkReread {
 
     /// A read found a file of the folder gone (`App::notice_gone`): its turn comes at `now`, unless
     /// a listing is on its way, which tells, or the last reading did not reach the share: then at
-    /// its turn, not one reading after another for each thumbnail of a NAS switched off. `true`
-    /// when brought forward.
+    /// its turn, not one reading after another for each thumbnail of a NAS switched off. The
+    /// failed pictures are asked again after it, once in a wait at most (`forward`). `true` when
+    /// brought forward.
     pub(crate) fn soon(&mut self, now: Instant) -> bool {
+        let free = self.forward.is_none_or(|at| now >= at + network_wait(self.took));
         match &mut self.next {
             Some(next) if self.reached => {
                 *next = (*next).min(now);
+                if free {
+                    (self.ask_again, self.forward) = (true, Some(now));
+                }
                 true
             }
             _ => false,
@@ -209,7 +226,10 @@ impl NetworkReread {
                 self.next = None;
                 Turn::Arrival
             }
-            Some(_) if !front => Turn::Behind,
+            Some(next) if !front => {
+                self.ask_again |= now >= next;
+                Turn::Behind
+            }
             Some(next) if now >= next => {
                 (self.asked, self.next) = (Some(now), None);
                 Turn::Read
@@ -339,17 +359,16 @@ impl App {
             n.missed(Instant::now());
             return keep;
         }
-        let back = !n.reached;
-        n.listed(Instant::now());
-        if back {
+        if n.listed(Instant::now()) {
             self.ask_failed_again();
         }
         false
     }
 
-    /// A reading reached the share again after one that did not: the thumbnails and the viewer's
-    /// pictures of the open folder that failed, also while it could not be reached, are asked
-    /// again, without F5 (Piero, 9/12: all of them, as which failed for that cannot be told).
+    /// A reading reached the share again after one that did not, or after a short outage
+    /// (`NetworkReread::ask_again`): the thumbnails and the viewer's pictures of the open folder
+    /// that failed, also while it could not be reached, are asked again, without F5 (Piero, 9/12:
+    /// all of them, as which failed for that cannot be told).
     fn ask_failed_again(&mut self) {
         let failed: Vec<usize> = self.thumbs.iter().filter(|(_, r)| r.is_err()).map(|(i, _)| *i).collect();
         for i in &failed {
@@ -626,6 +645,41 @@ mod tests {
         n.listed(t0 + s(7.2));
         assert!(n.soon(t0 + s(8.0)), "the share reached again: brought forward");
         assert_eq!(n.turn(t0 + s(8.0), false, true), Turn::Read);
+    }
+
+    /// Check of 9/12 D4: after a short outage, the next reading that reaches the share asks the
+    /// failed pictures again also when none missed it: one brought forward by a file found gone,
+    /// one whose turn came with the window behind; not one in its plain turn. A file found gone
+    /// again within the wait brings the reading forward without asking them again.
+    #[test]
+    fn failed_pictures_asked_again_after_a_short_outage() {
+        use super::{NetworkReread, Turn};
+        let (s, t0) = (Duration::from_secs_f64, Instant::now());
+        let mut n = NetworkReread::new(true, t0);
+        assert!(!n.listed(t0 + s(0.4)), "the first listing");
+        assert_eq!(n.turn(t0 + s(5.4), false, true), Turn::Read);
+        assert!(!n.listed(t0 + s(5.8)), "a plain turn");
+        // A thumbnail found its file gone; the reading brought forward reaches the share.
+        assert!(n.soon(t0 + s(6.0)));
+        assert_eq!(n.turn(t0 + s(6.0), false, true), Turn::Read);
+        assert!(n.listed(t0 + s(6.4)), "brought forward: failed pictures not asked again");
+        assert!(n.soon(t0 + s(7.0)), "found gone again: not brought forward");
+        assert_eq!(n.turn(t0 + s(7.0), false, true), Turn::Read);
+        assert!(!n.listed(t0 + s(7.4)), "asked again twice in a wait");
+        assert_eq!(n.turn(t0 + s(12.4), false, true), Turn::Read);
+        assert!(!n.listed(t0 + s(12.8)), "a plain turn");
+        assert!(n.soon(t0 + s(13.0)), "a wait later: not brought forward");
+        assert_eq!(n.turn(t0 + s(13.0), false, true), Turn::Read);
+        assert!(n.listed(t0 + s(13.4)), "a wait later: failed pictures not asked again");
+        // Its turn come with the window behind.
+        assert_eq!(n.turn(t0 + s(14.0), false, false), Turn::Behind);
+        assert_eq!(n.turn(t0 + s(30.0), false, false), Turn::Behind);
+        assert_eq!(n.turn(t0 + s(31.0), false, true), Turn::Read);
+        assert!(n.listed(t0 + s(31.4)), "its turn come behind: failed pictures not asked again");
+        // Behind for a moment, before its turn: nothing.
+        assert_eq!(n.turn(t0 + s(32.0), false, false), Turn::Behind);
+        assert_eq!(n.turn(t0 + s(36.4), false, true), Turn::Read);
+        assert!(!n.listed(t0 + s(36.8)), "behind before its turn");
     }
 
     /// Coming back to a folder read before: read again on this computer and on a share of the
