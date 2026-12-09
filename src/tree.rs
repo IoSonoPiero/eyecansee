@@ -647,8 +647,10 @@ fn on_external_disk(devices: &[Device], dir: &str) -> bool {
 /// `devices`, nor those of a share of the network (one of `shares`, or `\\server\share\`: under
 /// its row of the Network block, Piero 9/12), nor the `home` folder again.
 fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], shares: &[Share], home: &str) -> Vec<String> {
-    let network = |base: &str| shares.iter().any(|s| s.path == base) || crate::network::share_of(base).is_some();
-    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !network(base) && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
+    // Also a folder of a share kept as the computer's: opened before the shares were known (at
+    // the start, in a share).
+    let network = |base: &str, d: &str| shares.iter().any(|s| s.path == base) || crate::network::share_of(base).is_some() || crate::network::mount_holding(shares, d).is_some();
+    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !network(base, d) && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
     last.sort_by(|a, b| source::natural(a, b));
     last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(home))).cloned().collect()
 }
@@ -788,9 +790,13 @@ mod tests {
             at("C:\\", "C:\\Foto/"),
         ]);
         let share = |path: &str| Share { name: "nas-prova".into(), path: path.into(), unc: None };
-        let mut got = super::computer_folders(&last, &[], &[share("/mnt/nas-prova/"), share("Z:\\")], "/home/me");
+        let shares = [share("/mnt/nas-prova/"), share("Z:\\")];
+        let mut got = super::computer_folders(&last, &[], &shares, "/home/me");
         got.sort();
         assert_eq!(got, ["/home/me/Pictures/", "C:\\Foto/"]);
+        // Opened in a share before the shares were known: kept as the computer's, shown under its row.
+        let last = HashMap::from([at("/", "/mnt/nas-prova/vecchia/")]);
+        assert!(super::computer_folders(&last, &[], &shares, "/home/me").is_empty());
     }
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise

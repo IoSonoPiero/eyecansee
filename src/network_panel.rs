@@ -39,7 +39,9 @@ fn rows(shares: &[Share], recent: &[String], here: &str, last: &HashMap<String, 
         .iter()
         .map(|s| {
             let at: Vec<&str> = std::iter::once(s.path.as_str()).chain(s.unc.as_deref()).collect();
-            let under = network::last_inside(last, &at);
+            // A drive mapped to the share open by its address: its last folder is the one open.
+            let open = s.unc.as_deref().is_some_and(|u| here_share.as_deref() == Some(u.trim_end_matches('\\').to_lowercase().as_str()));
+            let under = (!open).then(|| network::last_inside(last, &at)).flatten();
             Row { name: s.name.clone(), open: s.path.clone(), hover: s.unc.clone().unwrap_or_else(|| s.path.clone()), here: inside(&s.path), recent: false, under }
         })
         .collect();
@@ -517,6 +519,7 @@ mod tests {
         assert_eq!(rows[0].under.as_ref().map(|(f, _)| f.as_str()), Some("/mnt/nas-prova/2024/mare/"), "the line opens its folder");
         assert_eq!(rows[4].under.as_ref().map(|(f, _)| f.as_str()), Some(r"\\nas-prova\archivio\2023/"));
         assert_eq!(under("/mnt/nas-prova/2024/")[0], None, "a line under the share open");
+        assert_eq!(under(r"\\nas-prova\Media\Film\")[1], None, "a line under a drive mapped to the share open by its address");
         assert_eq!(network::last_inside(&last, &[""]), None);
     }
 }
