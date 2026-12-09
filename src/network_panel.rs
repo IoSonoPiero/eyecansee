@@ -44,6 +44,12 @@ fn rows(shares: &[Share], recent: &[String], here: &str) -> Vec<Row> {
     rows
 }
 
+/// Where the row `i` of `before` is in `after`; `None` when it is gone.
+fn same_row(before: &[Row], after: &[Row], i: usize) -> Option<usize> {
+    let row = before.get(i)?;
+    after.iter().position(|r| r.recent == row.recent && r.open.to_lowercase() == row.open.to_lowercase())
+}
+
 impl App {
     /// The rows of the Network block, in its order.
     pub(crate) fn network_rows(&self) -> Vec<Row> {
@@ -92,10 +98,26 @@ impl App {
     pub(crate) fn remember_share(&mut self, address: &str, source: &crate::source::Source) {
         let root = source.op.local_file("").map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
         let Some(share) = network::to_remember(address.trim(), &source.base, &root) else { return };
-        if network::remember(&mut self.settings.network_recent, &share) {
+        if self.change_recent(|recent| network::remember(recent, &share)) {
             log!("network: {share:?} remembered");
             self.settings.save();
         }
+    }
+
+    /// The recent shares changed by `change` (whether it changed them), the keyboard staying on
+    /// the row it was on: a share opened goes first, and the outline stayed on the row now at
+    /// its old place (R3 of 9/12).
+    pub(crate) fn change_recent(&mut self, change: impl FnOnce(&mut Vec<String>) -> bool) -> bool {
+        let before = self.network_rows();
+        if !change(&mut self.settings.network_recent) {
+            return false;
+        }
+        if let Focus::Network(i) = self.focus
+            && let Some(j) = same_row(&before, &self.network_rows(), i)
+        {
+            self.focus = Focus::Network(j);
+        }
+        true
     }
 
     /// The Network block: nothing without a share. At most a quarter of the panel, with its own
@@ -111,7 +133,11 @@ impl App {
         let area = ScrollArea::both().id_salt("network").max_height(max).auto_shrink([false, true]);
         crate::theme::solid_bars(ui, area, |ui| {
             for (i, row) in rows.iter().enumerate() {
-                let r = leaf_row(ui, Icon::Server, row.name.as_str(), row.here).on_hover_text(&row.hover);
+                // Known by its share, not its place: a menu open on it stays on it when the list
+                // changes under it ("Remove from the list" took the row then there, R3 of 9/12).
+                // A scope of its own: under `push_id` the ids still counted the rows before it.
+                let id = egui::Id::unique(("network-row", row.recent, &row.open));
+                let r = ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| leaf_row(ui, Icon::Server, row.name.as_str(), row.here)).inner.on_hover_text(&row.hover);
                 self.drop_zone(ui, r.rect, To::Address(row.open.clone()), &row.name);
                 if r.clicked() {
                     self.focus = Focus::Network(i);
@@ -138,7 +164,10 @@ impl App {
         ui.separator();
         if let Some(share) = forget {
             log!("network: {share:?} forgotten");
-            network::forget(&mut self.settings.network_recent, &share);
+            self.change_recent(|recent| {
+                network::forget(recent, &share);
+                true
+            });
             self.settings.save();
         }
         if let Some(path) = open {
@@ -163,7 +192,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
-    use eframe::egui::{Key, Modifiers};
+    use eframe::egui::{self, Key, Modifiers};
 
     /// The app on a folder with the made-up shares `media` and `photos` (its subfolders) in the
     /// Network block, and no recent one. Those of this computer, sent once at the start by
@@ -234,6 +263,63 @@ mod tests {
         h.app.network.clear();
         h.frame(Vec::new());
         assert_eq!(h.app.focus, Focus::Grid, "the keyboard in a block gone");
+    }
+
+    /// R3 of 9/12: a share opened goes first among the recent ones, and the keyboard goes with it;
+    /// a row on the keyboard moved by another one opened goes on having it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_keyboard_follows_its_row() {
+        if own_folder("network_panel::tests::the_keyboard_follows_its_row") {
+            return;
+        }
+        let (mut h, _) = with_shares("net-panel-follow");
+        let (media, foto) = (r"\\nas-prova\media", r"\\nas-prova\foto");
+        h.app.settings.network_recent = vec![media.into(), foto.into()];
+        h.frame(Vec::new());
+        h.app.focus = Focus::Network(3);
+        assert!(h.app.change_recent(|r| network::remember(r, foto)));
+        assert_eq!(h.app.settings.network_recent, [foto, media]);
+        assert_eq!(h.app.focus, Focus::Network(2), "the keyboard on the share opened, now the first recent one");
+        h.app.focus = Focus::Network(3);
+        h.app.change_recent(|r| network::remember(r, r"\\nas-prova\nuova"));
+        assert_eq!(h.app.focus, Focus::Network(4), "the keyboard on the share moved down");
+    }
+
+    /// R3 of 9/12: "Remove from the list" takes the row right-clicked, also when the list changed
+    /// while the menu was open (a share opened in another window, or by the address bar).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn remove_takes_the_row_right_clicked() {
+        if own_folder("network_panel::tests::remove_takes_the_row_right_clicked") {
+            return;
+        }
+        let (mut h, _) = with_shares("net-panel-menu");
+        let (media, foto) = (r"\\nas-prova\media", r"\\nas-prova\foto");
+        h.app.settings.network_recent = vec![media.into(), foto.into()];
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(t, _)| t == text).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{text:?} not painted"));
+        let row = at(&h, foto);
+        h.click_with(row, egui::PointerButton::Secondary);
+        let forget = h.app.i18n.t("network-forget");
+        assert!(h.visible(&forget), "the menu open");
+        h.app.settings.network_recent.insert(0, r"\\nas-prova\nuova".into());
+        h.frame(Vec::new());
+        let item = at(&h, &forget);
+        h.click(item);
+        assert_eq!(h.app.settings.network_recent, [r"\\nas-prova\nuova", media]);
+    }
+
+    /// The row of `before` found in `after` by what it opens, capitals or not.
+    #[test]
+    fn the_same_row_after_a_change() {
+        let before = rows(&[], &[r"\\nas\a".into(), r"\\nas\b".into()], "");
+        let after = rows(&[], &[r"\\NAS\B".into(), r"\\nas\a".into()], "");
+        assert_eq!(same_row(&before, &after, 1), Some(0));
+        assert_eq!(same_row(&before, &after, 0), Some(1));
+        assert_eq!(same_row(&before, &after[..1], 0), None, "gone");
+        assert_eq!(same_row(&before, &after, 5), None);
     }
 
     /// #429: the shares reached first, then the recent ones not mapped to a letter; the one open
