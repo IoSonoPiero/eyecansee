@@ -28,6 +28,21 @@ pub(crate) struct Target {
     pub(crate) label: String,
 }
 
+thread_local! {
+    /// Where the folders of this computer looked at by the drag under way really are
+    /// (`real_dir`): worked out once per folder and drag, not at every frame.
+    static REAL: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+/// The folder `dir` of this computer ("home/me/NAS/") where it really is ("mnt/nas-prova/"), its
+/// links followed on this computer only (`devices::real_on_this_computer`, which never touches a
+/// share): a folder reached through a link to a share is on that share, and files dropped on it
+/// were moved away from this computer (#429).
+fn real_dir(dir: &str) -> String {
+    let find = || crate::devices::real_on_this_computer(std::path::Path::new(&format!("/{dir}"))).to_string_lossy().trim_matches('/').to_string();
+    REAL.with(|r| r.borrow_mut().entry(dir.to_string()).or_insert_with(find).clone())
+}
+
 /// A drag under way.
 pub(crate) struct Drag {
     pub(crate) paths: Vec<String>,
@@ -53,6 +68,7 @@ pub(crate) struct Drag {
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
+        REAL.with(|r| r.borrow_mut().clear());
         Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false }
     }
 }
@@ -347,7 +363,7 @@ impl App {
     /// dropped on it were moved away from this one (#429). On Windows the bases differ already.
     fn same_device(&self, base: &str, paths: &[String], to: &transfer::Dest) -> bool {
         let from = paths.first().map(|p| source::parent(p)).unwrap_or_default();
-        let share = |dir: &str| crate::network::mount_holding(&self.network, dir);
+        let share = |dir: &str| crate::network::mount_holding(&self.network, &real_dir(dir));
         base == to.base && (base != "/" || (self.disk_of(&from) == self.disk_of(&to.dir) && share(&from) == share(&to.dir)))
     }
 
@@ -518,6 +534,37 @@ pub(crate) mod tests {
         assert!(h.app.same_device("/", &photo("mnt/nas-prova/Films/"), &to("mnt/nas-prova/Old/")), "copied within the share");
         assert!(h.app.same_device("/", &photo(local), &to("home/me/Other/")), "copied within this computer");
         assert!(h.app.same_device("/", &photo(local), &to("mnt/nas-prova2/")), "a folder beside the share taken for it");
+    }
+
+    /// #429 (Piero, 9/12): on Linux a folder reached through a link to a share (`~/NAS` →
+    /// `/mnt/nas-prova`) is on that share: files dropped on it from this computer are copied, and
+    /// back; a link to a folder of this computer is this computer, a move as before.
+    #[test]
+    #[cfg(not(windows))]
+    fn a_link_to_a_share_is_the_share() {
+        if own_folder("drag::tests::a_link_to_a_share_is_the_share") {
+            return;
+        }
+        let dir = folder("drag-link-share", &["a.png"]);
+        let (home, mount) = (dir.join("home"), dir.join("mnt/nas-prova"));
+        for d in [home.join("Pictures"), mount.join("Films")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(&mount, home.join("NAS")).unwrap();
+        std::os::unix::fs::symlink("Pictures", home.join("Local")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.loader.is_some() && a.files().len() == 1, "the folder listed");
+        let rel = |p: &std::path::Path| format!("{}/", p.display().to_string().trim_matches('/'));
+        h.app.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path: format!("/{}", rel(&mount)), unc: None }];
+        let op = h.app.loader.as_ref().unwrap().store();
+        let to = |dir: &str| transfer::Dest { op: op.clone(), base: "/".into(), dir: dir.into(), home: false };
+        let photo = |dir: &str| vec![format!("{dir}a.png")];
+        let (pictures, nas, local) = (rel(&home.join("Pictures")), rel(&home.join("NAS")), rel(&home.join("Local")));
+        assert!(!h.app.same_device("/", &photo(&pictures), &to(&nas)), "moved onto the link to the share");
+        assert!(!h.app.same_device("/", &photo(&pictures), &to(&format!("{nas}Films/"))), "moved onto a folder of the share through the link");
+        assert!(!h.app.same_device("/", &photo(&format!("{nas}Films/")), &to(&pictures)), "moved from the share, opened through the link");
+        assert!(h.app.same_device("/", &photo(&format!("{nas}Films/")), &to(&rel(&mount))), "copied within the share");
+        assert!(h.app.same_device("/", &photo(&pictures), &to(&local)), "a link to this computer copied");
     }
 
     /// #362: without keys a move on the same device, a copy onto another; Ctrl copies, Shift

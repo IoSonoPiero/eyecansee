@@ -300,12 +300,28 @@ pub fn on_network_now(path: &Path) -> bool {
     on_network(path)
 }
 
-/// Whether `path` leads to a share of the network, by the mount table `mounts`: its items followed
-/// one at a time, a link read (`read_link`) only on a file system of this computer; at the first
-/// item on a share, yes, without touching it. `canonicalize` walked the share too, and on one that
-/// did not answer failed (the folder lost its timed reading) or waited, the window still (D6 of 9/12).
+/// Whether `path` leads to a share of the network, by the mount table `mounts` (`lead`).
+/// `canonicalize` walked the share too, and on one that did not answer failed (the folder lost
+/// its timed reading) or waited, the window still (D6 of 9/12).
 #[cfg_attr(windows, allow(dead_code))]
 fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> bool {
+    let full = lead(mounts, path, read_link);
+    let full = full.to_string_lossy();
+    !gvfs_device(&full) && mount_kind(mounts, &full).is_some_and(network_kind)
+}
+
+/// The folder `path` of this computer where it really is (`~/NAS/Films` → `/mnt/nas-prova/Films`),
+/// as `lead` finds it in the mount table of now. For a drag (#429): a link to a share is the share.
+pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    lead(&mounts, path, |p| std::fs::read_link(p).ok())
+}
+
+/// Where `path` leads: its items followed one at a time, a link read (`read_link`) only on a file
+/// system of this computer, by the mount table `mounts`; from the first item on a share of the
+/// network (gvfs too) the rest as written, without touching it: a share that does not answer
+/// would wait, and through gvfs every step on a phone can take seconds (FATTI).
+fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
     let mut todo: Vec<PathBuf> = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().rev().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut real = PathBuf::from("/");
@@ -318,8 +334,7 @@ fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Optio
             Some(Component::Normal(name)) => {
                 let next = real.join(name);
                 if mount_kind(mounts, &next.to_string_lossy()).is_some_and(network_kind) {
-                    let full = todo.iter().rev().fold(next, |p, rest| p.join(rest));
-                    return !gvfs_device(&full.to_string_lossy());
+                    return todo.iter().rev().fold(next, |p, rest| p.join(rest));
                 }
                 match read_link(&next).filter(|_| links < 40) {
                     Some(target) => {
@@ -332,7 +347,7 @@ fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Optio
             _ => {}
         }
     }
-    false
+    real
 }
 
 /// Windows: a network drive, mapped to a letter or a path `\\server\share` (`GetDriveTypeW`, as
