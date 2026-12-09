@@ -319,7 +319,7 @@ pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
 
 /// Where `path` leads: its items followed one at a time, a link read (`read_link`) only on a file
 /// system of this computer, by the mount table `mounts`; from the first item on a share of the
-/// network (gvfs too) the rest as written, without touching it: a share that does not answer
+/// network (gvfs too), or an automount, the rest as written, without touching it: a share that does not answer
 /// would wait, and through gvfs every step on a phone can take seconds (FATTI).
 fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
@@ -333,7 +333,8 @@ fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path
             Some(Component::ParentDir) => _ = real.pop(),
             Some(Component::Normal(name)) => {
                 let next = real.join(name);
-                if mount_kind(mounts, &next.to_string_lossy()).is_some_and(network_kind) {
+                // An automount not mounted yet (autofs) neither: looking inside mounts it.
+                if mount_kind(mounts, &next.to_string_lossy()).is_some_and(|k| network_kind(k) || k == "autofs") {
                     return todo.iter().rev().fold(next, |p, rest| p.join(rest));
                 }
                 match read_link(&next).filter(|_| links < 40) {
@@ -928,7 +929,10 @@ mod tests {
         let share = dir.join("mnt/nas-prova");
         std::os::unix::fs::symlink(&share, dir.join("home/NAS")).unwrap();
         std::os::unix::fs::symlink("../mnt/nas-prova/foto", dir.join("home/Foto")).unwrap();
-        let mounts = format!("/dev/nvme0n1p3 / btrfs rw 0 0\n//nas-prova/foto {} cifs rw 0 0\n", share.display());
+        // An automount of the share not mounted yet: not looked inside (that would mount it).
+        let auto = dir.join("auto/nas-prova");
+        std::os::unix::fs::symlink(&auto, dir.join("home/Auto")).unwrap();
+        let mounts = format!("/dev/nvme0n1p3 / btrfs rw 0 0\n//nas-prova/foto {} cifs rw 0 0\nsystemd-1 {} autofs rw 0 0\n", share.display(), auto.display());
         let touched = std::cell::RefCell::new(Vec::new());
         let read_link = |p: &Path| {
             touched.borrow_mut().push(p.to_path_buf());
@@ -939,7 +943,8 @@ mod tests {
         }
         assert!(!network_through(&mounts, &dir.join("home"), read_link));
         assert!(!network_through(&mounts, &dir.join("mnt/nas-prova-2/a.jpg"), read_link));
-        assert!(touched.borrow().iter().all(|p| !p.starts_with(&share)), "the share touched: {:?}", touched.borrow());
+        assert!(!network_through(&mounts, &dir.join("home/Auto/2026"), read_link), "an automount not mounted yet");
+        assert!(touched.borrow().iter().all(|p| !p.starts_with(&share) && !p.starts_with(&auto)), "the share touched: {:?}", touched.borrow());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
