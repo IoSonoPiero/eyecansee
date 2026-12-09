@@ -1,14 +1,16 @@
-//! The window that asks the password of a PDF shown in the viewer (PDFPW, #425), as the one of the
-//! master password of the saved servers (`vault_page`): the field, Open and Cancel; a wrong
-//! password said under the field, to try again. What the password does is `pdf_password`.
+//! The window that asks the password of a PDF shown in the viewer (PDFPW, #425), drawn as the one
+//! of the master password of the saved servers (`password_form`): the file's name, the field, Open
+//! and Cancel; a wrong password said under the field, to try again. What the password does is
+//! `pdf_password`.
 //!
 //! It opens for the PDF the viewer shows, never for those read ahead around it, nor in the
 //! slideshow or a page over the viewer. After Cancel the viewer says as before that the PDF is
 //! protected by a password; the window opens again when the PDF is shown again.
 
-use eframe::egui::{self, Key};
+use eframe::egui;
 
 use crate::App;
+use crate::password_form::{Field, Said, Texts};
 use crate::pdf_engine::Password;
 use crate::pdf_password::{WRONG, asks};
 
@@ -20,29 +22,16 @@ pub(crate) struct Ask {
     wrong: bool,
     /// Tried, the PDF being read again with it: the window stays, its buttons wait.
     trying: bool,
-    /// The field takes the keyboard at the next frame.
+    /// The field takes the keyboard (`password_form`).
     focus: bool,
+    /// The eye: the password typed shown.
+    shown: bool,
 }
 
 impl Ask {
     fn new(path: String, wrong: bool) -> Self {
-        Ask { path, typed: String::new(), wrong, trying: false, focus: true }
+        Ask { path, typed: String::new(), wrong, trying: false, focus: true, shown: false }
     }
-}
-
-/// The window's texts, prepared before it is drawn.
-struct Texts {
-    title: String,
-    text: String,
-    open: String,
-    cancel: String,
-    wrong: Option<String>,
-}
-
-/// What the window's buttons and keys said in a frame.
-enum Said {
-    Open,
-    Cancel,
 }
 
 impl App {
@@ -88,14 +77,15 @@ impl App {
 
     fn pdf_password_texts(&self, path: &str) -> Texts {
         let t = |id| self.i18n.t(id);
-        let file = crate::save_dialogs::md(crate::source::name(path));
         let wrong = self.pdf.password.as_ref().is_some_and(|a| a.wrong);
         Texts {
             title: t("pdf-password-title"),
-            text: self.i18n.t_args("pdf-password-text", &[("file", &file)]),
+            name: Some(crate::source::name(path).to_string()),
+            text: t("pdf-password-text"),
+            note: t("password-note"),
+            wrong: wrong.then(|| t("pdf-password-wrong")),
             open: t("pdf-password-open"),
             cancel: t("delete-no"),
-            wrong: wrong.then(|| t("pdf-password-wrong")),
         }
     }
 
@@ -106,7 +96,8 @@ impl App {
         let texts = self.pdf_password_texts(&path);
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "pdf-password");
         let Some(ask) = self.pdf.password.as_mut() else { return };
-        let said = draw(ctx, ask, &texts, keys);
+        let field = Field { typed: &mut ask.typed, shown: &mut ask.shown, focus: &mut ask.focus, busy: ask.trying };
+        let said = crate::password_form::draw(ctx, "pdf-password", &texts, field, keys);
         match said {
             Some(Said::Open) => self.pdf_password_try(),
             Some(Said::Cancel) => {
@@ -131,42 +122,6 @@ impl App {
             loader.load_full(self.generation, index, path.clone(), self.listed(&path), crate::view_memory::Wanted::of(true));
         }
     }
-}
-
-/// Draws the window; what was chosen. `keys`: Enter or Esc for the window on top.
-fn draw(ctx: &egui::Context, ask: &mut Ask, texts: &Texts, keys: Option<bool>) -> Option<Said> {
-    let mut said = ctx.input(|i| (i.key_pressed(Key::Escape) || keys == Some(false)).then_some(Said::Cancel));
-    crate::ask_look::modal_at(ctx, "pdf-password", 420.0, |ui| {
-        crate::theme::title(ui, texts.title.clone());
-        crate::save_dialogs::notice_text(ui, &texts.text);
-        ui.add_space(6.0);
-        let field = ui.add_enabled(!ask.trying, egui::TextEdit::singleline(&mut ask.typed).password(true).desired_width(f32::INFINITY));
-        // Asked again until the field has it: not in the pass that only measures a new window,
-        // where the field is disabled, nor taken by the ← or → that showed the PDF (egui moves the
-        // keyboard that way at the end of the frame, to a button of the toolbar under the window).
-        if ask.focus && !ui.is_sizing_pass() {
-            if field.has_focus() {
-                ask.focus = false;
-            } else {
-                field.request_focus();
-            }
-        }
-        if let Some(wrong) = &texts.wrong {
-            crate::error_bar::inline(ui, wrong);
-        }
-        ui.add_space(8.0);
-        let ready = !ask.typed.is_empty() && !ask.trying;
-        let enter = keys == Some(true) || ui.input(|i| i.key_pressed(Key::Enter));
-        ui.horizontal(|ui| {
-            if ui.add_enabled(ready, egui::Button::new(texts.open.as_str())).clicked() || (enter && ready) {
-                said = Some(Said::Open);
-            }
-            if ui.button(texts.cancel.as_str()).clicked() {
-                said = Some(Said::Cancel);
-            }
-        });
-    });
-    said
 }
 
 #[cfg(test)]

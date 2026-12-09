@@ -248,6 +248,9 @@ pub enum Line {
     /// at its left holding two small pages.
     #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
     Pages,
+    /// The password typed shown or hidden, in the windows that ask one (`password_form`).
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+    Eye,
 }
 
 macro_rules! lucide {
@@ -326,7 +329,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Star => lucide!("star").into(),
         Line::StarFilled => lucide!("star").replacen("fill=\"none\"", "fill=\"currentColor\"", 1).into(),
         Line::Bookmark => lucide!("bookmark").into(),
-        Line::Palette | Line::Puzzle => tab_svg(icon).into(),
+        Line::Palette | Line::Puzzle | Line::Eye => few_svg(icon).into(),
         Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
         Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull | Line::Subtitles | Line::SubtitlesOff | Line::AudioTrack => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
@@ -343,9 +346,14 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// The icons that only the tabs of the Options window have (Appearance, Add-ons), Lucide's.
-fn tab_svg(icon: Line) -> &'static str {
-    if icon == Line::Palette { lucide!("palette") } else { lucide!("puzzle") }
+/// Lucide's icons of one window each: the tabs of the Options window (Appearance, Add-ons), the
+/// windows that ask a password (`password_form`).
+fn few_svg(icon: Line) -> &'static str {
+    match icon {
+        Line::Palette => lucide!("palette"),
+        Line::Puzzle => lucide!("puzzle"),
+        _ => lucide!("eye"),
+    }
 }
 
 /// The path of an arrow: back and forward (Lucide's arrow-left and arrow-right), to the front and

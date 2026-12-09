@@ -2225,6 +2225,8 @@ addr-key-hint = ~/.ssh/id_ed25519
 addr-passphrase = Passphrase della chiave
 srv-disconnect = Chiudi connessione
 srv-edit = Modifica…
+# Sotto il campo delle finestre che chiedono una password (un PDF, i server salvati): quanto dura.
+password-note = EyeCanSee la ricorda solo finché non lo chiudi.
 vault-unlock-title = Server salvati
 vault-unlock-text = I server salvati sono cifrati con la password principale. Scrivila per usarli fino alla chiusura di EyeCanSee.
 vault-unlock = Sblocca
@@ -2954,7 +2956,7 @@ pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.
 # La finestrella che chiede la password di un PDF che ne chiede una per aprirsi (PDFPW, #425).
 pdf-password-title = PDF protetto
-pdf-password-text = **{ $file }** è protetto da una password. Scrivila per aprirlo: EyeCanSee la ricorda solo finché non lo chiudi.
+pdf-password-text = È protetto da una password. Scrivila per aprirlo.
 pdf-password-open = Apri
 pdf-password-wrong = Password sbagliata.
 pdf-error-page = Questa pagina non c'è nel PDF.

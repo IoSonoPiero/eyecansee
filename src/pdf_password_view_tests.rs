@@ -29,6 +29,31 @@ fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 /// Pieces of the text of the fake engine's pages (`fake::TEXT`), read from b.pdf alone.
 const TEXT_SEEN: [&str; 3] = ["of a fake inter", "national text", "Second line, caf"];
 
+/// The window (`password_form`): the title, the file's name on its own line, what to do, and under
+/// the field `under` (how long the password lasts, or that it was wrong).
+fn the_window_says(h: &mut Harness, under: &str) {
+    h.frame(Vec::new());
+    for id in ["pdf-password-title", "pdf-password-text", under] {
+        let text = h.app.i18n.t(id);
+        assert!(h.visible(&text), "{id} not in the window: {:?}", h.painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>());
+    }
+    assert!(h.visible("b.pdf"), "the file's name not on its own line");
+    for id in ["pdf-password-open", "delete-no"] {
+        assert!(h.visible(&h.app.i18n.t(id)), "{id} not in the window");
+    }
+}
+
+/// The eye: what is typed hidden, then shown; then hidden again and the field emptied.
+fn the_eye(h: &mut Harness) {
+    h.frame(vec![egui::Event::Text(WRONG.into())]);
+    assert!(!h.visible(WRONG), "the password shown with the eye closed");
+    h.app.pdf.password.as_mut().unwrap().shown = true;
+    h.frame(Vec::new());
+    assert!(h.visible(WRONG), "the eye does not show the password");
+    let ask = h.app.pdf.password.as_mut().unwrap();
+    (ask.shown, ask.typed) = (false, String::new());
+}
+
 fn holds(bytes: &[u8], text: &str) -> bool {
     bytes.windows(text.len()).any(|w| w == text.as_bytes())
 }
@@ -85,8 +110,7 @@ fn a_pdf_that_asks_a_password() {
     h.app.activate(1);
     h.until(asking, "the window");
     assert_eq!(h.app.full.get(&1).and_then(|r| r.as_ref().err()).map(String::as_str), Some(ASK));
-    h.frame(Vec::new());
-    assert!(h.visible(&h.app.i18n.t("pdf-password-title")));
+    the_window_says(&mut h, "password-note");
     assert!(h.app.now_keys(&h.ctx).contains(&"hint-asking"), "Enter and Esc of the window not under Now in the Keys list");
     h.key(Key::Escape);
     for _ in 0..5 {
@@ -113,7 +137,9 @@ fn a_pdf_that_asks_a_password() {
     // Wrong, said in the window; right, the PDF opens.
     type_and_enter(&mut h, WRONG);
     h.until(|a| asking(a) && a.pdf.password.as_ref().is_some_and(|w| w.wrong), "the wrong password said");
-    assert!(h.visible(&h.app.i18n.t("pdf-password-wrong")));
+    the_window_says(&mut h, "pdf-password-wrong");
+    assert!(!h.visible(&h.app.i18n.t("password-note")), "the note with the wrong password");
+    the_eye(&mut h);
     type_and_enter(&mut h, RIGHT);
     let b = files[1].path.clone();
     h.until(|a| a.pdf.password.is_none() && a.pdf.docs.contains_key(&b), "the PDF opened");

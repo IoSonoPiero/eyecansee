@@ -208,6 +208,8 @@ mod phone_left;
 mod pano;
 mod pano_view;
 #[cfg(feature = "pdf")]
+mod password_form;
+#[cfg(feature = "pdf")]
 mod pdf;
 #[cfg(feature = "pdf")]
 mod pdf_column;
