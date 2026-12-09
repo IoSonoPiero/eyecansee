@@ -110,8 +110,8 @@ pub(crate) struct Pending {
     back: bool,
     /// The status bar's note once it opens (`App::note_after_open`).
     note: Option<Option<String>>,
-    /// Home, opened if it fails (`App::or_home`); `true`: its error stays said.
-    fallback: Option<(String, bool)>,
+    /// A failure not said (`App::or_home`: the last place at the start, home behind it).
+    quiet: bool,
 }
 
 impl App {
@@ -134,7 +134,7 @@ impl App {
             None => {
                 log!("opening {trimmed:?}: no answer yet, the window goes on");
                 self.address = trimmed.to_string();
-                self.opening = Some(Pending { job, address: address.to_string(), back, note: None, fallback: None });
+                self.opening = Some(Pending { job, address: address.to_string(), back, note: None, quiet: false });
             }
         }
     }
@@ -148,12 +148,15 @@ impl App {
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(p.address.clone())) {
             return;
         }
-        let failed = opened.is_err();
+        if p.quiet && let Err((id, detail)) = &opened {
+            log!("opening {:?} failed, not said: {id} {detail}", p.address);
+            self.address = self.display(&self.dir);
+            return;
+        }
+        let ok = opened.is_ok();
         self.opened(ctx, &p.address, p.back, opened);
-        match (failed, p.note, p.fallback) {
-            (false, Some(note), _) => self.status_note = note,
-            (true, _, Some((home, keep))) => self.open_home_after(ctx, &home, keep),
-            _ => {}
+        if ok && let Some(note) = p.note {
+            self.status_note = note;
         }
     }
 
@@ -173,10 +176,23 @@ impl App {
 
     /// At the start: if the address just asked does not open, `home` instead, with the address's
     /// error still said (`keep`) or not; without a source the tree and the grid spun for ever
-    /// (#105). Asked while that address still opens, once it fails.
+    /// (#105). While that address still opens (a share that does not answer), home opens behind
+    /// it at once, the grid turning, and the address goes on: it opens when it answers (unless the
+    /// user went elsewhere meanwhile); failing, home stays, with its error said only if `keep`.
     pub(crate) fn or_home(&mut self, ctx: &egui::Context, home: &str, keep: bool) {
-        match &mut self.opening {
-            Some(p) => p.fallback = Some((home.to_string(), keep)),
+        match self.opening.take() {
+            Some(mut p) => {
+                log!("start: {:?} behind {:?} still opening", home, p.address);
+                // At once, not left to wait in its turn: home is of this computer.
+                let opened = {
+                    let _guard = self.rt.enter();
+                    source::open(home)
+                };
+                self.opened(ctx, home, false, opened);
+                p.quiet = !keep;
+                self.address = p.address.trim().to_string();
+                self.opening = Some(p);
+            }
             None if self.loader.is_none() => self.open_home_after(ctx, home, keep),
             None => {}
         }
@@ -276,10 +292,13 @@ mod tests {
         let here = h.app.dir.clone();
         assert!(h.app.opening(), "the window waited for the share");
         assert_eq!(h.app.address, format!("{}/", b.display()), "the address being opened in the bar");
+        h.keep_painted = true;
         for _ in 0..3 {
             h.frame(Vec::new());
         }
         assert!(h.app.opening() && h.app.dir == here && h.app.files().len() == 1, "still opening, the folder before behind");
+        assert_eq!(h.app.address, format!("{}/", b.display()), "the address being opened still in the bar");
+        assert!(!h.painted.iter().any(|(t, _)| t.contains("a.png")), "the folder before drawn, not the grid turning");
         drop(held);
         h.until(|app| !app.opening() && app.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the share opened once it answered");
         assert!(a.is_dir());
@@ -328,6 +347,40 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(h.app.files().first().is_some_and(|f| f.path.ends_with("a.png")), "still the folder before");
+    }
+
+    /// At the start, an address (from outside, or the last place) on a share that does not answer:
+    /// home opens behind it at once, the grid turning; the address opens when the share answers.
+    /// One that fails leaves home, with its error said for an address from outside.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn at_the_start_home_behind_a_share_that_does_not_answer() {
+        let home = std::env::temp_dir().join(format!("ecs-start-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let ran = crate::audit_family_1::own_folder_with("opening::tests::at_the_start_home_behind_a_share_that_does_not_answer", &[("HOME", home.as_os_str())]);
+        if ran {
+            let _ = std::fs::remove_dir_all(&home);
+            return;
+        }
+        let b = folder("start-share", &["b.png"]);
+        let home = std::env::home_dir().unwrap();
+        std::fs::copy(b.join("b.png"), home.join("h.png")).unwrap();
+        let in_home = |app: &crate::App| app.files().first().is_some_and(|f| f.path.ends_with("h.png"));
+        let held = super::hold_openings();
+        let mut h = Harness::start(&format!("{}/", b.display()));
+        assert!(h.app.opening() && h.app.loader.is_some(), "no place behind the share");
+        assert_eq!(h.app.address, format!("{}/", b.display()));
+        h.until(|app| in_home(app) && app.opening(), "home listed behind");
+        drop(held);
+        h.until(|app| !app.opening() && app.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the share opened once it answered");
+        drop(h);
+        let missing = format!("{}/", b.join("not-there").display());
+        let held = super::hold_openings();
+        let mut h = Harness::start(&missing);
+        drop(held);
+        h.until(|app| !app.opening() && app.error.is_some(), "the share failed");
+        assert!(in_home(&h.app), "home stays");
+        assert_eq!(h.app.error, Some(h.app.i18n.error(crate::source::ADDRESS_MISSING, &missing)));
     }
 
     /// A file dragged over a row of a share that does not answer: the window does not wait for it,

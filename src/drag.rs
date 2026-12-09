@@ -332,11 +332,15 @@ impl App {
         };
         if d.resolved.as_ref().is_none_or(|(a, _)| a != address) {
             let opened = if crate::opening::away(address) {
-                let job = match d.resolving.take().filter(|(a, _)| a == address) {
-                    Some((_, job)) => job,
-                    None => crate::opening::start(address, self.rt.handle(), ctx),
+                // Waited for a moment when first over the row; then only looked at, every frame.
+                let (job, ready) = match d.resolving.take().filter(|(a, _)| a == address) {
+                    Some((_, job)) => (job.clone(), job.ready()),
+                    None => {
+                        let job = crate::opening::start(address, self.rt.handle(), ctx);
+                        (job.clone(), job.first(crate::opening::HOVER_WAIT))
+                    }
                 };
-                match job.first(crate::opening::HOVER_WAIT) {
+                match ready {
                     Some(opened) => opened,
                     None => {
                         d.resolving = Some((address.clone(), job));

@@ -34,8 +34,8 @@ pub(crate) fn folder_watcher(tx: Sender<Msg>, ctx: egui::Context) -> Option<noti
 pub(crate) struct ShareWatch {
     tx: Sender<Msg>,
     ctx: egui::Context,
-    /// Dropped, it tells the thread to let its watcher go.
-    keep: Option<Sender<()>>,
+    /// The folder watched, and what tells its thread to let its watcher go, once dropped.
+    keep: Option<(std::path::PathBuf, Sender<()>)>,
 }
 
 /// The folders of shares whose watcher is still waiting for them (`ShareWatch::start`): asked
@@ -47,16 +47,26 @@ impl ShareWatch {
         ShareWatch { tx, ctx, keep: None }
     }
 
-    /// Watches `path` on a thread, in place of the folder watched before.
-    pub(crate) fn start(&mut self, path: std::path::PathBuf) {
+    /// Watches `path` on a thread, in place of the folder watched before; the same folder (F5) stays
+    /// watched as it is. `None`: none.
+    pub(crate) fn only(&mut self, path: Option<std::path::PathBuf>) {
+        if self.keep.as_ref().map(|(p, _)| p) == path.as_ref() {
+            return;
+        }
+        self.keep = None;
+        if let Some(path) = path {
+            self.start(path);
+        }
+    }
+
+    fn start(&mut self, path: std::path::PathBuf) {
         use notify::Watcher;
-        self.stop();
         if !SHARE_WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.clone()) {
             log!("watch {path:?}: still waiting for the share");
             return;
         }
         let (keep, kept) = std::sync::mpsc::channel::<()>();
-        self.keep = Some(keep);
+        self.keep = Some((path.clone(), keep));
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let watcher = folder_watcher(tx, ctx).and_then(|mut w| match w.watch(&path, notify::RecursiveMode::NonRecursive) {
@@ -71,11 +81,6 @@ impl ShareWatch {
             let _ = kept.recv();
             drop(watcher);
         });
-    }
-
-    /// No folder of a share watched any more.
-    pub(crate) fn stop(&mut self) {
-        self.keep = None;
     }
 
     /// Whether a folder of a share is being watched (or its watcher still waits for it).
@@ -259,7 +264,9 @@ impl App {
         let reading = self.listing_pending.contains(&self.dir);
         self.network_reread = network.then(|| NetworkReread { quiet: back, ..NetworkReread::new(reading, Instant::now()) });
         let here = self.on_this_computer(&self.dir);
-        self.share_watch.stop();
+        // A share: watched away from the window, which waited for a share not answering.
+        let share = (network && here).then(|| watch_path(&self.base, &self.dir));
+        self.share_watch.only(share);
         let Some(watcher) = &mut self.watcher else { return };
         if let Some(old) = self.watched.take() {
             let _ = watcher.unwatch(&old);
@@ -268,11 +275,10 @@ impl App {
         if !here {
             return;
         }
-        let path = watch_path(&self.base, &self.dir);
-        // A share: watched away from the window, which waited for a share not answering.
         if network {
-            return self.share_watch.start(path);
+            return;
         }
+        let path = watch_path(&self.base, &self.dir);
         match watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
             Ok(()) => self.watched = Some(path),
             Err(e) => log!("watch {path:?}: ERROR {e}"),

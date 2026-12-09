@@ -571,7 +571,11 @@ impl App {
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return };
         match listing.dirs.get(i) {
             Some(dir) => self.set_dir(dir.clone()),
-            None => self.viewing = Some(i - listing.dirs.len()),
+            None => {
+                // A place still opening (`opening`) gives way: it would take the viewer away.
+                self.opening = None;
+                self.viewing = Some(i - listing.dirs.len());
+            }
         }
     }
 
