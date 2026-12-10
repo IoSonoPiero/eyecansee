@@ -1,10 +1,11 @@
 //! A folder of a share of the network waited for after a move (Up, a subfolder, F5, the tree, a
 //! bookmark, back to a folder): the grid turns until its listing comes, as while a place opens
 //! (`opening`), not the folder before (P89 of 9/12: 45 s of the old grid under the new address,
-//! nothing said); one seen before shows its old listing for `SHOW_AFTER` first. With no answer within `GIVE_UP` EyeCanSee gives
-//! up: the share out of reach said in the bar, and back to the folder it came from, as an opening
-//! that fails. The reading stuck is left to end on its own: its answer, late, goes to its folder's
-//! listing, not shown. A folder of this computer is not waited for.
+//! nothing said); one seen before shows its old listing for `SHOW_AFTER` first. With no answer
+//! within `GIVE_UP`, or an error before it for a folder moved to (P89 step 4, 10/12), EyeCanSee
+//! gives up: the share out of reach said in the bar, and back to the folder it came from, as an
+//! opening that fails. The reading stuck is left to end on its own: its answer, late, goes to its
+//! folder's listing, not shown. A folder of this computer is not waited for.
 
 use std::time::{Duration, Instant};
 
@@ -210,6 +211,21 @@ impl App {
         }
     }
 
+    /// A listing `r` of `dir` came, an error, for the folder moved to waited for (P89 step 4,
+    /// 10/12: gvfs answered EIO within 10 s, and the old grid stayed as if reached): given up as
+    /// with no answer within `GIVE_UP`; `true`, the listing dropped. Access denied is said as the
+    /// reading says it, not as the share out of reach (Piero, 10/12). F5 and an opening show it
+    /// as it came.
+    pub(crate) fn moved_to_failed(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, source::Error>) -> bool {
+        let Err((id, detail)) = r else { return false };
+        let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.place.is_some())) else { return false };
+        log!("network folder {dir:?}: {id} {detail:?} while waited for, given up");
+        let denied = matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
+        let said = if denied { self.i18n.error(id, detail) } else { self.unreached(dir) };
+        self.give_up(ctx, w, said);
+        true
+    }
+
     /// Every frame: the folder waited for `GIVE_UP` is given up (`give_up`); a frame is asked for
     /// then, and at `SHOW_AFTER`, when the grid starts turning, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
@@ -219,18 +235,23 @@ impl App {
             return ctx.request_repaint_after(if turn.is_zero() { left } else { turn });
         }
         if let Some(w) = self.network_folders.waiting.take() {
-            self.give_up(ctx, w);
+            log!("network folder {:?}: no answer in {GIVE_UP:?}, given up", w.dir);
+            let said = self.unreached(&w.dir);
+            self.give_up(ctx, w, said);
         }
+    }
+
+    /// The share out of reach, with the address of `dir`.
+    fn unreached(&self, dir: &str) -> String {
+        self.i18n.error(source::NETWORK_UNREACHED, &self.display(dir))
     }
 
     /// The share did not answer: said in the bar, with the folder's address, and back to the
     /// folder shown before (not waited for again), or for F5 its listing before; a place entered
     /// again, back to the place before, opened as any address (not from what is remembered, which
     /// would come back here). With none, the folder says it in place of its listing, until its
-    /// answer comes.
-    fn give_up(&mut self, ctx: &egui::Context, w: Wait) {
-        let said = self.i18n.error(source::NETWORK_UNREACHED, &self.display(&w.dir));
-        log!("network folder {:?}: no answer in {GIVE_UP:?}, given up", w.dir);
+    /// answer comes. `said`: the share out of reach (`unreached`), or the error that came.
+    fn give_up(&mut self, ctx: &egui::Context, w: Wait, said: String) {
         // Its answer, late, is as any other reading's: one that does not reach the share keeps
         // what is shown again (`network_listed`), not only F5's.
         self.network_folders.loud.remove(&w.dir);
@@ -369,6 +390,37 @@ mod tests {
         h.until(|a| a.listing_pending.is_empty(), "the late answers come");
         h.frame(Vec::new());
         assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "the late answer took the user away");
+    }
+
+    /// P89 step 4 (10/12): the second Backspace from a folder of a NAS switched off, gvfs answered
+    /// within 10 s with an error (EIO) instead of hanging: the old grid of the folder above stayed
+    /// under its address, as if reached, nothing said. An error before `GIVE_UP` for a folder
+    /// moved to is given up at once as with no answer: said, and back to the folder before;
+    /// access denied said as such.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_move_on_a_share_answered_with_an_error_is_given_up() {
+        if own_folder("share_wait::tests::a_move_on_a_share_answered_with_an_error_is_given_up") {
+            return;
+        }
+        // Access denied (Piero, 10/12): said as the reading says it, not as the share out of reach.
+        for (name, detail) in [("nas-error", "Input/output error (os error 5)"), ("nas-denied", "Permission denied (os error 13)")] {
+            let (mut h, top) = in_sub(name, true);
+            let sub = h.app.dir.clone();
+            let (_held, tx) = answers_by_hand(&mut h);
+            h.app.go_up();
+            h.frame(Vec::new());
+            assert_eq!(h.app.dir, top, "not moved up");
+            tx.send(crate::loader::Msg::Listed(h.app.base.clone(), top.clone(), Err(("error-detail", detail.to_string())))).unwrap();
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let said = match name {
+                "nas-denied" => h.app.i18n.fault(crate::fault::Kind::Denied, None),
+                _ => h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&top)),
+            };
+            assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "{detail}: not given up as said");
+            assert!(drawn(&h, "b.png") && !h.app.waiting(), "{detail}: the folder before not shown again");
+        }
     }
 
     /// NET20 with F5: the folder read again turns; given up, its listing before is back, with the

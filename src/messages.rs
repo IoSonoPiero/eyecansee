@@ -244,6 +244,9 @@ impl App {
         if self.relist_again.remove(&dir) {
             self.relist(dir.clone());
         }
+        if self.moved_to_failed(ctx, &dir, &r) {
+            return;
+        }
         self.listing_came(&dir);
         if self.network_listed(&dir, &r) {
             return;
