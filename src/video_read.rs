@@ -223,6 +223,34 @@ pub(crate) async fn meta_key(op: &Store, file: &File) -> File {
     File { modified: format!("{}|{}", file.modified, beside.trim()), ..file.clone() }
 }
 
+/// How long the files beside one of a share of the network are looked for, for the key of its
+/// metadata saved (`meta_key_now`).
+const BESIDE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `meta_key`, not held by a share of the network that does not answer: there the files beside
+/// it are looked for at most `BESIDE_WAIT`, then the key is the one without them. A NAS switched
+/// off held that look for tens of seconds, and the data saved before waited for it (P93, 10/12:
+/// "Reading…", then the share said out of reach, then the data).
+// ponytail: a sidecar added or taken away while the share does not answer can give the data saved
+// without it; read right once the share answers again.
+pub(crate) async fn meta_key_now(op: &Store, file: &File) -> File {
+    let shared = op.local_file(&file.path).is_some_and(|p| crate::devices::on_network_now(&p));
+    if !shared {
+        return meta_key(op, file).await;
+    }
+    // Its own task: a blocking look inside it (`std::fs::metadata`) does not hold the time limit.
+    let (op2, file2) = (op.clone(), file.clone());
+    match tokio::time::timeout(BESIDE_WAIT, tokio::spawn(async move { meta_key(&op2, &file2).await })).await {
+        Ok(Ok(key)) => key,
+        _ => key_alone(file),
+    }
+}
+
+/// `meta_key` of a file with nothing beside it.
+fn key_alone(file: &File) -> File {
+    if decode::is_played(&file.path) { File { modified: format!("{}|", file.modified), ..file.clone() } } else { file.clone() }
+}
+
 /// A drone's position when the video started, from the first frame of the `.SRT` with the same
 /// name (`gps_track::srt_start`); any source, only its first 2 KB read.
 pub(crate) async fn drone_start(op: &Store, path: &str) -> Option<(f64, f64)> {
