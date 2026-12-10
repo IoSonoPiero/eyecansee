@@ -71,23 +71,21 @@ impl App {
     }
 
     /// The groups of the keys window: first "Now" with the lists `now`, only when it has a key
-    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`); while measuring,
-    /// one "Now" with the keys of the windows open and Measure's (TKG). Under "Now" a
-    /// screen's list without groups takes a title, the name of what its keys are for
-    /// (`screen_title`): without one its rows looked like more keys of "Now" (AD of 6/12).
+    /// (Piero, 5/12 evening), then those of the screen, `ids` (`keys_groups`); while measuring
+    /// and in the editor, one "Now" with the keys of the windows open and Measure's or the
+    /// tool's (TKG; #331, 10/12). Every screen's lists are in groups with a title: without one
+    /// a list's rows looked like more keys of "Now" (AD of 6/12).
     pub(crate) fn shown_groups(&self, now: &[&str], ids: &[&str]) -> Vec<Group> {
         let rows: Vec<(String, String)> = now.iter().flat_map(|id| self.list_rows(id)).collect();
         let mut own = self.keys_groups(ids);
         if rows.is_empty() {
             return own;
         }
-        // Measure's keys are already under "Now" (TKG): those of the windows open go first in it.
+        // Measure's and the editor's tool's keys are already under "Now" (TKG): those of the
+        // windows open go first in it.
         if let Some(first) = own.first_mut().filter(|_| ids.first().and_then(|id| group_title(id)) == Some("keys-group-now")) {
             first.rows.splice(0..0, rows);
             return own;
-        }
-        if let (Some(first), Some(title)) = (own.first_mut().filter(|g| g.title.is_none()), ids.first().and_then(|id| screen_title(id))) {
-            first.title = Some(self.i18n.t(title));
         }
         own.insert(0, Group { title: Some(self.i18n.t("keys-group-now")), rows, whole: true });
         own
@@ -198,6 +196,10 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
     }
 }
 
+/// The Fluent ids of the lists of the page of the duplicates (#150), in groups with a title as
+/// the grid's (#331).
+pub(crate) const DUP_LISTS: &[&str] = &["hint-dup-copies", "hint-dup-other"];
+
 /// The list `id` with Ctrl + P where printing is built in (#385, feature `print`): the image's and
 /// the 360° panorama's group of turning and editing, the grid's images, and a PDF's group of its
 /// pages (PST; Piero, 8/12: «Pagine»). Without it, the list as it is.
@@ -237,8 +239,10 @@ fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
 }
 
 /// The Fluent id of the title of the group the list `id` starts (`keys_groups`): the grid's and
-/// the viewer's (`viewer_lists`, Piero's titles of 8/12); none for a list that goes on with the
-/// group before it. Measure's own keys are those of "Now" (`App::shown_groups`).
+/// the viewer's (`viewer_lists`, Piero's titles of 8/12), the editor's and the duplicates'
+/// (#331, 10/12); none for a list that goes on with the group before it. Measure's own keys and
+/// those of the editor's tool in use (`hint-edit-<tool>`) are those of "Now"
+/// (`App::shown_groups`).
 fn group_title(id: &str) -> Option<&'static str> {
     Some(match id {
         "hint-grid-move" => "keys-group-move",
@@ -261,25 +265,20 @@ fn group_title(id: &str) -> Option<&'static str> {
         "hint-model-section" | "hint-measure-3d-section" => "keys-group-section",
         "hint-viewer-measure" => "keys-group-measure-save",
         "hint-cad-layers" | "hint-cad-layouts-layers" | "hint-measure-cad-layouts" => "keys-group-layers",
-        _ => return None,
-    })
-}
-
-/// The Fluent id of the title the list `id` takes under "Now" when it has no groups of its own
-/// (`App::shown_groups`, AD of 6/12): what its keys are for. The editor for each of its tools,
-/// the page of the duplicates. None for the grid's and the viewer's lists, which have their
-/// titles (`group_title`, TKG), and for those of "Now".
-fn screen_title(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "hint-dup" => "keys-screen-dup",
-        _ if id.starts_with("hint-edit-") => "keys-screen-editor",
+        "hint-edit-tools" => "keys-group-tools",
+        "hint-edit-view" => "keys-group-view",
+        "hint-edit-changes" => "keys-group-changes",
+        "hint-edit-file" => "keys-group-files",
+        "hint-dup-copies" => "keys-group-copies",
+        "hint-dup-other" => "keys-group-other",
+        _ if id.starts_with("hint-edit-") => "keys-group-now",
         _ => return None,
     })
 }
 
 /// The columns the keys window asks for (`keys_layout::lay`): two for a screen whose lists are
-/// in groups (the grid, Piero 5/12; the viewer, TKG), one for the others, also when their list
-/// has a title under "Now" (AD of 6/12).
+/// in groups (the grid, Piero 5/12; the viewer, TKG; the editor and the duplicates, #331 of
+/// 10/12), one for a list alone.
 fn preferred_columns(ids: &[&str]) -> usize {
     if ids.iter().filter(|id| group_title(id).is_some()).count() > 1 { 2 } else { 1 }
 }

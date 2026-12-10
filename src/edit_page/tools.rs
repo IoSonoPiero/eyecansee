@@ -390,10 +390,23 @@ fn hint_id(tool: Tool) -> &'static str {
     }
 }
 
-/// The Fluent ids of the keys listed for `tool`: its own, then those of every tool (#331), which
-/// its own list does not repeat.
-pub(super) fn keys_ids(tool: Tool) -> [&'static str; 2] {
-    [keys_id(tool), "hint-edit-common"]
+/// The Fluent ids of the keys listed for `tool`: its own, under "Now", then those of every tool
+/// in their groups (#331; Piero, 10/12), which its own list does not repeat.
+pub(super) fn keys_ids(tool: Tool) -> [&'static str; 5] {
+    let [tools, view, changes, file] = EVERY_TOOL_KEYS;
+    [keys_id(tool), tools, view, changes, file]
+}
+
+/// The lists of the keys of every tool, one for each group of the Keys button (`keys_list`):
+/// Tools, View, Edits, File.
+const EVERY_TOOL_KEYS: [&str; 4] = ["hint-edit-tools", "hint-edit-view", "hint-edit-changes", "hint-edit-file"];
+
+/// The lists of the Keys button of every tool, Patch's and Filter's too (the tests of
+/// `keys_list`).
+#[cfg(test)]
+pub(crate) fn every_tool_keys() -> Vec<Vec<&'static str>> {
+    let kinds = [Tool::Draw(Kind::Patch), Tool::Draw(Kind::Filter)];
+    TOOLS.iter().map(|t| t.0).chain(kinds).map(|t| keys_ids(t).to_vec()).collect()
 }
 
 /// The Fluent id of the keys of `tool`, for the Keys button: only those of the tool in use (user,
@@ -552,22 +565,23 @@ mod tests {
         assert!(Filter::Blur.hides() && Filter::Pixelate.hides() && !Filter::Gray.hides());
     }
 
-    /// Every tool lists its own keys, then those of every tool (#331); its own list does not
-    /// repeat a row of those.
+    /// Every tool lists its own keys, then those of every tool in their four groups (#331); its
+    /// own list does not repeat a row of those.
     #[test]
     fn keys_with_those_of_every_tool() {
         for (tool, ..) in super::TOOLS {
-            assert_eq!(super::keys_ids(tool), [super::keys_id(tool), "hint-edit-common"]);
+            assert_eq!(super::keys_ids(tool)[0], super::keys_id(tool));
+            assert_eq!(super::keys_ids(tool)[1..], super::EVERY_TOOL_KEYS);
         }
         for kind in [super::Kind::Patch, super::Kind::Filter] {
-            assert_eq!(super::keys_ids(Tool::Draw(kind)), ["hint-edit-select", "hint-edit-common"]);
+            assert_eq!(super::keys_ids(Tool::Draw(kind))[0], "hint-edit-select");
         }
         for ftl in [include_str!("../../locales/en.ftl"), include_str!("../../locales/it.ftl")] {
             let keys = |id: &str| -> Vec<String> {
                 let text = ftl.lines().find_map(|l| l.strip_prefix(&format!("{id} = "))).unwrap_or_else(|| panic!("{id}"));
                 text.split('|').filter_map(|row| row.split_once(':')).map(|(k, _)| k.trim().to_string()).collect()
             };
-            let common = keys("hint-edit-common");
+            let common: Vec<String> = super::EVERY_TOOL_KEYS.iter().flat_map(|id| keys(id)).collect();
             for (tool, ..) in super::TOOLS {
                 let own = keys(super::keys_id(tool));
                 assert!(own.iter().all(|k| !common.contains(k)), "{tool:?} repeats a row of every tool: {own:?}");

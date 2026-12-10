@@ -55,6 +55,8 @@ const ZOOM_MOST: f32 = 64.0;
 const ZOOM_SALT: &str = "editor-zoom";
 pub(crate) use save::{Prepared, Written};
 pub(crate) use open::Animated;
+#[cfg(test)]
+pub(crate) use tools::every_tool_keys;
 
 type Loaded = Result<(Arc<Original>, crate::mipmap::Picture, u64), String>;
 

@@ -97,7 +97,7 @@ Da sapere:
 
 ## Tasti
 
-Il pulsante **Tasti** nella barra di stato elenca i tasti e i movimenti del mouse dello strumento in uso. Passaci sopra per vedere l'elenco, o fai clic per tenerlo aperto.
+Il pulsante **Tasti** nella barra di stato elenca i tasti e i movimenti del mouse dell'editor in gruppi con un titolo, in due colonne: sotto **Adesso** quelli dello strumento in uso, poi quelli di tutti gli strumenti (**Strumenti**, **Vista**, **Modifiche**, **File**). Passaci sopra per vedere l'elenco, o fai clic per tenerlo aperto.
 
 - **Ctrl + C** (o ![Copia](icon://copy) **Copia**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Zona copia solo la zona scelta.
 - **Ctrl + R** e **Ctrl + Maiusc + R** girano l'immagine di un quarto a destra o a sinistra.
