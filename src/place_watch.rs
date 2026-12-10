@@ -222,13 +222,27 @@ pub(crate) fn forget(place: &str) {
 /// The place of a path of this computer (`Store::place`): the top of a share found by the window
 /// (`note_share`) that holds it, the deepest; `None`: this computer's disk.
 pub(crate) fn share_of(path: &Path) -> Option<String> {
+    let path = plain(path);
     let shares = SHARES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     shares.iter().filter(|s| path.starts_with(s)).max_by_key(|s| s.as_os_str().len()).map(|s| s.to_string_lossy().into_owned())
+}
+
+/// `path` in the form the window writes it: Windows' long form, which OpenDAL gives the root of a
+/// folder (`\\?\UNC\nas\Media`, `\\?\C:\`), as `\\nas\Media`, `C:\`. A share of Windows was never
+/// a place, the window's `\\nas\Media\` not found in it (P96W, 10/12, seen in winvm).
+fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
+        (Some(rest), _) => PathBuf::from(format!(r"\\{rest}")),
+        (None, Some(rest)) => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// The window found `top`, a folder of this computer, to be the top of a share: the requests
 /// below it go to its place.
 pub(crate) fn note_share(top: PathBuf) {
+    let top = plain(&top);
     let mut shares = SHARES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !shares.contains(&top) {
         shares.push(top);
@@ -472,7 +486,8 @@ mod tests {
     #[test]
     fn an_error_out_of_reach_is_checked_and_a_failed_check_loses_the_place() {
         let p = place("error");
-        let eio: Error = ("error-detail", "Input/output error (os error 5)".into());
+        // Out of reach as each system says it: EIO of gvfs, ERROR_BAD_NETPATH of Windows.
+        let eio: Error = ("error-detail", if cfg!(windows) { "(os error 53)" } else { "Input/output error (os error 5)" }.into());
         start(Some(p.clone())).unwrap().end(Some(&eio));
         assert_eq!(state(&p, Instant::now()), State::Check);
         start(Some(p.clone())).unwrap().end_check(Some(&eio));
@@ -701,6 +716,14 @@ mod tests {
         let file = format!("{}win.ini", s.dir);
         let crate::source::Store::Dal(op) = &s.op else { panic!("not a folder of this computer") };
         assert!(s.op.place(&file).is_some(), "not a place: {:?} root {:?}", crate::source::local_path(op, &file), op.info().root());
+    }
+
+    /// Windows' long form of a folder, as OpenDAL gives its root, is the window's (P96W, 10/12).
+    #[test]
+    fn the_long_form_of_windows_is_plain() {
+        assert_eq!(plain(Path::new(r"\\?\UNC\nas\Media\Film\a.jpg")), PathBuf::from(r"\\nas\Media\Film\a.jpg"));
+        assert_eq!(plain(Path::new(r"\\?\C:\Foto")), PathBuf::from(r"C:\Foto"));
+        assert_eq!(plain(Path::new("/run/user/1000/gvfs/x")), PathBuf::from("/run/user/1000/gvfs/x"));
     }
 
     #[test]
