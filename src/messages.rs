@@ -734,16 +734,10 @@ impl App {
         self.devices = d;
         if gone {
             log!("device with the open folder unplugged");
-            // Gone with the device: its turns not saved cannot be saved any more.
-            self.turn = Default::default();
-            let home = crate::navigation::home_or("/");
-            self.open_source(ctx, &home);
-            // Said in the status bar for a while, as a file gone from a phone (opening the home
-            // folder clears the bar first).
-            if let Some(name) = name {
-                self.note_after_open(Some(self.i18n.t_args("device-unplugged", &[("name", &name)])));
-                self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
-            }
+            // Gone with the device: its turns not saved cannot be saved any more (`go_home_lost`).
+            // Said as any place out of reach (Piero, 10/12 evening: «la frase unica»).
+            let name = name.unwrap_or_else(|| self.place_name());
+            self.go_home_lost(ctx, &name);
         }
     }
 }

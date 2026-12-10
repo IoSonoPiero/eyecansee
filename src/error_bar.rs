@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn a_network_address_out_of_reach_is_said_with_it() {
         let unc = r"\\nas-prova\foto\Film";
-        for (lang, said) in [("en", r"\\nas-prova\foto\Film cannot be reached"), ("it", r"\\nas-prova\foto\Film non si raggiunge")] {
+        for (lang, said) in [("en", r"\\nas-prova\foto\Film can't be reached"), ("it", r"\\nas-prova\foto\Film non si raggiunge")] {
             let i18n = crate::i18n::I18n::new(lang);
             let short = i18n.error(crate::source::NETWORK_UNREACHED, unc);
             assert_eq!((bar_parts(&short).lead, bar_parts(&short).detail.len()), (said, 0), "{lang}: {short}");

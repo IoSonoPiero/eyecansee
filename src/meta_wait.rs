@@ -1,9 +1,7 @@
 //! The metadata panel while the selected file's data are on their way. The previous file's data
 //! stay on the screen for a moment (`KEPT`), so a quick answer changes only the values that
 //! differ, without a blink; after that the boxes are emptied and say "Reading…", so the data of
-//! one file never stand for long under the name of another. A file of a share of the network
-//! whose data have not come within `share_wait::GIVE_UP` is said out of reach (P93, 10/12: a
-//! NAS switched off left "Reading…" for good).
+//! one file never stand for long under the name of another.
 
 use std::time::{Duration, Instant};
 
@@ -64,11 +62,6 @@ impl Wait {
             None => Shown::Reading,
         }
     }
-
-    /// How long the selected file's data have been missing, at `now`.
-    pub fn waited(&self, now: Instant) -> Duration {
-        self.since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
-    }
 }
 
 /// The metadata read, as the loader gives them: none in the file, or why they were not read.
@@ -86,19 +79,8 @@ impl App {
     /// the data kept are to go.
     pub(crate) fn meta_for_boxes(&mut self, file: Option<usize>, ctx: &eframe::egui::Context) -> (Option<Read>, bool) {
         let Some(file) = file else { return (None, false) };
-        let now = Instant::now();
-        let shown = self.meta_state(file, ctx.cumulative_frame_nr(), now);
+        let shown = self.meta_state(file, ctx.cumulative_frame_nr(), Instant::now());
         if let Shown::Kept(left) | Shown::Empty(left) = shown {
-            ctx.request_repaint_after(left);
-        }
-        if shown == Shown::Reading
-            && let Some(folder) = self.files().get(file).map(|f| crate::source::parent(&f.path))
-            && self.on_network_share(&folder)
-        {
-            let left = crate::share_wait::GIVE_UP.saturating_sub(self.meta_wait.waited(now));
-            if left.is_zero() {
-                return (Some(Err(self.i18n.error(crate::source::NETWORK_UNREACHED, &self.display(&folder)))), false);
-            }
             ctx.request_repaint_after(left);
         }
         (self.meta_held(shown), shown == Shown::Reading)
@@ -146,20 +128,6 @@ mod tests {
         assert_eq!(w.shown(false, 4, t + KEPT), Shown::Reading);
         assert_eq!(w.shown(false, 5, t + ms(900)), Shown::Reading);
         assert_eq!(w.shown(true, 6, t + ms(950)), Shown::Own);
-    }
-
-    /// The time waited, for a file of a share given up after `share_wait::GIVE_UP` (P93,
-    /// 10/12): from the first frame without its data, none while they are shown.
-    #[test]
-    fn the_time_waited_is_from_the_data_missing() {
-        let (mut w, t) = (Wait::default(), Instant::now());
-        assert_eq!(w.shown(true, 1, t), Shown::Own);
-        assert_eq!(w.waited(t + ms(500)), Duration::ZERO);
-        w.shown(false, 2, t + ms(1000));
-        w.shown(false, 3, t + ms(4000));
-        assert_eq!(w.waited(t + ms(11_000)), ms(10_000));
-        w.shown(true, 4, t + ms(12_000));
-        assert_eq!(w.waited(t + ms(13_000)), Duration::ZERO);
     }
 
     /// An arrow key held down over slow files: every frame another file, none with its data. The

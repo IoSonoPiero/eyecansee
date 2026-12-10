@@ -101,7 +101,7 @@ fn shown(path: &std::path::Path) -> bool {
 
 /// The path of the folder `dir` of this computer's source `base` (`/`, `C:\`, `\\server\share\`)
 /// as the watcher takes it.
-fn watch_path(base: &str, dir: &str) -> std::path::PathBuf {
+pub(crate) fn watch_path(base: &str, dir: &str) -> std::path::PathBuf {
     std::iter::once(base).chain(dir.split('/').filter(|s| !s.is_empty())).collect()
 }
 
@@ -249,14 +249,6 @@ impl NetworkReread {
 thread_local! {
     /// Tests: every folder of this computer taken for one of a network share (`on_network_share`).
     pub(crate) static AS_NETWORK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether a folder of `base` read before is read again when the user comes back to it
-/// (`set_dir`): on this computer, where it costs little (choice D4), and on a share of the
-/// network (`network`), also one opened through gvfs, where another computer may have changed
-/// it (Piero, 9/12: no old list); not a phone's, nor a server's.
-pub(crate) fn read_again_on_return(base: &str, dir: &str, network: bool) -> bool {
-    this_computer(base, dir) || network
 }
 
 /// `App::on_this_computer` of the folder `dir` of `base`.
@@ -685,19 +677,6 @@ mod tests {
         assert_eq!(n.turn(t0 + s(32.0), false, false), Turn::Behind);
         assert_eq!(n.turn(t0 + s(36.4), false, true), Turn::Read);
         assert!(!n.listed(t0 + s(36.8)), "behind before its turn");
-    }
-
-    /// Coming back to a folder read before: read again on this computer and on a share of the
-    /// network, also one GNOME opened (gvfs), which until 9/12 kept the list of before until F5;
-    /// not on a phone (also through gvfs) nor on a server.
-    #[test]
-    fn read_again_on_coming_back() {
-        use super::read_again_on_return as again;
-        assert!(again("/", "run/user/1000/gvfs/smb-share:server=nas,share=photos/2024/", true), "a share opened by GNOME");
-        assert!(again("/", "mnt/nas/photos/", true) && again(r"\\nas\Media\", "Film/", true), "a share mounted, or on Windows");
-        assert!(again("/", "home/me/Pictures/", false), "this computer");
-        assert!(!again("/", "run/user/1000/gvfs/mtp:host=Phone_X/DCIM/", false), "a phone through gvfs");
-        assert!(!again("ftp://me@nas.lan/", "photos/", false) && !again("mtp://Phone_X/", "DCIM/", false), "a server, a phone");
     }
 
     /// A folder of this run with `files`, open as one of a network share; its watcher off: its

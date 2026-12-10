@@ -255,6 +255,7 @@ mod pdf_strip_view;
 mod pdf_text;
 #[cfg(feature = "pdf")]
 mod pdf_view;
+mod place_watch;
 mod presets;
 #[cfg(feature = "print")]
 mod print;

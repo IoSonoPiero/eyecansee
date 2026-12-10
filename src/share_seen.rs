@@ -1,8 +1,9 @@
 //! A folder of a share of the network entered again by its address (Piero, 9/12 evening): one
-//! seen before in this run shows its listing before at once, whichever way it is entered (the
-//! address bar, a bookmark, a row of the Network block, a drive letter, File > Open location), as
-//! after a move (`share_wait`): the grid turns over it after `SHOW_AFTER` if the new listing has
-//! not come, and after `GIVE_UP` EyeCanSee gives up, back to the place it came from. Opening the
+//! seen before in this run is entered at once, whichever way (the address bar, a bookmark, a row
+//! of the Network block, a drive letter, File > Open location), as after a move (`share_wait`):
+//! the grid turns until the new listing comes, never over the one read before (Piero, 10/12
+//! evening: «né l'elenco di prima»), and after `GIVE_UP` EyeCanSee gives up, back to the place it
+//! came from. Opening the
 //! address looks at the share (`source::open` makes it canonical), which waits when the share does
 //! not answer (winvm, 9/12: `Y:\` entered again turned 20 s, then was given up): the place is
 //! taken from what was remembered instead, by the text of the address only. A folder of this
@@ -148,13 +149,6 @@ impl App {
         }
     }
 
-    /// `opened`, the new place's listings emptied: those of its folders kept (`keep_seen`) back.
-    pub(crate) fn restore_seen(&mut self) {
-        let base = self.base.clone();
-        let back = self.network_folders.seen.listings.extract_if(|(b, _), _| *b == base);
-        self.listings.extend(back.map(|((_, d), l)| (d, Ok(l))).collect::<Vec<_>>());
-    }
-
     /// Opens again `s`, the remembered place of `address` (`seen_place`): its listing before shown,
     /// read again, waited for as after a move (`share_wait`); given up, back to the place before.
     pub(crate) fn reenter(&mut self, ctx: &egui::Context, address: &str, back: bool, s: Source) {
@@ -239,7 +233,7 @@ mod tests {
     use eframe::egui::{self, Key};
 
     use crate::audit_family_1::{Harness, folder, own_folder};
-    use crate::share_wait::{GIVE_UP, SHOW_AFTER};
+    use crate::share_wait::GIVE_UP;
 
     #[test]
     fn addresses_by_their_text() {
@@ -332,21 +326,18 @@ mod tests {
         h.painted.iter().any(|(t, _)| t.contains(name))
     }
 
-    /// Piero, 9/12 evening: the share entered again shows its listing before at once, its keys
-    /// working; after `SHOW_AFTER` the grid turns; after `GIVE_UP`, back to the folder it came
+    /// The share entered again is entered at once, the grid turning, its listing before not shown
+    /// (Piero, 10/12 evening: «né l'elenco di prima»); after `GIVE_UP`, back to the folder it came
     /// from with the share out of reach said, nothing else.
     fn shown_at_once_then_given_up(mut a: Again, openings: crate::opening::HeldOpenings) -> Harness {
         let h = &mut a.h;
         h.frame(Vec::new());
         assert!(!h.app.opening() && h.app.dir == a.share, "the share not entered at once: {:?}", h.app.dir);
-        assert!(drawn(h, "a.png") && !drawn(h, "b.png"), "its listing before not shown at once");
+        h.frame(Vec::new());
+        assert!(!drawn(h, "a.png") && h.app.list_hidden() && h.app.error.is_none(), "its listing before shown, not the grid turning");
         (h.app.cursor, h.app.selected) = (true, 0);
-        assert!(h.app.target().is_some_and(|t| t.ends_with("a.png")), "the keys do not act on it");
+        assert!(h.app.target().is_none(), "the keys act on a listing not shown");
         h.app.cursor = false;
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= SHOW_AFTER;
-        h.frame(Vec::new());
-        h.frame(Vec::new());
-        assert!(!drawn(h, "a.png") && h.app.list_hidden() && h.app.error.is_none(), "the grid not turning after a second");
         drop(openings);
         h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
         h.frame(Vec::new());

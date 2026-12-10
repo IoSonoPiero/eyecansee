@@ -1,11 +1,11 @@
-//! A folder of a share of the network waited for after a move (Up, a subfolder, F5, the tree, a
-//! bookmark, back to a folder): the grid turns until its listing comes, as while a place opens
-//! (`opening`), not the folder before (P89 of 9/12: 45 s of the old grid under the new address,
-//! nothing said); one seen before shows its old listing for `SHOW_AFTER` first. With no answer
-//! within `GIVE_UP`, or an error before it for a folder moved to (P89 step 4, 10/12), EyeCanSee
-//! gives up: the share out of reach said in the bar, and back to the folder it came from, as an
-//! opening that fails. The reading stuck is left to end on its own: its answer, late, goes to its
-//! folder's listing, not shown. A folder of this computer is not waited for.
+//! A folder of a place that is not this computer's disk (a share of the network, a phone, a
+//! server) waited for after a move (Up, a subfolder, F5, the tree, a bookmark, back to a folder):
+//! the grid turns until its listing comes, as while a place opens (`opening`), never over the
+//! listing read before (Piero, 10/12 evening: «né l'elenco di prima»). With no answer within
+//! `GIVE_UP`, or an error before it for a folder moved to, EyeCanSee gives up: entered from another
+//! place, back there with the place out of reach said in the bar; inside the place, back to the
+//! home folder (`App::go_home_lost`). The reading stuck is left to end on its own: its answer,
+//! late, goes to its folder's listing, not shown. A folder of this computer is not waited for.
 
 use std::time::{Duration, Instant};
 
@@ -20,19 +20,12 @@ use crate::source::{self, Listing};
 /// (`meta_wait`).
 pub(crate) const GIVE_UP: Duration = Duration::from_secs(10);
 
-/// How long a folder of a share seen before shows its listing before, while read again after a
-/// move, before the grid turns over it (Piero, 9/12): the old list at once, the circle only if
-/// the new one has not come after a second. One never seen turns at once.
-pub(crate) const SHOW_AFTER: Duration = Duration::from_secs(1);
-
 /// The open folder, of a share, waited for (`App::wait_for`).
 pub(crate) struct Wait {
     dir: String,
-    /// The folder shown before, gone back to on giving up; `None`: none of this place (an
-    /// opening), or the same one (F5).
+    /// The folder shown before, gone back to on giving up if of another place; `None`: none of
+    /// this source (an opening), or the same one (F5).
     from: Option<String>,
-    /// F5: the listing before it, shown again on giving up.
-    kept: Option<Listing>,
     /// A place entered again from another (`share_seen`): the address of the place before, opened
     /// again on giving up.
     place: Option<String>,
@@ -92,7 +85,7 @@ impl App {
             return;
         }
         let wait = network && self.listing_pending.contains(dir) && (!self.listings.contains_key(dir) || before.as_deref() != Some(dir));
-        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), kept: None, place: None, since: Instant::now() });
+        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), place: None, since: Instant::now() });
     }
 
     /// A place entered again from another (`share_seen`), its listing on its way: waited for, also
@@ -104,7 +97,7 @@ impl App {
             return;
         }
         let since = self.network_folders.waiting.as_ref().filter(|w| w.dir == self.dir).map_or_else(Instant::now, |w| w.since);
-        self.network_folders.waiting = Some(Wait { dir: self.dir.clone(), from: None, kept: None, place: Some(place), since });
+        self.network_folders.waiting = Some(Wait { dir: self.dir.clone(), from: None, place: Some(place), since });
     }
 
     /// A deletion of `paths` started (`start_delete`): waited for if one of them is on a share
@@ -163,13 +156,6 @@ impl App {
         self.error = Some(said);
     }
 
-    /// F5 (`refresh`): the listing before it, shown again if the folder is given up.
-    pub(crate) fn keep_while_waiting(&mut self, listing: Listing) {
-        if let Some(w) = &mut self.network_folders.waiting {
-            w.kept = Some(listing);
-        }
-    }
-
     /// Whether the grid turns over a listing it does not show: a place opening (`opening`), or the
     /// open folder waited for. The keys and commands on its items do nothing meanwhile, and the
     /// status bar does not count them (Piero, 9/12): Delete, F2 or Enter acted on items not seen.
@@ -197,12 +183,10 @@ impl App {
         refused
     }
 
-    /// Whether the open folder is waited for with the grid turning (`grid_counts`): at once with
-    /// no listing to show, after `SHOW_AFTER` over the one read before. Until then that one is
-    /// shown, its keys working.
+    /// Whether the open folder is waited for with the grid turning (`grid_counts`), at once, also
+    /// over a listing read before (Piero, 10/12 evening: «né l'elenco di prima»).
     pub(crate) fn waiting(&self) -> bool {
-        let old = self.listings.contains_key(&self.dir);
-        self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == self.dir && (!old || w.since.elapsed() >= SHOW_AFTER))
+        self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == self.dir)
     }
 
     /// A listing of `dir` came: an answer, no longer waited for; what it shows goes as before
@@ -223,55 +207,70 @@ impl App {
         let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.place.is_some())) else { return false };
         log!("network folder {dir:?}: {id} {detail:?} while waited for, given up");
         let denied = matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
-        let said = if denied { self.i18n.error(id, detail) } else { self.unreached(dir) };
-        self.give_up(ctx, w, said);
+        let said = if denied { self.i18n.error(id, detail) } else { self.unreached() };
+        self.give_up(ctx, w, said, denied);
         true
     }
 
     /// Every frame: the folder waited for `GIVE_UP` is given up (`give_up`); a frame is asked for
-    /// then, and at `SHOW_AFTER`, when the grid starts turning, also with the window left alone.
+    /// then, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.network_folders.waiting else { return };
-        let (left, turn) = (left(w.since, Instant::now()), SHOW_AFTER.saturating_sub(w.since.elapsed()));
+        let left = left(w.since, Instant::now());
         if !left.is_zero() {
-            return ctx.request_repaint_after(if turn.is_zero() { left } else { turn });
+            return ctx.request_repaint_after(left);
         }
         if let Some(w) = self.network_folders.waiting.take() {
-            log!("network folder {:?}: no answer in {GIVE_UP:?}, given up", w.dir);
-            let said = self.unreached(&w.dir);
-            self.give_up(ctx, w, said);
+            log!("folder {:?}: no answer in {GIVE_UP:?}, given up", w.dir);
+            let said = self.unreached();
+            self.give_up(ctx, w, said, false);
         }
     }
 
-    /// The share out of reach, with the address of `dir`.
-    fn unreached(&self, dir: &str) -> String {
-        self.i18n.error(source::NETWORK_UNREACHED, &self.display(dir))
+    /// The place lost (`place_watch`) is the open folder waited for: given up now, as at
+    /// `GIVE_UP` (`give_up`). `false`: it is not waited for.
+    pub(crate) fn give_up_now(&mut self, ctx: &egui::Context) -> bool {
+        let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == self.dir) else { return false };
+        let said = self.unreached();
+        self.give_up(ctx, w, said, false);
+        true
     }
 
-    /// The share did not answer: said in the bar, with the folder's address, and back to the
-    /// folder shown before (not waited for again), or for F5 its listing before; a place entered
-    /// again, back to the place before, opened as any address (not from what is remembered, which
-    /// would come back here). With none, the folder says it in place of its listing, until its
-    /// answer comes. `said`: the share out of reach (`unreached`), or the error that came.
-    fn give_up(&mut self, ctx: &egui::Context, w: Wait, said: String) {
-        // Its answer, late, is as any other reading's: one that does not reach the share keeps
-        // what is shown again (`network_listed`), not only F5's.
+    /// The place of the open folder out of reach, named as the left panel names it.
+    fn unreached(&self) -> String {
+        self.i18n.error(source::NETWORK_UNREACHED, &self.place_name())
+    }
+
+    /// The place did not answer (`reached` false), or answered with an error (`said`, access
+    /// denied). Entered from another place: said in the bar, and back to the folder shown before
+    /// (not waited for again), or to the place before, opened as any address. Inside the place,
+    /// out of reach: back to the home folder (`go_home_lost`, Piero, 10/12 evening). Inside it, an
+    /// error: back to the folder before, or the folder says it in place of its listing.
+    fn give_up(&mut self, ctx: &egui::Context, w: Wait, said: String, reached: bool) {
         self.network_folders.loud.remove(&w.dir);
         if let Some(place) = w.place {
             self.open_fresh(ctx, &place, false);
             self.error = Some(said);
             return;
         }
-        match (w.from.filter(|f| self.listings.contains_key(f)), w.kept) {
-            (Some(from), _) => {
+        let elsewhere = |f: &String| self.place_of(f) != self.place_of(&w.dir);
+        match w.from.filter(|f| self.listings.contains_key(f) && (reached || elsewhere(f))) {
+            Some(from) => {
                 self.set_dir(from);
                 self.network_folders.waiting = None;
+                self.error = Some(said);
             }
-            (None, Some(kept)) => self.insert_listing(&w.dir, Ok(kept)),
-            (None, None) if !self.listings.contains_key(&w.dir) => return self.insert_listing(&w.dir, Err(said)),
-            (None, None) => {}
+            None if reached => {
+                if !self.listings.contains_key(&w.dir) {
+                    self.insert_listing(&w.dir, Err(said.clone()));
+                }
+                self.error = Some(said);
+            }
+            None => {
+                let name = self.place_name();
+                self.go_home_lost(ctx, &name);
+            }
         }
-        self.error = Some(said);
     }
 }
 
@@ -338,9 +337,8 @@ mod tests {
     }
 
     /// P89 (9/12): Up from a folder of a NAS out of reach showed the old grid of the folder above
-    /// under its address, for 45 s, nothing said. Piero, 9/12: the old grid at once, its keys
-    /// working; if the new listing has not come after `SHOW_AFTER`, the grid turns, the window
-    /// free, and shows it once it comes.
+    /// under its address, for 45 s, nothing said. Piero, 10/12 evening («né l'elenco di prima»):
+    /// the grid turns at once, the window free, and shows the folder once its listing comes.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_move_on_a_share_turns_the_grid_until_its_listing() {
@@ -353,12 +351,8 @@ mod tests {
         h.app.focus = crate::Focus::Grid;
         h.frame(Vec::new());
         assert_eq!(h.app.dir, top, "not moved up");
-        assert!(drawn(&h, "a.png") && h.app.target().is_some_and(|t| t.ends_with("sub/")), "the old grid not shown at once, with its keys");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::SHOW_AFTER;
-        for _ in 0..3 {
-            h.frame(Vec::new());
-        }
-        assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png"), "a grid drawn after a second, not the grid turning");
+        h.frame(Vec::new());
+        assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png") && h.app.target().is_none(), "the old grid drawn, not the grid turning");
         release(&mut h, held);
         h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the listing come");
         h.frame(Vec::new());
@@ -425,20 +419,16 @@ mod tests {
         }
     }
 
-    /// NET20 with F5: the folder read again turns; given up, its listing before is back, with the
-    /// share out of reach said, and stays when the late answer does not reach the share.
+    /// F5 on a folder of a share that does not answer: the grid turns, never over the listing
+    /// before; given up, the place is left for the home folder, said in the bar (Piero, 10/12
+    /// evening: «I file di quel posto non restano a schermo»).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn f5_on_a_share_with_no_answer_is_given_up() {
-        if own_folder("share_wait::tests::f5_on_a_share_with_no_answer_is_given_up") {
+    fn f5_on_a_share_with_no_answer_goes_home() {
+        if own_folder("share_wait::tests::f5_on_a_share_with_no_answer_goes_home") {
             return;
         }
         let (mut h, _top) = in_sub("nas-f5", true);
-        let sub = h.app.dir.clone();
-        // The share out of reach: its answer, late, does not reach it.
-        let path = std::path::PathBuf::from(format!("/{}", sub.trim_end_matches('/')));
-        let away = path.with_extension("away");
-        std::fs::rename(&path, &away).unwrap();
         let held = hold(&mut h);
         h.app.refresh();
         h.frame(Vec::new());
@@ -446,14 +436,12 @@ mod tests {
         h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP;
         h.frame(Vec::new());
         h.frame(Vec::new());
-        let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&sub));
-        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "not given up");
-        assert!(drawn(&h, "b.png"), "the listing before F5 not back");
-        release(&mut h, held);
-        h.until(|a| a.listing_pending.is_empty(), "the late answer come");
-        h.frame(Vec::new());
-        std::fs::rename(&away, &path).unwrap();
-        assert!(drawn(&h, "b.png"), "the late answer that did not reach the share emptied the grid");
+        let home = crate::navigation::home_or("/");
+        assert_eq!(format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/'), home.trim_end_matches('/'), "not back home");
+        let tail = h.app.i18n.t_plain("place-unreached-home", &[("place", "\u{1}")]);
+        let tail = tail.rsplit('\u{1}').next().unwrap_or_default();
+        assert!(h.app.error.as_deref().is_some_and(|e| e.ends_with(tail) && !e.contains("**")), "not said: {:?}", h.app.error);
+        h.app.rx = held;
     }
 
     /// Piero, 9/12: while the grid turns, the keys on its items do nothing (Delete, F2 and Enter
@@ -471,7 +459,6 @@ mod tests {
         h.app.clip(&ctx, Some(b), false);
         let held = hold(&mut h);
         h.app.go_up();
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::SHOW_AFTER;
         h.app.focus = crate::Focus::Grid;
         h.frame(Vec::new());
         assert!(h.app.cursor && h.app.target().is_none(), "the folder come up from, selected and not seen, still chosen");
@@ -528,15 +515,12 @@ mod tests {
             h.frame(Vec::new());
             h.painted.iter().filter(|(t, _)| t.contains("a.png")).count()
         };
-        // The listing before, shown for a second: a.png chosen in it, after the folder sub.
+        // a.png chosen, after the folder sub, in the listing not shown.
         (h.app.cursor, h.app.selected, h.app.focus) = (true, 1, crate::Focus::Grid);
-        let before = named(&mut h);
-        assert!(before >= 2, "a.png not named in the grid and under it: {before}");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::SHOW_AFTER;
         assert_eq!(named(&mut h), 0, "the file chosen named while the grid turns");
         release(&mut h, held);
         h.until(|a| !a.list_hidden() && a.listing_pending.is_empty(), "the listing come");
-        assert_eq!(named(&mut h), before, "the file chosen not named again");
+        assert!(named(&mut h) >= 2, "the file chosen not named once listed");
     }
 
     /// A folder of this computer is not waited for: its grid read before shows at once, as before.

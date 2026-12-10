@@ -196,6 +196,11 @@ impl Loader {
         self.op.clone()
     }
 
+    /// Runs `task` on the loader's runtime (`place_watch`: a check of a place).
+    pub fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        self.rt.spawn(task);
+    }
+
     /// Names already in the folder of `to` (its server's home asked first, when it is that), for
     /// the paste of `clip`: the answer gives the folder too.
     pub fn paste_check(&self, clip: transfer::Clip, to: transfer::Dest, check: u64) {
@@ -526,8 +531,17 @@ impl Loader {
         let current = self.generation.clone();
         let permits = self.full.clone();
         self.rt.spawn(async move {
-            // From the cache first, without waiting for a place: what was read once comes at once.
-            // A video's key counts the files beside it too (`video_read::meta_key`).
+            // A place that is not this computer's disk: nothing of the file, not even what was read
+            // before, until it answers now (Piero, 10/12 evening).
+            if op.place(&file.path).is_some()
+                && let Err(e) = op.size(&file.path).await
+            {
+                let _ = tx.send(Msg::Meta { generation, index, meta: Err(with_id(e)) });
+                ctx.request_repaint();
+                return;
+            }
+            // From the cache first: what was read once comes at once. A video's key counts the
+            // files beside it too (`video_read::meta_key`).
             let key = crate::video_read::meta_key(&op, &file).await;
             let saved = {
                 let (base, key) = (base.clone(), key.clone());

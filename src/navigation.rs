@@ -128,7 +128,6 @@ impl App {
                 self.loader = Some(Loader::new(handle, s.op, s.base.clone(), self.tx.clone(), ctx.clone()));
                 self.base = s.base;
                 self.listings.clear();
-                self.restore_seen();
                 // A file to select belongs to the place before.
                 self.select_after = None;
                 self.listing_pending.clear();
@@ -301,19 +300,20 @@ impl App {
         self.zoom_of = None;
         self.start = None;
         let dir = self.dir.clone();
-        self.request_listing(&dir);
-        // A folder read before is shown at once, and read again: its changes made meanwhile were
-        // seen only after F5, as only the open folder is watched (audit 1.7). On this computer,
-        // where it costs little (choice D4), and on a share of the network, also one of gvfs
-        // (Piero, 9/12: no old list); the new listing takes its place in `on_listed`, and if it
-        // is the same nothing changes.
         let network = self.on_network_share(&dir);
-        let back = self.listings.contains_key(&dir) && crate::watch::read_again_on_return(&self.base, &dir, network);
-        if back {
-            self.relist(dir);
+        // Its share's requests watched from the first (`place_watch`).
+        self.note_place(&dir, network);
+        self.request_listing(&dir);
+        // A folder read before is read again: its changes made meanwhile were seen only after F5,
+        // as only the open folder is watched (audit 1.7). On this computer it is shown at once
+        // meanwhile; on another place (a share, a phone, a server) the grid turns until the place
+        // answers (Piero, 10/12 evening: «né l'elenco di prima», `share_wait`).
+        if self.listings.contains_key(&dir) {
+            self.relist(dir.clone());
         }
+        let remote = network || !self.on_this_computer(&dir);
         self.watch(network);
-        self.wait_for(before, network);
+        self.wait_for(before, remote);
         self.filter_entered();
     }
 
@@ -350,17 +350,12 @@ impl App {
         let old = self.listings.remove(&self.dir);
         let dir = self.dir.clone();
         self.set_dir(dir);
-        match (viewing, path, old) {
-            (Some(i), Some(path), Some(old)) => {
-                self.listings.insert(self.dir.clone(), old);
-                self.viewing = Some(i);
-                self.start = Some(path);
-                // The same image: its zoom and turns not saved stay.
-                (self.zoom_of, self.turn, self.zoom) = view;
-            }
-            // A folder of a share that does not answer: back if it is given up (`share_wait`).
-            (_, _, Some(Ok(old))) => self.keep_while_waiting(old),
-            _ => {}
+        if let (Some(i), Some(path), Some(old)) = (viewing, path, old) {
+            self.listings.insert(self.dir.clone(), old);
+            self.viewing = Some(i);
+            self.start = Some(path);
+            // The same image: its zoom and turns not saved stay.
+            (self.zoom_of, self.turn, self.zoom) = view;
         }
     }
 

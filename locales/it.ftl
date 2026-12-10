@@ -90,7 +90,8 @@ error-unsupported = EyeCanSee non sa aprire gli indirizzi di tipo **{ $detail }*
 error-no-host = Nell'indirizzo manca il nome del server: **{ $detail }**
 error-path = Impossibile aprire **{ $detail }**
 error-address-missing = **{ $detail }** non esiste: controlla l'indirizzo.
-error-network-unreached = **{ $detail }** non si raggiunge: controlla l'indirizzo, la rete e che il computer o il NAS che la condivide sia acceso.
+error-network-unreached = **{ $detail }** non si raggiunge: è scollegato o non risponde.
+place-unreached-home = **{ $place }** non si raggiunge: è scollegato o non risponde. Ora è aperta la cartella home.
 error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.
@@ -642,7 +643,6 @@ phone-stalled-upload =
 phone-stalled-why = Perché succede?
 phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.it.md
 status-copied = { $n } copiati: Ctrl + V per incollare
-device-unplugged = Dispositivo scollegato: { $name }. Ora è aperta la cartella home.
 status-cut = { $n } tagliati: Ctrl + V per spostare
 status-taken-out = { $cut ->
     [yes] Non più tagliati: { $n }
