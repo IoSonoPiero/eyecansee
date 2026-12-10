@@ -30,6 +30,9 @@ pub(crate) struct State {
     /// The fingerprint of the last image EyeCanSee put on the clipboard (`copy_image::put`): a
     /// paste that gives it back is ours, not another program's (`clip_edit::own_image`).
     pub(crate) own: Option<u64>,
+    /// The fingerprint of the last image the editor put on the clipboard (the result or an area):
+    /// older than an object copied there since (`edit::dup::clipboard_wins`).
+    pub(crate) editor: Option<u64>,
     /// Whether that image is on the clipboard still, asked without reading it
     /// (`copy_image::still_ours`; the tests put their own answer).
     pub(crate) still: fn() -> bool,
@@ -37,7 +40,7 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { asked: None, busy: false, frame: false, offered: None, own: None, still: copy_image::still_ours }
+        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours }
     }
 }
 
@@ -205,10 +208,18 @@ impl App {
         self.copy_image.own.is_some() && (self.copy_image.still)()
     }
 
+    /// `print`, the fingerprint of an image pasted, is of one EyeCanSee put on the clipboard (the
+    /// viewer's, or the editor's result or area).
+    pub(crate) fn copied_here(&self, print: u64) -> bool {
+        self.copy_image.own == Some(print) || self.copy_image.editor == Some(print)
+    }
+
     /// The image `print` is on the clipboard: said for a few seconds.
     fn image_on_clipboard(&mut self, ctx: &egui::Context, print: u64) {
         let state = &mut self.copy_image;
         (state.busy, state.own) = (false, Some(print));
+        // Ctrl+V in the editor pastes the last thing copied: not the object kept there (`edit::dup`).
+        self.edit_held = None;
         let id = if state.frame { "status-frame-copied" } else { "status-image-copied" };
         self.status_note = Some(self.i18n.t(id));
         self.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);

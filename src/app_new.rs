@@ -157,6 +157,7 @@ impl App {
             save_as_format: None,
             frame_without_subtitles: false,
             editor: None,
+            edit_held: None,
             animated: Default::default(),
             frames: Default::default(),
             #[cfg(feature = "pdf")]

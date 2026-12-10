@@ -603,6 +603,8 @@ struct App {
     frame_without_subtitles: bool,
     /// Rotate and crop, a page of its own.
     editor: Option<edit_page::Window>,
+    /// An object copied in the editor: Ctrl + V pastes it, also in another image (`edit::dup`).
+    edit_held: Option<edit::dup::Held>,
     /// Images found animated or with several pages, by the viewer or from their start (`edit_page::Animated`): the editor is off for them.
     animated: crate::edit_page::Animated,
     /// Frames of animated images and pages of TIFFs, played and turned in the viewer.

@@ -91,8 +91,10 @@ pub(crate) enum Act {
     RotateCrop(Option<String>),
     /// Edit image…: the editor on one image (`None` = the selected one or the one in the viewer).
     Edit(Option<String>),
-    /// The editor's result to the clipboard (Ctrl+C or Copy there); with Selection, that part.
+    /// The editor's result to the clipboard (Copy there); with Selection, that part.
     EditCopy,
+    /// Ctrl+C in the editor: the object selected kept for Ctrl+V (`edit::dup`); else as `EditCopy`.
+    EditCopyKey,
     /// Selection: the part copied, then covered with the background colour.
     EditCut,
     /// The part copied, as a patch; or an image from the clipboard of another program.
@@ -196,7 +198,7 @@ impl Act {
             Act::Transform(Op::FlipV, _) => Line::FlipV,
             Act::RotateCrop(_) => Line::Crop,
             Act::Edit(_) => Line::Edit,
-            Act::EditCopy | Act::Copy(_) | Act::CopyImage => Line::Copy,
+            Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage => Line::Copy,
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => Line::Copy,
             Act::EditCut => Line::Cut,
@@ -379,6 +381,7 @@ impl App {
             Act::RotateCrop(path) => self.open_editor(path, crate::edit_page::Tool::Crop),
             Act::Edit(path) => self.open_editor(path, crate::edit_page::Tool::Select),
             Act::EditCopy => self.edit_copy(ctx),
+            Act::EditCopyKey => self.edit_copy_key(ctx),
             Act::EditCut => self.edit_cut(ctx),
             Act::EditPaste(img) => self.edit_paste(ctx, img),
             Act::Save => self.ask_save(),

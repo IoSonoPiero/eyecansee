@@ -96,7 +96,9 @@ impl App {
         if w.copying {
             ui.spinner();
         }
-        let copy = bar_button(ui, icons::button(ui, Line::Copy), tip(i18n, "edit-copy", &i18n.t("key-copy")), w.copying.then(|| i18n.t("edit-off-copying")));
+        // With an object selected Ctrl+C copies the object (`dup`), the button still the result.
+        let hint = if copy_key_copies_result(w) { tip(i18n, "edit-copy", &i18n.t("key-copy")) } else { i18n.t("edit-copy") };
+        let copy = bar_button(ui, icons::button(ui, Line::Copy), hint, w.copying.then(|| i18n.t("edit-off-copying")));
         (ask, copy)
     }
 
@@ -182,7 +184,7 @@ impl App {
                 w.apply_crop();
             }
         } else if w.tool == Tool::Marquee {
-            if let Some(act) = marquee_bar(ui, w, i18n) {
+            if let Some(act) = marquee_bar(ui, w, i18n, self.edit_held.is_some()) {
                 self.act = Some(act);
             }
         } else if super::style_bar::style_bar(ui, w, i18n) && !w.screen_picking {
@@ -357,9 +359,16 @@ pub(super) fn filters_menu(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     r.on_hover_text(i18n.t("edit-filters"));
 }
 
-/// Selection's bar: copy, cut, paste, with their keys and why they are off.
-fn marquee_bar(ui: &mut egui::Ui, w: &Window, i18n: &I18n) -> Option<Act> {
-    let (none, empty) = marquee_off(w.marquee.is_some(), w.clip.is_some());
+/// Ctrl+C copies what the Copy button does: the result, or the area; not with an object selected
+/// and no area chosen, whose copy it makes (`dup`).
+fn copy_key_copies_result(w: &Window) -> bool {
+    w.marquee.is_some() || w.selected.is_none_or(|i| i >= w.doc.objects.len())
+}
+
+/// Selection's bar: copy, cut, paste, with their keys and why they are off. `held`: an object
+/// copied, which Paste pastes too (`dup`).
+fn marquee_bar(ui: &mut egui::Ui, w: &Window, i18n: &I18n, held: bool) -> Option<Act> {
+    let (none, empty) = marquee_off(w.marquee.is_some(), w.clip.is_some() || held);
     let mut act = None;
     if bar_button(ui, icons::button(ui, Line::Copy), tip(i18n, "edit-copy-part", &i18n.t("key-copy")), none.map(|id| i18n.t(id))) {
         act = Some(Act::EditCopy);
@@ -514,6 +523,23 @@ mod tests {
         w.redo();
         assert_eq!(undo_redo(&w), (true, false));
         in_both_languages(&["edit-off-undo", "edit-off-redo"]);
+    }
+
+    /// Ctrl+C copies what the Copy button does but with an object selected and no area chosen
+    /// (`dup`): then the button's hint has no key.
+    #[test]
+    fn copy_key_of_the_button() {
+        use crate::edit::doc::{Doc, Obj, Pt, Shape, Style};
+        let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Select);
+        w.doc = Doc::new(64, 48, None);
+        assert!(copy_key_copies_result(&w));
+        w.doc.objects.push(Obj { shape: Shape::Line(Pt::new(0.0, 0.0), Pt::new(9.0, 9.0), None), style: Style::default() });
+        w.selected = Some(0);
+        assert!(!copy_key_copies_result(&w));
+        w.marquee = Some(crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w: 4.0, h: 4.0, rot: 0.0 });
+        assert!(copy_key_copies_result(&w));
+        (w.marquee, w.selected) = (None, Some(5));
+        assert!(copy_key_copies_result(&w), "an index left selected");
     }
 
     /// Selection's Copy and Cut need a part chosen, its Paste something copied.

@@ -14,6 +14,9 @@ impl App {
         // Before the keys are read: the keyboard an arrow took under a window, back to it.
         crate::app_dialogs::ring_back(ctx);
         self.drag_input(ctx, raw_input);
+        // The window left: an image on the clipboard may be newer than an object copied in the
+        // editor (`edit::dup`).
+        self.note_window_left(&raw_input.events);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
@@ -61,8 +64,9 @@ impl App {
         // for egui: here it is the deletion for good, as everywhere else in EyeCanSee.
         let mods = ctx.input(|i| i.modifiers);
         let shift_del = cfg!(windows) && mods.shift && !mods.command;
-        // In the editor Ctrl+C copies the result (with Selection, that part), Ctrl+X cuts the part,
-        // Ctrl+V pastes it, or an image copied in another program; no files are cut or pasted there.
+        // In the editor Ctrl+C copies the object selected, or the result (with Selection, that part),
+        // Ctrl+X cuts the part, Ctrl+V pastes the object or the part, or an image copied in another
+        // program; no files are cut or pasted there.
         // Not with Save in another format open over it: its name field takes them.
         if self.editor.is_some() && self.convert.is_none() {
             if let Some(a) = self.edit_clip_events(&mut raw_input.events) {

@@ -1799,6 +1799,7 @@ image-copy-x11-too-large = Immagine non copiata: è troppo grande per gli appunt
 image-copy-memory = Immagine non copiata: servirebbe circa { $need } di memoria RAM, più di metà di quella di questo computer ({ $ram }).
 image-copy-failed = Immagine non copiata: { $detail }
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
+edit-object-copied = Copiato l'oggetto, non tutta l'immagine: Ctrl + V lo incolla.
 edit-filters = Filtri
 edit-tools-grip = Trascina per spostare gli strumenti; lasciali sul bordo sinistro per riattaccarli
 edit-tools-detach = Stacca gli strumenti

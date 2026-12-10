@@ -29,6 +29,7 @@ mod column;
 mod crop;
 #[cfg(test)]
 mod defects;
+mod dup;
 mod field_font;
 #[cfg(test)]
 mod frame_work;

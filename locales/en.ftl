@@ -1786,6 +1786,7 @@ image-copy-x11-too-large = Image not copied: it is too large for this desktop's 
 image-copy-memory = Image not copied: it would need about { $need } of RAM, more than half of this computer's ({ $ram }).
 image-copy-failed = Image not copied: { $detail }
 edit-part-copied = Area copied: Ctrl + V pastes it as an object, also in another program.
+edit-object-copied = The object is copied, not the whole image: Ctrl + V pastes it.
 edit-filters = Filters
 edit-tools-grip = Drag to move the tools; let go at the left edge to attach them again
 edit-tools-detach = Detach the tools
