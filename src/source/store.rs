@@ -1,0 +1,547 @@
+//! The methods of `Store`: every request to a place, this computer's disk, a share of the
+//! network, a phone or a server, goes through them.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use bytes::Bytes;
+
+use super::*;
+impl Store {
+    /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
+    /// (`bad_name`) said as such.
+    fn noticed<T>(&self, r: Result<T, Error>, path: &str) -> Result<T, Error> {
+        match r {
+            Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
+            Err(e) if is_gone(&e) => {
+                mark_gone(path.to_string());
+                Err(e)
+            }
+            r => r,
+        }
+    }
+
+    /// The file on this computer (gvfs mounts too), for libraries that open it themselves (libmpv).
+    pub fn local_file(&self, path: &str) -> Option<PathBuf> {
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => Some(local_path(op, path)),
+            _ => None,
+        }
+    }
+
+    /// Where a path really leads, links resolved, to tell the same file or folder reached by two
+    /// paths: on this computer and on SFTP servers; `None` where it is not known or not needed.
+    /// Written as the paths of the source (without the final "/"), so a path that goes through
+    /// no link is its own real path.
+    pub async fn real_path(&self, path: &str) -> Option<String> {
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let (root, real) = (Path::new(&op.info().root()).canonicalize().ok()?, local_path(op, path).canonicalize().ok()?);
+                let real = real.strip_prefix(&root).unwrap_or(&real);
+                Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/"))
+            }
+            Store::Sftp(server) => server.real_path(path).await.ok().map(|p| p.trim_start_matches('/').to_string()),
+            _ => None,
+        }
+    }
+
+    /// Images and folders of `dir`, after tidying up what an interrupted "Save" left there.
+    pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
+        if is_trash(dir) {
+            // Android's trashed files of the folder show up in its trash, with the trash folder's
+            // own contents (if that folder exists at all).
+            let trashed = self.list_once(&parent(dir)).await?.trashed;
+            let mut listing = match self.list_once(dir).await {
+                Ok(listing) => listing,
+                Err(e) if trashed.is_empty() => return Err(e),
+                Err(_) => Listing::default(),
+            };
+            listing.files.extend(trashed);
+            listing.sort();
+            return Ok(listing);
+        }
+        let mut listing = self.list_once(dir).await?;
+        self.seen_aside(dir, &listing.leftovers);
+        // The hidden files of a save on its way are left as they are: no need to read the names.
+        let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(dir, f)).cloned().collect();
+        if !waiting.is_empty() && self.recover(dir, &waiting).await {
+            listing = self.list_once(dir).await?;
+            self.seen_aside(dir, &listing.leftovers);
+        }
+        if !listing.trashed.is_empty() {
+            listing.trash.get_or_insert_with(|| format!("{dir}{TRASH_DIR}/"));
+        } else if let Some(trash) = &listing.trash
+            && self.names(trash).await.is_ok_and(|n| n.is_empty())
+        {
+            listing.trash = None; // a trash folder left empty: no strip for it
+        }
+        Ok(listing)
+    }
+
+    async fn list_once(&self, dir: &str) -> Result<Listing, Error> {
+        #[cfg(test)]
+        LISTINGS.with(|n| n.set(n.get() + 1));
+        match self {
+            Store::Dal(op) => list(op, dir).await,
+            Store::Mtp(phone) => phone.list(dir).await,
+            Store::Sftp(server) => server.list(dir).await,
+            Store::Ftp(server) => server.list(dir).await,
+        }
+    }
+
+    /// A path under a gvfs mount: a phone, camera or network share mounted by the desktop.
+    pub fn gvfs(&self, path: &str) -> bool {
+        matches!(self, Store::Dal(op) if fs_gvfs(op, path))
+    }
+
+    /// A local file that is a temporary copy made by Windows (`windows_temp_copy`).
+    pub fn temp_copy(&self, path: &str) -> bool {
+        matches!(self, Store::Dal(op) if op.info().scheme() == "fs" && windows_temp_copy(&format!("{}/{path}", op.info().root())))
+    }
+
+    /// Why "Save" cannot overwrite `path` here: the text id, or `None` when it can. It needs
+    /// renaming (not on FTP), and not under gvfs, where renaming can lose the original, nor on a
+    /// temporary copy made by Windows (`replace::replace`).
+    pub fn no_overwrite(&self, path: &str) -> Option<&'static str> {
+        if !self.can_rename() {
+            Some("save-no-rename")
+        } else if self.gvfs(path) {
+            Some("save-gvfs")
+        } else if self.temp_copy(path) {
+            Some("save-temp-copy")
+        } else {
+            None
+        }
+    }
+
+    /// Can it rename files? OpenDAL's FTP cannot, and "Save" needs it.
+    pub fn can_rename(&self) -> bool {
+        match self {
+            Store::Dal(op) => op.info().capability().rename,
+            Store::Mtp(_) | Store::Sftp(_) | Store::Ftp(_) => true,
+        }
+    }
+
+    /// A second name `to` (free) for a local file: a hard link, or a copy where the disk has none
+    /// (FAT, exFAT).
+    pub async fn link_or_copy(&self, from: &str, to: &str) -> Result<(), Error> {
+        let Store::Dal(op) = self else { return Err(("error-detail", from.to_string())) };
+        let (from, to) = (local_path(op, from), local_path(op, to));
+        tokio::task::spawn_blocking(move || {
+            std::fs::hard_link(&from, &to).or_else(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Err(e),
+                _ => std::fs::copy(&from, &to).map(|_| ()),
+            })
+        })
+        .await
+        .map_err(|e| ("error-detail", e.to_string()))?
+        .map_err(|e| ("error-detail", e.to_string()))
+    }
+
+    pub async fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let r = match self {
+            Store::Dal(op) => {
+                let _permit = gvfs_permit(op, path).await;
+                op.read(path).await.map(|b| b.to_vec()).map_err(dal_error)
+            }
+            Store::Mtp(phone) => phone.read(path).await,
+            Store::Sftp(server) => server.read(path).await,
+            Store::Ftp(server) => server.read(path).await,
+        };
+        #[cfg(test)]
+        counted(&r);
+        self.noticed(r, path)
+    }
+
+    /// `len` bytes from `offset`: videos are read a piece at a time (`mpv::Reader`).
+    pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let r = match self {
+            Store::Dal(op) => {
+                let _permit = gvfs_permit(op, path).await;
+                op.read_with(path).range(offset..offset + len).await.map(|b| b.to_vec()).map_err(dal_error)
+            }
+            Store::Mtp(phone) => phone.read_range(path, offset, len as u32).await,
+            Store::Sftp(server) => server.read_range(path, offset, len).await,
+            Store::Ftp(server) => server.read_range(path, offset, len).await,
+        };
+        #[cfg(test)]
+        counted(&r);
+        self.noticed(r, path)
+    }
+
+    /// Names of everything in a folder, of any type, hidden ones too (folders without the "/").
+    pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
+        #[cfg(test)]
+        FOLDERS_READ.with(|n| n.set(n.get() + 1));
+        match self {
+            Store::Dal(op) => Ok(local_items(op, dir).await?.into_iter().map(|i| i.1).collect()),
+            Store::Mtp(phone) => phone.names(dir).await,
+            Store::Sftp(server) => server.names(dir).await,
+            Store::Ftp(server) => server.names(dir).await,
+        }
+    }
+
+    /// Names of everything in a folder, of any type, each with whether it is a folder: one
+    /// listing, where asking `is_dir` of each name was one more per name, on a phone a listing
+    /// of the whole folder (audit 2.25).
+    pub async fn entries(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
+        #[cfg(test)]
+        FOLDERS_READ.with(|n| n.set(n.get() + 1));
+        match self {
+            Store::Dal(op) => Ok(local_items(op, dir).await?.into_iter().map(|i| (i.1, i.2)).collect()),
+            Store::Mtp(phone) => phone.kinds(dir).await,
+            Store::Sftp(server) => server.kinds(dir).await,
+            Store::Ftp(server) => server.kinds(dir).await,
+        }
+    }
+
+    /// Moves a file or folder (path ending in "/") into `to_dir`, created if missing, with the
+    /// name `new_name`; returns the new path. The name must be free (`free_name`), except on this
+    /// computer, where a file there is replaced (`local::rename`).
+    pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<String, Error> {
+        // The copy of an open picture is no longer that file (`open_copy`), here or where it goes.
+        crate::open_copy::forget(self, path);
+        crate::open_copy::forget(self, &format!("{to_dir}{new_name}"));
+        let slash = if path.ends_with('/') { "/" } else { "" };
+        let to = format!("{to_dir}{new_name}{slash}");
+        match self {
+            // Local and gvfs: by hand, folders too (OpenDAL renames files only).
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let (from, dir, dest) = (local_path(op, path), local_path(op, to_dir), local_path(op, &to));
+                tokio::task::spawn_blocking(move || {
+                    std::fs::create_dir_all(&dir)?;
+                    local::rename(&from, &dest)
+                })
+                .await
+                .map_err(|e| ("error-detail", e.to_string()))?
+                .map_err(|e| ("error-detail", e.to_string()))?;
+            }
+            // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
+            Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
+            Store::Dal(op) => {
+                op.create_dir(to_dir).await.map_err(dal_error)?;
+                op.rename(path, &to).await.map_err(dal_error)?;
+            }
+            Store::Mtp(phone) => phone.move_into(path, to_dir, new_name).await?,
+            // On the server itself, folders too.
+            Store::Sftp(server) => {
+                server.create_dir_all(to_dir).await?;
+                server.rename(path, &to).await?;
+            }
+            Store::Ftp(server) => {
+                server.create_dir_all(to_dir).await?;
+                server.rename(path, &to).await?;
+            }
+        }
+        Ok(to)
+    }
+
+    /// Paths of everything in a folder, of any type (folders ending in "/").
+    pub async fn children(&self, dir: &str) -> Result<Vec<String>, Error> {
+        let mut paths = Vec::new();
+        if is_trash(dir) {
+            paths.extend(self.list_once(&parent(dir)).await?.trashed.into_iter().map(|f| f.path));
+        }
+        let entries = match self.entries(dir).await {
+            Ok(entries) => entries,
+            Err(e) if paths.is_empty() => return Err(e),
+            Err(_) => Vec::new(), // only Android's trash, no folder of ours
+        };
+        paths.extend(entries.into_iter().map(|(n, folder)| format!("{dir}{n}{}", if folder { "/" } else { "" })));
+        // Two objects of one name (MTP allows it) are one path, as with `names`.
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    pub(crate) async fn is_dir(&self, dir: &str) -> bool {
+        #[cfg(test)]
+        DIRS_ASKED.with(|n| n.set(n.get() + 1));
+        match self {
+            Store::Dal(op) => op.stat(dir).await.is_ok_and(|m| m.is_dir()),
+            Store::Mtp(phone) => phone.check_dir(dir).await.is_ok(),
+            Store::Sftp(server) => server.is_dir(dir).await,
+            Store::Ftp(server) => server.is_dir(dir).await,
+        }
+    }
+
+    /// Renames an image or a folder (path ending in "/") in its folder; returns the new path.
+    /// Never over an existing item; on a local disk that does not tell case apart, a new name that
+    /// differs only in case is the item itself (`local::rename_new`).
+    pub async fn rename(&self, path: &str, new_name: &str) -> Result<String, Error> {
+        crate::open_copy::forget(self, path);
+        crate::open_copy::forget(self, &format!("{}{new_name}", parent(path)));
+        let slash = if path.ends_with('/') { "/" } else { "" };
+        let to = format!("{}{new_name}{slash}", parent(path));
+        match self {
+            // Local and gvfs: by hand, folders too (OpenDAL renames files only).
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let (from, dest) = (local_path(op, path), local_path(op, &to));
+                tokio::task::spawn_blocking(move || local::rename_new(&from, &dest))
+                .await
+                .map_err(|e| ("error-detail", e.to_string()))??;
+            }
+            // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
+            Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
+            Store::Dal(op) => {
+                if op.exists(&to).await.unwrap_or(false) {
+                    return Err(("error-exists", to));
+                }
+                op.rename(path, &to).await.map_err(dal_error)?;
+            }
+            Store::Mtp(phone) => phone.rename(path, new_name).await?,
+            Store::Sftp(server) => {
+                if server.exists(&to).await {
+                    return Err(("error-exists", to));
+                }
+                server.rename(path, &to).await?;
+            }
+            Store::Ftp(server) => {
+                if server.exists(&to).await {
+                    return Err(("error-exists", to));
+                }
+                server.rename(path, &to).await?;
+            }
+        }
+        Ok(to)
+    }
+
+    pub async fn size(&self, path: &str) -> Result<u64, Error> {
+        let r = match self {
+            Store::Dal(op) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+            Store::Mtp(phone) => phone.size(path).await,
+            Store::Sftp(server) => server.size(path).await,
+            Store::Ftp(server) => server.size(path).await,
+        };
+        self.noticed(r, path)
+    }
+
+    /// Everything below a folder, hidden items and EyeCanSee's trash folders too (a copy leaves
+    /// them out, a move takes them along: `transfer::place`), folders before what they contain:
+    /// path and size (folders end in "/", size 0).
+    /// `counted` grows as items are found, for the progress window.
+    pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
+        match self {
+            Store::Dal(op) => {
+                *p.current.lock().unwrap() = dir.to_string();
+                let (mut found, mut todo, mut seen) = (Vec::new(), vec![dir.to_string()], HashSet::new());
+                while let Some(dir) = todo.pop() {
+                    // Links to folders are followed, but a folder already walked (a link to a
+                    // folder above) is not walked again.
+                    if !seen.insert(local::walked_key(&local_path(op, &dir))) {
+                        continue;
+                    }
+                    for (path, _, is_dir, size, _, _) in local_items(op, &dir).await? {
+                        if p.cancel.load(Ordering::Relaxed) {
+                            return Err(("error-cancelled", String::new()));
+                        }
+                        if is_dir {
+                            todo.push(path.clone());
+                        }
+                        found.push((path, size));
+                        p.found.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                // A folder before its contents, whatever order the service lists them in.
+                found.sort_by(|a, b| a.0.cmp(&b.0));
+                Ok(found)
+            }
+            Store::Mtp(phone) => phone.walk(dir, p).await,
+            Store::Sftp(server) => server.walk(dir, p).await,
+            Store::Ftp(server) => server.walk(dir, p).await,
+        }
+    }
+
+    /// Creates a folder whose parent exists; nothing if it is already there.
+    pub async fn create_dir(&self, dir: &str) -> Result<(), Error> {
+        match self {
+            Store::Dal(op) => {
+                let _permit = gvfs_permit(op, dir).await;
+                op.create_dir(dir).await.map_err(dal_error)
+            }
+            Store::Mtp(phone) => phone.create_dir(dir).await,
+            Store::Sftp(server) => server.create_dir(dir).await,
+            Store::Ftp(server) => server.create_dir(dir).await,
+        }
+    }
+
+    /// Removes the folder `dir` if it is empty, never what it holds: a move deletes only what it
+    /// copied (#194), an emptied trash goes (audit 6/12, F.2). A phone deletes a folder whole:
+    /// there it is looked into just before, under the lock every move into a trash of the phone
+    /// takes (`to_trash_folder`), so nothing deleted meanwhile goes with it; a file that arrives
+    /// in between by another way (a paste, the phone itself) still would [Unverified: not seen].
+    pub async fn remove_empty_dir(&self, dir: &str) -> Result<(), Error> {
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let full = local_path(op, dir);
+                tokio::task::spawn_blocking(move || match std::fs::remove_dir(&full) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    r => r,
+                })
+                .await
+                .map_err(|e| ("error-detail", e.to_string()))?
+                .map_err(|e| ("error-detail", e.to_string()))
+            }
+            Store::Dal(op) => op.delete(dir).await.map_err(dal_error),
+            Store::Mtp(phone) => {
+                let _trash = phone.trash_turn.lock().await;
+                if !phone.names(dir).await?.is_empty() {
+                    return Err(("error-detail", format!("{dir}: not empty")));
+                }
+                #[cfg(test)]
+                removing();
+                phone.delete(dir).await
+            }
+            Store::Sftp(server) => server.remove_dir(dir).await,
+            Store::Ftp(server) => server.remove_dir(dir).await,
+        }
+    }
+
+    /// Removes the link to a folder `path` itself, never what it leads to: one a move copied
+    /// through (`walk` follows them on this computer and on SFTP), #194.
+    pub async fn remove_link(&self, path: &str) -> Result<(), Error> {
+        let link = path.trim_end_matches('/');
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let full = local_path(op, link);
+                tokio::task::spawn_blocking(move || match full.symlink_metadata() {
+                    // On Windows a link to a folder goes as a folder, the folder it leads to untouched.
+                    Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&full).or_else(|_| std::fs::remove_dir(&full)).map(|()| true),
+                    Ok(_) => Ok(false),
+                    Err(e) => Err(e),
+                })
+                .await
+                .map_err(|e| ("error-detail", e.to_string()))?
+                .map_err(|e| ("error-detail", e.to_string()))?
+                .then_some(())
+                .ok_or_else(|| not_a_link(link))
+            }
+            // Removing a link on SFTP removes the link.
+            Store::Sftp(server) => server.delete(link).await,
+            _ => Err(not_a_link(link)),
+        }
+    }
+
+    /// Reads a file of `size` bytes in chunks into `out`, adding them to `done`; stops with
+    /// `error-cancelled` when `cancel` is set. An error also goes into `out`, so the writer
+    /// knows the file is incomplete.
+    pub async fn send_chunks(&self, path: &str, size: u64, out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+        crate::open_copy::forget(self, path);
+        // Also what a phone on Windows answers after a stale handle (the whole copy of a video).
+        let r = self.noticed(self.send(path, size, &out, done, cancel).await, path);
+        if let Err((_, detail)) = &r {
+            let _ = out.send(Err(std::io::Error::other(detail.clone()))).await;
+        }
+        r
+    }
+
+    async fn send(&self, path: &str, size: u64, out: &Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+        let push = |chunk: Bytes| async move {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(("error-cancelled", String::new()));
+            }
+            done.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+            #[cfg(test)]
+            held(chunk.len());
+            out.send(Ok(chunk)).await.map_err(|_| ("error-cancelled", String::new()))
+        };
+        match self {
+            Store::Dal(op) => {
+                let _permit = gvfs_permit(op, path).await;
+                let reader = op.reader(path).await.map_err(dal_error)?;
+                let mut at = 0;
+                // A file that became shorter meanwhile: nothing more, or a range past its end.
+                let shrank = || (crate::fault::FILE_SHRANK, format!("{}\u{1}", name(path)));
+                while at < size {
+                    let read = reader.read(at..(at + CHUNK).min(size)).await;
+                    let chunk = match read {
+                        Err(e) if e.kind() == opendal::ErrorKind::RangeNotSatisfied => {
+                            log!("read: {path:?} became shorter: {e}");
+                            return Err(shrank());
+                        }
+                        r => r.map_err(dal_error)?.to_bytes(),
+                    };
+                    if chunk.is_empty() {
+                        return Err(shrank());
+                    }
+                    at += chunk.len() as u64;
+                    push(chunk).await?;
+                }
+            }
+            Store::Sftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
+            Store::Ftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
+            Store::Mtp(phone) => {
+                let mut download = phone.download(path).await?;
+                while let Some(chunk) = phone.next_chunk(&mut download).await {
+                    if let Err(e) = push(chunk?).await {
+                        phone.stop_download(&mut download).await;
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a new file of `size` bytes from the chunks of `send_chunks`. At any failure (an error
+    /// in the chunks, a write or the closing that fails, for example for lack of space) what was
+    /// written is deleted: `path` must be a name this write owns, a file already there is replaced
+    /// only through `replace::write_file` (issue #90).
+    /// On this computer and on servers the bytes are counted (`sized`); a phone is told the size
+    /// before the upload begins.
+    pub async fn write_chunks(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
+        self.write_chunks_as(path, size, chunks, false, None).await
+    }
+
+    /// `write_chunks`; `new`: under a name the caller saw free (a paste, `replace::write_replacing`),
+    /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
+    /// computer, where `transfer::claim` takes the name first. On phones, SFTP and FTP servers.
+    /// `modified`: the date a phone gives the file (`Phone::upload`); elsewhere not used.
+    pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool, modified: Option<std::time::SystemTime>) -> Result<(), Error> {
+        crate::open_copy::forget(self, path);
+        let counted = |chunks| sized(name(path), size, chunks);
+        match self {
+            Store::Dal(op) => {
+                let (chunks, relay) = counted(chunks);
+                tokio::join!(write_dal(op, path, chunks), relay).0
+            }
+            Store::Sftp(server) => {
+                let (chunks, relay) = counted(chunks);
+                tokio::join!(server.write_chunks(path, chunks, new), relay).0
+            }
+            Store::Ftp(server) => {
+                let (chunks, relay) = counted(chunks);
+                tokio::join!(server.write_chunks(path, chunks, new), relay).0
+            }
+            Store::Mtp(phone) => {
+                if new {
+                    phone.still_free(path).await?;
+                }
+                let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
+                phone.upload(path, size, modified, Box::pin(stream)).await
+            }
+        }
+    }
+
+    /// Is there an item named `path`? An answer that does not come counts as no.
+    pub async fn exists(&self, path: &str) -> bool {
+        match self {
+            Store::Dal(op) => op.exists(path).await.unwrap_or(false),
+            Store::Mtp(phone) => phone.exists(path).await,
+            Store::Sftp(server) => server.exists(path).await,
+            Store::Ftp(server) => server.exists(path).await,
+        }
+    }
+
+    /// Does the folder exist? OpenDAL (at least `fs`) lists a non-existent folder as empty.
+    pub async fn check_dir(&self, dir: &str) -> Result<(), Error> {
+        match self {
+            Store::Dal(_) if dir.is_empty() => Ok(()),
+            Store::Dal(op) => op.stat(dir).await.map(|_| ()).map_err(dal_error),
+            Store::Mtp(phone) => phone.check_dir(dir).await,
+            Store::Sftp(server) => server.check_dir(dir).await,
+            Store::Ftp(server) => server.check_dir(dir).await,
+        }
+    }
+}
