@@ -115,7 +115,7 @@ enum Follow {
 }
 
 /// Rotate and crop: what a drag started on: a side or corner of the crop (signs of x and y), its
-/// inside, or the view.
+/// inside, the view, or what turns the image.
 #[derive(Clone, Copy, PartialEq)]
 enum Grab {
     Side(i8, i8),
@@ -123,6 +123,10 @@ enum Grab {
     Pan,
     /// A line along the horizon (or something upright), for Straighten.
     Line,
+    /// The image turned: by the round handle above the crop (`None`), or from just outside a
+    /// corner of it (its signs, as `Side`); `from`, the angle when the drag started (Esc puts it
+    /// back).
+    Turn { corner: Option<(i8, i8)>, from: f32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

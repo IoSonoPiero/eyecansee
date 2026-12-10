@@ -8,9 +8,13 @@ use super::{Hold, Window};
 impl Window {
     /// The drag under way stopped and undone, `true` if there was one: an object moved, resized
     /// or turned back as it was, one being drawn gone, the view as before; a selection being
-    /// drawn gives way to the one before (#332). Rotate and crop: the crop and the view as before, no line to straighten.
+    /// drawn gives way to the one before (#332). Rotate and crop: the angle, the crop and the view as before, no line to
+    /// straighten.
     pub(super) fn cancel_drag(&mut self) -> bool {
         if let Some((grab, crop, view, _)) = self.drag.take() {
+            if let super::Grab::Turn { from, .. } = grab {
+                self.doc.angle = from;
+            }
             self.doc.crop = crop;
             // Only a drag of the view moved it: the others leave it fitted, as it was.
             if grab == super::Grab::Pan {
@@ -104,7 +108,7 @@ mod tests {
 
     /// Rotate and crop: Esc during a drag of the crop puts back the crop as it was when it
     /// started (it went on to close the page), the view left fitted; during a drag of the view,
-    /// the view as it was.
+    /// the view as it was; during a turn, the angle and the crop.
     #[test]
     fn esc_undoes_a_drag_of_the_crop() {
         use super::super::Grab;
@@ -119,5 +123,11 @@ mod tests {
         w.view = Some((eframe::egui::vec2(40.0, 2.0), 3.0));
         assert!(w.cancel_drag());
         assert_eq!(w.view, Some(at));
+        // The image turned by a drag: its angle and the crop made for it back as they were.
+        w.doc.angle = 4.0;
+        w.drag = Some((Grab::Turn { corner: Some((1, -1)), from: 4.0 }, before, at, eframe::egui::pos2(0.0, 0.0)));
+        (w.doc.angle, w.doc.crop.w) = (31.5, 20.0);
+        assert!(w.cancel_drag());
+        assert_eq!((w.doc.angle, w.doc.crop, w.drag.is_none()), (4.0, before, true));
     }
 }

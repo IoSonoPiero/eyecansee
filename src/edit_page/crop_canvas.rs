@@ -1,12 +1,20 @@
 //! Rotate and crop on the canvas: the crop's frame over the image, outside it darkened, and the
 //! mouse on it (a side or corner resizes, inside moves the crop, outside the view, Straighten's
-//! line). Moved from `canvas.rs` on 2026-12-10.
+//! line, and since 2026-12-10 what turns the image: the round handle above the crop and the band
+//! just outside its corners, as in Photoshop and Lightroom). Moved from `canvas.rs` on 2026-12-10.
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Vec2};
 
-use super::canvas::{View, handle, outside, wheel};
+use super::canvas::{View, handle, knob, outside, wheel};
 use super::{Follow, GRAB, Grab, Window};
+use crate::edit::turn::{SNAP, normal};
 use crate::rotate::{self, Crop};
+
+/// How far from a corner of the crop, outside it, the pointer turns the image: points of the
+/// screen, whatever the zoom.
+const BAND: f32 = 32.0;
+/// The round handle's radius, in points (as an object's, `canvas::knob`).
+const KNOB: f32 = 5.5;
 
 /// Rotate and crop: outside the crop darkened, the thirds, the Straighten line, the handles.
 pub(super) fn crop_overlay(painter: &egui::Painter, w: &Window, rect: Rect, cr: Rect) {
@@ -31,6 +39,28 @@ pub(super) fn crop_overlay(painter: &egui::Painter, w: &Window, rect: Rect, cr: 
         let p = cr.center() + egui::vec2(sx as f32 * cr.width(), sy as f32 * cr.height()) / 2.0;
         handle(painter, p);
     }
+    if !w.straighten {
+        let (at, foot) = knob_at(cr, rect);
+        // Dragged, it goes round with the image, under the pointer.
+        let turned = match w.drag {
+            Some((Grab::Turn { corner: None, from }, ..)) => w.doc.angle - from,
+            _ => 0.0,
+        };
+        let round = |q: Pos2| {
+            let (s, c) = turned.to_radians().sin_cos();
+            let d = q - cr.center();
+            cr.center() + egui::vec2(d.x * c - d.y * s, d.x * s + d.y * c)
+        };
+        knob(painter, round(foot), round(at));
+    }
+}
+
+/// The round handle that turns the image and the foot of its stem, in the middle of the top side
+/// of the crop `cr`: above it, or inside it when the canvas `rect` has no room above.
+fn knob_at(cr: Rect, rect: Rect) -> (Pos2, Pos2) {
+    let foot = egui::pos2(cr.center().x, cr.min.y);
+    let above = foot - egui::vec2(0.0, super::patch::REACH);
+    if above.y - KNOB - 2.0 >= rect.min.y { (above, foot) } else { (foot + egui::vec2(0.0, super::patch::REACH), foot) }
 }
 
 /// The corners, and the middle of the sides when the proportions are free.
@@ -42,35 +72,95 @@ fn sides(fixed: bool) -> Vec<(i8, i8)> {
     v
 }
 
-/// What is under the pointer at `p`.
-fn grab_at(w: &Window, view: &View, p: Pos2) -> Grab {
+/// What a drag from `p` takes, the first that is within reach: a side or corner of the crop `cr`
+/// (it resizes), the round handle at `knob` (it turns the image), the band just outside a corner
+/// (it turns the image too), the inside of the crop (it moves), or the view outside it. `fixed`:
+/// the proportions kept, the corners alone. `from` of a turn is set when the drag starts.
+fn grab_at(cr: Rect, knob: Pos2, fixed: bool, p: Pos2) -> Grab {
+    let corner = |(sx, sy): (i8, i8)| cr.center() + egui::vec2(sx as f32 * cr.width(), sy as f32 * cr.height()) / 2.0;
+    if let Some((sx, sy)) = sides(fixed).into_iter().find(|&s| corner(s).distance(p) <= GRAB) {
+        return Grab::Side(sx, sy);
+    }
+    if knob.distance(p) <= GRAB {
+        return Grab::Turn { corner: None, from: 0.0 };
+    }
+    if cr.contains(p) {
+        return Grab::Move;
+    }
+    match sides(true).into_iter().find(|&s| corner(s).distance(p) <= BAND) {
+        Some(c) => Grab::Turn { corner: Some(c), from: 0.0 },
+        None => Grab::Pan,
+    }
+}
+
+/// What is under the pointer at `p` on the canvas `rect`: Straighten's line while it is on.
+fn grab(w: &Window, view: &View, rect: Rect, p: Pos2) -> Grab {
     if w.straighten {
         return Grab::Line;
     }
     let cr = view.crop(w.doc.crop);
-    for (sx, sy) in sides(w.ratio().is_some()) {
-        let h = cr.center() + egui::vec2(sx as f32 * cr.width(), sy as f32 * cr.height()) / 2.0;
-        if h.distance(p) <= GRAB {
-            return Grab::Side(sx, sy);
-        }
+    match grab_at(cr, knob_at(cr, rect).0, w.ratio().is_some(), p) {
+        Grab::Turn { corner, .. } => Grab::Turn { corner, from: w.doc.angle },
+        g => g,
     }
-    if cr.contains(p) { Grab::Move } else { Grab::Pan }
+}
+
+/// The angle once the pointer went from `press` to `now` round `pivot` (the middle of the crop):
+/// `from` turned as much as the pointer turned round it, clockwise as on the screen; by tenths of
+/// a degree as the slider, by 15° on the image with `snap` (Shift).
+fn turned_angle(from: f32, pivot: Pos2, press: Pos2, now: Pos2, snap: bool) -> f32 {
+    let towards = |p: Pos2| (p.y - pivot.y).atan2(p.x - pivot.x).to_degrees();
+    let a = from + normal(towards(now) - towards(press));
+    if snap { (a / SNAP).round() * SNAP } else { (a * 10.0).round() / 10.0 }
+}
+
+/// The pointer's look at `p`: what a drag would take there, or is taking.
+fn pointer_look(ui: &egui::Ui, w: &Window, view: &View, rect: Rect, p: Pos2) {
+    let dragging = w.drag.is_some();
+    let icon = match w.drag.map_or_else(|| grab(w, view, rect, p), |d| d.0) {
+        Grab::Side(sx, sy) if sx == sy => CursorIcon::ResizeNwSe,
+        Grab::Side(sx, sy) if sx == -sy => CursorIcon::ResizeNeSw,
+        Grab::Side(0, _) => CursorIcon::ResizeVertical,
+        Grab::Side(..) => CursorIcon::ResizeHorizontal,
+        Grab::Move => CursorIcon::Move,
+        Grab::Line => CursorIcon::Crosshair,
+        Grab::Pan | Grab::Turn { corner: None, .. } if dragging => CursorIcon::Grabbing,
+        Grab::Pan | Grab::Turn { corner: None, .. } => CursorIcon::Grab,
+        // egui has no pointer for turning: the system's hidden, a curved arrow drawn instead.
+        Grab::Turn { corner: Some(c), .. } => {
+            turn_pointer(ui.ctx(), p, c);
+            CursorIcon::None
+        }
+    };
+    ui.ctx().set_cursor_icon(icon);
+}
+
+/// The pointer that turns the image, at `p` by the corner (`sx`, `sy`) of the crop: an arrow bent
+/// round the corner with a head at each end, white edged in black, over everything (it follows
+/// the pointer off the canvas during a drag).
+fn turn_pointer(ctx: &egui::Context, p: Pos2, (sx, sy): (i8, i8)) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("crop-turn-pointer")));
+    let out = egui::vec2(sx as f32, sy as f32).normalized();
+    let (centre, r, mid) = (p - out * 6.0, 10.0, out.y.atan2(out.x));
+    let at = |t: f32| centre + r * egui::vec2(t.cos(), t.sin());
+    let arc: Vec<Pos2> = (0..=12).map(|i| at(mid - 0.9 + 1.8 * i as f32 / 12.0)).collect();
+    let head = |t: f32, way: f32| {
+        let (along, across) = (way * egui::vec2(-t.sin(), t.cos()), egui::vec2(t.cos(), t.sin()));
+        vec![at(t) + along * 5.0, at(t) - along * 1.0 + across * 4.5, at(t) - along * 1.0 - across * 4.5]
+    };
+    for (width, colour) in [(4.0, Color32::BLACK), (2.0, Color32::WHITE)] {
+        painter.add(egui::Shape::line(arc.clone(), egui::Stroke::new(width, colour)));
+    }
+    for points in [head(mid - 0.9, -1.0), head(mid + 0.9, 1.0)] {
+        painter.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::new(1.0, Color32::BLACK)));
+    }
 }
 
 /// Rotate and crop: dragging, the wheel and the double click on the canvas.
 pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view: &View, rect: Rect) {
-    if let Some(p) = response.hover_pos() {
-        let icon = match w.drag.map_or_else(|| grab_at(w, view, p), |d| d.0) {
-            Grab::Side(sx, sy) if sx == sy => CursorIcon::ResizeNwSe,
-            Grab::Side(sx, sy) if sx == -sy => CursorIcon::ResizeNeSw,
-            Grab::Side(0, _) => CursorIcon::ResizeVertical,
-            Grab::Side(..) => CursorIcon::ResizeHorizontal,
-            Grab::Move => CursorIcon::Move,
-            Grab::Line => CursorIcon::Crosshair,
-            Grab::Pan if w.drag.is_some() => CursorIcon::Grabbing,
-            Grab::Pan => CursorIcon::Grab,
-        };
-        ui.ctx().set_cursor_icon(icon);
+    // During a drag the pointer may leave the canvas: its look still says what the drag does.
+    if let Some(p) = response.hover_pos().or_else(|| w.drag.and_then(|_| ui.input(|i| i.pointer.latest_pos()))) {
+        pointer_look(ui, w, view, rect, p);
     }
     if response.double_clicked() {
         w.view = None;
@@ -80,7 +170,7 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
     if response.drag_started()
         && let Some(p) = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos())
     {
-        w.drag = Some((grab_at(w, view, p), w.doc.crop, (view.at, view.k), p));
+        w.drag = Some((grab(w, view, rect, p), w.doc.crop, (view.at, view.k), p));
     }
     if response.drag_stopped() {
         // The line drawn becomes level (or upright), and Straighten turns itself off.
@@ -90,25 +180,37 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
         }
         w.drag = None;
     }
-    if let (Some((grab, start, (at, k), from)), Some(p)) = (w.drag, response.interact_pointer_pos()) {
-        let moved = (p - from) / k;
-        match grab {
-            Grab::Pan => w.view = Some((at - moved, k)),
-            Grab::Line => w.line_end = Some(p),
-            Grab::Move => {
-                w.doc.crop = Crop { cx: start.cx + moved.x, cy: start.cy + moved.y, ..start };
-                w.follow = Follow::Manual;
-            }
-            Grab::Side(sx, sy) => {
-                let capped;
-                (w.doc.crop, capped) = resized(start, sx, sy, view.image(p), w.ratio(), w.crop_most());
-                w.crop_capped |= capped;
-                w.follow = Follow::Manual;
-            }
-        }
+    if let Some(p) = response.interact_pointer_pos() {
+        let snap = ui.input(|i| i.modifiers.shift);
+        dragged(w, view, p, snap);
     }
     if response.hovered() {
         wheel(ui, w, view, rect, true);
+    }
+}
+
+/// The drag under way, the pointer now at `p` (`snap`: Shift held).
+fn dragged(w: &mut Window, view: &View, p: Pos2, snap: bool) {
+    let Some((grab, start, (at, k), press)) = w.drag else { return };
+    let moved = (p - press) / k;
+    match grab {
+        Grab::Pan => w.view = Some((at - moved, k)),
+        Grab::Line => w.line_end = Some(p),
+        Grab::Move => {
+            w.doc.crop = Crop { cx: start.cx + moved.x, cy: start.cy + moved.y, ..start };
+            w.follow = Follow::Manual;
+        }
+        Grab::Side(sx, sy) => {
+            let capped;
+            (w.doc.crop, capped) = resized(start, sx, sy, view.image(p), w.ratio(), w.crop_most());
+            w.crop_capped |= capped;
+            w.follow = Follow::Manual;
+        }
+        // Round the middle of the crop as it was on the screen when the drag started.
+        Grab::Turn { from, .. } => {
+            let pivot = View { centre: view.centre, at, k }.crop(start).center();
+            w.set_angle(turned_angle(from, pivot, press, p, snap));
+        }
     }
 }
 
@@ -212,4 +314,90 @@ mod tests {
         assert_eq!(w.doc.crop.pixels(), (21_000, 10));
         assert!(!w.crop_capped);
     }
+
+    /// Who takes a drag in Rotate and crop: a corner or side first (also within the band), then
+    /// the round handle, then the band just outside a corner (32 points, at any zoom), then the
+    /// inside of the crop, then the view. With the proportions fixed the middle of a side is not
+    /// a handle.
+    #[test]
+    fn who_takes_the_drag() {
+        let cr = Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(300.0, 250.0));
+        let knob = egui::pos2(200.0, 76.0);
+        let at = |x: f32, y: f32| grab_at(cr, knob, false, egui::pos2(x, y));
+        let turn = |corner| Grab::Turn { corner, from: 0.0 };
+        assert!(at(105.0, 95.0) == Grab::Side(-1, -1) && at(200.0, 110.0) == Grab::Side(0, -1));
+        assert!(at(200.0, 76.0) == turn(None) && at(208.0, 70.0) == turn(None));
+        // Beyond the corner's reach, within 32 points of it, outside: the band.
+        assert!(at(85.0, 85.0) == turn(Some((-1, -1))) && at(320.0, 260.0) == turn(Some((1, 1))));
+        assert!(at(300.0, 70.0) == turn(Some((1, -1))) && at(70.0, 250.0) == turn(Some((-1, 1))));
+        // Past the band, or inside the crop by a corner: the view, the crop moved.
+        assert!(at(70.0, 70.0) == Grab::Pan && at(200.0, 40.0) == Grab::Pan);
+        assert!(at(120.0, 120.0) == Grab::Move);
+        assert!(grab_at(cr, knob, true, egui::pos2(200.0, 104.0)) == Grab::Move, "no side handle with fixed proportions");
+        // The handle inside the crop, on a small one: it still comes before moving the crop.
+        let small = Rect::from_min_max(egui::pos2(100.0, 0.0), egui::pos2(200.0, 60.0));
+        let (inside, foot) = knob_at(small, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(400.0, 400.0)));
+        assert!(inside.y > foot.y && small.contains(inside), "{inside:?}");
+        assert!(grab_at(small, inside, false, inside) == turn(None));
+        // With room above, above.
+        let (above, foot) = knob_at(cr, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(400.0, 400.0)));
+        assert!(above == egui::pos2(200.0, 100.0 - super::super::patch::REACH) && foot == egui::pos2(200.0, 100.0));
+    }
+
+    /// The angle follows the pointer round the middle of the crop, clockwise as on the screen,
+    /// whatever it was when the drag started; by tenths of a degree, by 15° on the image with
+    /// Shift; past 180 it goes on from -180 (the slider's range is `set_angle`'s).
+    #[test]
+    fn the_pointer_turns_the_image() {
+        let c = egui::pos2(0.0, 0.0);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        // A quarter turn clockwise, from above to the right.
+        assert!(near(turned_angle(0.0, c, egui::pos2(0.0, -50.0), egui::pos2(50.0, 0.0), false), 90.0));
+        assert!(near(turned_angle(5.0, c, egui::pos2(0.0, -50.0), egui::pos2(-50.0, 0.0), false), -85.0));
+        // From beside a corner: as much as the pointer went round, not where it is.
+        let d = |deg: f32| egui::pos2(80.0 * deg.to_radians().cos(), 80.0 * deg.to_radians().sin());
+        assert!(near(turned_angle(2.0, c, d(-140.0), d(-130.0), false), 12.0));
+        assert!(near(turned_angle(2.0, c, d(-140.0), d(-129.97), false), 12.0), "by tenths");
+        // Shift: the image's angle by 15°.
+        assert!(near(turned_angle(2.0, c, d(-140.0), d(-130.0), true), 15.0));
+        assert!(near(turned_angle(2.0, c, d(-140.0), d(-133.0), true), 15.0));
+        assert!(near(turned_angle(2.0, c, d(-140.0), d(-135.0), true), 0.0));
+        // Across the left side, where the direction jumps from 180 to -180: no jump.
+        assert!(near(turned_angle(0.0, c, d(170.0), d(-170.0), false), 20.0));
+    }
+
+    /// A drag that turns the image: the slider's angle follows it, the crop is made again, and
+    /// once let go it is one step of the history, which Undo takes back whole.
+    #[test]
+    fn a_turn_is_one_step() {
+        use crate::edit::history::History;
+        let mut w = photo_page();
+        let start = (w.doc.angle, w.doc.crop);
+        let mut history = History::new(w.doc.clone());
+        let view = View { centre: egui::pos2(400.0, 300.0), at: Vec2::ZERO, k: 4.0 };
+        let press = egui::pos2(400.0, 100.0);
+        w.drag = Some((Grab::Turn { corner: None, from: 0.0 }, w.doc.crop, (view.at, view.k), press));
+        for x in [420.0, 460.0, 520.0] {
+            dragged(&mut w, &view, egui::pos2(x, 100.0), false);
+        }
+        let turned = (520.0f32 - 400.0).atan2(200.0).to_degrees();
+        assert!((w.doc.angle - (turned * 10.0).round() / 10.0).abs() < 1e-3, "{}", w.doc.angle);
+        assert!(w.doc.crop != start.1, "the crop follows the angle");
+        w.drag = None;
+        history.push_if_changed(&w.doc);
+        history.undo();
+        assert!(!history.can_undo());
+        assert_eq!((history.doc().angle, history.doc().crop), start);
+    }
+
+    /// A page with a 64 × 48 photo read, in Rotate and crop.
+    fn photo_page() -> Window {
+        let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Crop);
+        let tex = egui::Context::default().load_texture("t", egui::ColorImage::filled([1, 1], egui::Color32::WHITE), Default::default());
+        let image = std::sync::Arc::new(crate::encode::Original::with_meta(image::DynamicImage::ImageLuma8(image::GrayImage::new(64, 48)), &[]));
+        w.original = Some(Ok((image, tex.into(), 0)));
+        w.doc = crate::edit::doc::Doc::new(64, 48, None);
+        w
+    }
+
 }

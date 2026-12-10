@@ -13,7 +13,7 @@ use crate::rotate::{self, Crop};
 
 /// From image pixels (rotated, from the centre of the image) to the screen and back.
 pub(super) struct View {
-    centre: Pos2,
+    pub(super) centre: Pos2,
     pub(super) at: Vec2,
     pub(super) k: f32,
 }
@@ -151,8 +151,7 @@ fn paint(ui: &egui::Ui, w: &mut Window, tex: &Picture, view: &View, rect: Rect) 
             selection(&painter, o, view, w.doc.angle);
         }
         if let Some((_, at, top)) = turn_handle(w, view) {
-            painter.line_segment([top, at], egui::Stroke::new(1.5, Color32::from_rgb(0x4F, 0xC3, 0xF7)));
-            painter.circle(at, 5.5, Color32::WHITE, egui::Stroke::new(1.0, Color32::from_gray(40)));
+            knob(&painter, top, at);
         }
         if let Some(a) = w.marquee {
             ants(&painter, a, view, w.doc.angle);
@@ -183,6 +182,12 @@ pub(super) fn handle(painter: &egui::Painter, p: Pos2) {
     let r = Rect::from_center_size(p, egui::vec2(9.0, 9.0));
     painter.rect_filled(r, 1.0, Color32::WHITE);
     painter.rect_stroke(r, 1.0, egui::Stroke::new(1.0, Color32::from_gray(40)), egui::StrokeKind::Outside);
+}
+
+/// The round handle that turns an object or the image, at `at` on a stem from `foot`.
+pub(super) fn knob(painter: &egui::Painter, foot: Pos2, at: Pos2) {
+    painter.line_segment([foot, at], egui::Stroke::new(1.5, Color32::from_rgb(0x4F, 0xC3, 0xF7)));
+    painter.circle(at, 5.5, Color32::WHITE, egui::Stroke::new(1.0, Color32::from_gray(40)));
 }
 
 /// The selected object outlined, with its handles.
