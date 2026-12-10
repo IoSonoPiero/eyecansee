@@ -5,7 +5,8 @@
 //! change goes into the document (`edit::doc`); once an operation is over (no button held, no
 //! field being typed in) it becomes a step of the history (`edit::history`).
 //! The bars (properties, status) are in `tools`, the tools' column in `column`, the style of the objects in the properties
-//! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas`, the questions
+//! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas` (Rotate and crop's part in
+//! `crop_canvas`), the questions
 //! before saving or closing in `save`, the page opened in `open`, its keys in `keys`, the previews
 //! of the filters in `previews`, Resize in `resize`.
 
@@ -27,6 +28,7 @@ mod canvas;
 mod clip;
 mod column;
 mod crop;
+mod crop_canvas;
 #[cfg(test)]
 mod defects;
 mod dup;
