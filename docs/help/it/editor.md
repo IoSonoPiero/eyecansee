@@ -52,7 +52,7 @@ Tutto ciò che disegni resta un oggetto a sé fino al salvataggio: puoi spostarl
 1. Scegli ![Seleziona](icon://mouse-pointer-2) **Seleziona** (V).
 2. Fai clic su un oggetto per selezionarlo. La barra delle proprietà mostra il suo stile: cambialo lì.
 3. Trascina l'oggetto per spostarlo. Trascina un angolo o un capo per ridimensionarlo; tieni premuto Maiusc per mantenere le proporzioni di un riquadro. Un pezzo incollato mantiene le proporzioni senza Maiusc, e Maiusc le libera (vedi [Selezionare un'area](editor-marquee.md)).
-4. Trascina la maniglia tonda sopra l'oggetto selezionato per ruotarlo intorno al suo centro; tieni premuto **Maiusc** per girarlo a scatti di 15°. Il suo angolo è anche nella barra delle proprietà, da -180° a 180°, da scrivere o trascinare. Ruotano rettangoli, ellissi, evidenziatori, coperture, lenti, riflettori, fumetti (con la coda), testi, timbri, pezzi incollati e i filtri Sfoca e Pixel grossi; linee e frecce si girano dai capi, e i numeri di passaggio restano dritti.
+4. Trascina la maniglia tonda sopra l'oggetto selezionato per ruotarlo intorno al suo centro; tieni premuto **Maiusc** per girarlo a scatti di 15°. Il suo angolo è anche nella barra delle proprietà, da -180° a 180°, da scrivere o trascinare. Ruotano tutti gli oggetti: le linee e le frecce intorno al loro punto di mezzo (anche curve), i fumetti con la coda, i numeri di passaggio (un numero rimasto storto dopo aver ruotato l'immagine si raddrizza così) e tutti i filtri. Un tratto a mano libera non ha un angolo nella barra delle proprietà: si gira solo con la maniglia, e con Maiusc a scatti di 15° da dove era.
 5. Premi **Canc**, o fai clic su ![Elimina](icon://trash) nella barra delle proprietà, per toglierlo.
 
 Da sapere:

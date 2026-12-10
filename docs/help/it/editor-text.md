@@ -49,7 +49,7 @@ Opzioni:
 2. Fai clic sull'immagine: compare un dischetto col numero seguente, cioè il più alto già presente più uno.
 3. Fai clic di nuovo per il passo successivo.
 
-Il dischetto prende il colore scelto; il numero è nero o bianco, quello che si legge meglio. Con un numero selezionato la barra ha il campo **Numero** per cambiarlo. La dimensione si cambia nella barra o trascinando un angolo (il dischetto resta rotondo).
+Il dischetto prende il colore scelto; il numero è nero o bianco, quello che si legge meglio. Con un numero selezionato la barra ha il campo **Numero** per cambiarlo. La dimensione si cambia nella barra o trascinando un angolo (il dischetto resta rotondo). Il numero nasce dritto; se poi ruoti l'immagine di un angolo con [Ruota e ritaglia](editor-crop.md), resta inclinato con lei, e si raddrizza con la maniglia tonda sopra il numero o con **Rotazione** nella barra (Maiusc: a scatti di 15°).
 
 Un clic su un numero già messo lo seleziona. Un clic altrove sull'immagine, anche dentro un rettangolo, ne mette uno nuovo; un clic fuori dall'immagine non ne mette nessuno. Per spostare un numero usa Seleziona e trascinalo; con Passaggi numerati, trascinare sposta la vista.
 

@@ -14,6 +14,7 @@ A selected line or arrow has three handles: its two ends and its middle.
 
 - Drag an end to move it. A curved line keeps its shape.
 - Drag the middle handle to bend the line into a curve. Drop it back in the middle of the two ends and the line is straight again.
+- Drag the round handle beside the middle to rotate the line round its centre, curve included; hold **Shift** to turn it 15° at a time. The angle is also in **Rotation** in the properties bar.
 - To move the whole line, use ![Select](icon://mouse-pointer-2) **Select** and drag it.
 
 ## Options in the properties bar

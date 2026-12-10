@@ -49,7 +49,7 @@ Options:
 2. Click the image: a disc with the next number appears. The next number is one more than the highest already on the image.
 3. Click again for the next step.
 
-The disc takes the colour chosen; the number is black or white, whichever reads better on it. When a step is selected, the bar has a **Number** field to change it. Change the size in the bar or by dragging a corner (the disc stays round).
+The disc takes the colour chosen; the number is black or white, whichever reads better on it. When a step is selected, the bar has a **Number** field to change it. Change the size in the bar or by dragging a corner (the disc stays round). The number is placed upright; if you then rotate the image by an angle with [Rotate and crop](editor-crop.md), it tilts with it, and you straighten it with the round handle above it or with **Rotation** in the bar (Shift: 15° at a time).
 
 A click on an existing step selects it. A click anywhere else on the image, even inside a rectangle, places a new step; a click outside the image places none. To move a step, use Select and drag it; with Step numbers, dragging moves the view.
 

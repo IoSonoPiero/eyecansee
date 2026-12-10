@@ -52,7 +52,7 @@ Everything you draw stays a separate object until you save: you can move it, cha
 1. Choose ![Select](icon://mouse-pointer-2) **Select** (V).
 2. Click an object to select it. The properties bar shows its style; change it there.
 3. Drag the object to move it. Drag a corner or an end to resize it; hold Shift to keep the proportions of a box. A pasted piece keeps its proportions without Shift, and Shift frees them (see [Selecting an area](editor-marquee.md)).
-4. Drag the round handle above the selected object to rotate it around its centre; hold **Shift** to turn it 15° at a time. Its angle is also in the properties bar, from -180° to 180°, to type or drag. Rectangles, ellipses, highlights, cover boxes, magnifiers, spotlights, speech bubbles (with their tail), texts, stamps, pasted pieces and the Blur and Pixelate filters rotate; lines and arrows are turned by their ends, and step numbers stay upright.
+4. Drag the round handle above the selected object to rotate it around its centre; hold **Shift** to turn it 15° at a time. Its angle is also in the properties bar, from -180° to 180°, to type or drag. Every object rotates: lines and arrows round their middle point (curved ones too), speech bubbles with their tail, step numbers (a number left crooked after rotating the image is straightened this way) and every filter. A freehand stroke has no angle in the properties bar: it turns only by its handle, and with Shift 15° at a time from where it was.
 5. Press **Del**, or click ![Delete](icon://trash) in the properties bar, to remove it.
 
 Good to know:

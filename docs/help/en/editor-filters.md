@@ -23,7 +23,7 @@ The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column change
 
 A filter is an object like the others. Click it to open it again: change its amount, move it, resize it by dragging its corners, or delete it with ![Delete](icon://trash) or Del. It stays changeable until you save.
 
-Blur and Pixelate can also be rotated, with the round handle above them or with **Rotation** in the properties bar. Pixelate's big pixels turn with the box.
+Every filter can also be rotated, with the round handle above its box or with **Rotation** in the properties bar. Pixelate's big pixels turn with the box.
 
 A filter lies under the objects you draw, so a click picks it only where there is no other object.
 

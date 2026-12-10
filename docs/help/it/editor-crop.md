@@ -9,6 +9,7 @@ Con questo strumento si vede tutta l'immagine, con sopra la cornice del ritaglio
 ## Ruotare
 
 - **Rotazione**: usa il cursore, o scrivi i gradi nel campo accanto, da -180° a 180° a decimi di grado, con una tacca ogni 45°. Vanno bene sia il punto sia la virgola.
+- Trascina la maniglia tonda sopra la cornice (dentro la cornice, se sopra non c'è posto), oppure porta il puntatore appena fuori da un angolo della cornice: diventa una freccia curva, e trascinando l'immagine ruota, come in Photoshop e Lightroom. Il cursore e i gradi seguono mentre trascini; tieni premuto **Maiusc** per girarla a scatti di 15°.
 - Tieni premuto Maiusc e gira la rotellina sopra l'immagine: 0,1° per scatto. Comodo per allineare l'orizzonte alle linee dei terzi.
 - **Torna a 0°** rimette l'angolo a zero.
 - ![Ruota di 90° in senso antiorario](icon://rotate-ccw-square) e ![Ruota di 90° in senso orario](icon://rotate-cw-square) nella colonna degli strumenti (**Ctrl + Maiusc + R**, **Ctrl + R**) ruotano l'immagine di un quarto di giro, insieme a ciò che ci è disegnato sopra e al ritaglio.
@@ -21,7 +22,7 @@ Con questo strumento si vede tutta l'immagine, con sopra la cornice del ritaglio
 
 ## Ritagliare
 
-- Trascina un angolo o un lato della cornice per ridimensionarla. Trascina dentro la cornice per spostarla. Trascinare fuori dalla cornice sposta la vista.
+- Trascina un angolo o un lato della cornice per ridimensionarla. Trascina dentro la cornice per spostarla. Trascinare più lontano dalla cornice, oltre la fascia vicina agli angoli che ruota l'immagine, sposta la vista.
 - **Ritaglio**: le proporzioni. **Proporzioni libere**, **Come l'originale**, 1:1, 5:4, 4:3, 3:2, 16:9, o **Personalizzate** con i tuoi numeri. Con proporzioni fisse si trascinano solo gli angoli.
 - ![Scambia larghezza e altezza](icon://arrow-left-right) passa da proporzioni orizzontali a verticali e viceversa.
 - **Senza angoli vuoti**: il ritaglio più grande senza angoli vuoti. Segue la rotazione, ed è quello predefinito.
@@ -39,7 +40,7 @@ Dove il ritaglio va oltre l'immagine, gli angoli sono **Trasparenti** (si vedono
 
 ## Da sapere
 
-- Esc durante un trascinamento rimette il ritaglio com'era; altrimenti con questo strumento Esc chiude la pagina (chiedendo prima, se ci sono modifiche non salvate).
+- Esc durante un trascinamento rimette il ritaglio com'era, e l'angolo se stavi ruotando l'immagine; altrimenti con questo strumento Esc chiude la pagina (chiedendo prima, se ci sono modifiche non salvate).
 - Puoi tornare a questo strumento e cambiare rotazione e ritaglio in qualsiasi momento.
 - Una foto Ultra HDR resta HDR: la sua parte HDR viene ruotata e ritagliata insieme alla foto.
 - Per ruotare o riflettere soltanto un'immagine nel visore, senza l'editor, vedi [Ruotare e riflettere](rotate.md).

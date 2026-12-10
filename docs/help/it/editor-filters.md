@@ -23,7 +23,7 @@ Il menu ![Filtri](icon://wand-sparkles) **Filtri** nella colonna degli strumenti
 
 Un filtro è un oggetto come gli altri. Fai clic sul filtro per riaprirlo: cambia l'intensità, spostalo, ridimensionalo trascinando gli angoli, oppure eliminalo con ![Elimina](icon://trash) o Canc. Resta modificabile fino al salvataggio.
 
-Sfoca e Pixel grossi si possono anche ruotare, con la maniglia tonda sopra di loro o con **Rotazione** nella barra delle proprietà. I pixel grossi girano con il riquadro.
+Ogni filtro si può anche ruotare, con la maniglia tonda sopra il riquadro o con **Rotazione** nella barra delle proprietà. I pixel grossi girano con il riquadro.
 
 Un filtro sta sotto gli oggetti che disegni, quindi un clic lo prende solo dove non c'è nessun altro oggetto.
 
