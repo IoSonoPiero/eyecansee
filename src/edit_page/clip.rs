@@ -77,12 +77,12 @@ impl App {
         w.aside.copying_part = true;
         self.edit_held = None;
         w.aside(ctx, "edit-copy-part", super::work::Job::Part, move || {
-            use crate::edit::doc::{Pixels, Preview};
+            use crate::edit::doc::Pixels;
             // The photo at the document's size, also while it is resampled (`follow_size`), and
             // the previews of the filters and highlighters that waited for it, as the page makes them.
             let photo = crate::edit::resize::at_size(&photo, doc.scale);
             crate::edit::photo::refresh_layers(&mut doc, &photo.image, |s| if matches!(s, Shape::Highlight { .. }) { 3000.0 } else { 1200.0 });
-            let filtered: Vec<crate::edit::photo::Filtered> = doc.objects.iter().filter_map(|f| if let Shape::Filter { preview: Preview(Some((a, _, p))), .. } = &f.shape { Some((*a, p.image())) } else { None }).collect();
+            let filtered = crate::edit::photo::filtered(&doc);
             let fonts = crate::decode::usvg_options();
             let pixels = Pixels::new(crate::edit::photo::lens(&doc, &photo.image, &area, (1.0, 8000), &filtered, Some((&doc.objects, &fonts))));
             let img = pixels.image();

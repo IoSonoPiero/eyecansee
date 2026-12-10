@@ -43,7 +43,7 @@ impl Window {
             if preview.0.as_ref().is_some_and(|(a, m, p)| *a == area && *m == key && sharp(p)) {
                 continue;
             }
-            let filtered: Vec<photo::Filtered> = self.doc.objects.iter().filter_map(|f| if let Shape::Filter { preview: Preview(Some((a, _, p))), .. } = &f.shape { Some((*a, p.image())) } else { None }).collect();
+            let filtered = photo::filtered(&self.doc);
             let fonts = crate::decode::usvg_options();
             let before = o.style.with_objects.then_some((&self.doc.objects[..i], &fonts));
             let pixels = photo::lens(&self.doc, &original.image, &area, (amount.floor(), side as u32), &filtered, before);

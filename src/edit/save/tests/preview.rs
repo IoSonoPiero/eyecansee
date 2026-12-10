@@ -207,10 +207,8 @@ fn turned_objects_preview_is_the_file() {
             // it is left), the screen those it mostly covers: a ring round its slanted sides.
             ("cover", obj(Shape::Cover(at(-30.0, -10.0, 16.0, 10.0, 30.0)), Style { color: BLUE, ..Style::default() }), 40),
             ("rectangle", obj(Shape::Rect(at(-12.0, -12.0, 14.0, 8.0, -40.0)), Style { width: 2.0, ..Style::default() }), 10),
-            // Since 2026-12-10 every filter turns, and the steps. The filters on the shaded band
-            // on the left: on the screen the preview of a turned box is the photo taken along the
-            // box and drawn turned back, twice smoothed, so over the squares of two pixels in the
-            // middle of the motif it is softer than the file, as a turned highlighter's is.
+            // Since 2026-12-10 every filter turns, and the steps; over the squares of two pixels
+            // in the middle of the motif: `turned_previews_as_sharp_as_the_file`.
             ("gray", filter(at(-24.0, -10.0, 8.0, 18.0, 30.0), Filter::Gray, 0.0), 10),
             ("sepia", filter(at(-24.0, 8.0, 8.0, 16.0, -35.0), Filter::Sepia, 0.0), 10),
             ("brightness", filter(at(-24.0, -6.0, 8.0, 18.0, 20.0), Filter::Brightness, 40.0), 10),
@@ -326,6 +324,106 @@ fn brightness_and_contrast_preview_is_the_file() {
                 }
             }
             assert!(changed > 600, "{what}: {changed} of 1200 pixels changed");
+        }
+    }
+}
+
+/// A filter or a highlighter turned on the image shows on the screen what the file has, also over
+/// fine detail (the squares of two pixels in the middle of the motif): grey, brighter, sharpened
+/// or highlighted, every pixel well inside its box as the file has it. The preview took the photo
+/// along the box and was drawn turned back, smoothed twice, softer than the file (found on
+/// 2026-12-10, with every filter turning).
+#[test]
+fn turned_previews_as_sharp_as_the_file() {
+    use crate::edit::filter::Filter;
+    let photo = motif();
+    let original = Original::with_meta(photo.clone(), &[]);
+    let a = Area { centre: Pt::new(0.0, -6.0), w: 20.0, h: 8.0, rot: 30.0 };
+    let filter = |filter, amount| obj(Shape::Filter { area: a, filter, amount, preview: Default::default() }, Style::default());
+    // By the right edge of the image, part of it past it: the file filters only what is on the
+    // image, so must the preview.
+    let edge = Area { centre: Pt::new(28.0, 10.0), w: 16.0, h: 6.0, rot: 30.0 };
+    let objects = [
+        ("sharpen by the edge", obj(Shape::Filter { area: edge, filter: Filter::Sharpen, amount: 2.0, preview: Default::default() }, Style::default())),
+        ("gray", filter(Filter::Gray, 0.0)),
+        ("brightness", filter(Filter::Brightness, 40.0)),
+        ("sharpen", filter(Filter::Sharpen, 2.0)),
+        ("highlighter", obj(Shape::Highlight { area: a, preview: Default::default() }, Style { opacity: 0.6, ..Style::highlighter() })),
+    ];
+    for (name, o) in objects {
+        let mut doc = Doc::new(64, 48, None);
+        doc.objects = vec![o];
+        crate::edit::photo::refresh_layers(&mut doc, &photo, |_| 8000.0);
+        let a = *doc.objects[0].shape.area().unwrap();
+        let mut screen = photo.clone();
+        doc.edit().apply(&mut screen);
+        let drawn = render::render(&doc, (64, 48), &View { x: 0.0, y: 0.0, w: 64, h: 48, scale: 1.0 }, &options()).unwrap();
+        over(&mut screen, &drawn, 0, 0, false);
+        let (screen, file) = (screen.to_rgba8(), result(&doc, &original, &options()).to_rgba8());
+        // Not made again as the image turns (the slider, a drag): its box is the document's.
+        doc.angle = 10.0;
+        assert_eq!(crate::edit::photo::refresh_layers(&mut doc, &photo, |_| 8000.0), 0, "{name}");
+        let mut inside = 0;
+        for (x, y, s) in screen.enumerate_pixels() {
+            let d = crate::edit::geom::turned(Pt::new(x as f32 + 0.5 - 32.0 - a.centre.x, y as f32 + 0.5 - 24.0 - a.centre.y), -a.rot);
+            if d.x.abs() > a.w / 2.0 - 1.5 || d.y.abs() > a.h / 2.0 - 1.5 {
+                continue;
+            }
+            inside += 1;
+            let f = file.get_pixel(x, y);
+            assert!(s.0.iter().zip(f.0).all(|(s, f)| s.abs_diff(f) <= 2), "{name} at {x},{y}: screen {s:?}, file {f:?}");
+        }
+        assert!(inside > 30, "{name}: {inside}");
+    }
+}
+
+/// Copy of the part chosen (a lens at zoom 1 over the whole image, `edit_page::clip`) has a
+/// turned filter as the file has it, as sharp: it reads the filter's preview, made on the
+/// upright box around it.
+#[test]
+fn a_copied_part_has_turned_filters_as_sharp() {
+    use crate::edit::filter::Filter;
+    let photo = motif();
+    let original = Original::with_meta(photo.clone(), &[]);
+    let a = Area { centre: Pt::new(0.0, -6.0), w: 20.0, h: 8.0, rot: 30.0 };
+    let mut doc = Doc::new(64, 48, None);
+    doc.objects = vec![obj(Shape::Filter { area: a, filter: Filter::Gray, amount: 0.0, preview: Default::default() }, Style::default())];
+    crate::edit::photo::refresh_layers(&mut doc, &photo, |_| 8000.0);
+    let all = Area { centre: Pt::new(0.0, 0.0), w: 64.0, h: 48.0, rot: 0.0 };
+    let copied = crate::edit::photo::lens(&doc, &photo, &all, (1.0, 8000), &crate::edit::photo::filtered(&doc), Some((&doc.objects, &options())));
+    let file = result(&doc, &original, &options()).to_rgba8();
+    for (x, y, c) in copied.enumerate_pixels() {
+        let d = crate::edit::geom::turned(Pt::new(x as f32 + 0.5 - 32.0 - a.centre.x, y as f32 + 0.5 - 24.0 - a.centre.y), -a.rot);
+        if d.x.abs() <= a.w / 2.0 - 1.5 && d.y.abs() <= a.h / 2.0 - 1.5 {
+            let f = file.get_pixel(x, y);
+            assert!(c.0.iter().zip(f.0).all(|(c, f)| c.abs_diff(f) <= 2), "at {x},{y}: copied {c:?}, file {f:?}");
+        }
+    }
+}
+
+/// A magnifier in the saved file shows a turned filter under it as the file has it, as sharp: it
+/// reads the filter made on the upright box around it (`save::full_size`).
+#[test]
+fn a_saved_magnifier_has_turned_filters_as_sharp() {
+    use crate::edit::filter::Filter;
+    let photo = motif();
+    let original = Original::with_meta(photo.clone(), &[]);
+    let a = Area { centre: Pt::new(0.0, -6.0), w: 20.0, h: 8.0, rot: 30.0 };
+    let gray = obj(Shape::Filter { area: a, filter: Filter::Gray, amount: 0.0, preview: Default::default() }, Style::default());
+    let mut doc = Doc::new(64, 48, None);
+    doc.objects = vec![gray.clone()];
+    let file = result(&doc, &original, &options()).to_rgba8();
+    let at = Area { centre: Pt::new(0.0, -6.0), w: 32.0, h: 24.0, rot: 0.0 };
+    doc.objects.push(obj(Shape::Lens { area: at, preview: Default::default() }, Style { zoom: 1, width: 0.0, ..Style::default() }));
+    let Shape::Lens { preview: crate::edit::doc::Preview(Some((.., pixels))), .. } = full_size(&doc, &photo, 1, &options()).shape else { panic!("no picture") };
+    let lens = pixels.image();
+    assert_eq!(lens.dimensions(), (32, 24));
+    for (u, v, c) in lens.enumerate_pixels() {
+        let (x, y) = (u + 16, v + 6);
+        let d = crate::edit::geom::turned(Pt::new(x as f32 + 0.5 - 32.0 - a.centre.x, y as f32 + 0.5 - 24.0 - a.centre.y), -a.rot);
+        if d.x.abs() <= a.w / 2.0 - 1.5 && d.y.abs() <= a.h / 2.0 - 1.5 {
+            let f = file.get_pixel(x, y);
+            assert!(c.0.iter().zip(f.0).all(|(c, f)| c.abs_diff(f) <= 2), "at {x},{y}: magnifier {c:?}, file {f:?}");
         }
     }
 }
