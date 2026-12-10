@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  linux:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     # A stuck test stops the job here, not at GitHub's 6 hours (audit P.5): the longest run
