@@ -10,7 +10,7 @@
 # and of printing (features `pdf` and `print`, off in the packages) and Clippy and the tests of the PDF engine (pdf-engine/, a
 # program of its own with its own Cargo.lock), which no other build ran (audit 8/12 G.1). rustfmt
 # is not used: the code does not follow its style.
-name: check
+name: CI
 
 # A commit that changes only the README is not checked: nothing built comes from it.
 on:

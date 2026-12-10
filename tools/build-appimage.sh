@@ -8,7 +8,7 @@
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
 #        tools/build-appimage.sh --check   (clippy, also with the shots, rpm, pdf and print features, and the tests
 #                                           with the same libraries plus libmpv and FFmpeg for the video
-#                                           tests, no AppImage; used by check.yml)
+#                                           tests, no AppImage; used by ci.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
 #                                           uses every core; releases always use `dist`)
 # The cache (rustup, cargo, decoders, ImageMagick) is the podman volume eyecansee-appimage-cache, or the

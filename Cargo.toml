@@ -192,7 +192,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # text and fonts (`simple-text`): only images go in.
 krilla = { version = "0.8.2", default-features = false, features = ["raster-images"], optional = true }
 
-# Functions longer than the limit in clippy.toml fail the check (check.yml runs clippy with -D warnings).
+# Functions longer than the limit in clippy.toml fail the check (ci.yml runs clippy with -D warnings).
 [lints.clippy]
 too_many_lines = "warn"
 undocumented_unsafe_blocks = "warn"
