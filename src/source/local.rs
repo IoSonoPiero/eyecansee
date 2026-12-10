@@ -67,6 +67,15 @@ fn fails_listing(e: &std::io::Error, network: impl FnOnce() -> bool) -> bool {
     !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) && network()
 }
 
+/// Whether a link of a local folder is shown as a folder without being followed: it leads to a
+/// share of the network (`there`, read from the mount table and the links of this computer, never
+/// the share) and the folder listed is not on one (`here`). Following it asked the share, and one
+/// that did not answer held the listing of the folder until gvfs gave up, ~40 s (P92, Piero 10/12).
+/// Not on Windows, where links to shares are rare and `on_network` asks the system.
+fn link_to_share(is_link: bool, here: impl FnOnce() -> bool, there: impl FnOnce() -> bool) -> bool {
+    cfg!(not(windows)) && is_link && !here() && there()
+}
+
 /// Everything in a local folder, hidden items too, read without OpenDAL's lister: OpenDAL 0.59.5
 /// gives a link to a folder the mode of a folder but a path without "/", and debug builds panic on
 /// it (issue #82, apache/opendal#8456). A link counts as what it points to; one that leads nowhere
@@ -95,11 +104,18 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
                 Err(_) => continue,
             };
             let hidden = hidden(&own);
-            let Ok(m) = entry_data(own, || std::fs::metadata(e.path())) else { continue };
+            let here = || *network.get_or_insert_with(|| crate::devices::on_network(&full));
+            let (is_dir, size, modified) = if link_to_share(own.file_type().is_symlink(), here, || crate::devices::on_network(&e.path())) {
+                // ponytail: a link to a single file on a share shows as a folder too; opening it says so.
+                (true, 0, own.modified())
+            } else {
+                let Ok(m) = entry_data(own, || std::fs::metadata(e.path())) else { continue };
+                (m.is_dir(), if m.is_file() { m.len() } else { 0 }, m.modified())
+            };
             let name = e.file_name().to_string_lossy().into_owned();
-            let path = format!("{dir}{name}{}", if m.is_dir() { "/" } else { "" });
-            let modified = m.modified().ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
-            items.push((path, name, m.is_dir(), if m.is_file() { m.len() } else { 0 }, modified.unwrap_or_default(), hidden));
+            let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
+            let modified = modified.ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
+            items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden));
         }
         Ok(Some(items))
     })
@@ -236,6 +252,16 @@ mod tests {
         assert!(!super::fails_listing(&Error::from(ErrorKind::TimedOut), || false), "on this computer");
         assert!(!super::fails_listing(&Error::from(ErrorKind::NotFound), || panic!("asked")), "gone meanwhile");
         assert!(!super::fails_listing(&Error::from(ErrorKind::PermissionDenied), || panic!("asked")), "not allowed");
+    }
+
+    /// P92 (Piero, 10/12): a link of a folder of this computer to a share of the network is not
+    /// followed, or a share that did not answer held the listing of the folder ~40 s.
+    #[test]
+    fn a_link_to_a_share_not_followed() {
+        assert_eq!(super::link_to_share(true, || false, || true), cfg!(not(windows)), "this computer → a share");
+        assert!(!super::link_to_share(true, || false, || false), "a link to this computer");
+        assert!(!super::link_to_share(true, || true, || true), "a link inside a share, followed as before");
+        assert!(!super::link_to_share(false, || panic!("asked"), || panic!("asked")), "not a link");
     }
 
     /// A file a conversion is writing is left out of the listing until it is closed, however its
