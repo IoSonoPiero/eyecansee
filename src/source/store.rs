@@ -600,6 +600,12 @@ impl Store {
     pub async fn check_dir(&self, dir: &str) -> Result<(), Error> {
         crate::place_watch::watched(self.place(dir), async {
             match self {
+                // The top of a share of this computer (`\\nas\Media\`) asked too: on a NAS switched
+                // off it answered at once, and the place was never left there (P96W, 10/12).
+                Store::Dal(op) if dir.is_empty() && op.info().scheme() == "fs" => {
+                    let top = super::local::local_path(op, dir);
+                    tokio::task::spawn_blocking(move || std::fs::metadata(top)).await.map_err(|e| ("error-detail", e.to_string()))?.map(|_| ()).map_err(|e| ("error-detail", e.to_string()))
+                }
                 Store::Dal(_) if dir.is_empty() => Ok(()),
                 Store::Dal(op) => op.stat(dir).await.map(|_| ()).map_err(dal_error),
                 Store::Mtp(phone) => phone.check_dir(dir).await,

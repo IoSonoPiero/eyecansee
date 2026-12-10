@@ -92,7 +92,10 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
     tokio::task::spawn_blocking(move || {
         let entries = match std::fs::read_dir(&full) {
             Err(e) if bad && e.kind() == std::io::ErrorKind::NotFound => return Err((BAD_NAME, name(&dir).to_string())),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
+            // Windows says a share out of reach "not found" (ERROR_BAD_NETPATH, 53): no folder
+            // missing, an error that says it (P96W, 10/12 evening: the grid of a NAS switched off
+            // stayed, its folder read as missing every 5 s).
+            Err(e) if missing(&e, cfg!(windows)) => return Ok(None),
             r => r.map_err(io)?,
         };
         let (mut items, mut network) = (Vec::new(), None);
@@ -121,6 +124,12 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
     })
     .await
     .map_err(|e| ("error-detail", e.to_string()))?
+}
+
+/// A folder `read_dir` did not find (`e`) missing, or not a folder; not when the error says the
+/// share out of reach (`fault::unreached`, by the codes of `windows` or not).
+fn missing(e: &std::io::Error, windows: bool) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) && !crate::fault::unreached(windows, &e.to_string())
 }
 
 /// Subfolders (without hidden ones) and images of `dir`, sorted by name.
@@ -237,6 +246,17 @@ fn hidden(_: &std::fs::Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// P96W (10/12 evening): Windows' "not found" for a share out of reach (53, and as `io` gives
+    /// it, kind NotFound) is no folder missing; a folder gone is.
+    #[test]
+    fn a_share_out_of_reach_is_no_folder_missing() {
+        let off = std::io::Error::new(std::io::ErrorKind::NotFound, "Impossibile trovare il percorso di rete. (os error 53)");
+        assert!(!super::missing(&off, true), "out of reach taken for missing");
+        let gone = std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory (os error 2)");
+        assert!(super::missing(&gone, true) && super::missing(&gone, false));
+        assert!(super::missing(&off, false), "on Linux 53 is another error");
+    }
+
     use super::*;
     use crate::source::Store;
     use opendal::services;

@@ -320,10 +320,14 @@ pub(crate) fn gone(detail: &str) -> bool {
 /// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
 /// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
 /// share of the network, where EIO is not a disk failing.
-/// Also as the `trash` crate gives it on Windows, HRESULT 0x80070035 (`of_hresult`).
+/// On Windows also, the network gone (P96W, 10/12 evening, Piero's go on the codes): an
+/// unexpected network error (59), the network name no longer there (64) or not found (67), the
+/// network location out of reach (1231). Also as the `trash` crate gives them on Windows, as
+/// HRESULTs (0x80070035 for 53, `of_hresult`).
 pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
-    let codes: &[i32] = if windows { &[53] } else { &[5, 100, 101, 112, 113] };
-    os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && detail.contains("(0x80070035)"))
+    const WINDOWS: [i32; 5] = [53, 59, 64, 67, 1231];
+    let codes: &[i32] = if windows { &WINDOWS } else { &[5, 100, 101, 112, 113] };
+    os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && WINDOWS.iter().any(|c| detail.contains(&format!("(0x{:08X})", 0x8007_0000u32 | *c as u32))))
 }
 
 /// N in "(os error N)".
@@ -1307,6 +1311,10 @@ mod tests {
         assert!(super::unreached(false, linux) && !super::unreached(true, linux));
         let gvfs = "Unexpected (permanent) at read => Input/output error (os error 5)";
         assert!(super::unreached(false, gvfs) && !super::unreached(true, gvfs));
+        // The network gone on Windows (P96W, 10/12 evening), also as HRESULTs.
+        for code in ["(os error 59)", "(os error 64)", "(os error 67)", "(os error 1231)", "(0x8007003B)", "(0x80070040)", "(0x80070043)", "(0x800704CF)"] {
+            assert!(super::unreached(true, code), "{code}");
+        }
         for gone in ["NotFound (permanent) at read => No such file or directory (os error 2)", "NotFound (permanent) at read", "(os error 3)"] {
             assert!(!super::unreached(true, gone) && !super::unreached(false, gone), "{gone}");
         }

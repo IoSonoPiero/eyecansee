@@ -79,7 +79,7 @@ impl Ticket {
     /// no answer, and makes it doubted (`State::Check`); any other is the place answering. One of
     /// a place left and entered again (`forget`), ended late, tells nothing of it now.
     pub(crate) fn end(self, error: Option<&Error>) {
-        let unreached = error.is_some_and(|(id, detail)| *id == crate::source::NETWORK_UNREACHED || crate::fault::unreached(false, detail));
+        let unreached = error.is_some_and(|(id, detail)| *id == crate::source::NETWORK_UNREACHED || crate::fault::unreached(cfg!(windows), detail));
         with(|p| {
             if let Some(place) = p.get_mut(&self.place)
                 && place.waiting.remove(&self.id).is_some()
@@ -318,13 +318,14 @@ impl App {
     /// `set_dir`: a folder of this computer on a share, its top noted before its listing is asked,
     /// so that its requests are watched.
     pub(crate) fn note_place(&self, dir: &str, network: bool) {
-        if self.base.contains("://") {
-            return;
+        if !self.base.contains("://") {
+            let path = crate::watch::watch_path(&self.base, dir);
+            if let Some(top) = share_top(&path, network) {
+                note_share(top);
+            }
         }
-        let path = crate::watch::watch_path(&self.base, dir);
-        if let Some(top) = share_top(&path, network) {
-            note_share(top);
-        }
+        // Which place the folder's requests go to, none for this computer's disk (P96W, 10/12).
+        log!("place of {}{dir}: {:?} (network: {network})", self.base, self.place_of(dir));
     }
 
     /// Every frame: the place shown, if not this computer's disk, lost (`State::Lost`) is left
@@ -519,6 +520,31 @@ mod tests {
         a.error.as_deref().is_some_and(|e| e.ends_with(&tail) && !e.contains("**"))
     }
 
+    /// A folder of a share really empty, the share answering (Piero, 10/12 evening: «deve
+    /// continuare a vedersi vuota»): it stays, empty, past `GIVE_UP`, nothing said.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_empty_folder_of_a_share_answering_stays_empty() {
+        if crate::audit_family_1::own_folder("place_watch::tests::an_empty_folder_of_a_share_answering_stays_empty") {
+            return;
+        }
+        crate::watch::AS_NETWORK.set(true);
+        let dir = crate::audit_family_1::folder("empty-answering", &[]);
+        TEST_TOP.set(Some(dir.clone()));
+        let mut h = Harness::start(&format!("{}/", dir.display()));
+        h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "listed");
+        h.app.watcher = None;
+        h.app.share_watch.only(None);
+        let end = Instant::now() + GIVE_UP + Duration::from_secs(2);
+        while Instant::now() < end {
+            h.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!at_home(&h.app) && h.app.error.is_none(), "left, or something said: {:?}", h.app.error);
+        assert_eq!(crate::watch::watch_path(&h.app.base, &h.app.dir), dir, "not in the folder");
+        assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.is_empty() && l.dirs.is_empty() && !l.missing), "not shown empty");
+    }
+
     /// Defect A (Piero, 10/12): a folder of a share that stops answering, nothing asked of it,
     /// stayed on screen as if reached. Back home within about `GIVE_UP`, said once.
     #[test]
@@ -657,6 +683,24 @@ mod tests {
         assert!(matches!(state(&p, Instant::now() + GIVE_UP * 6), State::Fine(_)));
         assert!(phone("/run/user/1000/gvfs/mtp:host=Phone_X") && !phone("/run/user/1000/gvfs/smb-share:server=nas,share=media"));
         forget(&p);
+    }
+
+    /// P96W (10/12 evening): a folder of a share of Windows (`\\server\share\`), opened as the
+    /// window opens it, is a place: its requests are watched. Live: it needs the computer's own
+    /// administrative share (`\\localhost\C$`), as winvm has it.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "live: needs the share localhost C$"]
+    fn a_folder_of_a_windows_share_is_a_place_live() {
+        let s = crate::source::open(r"\\localhost\C$\Windows\").expect("not opened");
+        let path = crate::watch::watch_path(&s.base, &s.dir);
+        let network = crate::devices::on_network_now(&path);
+        let top = share_top(&path, network);
+        eprintln!("base {:?} dir {:?} path {path:?} network {network} top {top:?}", s.base, s.dir);
+        note_share(top.expect("no top"));
+        let file = format!("{}win.ini", s.dir);
+        let crate::source::Store::Dal(op) = &s.op else { panic!("not a folder of this computer") };
+        assert!(s.op.place(&file).is_some(), "not a place: {:?} root {:?}", crate::source::local_path(op, &file), op.info().root());
     }
 
     #[test]
