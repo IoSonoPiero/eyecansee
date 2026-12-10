@@ -62,7 +62,7 @@ Close, the window's ✕ or Esc first ask what to do:
 
 ## Copy to the clipboard
 
-![Copy](icon://copy) **Copy** (**Ctrl + C**) puts the whole result, at full size, on the clipboard, to paste it into another program. Nothing is written to disk.
+![Copy](icon://copy) **Copy** (**Ctrl + C**) puts the whole result, at full size, on the clipboard, to paste it into another program. Nothing is written to disk. With an object selected, **Ctrl + C** copies the object instead, to paste it in the editor (see [Editing an image](editor.md)); the Copy button always copies the result.
 
 On Linux with Plasma 5 on X11, keep the EyeCanSee window open until you have pasted: once it is closed, the image is no longer on the clipboard. On GNOME the image stays.
 

@@ -216,9 +216,10 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Del | Delete the selected object |
 | **Ctrl + Z** | Undo |
 | **Ctrl + Y**, **Ctrl + Shift + Z** | Redo |
-| **Ctrl + C** | Copy the result (with Area, the area chosen) |
+| **Ctrl + C** | Copy the selected object; with no object selected, the result (with Area, the area chosen) |
 | **Ctrl + X** | With Area: cut the area |
-| **Ctrl + V** | Paste the area cut or copied with Area, or an image copied in another program, as an object |
+| **Ctrl + V** | Paste the object copied, a little further; or the area cut or copied with Area, or an image copied in another program, as an object |
+| **Ctrl + D** | Duplicate the selected object |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn right, left |
 | **Ctrl + Alt + I** | Resize the image (see [Editing an image](editor.md)) |
 | **Shift + wheel** | With Rotate and crop: turn by 0.1° |

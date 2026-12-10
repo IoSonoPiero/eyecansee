@@ -65,6 +65,15 @@ Da sapere:
 - Gli oggetti stanno uno sopra l'altro nell'ordine in cui li disegni. Con un oggetto selezionato, ![Porta in primo piano](icon://to-front) **Porta in primo piano** e ![Porta dietro](icon://to-back) **Porta dietro** nella barra delle proprietà lo mettono sopra tutti gli altri o sotto; ognuno è un passo di Annulla. Filtri, evidenziatori e riflettori stanno sempre sotto gli altri oggetti, quindi non hanno questi pulsanti.
 - Cambiare strumento deseleziona l'oggetto (tranne quando scegli Seleziona).
 
+## Copiare e duplicare un oggetto
+
+- Con un oggetto selezionato, **Ctrl + C** copia l'oggetto, non tutta l'immagine, e **Ctrl + V** lo incolla un po' più in basso a destra; ogni volta che incolli di nuovo, la copia va un po' più in là. L'oggetto copiato si incolla anche in un'altra immagine aperta dopo nell'editor: nello stesso punto se ci sta tutto, altrimenti al centro, della stessa misura in pixel.
+- **Ctrl + D** duplica l'oggetto selezionato, un po' più in basso a destra.
+- La copia resta selezionata, con lo strumento Seleziona scelto, così la trascini subito dove vuoi. Ogni copia è un passo di Annulla. Un numero di passaggio copiato prende il numero seguente.
+- Subito dopo averlo disegnato un oggetto è selezionato, quindi **Ctrl + C** copia quell'oggetto. Per copiare tutta l'immagine usa il pulsante ![Copia](icon://copy) **Copia**, oppure premi Esc per deselezionare l'oggetto e poi **Ctrl + C**.
+- L'oggetto copiato non va negli appunti: si incolla solo in EyeCanSee. Una copia di tutta l'immagine o di una zona fatta dopo, anche nel visore, prende il suo posto: **Ctrl + V** incolla l'ultima cosa copiata. Se dopo aver copiato l'oggetto passi a un altro programma e quando torni negli appunti c'è un'immagine copiata in un altro programma, **Ctrl + V** incolla quell'immagine, anche se l'avevi copiata prima dell'oggetto.
+- Mentre scrivi un testo, **Ctrl + C** e **Ctrl + V** copiano e incollano le lettere, e **Ctrl + D** non fa niente.
+
 ## Annullare e ripetere
 
 ![Annulla](icon://undo-2) **Annulla** (**Ctrl + Z**) e ![Ripeti](icon://redo-2) **Ripeti** (**Ctrl + Y** o **Ctrl + Maiusc + Z**) vanno avanti e indietro tra tutte le modifiche, rotazione e ritaglio compresi. Mentre scrivi in un campo di testo, **Ctrl + Z** annulla ciò che hai scritto in quel campo. L'editor tiene le ultime 1.000 modifiche, meno quando contengono immagini incollate grandi: le più vecchie se ne vanno per prime, e un passo indietro c'è sempre.
@@ -99,7 +108,8 @@ Da sapere:
 
 Il pulsante **Tasti** nella barra di stato elenca i tasti e i movimenti del mouse dell'editor in gruppi con un titolo, in due colonne: sotto **Adesso** quelli dello strumento in uso, poi quelli di tutti gli strumenti (**Strumenti**, **Vista**, **Modifiche**, **File**). Passaci sopra per vedere l'elenco, o fai clic per tenerlo aperto.
 
-- **Ctrl + C** (o ![Copia](icon://copy) **Copia**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Zona copia solo la zona scelta.
+- ![Copia](icon://copy) **Copia** (o **Ctrl + C** senza un oggetto selezionato) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Zona copia solo la zona scelta. Con un oggetto selezionato **Ctrl + C** copia l'oggetto (vedi sopra).
+- **Ctrl + D** duplica l'oggetto selezionato.
 - **Ctrl + R** e **Ctrl + Maiusc + R** girano l'immagine di un quarto a destra o a sinistra.
 - **Ctrl + Alt + I** apre Ridimensiona.
 - **Esc** fa una cosa alla volta: ferma il contagocce o un trascinamento (ciò che il trascinamento ha fatto torna com'era: l'oggetto dov'era, la vista com'era; ciò che hai fatto prima resta), finisce il testo che stai scrivendo, toglie la selezione dalla zona o dall'oggetto. Quando non c'è più niente da fermare, chiude la pagina.

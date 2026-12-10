@@ -16,7 +16,7 @@ The properties bar has three buttons, each with its key:
 
 - ![Copy the area](icon://copy) **Copy the area** (**Ctrl + C**): copies the area as you see it, the photo with what is drawn on it. It also goes to the clipboard, so you can paste it into another program.
 - ![Cut the area](icon://scissors) **Cut the area** (**Ctrl + X**): copies the area, then covers it with a solid box. The box takes the colour chosen for the empty corners in [Rotate and crop](editor-crop.md), or white when there is none. As with the [Cover](editor-cover.md) box, nothing of what it hides is left in the saved file.
-- ![Paste](icon://clipboard-paste) **Paste** (**Ctrl + V**): puts the area back as a new object, slightly offset from where it was. It is selected, with the Select tool chosen, so you can drag it into place, resize it and rotate it: see below.
+- ![Paste](icon://clipboard-paste) **Paste** (**Ctrl + V**): puts the area back as a new object, slightly offset from where it was; if you copied an object with **Ctrl + C** after the area, it pastes the object (see [Editing an image](editor.md)). It is selected, with the Select tool chosen, so you can drag it into place, resize it and rotate it: see below.
 
 ## Pasting from another program
 
@@ -47,6 +47,6 @@ With an area chosen, the ![Filters](icon://wand-sparkles) **Filters** menu appli
 
 ## Good to know
 
-- Without an area chosen, **Ctrl + C** copies the whole result, and **Ctrl + X** does nothing.
+- Without an area chosen, **Ctrl + C** copies the selected object or, with no object selected, the whole result (see [Editing an image](editor.md)); **Ctrl + X** does nothing.
 - The area copied is an image: the objects in it can no longer be changed one by one.
 - On Linux with GNOME or X11, other programs receive a copy of at most 16 MB (a PNG image), about 12 megapixels of a photo. A larger copy pastes only in the window it comes from, and the status bar says so.

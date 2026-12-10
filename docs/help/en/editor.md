@@ -65,6 +65,15 @@ Good to know:
 - Objects are stacked in the order you draw them. With an object selected, ![Bring to front](icon://to-front) **Bring to front** and ![Send to back](icon://to-back) **Send to back** in the properties bar put it over all the others or under them; each is one step of Undo. Filters, highlighters and spotlights always lie under the other objects, so they do not have these buttons.
 - Changing tools deselects the object (except when you choose Select).
 
+## Copying and duplicating an object
+
+- With an object selected, **Ctrl + C** copies the object, not the whole image, and **Ctrl + V** pastes it a little lower and to the right; each time you paste again, the copy goes a little further. The object copied also pastes into another image opened later in the editor: in the same place if all of it fits, otherwise in the middle, at the same size in pixels.
+- **Ctrl + D** duplicates the selected object, a little lower and to the right.
+- The copy stays selected, with the Select tool chosen, so you can drag it where you want at once. Each copy is a step of Undo. A step number copied takes the next number.
+- Just after you draw an object it is selected, so **Ctrl + C** copies that object. To copy the whole image, use the ![Copy](icon://copy) **Copy** button, or press Esc to deselect the object and then **Ctrl + C**.
+- The object copied does not go on the clipboard: it pastes only in EyeCanSee. A copy of the whole image or of an area made afterwards, also in the viewer, takes its place: **Ctrl + V** pastes the last thing copied. If after copying the object you switch to another program and there is an image copied in another program on the clipboard when you come back, **Ctrl + V** pastes that image, even if you copied it before the object.
+- While you type a text, **Ctrl + C** and **Ctrl + V** copy and paste the letters, and **Ctrl + D** does nothing.
+
 ## Undo and redo
 
 ![Undo](icon://undo-2) **Undo** (**Ctrl + Z**) and ![Redo](icon://redo-2) **Redo** (**Ctrl + Y** or **Ctrl + Shift + Z**) go back and forward through every change, rotation and crop included. While you type in a text field, **Ctrl + Z** undoes the typing in that field. The editor keeps the last 1,000 changes, fewer when they include large pasted images: the oldest are dropped first, and you can always go back at least one step.
@@ -99,7 +108,8 @@ Good to know:
 
 The **Keys** button in the status bar lists the keys and mouse moves of the editor in groups with a title, in two columns: under **Now** those of the tool in use, then those of every tool (**Tools**, **View**, **Edits**, **Files**). Point at it to see the list, or click it to keep the list open.
 
-- **Ctrl + C** (or ![Copy](icon://copy) **Copy**) puts the whole result, at full size, on the clipboard, to paste in another program. With Area it copies only the chosen area.
+- ![Copy](icon://copy) **Copy** (or **Ctrl + C** with no object selected) puts the whole result, at full size, on the clipboard, to paste in another program. With Area it copies only the chosen area. With an object selected, **Ctrl + C** copies the object (see above).
+- **Ctrl + D** duplicates the selected object.
 - **Ctrl + R** and **Ctrl + Shift + R** turn the image a quarter turn to the right or left.
 - **Ctrl + Alt + I** opens Resize.
 - **Esc** does one thing at a time: it stops the eyedropper or a drag (what the drag did goes back: the object where it was, the view as it was; what was done before it stays), ends the text being typed, deselects the area or the object. When there is nothing left to stop, it closes the page.

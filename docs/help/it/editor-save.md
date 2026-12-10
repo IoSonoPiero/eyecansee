@@ -62,7 +62,7 @@ Chiudi, la ✕ della finestra o Esc chiedono prima cosa fare:
 
 ## Copiare negli appunti
 
-![Copia](icon://copy) **Copia** (**Ctrl + C**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Sul disco non viene scritto niente.
+![Copia](icon://copy) **Copia** (**Ctrl + C**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Sul disco non viene scritto niente. Con un oggetto selezionato **Ctrl + C** copia invece l'oggetto, per incollarlo nell'editor (vedi [Modificare un'immagine](editor.md)); il pulsante Copia copia sempre il risultato.
 
 Su Linux con Plasma 5 su X11, tieni aperta la finestra di EyeCanSee finché non hai incollato: chiusa la finestra, l'immagine sparisce dagli appunti. Su GNOME l'immagine resta.
 

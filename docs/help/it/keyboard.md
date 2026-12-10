@@ -216,9 +216,10 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Canc | Elimina l'oggetto selezionato |
 | **Ctrl + Z** | Annulla |
 | **Ctrl + Y**, **Ctrl + Maiusc + Z** | Ripeti |
-| **Ctrl + C** | Copia il risultato (con Zona, la zona scelta) |
+| **Ctrl + C** | Copia l'oggetto selezionato; senza un oggetto selezionato, il risultato (con Zona, la zona scelta) |
 | **Ctrl + X** | Con Zona: taglia la zona |
-| **Ctrl + V** | Incolla come oggetto la zona tagliata o copiata con Zona, o un'immagine copiata in un altro programma |
+| **Ctrl + V** | Incolla l'oggetto copiato, un po' più in là; oppure come oggetto la zona tagliata o copiata con Zona, o un'immagine copiata in un altro programma |
+| **Ctrl + D** | Duplica l'oggetto selezionato |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota a destra, a sinistra |
 | **Ctrl + Alt + I** | Ridimensiona l'immagine (vedi [Modificare un'immagine](editor.md)) |
 | **Maiusc + rotellina** | Con Ruota e ritaglia: ruota di 0,1° |
