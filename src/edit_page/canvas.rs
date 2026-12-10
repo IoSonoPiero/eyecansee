@@ -544,8 +544,7 @@ pub(super) fn wheel(ui: &egui::Ui, w: &mut Window, view: &View, rect: Rect, turn
     });
     if mods.shift && turn {
         if notches != 0.0 {
-            w.doc.angle = ((w.doc.angle - notches * 0.1) * 10.0).round() / 10.0;
-            w.refit();
+            w.set_angle(((w.doc.angle - notches * 0.1) * 10.0).round() / 10.0);
         }
         return;
     }

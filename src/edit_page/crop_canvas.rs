@@ -85,9 +85,8 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
     if response.drag_stopped() {
         // The line drawn becomes level (or upright), and Straighten turns itself off.
         if let (Some((Grab::Line, .., from)), Some(to)) = (w.drag, w.line_end.take()) {
-            w.doc.angle = rotate::straightened(w.doc.angle, to.x - from.x, to.y - from.y);
+            w.set_angle(rotate::straightened(w.doc.angle, to.x - from.x, to.y - from.y));
             w.straighten = false;
-            w.refit();
         }
         w.drag = None;
     }
