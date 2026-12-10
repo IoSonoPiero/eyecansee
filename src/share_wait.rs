@@ -156,6 +156,16 @@ impl App {
         self.error = Some(said);
     }
 
+    /// The place left for the home folder (`go_home_lost`): a deletion there no longer waited for,
+    /// nothing more said of it; its answer, late, taken as always (`came_late`).
+    pub(crate) fn drop_deletion_wait(&mut self) {
+        if let Some(w) = self.deleting.wait.take() {
+            self.deleting.left = 0;
+            self.deleting.late.paths.extend(w.paths);
+            self.deleting.late.said = None;
+        }
+    }
+
     /// Whether the grid turns over a listing it does not show: a place opening (`opening`), or the
     /// open folder waited for. The keys and commands on its items do nothing meanwhile, and the
     /// status bar does not count them (Piero, 9/12): Delete, F2 or Enter acted on items not seen.
@@ -216,6 +226,10 @@ impl App {
     /// then, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.network_folders.waiting else { return };
+        // A phone is not given up by time (Piero, 10/12 evening, `place_watch::phone`).
+        if self.place_of(&w.dir).is_some_and(|p| crate::place_watch::phone(&p)) {
+            return;
+        }
         let left = left(w.since, Instant::now());
         if !left.is_zero() {
             return ctx.request_repaint_after(left);
@@ -281,10 +295,12 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
 
     /// A folder `name` (a.png) of a NAS, its subfolder `sub` (b.png) open and listed; the folder's
-    /// address. With `network` off, both of this computer.
+    /// address. The NAS's top is `name` (`place_watch::TEST_TOP`). With `network` off, both of
+    /// this computer.
     fn in_sub(name: &str, network: bool) -> (Harness, String) {
         crate::watch::AS_NETWORK.set(network);
         let top = folder(name, &["a.png"]);
+        crate::place_watch::TEST_TOP.set(network.then(|| top.clone()));
         folder(&format!("{name}/sub"), &["b.png"]);
         let mut h = Harness::start(&format!("{}/", top.display()));
         h.until(|a| a.listing_pending.is_empty() && a.files().len() == 1, "listed");
@@ -359,9 +375,9 @@ mod tests {
         assert!(drawn(&h, "a.png") && h.app.error.is_none(), "the folder not shown once listed");
     }
 
-    /// NET20 (Piero, 9/12: «20 secondi, non 10»): with no answer within `GIVE_UP`, the share out of
-    /// reach is said, with the folder's address, and the folder before is back; the answer that
-    /// comes late does not take the user there.
+    /// NET20, as Piero changed it on 10/12 evening: Up inside a NAS with no answer within
+    /// `GIVE_UP` is given up for the home folder (the folder before is of the same NAS, not
+    /// answering), said in the bar; the answer that comes late does not take the user there.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_move_on_a_share_with_no_answer_is_given_up() {
@@ -379,20 +395,22 @@ mod tests {
         h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
         h.frame(Vec::new());
         h.frame(Vec::new());
-        let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&top));
-        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub.clone(), Some(said.clone())), "not given up");
-        assert!(drawn(&h, "b.png") && !h.app.waiting(), "the folder before not shown again");
+        let home = |h: &Harness| format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
+        let said = h.app.error.clone();
+        assert!(home(&h) && said.is_some(), "not given up for the home folder: {:?} {said:?}", h.app.dir);
+        assert!(!drawn(&h, "b.png"), "the folder before of the NAS shown again");
+        let _ = sub;
         release(&mut h, held);
-        h.until(|a| a.listing_pending.is_empty(), "the late answers come");
         h.frame(Vec::new());
-        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "the late answer took the user away");
+        h.frame(Vec::new());
+        assert!(home(&h) && h.app.error == said, "the late answer took the user away");
     }
 
     /// P89 step 4 (10/12): the second Backspace from a folder of a NAS switched off, gvfs answered
     /// within 10 s with an error (EIO) instead of hanging: the old grid of the folder above stayed
     /// under its address, as if reached, nothing said. An error before `GIVE_UP` for a folder
-    /// moved to is given up at once as with no answer: said, and back to the folder before;
-    /// access denied said as such.
+    /// moved to inside the NAS is given up at once for the home folder (Piero, 10/12 evening);
+    /// access denied, the NAS answering, is said as such, back to the folder before.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_move_on_a_share_answered_with_an_error_is_given_up() {
@@ -410,10 +428,12 @@ mod tests {
             tx.send(crate::loader::Msg::Listed(h.app.base.clone(), top.clone(), Err(("error-detail", detail.to_string())))).unwrap();
             h.frame(Vec::new());
             h.frame(Vec::new());
-            let said = match name {
-                "nas-denied" => h.app.i18n.fault(crate::fault::Kind::Denied, None),
-                _ => h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&top)),
-            };
+            if name == "nas-error" {
+                let home = format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
+                assert!(home && h.app.error.is_some(), "{detail}: not given up for the home folder: {:?} {:?}", h.app.dir, h.app.error);
+                continue;
+            }
+            let said = h.app.i18n.fault(crate::fault::Kind::Denied, None);
             assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "{detail}: not given up as said");
             assert!(drawn(&h, "b.png") && !h.app.waiting(), "{detail}: the folder before not shown again");
         }

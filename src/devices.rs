@@ -445,7 +445,7 @@ fn network_in(mounts: &str, path: &str) -> bool {
 
 /// A phone or a camera through gvfs: only this computer writes there.
 #[cfg_attr(windows, allow(dead_code))]
-fn gvfs_device(path: &str) -> bool {
+pub(crate) fn gvfs_device(path: &str) -> bool {
     // All of them, iPhones (afc) too: one was taken for a share of the network (D8 of 9/12).
     PHONE_SCHEMES.iter().any(|scheme| path.contains(&format!("/gvfs/{scheme}:")))
 }

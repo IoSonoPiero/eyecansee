@@ -21,9 +21,6 @@ pub(crate) enum After {
     Open(String),
     /// An address from outside: another start of EyeCanSee, the file manager (`App::open_outside`).
     Outside(String),
-    /// The place of the image, named, out of reach: back to the home folder (`App::leave_place`).
-    /// Save, which would write there, is not offered.
-    Lost(String),
 }
 
 /// Answers to "save the changes?" before leaving the image.
@@ -74,7 +71,6 @@ impl App {
             After::Bookmark(i) => self.open_bookmark(ctx, i),
             After::Open(address) => self.open_source(ctx, &address),
             After::Outside(address) => self.open_outside(ctx, &address),
-            After::Lost(name) => self.go_home_lost(ctx, &name),
         }
     }
 
@@ -88,7 +84,7 @@ impl App {
         };
         let text = self.i18n.t_args("rc-leave", &[("name", &md(source::name(&path)))]);
         let choices = vec![
-            (self.i18n.t("rc-save"), self.can_save() && !matches!(after, After::Lost(_)), Leave::Save),
+            (self.i18n.t("rc-save"), self.can_save(), Leave::Save),
             (self.i18n.t("menu-save-copy"), true, Leave::SaveAs),
             (self.i18n.t("rc-discard"), true, Leave::Discard),
         ];

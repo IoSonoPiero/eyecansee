@@ -69,19 +69,21 @@ impl Ticket {
     /// Data came from the place, the request still under way (a copy, a piece at a time).
     pub(crate) fn alive(&self) {
         with(|p| {
-            if let Some(place) = p.get_mut(&self.place) {
+            if let Some(place) = p.get_mut(&self.place).filter(|p| p.waiting.contains_key(&self.id)) {
                 place.answered = Instant::now();
             }
         });
     }
 
     /// The request ended with `error`, or none: an error that says the place is out of reach is
-    /// no answer, and makes it doubted (`State::Check`); any other is the place answering.
+    /// no answer, and makes it doubted (`State::Check`); any other is the place answering. One of
+    /// a place left and entered again (`forget`), ended late, tells nothing of it now.
     pub(crate) fn end(self, error: Option<&Error>) {
         let unreached = error.is_some_and(|(id, detail)| *id == crate::source::NETWORK_UNREACHED || crate::fault::unreached(false, detail));
         with(|p| {
-            if let Some(place) = p.get_mut(&self.place) {
-                place.waiting.remove(&self.id);
+            if let Some(place) = p.get_mut(&self.place)
+                && place.waiting.remove(&self.id).is_some()
+            {
                 if unreached {
                     place.doubt = true;
                 } else {
@@ -95,7 +97,7 @@ impl Ticket {
     /// of reach, after one before, and the place is lost.
     fn end_check(self, error: Option<&Error>) {
         let place = self.place.clone();
-        let doubted = with(|p| p.get(&place).is_some_and(|p| p.doubt));
+        let doubted = with(|p| p.get(&place).is_some_and(|p| p.doubt && p.waiting.contains_key(&self.id)));
         self.end(error);
         with(|p| {
             if let Some(p) = p.get_mut(&place).filter(|p| p.doubt) {
@@ -169,6 +171,13 @@ pub(crate) enum State {
     Lost,
 }
 
+/// Whether `place` is a phone (or a camera), directly or through gvfs: lost only when unplugged
+/// or by an error, never by silence: a big folder of a phone can take more than `GIVE_UP` to
+/// list, with nothing coming meanwhile (Piero, 10/12 evening).
+pub(crate) fn phone(place: &str) -> bool {
+    place.starts_with("phone ") || crate::devices::gvfs_device(place)
+}
+
 /// The place `place` at `now`. The silence is counted from the later of its last answer and the
 /// oldest request waiting: a place left alone for a while is not lost at its first request.
 pub(crate) fn state(place: &str, now: Instant) -> State {
@@ -180,6 +189,7 @@ pub(crate) fn state(place: &str, now: Instant) -> State {
             return State::Lost;
         }
         match p.waiting.values().min() {
+            Some(_) if phone(place) => State::Fine(CHECK_EVERY),
             Some(oldest) => {
                 let silent = now.saturating_duration_since(p.answered.max(*oldest));
                 if silent >= GIVE_UP { State::Lost } else { State::Fine((GIVE_UP - silent).min(CHECK_EVERY)) }
@@ -190,6 +200,16 @@ pub(crate) fn state(place: &str, now: Instant) -> State {
                 if quiet >= CHECK_EVERY { State::Check } else { State::Fine(CHECK_EVERY - quiet) }
             }
         }
+    })
+}
+
+/// What is known of `place` at `now`, for the log: requests waiting, since its last answer, the
+/// oldest request, a check failed after an error.
+fn describe(place: &str, now: Instant) -> String {
+    let secs = |at: Instant| now.saturating_duration_since(at).as_secs_f64();
+    with(|p| match p.get(place) {
+        Some(p) => format!("{} waiting, last answer {:.1} s ago, oldest request {:.1} s, check failed after an error: {}", p.waiting.len(), secs(p.answered), p.waiting.values().min().map_or(0.0, |o| secs(*o)), p.lost),
+        None => "never asked".into(),
     })
 }
 
@@ -316,13 +336,13 @@ impl App {
         let Some(place) = self.place_of(&self.dir) else {
             return;
         };
-        if self.after_turn.is_some() || (self.base.starts_with("mtp://") && (self.transfer.is_some() || self.deleting.left > 0)) {
+        if self.base.starts_with("mtp://") && (self.transfer.is_some() || self.deleting.left > 0) {
             return;
         }
         match state(&place, Instant::now()) {
             State::Fine(wait) => ctx.request_repaint_after(wait),
             State::Lost => {
-                log!("place {place:?}: no answer in {GIVE_UP:?}, or out of reach: left");
+                log!("place {place:?}: left, {}", describe(&place, Instant::now()));
                 forget(&place);
                 self.leave_place(ctx);
             }
@@ -352,16 +372,14 @@ impl App {
 
     /// The place shown is lost (`watch_place`). Its folder being entered, waited for: given up
     /// (`share_wait`), back to the place before if entered from another. Else back to the home
-    /// folder (`go_home_lost`), changes not saved first offered to be saved on this computer
-    /// (Piero, 10/12: «la finestra di salvataggio propone Salva come… su questo computer»).
+    /// folder (`go_home_lost`); a turn not saved is lost, as with a phone unplugged: Save as…
+    /// would read the original again from the place (Piero, 10/12 evening). The editor stays
+    /// open: its picture is in memory, saved with Save copy on this computer.
     pub(crate) fn leave_place(&mut self, ctx: &egui::Context) {
         if self.give_up_now(ctx) {
             return;
         }
         let name = self.place_name();
-        if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Lost(name.clone())) {
-            return;
-        }
         self.go_home_lost(ctx, &name);
     }
 
@@ -369,6 +387,7 @@ impl App {
     /// said once in the bar (Piero, 10/12 evening).
     pub(crate) fn go_home_lost(&mut self, ctx: &egui::Context, name: &str) {
         self.network_folders.waiting = None;
+        self.drop_deletion_wait();
         self.turn = Default::default();
         self.open_source(ctx, &crate::navigation::home_or("/"));
         self.error = Some(self.i18n.t_plain("place-unreached-home", &[("place", name)]));
@@ -554,6 +573,30 @@ mod tests {
         assert!(said_unreached(&h.app), "not said: {:?}", h.app.error);
     }
 
+    /// Delete on a share that stops answering (P96 step 8): back home, and the deletion's own wait
+    /// says nothing more over the bar afterwards.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_deletion_on_a_share_not_answering_goes_home_said_once() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_deletion_on_a_share_not_answering_goes_home_said_once") {
+            return;
+        }
+        let (mut h, dir) = on_share("lost-delete", &["a.png"]);
+        let _held = hold(&dir, Held::Silent);
+        let path = h.app.files()[0].path.clone();
+        h.app.start_delete(vec![path], crate::source::Deletion::Permanent);
+        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
+        let said = h.app.error.clone();
+        assert!(said_unreached(&h.app), "not said: {said:?}");
+        if let Some(w) = h.app.deleting.wait.as_mut() {
+            w.since -= GIVE_UP;
+        }
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.error, said, "something else said over it");
+    }
+
     /// Defect B (P93 step 5, 10/12): the metadata saved of a file of a share that does not answer
     /// were shown as if it had. None until it answers.
     fn saved_meta_not_shown(name: &str, how: Held) {
@@ -588,6 +631,32 @@ mod tests {
             return;
         }
         saved_meta_not_shown("meta-failing", Held::Failing);
+    }
+
+    /// A request of a place left (`forget`) and entered again, ending late with an error (gvfs'
+    /// EIO after 40 s), does not make the place entered again lost.
+    #[test]
+    fn a_late_answer_of_a_place_left_tells_nothing() {
+        let p = place("late");
+        let eio: Error = ("error-detail", "Input/output error (os error 5)".into());
+        let old = start(Some(p.clone())).unwrap();
+        let old_check = start(Some(p.clone())).unwrap();
+        forget(&p);
+        start(Some(p.clone())).unwrap().end(None);
+        old.end(Some(&eio));
+        old_check.end_check(Some(&eio));
+        assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "lost by an answer of before");
+        forget(&p);
+    }
+
+    /// A phone is not lost by silence, only by an error confirmed (or unplugged, `on_devices`).
+    #[test]
+    fn a_phone_silent_for_long_is_not_lost() {
+        let p = format!("phone {}", place("silent"));
+        let _t = start(Some(p.clone())).unwrap();
+        assert!(matches!(state(&p, Instant::now() + GIVE_UP * 6), State::Fine(_)));
+        assert!(phone("/run/user/1000/gvfs/mtp:host=Phone_X") && !phone("/run/user/1000/gvfs/smb-share:server=nas,share=media"));
+        forget(&p);
     }
 
     #[test]
