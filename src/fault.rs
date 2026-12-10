@@ -317,10 +317,12 @@ pub(crate) fn gone(detail: &str) -> bool {
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
 /// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
 /// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
-/// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH).
+/// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
+/// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
+/// share of the network, where EIO is not a disk failing.
 /// Also as the `trash` crate gives it on Windows, HRESULT 0x80070035 (`of_hresult`).
 pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
-    let codes: &[i32] = if windows { &[53] } else { &[100, 101, 112, 113] };
+    let codes: &[i32] = if windows { &[53] } else { &[5, 100, 101, 112, 113] };
     os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && detail.contains("(0x80070035)"))
 }
 
@@ -1303,6 +1305,8 @@ mod tests {
         assert!(super::unreached(true, trash) && !super::unreached(false, trash));
         let linux = "Unexpected (permanent) at read => No route to host (os error 113)";
         assert!(super::unreached(false, linux) && !super::unreached(true, linux));
+        let gvfs = "Unexpected (permanent) at read => Input/output error (os error 5)";
+        assert!(super::unreached(false, gvfs) && !super::unreached(true, gvfs));
         for gone in ["NotFound (permanent) at read => No such file or directory (os error 2)", "NotFound (permanent) at read", "(os error 3)"] {
             assert!(!super::unreached(true, gone) && !super::unreached(false, gone), "{gone}");
         }

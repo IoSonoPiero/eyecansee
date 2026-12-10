@@ -15,8 +15,10 @@ use crate::App;
 use crate::source::{self, Listing};
 
 /// How long a share of the network is waited for, a folder's listing after a move or an opening
-/// (`opening`), before EyeCanSee gives up (Piero, 9/12: «20 secondi, non 10»).
-pub(crate) const GIVE_UP: Duration = Duration::from_secs(20);
+/// (`opening`), before EyeCanSee gives up (Piero, 9/12: «20 secondi, non 10»; 10/12, after P93:
+/// «possiamo ridurlo a 10 in tutto il programma?»). Also the metadata of a file of a share
+/// (`meta_wait`).
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(10);
 
 /// How long a folder of a share seen before shows its listing before, while read again after a
 /// move, before the grid turns over it (Piero, 9/12): the old list at once, the circle only if
