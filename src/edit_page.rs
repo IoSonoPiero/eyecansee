@@ -142,8 +142,9 @@ pub(crate) enum Tool {
 enum Hold {
     Move { index: usize, start: Obj, from: Pt },
     Handle { index: usize, handle: usize, start: Obj },
-    /// An object turned by the handle above it (`edit::turn`).
-    Turn { index: usize, start: Obj },
+    /// An object turned by the handle above it (`edit::turn`); `rot`, the angle of its turn box
+    /// now (a stroke's box stays upright on the image: its handle is drawn from this).
+    Turn { index: usize, start: Obj, rot: f32 },
     /// The object drawn is at `index` once the drag is long enough.
     Draw { kind: Kind, from: Pt, index: Option<usize> },
     Pan { at: Vec2, k: f32, from: Pos2 },

@@ -187,7 +187,8 @@ fn pasted_piece_preview_is_the_file() {
 
 /// Issue #137: objects turned by their handle are saved as the screen shows them, on an image
 /// upright or straightened by a free angle: a cover box over the edge of the image, a blur, a
-/// highlighter, a pixelate whose blocks turn with its box, a rectangle. Only the pixels on their
+/// highlighter, a pixelate whose blocks turn with its box, a rectangle, and every other filter
+/// and a step, which turn since 2026-12-10. Only the pixels on their
 /// slanted edges, smoothed on another grid, may differ. The blur goes over the edge of the image,
 /// by the empty corners on the straightened one (`filters_by_the_empty_corners`).
 #[test]
@@ -206,6 +207,16 @@ fn turned_objects_preview_is_the_file() {
             // it is left), the screen those it mostly covers: a ring round its slanted sides.
             ("cover", obj(Shape::Cover(at(-30.0, -10.0, 16.0, 10.0, 30.0)), Style { color: BLUE, ..Style::default() }), 40),
             ("rectangle", obj(Shape::Rect(at(-12.0, -12.0, 14.0, 8.0, -40.0)), Style { width: 2.0, ..Style::default() }), 10),
+            // Since 2026-12-10 every filter turns, and the steps. The filters on the shaded band
+            // on the left: on the screen the preview of a turned box is the photo taken along the
+            // box and drawn turned back, twice smoothed, so over the squares of two pixels in the
+            // middle of the motif it is softer than the file, as a turned highlighter's is.
+            ("gray", filter(at(-24.0, -10.0, 8.0, 18.0, 30.0), Filter::Gray, 0.0), 10),
+            ("sepia", filter(at(-24.0, 8.0, 8.0, 16.0, -35.0), Filter::Sepia, 0.0), 10),
+            ("brightness", filter(at(-24.0, -6.0, 8.0, 18.0, 20.0), Filter::Brightness, 40.0), 10),
+            ("contrast", filter(at(-24.0, 4.0, 8.0, 18.0, -15.0), Filter::Contrast, 60.0), 10),
+            ("sharpen", filter(at(-24.0, 0.0, 8.0, 18.0, 25.0), Filter::Sharpen, 2.0), 10),
+            ("step", obj(Shape::Step { area: at(4.0, 2.0, 20.0, 20.0, 40.0), n: 7 }, Style::default()), 10),
         ];
         for (name, o, most) in objects {
             let mut doc = Doc::new(64, 48, None);

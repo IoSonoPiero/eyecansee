@@ -268,7 +268,11 @@ fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
                 w.doc.objects[*index] = geom::redrawn(&mut w.doc.objects[*index], geom::with_handle_kept(start, *handle, p, keep));
             }
             // Shift: by 15° on the screen.
-            Hold::Turn { index, start } => w.doc.objects[*index] = geom::redrawn(&mut w.doc.objects[*index], turned_object(start, p, angle, square)),
+            Hold::Turn { index, start, rot } => {
+                let turned;
+                (turned, *rot) = turned_object(start, p, angle, square);
+                w.doc.objects[*index] = geom::redrawn(&mut w.doc.objects[*index], turned);
+            }
             Hold::Pan { at, k, from } => w.view = Some((*at - (s - *from) / *k, *k)),
             Hold::Marquee { .. } => {}
             // By hand: a point more where the pointer went (one every point and a half of the screen).
@@ -331,7 +335,10 @@ fn drag_started(w: &mut Window, view: &View, s: Pos2, pan: bool, tol: f32) {
     w.hold = Some(match w.tool {
         _ if pan => Hold::Pan { at: view.at, k: view.k, from: s },
         // The round handle above the selected object turns it, with any tool.
-        _ if let Some(index) = turn_at(w, view, s) => Hold::Turn { index, start: w.doc.objects[index].clone() },
+        _ if let Some(index) = turn_at(w, view, s) => {
+            let start = w.doc.objects[index].clone();
+            Hold::Turn { index, rot: turn::turn_box(&start.shape).map_or(0.0, |b| b.rot), start }
+        }
         // Resizing the selected object needs no change of tool.
         Tool::Draw(_) if let Some((index, handle)) = on_handle => Hold::Handle { index, handle, start: w.doc.objects[index].clone() },
         // Placed with a click: a drag moves the view.
@@ -448,10 +455,17 @@ fn marquee_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
 }
 
 /// The selected object that turns (`edit::turn::turn_box`), its turn handle on the screen and the
-/// middle of its box's top side.
+/// middle of its box's top side. While it is turned the handle goes round with the box it started
+/// from, under the pointer: a stroke's box, made again upright from its points, left it behind.
 fn turn_handle(w: &Window, view: &View) -> Option<(usize, Pos2, Pos2)> {
     let i = w.selected?;
-    let area = turn::turn_box(&w.doc.objects.get(i)?.shape)?;
+    let mut area = turn::turn_box(&w.doc.objects.get(i)?.shape)?;
+    if let Some(Hold::Turn { index, start, rot }) = &w.hold
+        && *index == i
+        && let Some(b) = turn::turn_box(&start.shape)
+    {
+        area = crate::edit::doc::Area { rot: *rot, ..b };
+    }
     let at = |reach| view.of(turn::turn_handle(&area, reach), w.doc.angle);
     Some((i, at(super::patch::REACH / view.k), at(0.0)))
 }
@@ -461,13 +475,16 @@ fn turn_at(w: &Window, view: &View, s: Pos2) -> Option<usize> {
     turn_handle(w, view).filter(|(_, at, _)| at.distance(s) <= GRAB).map(|(i, ..)| i)
 }
 
-/// The object as the turn started, its handle dragged to `p` (`edit::turn::turned_to`).
-fn turned_object(start: &Obj, p: Pt, angle: f32, snap: bool) -> Obj {
+/// The object as the turn started, its handle dragged to `p` (`edit::turn::turned_to`), and the
+/// angle of its turn box. A stroke by hand has no angle of its own: it turns by as much as the
+/// handle went round, by 15° from where it was with Shift; the others by 15° on the screen.
+fn turned_object(start: &Obj, p: Pt, angle: f32, snap: bool) -> (Obj, f32) {
     let mut o = start.clone();
-    if let Some(a) = turn::turn_box(&o.shape) {
-        turn::set_rot(&mut o.shape, turn::turned_to(&a, p, angle, snap));
-    }
-    o
+    let Some(a) = turn::turn_box(&o.shape) else { return (o, 0.0) };
+    let on_screen = if matches!(o.shape, Shape::Pen(_)) { 0.0 } else { angle };
+    let rot = turn::turned_to(&a, p, on_screen, snap);
+    turn::set_rot(&mut o.shape, rot);
+    (o, rot)
 }
 
 /// The selected object and its corner or end within reach of `s`, if any.
@@ -569,6 +586,44 @@ pub(super) fn wheel(ui: &egui::Ui, w: &mut Window, view: &View, rect: Rect, turn
 mod tests {
     use super::*;
 
+
+    /// A stroke by hand turned by its handle: by as much as the handle went round the middle of
+    /// its box, by 15° from where it was with Shift, also on an image straightened by a free
+    /// angle; the handle drawn under the pointer meanwhile, though the box made again from the
+    /// points is upright. A step turns to 15° on the screen.
+    #[test]
+    fn strokes_turn_from_where_they_were() {
+        use crate::edit::doc::{Area, Doc, Style};
+        let pen = Obj { shape: Shape::Pen(vec![Pt::new(-10.0, 0.0), Pt::new(10.0, 0.0), Pt::new(10.0, 6.0)]), style: Style::default() };
+        let centre = Pt::new(0.0, 3.0);
+        let at = |deg: f32| {
+            let d = geom::turned(Pt::new(0.0, -40.0), deg);
+            Pt::new(centre.x + d.x, centre.y + d.y)
+        };
+        let (turned, rot) = turned_object(&pen, at(20.0), 10.0, true);
+        assert_eq!(rot, 15.0, "by 15° from where it was, whatever the image's angle");
+        let Shape::Pen(points) = &turned.shape else { unreachable!() };
+        let first = geom::turned(Pt::new(-10.0, -3.0), 15.0);
+        assert!((points[0].x - first.x).abs() < 1e-3 && (points[0].y - centre.y - first.y).abs() < 1e-3, "{points:?}");
+        let (_, rot) = turned_object(&pen, at(20.0), 10.0, false);
+        assert!((rot - 20.0).abs() < 1e-3);
+        // The handle drawn from the box the turn started from, turned as far.
+        let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Select);
+        w.doc = Doc::new(64, 48, None);
+        w.doc.objects.push(turned);
+        w.selected = Some(0);
+        w.hold = Some(Hold::Turn { index: 0, start: pen, rot: 15.0 });
+        let view = View { centre: egui::pos2(0.0, 0.0), at: Vec2::ZERO, k: 1.0 };
+        let (_, knob, _) = turn_handle(&w, &view).unwrap();
+        let d = geom::turned(Pt::new(0.0, -(3.0 + super::super::patch::REACH)), 15.0);
+        let want = view.of(Pt::new(centre.x + d.x, centre.y + d.y), 0.0);
+        assert!(knob.distance(want) < 1e-2, "{knob:?} {want:?}");
+        // A step, placed upright on an image turned by 10°: pointed at 17° on the screen with
+        // Shift, it shows at 15°, its own angle 5°.
+        let step = geom::step(Pt::new(0.0, 0.0), 1, 10.0, Style::default());
+        let (turned, rot) = turned_object(&step, geom::turned(Pt::new(0.0, -30.0), 7.0), 10.0, true);
+        assert!((rot - 5.0).abs() < 1e-3 && turned.shape.area().map(|a: &Area| a.rot) == Some(rot), "{rot}");
+    }
 
     /// Issue #103: a click outside the result with Text, Step numbers or Stamps places nothing and
     /// gives no text the keys; inside it places one. An empty text goes when another is placed.

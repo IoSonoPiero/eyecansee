@@ -25,7 +25,7 @@ impl Window {
         }
         let Some(hold) = self.hold.take() else { return false };
         match hold {
-            Hold::Move { index, start, .. } | Hold::Handle { index, start, .. } | Hold::Turn { index, start } => {
+            Hold::Move { index, start, .. } | Hold::Handle { index, start, .. } | Hold::Turn { index, start, .. } => {
                 if let Some(o) = self.doc.objects.get_mut(index) {
                     *o = start;
                 }
@@ -73,7 +73,7 @@ mod tests {
         for hold in [
             Hold::Move { index: 1, start: start.clone(), from: Pt::new(10.0, 0.0) },
             Hold::Handle { index: 1, handle: 0, start: start.clone() },
-            Hold::Turn { index: 1, start: start.clone() },
+            Hold::Turn { index: 1, start: start.clone(), rot: 0.0 },
         ] {
             let mut w = page();
             moved(&mut w);
