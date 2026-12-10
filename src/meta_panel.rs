@@ -67,10 +67,10 @@ impl App {
             (_, Some(Ok(None))) => t("meta-no-exif"),
             _ => String::new(),
         };
-        // An error (a video or an audio file without the video engine, a share out of reach):
-        // no box but File has anything, so the note once beside it, not repeated in every box
-        // (P93, 10/12: the share out of reach said in all five).
-        let alone = matches!(meta, Some(Err(_)));
+        // A video or an audio file without the video engine: no box but File has anything, so
+        // the note once beside it, not repeated in every box.
+        let played = file.as_ref().is_some_and(|(_, f)| crate::decode::is_played(&f.path));
+        let alone = matches!(meta, Some(Err(_))) && played && !crate::mpv::available();
         let meta = meta.and_then(|m| m.ok().flatten());
         let mut close = None;
         // A fixed height (`meta_size`): a taller box scrolls, a shorter one leaves room below,

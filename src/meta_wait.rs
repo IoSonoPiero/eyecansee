@@ -37,8 +37,6 @@ pub struct Wait {
     kept: bool,
     /// The last frame the boxes were drawn for a file.
     frame: Option<u64>,
-    /// The file waited for on a share of the network (`waited_for`), and since when.
-    asked: Option<((u64, usize), Instant)>,
 }
 
 impl Wait {
@@ -52,7 +50,7 @@ impl Wait {
         let drawn = self.frame.is_some_and(|f| frame <= f + 1);
         self.frame = Some(frame);
         if own {
-            (self.since, self.asked) = (None, None);
+            self.since = None;
             return Shown::Own;
         }
         if !drawn || self.since.is_none() {
@@ -67,14 +65,9 @@ impl Wait {
         }
     }
 
-    /// How long `file` (its generation and index) has been waited for, at `now`: from the first
-    /// time asked for it, its own time, not the wait of the files passed over before it.
-    pub fn waited_for(&mut self, file: (u64, usize), now: Instant) -> Duration {
-        let since = match self.asked {
-            Some((f, t)) if f == file => t,
-            _ => self.asked.insert((file, now)).1,
-        };
-        now.saturating_duration_since(since)
+    /// How long the selected file's data have been missing, at `now`.
+    pub fn waited(&self, now: Instant) -> Duration {
+        self.since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
     }
 }
 
@@ -102,7 +95,7 @@ impl App {
             && let Some(folder) = self.files().get(file).map(|f| crate::source::parent(&f.path))
             && self.on_network_share(&folder)
         {
-            let left = crate::share_wait::GIVE_UP.saturating_sub(self.meta_wait.waited_for((self.generation, file), now));
+            let left = crate::share_wait::GIVE_UP.saturating_sub(self.meta_wait.waited(now));
             if left.is_zero() {
                 return (Some(Err(self.i18n.error(crate::source::NETWORK_UNREACHED, &self.display(&folder)))), false);
             }
@@ -156,18 +149,17 @@ mod tests {
     }
 
     /// The time waited, for a file of a share given up after `share_wait::GIVE_UP` (P93,
-    /// 10/12): each file its own, from when it is first waited for; none once its data came.
+    /// 10/12): from the first frame without its data, none while they are shown.
     #[test]
-    fn each_file_waited_for_its_own_time() {
+    fn the_time_waited_is_from_the_data_missing() {
         let (mut w, t) = (Wait::default(), Instant::now());
-        assert_eq!(w.waited_for((1, 0), t), Duration::ZERO);
-        assert_eq!(w.waited_for((1, 0), t + ms(11_000)), ms(11_000));
-        // Another file: its own wait, not the 11 s of the one before.
-        assert_eq!(w.waited_for((1, 1), t + ms(12_000)), Duration::ZERO);
-        assert_eq!(w.waited_for((1, 1), t + ms(13_000)), ms(1000));
-        // Its data came: the next wait for it starts again.
-        w.shown(true, 1, t + ms(14_000));
-        assert_eq!(w.waited_for((1, 1), t + ms(20_000)), Duration::ZERO);
+        assert_eq!(w.shown(true, 1, t), Shown::Own);
+        assert_eq!(w.waited(t + ms(500)), Duration::ZERO);
+        w.shown(false, 2, t + ms(1000));
+        w.shown(false, 3, t + ms(4000));
+        assert_eq!(w.waited(t + ms(11_000)), ms(10_000));
+        w.shown(true, 4, t + ms(12_000));
+        assert_eq!(w.waited(t + ms(13_000)), Duration::ZERO);
     }
 
     /// An arrow key held down over slow files: every frame another file, none with its data. The

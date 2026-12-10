@@ -528,14 +528,12 @@ impl Loader {
         self.rt.spawn(async move {
             // From the cache first, without waiting for a place: what was read once comes at once.
             // A video's key counts the files beside it too (`video_read::meta_key`).
-            let started = std::time::Instant::now();
-            let key = crate::video_read::meta_key_now(&op, &file).await;
+            let key = crate::video_read::meta_key(&op, &file).await;
             let saved = {
                 let (base, key) = (base.clone(), key.clone());
                 tokio::task::spawn_blocking(move || thumbcache::load_meta(&base, &key)).await.ok().flatten()
             };
             if let Some(meta) = saved.as_deref().and_then(crate::meta::Meta::from_json) {
-                log!("metadata {index}: from the cache, in {:.2} s", started.elapsed().as_secs_f32());
                 let _ = tx.send(Msg::Meta { generation, index, meta: Ok(Some(meta)) });
                 ctx.request_repaint();
                 return;
@@ -562,7 +560,6 @@ impl Loader {
             if let Ok(Some(m)) = &meta {
                 thumbcache::save_meta(&base, &key, m.to_json());
             }
-            log!("metadata {index}: read, in {:.2} s", started.elapsed().as_secs_f32());
             let _ = tx.send(Msg::Meta { generation, index, meta });
             ctx.request_repaint();
         });
