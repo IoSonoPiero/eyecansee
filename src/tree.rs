@@ -385,9 +385,11 @@ impl App {
             ui.separator();
         }
         // The current folder is shown open in one block only: if it is inside a device,
-        // the main tree does not open all the way to /run/user/…
+        // the main tree does not open all the way to /run/user/…, nor into a share of the
+        // Network block, whose row shows it open (ALBT).
         let in_device = local
-            && self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')));
+            && (self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')))
+                || crate::network::mount_holding(&self.network, &self.dir).is_some());
         let base = self.base.clone();
         if !base.contains("://") {
             block_title(ui, &self.i18n.t("this-computer"));
@@ -899,6 +901,32 @@ mod tests {
         // Opened in a share before the shares were known: kept as the computer's, shown under its row.
         let last = HashMap::from([at("/", "/mnt/nas-prova/vecchia/")]);
         assert!(super::computer_folders(&last, &[], &shares, "/home/me").is_empty());
+    }
+
+    /// ALBT (Piero, 10/12): a share of the Network block open, "This computer" does not open by
+    /// itself down to it (all of /run/user/… on Linux): its row of the Network block shows it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_share_open_not_revealed_in_the_tree() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::a_share_open_not_revealed_in_the_tree") {
+            return;
+        }
+        let root = folder("tree-share", &["a.png"]);
+        std::fs::create_dir_all(root.join("gvfs/media/2024")).unwrap();
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        let gvfs = format!("{here}gvfs/");
+        h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == gvfs), "the test folder open in the tree");
+        // The shares of this computer, sent once at the start by `network::watch`, taken in first.
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        h.app.network = vec![Share { name: "media (nas)".into(), path: format!("/{gvfs}media/"), unc: None }];
+        h.app.set_dir(format!("{gvfs}media/2024/"));
+        settle(&mut h);
+        assert_eq!(h.app.network.len(), 1, "the shares of this computer in place of the test one");
+        let opened: Vec<String> = h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&gvfs)).collect();
+        assert_eq!(opened, [gvfs], "the tree opened by itself into the share");
     }
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
