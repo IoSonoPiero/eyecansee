@@ -212,8 +212,8 @@ pub struct Window {
     marquee: Option<crate::edit::doc::Area>,
     /// A part copied or cut: Paste puts it back as a patch where it was (a little aside).
     clip: Option<(crate::edit::doc::Area, crate::edit::doc::Pixels)>,
-    /// The clipboard gave something since the last Ctrl+V let go (`clip::edit_clip_events`).
-    pasted: bool,
+    /// Where V is for Ctrl+V: pressed, and whether the clipboard gave something (`clip::clip_event`).
+    ctrl_v: clip::CtrlV,
     /// On X11, the size of the copy just made when it is too large for other programs, worked
     /// out aside (`clip::watch_size`); the status bar says it.
     too_big: Option<std::sync::mpsc::Receiver<usize>>,
@@ -325,7 +325,7 @@ impl Window {
             ask_pick: None,
             marquee: None,
             clip: None,
-            pasted: false,
+            ctrl_v: clip::CtrlV::default(),
             too_big: None,
             crop_capped: false,
             filters_made: 0,
