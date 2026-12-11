@@ -371,6 +371,11 @@ impl App {
                     self.deletion_answered();
                     self.relist_deleted();
                 }
+                // No to Windows' question on a file too big for its Recycle Bin (#432): only
+                // cancelled, the file stays where it is.
+                if crate::fault::cancelled(&detail) {
+                    return;
+                }
                 // A share of the network out of reach (on Windows "not found"): not the file gone.
                 let folder = source::parent(&path);
                 if crate::fault::unreached(cfg!(windows), &detail) && self.on_network_share(&folder) {
@@ -942,6 +947,27 @@ mod tests {
         let names: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
         assert_eq!(names, [format!("{here}a.png")], "the old source's error took the place of the open folder's listing");
         assert_eq!(h.app.folder_error(), None);
+    }
+
+    /// #432: Windows asked whether to delete for good a file too big for its Recycle Bin, and
+    /// the user said No: the deletion is only cancelled, the file stays in the grid, and no raw
+    /// error of the `trash` crate is shown. The error is made up here, as `trash` 5.4.0 writes
+    /// it (`describe_item_failure`, `Display` of its `Error`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn trash_cancelled_by_windows_is_no_error() {
+        if own_folder("messages::tests::trash_cancelled_by_windows_is_no_error") {
+            return;
+        }
+        let dir = folder("trash-cancelled", &["a.png", "b.png"]);
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 2, "the folder listed");
+        let a = format!("{}a.png", h.app.dir);
+        let raw = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\Users\\x\\a.png: the operation was cancelled (0x80270000)" }"#;
+        h.app.tx.send(Msg::Deleted(a.clone(), crate::source::Deletion::SystemTrash, Err(("error-detail", raw.into())))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.error, None, "the raw error of a deletion cancelled in Windows' own question");
+        assert!(h.app.files().iter().any(|f| f.path == a), "the file left in the grid");
     }
 
     /// #207 (choice D7): a folder deleted by another program, then sent to the trash from the

@@ -300,18 +300,31 @@ fn of_code(code: i32) -> Option<Kind> {
 /// (0x80070002) or "path not found" (0x80070003) of an item gone meanwhile (#207). On any system:
 /// the text is Windows' whoever reads it.
 fn of_hresult(text: &str) -> Option<Kind> {
-    let code = text.split_once("Os { code: ").and_then(|(_, after)| after.split(|c: char| c != '-' && !c.is_ascii_digit()).next()?.parse::<i32>().ok());
-    let hex = text.rsplit_once("(0x").and_then(|(_, after)| u32::from_str_radix(after.get(..8)?, 16).ok());
-    match code.map(|c| c as u32).or(hex)? {
+    match hresult(text)? {
         0x8007_0002 | 0x8007_0003 => Some(Kind::NotFound),
         _ => None,
     }
+}
+
+/// The HRESULT of a Windows error as the `trash` crate gives it: its `code`, or the last
+/// "(0x…)" of its description.
+fn hresult(text: &str) -> Option<u32> {
+    let code = text.split_once("Os { code: ").and_then(|(_, after)| after.split(|c: char| c != '-' && !c.is_ascii_digit()).next()?.parse::<i32>().ok());
+    let hex = text.rsplit_once("(0x").and_then(|(_, after)| u32::from_str_radix(after.get(..8)?, 16).ok());
+    code.map(|c| c as u32).or(hex)
 }
 
 /// Whether an error of a deletion says that the item is not there any more (deleted or moved by
 /// another program meanwhile): the grid had it still (#207).
 pub(crate) fn gone(detail: &str) -> bool {
     matches!(recognise(detail), Some((Kind::NotFound, _)))
+}
+
+/// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
+/// own question, whether to delete for good a file too big for the Recycle Bin (#432; winvm,
+/// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
+pub(crate) fn cancelled(detail: &str) -> bool {
+    matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
 }
 
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
@@ -1012,6 +1025,25 @@ mod tests {
         // A full disk while writing the file itself: the plain message.
         let plain = I18n::new("en").error("error-detail", &t.replace(".f.jpg.eyecansee-new", "f.jpg"));
         assert_eq!(plain, I18n::new("en").fault(Kind::NoSpace, Some("f.jpg")));
+    }
+
+    /// #432: the `trash` crate on Windows when the user said No to Windows' own question (a file
+    /// too big for the Recycle Bin): COPYENGINE_E_USER_CANCELLED (0x80270000), and
+    /// COPYENGINE_E_CANCELLED (0x80270001), also with more items failed; known by the code.
+    #[test]
+    fn windows_trash_cancelled() {
+        let user = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\big.bin: the operation was cancelled (0x80270000)" }"#;
+        let whole = r#"Error during a `trash` operation: Os { code: -2144927743, description: "windows error: C:\\big.bin: the operation was cancelled (0x80270001) (and 1 more item(s))" }"#;
+        let hex_only = "windows error: D:\\big.bin: the operation was cancelled (0x80270000)";
+        for t in [user, whole, hex_only] {
+            assert!(cancelled(t), "{t}");
+            assert!(!gone(t), "{t}");
+        }
+        let not_found = r#"Error during a `trash` operation: Os { code: -2147024894, description: "windows error: The system cannot find the file specified. (0x80070002)" }"#;
+        let too_big = r#"Error during a `trash` operation: Os { code: -2144927689, description: "windows error: C:\\big.bin: x (0x80270037)" }"#;
+        for t in [not_found, too_big, "Permission denied (os error 13)"] {
+            assert!(!cancelled(t), "{t}");
+        }
     }
 
     /// #207: the `trash` crate on Windows, a folder deleted by another program: the error the
