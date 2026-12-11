@@ -625,16 +625,6 @@ impl Store {
         .unwrap_or(false)
     }
 
-    /// The check of the folder `dir` shown, nothing asked of its place (`App::watch_place`): a
-    /// phone is asked whether it answers (`Phone::answers`; `check_dir` finds its folders in
-    /// memory, P102W); any other place, `check_dir`.
-    pub async fn check_shown(&self, dir: &str) -> Result<(), Error> {
-        match self {
-            Store::Mtp(phone) => crate::place_watch::watched(self.place(dir), phone.answers(dir)).await,
-            _ => self.check_dir(dir).await,
-        }
-    }
-
     /// Does the folder exist? OpenDAL (at least `fs`) lists a non-existent folder as empty.
     pub async fn check_dir(&self, dir: &str) -> Result<(), Error> {
         crate::place_watch::watched(self.place(dir), async {
