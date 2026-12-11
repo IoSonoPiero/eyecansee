@@ -664,4 +664,37 @@ mod tests {
         assert_eq!(h.app.name_problem(&dir, "B.JPG", Some("a.jpg")), None, "an answer of before kept");
         h.app.rename = None;
     }
+
+    /// Piero 11/12 (#435): `.EyeCanSee-trash` is the name of EyeCanSee's trash folder on phones,
+    /// servers and sticks: a folder of the user's with that name was taken for the trash, and
+    /// emptying the trash lost its files. Rename and New folder refuse it, as a name that is not
+    /// valid, also with other capitals where they do not count or until the place says; where
+    /// the place tells capitals apart (a temporary folder of Linux), only the very name.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_trash_name_is_not_valid() {
+        use crate::trash::TRASH_DIR;
+        if own_folder("name_find::tests::the_trash_name_is_not_valid") {
+            return;
+        }
+        let h = grid_on("trash-name", &["a.jpg"], &["Album"]);
+        let (dir, bad) = (h.app.dir.clone(), Some(h.app.i18n.t("rename-bad")));
+        let others = [".eyecansee-trash", ".EYECANSEE-TRASH", ".EyeCanSee-Trash"];
+        for name in [TRASH_DIR].into_iter().chain(others) {
+            assert_eq!(h.app.name_problem(&dir, name, Some("a.jpg")), bad, "Rename of a file: {name:?}, not known yet");
+            assert_eq!(h.app.name_problem(&dir, name, Some("Album")), bad, "Rename of a folder: {name:?}, not known yet");
+            assert_eq!(h.app.name_problem(&dir, name, None), bad, "New folder: {name:?}, not known yet");
+        }
+        let base = h.app.base.clone();
+        h.app.names.folds.set(&base, &dir, false);
+        assert_eq!(h.app.name_problem(&dir, TRASH_DIR, Some("a.jpg")), bad, "the very name, capitals told apart");
+        assert_eq!(h.app.name_problem(&dir, TRASH_DIR, None), bad, "the very name, capitals told apart");
+        for name in others {
+            assert_eq!(h.app.name_problem(&dir, name, Some("a.jpg")), None, "{name:?}, capitals told apart");
+            assert_eq!(h.app.name_problem(&dir, name, None), None, "{name:?}, capitals told apart");
+        }
+        for name in [".EyeCanSee-trash2", "EyeCanSee-trash", ".EyeCanSee"] {
+            assert_eq!(h.app.name_problem(&dir, name, None), None, "{name:?}");
+        }
+    }
 }

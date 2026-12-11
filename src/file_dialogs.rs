@@ -614,9 +614,12 @@ impl App {
 
 /// The Fluent id of what is wrong with `name` for an item of a folder (Rename and New folder, also
 /// in the folder chooser): not a name, also in a folder of Windows (`windows`), or `taken` by
-/// another item there.
-pub(crate) fn name_problem_id(windows: bool, name: &str, taken: bool) -> Option<&'static str> {
-    if !source::typed_name_fits(windows, name) {
+/// another item there. The name of EyeCanSee's trash folder is not one either (#435: a folder of
+/// the user's with it would be taken for the trash, and emptied with it), also with other
+/// capitals where the folder takes them for the same name (`folds`).
+pub(crate) fn name_problem_id(windows: bool, folds: bool, name: &str, taken: bool) -> Option<&'static str> {
+    let trash = name == source::TRASH_DIR || (folds && source::same_name(name, source::TRASH_DIR));
+    if trash || !source::typed_name_fits(windows, name) {
         Some("rename-bad")
     } else if taken {
         Some("rename-taken")
@@ -708,16 +711,35 @@ mod tests {
     #[test]
     fn typed_names_in_a_folder_of_windows() {
         for bad in ["a:b", "NUL", "nul.txt", "COM1.jpg", "name.", "what?", "x|y"] {
-            assert_eq!(super::name_problem_id(true, bad, false), Some("rename-bad"), "{bad:?}");
-            assert_eq!(super::name_problem_id(false, bad, false), None, "{bad:?}");
+            assert_eq!(super::name_problem_id(true, true, bad, false), Some("rename-bad"), "{bad:?}");
+            assert_eq!(super::name_problem_id(false, true, bad, false), None, "{bad:?}");
         }
         for bad in ["", ".", "..", "a/b", "a\\b"] {
-            assert_eq!((super::name_problem_id(true, bad, false), super::name_problem_id(false, bad, false)), (Some("rename-bad"), Some("rename-bad")), "{bad:?}");
+            assert_eq!((super::name_problem_id(true, true, bad, false), super::name_problem_id(false, true, bad, false)), (Some("rename-bad"), Some("rename-bad")), "{bad:?}");
         }
         for good in ["Beach 12.30", "Città", "a (2)", ".hidden"] {
-            assert_eq!((super::name_problem_id(true, good, false), super::name_problem_id(false, good, false)), (None, None), "{good:?}");
+            assert_eq!((super::name_problem_id(true, true, good, false), super::name_problem_id(false, true, good, false)), (None, None), "{good:?}");
         }
-        assert_eq!(super::name_problem_id(true, "a", true), Some("rename-taken"));
+        assert_eq!(super::name_problem_id(true, true, "a", true), Some("rename-taken"));
+    }
+
+    /// #435: the name of EyeCanSee's trash folder is not valid on every place, before a name
+    /// taken; with other capitals only where they do not count (`folds`).
+    #[test]
+    fn the_trash_name_is_not_a_name() {
+        use crate::source::TRASH_DIR;
+        for windows in [true, false] {
+            for folds in [true, false] {
+                assert_eq!(super::name_problem_id(windows, folds, TRASH_DIR, false), Some("rename-bad"), "{windows} {folds}");
+                assert_eq!(super::name_problem_id(windows, folds, TRASH_DIR, true), Some("rename-bad"), "{windows} {folds}, taken");
+                for other in [".eyecansee-trash", ".EYECANSEE-TRASH"] {
+                    assert_eq!(super::name_problem_id(windows, folds, other, false), folds.then_some("rename-bad"), "{other:?} {windows} {folds}");
+                }
+                for good in [".EyeCanSee-trash2", "EyeCanSee-trash", ".EyeCanSee"] {
+                    assert_eq!(super::name_problem_id(windows, folds, good, false), None, "{good:?}");
+                }
+            }
+        }
     }
 
     /// #432 (c, d): the question by its items: the reason line when Windows' Recycle Bin is
@@ -877,6 +899,50 @@ mod tests {
         h.key(Key::Enter);
         h.until(|a| a.rename.is_none(), "Rename answered");
         h.until(|_| dir.join(".Album").is_dir(), "the folder renamed");
+    }
+
+    /// Piero 11/12 (#435): New folder and Rename to `.EyeCanSee-trash`, the name of EyeCanSee's
+    /// trash folder, say under the field that the name is not valid; Enter leaves the window
+    /// open and nothing is made or renamed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_trash_name_is_refused() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::trash::TRASH_DIR;
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::the_trash_name_is_refused") {
+            return;
+        }
+        let dir = folder("trash-name-refused", &["b.jpg"]);
+        let mut h = Harness::new(&dir);
+        (h.app.cursor, h.app.selected, h.app.focus, h.keep_painted) = (true, 0, crate::Focus::Grid, true);
+        let bad = h.app.i18n.t("rename-bad");
+        h.app.ask_new_folder(None);
+        h.frame(Vec::new());
+        h.app.new_folder.as_mut().unwrap().0 = TRASH_DIR.into();
+        h.frame(Vec::new());
+        assert!(h.visible(&bad), "New folder: the name not said not valid");
+        for _ in 0..2 {
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.new_folder.is_some(), "New folder: Enter on the trash's name");
+        }
+        h.app.new_folder = None;
+        h.app.ask_rename(None);
+        h.frame(Vec::new());
+        h.app.rename.as_mut().unwrap().0 = TRASH_DIR.into();
+        h.frame(Vec::new());
+        assert!(h.visible(&bad), "Rename: the name not said not valid");
+        for _ in 0..2 {
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.rename.is_some(), "Rename: Enter on the trash's name");
+        }
+        h.app.rename = None;
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert!(!dir.join(TRASH_DIR).exists() && dir.join("b.jpg").is_file(), "a folder made or the file renamed");
     }
 
     /// #311: F5 typed in the field of Rename (and of every window with fields: the field has

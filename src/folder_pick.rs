@@ -129,7 +129,7 @@ impl Picker {
         let dirs = self.dirs.lock().unwrap();
         let taken = dirs.as_ref().and_then(|r| r.as_ref().ok()).and_then(|d| crate::name_case::taken(d.iter().map(|p| source::name(p)), name, None, folds));
         let windows = self.store.as_ref().is_some_and(|s| source::windows_folder(cfg!(windows), s));
-        crate::file_dialogs::name_problem_id(windows, name, taken.is_some()).map(|id| i18n.t(id))
+        crate::file_dialogs::name_problem_id(windows, folds, name, taken.is_some()).map(|id| i18n.t(id))
     }
 
     /// Asks the place whether the folder here tells capitals apart, once per window
@@ -416,6 +416,10 @@ mod tests {
         let i18n = I18n::new("en");
         assert!(p.name_problem("a", &i18n).is_some() && p.name_problem("..", &i18n).is_some() && p.name_problem("x/y", &i18n).is_some());
         assert!(p.name_problem("c", &i18n).is_none());
+        // #435: the name of EyeCanSee's trash folder is not valid, also with other capitals until
+        // the disk says it tells them apart.
+        let bad = Some(i18n.t("rename-bad"));
+        assert_eq!((p.name_problem(crate::trash::TRASH_DIR, &i18n), p.name_problem(".eyecansee-trash", &i18n)), (bad.clone(), bad.clone()), "the trash's name");
         // #434: a folder's name with other capitals is taken until the disk says it tells
         // capitals apart (a temporary folder of Linux); on Windows it stays taken.
         assert!(p.name_problem("A", &i18n).is_some(), "a folder's name with other capitals");
@@ -424,6 +428,8 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(p.name_problem("A", &i18n).is_some(), cfg!(windows), "a folder's name with other capitals, the disk asked");
+        assert_eq!(p.name_problem(crate::trash::TRASH_DIR, &i18n), bad, "the trash's name, the disk asked");
+        assert_eq!(p.name_problem(".EYECANSEE-TRASH", &i18n).is_some(), cfg!(windows), "the trash's name with other capitals, the disk asked");
         p.make("c", rt.handle(), &ctx);
         while p.made.lock().unwrap().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(10));
