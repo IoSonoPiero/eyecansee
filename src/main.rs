@@ -193,6 +193,7 @@ mod mpv_start;
 mod mpv_stream;
 mod mpv_tracks;
 mod mtp;
+mod name_case;
 mod name_find;
 mod name_match;
 mod navigation;
