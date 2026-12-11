@@ -30,6 +30,20 @@ impl DeleteAsk {
     }
 }
 
+/// How each of `paths` goes (`how_of`), asked once for the files of each folder (a folder is on
+/// one disk) and for each folder chosen: on Windows each asking reads the links on its way and
+/// the drive, in the window, and Ctrl + A on thousands of photos asked as many times.
+pub fn by_folder(paths: &[String], mut how_of: impl FnMut(&str) -> Deletion) -> Vec<Deletion> {
+    let mut folders = std::collections::HashMap::new();
+    paths
+        .iter()
+        .map(|p| match p.ends_with('/') {
+            true => how_of(p),
+            false => *folders.entry(crate::source::parent(p)).or_insert_with(|| how_of(p)),
+        })
+        .collect()
+}
+
 /// How the window asks for items going `hows`: for good as soon as one does; else as the first.
 pub fn window_how(hows: &[Deletion]) -> Deletion {
     match hows.contains(&Deletion::Permanent) {
@@ -80,6 +94,19 @@ mod tests {
         assert_eq!(many_id(&[SystemTrash, Permanent, TrashFolder]), ("delete-confirm-many-some-permanent", 1));
         assert_eq!(off_id(Off::Disk), "delete-bin-off-disk");
         assert_eq!(off_id(Off::Policy), "delete-bin-off-computer");
+    }
+
+    /// The way of the files of a folder asked once; each folder chosen on its own.
+    #[test]
+    fn asked_once_for_each_folder() {
+        let paths: Vec<String> = ["a/1.jpg", "a/2.jpg", "b/3.jpg", "a/4.jpg", "a/sub/", "b/sub/"].iter().map(|p| p.to_string()).collect();
+        let mut asked = Vec::new();
+        let hows = by_folder(&paths, |p| {
+            asked.push(p.to_string());
+            if p.starts_with('b') { TrashFolder } else { SystemTrash }
+        });
+        assert_eq!(asked, ["a/1.jpg", "b/3.jpg", "a/sub/", "b/sub/"]);
+        assert_eq!(hows, [SystemTrash, SystemTrash, TrashFolder, SystemTrash, SystemTrash, TrashFolder]);
     }
 
     /// The texts of the questions exist in both languages, with the values they take.

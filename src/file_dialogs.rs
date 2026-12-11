@@ -351,20 +351,7 @@ impl App {
     pub(crate) fn ask_delete_paths(&mut self, paths: Vec<String>, permanent: bool, size: Option<u64>) {
         let Some(path) = paths.first().cloned() else { return };
         let Some(loader) = &self.loader else { return };
-        // The Recycle Bins read again: one switched off meanwhile in Windows counts (#432).
-        crate::recycle_bin::forget();
-        // Each item its own way, by its disk (#432 c). In the trash everything goes for good:
-        // there is no trash of the trash.
-        let chosen = |p: &str| permanent || source::is_trash(p) || source::in_trash(p);
-        let hows: Vec<source::Deletion> = paths.iter().map(|p| match chosen(p) {
-            true => source::Deletion::Permanent,
-            false => loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete),
-        }).collect();
-        // Why one goes for good when nobody chose it: Windows' Recycle Bin switched off (#432 d).
-        let off = match self.settings.local_permanent {
-            true => None,
-            false => paths.iter().zip(&hows).filter(|(p, how)| **how == source::Deletion::Permanent && !chosen(p)).find_map(|(p, _)| loader.bin_off(p)),
-        };
+        let (hows, off) = self.delete_hows(loader, &paths, permanent);
         log!("delete? {paths:?} {hows:?} {off:?}");
         let size = size.or_else(|| match paths.len() {
             1 => self.listings.get(&source::listed_in(&path)).and_then(|l| l.as_ref().ok()).and_then(|l| {
@@ -383,6 +370,24 @@ impl App {
         self.stop_delete_check();
         self.delete_check = check;
         self.delete_confirm = Some(crate::delete_plan::DeleteAsk { paths, size, hows, ntfs, off });
+    }
+
+    /// How each of `paths` goes, by its disk (#432 c), and why Windows' Recycle Bin of one going
+    /// for good when nobody chose it is switched off (#432 d). In the trash everything goes for
+    /// good: there is no trash of the trash.
+    fn delete_hows(&self, loader: &crate::loader::Loader, paths: &[String], permanent: bool) -> (Vec<source::Deletion>, Option<crate::recycle_bin::Off>) {
+        // The Recycle Bins read again: one switched off meanwhile in Windows counts (#432).
+        crate::recycle_bin::forget();
+        let chosen = |p: &str| permanent || source::is_trash(p) || source::in_trash(p);
+        let hows = crate::delete_plan::by_folder(paths, |p| match chosen(p) {
+            true => source::Deletion::Permanent,
+            false => loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete),
+        });
+        let off = match self.settings.local_permanent {
+            true => None,
+            false => paths.iter().zip(&hows).filter(|(p, how)| **how == source::Deletion::Permanent && !chosen(p)).find_map(|(p, _)| loader.bin_off(p)),
+        };
+        (hows, off)
     }
 
     /// Confirmation of the deletion: what will happen, name and size. Enter confirms, Esc cancels;
@@ -704,6 +709,37 @@ mod tests {
             assert_eq!((super::name_problem_id(true, good, false), super::name_problem_id(false, good, false)), (None, None), "{good:?}");
         }
         assert_eq!(super::name_problem_id(true, "a", true), Some("rename-taken"));
+    }
+
+    /// #432 (c, d): the question by its items: the reason line when Windows' Recycle Bin is
+    /// switched off (for the disk, or on this computer), none otherwise; both trashes said when
+    /// the items go to both; how many go for good when some do.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_deletion_says_why_and_where() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::delete_plan::DeleteAsk;
+        use crate::recycle_bin::Off;
+        use crate::source::Deletion::{Permanent, SystemTrash, TrashFolder};
+        if own_folder("file_dialogs::tests::the_deletion_says_why_and_where") {
+            return;
+        }
+        let dir = folder("delete-why", &["a.png", "b.png"]);
+        let h = Harness::new(&dir);
+        let (a, b) = (format!("{}a.png", h.app.dir), format!("{}b.png", h.app.dir));
+        let i18n = &h.app.i18n;
+        let (disk, computer) = (i18n.t("delete-bin-off-disk"), i18n.t("delete-bin-off-computer"));
+        let ask = |paths: &[&String], hows: &[crate::source::Deletion], off| DeleteAsk { paths: paths.iter().map(|p| p.to_string()).collect(), size: Some(1), hows: hows.to_vec(), ntfs: false, off };
+        let text = h.app.delete_text(&ask(&[&a], &[Permanent], Some(Off::Disk)));
+        assert!(text.ends_with(&disk) && !text.contains(&computer), "{text}");
+        let text = h.app.delete_text(&ask(&[&a], &[Permanent], Some(Off::Policy)));
+        assert!(text.ends_with(&computer), "{text}");
+        let text = h.app.delete_text(&ask(&[&a], &[Permanent], None));
+        assert!(!text.contains(&disk) && !text.contains(&computer), "{text}");
+        let mixed = h.app.delete_text(&ask(&[&a, &b], &[SystemTrash, TrashFolder], None));
+        assert!(mixed.contains(".EyeCanSee-trash") && !mixed.contains(&disk), "{mixed}");
+        let some = h.app.delete_text(&ask(&[&a, &b], &[SystemTrash, Permanent], Some(Off::Disk))).replace(['\u{2068}', '\u{2069}'], "");
+        assert!(some.contains("**1 ") && some.ends_with(&disk), "{some}");
     }
 
     /// G3: the copy box names the destination folder, with its whole place in the tip; at the top
