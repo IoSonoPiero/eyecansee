@@ -7,8 +7,7 @@
 //! and the place is lost (`App::leave_place`): back to the home folder, said once in the bar; a
 //! place being entered from another, back where it was (`share_wait`). With nothing asked, the
 //! folder shown is checked every `CHECK_EVERY`, so that a place switched off is found within about
-//! `GIVE_UP` (Piero, 10/12: «10 secondi, non 15»); a phone is asked whether it answers every
-//! `PHONE_CHECK_EVERY` (P102W, Piero, 11/12).
+//! `GIVE_UP` (Piero, 10/12: «10 secondi, non 15»).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,14 +25,6 @@ pub(crate) const GIVE_UP: Duration = crate::share_wait::GIVE_UP;
 
 /// With nothing asked of the place shown, how often its folder is checked (`State::Check`).
 pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(1);
-
-/// The same for a phone, asked whether it answers (`Store::check_shown`; Piero, 11/12).
-const PHONE_CHECK_EVERY: Duration = Duration::from_secs(3);
-
-/// How often `place`, left alone, is checked.
-fn check_every(place: &str) -> Duration {
-    if phone(place) { PHONE_CHECK_EVERY } else { CHECK_EVERY }
-}
 
 /// What is known of a place: its requests waiting, by number, since when; its last answer; an
 /// error that says it is out of reach since then (`doubt`), to be confirmed by a check.
@@ -216,8 +207,8 @@ pub(crate) fn state(place: &str, now: Instant) -> State {
             }
             None if p.doubt => State::Check,
             None => {
-                let (quiet, every) = (now.saturating_duration_since(p.answered), check_every(place));
-                if quiet >= every { State::Check } else { State::Fine(every - quiet) }
+                let quiet = now.saturating_duration_since(p.answered);
+                if quiet >= CHECK_EVERY { State::Check } else { State::Fine(CHECK_EVERY - quiet) }
             }
         }
     })
@@ -242,19 +233,6 @@ pub(crate) fn renewed(place: String) {
 
 /// The errors that say a phone is not there, once its session was opened anew (`renewed`).
 const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
-
-/// Whether a request to `place` is waiting.
-fn asked(place: &str) -> bool {
-    with(|p| p.get(place).is_some_and(|p| !p.waiting.is_empty()))
-}
-
-/// Whether the window came in front at this frame, not at the one before (Piero, 11/12: the
-/// place shown is checked at once, without waiting for a click nor for the next check).
-fn back_in_front(ctx: &egui::Context) -> bool {
-    let now = ctx.input(|i| i.focused);
-    let before = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::unique("place-watch-in-front"), now), now));
-    now && !before
-}
 
 /// The place `place` left (`App::leave_place`): forgotten, as if never asked; its requests still
 /// waiting end on their own, as no answer.
@@ -392,23 +370,17 @@ impl App {
 
     /// Every frame: the place shown, if not this computer's disk, lost (`State::Lost`) is left
     /// (`leave_place`). Left alone, its folder is checked, only with the window in front, so that
-    /// a NAS's disks can sleep (Piero, 9/12); come back in front, at once (`back_in_front`), with
-    /// nothing asked of it. A phone is asked every 3 s (`Store::check_shown`). A phone busy with a
-    /// copy or a deletion of ours is not counted (Piero, 10/12: «finché c'è una nostra operazione
-    /// in corso su quel telefono non conta come non risponde»).
+    /// a NAS's disks can sleep (Piero, 9/12); in front again, at once. A phone busy with a copy or
+    /// a deletion of ours is not counted (Piero, 10/12: «finché c'è una nostra operazione in corso
+    /// su quel telefono non conta come non risponde»).
     pub(crate) fn watch_place(&mut self, ctx: &egui::Context) {
-        let back = back_in_front(ctx);
         let Some(place) = self.place_of(&self.dir) else {
             return;
         };
         if self.base.starts_with("mtp://") && (self.transfer.is_some() || self.deleting.left > 0) {
             return;
         }
-        let state = match state(&place, Instant::now()) {
-            State::Fine(_) if back && !asked(&place) => State::Check,
-            state => state,
-        };
-        match state {
+        match state(&place, Instant::now()) {
             State::Fine(wait) => ctx.request_repaint_after(wait),
             State::Lost => {
                 log!("place {place:?}: left, {}", describe(&place, Instant::now()));
@@ -420,7 +392,7 @@ impl App {
             State::Check if !ctx.input(|i| i.focused) => {}
             State::Check => {
                 let Some(loader) = &self.loader else { return };
-                let (op, dir, repaint, every) = (loader.store(), self.dir.clone(), ctx.clone(), check_every(&place));
+                let (op, dir, repaint) = (loader.store(), self.dir.clone(), ctx.clone());
                 let ticket = start(Some(place));
                 loader.spawn(async move {
                     #[cfg(test)]
@@ -429,14 +401,14 @@ impl App {
                     let held = None;
                     let r = match held {
                         Some(e) => Err(e),
-                        None => op.check_shown(&dir).await,
+                        None => op.check_dir(&dir).await,
                     };
                     if let Some(t) = ticket {
                         t.end_check(r.as_ref().err());
                     }
                     repaint.request_repaint();
                 });
-                ctx.request_repaint_after(every);
+                ctx.request_repaint_after(CHECK_EVERY);
             }
         }
     }
@@ -777,160 +749,6 @@ pub(crate) mod tests {
         assert!(matches!(state(&p, Instant::now() + GIVE_UP * 6), State::Fine(_)));
         assert!(phone("/run/user/1000/gvfs/mtp:host=Phone_X") && !phone("/run/user/1000/gvfs/smb-share:server=nas,share=media"));
         forget(&p);
-    }
-
-    /// P102W (Piero, 11/12): a phone left alone is asked every 3 seconds, not every second; never
-    /// with a request of ours waiting (a big folder read, a copy).
-    #[test]
-    fn a_phone_is_checked_every_three_seconds() {
-        let p = format!("phone {}", place("every"));
-        start(Some(p.clone())).unwrap().end(None);
-        let now = Instant::now();
-        assert!(matches!(state(&p, now + Duration::from_millis(2900)), State::Fine(_)), "checked before 3 s");
-        assert_eq!(state(&p, now + Duration::from_secs(3)), State::Check);
-        let _waiting = start(Some(p.clone())).unwrap();
-        assert!(matches!(state(&p, now + Duration::from_secs(60)), State::Fine(_)), "checked with a request waiting");
-        forget(&p);
-    }
-
-    /// A phone slow or busy (a timeout, "busy", another program holding it) answers: never back
-    /// to the home folder for it, also once its session was opened anew (Piero, 10/12 evening:
-    /// a phone is left only for an error that says it is gone, or unplugged).
-    #[test]
-    fn a_phone_slow_or_busy_is_not_doubted() {
-        for id in ["error-phone-timeout", "error-phone-busy", "error-device-busy"] {
-            let p = format!("phone {}", place(id));
-            renewed(p.clone());
-            let e: Error = (id, "x".into());
-            start(Some(p.clone())).unwrap().end(Some(&e));
-            assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "{id}: doubted");
-            start(Some(p.clone())).unwrap().end_check(Some(&e));
-            assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "{id}: a check doubted or lost");
-            forget(&p);
-        }
-    }
-
-    /// How many requests to `place` are waiting.
-    fn waiting(place: &str) -> usize {
-        with(|p| p.get(place).map_or(0, |p| p.waiting.len()))
-    }
-
-    /// P102W (Piero, 11/12): EyeCanSee back in front, the place shown is checked at once, not
-    /// after what is left of the time between two checks (3 s for a phone), nor at a click: here
-    /// it answered just before.
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn back_in_front_the_place_is_checked_at_once() {
-        if crate::audit_family_1::own_folder("place_watch::tests::back_in_front_the_place_is_checked_at_once") {
-            return;
-        }
-        let (mut h, dir) = on_share("in-front", &["a.png"]);
-        let place = h.app.place_of(&h.app.dir).expect("not a place");
-        h.away = true;
-        for _ in 0..3 {
-            h.frame(Vec::new());
-        }
-        let _held = hold(&dir, Held::Silent);
-        start(Some(place.clone())).unwrap().end(None);
-        assert_eq!(waiting(&place), 0, "asked while away");
-        h.away = false;
-        h.frame(Vec::new());
-        assert!(waiting(&place) > 0, "not checked at once back in front");
-    }
-
-    /// Back in front with a request of ours waiting (a big folder read, a copy), no check starts:
-    /// the request is the place's check (Piero, 10/12 evening).
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn back_in_front_with_a_request_waiting_nothing_more_is_asked() {
-        if crate::audit_family_1::own_folder("place_watch::tests::back_in_front_with_a_request_waiting_nothing_more_is_asked") {
-            return;
-        }
-        let (mut h, dir) = on_share("in-front-asked", &["a.png"]);
-        let place = h.app.place_of(&h.app.dir).expect("not a place");
-        h.away = true;
-        for _ in 0..3 {
-            h.frame(Vec::new());
-        }
-        let _held = hold(&dir, Held::Silent);
-        let _request = start(Some(place.clone())).unwrap();
-        assert_eq!(waiting(&place), 1, "asked while away");
-        h.away = false;
-        h.frame(Vec::new());
-        assert_eq!(waiting(&place), 1, "checked back in front with a request waiting");
-    }
-
-    /// P102W: the phone shown, left alone, is asked (`Phone::answers`), not its folder read from
-    /// memory. On mtp-rs's virtual phone.
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn the_phone_shown_left_alone_is_asked() {
-        if crate::audit_family_1::own_folder("place_watch::tests::the_phone_shown_left_alone_is_asked") {
-            return;
-        }
-        use crate::loader::Loader;
-        use crate::source::Store;
-        let mut h = Harness::new(&crate::audit_family_1::folder("phone-asked", &["a.png"]));
-        let (serial, location, root) = crate::mtp::virtual_phone("asked");
-        let base = format!("mtp://{serial}/");
-        let phone = crate::mtp::Phone::shared(&serial);
-        h.app.base = base.clone();
-        h.app.loader = Some(Loader::new(h.app.rt.handle().clone(), Store::Mtp(phone), base, h.app.tx.clone(), h.ctx.clone()));
-        let asked = || crate::mtp::ASKED.lock().unwrap().contains(&serial);
-        let wait = crate::test_wait::Wait::within(10);
-        while !asked() {
-            wait.check(|| "the phone not asked".into());
-            h.frame(Vec::new());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        mtp_rs::virtual_device::unregister_virtual_device(location);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// P102W (Piero, 11/12): WPD's stall found by the check of the phone left alone, nothing done
-    /// by the user: past 15 s the message that Windows does not talk to the phone, and the bar
-    /// says the phone does not answer; once the phone answers, both go by themselves.
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn a_stall_found_by_the_check_goes_when_the_phone_answers() {
-        if crate::audit_family_1::own_folder("place_watch::tests::a_stall_found_by_the_check_goes_when_the_phone_answers") {
-            return;
-        }
-        use crate::loader::Loader;
-        use crate::mtp::{STALL_SECS, waiting};
-        use crate::source::Store;
-        let mut h = Harness::new(&crate::audit_family_1::folder("phone-stall", &["a.png"]));
-        let (serial, location, root) = crate::mtp::virtual_phone("stall");
-        let base = format!("mtp://{serial}/");
-        h.app.base = base.clone();
-        h.app.loader = Some(Loader::new(h.app.rt.handle().clone(), Store::Mtp(crate::mtp::Phone::shared(&serial)), base, h.app.tx.clone(), h.ctx.clone()));
-        h.keep_painted = true;
-        let text = h.app.i18n.t_plain("status-phone-waiting", &[("s", "\u{1}"), ("name", "x")]);
-        let head = text.split('\u{1}').next().unwrap_or_default().to_string();
-        let bar_says = |h: &Harness| h.painted.iter().any(|(t, _)| t.contains(&head));
-        let stalled = h.app.i18n.t("phone-stalled");
-        // `App::phone_stall` runs on Windows only: here as it does there, every frame.
-        let frame = |h: &mut Harness| {
-            h.frame(Vec::new());
-            h.app.phone_stall_on(waiting(STALL_SECS));
-        };
-        // The check of the phone under way (no other starts meanwhile), its call unanswered.
-        let (dir, place) = (h.app.dir.clone(), h.app.place_of(&h.app.dir).expect("not a place"));
-        let check = start(Some(place.clone())).unwrap();
-        let call = crate::mtp::unanswered_for_tests(&serial, "storages", &dir, STALL_SECS + 1);
-        frame(&mut h);
-        frame(&mut h);
-        assert_eq!(h.app.notice.as_ref().map(|n| n.text.clone()), Some(stalled), "no message of the stall");
-        assert!(bar_says(&h), "the bar does not say the phone is not answering");
-        drop(call);
-        check.end(None);
-        frame(&mut h);
-        frame(&mut h);
-        assert!(h.app.notice.is_none() && h.app.stall_notice.is_none(), "the message stays once the phone answers");
-        assert!(!bar_says(&h), "the bar still says the phone is not answering");
-        assert!(matches!(state(&place, Instant::now()), State::Fine(_)), "the phone that answered doubted");
-        mtp_rs::virtual_device::unregister_virtual_device(location);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     /// P96W (10/12 evening): a folder of a share of Windows (`\\server\share\`), opened as the
