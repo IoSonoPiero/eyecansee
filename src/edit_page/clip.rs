@@ -127,7 +127,7 @@ impl App {
     /// The editor's copy, cut and paste among the window's events (Ctrl+C, X, V and the system's
     /// keys), taken out of them. A Ctrl+V that brought nothing is a paste too, so it says why: with
     /// an empty clipboard, or one that could not be read, egui sends no paste, only V let go,
-    /// without Ctrl when it went up first (`clip_event`).
+    /// without Ctrl when it went up first; not after Win (Win + V, `clip_event`).
     pub(crate) fn edit_clip_events(&mut self, events: &mut Vec<egui::Event>) -> Option<Act> {
         let w = self.editor.as_mut()?;
         let mut act = None;
@@ -258,11 +258,16 @@ pub(super) struct CtrlV {
     down: bool,
     /// The clipboard gave something since V was last let go.
     pasted: bool,
+    /// Win went down after the last Ctrl: Windows keeps the press of V for Win + V (its history of
+    /// the clipboard), and egui-winit puts no Win in the modifiers off the Mac, so that V let go is
+    /// no Ctrl+V.
+    win: bool,
 }
 
 /// What one event of the window does in the editor, and whether it stays for the others. A
 /// Ctrl+V pastes once: at its `Paste` or `PasteImage`, else (nothing on the clipboard, or nothing
-/// read) when V is let go, with Ctrl still down or without its press seen.
+/// read) when V is let go, with Ctrl still down or without its press seen and with no Win pressed
+/// after the last Ctrl.
 fn clip_event(e: &egui::Event, v: &mut CtrlV) -> (Option<Act>, bool) {
     match e {
         egui::Event::Copy => (Some(Act::EditCopyKey), false),
@@ -281,7 +286,19 @@ fn clip_event(e: &egui::Event, v: &mut CtrlV) -> (Option<Act>, bool) {
         }
         egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. } => {
             let (seen, pasted) = (std::mem::take(&mut v.down), std::mem::take(&mut v.pasted));
-            (((modifiers.command || !seen) && !pasted).then_some(Act::EditPaste(None)), true)
+            (((modifiers.command || (!seen && !v.win)) && !pasted).then_some(Act::EditPaste(None)), true)
+        }
+        egui::Event::Key { key: egui::Key::SuperLeft | egui::Key::SuperRight, pressed: true, .. } => {
+            v.win = true;
+            (None, true)
+        }
+        egui::Event::Key { key: egui::Key::ControlLeft | egui::Key::ControlRight, pressed: true, .. } => {
+            v.win = false;
+            (None, true)
+        }
+        egui::Event::ModifiersChanged(m) if m.command => {
+            v.win = false;
+            (None, true)
         }
         _ => (None, true),
     }
@@ -338,6 +355,32 @@ mod tests {
         assert_eq!(quick, 2);
     }
 
+    fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }
+    }
+
+    /// Win + V (warmachinew): Windows keeps the press of V, the editor sees only V let go, with no
+    /// Ctrl (egui-winit puts no Win in the modifiers off the Mac): no paste, with Win let go after
+    /// V or before. A quick Ctrl+V after it still pastes once.
+    #[test]
+    fn win_v_pastes_nothing() {
+        let mut v = CtrlV::default();
+        let pastes = |events: Vec<Event>, v: &mut CtrlV| events.iter().filter(|e| matches!(clip_event(e, v).0, Some(Act::EditPaste(None)))).count();
+        let win = |down: bool| key(Key::SuperLeft, down, Modifiers::NONE);
+        let after = pastes(vec![Event::ModifiersChanged(Modifiers::NONE), win(true), v_up(Modifiers::NONE), win(false)], &mut v);
+        let before = pastes(vec![win(true), win(false), v_up(Modifiers::NONE)], &mut v);
+        let ctrl = |down: bool| {
+            let mods = if down { Modifiers::COMMAND } else { Modifiers::NONE };
+            [Event::ModifiersChanged(mods), key(Key::ControlLeft, down, mods)]
+        };
+        let quick: Vec<Event> = ctrl(true).into_iter().chain(ctrl(false)).chain([v_up(Modifiers::NONE)]).collect();
+        let quick = pastes(quick, &mut v);
+        // Ctrl seen by the change of the modifiers alone, or by its key alone.
+        let by_mods = pastes(vec![win(true), win(false), Event::ModifiersChanged(Modifiers::COMMAND), Event::ModifiersChanged(Modifiers::NONE), v_up(Modifiers::NONE)], &mut v);
+        let by_key = pastes(vec![win(true), win(false), key(Key::ControlRight, true, Modifiers::NONE), v_up(Modifiers::NONE)], &mut v);
+        assert_eq!((after, before, quick, by_mods, by_key), (0, 0, 1, 1, 1), "Win + V (Win up after V, before), then quick Ctrl + V");
+    }
+
     /// P101W (Piero, Windows): an object copied, then Ctrl and V pressed almost together with
     /// nothing on the clipboard of the system. egui-winit takes the press of Ctrl + V for a paste and
     /// sends nothing then; Ctrl was up before V, so V came let go without Ctrl: it pasted nothing.
@@ -370,6 +413,13 @@ mod tests {
         h.frame(vec![v_up(Modifiers::COMMAND)]);
         h.frame(Vec::new());
         assert_eq!(objects(&h), 3, "the slow Ctrl + V");
+        // Win + V: Windows keeps the press of V, and Win is no modifier for egui-winit.
+        let win = |down: bool| Event::Key { key: Key::SuperLeft, physical_key: Some(Key::SuperLeft), pressed: down, repeat: false, modifiers: Modifiers::NONE };
+        h.frame(vec![win(true)]);
+        h.frame(vec![v_up(Modifiers::NONE)]);
+        h.frame(vec![win(false)]);
+        h.frame(Vec::new());
+        assert_eq!(objects(&h), 3, "Win + V pasted");
         // The keys of the bar of the menus (#322) take the press of V: its release is no paste.
         let alt = |down: bool| {
             let mods = if down { Modifiers::ALT } else { Modifiers::NONE };
