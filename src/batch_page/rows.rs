@@ -6,7 +6,9 @@ use crate::confirm::FollowList;
 use crate::confirm::FollowArea;
 
 /// The choices of the window; `Some(true)` Convert, `Some(false)` Cancel.
-pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads::Slot, i18n: &I18n, windows: bool) -> Option<bool> {
+/// `names`: the subfolder's place is a folder of Windows, and takes a name with other capitals for
+/// the same item (`Form::why_not`).
+pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads::Slot, i18n: &I18n, names: (bool, bool)) -> Option<bool> {
     let t = |id| i18n.t(id);
     ui.spacing_mut().item_spacing.y = 6.0;
     // On a low screen the choices scroll, the buttons stay in view.
@@ -56,7 +58,7 @@ pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads
         section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
     });
     ui.add_space(14.0);
-    let why_not = f.why_not(windows);
+    let why_not = f.why_not(names);
     if let Some(id) = why_not {
         crate::error_bar::hint(ui, &t(id));
         ui.add_space(4.0);
