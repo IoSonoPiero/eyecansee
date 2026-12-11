@@ -239,6 +239,11 @@ impl Loader {
         self.op.deletion(path, local_permanent, remote, check)
     }
 
+    /// `Store::bin_off` of `path`.
+    pub fn bin_off(&self, path: &str) -> Option<crate::recycle_bin::Off> {
+        self.op.bin_off(path)
+    }
+
     /// Reads the first level of each folder of `dirs`, about to be deleted, for something the grid
     /// does not show (`Listing::unseen`), in the background; `stop` ends it. The answer comes as
     /// `Msg::Unseen`: the first such name and its folder, or `None`.
@@ -251,12 +256,18 @@ impl Loader {
         });
     }
 
-    /// Deletes in the background, one item after the other (on a phone they share the trash folder
-    /// being created), stopping at the first error but a No in Windows' own question
-    /// (`goes_on`); the thumbnails go too.
+    /// `delete_each`, all the items one way (the tests).
+    #[cfg(test)]
     pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
+        self.delete_each(paths.into_iter().map(|p| (p, how)).collect());
+    }
+
+    /// Deletes in the background, one item after the other, each its own way (items on different
+    /// disks, #432 c; on a phone they share the trash folder being created), stopping at the
+    /// first error but a No in Windows' own question (`goes_on`); the thumbnails go too.
+    pub fn delete_each(&self, items: Vec<(String, source::Deletion)>) {
         let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
-        self.rt.spawn(async move { delete_items(&op, &base, paths, how, &tx, &ctx, &run).await });
+        self.rt.spawn(async move { delete_items(&op, &base, items, &tx, &ctx, &run).await });
     }
 
     pub fn rename(&self, path: String, new_name: String) {
@@ -681,10 +692,10 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
 
 /// The work of `Loader::delete`, item after item. A trash left empty goes; asked once when its
 /// items end, not after each, which was a listing of the trash for each (audit 28/11, R9).
-async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::Deletion, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
+async fn delete_items(op: &Store, base: &str, items: Vec<(String, source::Deletion)>, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
     let mut folders = crate::sidecar_follow::Folders::new();
     let mut left = None;
-    'all: for path in paths {
+    'all: for (path, how) in items {
         // Emptying a trash: the folder (if it is there at all), then Android's trashed
         // files of its folder. The view leaves the trash at the folder's message.
         let (missing, items) = if source::is_trash(&path) {

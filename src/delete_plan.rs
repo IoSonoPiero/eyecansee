@@ -1,0 +1,101 @@
+//! What a deletion asked does to each of its items (#432, Piero 11/12): each item its own way,
+//! by its disk (system trash, the `.EyeCanSee-trash` of its folder, or for good), and the
+//! confirmation by them all: red as soon as one goes for good, with the reason when it is
+//! Windows' Recycle Bin switched off. Without egui: the window (`App::delete_window`) shows it.
+
+use crate::recycle_bin::Off;
+use crate::source::Deletion;
+
+/// A deletion asked and not answered yet: the items, the size of their images, how each goes
+/// (`hows`, as `paths`), whether the first is on an NTFS disk of Linux, and why the Recycle Bin
+/// of an item going for good is switched off.
+#[derive(Clone, Debug)]
+pub(crate) struct DeleteAsk {
+    pub paths: Vec<String>,
+    pub size: Option<u64>,
+    pub hows: Vec<Deletion>,
+    pub ntfs: bool,
+    pub off: Option<Off>,
+}
+
+impl DeleteAsk {
+    /// How the window asks: for good as soon as one item goes for good, else as the first.
+    pub fn how(&self) -> Deletion {
+        window_how(&self.hows)
+    }
+
+    /// Each item with how it goes.
+    pub fn items(&self) -> Vec<(String, Deletion)> {
+        self.paths.iter().cloned().zip(self.hows.iter().copied()).collect()
+    }
+}
+
+/// How the window asks for items going `hows`: for good as soon as one does; else as the first.
+pub fn window_how(hows: &[Deletion]) -> Deletion {
+    match hows.contains(&Deletion::Permanent) {
+        true => Deletion::Permanent,
+        false => hows.first().copied().unwrap_or(Deletion::Permanent),
+    }
+}
+
+/// The text of the question for several items going `hows`, and how many of them go for good:
+/// all one way, that way's; to the system trash and to folders' trash, the two said; some for
+/// good and the others to a trash, how many for good.
+pub fn many_id(hows: &[Deletion]) -> (&'static str, usize) {
+    let permanent = hows.iter().filter(|h| **h == Deletion::Permanent).count();
+    let all = |how: Deletion| hows.iter().all(|h| *h == how);
+    match () {
+        _ if permanent == hows.len() => ("delete-confirm-many-permanent", permanent),
+        _ if permanent > 0 => ("delete-confirm-many-some-permanent", permanent),
+        _ if all(Deletion::SystemTrash) => ("delete-confirm-many-trash", 0),
+        _ if all(Deletion::TrashFolder) => ("delete-confirm-many-folder", 0),
+        _ => ("delete-confirm-many-mixed", 0),
+    }
+}
+
+/// The line that says why an item goes for good: the Recycle Bin switched off for its disk, or
+/// for every disk by a policy.
+pub fn off_id(off: Off) -> &'static str {
+    match off {
+        Off::Disk => "delete-bin-off-disk",
+        Off::Policy => "delete-bin-off-computer",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Deletion::{Permanent, SystemTrash, TrashFolder};
+
+    #[test]
+    fn the_window_by_its_items() {
+        assert_eq!(window_how(&[SystemTrash, TrashFolder]), SystemTrash);
+        assert_eq!(window_how(&[TrashFolder, SystemTrash]), TrashFolder);
+        assert_eq!(window_how(&[SystemTrash, Permanent]), Permanent);
+        assert_eq!(window_how(&[TrashFolder]), TrashFolder);
+        assert_eq!(many_id(&[SystemTrash, SystemTrash]), ("delete-confirm-many-trash", 0));
+        assert_eq!(many_id(&[TrashFolder, TrashFolder]), ("delete-confirm-many-folder", 0));
+        assert_eq!(many_id(&[Permanent, Permanent]), ("delete-confirm-many-permanent", 2));
+        assert_eq!(many_id(&[SystemTrash, TrashFolder, SystemTrash]), ("delete-confirm-many-mixed", 0));
+        assert_eq!(many_id(&[SystemTrash, Permanent, TrashFolder]), ("delete-confirm-many-some-permanent", 1));
+        assert_eq!(off_id(Off::Disk), "delete-bin-off-disk");
+        assert_eq!(off_id(Off::Policy), "delete-bin-off-computer");
+    }
+
+    /// The texts of the questions exist in both languages, with the values they take.
+    #[test]
+    fn texts_in_both_languages() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for id in ["delete-confirm-many-mixed", "delete-confirm-many-some-permanent"] {
+                let text = i18n.t_args(id, &[("n", "3"), ("k", "1"), ("size", "1 MB"), ("folders", "")]);
+                assert!(text.contains('3') && !text.contains(id), "{lang} {id}: {text}");
+            }
+            let some = i18n.t_args("delete-confirm-many-some-permanent", &[("n", "3"), ("k", "1"), ("size", "1 MB"), ("folders", "")]).replace(['\u{2068}', '\u{2069}'], "");
+            assert!(some.contains("**1 "), "{lang}: {some}");
+            for id in [off_id(Off::Disk), off_id(Off::Policy)] {
+                assert_ne!(i18n.t(id), id, "{lang}");
+            }
+        }
+    }
+}

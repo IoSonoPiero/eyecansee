@@ -907,6 +907,15 @@ delete-confirm-many-permanent = Eliminare **definitivamente { $n } elementi**?
 
     File: { $size }.{ $folders }
     { "**" }Non si può annullare.**
+delete-confirm-many-mixed = Spostare **{ $n } elementi nel cestino**? Quelli su un disco senza Cestino (chiavetta USB, scheda di memoria, unità di rete) vanno nel **Cestino della loro cartella** (la cartella nascosta .EyeCanSee-trash).
+
+    File: { $size }.{ $folders }
+delete-confirm-many-some-permanent = Eliminare **{ $n } elementi**? **{ $k } vengono eliminati definitivamente**; gli altri vanno nel cestino.
+
+    File: { $size }.{ $folders }
+    { "**" }Non si può annullare.**
+delete-bin-off-disk = Il Cestino è spento per questo disco.
+delete-bin-off-computer = Il Cestino è spento su questo computer.
 delete-many-folders = Le cartelle vengono eliminate con tutto quello che contengono.
 delete-unseen-found = { $n ->
     [one] Questa cartella contiene

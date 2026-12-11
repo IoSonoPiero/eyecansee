@@ -70,6 +70,7 @@ mod copy_image_app;
 mod debug_shot;
 mod decode;
 mod default_app;
+mod delete_plan;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
@@ -665,7 +666,7 @@ struct App {
     maintained: HashSet<String>,
     /// Item waiting for the user to confirm its deletion: path, size (images only), what deleting
     /// it does, on an NTFS disk (warning: Nautilus does not restore from there).
-    delete_confirm: Option<(Vec<String>, Option<u64>, source::Deletion, bool)>,
+    delete_confirm: Option<crate::delete_plan::DeleteAsk>,
     /// Check of the folders about to be deleted for what the grid does not show (its button).
     delete_check: Option<file_dialogs::DeleteCheck>,
     /// Items to put back from the trash, one at a time; one is on its way (`restore_busy`), or its

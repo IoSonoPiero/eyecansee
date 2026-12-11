@@ -353,19 +353,26 @@ impl App {
         let Some(loader) = &self.loader else { return };
         // The Recycle Bins read again: one switched off meanwhile in Windows counts (#432).
         crate::recycle_bin::forget();
-        // In the trash everything goes for good: there is no trash of the trash.
-        let how = match permanent || source::is_trash(&path) || source::in_trash(&path) {
+        // Each item its own way, by its disk (#432 c). In the trash everything goes for good:
+        // there is no trash of the trash.
+        let chosen = |p: &str| permanent || source::is_trash(p) || source::in_trash(p);
+        let hows: Vec<source::Deletion> = paths.iter().map(|p| match chosen(p) {
             true => source::Deletion::Permanent,
-            false => loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete),
+            false => loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete),
+        }).collect();
+        // Why one goes for good when nobody chose it: Windows' Recycle Bin switched off (#432 d).
+        let off = match self.settings.local_permanent {
+            true => None,
+            false => paths.iter().zip(&hows).filter(|(p, how)| **how == source::Deletion::Permanent && !chosen(p)).find_map(|(p, _)| loader.bin_off(p)),
         };
-        log!("delete? {paths:?} {how:?}");
+        log!("delete? {paths:?} {hows:?} {off:?}");
         let size = size.or_else(|| match paths.len() {
             1 => self.listings.get(&source::listed_in(&path)).and_then(|l| l.as_ref().ok()).and_then(|l| {
                 l.files.iter().find(|f| f.path == path).map(|f| f.size)
             }),
             _ => Some(self.images_size(&paths)),
         });
-        let ntfs = how == source::Deletion::SystemTrash && !self.base.contains("://") && devices::on_ntfs(&format!("/{}", path.trim_end_matches('/')));
+        let ntfs = hows[0] == source::Deletion::SystemTrash && !self.base.contains("://") && devices::on_ntfs(&format!("/{}", path.trim_end_matches('/')));
         // Folders: their first level read at once for what the grid does not show (the warning).
         let dirs: Vec<String> = paths.iter().filter(|p| p.ends_with('/') && !source::is_trash(p)).cloned().collect();
         let check = (!dirs.is_empty()).then(|| {
@@ -375,18 +382,19 @@ impl App {
         });
         self.stop_delete_check();
         self.delete_check = check;
-        self.delete_confirm = Some((paths, size, how, ntfs));
+        self.delete_confirm = Some(crate::delete_plan::DeleteAsk { paths, size, hows, ntfs, off });
     }
 
     /// Confirmation of the deletion: what will happen, name and size. Enter confirms, Esc cancels;
     /// with a folder chosen Enter cancels too, Delete waits for the reading of the folders' first
     /// level, and a warning appears if they hold something the grid does not show.
     pub(crate) fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some((paths, size, how, ntfs)) = self.delete_confirm.clone() else { return };
+        let Some(asked) = self.delete_confirm.clone() else { return };
+        let (paths, how) = (&asked.paths, asked.how());
         let folders = paths.iter().any(|p| p.ends_with('/')) && !source::is_trash(&paths[0]);
         // The button says what happens: to the trash, or deleted for good.
         let yes = self.i18n.t(if how == source::Deletion::Permanent { "delete-yes" } else { "delete-move-to-trash" });
-        let mut text = self.delete_text(&paths, size, how, ntfs);
+        let mut text = self.delete_text(&asked);
         let reading = matches!(self.delete_check, Some(DeleteCheck::Checking(_)));
         // A folder's check waits for a phone busy copying or moving a file itself: said, or the
         // grey Delete looked broken (Piero, 25/11).
@@ -411,7 +419,7 @@ impl App {
         match confirm::yes_no(ctx, "delete", ask, yes, !reading, no, keys, safe) {
             Some(true) => {
                 self.stop_delete_check();
-                self.start_delete(paths, how);
+                self.start_delete_each(asked.items());
                 self.marked.clear();
                 self.delete_confirm = None;
             }
@@ -423,40 +431,49 @@ impl App {
         }
     }
 
-    /// The deletion confirmed: on its way in the background, counted in the status bar; on a
-    /// share of the network, waited for `share_wait::GIVE_UP` (`wait_for_deletion`).
+    /// `start_delete_each`, all the items one way (the tests).
+    #[cfg(test)]
     pub(crate) fn start_delete(&mut self, paths: Vec<String>, how: source::Deletion) {
+        self.start_delete_each(paths.into_iter().map(|p| (p, how)).collect());
+    }
+
+    /// The deletion confirmed, each item its own way (#432 c): on its way in the background,
+    /// counted in the status bar; on a share of the network, waited for `share_wait::GIVE_UP`
+    /// (`wait_for_deletion`).
+    pub(crate) fn start_delete_each(&mut self, items: Vec<(String, source::Deletion)>) {
         let Some(loader) = &self.loader else { return };
-        log!("delete confirmed: {} items", paths.len());
-        self.deleting.left += paths.len();
-        loader.delete(paths.clone(), how);
+        log!("delete confirmed: {} items", items.len());
+        self.deleting.left += items.len();
+        let paths = items.iter().map(|(p, _)| p.clone()).collect();
+        loader.delete_each(items);
         self.wait_for_deletion(paths);
     }
 
     /// The text of the deletion window: what happens, and the warning about the folders if needed.
-    fn delete_text(&self, paths: &[String], size: Option<u64>, how: source::Deletion, ntfs: bool) -> String {
+    fn delete_text(&self, ask: &crate::delete_plan::DeleteAsk) -> String {
+        let (paths, how) = (&ask.paths, ask.how());
         let path = &paths[0];
         let dir = if path.ends_with('/') { "-dir" } else { "" };
+        let (many, k) = crate::delete_plan::many_id(&ask.hows);
         let id = match how {
-            _ if paths.len() > 1 => format!("delete-confirm-many-{}", match how {
-                source::Deletion::SystemTrash => "trash",
-                source::Deletion::TrashFolder => "folder",
-                source::Deletion::Permanent => "permanent",
-            }),
+            _ if paths.len() > 1 => many.to_string(),
             _ if source::is_trash(path) => "delete-confirm-empty-trash".to_string(),
             source::Deletion::SystemTrash => format!("delete-confirm{dir}-trash"),
             source::Deletion::TrashFolder => format!("delete-confirm{dir}-folder"),
             source::Deletion::Permanent => format!("delete-confirm{dir}-permanent"),
         };
-        let size = size.map(|s| self.human_size(s)).unwrap_or_default();
-        let n = paths.len().to_string();
+        let size = ask.size.map(|s| self.human_size(s)).unwrap_or_default();
+        let (n, k) = (paths.len().to_string(), k.to_string());
         let many_folders = match paths.iter().any(|p| p.ends_with('/')) {
             true => format!(" {}", self.i18n.t("delete-many-folders")),
             false => String::new(),
         };
-        let args = [("name", &crate::save_dialogs::md(source::shown(path))), ("size", &size), ("n", &n), ("folders", &many_folders)];
+        let args = [("name", &crate::save_dialogs::md(source::shown(path))), ("size", &size), ("n", &n), ("k", &k), ("folders", &many_folders)];
         let mut text = self.i18n.t_args(&id, &args.map(|(k, v)| (k, v.as_str())));
-        if ntfs {
+        if let Some(off) = ask.off {
+            text = format!("{text}\n\n{}", self.i18n.t(crate::delete_plan::off_id(off)));
+        }
+        if ask.ntfs {
             text = format!("{text}\n\n{}", self.i18n.t("delete-ntfs"));
         }
         if let Some(warning) = self.unseen_text(paths.iter().filter(|p| p.ends_with('/')).count(), how) {

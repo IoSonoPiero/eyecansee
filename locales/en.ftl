@@ -909,6 +909,15 @@ delete-confirm-many-permanent = Delete **{ $n } items for good**?
 
     Files: { $size }.{ $folders }
     { "**" }It cannot be undone.**
+delete-confirm-many-mixed = Move **{ $n } items to the trash**? Those on a disk without a Recycle Bin (USB stick, memory card, network drive) go to **the Trash of their folder** (the hidden folder .EyeCanSee-trash).
+
+    Files: { $size }.{ $folders }
+delete-confirm-many-some-permanent = Delete **{ $n } items**? **{ $k } of them are deleted for good**; the others go to the trash.
+
+    Files: { $size }.{ $folders }
+    { "**" }It cannot be undone.**
+delete-bin-off-disk = The Recycle Bin is turned off for this disk.
+delete-bin-off-computer = The Recycle Bin is turned off on this computer.
 delete-many-folders = The folders are deleted with everything they contain.
 delete-unseen-found = { $n ->
     [one] This folder contains

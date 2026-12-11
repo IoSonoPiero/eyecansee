@@ -439,6 +439,18 @@ impl Store {
         }
     }
 
+    /// Why Windows' Recycle Bin of the disk of `path`, a file of this computer, is switched off;
+    /// `None` when it is not, or for anything else (#432 d).
+    pub fn bin_off(&self, path: &str) -> Option<crate::recycle_bin::Off> {
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => match crate::recycle_bin::of(&local_path(op, path)) {
+                crate::recycle_bin::Bin::Off(off) => Some(off),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Deletes an image, or a folder (path ending in "/") with everything inside it.
     pub async fn delete(&self, path: &str, how: Deletion) -> Result<(), Error> {
         crate::open_copy::forget(self, path);

@@ -140,24 +140,33 @@ pub fn of(path: &std::path::Path) -> Bin {
 /// Off Windows a disk's trash is always there (the trash of freedesktop, or the error of the
 /// `trash` crate); the tests set what Windows would say (`test_bin`).
 #[cfg(not(windows))]
-pub fn of(_: &std::path::Path) -> Bin {
+pub fn of(path: &std::path::Path) -> Bin {
     #[cfg(test)]
-    if let Some(bin) = TEST_BIN.with(std::cell::Cell::get) {
+    if let Some(bin) = TEST_BINS.with(|bins| bins.borrow().iter().find(|(under, _)| path.starts_with(under)).map(|(_, bin)| *bin)) {
         return bin;
     }
+    let _ = path;
     Bin::On
 }
 
 #[cfg(all(test, not(windows)))]
 thread_local! {
-    /// What `of` says in this test's thread (the app's window is drawn there).
-    static TEST_BIN: std::cell::Cell<Option<Bin>> = const { std::cell::Cell::new(None) };
+    /// What `of` says in this test's thread (the app's window is drawn there), for the paths
+    /// under each folder, the first that holds the path.
+    static TEST_BINS: std::cell::RefCell<Vec<(std::path::PathBuf, Bin)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// In this test's thread, every disk's Recycle Bin is `bin` (`None`: as off Windows).
 #[cfg(all(test, not(windows)))]
 pub fn test_bin(bin: Option<Bin>) {
-    TEST_BIN.with(|b| b.set(bin));
+    test_bins(bin.map(|bin| (std::path::PathBuf::new(), bin)).into_iter().collect());
+}
+
+/// In this test's thread, the Recycle Bin of the paths under each folder (the first that holds
+/// the path); any other path as off Windows.
+#[cfg(all(test, not(windows)))]
+pub fn test_bins(bins: Vec<(std::path::PathBuf, Bin)>) {
+    TEST_BINS.with(|b| *b.borrow_mut() = bins);
 }
 
 #[cfg(windows)]
@@ -279,17 +288,57 @@ mod tests {
         for off in [Off::Disk, Off::Policy] {
             test_bin(Some(Bin::Off(off)));
             h.app.ask_delete_paths(vec![a.clone()], false, None);
-            let how = h.app.delete_confirm.as_ref().map(|c| c.2);
+            let how = h.app.delete_confirm.as_ref().map(|c| c.how());
             assert_eq!(how, Some(Deletion::Permanent), "{off:?}: Move to trash, and Windows deletes for good");
+            // The reason said in the window (#432 d); not when deleting for good is chosen.
+            assert_eq!(h.app.delete_confirm.as_ref().and_then(|c| c.off), Some(off));
+            h.app.ask_delete_paths(vec![a.clone()], true, None);
+            assert_eq!(h.app.delete_confirm.as_ref().map(|c| (c.how(), c.off)), Some((Deletion::Permanent, None)), "Shift + Del");
             h.app.delete_confirm = None;
             let loader = h.app.loader.as_ref().unwrap();
             assert_eq!(loader.deletion(&a, false, crate::settings::RemoteDelete::default(), Check::Keep), Deletion::TrashFolder, "Save's original");
         }
         test_bin(Some(Bin::On));
         h.app.ask_delete_paths(vec![a.clone()], false, None);
-        assert_eq!(h.app.delete_confirm.as_ref().map(|c| c.2), Some(Deletion::SystemTrash));
+        assert_eq!(h.app.delete_confirm.as_ref().map(|c| c.how()), Some(Deletion::SystemTrash));
         h.app.delete_confirm = None;
         test_bin(None);
+    }
+
+    /// #432 (c), Piero 11/12: items on different disks, each deleted its own way: a.png on a
+    /// disk with the Recycle Bin switched off for good (so the red confirmation), sub/c.png on a
+    /// USB stick into its folder's `.EyeCanSee-trash`, not for good with the first.
+    #[test]
+    #[cfg(not(windows))]
+    fn items_on_different_disks_each_their_way() {
+        use crate::audit_family_1::{Harness, enter, folder, own_folder};
+        if own_folder("recycle_bin::tests::items_on_different_disks_each_their_way") {
+            return;
+        }
+        let dir = folder("bin-mixed", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::copy(dir.join("b.png"), dir.join("sub/c.png")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 2, "the folder listed");
+        h.app.settings.local_permanent = false;
+        let (a, c) = (format!("{}a.png", h.app.dir), format!("{}sub/c.png", h.app.dir));
+        test_bins(vec![(dir.join("sub"), Bin::Missing), (std::path::PathBuf::new(), Bin::Off(Off::Disk))]);
+        h.app.ask_delete_paths(vec![a, c], false, None);
+        h.frame(Vec::new());
+        // For good: the window opens on Cancel (#311): Tab to Delete, then Enter.
+        h.key(egui::Key::Tab);
+        h.key(enter());
+        h.until(|app| app.delete_confirm.is_none() && app.deleting.left == 0, "the deletion done");
+        test_bin(None);
+        assert!(!dir.join("a.png").exists(), "a.png not deleted");
+        assert!(dir.join("sub").join(crate::source::TRASH_DIR).join("c.png").exists(), "c.png not in its folder's trash");
+        // To the Recycle Bin and to a stick's folder: each said, no reason line.
+        test_bins(vec![(dir.join("sub"), Bin::Missing), (std::path::PathBuf::new(), Bin::On)]);
+        h.app.ask_delete_paths(vec![format!("{}b.png", h.app.dir), format!("{}sub/", h.app.dir)], false, None);
+        let ask = h.app.delete_confirm.take().unwrap();
+        test_bin(None);
+        assert_eq!((ask.hows.as_slice(), ask.off), ([Deletion::SystemTrash, Deletion::TrashFolder].as_slice(), None));
+        assert_eq!(crate::delete_plan::many_id(&ask.hows).0, "delete-confirm-many-mixed");
     }
 
     /// What a volume said is kept, not read at each frame; read again after `FRESH`, or
