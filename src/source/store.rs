@@ -362,7 +362,7 @@ impl Store {
     /// [Inference: Linux, asked to rename onto the same file, does nothing]. Where they count and
     /// another item has the new name, the second step refuses it. A second step that fails gives
     /// the item its name back (Piero, 11/12); if that fails too, it stays under the hidden name,
-    /// said in the log.
+    /// and the error says so, with that name (`fault::RENAME_LEFT`).
     async fn rename_capitals(&self, path: &str, new_name: &str) -> Result<String, Error> {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let step = Box::pin(self.rename(path, &format!(".eyecansee-rename-{}-{nanos}", std::process::id()))).await?;
@@ -371,7 +371,10 @@ impl Store {
             Err(e) => {
                 let back = Box::pin(self.rename(&step, name(path))).await;
                 log!("rename {path:?} to {new_name:?}: {e:?}; its name back: {back:?}");
-                Err(e)
+                match back {
+                    Ok(_) => Err(e),
+                    Err(_) => Err((crate::fault::RENAME_LEFT, format!("{}\u{1}", name(&step)))),
+                }
             }
         }
     }

@@ -557,6 +557,24 @@ mod tests {
         assert_eq!(seen.names("caps-stuck"), ["a.jpg"]);
     }
 
+    /// #434 (Piero, 11/12): a rename of the capitals only whose way back fails too
+    /// (`caps-stuck-back`) leaves the item under the hidden name of the step; the error says so,
+    /// with that name, which the folder shows.
+    #[test]
+    fn a_rename_of_the_capitals_left_under_the_hidden_name_says_it() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(rename(&op, "caps-stuck-back/a.jpg", "A.JPG"));
+        let there = seen.names("caps-stuck-back");
+        assert!(there.len() == 1 && there[0].starts_with(".eyecansee-rename-"), "{there:?}");
+        let (id, detail) = r.expect_err("renamed");
+        assert_eq!(id, "error-rename-left");
+        for (lang, said) in [("en", format!("is now called \"{}\"", there[0])), ("it", format!("ora si chiama «{}»", there[0]))] {
+            let text = crate::i18n::I18n::new(lang).error(id, &detail);
+            assert!(text.contains(&said), "{lang}: {text}");
+        }
+    }
+
     /// #434 on a phone (mtp-rs's virtual phone, made of folders of this computer): "a.jpg"
     /// renamed "B.JPG" beside "b.jpg" went on (Android's storage takes them for one name
     /// [Inference]); now refused, and the capitals of the file itself still change.

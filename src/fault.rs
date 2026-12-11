@@ -52,9 +52,14 @@ pub(crate) const LONGER_THAN_SAID: &str = "error-longer-than-said";
 /// The same without a size from the server, past half of the memory: "name\u{1}bytes", the half.
 pub(crate) const OVER_HALF_MEMORY: &str = "error-over-half-memory";
 
+/// A rename of the capitals only on a phone or a server (`Store::rename_capitals`, #434) whose
+/// second step and way back both failed: the item is whole under the hidden name of the step,
+/// in the same folder. "name\u{1}", as `SERVER_CUT`, the name the hidden one (Piero, 11/12).
+pub(crate) const RENAME_LEFT: &str = "error-rename-left";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, crate::edit::save::ANIMATED].contains(&id)
+    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, RENAME_LEFT, crate::edit::save::ANIMATED].contains(&id)
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the
