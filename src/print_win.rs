@@ -2,9 +2,10 @@
 //! (`PrintDlgExW`), then each chosen image drawn with GDI on the printer it returns, one a sheet,
 //! the sheet turned like the image (`ResetDCW` with the orientation in the printer's settings
 //! before each page), the image whole and centred in the area the printer prints on
-//! (`print_layout::place`, with the area read back from the printer after the turn). Copies and
-//! collation are the driver's (`PD_USEDEVMODECOPIESANDCOLLATE`). The arithmetic without the system's
-//! calls is in `print_win_page`, with its tests.
+//! (`print_layout::place_scaled`, with the area read back from the printer after the turn); a
+//! PDF's page as Options > PDF says, at its true size at first, past that area if it is larger.
+//! Copies and collation are the driver's (`PD_USEDEVMODECOPIESANDCOLLATE`). The arithmetic without
+//! the system's calls is in `print_win_page`, with its tests.
 //!
 //! Blocking: the window is modal to the main window and the pages are drawn on the calling
 //! thread, so it is called from a thread of its own, never from the interface's.
@@ -25,8 +26,8 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 };
 
 use crate::print::{Outcome, Picture};
-use crate::print_layout::{Orientation, Rect, natural_dpi, orientation, place};
-use crate::print_win_page::{Caps, Target, bitmap_rows, chosen, sheet};
+use crate::print_layout::{Orientation, Rect, natural_dpi, orientation, place_scaled};
+use crate::print_win_page::{Caps, Target, bitmap_rows, chosen, sheet, target_scaled};
 
 /// The most ranges of pages the window takes ("1-3, 5, 7-9" is three).
 const MAX_RANGES: usize = 32;
@@ -212,8 +213,8 @@ impl Job<'_> {
             dpi_y: cap(LOGPIXELSY),
         };
         let sheet = sheet(&caps)?;
-        let r = place(w, h, natural_dpi(picture.density.as_ref()), &sheet)?;
-        let t = crate::print_win_page::target(&r, &caps);
+        let r = place_scaled(w, h, natural_dpi(picture.density.as_ref()), &sheet, picture.scaling)?;
+        let t = target_scaled(&r, &caps, picture.scaling);
         log!("print: {w} × {h} on {caps:?}: {t:?}");
         Some((r, t))
     }

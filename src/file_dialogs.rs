@@ -525,17 +525,22 @@ impl App {
     }
 
     /// New name, in a text field with the old one. Enter confirms, Esc cancels. The name is
-    /// checked here: not empty, no separators, not already in the folder.
+    /// checked here: not empty, no separators, not already in the folder; a name the grid would not
+    /// show any more (a file's extension changed or taken away, a hidden file or folder) is said,
+    /// and goes.
     pub(crate) fn rename_window(&mut self, ctx: &egui::Context) {
         let Some((mut name, path, first)) = self.rename.clone() else { return };
         let old = source::name(&path).to_string();
         let trimmed = name.trim().to_string();
         self.ask_folds(ctx, &source::parent(&path), first);
-        let problem = self.name_problem(&source::parent(&path), &trimmed, Some(&old));
+        let line = match self.name_problem(&source::parent(&path), &trimmed, Some(&old)) {
+            Some(problem) => Some(NameLine::Problem(problem)),
+            None => crate::name_case::out_of_the_grid(&old, &trimmed, path.ends_with('/')).map(|id| NameLine::Warning(self.i18n.t(id))),
+        };
         // The name selected without the extension, as file managers do.
         let end = if path.ends_with('/') { old.chars().count() } else { old.rfind('.').map_or(old.chars().count(), |i| old[..i].chars().count()) };
         let texts = (self.i18n.t("rename-title"), self.i18n.t("rename-ok"), self.i18n.t("delete-no"));
-        let answer = name_window(ctx, "rename", texts, &mut name, first.then_some(end), problem, &mut self.key_answer);
+        let answer = name_window(ctx, "rename", texts, &mut name, first.then_some(end), line, &mut self.key_answer);
         match answer {
             Some(true) => {
                 if trimmed != old
@@ -609,9 +614,12 @@ impl App {
 
 /// The Fluent id of what is wrong with `name` for an item of a folder (Rename and New folder, also
 /// in the folder chooser): not a name, also in a folder of Windows (`windows`), or `taken` by
-/// another item there.
-pub(crate) fn name_problem_id(windows: bool, name: &str, taken: bool) -> Option<&'static str> {
-    if !source::typed_name_fits(windows, name) {
+/// another item there. The name of EyeCanSee's trash folder is not one either (#435: a folder of
+/// the user's with it would be taken for the trash, and emptied with it), also with other
+/// capitals where the folder takes them for the same name (`folds`).
+pub(crate) fn name_problem_id(windows: bool, folds: bool, name: &str, taken: bool) -> Option<&'static str> {
+    let trash = name == source::TRASH_DIR || (folds && source::same_name(name, source::TRASH_DIR));
+    if trash || !source::typed_name_fits(windows, name) {
         Some("rename-bad")
     } else if taken {
         Some("rename-taken")
@@ -620,12 +628,23 @@ pub(crate) fn name_problem_id(windows: bool, name: &str, taken: bool) -> Option<
     }
 }
 
+/// The line under the name field: what is wrong with the name (OK greyed out), or what the name
+/// will do (OK stays on).
+pub(crate) enum NameLine {
+    Problem(String),
+    Warning(String),
+}
+
 /// A name in a text field, as Rename and New folder ask it: `select` = on the first frame, the
 /// field takes the focus with the first characters selected. Enter in the field confirms (when
-/// there is no `problem`); OK and Cancel as every question's buttons (#311), OK highlighted (greyed
-/// out with the `problem` over it); Esc cancels, also as `key` (`App::key_answer`, nothing
-/// focused). `Some(true)` OK, `Some(false)` cancelled.
-pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (String, String, String), name: &mut String, select: Option<usize>, problem: Option<String>, key: &mut Option<bool>) -> Option<bool> {
+/// there is no problem); OK and Cancel as every question's buttons (#311), OK highlighted (greyed
+/// out with the problem over it); Esc cancels, also as `key` (`App::key_answer`, nothing
+/// focused). The `line` under the field. `Some(true)` OK, `Some(false)` cancelled.
+pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (String, String, String), name: &mut String, select: Option<usize>, line: Option<NameLine>, key: &mut Option<bool>) -> Option<bool> {
+    let problem = match &line {
+        Some(NameLine::Problem(p)) => Some(p.clone()),
+        _ => None,
+    };
     let esc = crate::confirm::answer(ctx, key, id) == Some(false) || ctx.input(|i| i.key_pressed(Key::Escape));
     let mut answer = esc.then_some(false);
     egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
@@ -644,8 +663,8 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
             // The field keeps the keyboard: without it Cancel took the highlight (OK is greyed out).
             out.response.request_focus();
         }
-        if let Some(p) = &problem {
-            crate::error_bar::hint(ui, p.as_str());
+        if let Some(NameLine::Problem(text) | NameLine::Warning(text)) = &line {
+            crate::error_bar::hint(ui, text);
         }
         ui.add_space(8.0);
         let labels = [(ok, problem.is_none()), (cancel, true)];
@@ -692,16 +711,35 @@ mod tests {
     #[test]
     fn typed_names_in_a_folder_of_windows() {
         for bad in ["a:b", "NUL", "nul.txt", "COM1.jpg", "name.", "what?", "x|y"] {
-            assert_eq!(super::name_problem_id(true, bad, false), Some("rename-bad"), "{bad:?}");
-            assert_eq!(super::name_problem_id(false, bad, false), None, "{bad:?}");
+            assert_eq!(super::name_problem_id(true, true, bad, false), Some("rename-bad"), "{bad:?}");
+            assert_eq!(super::name_problem_id(false, true, bad, false), None, "{bad:?}");
         }
         for bad in ["", ".", "..", "a/b", "a\\b"] {
-            assert_eq!((super::name_problem_id(true, bad, false), super::name_problem_id(false, bad, false)), (Some("rename-bad"), Some("rename-bad")), "{bad:?}");
+            assert_eq!((super::name_problem_id(true, true, bad, false), super::name_problem_id(false, true, bad, false)), (Some("rename-bad"), Some("rename-bad")), "{bad:?}");
         }
         for good in ["Beach 12.30", "Città", "a (2)", ".hidden"] {
-            assert_eq!((super::name_problem_id(true, good, false), super::name_problem_id(false, good, false)), (None, None), "{good:?}");
+            assert_eq!((super::name_problem_id(true, true, good, false), super::name_problem_id(false, true, good, false)), (None, None), "{good:?}");
         }
-        assert_eq!(super::name_problem_id(true, "a", true), Some("rename-taken"));
+        assert_eq!(super::name_problem_id(true, true, "a", true), Some("rename-taken"));
+    }
+
+    /// #435: the name of EyeCanSee's trash folder is not valid on every place, before a name
+    /// taken; with other capitals only where they do not count (`folds`).
+    #[test]
+    fn the_trash_name_is_not_a_name() {
+        use crate::source::TRASH_DIR;
+        for windows in [true, false] {
+            for folds in [true, false] {
+                assert_eq!(super::name_problem_id(windows, folds, TRASH_DIR, false), Some("rename-bad"), "{windows} {folds}");
+                assert_eq!(super::name_problem_id(windows, folds, TRASH_DIR, true), Some("rename-bad"), "{windows} {folds}, taken");
+                for other in [".eyecansee-trash", ".EYECANSEE-TRASH"] {
+                    assert_eq!(super::name_problem_id(windows, folds, other, false), folds.then_some("rename-bad"), "{other:?} {windows} {folds}");
+                }
+                for good in [".EyeCanSee-trash2", "EyeCanSee-trash", ".EyeCanSee"] {
+                    assert_eq!(super::name_problem_id(windows, folds, good, false), None, "{good:?}");
+                }
+            }
+        }
     }
 
     /// #432 (c, d): the question by its items: the reason line when Windows' Recycle Bin is
@@ -789,6 +827,122 @@ mod tests {
         h.blur();
         h.key(Key::Escape);
         assert!(h.app.new_folder.is_none(), "Esc did not close New folder");
+    }
+
+    /// Piero 11/12 (#435): Rename to a name the grid does not show ("b.jgp", "b", "b.jpg.", or
+    /// ".b.jpg", a hidden file) says under the field that the file will not show any more, and why
+    /// (the extension when both), and Rename stays on; another extension the grid shows, other
+    /// capitals and another name keep it there and say nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_name_out_of_the_grid_is_said() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::a_name_out_of_the_grid_is_said") {
+            return;
+        }
+        let dir = folder("rename-unseen", &["b.jpg"]);
+        let mut h = Harness::new(&dir);
+        (h.app.cursor, h.app.selected, h.app.focus, h.keep_painted) = (true, 0, crate::Focus::Grid, true);
+        let (unseen, hidden) = (h.app.i18n.t("rename-unseen"), h.app.i18n.t("rename-hidden"));
+        h.app.ask_rename(None);
+        h.frame(Vec::new());
+        let mut said = |name: &str| {
+            h.app.rename.as_mut().unwrap().0 = name.into();
+            h.frame(Vec::new());
+            (h.visible(&unseen), h.visible(&hidden))
+        };
+        for name in ["b.jgp", "b", "b.jpg.", ".b.jgp"] {
+            assert_eq!(said(name), (true, false), "{name:?}");
+        }
+        assert_eq!(said(".b.jpg"), (false, true), "a hidden file");
+        for name in ["b.png", "B.JPG", "c.jpg", "b.jpg"] {
+            assert_eq!(said(name), (false, false), "{name:?}");
+        }
+        said("b.jgp");
+        h.key(Key::Enter);
+        h.until(|a| a.rename.is_none(), "Rename answered");
+        h.until(|_| dir.join("b.jgp").is_file(), "the file renamed");
+    }
+
+    /// Piero 11/12 (#435): Rename of a folder to a name starting with a dot (".Album") says under
+    /// the field that the folder becomes hidden, and Rename stays on; its extension, other capitals
+    /// and another name say nothing; a file made hidden keeps the file's line.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_out_of_the_grid_is_said() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::a_folder_out_of_the_grid_is_said") {
+            return;
+        }
+        let dir = folder("rename-folder-hidden", &["b.jpg"]);
+        std::fs::create_dir_all(dir.join("Album")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        h.until(|a| a.listing_dirs() == 1 && a.listing_pending.is_empty(), "the folder listed");
+        let texts = ["rename-folder-hidden", "rename-hidden", "rename-unseen"].map(|id| h.app.i18n.t(id));
+        let base = h.app.dir.clone();
+        h.app.ask_rename(Some(format!("{base}Album/")));
+        h.frame(Vec::new());
+        let mut said = |path: &str, name: &str| {
+            h.app.rename = Some((name.into(), format!("{base}{path}"), false));
+            h.frame(Vec::new());
+            texts.clone().map(|t| h.visible(&t))
+        };
+        assert_eq!(said("Album/", ".Album"), [true, false, false], "a hidden folder");
+        for name in ["Album.jgp", "Album.", "ALBUM", "Photos", "Album"] {
+            assert_eq!(said("Album/", name), [false, false, false], "{name:?}");
+        }
+        assert_eq!(said("b.jpg", ".b.jpg"), [false, true, false], "a hidden file");
+        assert_eq!(said("Album/", ".Album"), [true, false, false], "a hidden folder again");
+        h.key(Key::Enter);
+        h.until(|a| a.rename.is_none(), "Rename answered");
+        h.until(|_| dir.join(".Album").is_dir(), "the folder renamed");
+    }
+
+    /// Piero 11/12 (#435): New folder and Rename to `.EyeCanSee-trash`, the name of EyeCanSee's
+    /// trash folder, say under the field that the name is not valid; Enter leaves the window
+    /// open and nothing is made or renamed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_trash_name_is_refused() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::trash::TRASH_DIR;
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::the_trash_name_is_refused") {
+            return;
+        }
+        let dir = folder("trash-name-refused", &["b.jpg"]);
+        let mut h = Harness::new(&dir);
+        (h.app.cursor, h.app.selected, h.app.focus, h.keep_painted) = (true, 0, crate::Focus::Grid, true);
+        let bad = h.app.i18n.t("rename-bad");
+        h.app.ask_new_folder(None);
+        h.frame(Vec::new());
+        h.app.new_folder.as_mut().unwrap().0 = TRASH_DIR.into();
+        h.frame(Vec::new());
+        assert!(h.visible(&bad), "New folder: the name not said not valid");
+        for _ in 0..2 {
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.new_folder.is_some(), "New folder: Enter on the trash's name");
+        }
+        h.app.new_folder = None;
+        h.app.ask_rename(None);
+        h.frame(Vec::new());
+        h.app.rename.as_mut().unwrap().0 = TRASH_DIR.into();
+        h.frame(Vec::new());
+        assert!(h.visible(&bad), "Rename: the name not said not valid");
+        for _ in 0..2 {
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.rename.is_some(), "Rename: Enter on the trash's name");
+        }
+        h.app.rename = None;
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert!(!dir.join(TRASH_DIR).exists() && dir.join("b.jpg").is_file(), "a folder made or the file renamed");
     }
 
     /// #311: F5 typed in the field of Rename (and of every window with fields: the field has
