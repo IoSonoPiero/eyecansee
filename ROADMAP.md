@@ -38,17 +38,17 @@ Decided, not started yet. The order of the list means nothing.
 
 - Windows: after a photo is taken or a file is deleted on the phone, the Windows MTP driver can stop answering for a few minutes. See [docs/phone-stall.en.md](docs/phone-stall.en.md) ([#36](https://github.com/IoSonoPiero/eyecansee/issues/36)).
 - Xiaomi phones: photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see ([#39](https://github.com/IoSonoPiero/eyecansee/issues/39)).
-- Windows: if the connection to the phone breaks while Windows still sees the phone, after Try again the open folder keeps saying the phone was disconnected until EyeCanSee is restarted. The file is saved anyway ([#40](https://github.com/IoSonoPiero/eyecansee/issues/40)).
+- Windows: if the connection to the phone breaks while Windows still sees the phone, after Try again the open folder keeps saying the phone was disconnected until EyeCanSee is restarted. The file is saved anyway. Corrected on main, for the next release ([#40](https://github.com/IoSonoPiero/eyecansee/issues/40)).
 - Converted Camera RAW photos do not keep the maker note, the camera maker's own data ([#41](https://github.com/IoSonoPiero/eyecansee/issues/41)).
 - GIMP files (XCF) keep only their colour profile when converted: GIMP stores EXIF, XMP and IPTC as text of its own, which ImageMagick does not read ([#42](https://github.com/IoSonoPiero/eyecansee/issues/42)).
 - Windows: a file owned by another account (for example created as administrator) and replaced with Paste > Replace gets the current user as owner. Its content is right; files owned by the user are not affected ([#93](https://github.com/IoSonoPiero/eyecansee/issues/93)).
 - A photo saved from a 10-bit or HDR HEIC (such as an iPhone HDR photo) becomes an 8-bit photo without HDR and loses the auxiliary images, such as the HDR gain map and the depth map.
-- FTP: pasting onto a server that does not tell capitals apart, a name that differs only in capitals from one there is not taken for the same name, so EyeCanSee does not ask, and the file there is written over.
-- Renaming an item to a name that differs only in capitals from another item there gives no warning, and where capitals do not count the other item can be lost; Restore with Replace, in the same case, can end in an error ([#434](https://github.com/IoSonoPiero/eyecansee/issues/434)).
+- FTP: pasting onto a server that does not tell capitals apart, a name that differs only in capitals from one there is not taken for the same name, so EyeCanSee does not ask, and the file there is written over. Corrected on main, for the next release ([#433](https://github.com/IoSonoPiero/eyecansee/issues/433)).
+- Renaming an item to a name that differs only in capitals from another item there gives no warning, and where capitals do not count the other item can be lost; Restore with Replace, in the same case, can end in an error. Corrected on main, for the next release ([#434](https://github.com/IoSonoPiero/eyecansee/issues/434)).
 - Trash folders (phones, servers, and USB sticks and network drives on Windows): a file deleted in the few seconds while an emptied trash folder is being removed can go with it. Corrected on main, for the next release ([#391](https://github.com/IoSonoPiero/eyecansee/issues/391)).
 - FTP: on servers that list a link to a folder as a real folder, deleting a folder for good (emptying a trash, deleting without the trash, the end of a move) can also delete the files the link leads to, if the server refuses a second listing. Corrected on main, for the next release ([#392](https://github.com/IoSonoPiero/eyecansee/issues/392)).
 - Windows: a file reached through a link or a folder mount on C: that leads to a network share or a USB stick is deleted for good, although the button says Move to trash. Corrected on main, for the next release.
-- Windows: when the Recycle Bin is turned off for a disk, **Move to trash** deletes the file for good, without saying so ([#432](https://github.com/IoSonoPiero/eyecansee/issues/432)).
+- Windows: when the Recycle Bin is turned off for a disk, **Move to trash** deletes the file for good, without saying so. Corrected on main, for the next release ([#432](https://github.com/IoSonoPiero/eyecansee/issues/432)).
 
 ## Not planned
 

@@ -29,7 +29,6 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 ## Phones
 
 - On Windows, right after you take a photo or delete a file on the phone, Windows' own driver can stop talking to the phone for about six minutes. Unplugging the cable and plugging it in again frees it at once. More in [Windows stops talking to the phone](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md).
-- On Windows, if the connection to the phone breaks while Windows still sees the phone, after **Try again** the open folder keeps saying the phone was disconnected until EyeCanSee is started again. The file is saved anyway.
 - Sometimes a phone does not answer a request for a long time (seen on Windows, deleting files just created). The status bar says so, with the seconds and the file, and EyeCanSee carries on by itself as soon as the phone answers.
 - A phone opened through the file manager's connection is slower than the direct one: in folders with hundreds of files about one thumbnail per second.
 - Photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see.
@@ -41,7 +40,6 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 - Copying from a phone or a server: an item whose name no file can have here (a name with `/`, `\`, `..`, a drive such as `C:` or control characters, which would lead out of the folder it is pasted into) is left out, and the copy ends with a message that names it (the first ten, then how many more; ![Copy the message](icon://copy) copies every name). A moved folder that holds such an item stays where it was: its files are copied, not moved, and the message says so. On Windows the same happens to a name Windows cannot write, which a phone or a server allows: one with `:` or one of `< > " | ? *`, one ending in a dot or a space, or a name Windows keeps for its devices, such as `CON`, `NUL` or `COM1`, also with an extension (`NUL.jpg`).
 - FTPS: a server that wants the data connection to resume the TLS session of the control connection may never send the data.
 - SFTP: ProxyJump and ProxyCommand of `~/.ssh/config` are not supported.
-- Pasting onto an FTP server that does not tell capitals apart (a Windows server, for example): a name that differs only in capitals from one already there ("IMG_001.JPG" and "img_001.jpg") is not taken as the same name, so EyeCanSee does not ask, and the file already there is overwritten. FTP shows names only as they are.
 - Copying a folder from a server: on FTP a link to a folder is left out, as FTP does not say where it leads; on SFTP it is copied only when it leads outside the folders already copied, never to the folder itself, to a folder above or to one inside. In a move a link left out stays where it was, with the folders that hold it. At the end of the copy a message says how many links were left out, and names them (see [Copying and moving](copy-move.md)).
 
 ## 3D models and CAD drawings

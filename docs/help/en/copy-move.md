@@ -57,12 +57,12 @@ On Windows and on Linux with Wayland you can also drag files and folders out of 
 
 If an item with the same name is already in the destination, EyeCanSee asks what to do:
 
-- **Replace**: the file there is replaced. On this computer's disks it goes to the trash, as when you delete it (see [Deleting and the trash](delete.md)), and undoing the paste brings it back; phones and servers have no trash, so there it is deleted. For a folder the button is **Merge**: its contents go into the folder already there, and files with the same name are replaced in the same way.
+- **Replace**: the file there is replaced. On this computer's disks it goes to the trash (on Windows with the Recycle Bin turned off, the hidden `.EyeCanSee-trash` folder next to it; see [Deleting and the trash](delete.md)), and undoing the paste brings it back; phones and servers have no trash, so there it is deleted. For a folder the button is **Merge**: its contents go into the folder already there, and files with the same name are replaced in the same way.
 - **Skip**: this item is not copied.
 - **Keep both**: the new one becomes "name (2)".
 - **Cancel**: nothing is pasted.
 
-On Windows, on FAT and exFAT disks, on phones and on an SFTP server that ignores capitals, a name that differs only in capitals ("IMG_001.JPG" and "img_001.jpg") is the same name, and EyeCanSee asks; **Replace** keeps the name already there. Elsewhere the two are different names, but **Keep both** never gives a name that differs only in capitals from one already there.
+On Windows, on FAT and exFAT disks, on phones, on an SFTP server that ignores capitals and on an FTP server that ignores them or cannot say, a name that differs only in capitals ("IMG_001.JPG" and "img_001.jpg") is the same name, and EyeCanSee asks; **Replace** keeps the name already there. Elsewhere the two are different names, but **Keep both** never gives a name that differs only in capitals from one already there.
 
 With several such items, tick **Do the same for all the other names already there** to answer once.
 

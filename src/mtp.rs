@@ -151,10 +151,14 @@ fn gone(e: &mtp_rs::Error) -> bool {
     }
 }
 
+/// The phone's session broke: unplugged, or (Windows) its connection gone with the phone still
+/// listed (#40).
+pub const DISCONNECTED: &str = "error-phone-disconnected";
+
 fn error(e: mtp_rs::Error) -> Error {
     let id = match e {
         _ if e.is_exclusive_access() => "error-device-busy",
-        _ if gone(&e) => "error-phone-disconnected",
+        _ if gone(&e) => DISCONNECTED,
         // Also while the phone reconnects after switching to "File transfer": the UI retries.
         mtp_rs::Error::NoDevice => "error-no-device",
         // mtp-rs 0.36: refused before anything is sent (upload, new folder, rename); MTP names
@@ -258,6 +262,12 @@ impl Phone {
     /// keeps it while the phone list does not lose the phone).
     pub fn forget(serial: &str) {
         PHONES.lock().unwrap().retain(|(s, _)| s != serial);
+    }
+
+    /// `forget`, only while the phone in use with its serial is this session: one opened anew
+    /// meanwhile ("Try again") stays (#40).
+    pub fn forget_session(self: &Arc<Self>) {
+        PHONES.lock().unwrap().retain(|(s, p)| *s != self.serial || !std::ptr::eq(p.as_ptr(), Arc::as_ptr(self)));
     }
 
     fn open_failed(&self, e: Error) -> Error {
@@ -860,6 +870,18 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&a, &super::Phone::shared("FORGET-TEST")));
         super::Phone::forget("FORGET-TEST");
         assert!(!std::sync::Arc::ptr_eq(&a, &super::Phone::shared("FORGET-TEST")));
+    }
+
+    /// #40: the session that broke forgotten (`forget_session`), the phone opened anew; the old
+    /// session forgotten again (a late reading of the folder) leaves the new one in use.
+    #[test]
+    fn forget_session_keeps_one_opened_anew() {
+        let old = super::Phone::shared("FORGET-SESSION-TEST");
+        old.forget_session();
+        let new = super::Phone::shared("FORGET-SESSION-TEST");
+        assert!(!std::sync::Arc::ptr_eq(&old, &new));
+        old.forget_session();
+        assert!(std::sync::Arc::ptr_eq(&new, &super::Phone::shared("FORGET-SESSION-TEST")), "the session opened anew forgotten");
     }
 
     use super::*;

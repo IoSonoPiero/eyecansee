@@ -34,7 +34,7 @@ Un video si ruota come una foto, nel visore o nella griglia, e si salva sopra l'
 
 ## Salvare sopra l'originale
 
-- L'originale va dove lo manderebbe un'eliminazione, di solito il cestino, così puoi recuperarlo. Vedi [Eliminare e cestino](delete.md).
+- L'originale va dove lo manderebbe un'eliminazione, di solito il cestino, così puoi recuperarlo (su Windows con il Cestino spento, la cartella nascosta `.EyeCanSee-trash` accanto al file). Vedi [Eliminare e cestino](delete.md).
 - Un JPEG viene ruotato senza perdere qualità quando larghezza e altezza sono multipli di 16 pixel; altrimenti viene risalvato con la qualità che aveva. Anche WebP, AVIF e GIF vengono risalvati, e possono perdere un po' di qualità. La conferma lo dice.
 - I metadati (data, fotocamera, posizione) restano nel file.
 - Le foto Ultra HDR dei telefoni tengono il loro HDR, e le foto in movimento il loro video, mostrato ruotato come la foto (il video non viene ricodificato).

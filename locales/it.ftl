@@ -113,6 +113,7 @@ error-host-changed = La chiave di **{ $detail }** è cambiata: non è quella reg
 error-server-silent = Il server **{ $detail }** non risponde: controlla che sia acceso e raggiungibile, poi riprova.
 error-server-cut = Il server ha smesso di inviare **"{ $name }"** prima della fine.
 error-server-cut-brief = il server ha smesso di inviarlo prima della fine
+error-rename-left = La rinomina non è finita: il file è intero e ora si chiama «{ $name }», nella stessa cartella (è un nome nascosto).
 error-transfer-lost = La connessione al server si è interrotta durante il trasferimento di **"{ $name }"**: riprova.
 error-longer-than-said = **"{ $name }"** è più grande di quanto aveva detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
 error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e supera metà della memoria RAM di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
@@ -907,6 +908,15 @@ delete-confirm-many-permanent = Eliminare **definitivamente { $n } elementi**?
 
     File: { $size }.{ $folders }
     { "**" }Non si può annullare.**
+delete-confirm-many-mixed = Spostare **{ $n } elementi nel cestino**? Quelli su un disco senza Cestino (chiavetta USB, scheda di memoria, unità di rete) vanno nel **Cestino della loro cartella** (la cartella nascosta .EyeCanSee-trash).
+
+    File: { $size }.{ $folders }
+delete-confirm-many-some-permanent = Eliminare **{ $n } elementi**? **{ $k } vengono eliminati definitivamente**; gli altri vanno nel cestino.
+
+    File: { $size }.{ $folders }
+    { "**" }Non si può annullare.**
+delete-bin-off-disk = Il Cestino è spento per questo disco.
+delete-bin-off-computer = Il Cestino è spento su questo computer.
 delete-many-folders = Le cartelle vengono eliminate con tutto quello che contengono.
 delete-unseen-found = { $n ->
     [one] Questa cartella contiene
@@ -1935,7 +1945,7 @@ edit-overwrite-trash = **{ $name }** viene sostituito dall'immagine modificata.
     L'originale va **nel cestino**.
 edit-overwrite-folder = **{ $name }** viene sostituito dall'immagine modificata.
 
-    L'originale va nel **Cestino di questa cartella**, da cui si ripristina con **Apri il cestino**.
+    L'originale va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
 edit-over-loss-lossy = Il file nuovo viene **compresso di nuovo** e può perdere un po' di qualità.
 edit-over-loss-8bit = Il file nuovo ha **8 bit per colore**, l'originale di più.
 edit-over-loss-hdr = Il file nuovo ha 16 bit per colore: ciò che nell'originale è **più luminoso del bianco** viene tagliato.
@@ -1977,7 +1987,7 @@ save-confirm-trash = Salvare le modifiche sopra **{ $name }**?
     L'originale va **nel cestino**.
 save-confirm-folder = Salvare le modifiche sopra **{ $name }**?
 
-    L'originale va nel **Cestino di questa cartella**, da cui si ripristina con **Apri il cestino**.
+    L'originale va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
 save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 
     L'originale viene eliminato **definitivamente**.
@@ -2098,7 +2108,7 @@ batch-turn-confirm = { $what ->
     }
 }
 batch-originals-trash = Gli originali vanno **nel cestino**.
-batch-originals-folder = Gli originali vanno nel **Cestino di questa cartella**, da cui si ripristinano con **Apri il cestino**.
+batch-originals-folder = Gli originali vanno nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristinano con **Apri il cestino**.
 batch-originals-permanent = Gli originali vengono eliminati **definitivamente**.
 batch-lossy = I JPEG con i lati multipli di 16 pixel vengono ruotati senza perdere qualità.
     Gli altri JPEG, i WebP, gli AVIF e i GIF vengono compressi di nuovo e possono perdere un po' di qualità.

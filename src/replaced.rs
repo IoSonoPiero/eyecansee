@@ -35,7 +35,7 @@ impl Replaced {
         to.local_file(path).filter(|_| !to.gvfs(path))?;
         let how = match self {
             Replaced::Deleted => return None,
-            Replaced::Trash => to.deletion(path, false, crate::settings::RemoteDelete::default()),
+            Replaced::Trash => to.deletion(path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Keep),
             #[cfg(test)]
             Replaced::Into(how) => how,
         };

@@ -28,6 +28,9 @@ pub struct Kept {
     /// What sending it does, again with "Try again".
     pub send: Send,
     pub error: source::Error,
+    /// The phone's session it could not be sent through, not kept alive by this: "Try again"
+    /// after it broke forgets it, and only it (one the folder open took anew meanwhile stays, #40).
+    pub broke: std::sync::Weak<crate::mtp::Phone>,
 }
 
 /// How a kept image goes where it belongs.
@@ -158,10 +161,41 @@ async fn send_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, d
         (Ok(()), None) => Ok(()),
         (Err(e), file) => {
             log!("save {path:?} failed, kept as {file:?}");
-            let kept = file.map(|file| Box::new(Kept { store: (!matches!(store, Store::Mtp(_))).then(|| store.clone()), base: base.to_string(), path: path.to_string(), file, how, send, error: e.clone() }));
+            let kept = file.map(|file| Box::new(Kept { store: (!matches!(store, Store::Mtp(_))).then(|| store.clone()), base: base.to_string(), path: path.to_string(), file, how, send, error: e.clone(), broke: session(store) }));
             Err((e, kept))
         }
     }
+}
+
+/// The phone's session of `store`, not kept alive (`Kept::broke`).
+fn session(store: &Store) -> std::sync::Weak<crate::mtp::Phone> {
+    match store {
+        Store::Mtp(phone) => std::sync::Arc::downgrade(phone),
+        _ => std::sync::Weak::new(),
+    }
+}
+
+/// Where "Try again" sends a kept image: the server, or the phone in use (`Phone::shared`), the
+/// session that broke forgotten first.
+pub(crate) fn retry_store(k: &Kept) -> Result<Store, source::Error> {
+    if let Some(store) = &k.store {
+        return Ok(store.clone());
+    }
+    if k.error.0 == crate::mtp::DISCONNECTED
+        && let Some(phone) = k.broke.upgrade()
+    {
+        phone.forget_session();
+    }
+    source::open(&k.base).map(|s| s.op)
+}
+
+/// The messages at the end of "Try again" of a kept image (`Loader::replace_kept`): sent through
+/// the phone opened anew (`renewed`, the session that broke forgotten), first that session, for
+/// the folder open on the phone, which kept the old one (`Msg::Renewed`, #40), then the end of
+/// the save, which reads that folder again.
+pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Result<(), (source::Error, Option<Box<Kept>>)>) -> Vec<crate::loader::Msg> {
+    let renewed = renewed.filter(|_| r.is_ok()).map(|store| crate::loader::Msg::Renewed(base.to_string(), store));
+    renewed.into_iter().chain([crate::loader::replaced(path, r)]).collect()
 }
 
 /// The text of the window of a kept image (Markdown): its name, the error said plainly, that the
@@ -306,7 +340,7 @@ pub(crate) mod tests {
     fn kept_window_text() {
         let it = crate::i18n::I18n::new("it");
         let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a_b.jpg-1f/a_b.jpg");
-        let k = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()) };
+        let k = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default() };
         let (text, folder) = kept_text(&it, &k);
         assert_eq!(folder, "/home/p/.local/share/eyecansee/edits/a_b.jpg-1f");
         assert!(text.starts_with(&format!("**{}** non è stato salvato sul telefono.\n\n(timeout)\n\n", crate::save_dialogs::md("a*b.jpg"))), "{text}");
@@ -327,7 +361,7 @@ pub(crate) mod tests {
         }
         let mut h = Harness::new(&folder("kept-window", &["a.png"]));
         let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a.png-1f/a.png");
-        let kept = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a.png".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()) };
+        let kept = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a.png".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default() };
         for lang in ["en", "it"] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             h.app.kept = vec![kept.clone()];
@@ -341,6 +375,44 @@ pub(crate) mod tests {
             h.key(egui::Key::Escape);
             assert!(h.app.kept.is_empty(), "{lang}: Esc did not close the window");
         }
+    }
+
+    /// #40: "Try again" after the phone's session broke, the folder open having taken a new one
+    /// meanwhile (`phone_session`): sent through that one. It was forgotten too, and a third one
+    /// opened while the folder held the second (on Linux a second opening finds the phone busy).
+    #[test]
+    fn try_again_keeps_the_session_the_folder_took_anew() {
+        let serial = "TESTPHONE0044";
+        let broke = crate::mtp::Phone::shared(serial);
+        broke.forget_session();
+        let anew = crate::mtp::Phone::shared(serial);
+        let file = PathBuf::from("/k/a.jpg-1f/a.jpg");
+        let kept = Kept { store: None, base: format!("mtp://{serial}/"), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: (crate::mtp::DISCONNECTED, "x".into()), broke: std::sync::Arc::downgrade(&broke) };
+        let Ok(Store::Mtp(sent)) = retry_store(&kept) else { panic!("no phone") };
+        assert!(std::sync::Arc::ptr_eq(&sent, &anew), "the session the folder took anew forgotten");
+        // Its session gone with nobody holding it: opened anew.
+        drop((broke, anew, sent));
+        let Ok(Store::Mtp(_)) = retry_store(&kept) else { panic!("no phone") };
+    }
+
+    /// #40: "Try again" of an image kept from a phone opens the phone anew (the session that broke
+    /// forgotten). Sent, the new session goes to the window before the end of the save, which reads
+    /// the folder again with it; not sent, or a server (which connects again by itself), only the
+    /// end of the save, as before.
+    #[test]
+    fn try_again_hands_the_phone_opened_anew_to_the_window() {
+        use crate::loader::Msg;
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("TESTPHONE0040")));
+        let ok = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone.clone()), Ok(()));
+        assert_eq!(ok.len(), 2, "the new session not handed to the window");
+        assert!(matches!(&ok[0], Msg::Renewed(base, Store::Mtp(p)) if base == "mtp://TESTPHONE0040/" && matches!(&phone, Store::Mtp(q) if std::sync::Arc::ptr_eq(p, q))));
+        assert!(matches!(&ok[1], Msg::Replaced(path, Ok(())) if path == "DCIM/a.jpg"));
+        let file = PathBuf::from("/k/a.jpg-1f/a.jpg");
+        let kept = Kept { store: None, base: "mtp://TESTPHONE0040/".into(), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-phone-disconnected", "x".into()), broke: Default::default() };
+        let failed = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone), Err((kept.error.clone(), Some(Box::new(kept)))));
+        assert!(matches!(failed.as_slice(), [Msg::NotReplaced(_)]), "a Try again that failed handed its session");
+        let server = retried("sftp://h/", "a.jpg".into(), None, Ok(()));
+        assert!(matches!(server.as_slice(), [Msg::Replaced(_, Ok(()))]));
     }
 
     /// Audit 2.29 (g): the copy of an image being sent is made also for a name Windows keeps for a
