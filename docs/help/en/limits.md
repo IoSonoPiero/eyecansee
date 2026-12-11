@@ -10,9 +10,9 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 - HDR images (EXR, HDR, PFM) are shown without tone mapping and may look overexposed.
 - AVIF sequences show only their first frame in the viewer (animated GIF, PNG and WebP are played).
 - A TIFF of more than 1000 pages, or of more than 256 MB once decoded, shows only its first page (see [Viewing images](viewer.md)).
-- For a Photoshop file, the viewer shows only the merged image, not its layers ([#122](https://github.com/IoSonoPiero/eyecansee/issues/122)).
+- For a Photoshop file, the viewer shows only the merged image, not its layers.
 - Ultra HDR photos are shown as normal photos, even on a screen that supports HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
-- EyeCanSee cannot save HEIC or JPEG XL files: see [Supported formats](formats.md).
+- EyeCanSee cannot save JPEG XL files, and saves HEIC only through FFmpeg (the system's or the one it downloads once): see [Supported formats](formats.md).
 - Converted Camera RAW photos do not keep the maker note, the camera maker's own data.
 - On Windows, JNG files with transparency do not open: a check inside ImageMagick stops them.
 - Sigma X3F files (Foveon sensors) do not open.
@@ -37,7 +37,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 ## Disks and servers
 
 - On Linux, on **NTFS** disks (for example an external disk also used with Windows) the Files app cannot restore from the trash, not even files it deleted itself. The files are still in the trash and can be restored from a terminal: `gio trash --list` shows what is there, `gio trash --restore "<trash:/// address from that line>"` puts it back.
-- On Windows, network drives and CDs or DVDs do not appear in the panel: open them with **File > Open address…**.
+- On Windows, CDs and DVDs do not appear in the panel: open them with **File > Open address…**.
 - Copying from a phone or a server: an item whose name no file can have here (a name with `/`, `\`, `..`, a drive such as `C:` or control characters, which would lead out of the folder it is pasted into) is left out, and the copy ends with a message that names it (the first ten, then how many more; ![Copy the message](icon://copy) copies every name). A moved folder that holds such an item stays where it was: its files are copied, not moved, and the message says so. On Windows the same happens to a name Windows cannot write, which a phone or a server allows: one with `:` or one of `< > " | ? *`, one ending in a dot or a space, or a name Windows keeps for its devices, such as `CON`, `NUL` or `COM1`, also with an extension (`NUL.jpg`).
 - FTPS: a server that wants the data connection to resume the TLS session of the control connection may never send the data.
 - SFTP: ProxyJump and ProxyCommand of `~/.ssh/config` are not supported.
@@ -46,7 +46,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 
 ## 3D models and CAD drawings
 
-- **3D models**: there is only one light and no surroundings are reflected, so metals look less shiny than they are. In OBJ, Collada, 3DS, 3MF, VRML and X3D only the base colour and its image are used. glTF 1.0 and VRML 1.0 files are not opened. Animations are not played: models show in their rest pose. Texts in VRML and X3D use a system font. A compressed model (3MF, zipped AMF and Collada, `.wrz`, `.x3dz`, compressed glTF) that unpacks to more than 100 times its size (past its first 16 MB), or to more than 2 GB in all, does not open: real models compress 5 to 10 times. A model that places the same parts so many times that reading it would take too long does not open either, and EyeCanSee says so.
+- **3D models**: there is only one light and no surroundings are reflected, so metals look less shiny than they are. In Collada, 3DS, 3MF, VRML and X3D only the base colour and its image are used. glTF 1.0 and VRML 1.0 files are not opened. Animations are not played: models show in their rest pose. Texts in VRML and X3D use a system font. A compressed model (3MF, zipped AMF and Collada, `.wrz`, `.x3dz`, compressed glTF) that unpacks to more than 100 times its size (past its first 16 MB), or to more than 2 GB in all, does not open: real models compress 5 to 10 times. A model that places the same parts so many times that reading it would take too long does not open either, and EyeCanSee says so.
 - **CAD drawings** are seen from above: 3D solids are not drawn, viewports show the model from above and cut to their rectangle, hatches too dense to see show as a light fill, a line type too fine at the current zoom is drawn continuous, texts whose SHX font is not found use a system font, and an image attached to the drawing whose file is not next to it shows as a frame with a cross.
 
 ## Windows

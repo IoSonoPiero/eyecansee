@@ -10,9 +10,9 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - Le immagini HDR (EXR, HDR, PFM) vengono mostrate senza tone mapping e possono sembrare sovraesposte.
 - Le sequenze AVIF mostrano nel visore solo il primo fotogramma (GIF, PNG e WebP animati vengono riprodotti).
 - Un TIFF con più di 1000 pagine, o più grande di 256 MB una volta decodificato, mostra solo la prima pagina (vedi [Guardare le immagini](viewer.md)).
-- Di un file Photoshop il visore mostra solo l'immagine unita, non i livelli ([#122](https://github.com/IoSonoPiero/eyecansee/issues/122)).
+- Di un file Photoshop il visore mostra solo l'immagine unita, non i livelli.
 - Le foto Ultra HDR vengono mostrate come foto normali, anche su uno schermo che supporta l'HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
-- EyeCanSee non sa salvare file HEIC o JPEG XL: vedi [Formati supportati](formats.md).
+- EyeCanSee non sa salvare file JPEG XL, e salva in HEIC solo tramite FFmpeg (quello del sistema o quello che scarica una volta sola): vedi [Formati supportati](formats.md).
 - Le foto RAW convertite non tengono la maker note, i dati propri del produttore della fotocamera.
 - Su Windows i file JNG con trasparenza non si aprono: li ferma un controllo interno di ImageMagick.
 - I file Sigma X3F (sensori Foveon) non si aprono.
@@ -37,7 +37,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 ## Dischi e server
 
 - Su Linux, sui dischi **NTFS** (per esempio un disco esterno usato anche con Windows) l'app File (Nautilus) non riesce a ripristinare dal cestino, nemmeno i file che ha eliminato lei. I file però sono ancora nel cestino e si ripristinano dal terminale: `gio trash --list` mostra che cosa c'è, `gio trash --restore "<indirizzo trash:/// di quella riga>"` lo rimette a posto.
-- Su Windows le unità di rete e i CD o DVD non compaiono nel pannello: aprili con **File > Apri indirizzo…**.
+- Su Windows i CD e i DVD non compaiono nel pannello: aprili con **File > Apri indirizzo…**.
 - Copia da un telefono o da un server: un elemento con un nome che qui nessun file può avere (un nome con `/`, `\`, `..`, un'unità come `C:` o caratteri di controllo, che porterebbe fuori dalla cartella in cui si incolla) viene lasciato fuori, e la copia finisce con un messaggio che lo nomina (i primi dieci, poi quanti altri; ![Copia il messaggio](icon://copy) copia tutti i nomi). Una cartella spostata che contiene un elemento così resta dov'era: i suoi file vengono copiati, non spostati, e il messaggio lo dice. Su Windows succede lo stesso a un nome che Windows non può scrivere, e che un telefono o un server accettano: uno con `:` o con uno di `< > " | ? *`, uno che finisce con un punto o uno spazio, o un nome che Windows tiene per i suoi dispositivi, come `CON`, `NUL` o `COM1`, anche con un'estensione (`NUL.jpg`).
 - FTPS: un server che vuole che la connessione dei dati riprenda la sessione TLS di quella di controllo può non mandare mai i dati.
 - SFTP: ProxyJump e ProxyCommand di `~/.ssh/config` non sono supportati.
@@ -46,7 +46,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 
 ## Modelli 3D e disegni CAD
 
-- **Modelli 3D**: c'è una sola luce e non si riflette nessun ambiente, quindi i metalli sembrano meno lucidi di quanto sono. In OBJ, Collada, 3DS, 3MF, VRML e X3D si usano solo il colore di base e la sua immagine. I file glTF 1.0 e VRML 1.0 non si aprono. Le animazioni non vengono riprodotte: i modelli si vedono nella posa di riposo. I testi in VRML e X3D usano un carattere del sistema. Un modello compresso (3MF, AMF e Collada zippati, `.wrz`, `.x3dz`, glTF compresso) che si espande a più di 100 volte la sua dimensione (oltre i primi 16 MB), o in tutto a più di 2 GB, non si apre: i modelli veri si comprimono da 5 a 10 volte. Non si apre nemmeno un modello che ripete le stesse parti così tante volte che leggerlo richiederebbe troppo tempo, ed EyeCanSee lo dice.
+- **Modelli 3D**: c'è una sola luce e non si riflette nessun ambiente, quindi i metalli sembrano meno lucidi di quanto sono. In Collada, 3DS, 3MF, VRML e X3D si usano solo il colore di base e la sua immagine. I file glTF 1.0 e VRML 1.0 non si aprono. Le animazioni non vengono riprodotte: i modelli si vedono nella posa di riposo. I testi in VRML e X3D usano un carattere del sistema. Un modello compresso (3MF, AMF e Collada zippati, `.wrz`, `.x3dz`, glTF compresso) che si espande a più di 100 volte la sua dimensione (oltre i primi 16 MB), o in tutto a più di 2 GB, non si apre: i modelli veri si comprimono da 5 a 10 volte. Non si apre nemmeno un modello che ripete le stesse parti così tante volte che leggerlo richiederebbe troppo tempo, ed EyeCanSee lo dice.
 - I **disegni CAD** si vedono dall'alto: i solidi 3D non vengono disegnati, le finestre mostrano il modello dall'alto e tagliato al loro rettangolo, i tratteggi troppo fitti per vederli appaiono come un riempimento chiaro, un tipo di linea troppo fine per l'ingrandimento attuale viene disegnato continuo, i testi di cui non si trova il carattere SHX usano un carattere del sistema, e un'immagine collegata al disegno il cui file non è accanto al disegno appare come un riquadro con una croce.
 
 ## Windows
