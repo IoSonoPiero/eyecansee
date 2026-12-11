@@ -378,7 +378,7 @@ fn naming_window(ctx: &egui::Context, p: &mut Picker, i18n: &I18n, rt: &Handle, 
     let problem = p.name_problem(name.trim(), i18n);
     let texts = (i18n.t("new-folder-title"), i18n.t("new-folder-ok"), i18n.t("delete-no"));
     let select = first.then(|| name.chars().count());
-    match crate::file_dialogs::name_window(ctx, "pick-new-folder", texts, &mut name, select, problem, key) {
+    match crate::file_dialogs::name_window(ctx, "pick-new-folder", texts, &mut name, select, problem.map(crate::file_dialogs::NameLine::Problem), key) {
         Some(true) => p.make(name.trim(), rt, ctx),
         Some(false) => p.naming = None,
         None => p.naming = Some((name, false)),

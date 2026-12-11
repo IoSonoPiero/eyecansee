@@ -78,6 +78,24 @@ pub(crate) fn taken<'a>(names: impl IntoIterator<Item = &'a str>, name: &str, ol
     others.iter().find(|n| **n == name).or_else(other_capitals).copied()
 }
 
+/// The Fluent id of why a file named `old`, shown in the grid, would not be shown with the name
+/// `new`, with the very tests the grid makes (`Listing::add`): its extension changed or taken away
+/// ("b.jpg" to "b.jgp", "b" or "b.jpg.", `decode::is_media`), or else a name of a hidden file
+/// (".b.jpg"). Another extension the grid shows ("a.png") or other capitals ("a.JPG") keep it
+/// there; a file the grid does not show ("a.xmp") never leaves it.
+pub(crate) fn out_of_the_grid(old: &str, new: &str) -> Option<&'static str> {
+    use crate::decode::is_media;
+    if old.starts_with('.') || !is_media(old) {
+        None
+    } else if !is_media(new) {
+        Some("rename-unseen")
+    } else if new.starts_with('.') {
+        Some("rename-hidden")
+    } else {
+        None
+    }
+}
+
 impl App {
     /// What is wrong with `name` for an item of `dir` (`old`: its present name, when renaming).
     pub(crate) fn name_problem(&self, dir: &str, name: &str, old: Option<&str>) -> Option<String> {
@@ -113,5 +131,23 @@ mod tests {
         assert_eq!(taken("ALBUM", None, true), Some("Album"));
         assert_eq!((taken("A.JPG", Some("a.jpg"), true), taken("a.jpg", Some("a.jpg"), true)), (None, None));
         assert_eq!(super::taken(["a.jpg", "A.jpg"], "A.jpg", Some("a.jpg"), false), Some("A.jpg"));
+    }
+
+    /// Piero 11/12 (#435): a new name with the extension changed or taken away hides the file
+    /// from the grid, and so does a name of a hidden file (the extension said first, when both);
+    /// another extension the grid shows and other capitals do not.
+    #[test]
+    fn names_that_leave_the_grid() {
+        for (old, new) in [("b.jpg", "b.jpg."), ("b.jpg", "b.jgp"), ("b.jpg", "b"), ("clip.mp4", "clip.mp"), ("IMG_0001.CR2", "IMG_0001.CR2.bak"), ("b.jpg", ".b.jgp")] {
+            assert_eq!(super::out_of_the_grid(old, new), Some("rename-unseen"), "{old:?} to {new:?}");
+        }
+        for (old, new) in [("b.jpg", ".b.jpg"), ("clip.mp4", ".clip.mp4"), ("b.jpg", ".png")] {
+            assert_eq!(super::out_of_the_grid(old, new), Some("rename-hidden"), "{old:?} to {new:?}");
+        }
+        let stay = [("a.jpg", "a.JPG"), ("a.jpg", "a.png"), ("a.jpg", "a.mp4"), ("a.jpg", "Sea.jpg"), ("IMG_0001.CR2", "Sea.cr2"), ("b.jpg", "b.jpg")];
+        let not_shown = [("a.xmp", "b.xmp"), ("a.xmp", "a"), ("notes.txt", "notes"), (".b.jpg", "b.jgp"), (".b.jpg", ".c.jpg")];
+        for (old, new) in stay.into_iter().chain(not_shown) {
+            assert_eq!(super::out_of_the_grid(old, new), None, "{old:?} to {new:?}");
+        }
     }
 }

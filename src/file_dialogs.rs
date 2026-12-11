@@ -525,17 +525,22 @@ impl App {
     }
 
     /// New name, in a text field with the old one. Enter confirms, Esc cancels. The name is
-    /// checked here: not empty, no separators, not already in the folder.
+    /// checked here: not empty, no separators, not already in the folder; a file's name the grid
+    /// would not show any more (its extension changed or taken away) is said, and goes.
     pub(crate) fn rename_window(&mut self, ctx: &egui::Context) {
         let Some((mut name, path, first)) = self.rename.clone() else { return };
         let old = source::name(&path).to_string();
         let trimmed = name.trim().to_string();
         self.ask_folds(ctx, &source::parent(&path), first);
-        let problem = self.name_problem(&source::parent(&path), &trimmed, Some(&old));
+        let line = match self.name_problem(&source::parent(&path), &trimmed, Some(&old)) {
+            Some(problem) => Some(NameLine::Problem(problem)),
+            None if path.ends_with('/') => None,
+            None => crate::name_case::out_of_the_grid(&old, &trimmed).map(|id| NameLine::Warning(self.i18n.t(id))),
+        };
         // The name selected without the extension, as file managers do.
         let end = if path.ends_with('/') { old.chars().count() } else { old.rfind('.').map_or(old.chars().count(), |i| old[..i].chars().count()) };
         let texts = (self.i18n.t("rename-title"), self.i18n.t("rename-ok"), self.i18n.t("delete-no"));
-        let answer = name_window(ctx, "rename", texts, &mut name, first.then_some(end), problem, &mut self.key_answer);
+        let answer = name_window(ctx, "rename", texts, &mut name, first.then_some(end), line, &mut self.key_answer);
         match answer {
             Some(true) => {
                 if trimmed != old
@@ -620,12 +625,23 @@ pub(crate) fn name_problem_id(windows: bool, name: &str, taken: bool) -> Option<
     }
 }
 
+/// The line under the name field: what is wrong with the name (OK greyed out), or what the name
+/// will do (OK stays on).
+pub(crate) enum NameLine {
+    Problem(String),
+    Warning(String),
+}
+
 /// A name in a text field, as Rename and New folder ask it: `select` = on the first frame, the
 /// field takes the focus with the first characters selected. Enter in the field confirms (when
-/// there is no `problem`); OK and Cancel as every question's buttons (#311), OK highlighted (greyed
-/// out with the `problem` over it); Esc cancels, also as `key` (`App::key_answer`, nothing
-/// focused). `Some(true)` OK, `Some(false)` cancelled.
-pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (String, String, String), name: &mut String, select: Option<usize>, problem: Option<String>, key: &mut Option<bool>) -> Option<bool> {
+/// there is no problem); OK and Cancel as every question's buttons (#311), OK highlighted (greyed
+/// out with the problem over it); Esc cancels, also as `key` (`App::key_answer`, nothing
+/// focused). The `line` under the field. `Some(true)` OK, `Some(false)` cancelled.
+pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (String, String, String), name: &mut String, select: Option<usize>, line: Option<NameLine>, key: &mut Option<bool>) -> Option<bool> {
+    let problem = match &line {
+        Some(NameLine::Problem(p)) => Some(p.clone()),
+        _ => None,
+    };
     let esc = crate::confirm::answer(ctx, key, id) == Some(false) || ctx.input(|i| i.key_pressed(Key::Escape));
     let mut answer = esc.then_some(false);
     egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
@@ -644,8 +660,8 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
             // The field keeps the keyboard: without it Cancel took the highlight (OK is greyed out).
             out.response.request_focus();
         }
-        if let Some(p) = &problem {
-            crate::error_bar::hint(ui, p.as_str());
+        if let Some(NameLine::Problem(text) | NameLine::Warning(text)) = &line {
+            crate::error_bar::hint(ui, text);
         }
         ui.add_space(8.0);
         let labels = [(ok, problem.is_none()), (cancel, true)];
@@ -789,6 +805,42 @@ mod tests {
         h.blur();
         h.key(Key::Escape);
         assert!(h.app.new_folder.is_none(), "Esc did not close New folder");
+    }
+
+    /// Piero 11/12 (#435): Rename to a name the grid does not show ("b.jgp", "b", "b.jpg.", or
+    /// ".b.jpg", a hidden file) says under the field that the file will not show any more, and why
+    /// (the extension when both), and Rename stays on; another extension the grid shows, other
+    /// capitals and another name keep it there and say nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_name_out_of_the_grid_is_said() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::a_name_out_of_the_grid_is_said") {
+            return;
+        }
+        let dir = folder("rename-unseen", &["b.jpg"]);
+        let mut h = Harness::new(&dir);
+        (h.app.cursor, h.app.selected, h.app.focus, h.keep_painted) = (true, 0, crate::Focus::Grid, true);
+        let (unseen, hidden) = (h.app.i18n.t("rename-unseen"), h.app.i18n.t("rename-hidden"));
+        h.app.ask_rename(None);
+        h.frame(Vec::new());
+        let mut said = |name: &str| {
+            h.app.rename.as_mut().unwrap().0 = name.into();
+            h.frame(Vec::new());
+            (h.visible(&unseen), h.visible(&hidden))
+        };
+        for name in ["b.jgp", "b", "b.jpg.", ".b.jgp"] {
+            assert_eq!(said(name), (true, false), "{name:?}");
+        }
+        assert_eq!(said(".b.jpg"), (false, true), "a hidden file");
+        for name in ["b.png", "B.JPG", "c.jpg", "b.jpg"] {
+            assert_eq!(said(name), (false, false), "{name:?}");
+        }
+        said("b.jgp");
+        h.key(Key::Enter);
+        h.until(|a| a.rename.is_none(), "Rename answered");
+        h.until(|_| dir.join("b.jgp").is_file(), "the file renamed");
     }
 
     /// #311: F5 typed in the field of Rename (and of every window with fields: the field has

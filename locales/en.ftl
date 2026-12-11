@@ -876,6 +876,8 @@ rename-title = New name
 rename-ok = Rename
 rename-bad = Not a valid name
 rename-taken = There is already an item with this name in the folder
+rename-unseen = With this name the file will no longer be recognised and will not show in the grid.
+rename-hidden = With this name the file becomes hidden and will not show in the grid.
 error-exists = There is already an item with this name: **{ $detail }**
 error-save-temp-copy = This file is a temporary copy made by Windows: the original is elsewhere, for example on the phone.
     Use Save as…
