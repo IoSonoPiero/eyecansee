@@ -50,7 +50,7 @@ Decided, not started yet. The order of the list means nothing.
 - Trash folders (phones, servers, and USB sticks and network drives on Windows): a file deleted in the few seconds while an emptied trash folder is being removed can go with it. Corrected on main, for the next release ([#391](https://github.com/IoSonoPiero/eyecansee/issues/391)).
 - FTP: on servers that list a link to a folder as a real folder, deleting a folder for good (emptying a trash, deleting without the trash, the end of a move) can also delete the files the link leads to, if the server refuses a second listing. Corrected on main, for the next release ([#392](https://github.com/IoSonoPiero/eyecansee/issues/392)).
 - Windows: a file reached through a link or a folder mount on C: that leads to a network share or a USB stick is deleted for good, although the button says Move to trash. Corrected on main, for the next release ([#429](https://github.com/IoSonoPiero/eyecansee/issues/429)).
-- Windows: when the Recycle Bin is turned off for a disk, **Move to trash** deletes the file for good, without saying so.
+- Windows: when the Recycle Bin is turned off for a disk, **Move to trash** deletes the file for good, without saying so ([#432](https://github.com/IoSonoPiero/eyecansee/issues/432)).
 
 ## Not planned
 
