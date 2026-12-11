@@ -7,7 +7,8 @@
 //! and the place is lost (`App::leave_place`): back to the home folder, said once in the bar; a
 //! place being entered from another, back where it was (`share_wait`). With nothing asked, the
 //! folder shown is checked every `CHECK_EVERY`, so that a place switched off is found within about
-//! `GIVE_UP` (Piero, 10/12: «10 secondi, non 15»).
+//! `GIVE_UP` (Piero, 10/12: «10 secondi, non 15»); come back in front, a NAS or a server is checked
+//! at once, never a phone (Piero, 11/12 evening).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -234,6 +235,25 @@ pub(crate) fn renewed(place: String) {
 /// The errors that say a phone is not there, once its session was opened anew (`renewed`).
 const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
 
+/// Whether a request to `place` is waiting.
+fn asked(place: &str) -> bool {
+    with(|p| p.get(place).is_some_and(|p| !p.waiting.is_empty()))
+}
+
+/// Whether the window came in front at this frame, not at the one before.
+fn back_in_front(ctx: &egui::Context) -> bool {
+    let now = ctx.input(|i| i.focused);
+    let before = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::unique("place-watch-in-front"), now), now));
+    now && !before
+}
+
+/// Whether `place`, the window come back in front (`back`), is checked at once, without waiting
+/// for the next check nor for a click: a NAS or a server with nothing asked of it; never a phone,
+/// never asked by itself (Piero, 11/12 evening: «solo per NAS e server, mai per il telefono»).
+fn at_once(place: &str, back: bool) -> bool {
+    back && !phone(place) && !asked(place)
+}
+
 /// The place `place` left (`App::leave_place`): forgotten, as if never asked; its requests still
 /// waiting end on their own, as no answer.
 pub(crate) fn forget(place: &str) {
@@ -370,17 +390,23 @@ impl App {
 
     /// Every frame: the place shown, if not this computer's disk, lost (`State::Lost`) is left
     /// (`leave_place`). Left alone, its folder is checked, only with the window in front, so that
-    /// a NAS's disks can sleep (Piero, 9/12); in front again, at once. A phone busy with a copy or
-    /// a deletion of ours is not counted (Piero, 10/12: «finché c'è una nostra operazione in corso
-    /// su quel telefono non conta come non risponde»).
+    /// a NAS's disks can sleep (Piero, 9/12); come back in front, a NAS or a server at once
+    /// (`at_once`), a phone never. A phone busy with a copy or a deletion of ours is not counted
+    /// (Piero, 10/12: «finché c'è una nostra operazione in corso su quel telefono non conta come
+    /// non risponde»).
     pub(crate) fn watch_place(&mut self, ctx: &egui::Context) {
+        let back = back_in_front(ctx);
         let Some(place) = self.place_of(&self.dir) else {
             return;
         };
         if self.base.starts_with("mtp://") && (self.transfer.is_some() || self.deleting.left > 0) {
             return;
         }
-        match state(&place, Instant::now()) {
+        let state = match state(&place, Instant::now()) {
+            State::Fine(_) if at_once(&place, back) => State::Check,
+            state => state,
+        };
+        match state {
             State::Fine(wait) => ctx.request_repaint_after(wait),
             State::Lost => {
                 log!("place {place:?}: left, {}", describe(&place, Instant::now()));
@@ -749,6 +775,72 @@ pub(crate) mod tests {
         assert!(matches!(state(&p, Instant::now() + GIVE_UP * 6), State::Fine(_)));
         assert!(phone("/run/user/1000/gvfs/mtp:host=Phone_X") && !phone("/run/user/1000/gvfs/smb-share:server=nas,share=media"));
         forget(&p);
+    }
+
+    /// How many requests to `place` are waiting.
+    fn waiting(place: &str) -> usize {
+        with(|p| p.get(place).map_or(0, |p| p.waiting.len()))
+    }
+
+    /// Piero (11/12 evening): EyeCanSee back in front, the share shown (a NAS, a server) is checked
+    /// at once, not after what is left of `CHECK_EVERY`, nor at a click: here it answered just
+    /// before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn back_in_front_a_share_is_checked_at_once() {
+        if crate::audit_family_1::own_folder("place_watch::tests::back_in_front_a_share_is_checked_at_once") {
+            return;
+        }
+        let (mut h, dir) = on_share("in-front", &["a.png"]);
+        let place = h.app.place_of(&h.app.dir).expect("not a place");
+        h.away = true;
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let _held = hold(&dir, Held::Silent);
+        start(Some(place.clone())).unwrap().end(None);
+        assert_eq!(waiting(&place), 0, "asked while away");
+        h.away = false;
+        h.frame(Vec::new());
+        assert!(waiting(&place) > 0, "not checked at once back in front");
+    }
+
+    /// Back in front with a request of ours waiting (a big folder read, a copy), no check starts:
+    /// the request is the place's check (Piero, 10/12 evening).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn back_in_front_with_a_request_waiting_nothing_more_is_asked() {
+        if crate::audit_family_1::own_folder("place_watch::tests::back_in_front_with_a_request_waiting_nothing_more_is_asked") {
+            return;
+        }
+        let (mut h, dir) = on_share("in-front-asked", &["a.png"]);
+        let place = h.app.place_of(&h.app.dir).expect("not a place");
+        h.away = true;
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let _held = hold(&dir, Held::Silent);
+        let _request = start(Some(place.clone())).unwrap();
+        assert_eq!(waiting(&place), 1, "asked while away");
+        h.away = false;
+        h.frame(Vec::new());
+        assert_eq!(waiting(&place), 1, "checked back in front with a request waiting");
+    }
+
+    /// Piero (11/12 evening): a phone is never checked by itself back in front, directly or
+    /// through gvfs, even if it answered just before; a share in the same case is.
+    #[test]
+    fn back_in_front_a_phone_is_not_asked() {
+        let phones = [format!("phone {}", place("in-front")), "/run/user/1000/gvfs/mtp:host=Phone_In_Front".into()];
+        for p in &phones {
+            start(Some(p.clone())).unwrap().end(None);
+            assert!(!at_once(p, true), "{p}: asked back in front");
+            forget(p);
+        }
+        let share = place("in-front-share");
+        start(Some(share.clone())).unwrap().end(None);
+        assert!(at_once(&share, true) && !at_once(&share, false), "a share not checked at once back in front");
+        forget(&share);
     }
 
     /// P96W (10/12 evening): a folder of a share of Windows (`\\server\share\`), opened as the
