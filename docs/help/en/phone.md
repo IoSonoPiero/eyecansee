@@ -29,7 +29,7 @@ Photos taken, deleted or moved on the phone itself while its folder is open appe
 
 ## Big files: through the computer
 
-A file of 32 MB or more copied or moved between the internal storage and the memory card of the same phone goes through this computer: EyeCanSee reads it from the phone, then writes it to its destination. The copy box says which of the two it is doing, with **Why through the computer?** to open this section.
+A file of 32 MB or more copied or moved between the internal storage and the memory card of the same phone goes through this computer: EyeCanSee reads it from the phone, then writes it to its destination. The copy box says which of the two it is doing, with **Why does it go through the computer?** to open this section.
 
 - While the phone copies a file by itself, it does not respond until it is done and cannot say how far it has got: there is no real progress bar, **Cancel** waits for the end of the file, and its folders wait.
 - Through the computer the bar, the speed and the time left are real. **Cancel** stops the reading at once; the writing stops at the end of the file, because a phone that receives half a file stops answering.
@@ -55,7 +55,7 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 
 - On GNOME and KDE, opening the phone in EyeCanSee takes it away from the file manager. To see it there again, close EyeCanSee and click the phone in the file manager, or unplug it and plug it back in.
 - A phone photo opened from the file manager (a double click in the Files app on GNOME) opens through the direct connection too, and the status bar says so.
-- On KDE, EyeCanSee asks first: to take the phone it has to close KDE's kiod service, and this also clears the passwords of the network folders open in Dolphin. **Cancel** leaves the phone to KDE; **F5** asks again.
+- On KDE, EyeCanSee asks first: to take the phone it has to close KDE's kiod service, and this also clears the passwords of the network folders open in Dolphin. **Release the phone** closes that service and opens the phone; **Cancel** leaves the phone to KDE; **F5** asks again.
 - **Flatpak on KDE**: the phone can stay held by kiod even after Dolphin is closed. EyeCanSee offers **Release the phone**: close Dolphin and press it. When EyeCanSee lets the phone go (closing, or going to another folder), KDE sees it again.
 
 ## Windows
@@ -66,9 +66,9 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 
 ## Things to know
 
-- Unplugging the phone while one of its folders is open opens the home folder, and the status bar says which device was unplugged (see [Disks and USB sticks](devices.md)).
+- If you unplug the phone, or the phone gives an error, while you are in one of its folders, the home folder opens and the bar says the phone can't be reached (see [Disks and USB sticks](devices.md)).
 - Deleting on a phone moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
 - A phone accepts file names of at most 254 characters (an emoji counts as two): a longer name is refused, and nothing is copied.
-- On a phone, videos get their thumbnail after the pictures, since a video is often read whole to make it.
-- A picture, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
+- On a phone, videos get their thumbnail after the photos, since a video is often read whole to make it.
+- An image, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
 - A phone can be used by only one program at a time, and by only one EyeCanSee window (see [Getting started](start.md), "More than one window").

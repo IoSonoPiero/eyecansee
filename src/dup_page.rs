@@ -238,7 +238,7 @@ impl App {
             self.keys_open = !self.keys_open;
         }
         if self.keys_open || foot.inner.hovered() {
-            self.keys_window(&ctx, &["hint-dup"], foot.response.rect.top());
+            self.keys_window(&ctx, crate::keys_list::DUP_LISTS, foot.response.rect.top());
         }
         let mut view = None;
         egui::CentralPanel::default()

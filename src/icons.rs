@@ -41,12 +41,17 @@ pub enum Icon {
     EngineVideo,
     /// FFmpeg's row in the add-ons (#212).
     Convert,
+    /// A PDF whose thumbnail is not made: it asks a password to be opened (#425).
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+    Lock,
 }
 
 const VIDEO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#000000" fill-opacity="0.6"/><path d="M9.5 7.2v9.6l7.6-4.8z" fill="#ffffff"/></svg>"##;
 const MODEL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z" fill="#3d8bd9"/><path d="M12 2.5l8.5 4.8L12 12 3.5 7.3z" fill="#8fc0ef"/><path d="M12 12v9.5l8.5-4.8V7.3z" fill="#2a6db3"/></svg>"##;
 const DOWNLOAD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#6b7280"/><path d="M12 5.5v9.5M7.8 11l4.2 4.2 4.2-4.2M7 18.5h10" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const PICTURE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="#3d8bd9"/><rect x="3.6" y="5.6" width="16.8" height="12.8" rx="1" fill="#e3edfb"/><circle cx="16.5" cy="9" r="1.8" fill="#f4b63f"/><path d="M3.6 18.4 9 11.5l3.8 4.6 2.6-2.8 5 5.1z" fill="#2a6db3"/></svg>"##;
+/// A padlock, the colours of the folder: the body gold, the shackle the grey of the disks.
+const LOCK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7.8 10.5V7.6a4.2 4.2 0 0 1 8.4 0v2.9" fill="none" stroke="#8a97ad" stroke-width="2.4"/><rect x="3.5" y="10" width="17" height="12" rx="2.5" fill="#d99a1e"/><rect x="3.5" y="10" width="17" height="9.5" rx="2.5" fill="#f4b63f"/><circle cx="12" cy="14.6" r="1.9" fill="#7a5209"/><path d="M11.1 15.5h1.8l.5 3.4h-2.8z" fill="#7a5209"/></svg>"##;
 const AUDIO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#7b5cc4"/><path d="M10 16.5V7.5l7-1.5v8.5" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.3" cy="16.5" r="2.1" fill="#ffffff"/><circle cx="15.3" cy="14.5" r="2.1" fill="#ffffff"/></svg>"##;
 const FOLDER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2.5 6A1.5 1.5 0 0 1 4 4.5h5.2l2 2H20A1.5 1.5 0 0 1 21.5 8v10A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18z" fill="#d99a1e"/><path d="M2.5 9A1.5 1.5 0 0 1 4 7.5h16A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18z" fill="#f4b63f"/></svg>"##;
 const UP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#e3edfb"/><path d="M12 17V7.5M7.5 11.5l4.5-4.5 4.5 4.5" fill="none" stroke="#1a62c9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -85,6 +90,7 @@ pub(crate) fn svg(icon: Icon) -> &'static str {
         Icon::Picture => PICTURE,
         Icon::EngineVideo => ENGINE_VIDEO,
         Icon::Convert => CONVERT,
+        Icon::Lock => LOCK,
     }
 }
 
@@ -92,7 +98,7 @@ static TEXTURES: Mutex<Option<HashMap<(Icon, u32), TextureHandle>>> = Mutex::new
 
 /// The icon `side` points wide, drawn for the screen's pixel density. Sizes are rounded to 4
 /// pixels: the thumbnail slider would otherwise make a texture for every step.
-fn texture(ctx: &egui::Context, icon: Icon, side: f32) -> TextureHandle {
+pub(crate) fn texture(ctx: &egui::Context, icon: Icon, side: f32) -> TextureHandle {
     let px = ((side * ctx.pixels_per_point() / 4.0).ceil() as u32 * 4).clamp(8, 1024);
     let mut cache = TEXTURES.lock().unwrap();
     let cache = cache.get_or_insert_with(HashMap::new);
@@ -210,7 +216,7 @@ pub enum Line {
     /// The star lit: the place is a bookmark, a click takes it away.
     StarFilled,
     Bookmark,
-    /// The tabs Look and Add-ons of the Options window.
+    /// The tabs Appearance and Add-ons of the Options window.
     Palette,
     Puzzle,
     /// Back and forward in the guide's history (Lucide's arrow-left and arrow-right).
@@ -238,6 +244,12 @@ pub enum Line {
     /// frame with its left strip filled, a frame with a small window out of its corner.
     Attach,
     Detach,
+    /// The strip of a PDF's page thumbnails shown and hidden (PDF36): ours, a frame with a strip
+    /// at its left holding two small pages.
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+    Pages,
+    /// The password typed shown or hidden, in the windows that ask one (`password_form`).
+    Eye,
 }
 
 macro_rules! lucide {
@@ -316,7 +328,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Star => lucide!("star").into(),
         Line::StarFilled => lucide!("star").replacen("fill=\"none\"", "fill=\"currentColor\"", 1).into(),
         Line::Bookmark => lucide!("bookmark").into(),
-        Line::Palette | Line::Puzzle => tab_svg(icon).into(),
+        Line::Palette | Line::Puzzle | Line::Eye => few_svg(icon).into(),
         Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
         Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull | Line::Subtitles | Line::SubtitlesOff | Line::AudioTrack => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
@@ -325,6 +337,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::HeadDot => format!(r#"{LINE}<path d="M3 12h13"/><circle cx="18" cy="12" r="3.5" fill="currentColor"/></svg>"#).into(),
         Line::Attach => format!(r#"{LINE}<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 5a2 2 0 0 1 2-2h4v18H5a2 2 0 0 1-2-2z" fill="currentColor"/></svg>"#).into(),
         Line::Detach => format!(r#"{LINE}<path d="M21 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5"/><rect x="13" y="13" width="9" height="8" rx="1.5" fill="currentColor"/></svg>"#).into(),
+        Line::Pages => format!(r#"{LINE}<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M10 3v18"/><rect x="5.5" y="6" width="2" height="4" rx="0.5" fill="currentColor" stroke-width="1"/><rect x="5.5" y="13" width="2" height="4" rx="0.5" fill="currentColor" stroke-width="1"/></svg>"#).into(),
         Line::Solid => own("M3 12h18"),
         Line::Dashed => own("M3 12h4M10 12h4M17 12h4"),
         // Dots wider than the line, or they look like specks.
@@ -332,9 +345,14 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// The icons that only the tabs of the Options window have (Look, Add-ons), Lucide's.
-fn tab_svg(icon: Line) -> &'static str {
-    if icon == Line::Palette { lucide!("palette") } else { lucide!("puzzle") }
+/// Lucide's icons of one window each: the tabs of the Options window (Appearance, Add-ons), the
+/// windows that ask a password (`password_form`).
+fn few_svg(icon: Line) -> &'static str {
+    match icon {
+        Line::Palette => lucide!("palette"),
+        Line::Puzzle => lucide!("puzzle"),
+        _ => lucide!("eye"),
+    }
 }
 
 /// The path of an arrow: back and forward (Lucide's arrow-left and arrow-right), to the front and
@@ -492,7 +510,7 @@ mod tests {
     #[test]
     fn line_icons_draw() {
         use Line::*;
-        for icon in [Up, Refresh, Info, Grid, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach] {
+        for icon in [Up, Refresh, Info, Grid, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages] {
             let img = render(&line_svg(icon).replace("currentColor", "#ff0000"), 24);
             let red = img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
             assert!(red > 10, "{icon:?}: {red} pixels");
@@ -509,6 +527,15 @@ mod tests {
             let img = render(&line_svg(Mark(stamp)).replace("currentColor", "#ff0000"), 24);
             assert!(img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{stamp:?}");
         }
+    }
+
+    /// The padlock of a PDF that asks a password (#425) is drawn: gold body, grey shackle.
+    #[test]
+    fn lock_draws() {
+        let img = render(svg(Icon::Lock), 48);
+        let gold = img.pixels.iter().filter(|p| p.a() > 200 && p.r() > 200 && p.g() > 130 && p.b() < 100).count();
+        let shackle = img.pixels.iter().filter(|p| p.a() > 200 && p.r() < 160 && p.b() > p.r()).count();
+        assert!(gold > 500 && shackle > 50, "gold {gold}, shackle {shackle}");
     }
 
     /// The lit star of a bookmark is the empty one filled: the same outline, far more ink.

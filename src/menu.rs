@@ -123,7 +123,8 @@ impl App {
         let drawing_off = self.drawings_off(drawing);
         entry(ui, act, drawing_off, item(starred(t("menu-export-drawings"), drawing != Some(false)), String::new()), Act::ExportDrawings(None));
         entry(ui, act, self.compare_off(&files), item(t("menu-compare"), String::new()), Act::Compare);
-        partial_note(ui, [model, drawing, saved].contains(&Some(false)), &self.i18n);
+        let printed = self.print_item(ui, act);
+        partial_note(ui, [model, drawing, saved, printed].contains(&Some(false)), &self.i18n);
         ui.separator();
         self.restore_item(ui, act);
         entry(ui, act, self.rename_off(), item(t("menu-rename"), "F2".into()), Act::Rename(None));
@@ -133,12 +134,28 @@ impl App {
         entry(ui, act, None, item(t("menu-quit"), String::new()), Act::Quit);
     }
 
+    /// File > Print… (#385), with how it fits the files chosen ("*"); nothing without printing.
+    #[cfg(feature = "print")]
+    fn print_item(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) -> Option<bool> {
+        let fit = self.print_fit();
+        let label = starred(self.i18n.t("menu-print"), fit != Some(false));
+        entry(ui, act, self.print_off(), item(label, self.i18n.t("key-print")), Act::Print);
+        fit
+    }
+
+    #[cfg(not(feature = "print"))]
+    fn print_item(&self, _ui: &mut egui::Ui, _act: &Cell<Option<Act>>) -> Option<bool> {
+        None
+    }
+
     fn edit_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
         entry(ui, act, self.undo_files_off(), self.undo_files_item(), Act::UndoFiles);
         ui.separator();
         entry(ui, act, self.clip_off(), item(t("menu-cut"), t("key-cut")), Act::Cut(None));
-        entry(ui, act, self.clip_off(), item(t("menu-copy"), t("key-copy")), Act::Copy(None));
+        for (label, keys, off, a) in self.copy_entries() {
+            entry(ui, act, off, item(label, keys), a);
+        }
         entry(ui, act, self.paste_off(), item(t("menu-paste"), t("key-paste")), Act::Paste(None));
         // #384: out of the copy, the selected ones or everything (Esc in the grid).
         entry(ui, act, self.take_out_chosen_off(), item(self.clip_text("menu-take-out-chosen", &[]), t("key-take-out-chosen")), Act::TakeOutChosen(None));
@@ -177,6 +194,24 @@ impl App {
         partial_note(ui, fit == Some(false), &self.i18n);
     }
 
+    /// The View menu's entries of the first and the last (label, keys, what they do): First and
+    /// Last, with Home and End. On a PDF in the viewer, as its keys (PDF35, choice 6; the names
+    /// Piero's of 7/12): its first and last page with Home and End, then the first and last file
+    /// with Ctrl + Home and Ctrl + End.
+    pub(crate) fn first_last_items(&self) -> Vec<(&'static str, &'static str, Act)> {
+        #[cfg(feature = "pdf")]
+        if self.pdf_open().is_some() {
+            use crate::pdf_column::Move;
+            return vec![
+                ("menu-first-page", "key-home", Act::Page(Move::First)),
+                ("menu-last-page", "key-end", Act::Page(Move::Last)),
+                ("menu-first-file", "key-ctrl-home", Act::Go(Go::First)),
+                ("menu-last-file", "key-ctrl-end", Act::Go(Go::Last)),
+            ];
+        }
+        vec![("menu-first", "key-home", Act::Go(Go::First)), ("menu-last", "key-end", Act::Go(Go::Last))]
+    }
+
     fn view_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
         let viewing = self.viewing.is_some();
@@ -191,8 +226,9 @@ impl App {
         // Moving around (once a menu of its own, "Go", with only these).
         entry(ui, act, self.go_off(), item(t("menu-next"), "→".into()), Act::Go(Go::Next));
         entry(ui, act, self.go_off(), item(t("menu-prev"), "←".into()), Act::Go(Go::Prev));
-        entry(ui, act, self.go_off(), item(t("menu-first"), t("key-home")), Act::Go(Go::First));
-        entry(ui, act, self.go_off(), item(t("menu-last"), t("key-end")), Act::Go(Go::Last));
+        for (label, keys, a) in self.first_last_items() {
+            entry(ui, act, self.go_off(), item(t(label), t(keys)), a);
+        }
         entry(ui, act, self.parent_off(), item(t("menu-parent"), t("key-backspace")), Act::Up);
         ui.separator();
         entry(ui, act, None, item(t("menu-refresh"), "F5".into()), Act::Refresh);
@@ -213,9 +249,23 @@ impl App {
         });
         // #350: only the names that match, as Ctrl+I in Dolphin and Gwenview.
         entry(ui, act, self.grid_off(), item(t("menu-filter"), t("key-filter")), Act::Filter);
-        // A CAD drawing in the viewer: its layers panel.
-        let tick = if self.cad_layers_shown() { "✔ " } else { "" };
-        entry(ui, act, self.cad_layers_off(), item(format!("{tick}{}", t("menu-layers")), t("key-layers")), Act::Layers);
+        // A CAD drawing or a PDF with layers (PDF38) in the viewer: its layers panel.
+        #[cfg(feature = "pdf")]
+        let pdf = self.pdf_layers().is_some().then(|| self.pdf_layers_shown());
+        #[cfg(not(feature = "pdf"))]
+        let pdf: Option<bool> = None;
+        let (shown, off, name) = match pdf {
+            Some(shown) => (shown, None, "menu-layers-pdf"),
+            None => (self.cad_layers_shown(), self.cad_layers_off(), "menu-layers"),
+        };
+        let tick = if shown { "✔ " } else { "" };
+        entry(ui, act, off, item(format!("{tick}{}", t(name)), t("key-layers")), Act::Layers);
+        // A PDF of more than one page in the viewer: its strip of thumbnails (PDF36), as F9.
+        #[cfg(feature = "pdf")]
+        if self.pdf_strip_offered() {
+            let tick = if self.settings.pdf_strip { "✔ " } else { "" };
+            entry(ui, act, None, item(format!("{tick}{}", t("menu-pdf-strip")), "F9".into()), Act::PdfStrip);
+        }
         let tick = if self.model.measure.on && self.measure_off().is_none() { "✔ " } else { "" };
         entry(ui, act, self.measure_off(), item(format!("{tick}{}", t("menu-measure")), "M".into()), Act::Measure);
         ui.add_enabled_ui(!viewing, |ui| {
@@ -308,7 +358,8 @@ impl App {
     pub(crate) fn status_bar(&self, ui: &mut egui::Ui) -> Option<Act> {
         ui.visuals_mut().override_text_color = Some(Color32::WHITE);
         // A stalled phone never sends the listing: the warning is all the bar has then.
-        let Some(Ok(l)) = self.listings.get(&self.dir) else {
+        // Not the counts of a listing the grid does not show (`list_hidden`).
+        let Some(l) = self.shown_listing() else {
             ui.horizontal(|ui| self.phone_waiting(ui));
             return None;
         };
@@ -472,7 +523,7 @@ mod tests {
         for lang in ["en", "it"] {
             let i18n = crate::i18n::I18n::new(lang);
             let line = i18n.t_args("status-phone-stalled", &[("s", "15")]);
-            let (unplug, wait) = if lang == "en" { ("unplug the cable and plug it in again", "or wait") } else { ("stacca e ricollega il cavo", "oppure aspetta") };
+            let (unplug, wait) = if lang == "en" { ("unplug the cable and plug it in again", "or wait") } else { ("scollega e ricollega il cavo", "oppure aspetta") };
             assert!(line.contains(unplug) && line.ends_with(wait), "{lang}: {line}");
             let mut width = 0.0;
             crate::addons_ui::tests::frame(&ctx, Vec::new(), &mut |ui: &mut eframe::egui::Ui| {

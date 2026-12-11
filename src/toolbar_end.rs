@@ -135,6 +135,7 @@ impl App {
         // (an address that does not open left the viewer on it).
         if response.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
             let address = crate::navigation::typed_address(&self.address);
+            self.choose_share(&address);
             self.open_source(ctx, &address);
         }
         if width.is_none() {

@@ -123,6 +123,20 @@ fn kind_combo(ui: &mut egui::Ui, size: &mut Size, i: usize, i18n: &I18n) {
 mod tests {
     use super::*;
 
+    /// The guide (Options, Resize) names the buttons under the sizes with their words, in every
+    /// language (audit 8/12 G8.6).
+    #[test]
+    fn guide_names_the_buttons() {
+        for (code, _) in crate::i18n::languages() {
+            let i18n = I18n::new(code);
+            let page = crate::help::PAGES.iter().find(|p| p.0 == code && p.1 == "options").map(|p| p.2).unwrap_or_default();
+            for id in ["opt-resize-add", "opt-resize-reset"] {
+                let label = format!("**{}**", i18n.t(id));
+                assert!(page.contains(&label), "{code}: the guide does not name {label}");
+            }
+        }
+    }
+
     /// Every kind is said in words in both languages, and the menu shows the name with it.
     #[test]
     fn presets_in_words() {
@@ -138,7 +152,7 @@ mod tests {
         assert_eq!(first.iter().map(|p| p.label(&en)).collect::<Vec<_>>(), ["Small (long side 1280 px)", "Medium (long side 1920 px)", "Large (long side 2560 px)", "Half (50%)"]);
         let it = I18n::new("it");
         assert_eq!(defaults(&it)[1].label(&it), "Media (lato lungo 1920 px)");
-        assert_eq!(defaults(&it)[3].label(&it), "Metà (50 %)");
+        assert_eq!(defaults(&it)[3].label(&it), "Metà (50%)");
         assert_eq!(Preset { name: " ".into(), size: Size::Crop(800, 600) }.label(&en), "exactly 800 × 600 px, cropped");
     }
 

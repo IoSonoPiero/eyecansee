@@ -706,8 +706,7 @@ mod tests {
                 }
                 h.key(Key::ArrowDown);
                 h.frame(Vec::new());
-                let letters = open_letters(&h.ctx);
-                unique(&letters, &format!("{lang}, menu {menu}"));
+                unique(&open_letters(&h.ctx), &format!("{lang}, menu {menu}"));
                 in_its_menu(&h, name);
                 if menu == 3 {
                     // View: its three submenus, each opened with its letter.
@@ -748,7 +747,7 @@ mod tests {
     #[track_caller]
     fn unique(letters: &[Option<char>], what: &str) {
         assert!(!letters.is_empty(), "{what}: no entries drawn");
-        assert!(letters.iter().all(Option::is_some), "{what}: an entry without a letter: {letters:?}");
+        assert!(letters.iter().all(Option::is_some), "{what}: entries without a letter: {letters:?}");
         let mut seen: Vec<char> = letters.iter().flatten().map(char::to_ascii_uppercase).collect();
         seen.sort_unstable();
         let n = seen.len();

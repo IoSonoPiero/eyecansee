@@ -73,11 +73,18 @@
   <h2>Scarica</h2>
   <div class="get">
     <div class="way" id="windows">
-      <div class="who"><h3>Windows</h3><p>Microsoft Store, installer o zip</p></div>
+      <div class="who"><h3>Windows</h3><p>Microsoft Store, installer, zip, Scoop o Chocolatey</p></div>
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="../img/store-badge-it-light.svg" media="(prefers-color-scheme: dark)"><img src="../img/store-badge-it.svg" width="176" height="48" alt="Scarica da Microsoft Store"></picture></a>
         <p>La strada consigliata: il pacchetto è firmato da Microsoft, quindi Windows non mostra l'avviso di SmartScreen, e lo Store lo tiene aggiornato.</p>
         <p>In alternativa, dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>, l'installer (<code>-setup.exe</code>, senza diritti di amministratore) o lo zip da estrarre dove vuoi; entrambi si aggiornano da soli. La prima volta Windows può avvisarti: fai clic su <b>Ulteriori informazioni</b>, poi su <b>Esegui comunque</b>.</p>
+        <p>Con <a href="https://scoop.sh">Scoop</a>:</p>
+<pre><code>scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
+scoop install iosonopiero/eyecansee</code></pre>
+        <p><code>scoop update eyecansee</code> lo aggiorna.</p>
+        <p>Con <a href="https://community.chocolatey.org/packages/eyecansee">Chocolatey</a>, da un terminale aperto come amministratore:</p>
+<pre><code>choco install eyecansee</code></pre>
+        <p><code>choco upgrade eyecansee</code> lo aggiorna.</p>
       </div>
     </div>
     <div class="way" id="flatpak">
@@ -184,6 +191,7 @@ sudo dnf install eyecansee</code></pre>
     <li>Un salvataggio o una copia che non riesce, per esempio col disco pieno, è fatto per non lasciare file scritti a metà: il file che si sta sostituendo resta com'era finché quello nuovo non è completo.</li>
     <li>Gratuito e open source, licenza <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>, senza garanzia: tieni una copia delle tue foto.</li>
     <li>Niente pubblicità, nessun account, e l'app non raccoglie dati; il sito conta le visite senza cookie: vedi l'<a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">informativa sulla privacy</a> (in inglese).</li>
+    <li>Prima di ogni versione in calendario agenti AI controllano il codice area per area, sicurezza compresa, e più di 2.500 test automatici girano a ogni modifica: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/SECURITY.md">come viene controllato il codice</a> (in inglese).</li>
     <li>Non faccio più il programmatore: ho scritto EyeCanSee con l'aiuto di <a href="https://claude.com/claude-code">Claude Code</a>, e provo ogni funzione sui miei computer e dispositivi prima di inserirla.</li>
   </ul>
 </section>

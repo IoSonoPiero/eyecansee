@@ -244,7 +244,7 @@ mod tests {
             h.frame(Vec::new());
         }
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < std::time::Duration::from_secs(4), "Options > Video open in {:?}", start.elapsed());
+        assert!(start.elapsed() < crate::test_wait::limit(4), "Options > Video open in {:?}", start.elapsed());
         assert!(h.visible(&h.app.i18n.t("opt-engine")), "the page is not shown");
         let line = h.app.i18n.t_args("opt-engine-ffmpeg", &[("what", "")]);
         assert!(!h.painted.iter().any(|(t, _)| t.starts_with(line.trim_end())), "the FFmpeg line before FFmpeg was known");

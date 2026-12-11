@@ -46,8 +46,35 @@ pub(super) fn bad_name(op: &Operator, path: &str) -> bool {
     op.info().scheme() == "fs" && path.contains(char::REPLACEMENT_CHARACTER)
 }
 
-/// One item of a local folder: path (folders end in "/"), name, folder or not, size, date.
-type LocalItem = (String, String, bool, u64, String);
+/// One item of a local folder: path (folders end in "/"), name, folder or not, size, date, hidden
+/// (Windows' attribute, `hidden`).
+type LocalItem = (String, String, bool, u64, String, bool);
+
+/// The data of an entry of a local folder (size, date, folder or not), asked once: `own` is what
+/// came with the listing (on Windows no call to the disk, or to the share over the network; on
+/// Linux one `lstat`), `follow` reads what a link points to, for links only.
+fn entry_data(own: std::fs::Metadata, follow: impl FnOnce() -> std::io::Result<std::fs::Metadata>) -> std::io::Result<std::fs::Metadata> {
+    if own.file_type().is_symlink() { follow() } else { Ok(own) }
+}
+
+/// Whether an entry of a local folder whose data cannot be read (`e`) fails the whole listing:
+/// on a share of the network (`network`, asked only then), unless it is gone meanwhile or not
+/// allowed (a share of a Windows disk has "System Volume Information"). A share that dropped
+/// halfway through the reading left those entries out, and the files vanished from the grid,
+/// read as there (check of 9/12 D3); failed, the listing keeps the grid (`App::network_listed`).
+/// Elsewhere such an entry is left out, as before.
+fn fails_listing(e: &std::io::Error, network: impl FnOnce() -> bool) -> bool {
+    !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) && network()
+}
+
+/// Whether a link of a local folder is shown as a folder without being followed: it leads to a
+/// share of the network (`there`, read from the mount table and the links of this computer, never
+/// the share) and the folder listed is not on one (`here`). Following it asked the share, and one
+/// that did not answer held the listing of the folder until gvfs gave up, ~40 s (P92, Piero 10/12).
+/// Not on Windows, where links to shares are rare and `on_network` asks the system.
+fn link_to_share(is_link: bool, here: impl FnOnce() -> bool, there: impl FnOnce() -> bool) -> bool {
+    cfg!(not(windows)) && is_link && !here() && there()
+}
 
 /// Everything in a local folder, hidden items too, read without OpenDAL's lister: OpenDAL 0.59.5
 /// gives a link to a folder the mode of a folder but a path without "/", and debug builds panic on
@@ -55,34 +82,65 @@ type LocalItem = (String, String, bool, u64, String);
 /// (or to itself) is left out, as OpenDAL did. A folder that is missing or not a folder is empty,
 /// unless its own name cannot be read (`bad_name`).
 pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalItem>, Error> {
+    Ok(local_entries(op, dir).await?.unwrap_or_default())
+}
+
+/// `local_items`, `None` for a folder that is missing or not a folder.
+async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>>, Error> {
     let (full, dir, bad) = (local_path(op, dir), dir.to_string(), bad_name(op, dir));
     let io = |e: std::io::Error| (if e.kind() == std::io::ErrorKind::NotFound { NOT_FOUND } else { "error-detail" }, e.to_string());
     tokio::task::spawn_blocking(move || {
         let entries = match std::fs::read_dir(&full) {
             Err(e) if bad && e.kind() == std::io::ErrorKind::NotFound => return Err((BAD_NAME, name(&dir).to_string())),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(Vec::new()),
+            // Windows says a share out of reach "not found" (ERROR_BAD_NETPATH, 53): no folder
+            // missing, an error that says it (P96W, 10/12 evening: the grid of a NAS switched off
+            // stayed, its folder read as missing every 5 s).
+            Err(e) if missing(&e, cfg!(windows)) => return Ok(None),
             r => r.map_err(io)?,
         };
-        let mut items = Vec::new();
+        let (mut items, mut network) = (Vec::new(), None);
         for e in entries {
             let e = e.map_err(io)?;
-            let Ok(m) = std::fs::metadata(e.path()) else { continue };
+            let own = match e.metadata() {
+                Ok(own) => own,
+                Err(e) if fails_listing(&e, || *network.get_or_insert_with(|| crate::devices::on_network(&full))) => return Err(io(e)),
+                Err(_) => continue,
+            };
+            let hidden = hidden(&own);
+            let here = || *network.get_or_insert_with(|| crate::devices::on_network(&full));
+            let (is_dir, size, modified) = if link_to_share(own.file_type().is_symlink(), here, || crate::devices::on_network(&e.path())) {
+                // ponytail: a link to a single file on a share shows as a folder too; opening it says so.
+                (true, 0, own.modified())
+            } else {
+                let Ok(m) = entry_data(own, || std::fs::metadata(e.path())) else { continue };
+                (m.is_dir(), if m.is_file() { m.len() } else { 0 }, m.modified())
+            };
             let name = e.file_name().to_string_lossy().into_owned();
-            let path = format!("{dir}{name}{}", if m.is_dir() { "/" } else { "" });
-            let modified = m.modified().ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
-            items.push((path, name, m.is_dir(), if m.is_file() { m.len() } else { 0 }, modified.unwrap_or_default()));
+            let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
+            let modified = modified.ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
+            items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden));
         }
-        Ok(items)
+        Ok(Some(items))
     })
     .await
     .map_err(|e| ("error-detail", e.to_string()))?
 }
 
+/// A folder `read_dir` did not find (`e`) missing, or not a folder; not when the error says the
+/// share out of reach (`fault::unreached`, by the codes of `windows` or not).
+fn missing(e: &std::io::Error, windows: bool) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) && !crate::fault::unreached(windows, &e.to_string())
+}
+
 /// Subfolders (without hidden ones) and images of `dir`, sorted by name.
 pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
+    if op.info().scheme() == "fs" {
+        super::share_server::note(&local_path(op, dir));
+    }
+    let Some(items) = local_entries(op, dir).await? else { return Ok(Listing { missing: true, ..Default::default() }) };
     let mut listing = Listing::default();
-    for (path, name, is_dir, size, modified) in local_items(op, dir).await? {
-        let shown = !hidden(op, &path) && !crate::batch::writing(&local_path(op, &path));
+    for (path, name, is_dir, size, modified, hidden) in items {
+        let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
         listing.add(path, &name, is_dir, size, modified, shown);
     }
     listing.sort();
@@ -173,25 +231,58 @@ fn set_created(path: &Path, t: std::time::SystemTime) -> std::io::Result<()> {
 
 /// On Windows, local files with the "hidden" attribute, which File Explorer does not show. Among
 /// them the compatibility junctions such as `Documents\My Pictures`, which deny listing to everyone.
+/// `own`: the entry's own data, a link not followed, as it comes with the listing.
 #[cfg(windows)]
-fn hidden(op: &Operator, path: &str) -> bool {
+fn hidden(own: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    op.info().scheme() == "fs"
-        && std::fs::symlink_metadata(Path::new(&op.info().root()).join(path.trim_end_matches('/')))
-            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+    own.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
 #[cfg(not(windows))]
-fn hidden(_: &Operator, _: &str) -> bool {
+fn hidden(_: &std::fs::Metadata) -> bool {
     false
 }
 
 #[cfg(test)]
 mod tests {
+    /// P96W (10/12 evening): Windows' "not found" for a share out of reach (53, and as `io` gives
+    /// it, kind NotFound) is no folder missing; a folder gone is.
+    #[test]
+    fn a_share_out_of_reach_is_no_folder_missing() {
+        let off = std::io::Error::new(std::io::ErrorKind::NotFound, "Impossibile trovare il percorso di rete. (os error 53)");
+        assert!(!super::missing(&off, true), "out of reach taken for missing");
+        let gone = std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory (os error 2)");
+        assert!(super::missing(&gone, true) && super::missing(&gone, false));
+        assert!(super::missing(&off, false), "on Linux 53 is another error");
+    }
+
     use super::*;
     use crate::source::Store;
     use opendal::services;
+
+    /// Check of 9/12 D3: an entry whose data cannot be read on a share of the network fails the
+    /// listing; gone meanwhile or not allowed, or on this computer, it is left out.
+    #[test]
+    fn an_entry_unreadable_on_a_network_share_fails_the_listing() {
+        use std::io::{Error, ErrorKind};
+        assert!(super::fails_listing(&Error::from(ErrorKind::TimedOut), || true), "on a share");
+        #[cfg(unix)]
+        assert!(super::fails_listing(&Error::from_raw_os_error(5), || true), "EIO on a share");
+        assert!(!super::fails_listing(&Error::from(ErrorKind::TimedOut), || false), "on this computer");
+        assert!(!super::fails_listing(&Error::from(ErrorKind::NotFound), || panic!("asked")), "gone meanwhile");
+        assert!(!super::fails_listing(&Error::from(ErrorKind::PermissionDenied), || panic!("asked")), "not allowed");
+    }
+
+    /// P92 (Piero, 10/12): a link of a folder of this computer to a share of the network is not
+    /// followed, or a share that did not answer held the listing of the folder ~40 s.
+    #[test]
+    fn a_link_to_a_share_not_followed() {
+        assert_eq!(super::link_to_share(true, || false, || true), cfg!(not(windows)), "this computer → a share");
+        assert!(!super::link_to_share(true, || false, || false), "a link to this computer");
+        assert!(!super::link_to_share(true, || true, || true), "a link inside a share, followed as before");
+        assert!(!super::link_to_share(false, || panic!("asked"), || panic!("asked")), "not a link");
+    }
 
     /// A file a conversion is writing is left out of the listing until it is closed, however its
     /// path is written (OpenDAL canonicalizes the root: on Windows `\\?\` and long names, while the
@@ -260,6 +351,64 @@ mod tests {
         assert!(top.join("folder").join(TRASH_DIR).join("inner").symlink_metadata().unwrap().is_symlink());
         assert!(top.join("real/a.jpg").exists() && top.join("real/sub/b.jpg").exists());
         std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// What makes coming back to a folder of a NAS slow on Windows (9/12: 109 files in 7.8 s): each
+    /// entry was read again from the disk, over the network, for its data and once more for its
+    /// "hidden" attribute. Now the data that comes with the listing is used, and only a link is
+    /// followed, as before. Here with the entries of a real folder (on Linux `own` is an `lstat`).
+    #[test]
+    fn each_entry_asked_once_links_followed() {
+        let top = std::env::temp_dir().join(format!("eyecansee-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("sub")).unwrap();
+        std::fs::write(top.join("a.jpg"), b"abc").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.jpg", top.join("link.jpg")).unwrap();
+        let mut seen = Vec::new();
+        for e in std::fs::read_dir(&top).unwrap().map(Result::unwrap) {
+            let mut followed = false;
+            let m = entry_data(e.metadata().unwrap(), || {
+                followed = true;
+                std::fs::metadata(e.path())
+            })
+            .unwrap();
+            seen.push((e.file_name().to_string_lossy().into_owned(), followed, m.is_dir(), m.len()));
+        }
+        seen.sort();
+        // The link only where it was made: a `mut` changed under `cfg(unix)` alone was an unused
+        // one for Windows' clippy (winvm, 9/12).
+        let link = cfg!(unix).then(|| ("link.jpg".to_string(), true, false, 3));
+        let sub = ("sub".to_string(), false, true, seen.iter().find(|s| s.0 == "sub").map_or(0, |s| s.3));
+        let want: Vec<_> = [Some(("a.jpg".to_string(), false, false, 3)), link, Some(sub)].into_iter().flatten().collect();
+        assert_eq!(seen, want, "(name, followed, folder, size)");
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// The time to read a folder again, as on coming back to it: 5 readings of
+    /// `EYECANSEE_LIST_DIR` (on Windows a folder of the NAS, `\\server\share\folder`), or of a
+    /// temporary folder of 109 small files. Measure before and after a change to the listing:
+    /// `cargo test listing_time_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measure, with a folder of the user's"]
+    fn listing_time_live() {
+        let given = std::env::var("EYECANSEE_LIST_DIR").ok();
+        let made = std::env::temp_dir().join(format!("eyecansee-listing-time-{}", std::process::id()));
+        if given.is_none() {
+            std::fs::create_dir_all(&made).unwrap();
+            for i in 0..109 {
+                std::fs::write(made.join(format!("photo-{i:03}.jpg")), b"not really a photo").unwrap();
+            }
+        }
+        let place = given.unwrap_or_else(|| made.to_string_lossy().into_owned());
+        let s = crate::source::open(&place).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for round in 1..=5 {
+            let at = std::time::Instant::now();
+            let l = rt.block_on(s.op.list(&s.dir)).unwrap();
+            eprintln!("listing {round}: {} folders, {} files in {:.1} ms", l.dirs.len(), l.files.len(), at.elapsed().as_secs_f64() * 1000.0);
+        }
+        let _ = std::fs::remove_dir_all(&made);
     }
 
     /// The modification date set on a read-only file too (a copy of one: the paste gives it the

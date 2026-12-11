@@ -5,6 +5,8 @@
 //! nothing left, so the file manager does not paste those files either. And a copy that the clipboard no longer holds
 //! (something copied in another program since) goes, marks and all, when the clipboard is read.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, Key};
 
 use crate::App;
@@ -39,12 +41,14 @@ pub(crate) fn holds(clip: Option<&Clip>, base: &str, path: &str) -> bool {
 /// The right-click menu of `clicked`, an item of the grid of the place `base`, with `chosen` the
 /// items its actions work on (`App::chosen`): whether "Take this file out" is there (it has the
 /// mark), and the number for "Take the N selected out" (more than one of `chosen` with the mark,
-/// not the whole copy: the ✕ and Esc do that).
+/// also the whole copy: the two items always one under the other, Piero 9/12).
 pub(crate) fn menu_counts(clip: Option<&Clip>, base: &str, clicked: &str, chosen: &[String]) -> (bool, Option<usize>) {
-    let Some(c) = clip.filter(|c| c.base == base) else { return (false, None) };
+    if clip.is_none_or(|c| c.base != base) {
+        return (false, None);
+    }
     let this = holds(clip, base, clicked);
     let n = chosen.iter().filter(|p| holds(clip, base, p)).count();
-    (this, (this && n > 1 && n < c.paths.len()).then_some(n))
+    (this, (this && n > 1).then_some(n))
 }
 
 /// Why taking out of the copy is off (Fluent id): in the viewer, nothing copied, a paste or an undo
@@ -63,13 +67,44 @@ pub(crate) fn take_out_id(viewing: bool, copied: bool, busy: bool, chosen: Optio
 /// The clipboard read by egui (Ctrl+V, or Paste chosen in a menu) no longer holds the copy of
 /// `copied`: some text that is not its lines, or an image (egui gives one only when there is no
 /// text). An empty clipboard gives no event, so it is not seen.
-pub(crate) fn stale(copied: &str, events: &[egui::Event]) -> bool {
+pub(crate) fn stale(copied: &str, events: &[egui::Event], own: Option<u64>) -> bool {
     events.iter().any(|e| match e {
         egui::Event::Paste(text) => !transfer::on_clipboard(copied, text),
-        egui::Event::PasteImage(_) => true,
+        egui::Event::PasteImage(_) => !own_image(own, e),
         _ => false,
     })
 }
+
+/// #430 (Piero, 9/12): EyeCanSee remembers its copy or cut of files by itself, and copying the
+/// viewer's image does not end it, though the image takes the place of the copy's text on the
+/// clipboard. A paste that gives back that image (`own`, the fingerprint of the last one put,
+/// `copy_image::put`) is not another program's copy: Ctrl + V and Paste still paste the files,
+/// and their marks stay. Something copied in another program since (text, another image) ends the
+/// copy as before. The one place where the two copies meet.
+pub(crate) fn own_image(own: Option<u64>, event: &egui::Event) -> bool {
+    match event {
+        egui::Event::PasteImage(image) => own.is_some_and(|own| own == crate::copy_image::fingerprint_pasted(image)),
+        _ => false,
+    }
+}
+
+/// The folder of "Paste into this folder" (`paste_to`, asked at its instant) when a paste came
+/// (`pasting`), however late: eframe reads the clipboard on the window's thread before the frame,
+/// seconds for a large image (#430, C1), and that wait is no reason to paste into the folder open.
+/// With no paste, the folder waits up to `PASTE_WAIT` (`None` then: nothing on the clipboard to
+/// read), so a later Ctrl+V goes where it is.
+pub(crate) fn paste_target(paste_to: &mut Option<(String, Instant)>, pasting: bool, now: Instant) -> Option<String> {
+    if pasting {
+        return paste_to.take().map(|(dir, _)| dir);
+    }
+    if paste_to.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) > PASTE_WAIT) {
+        *paste_to = None;
+    }
+    None
+}
+
+/// How long "Paste into this folder" waits for the clipboard's read with nothing read.
+pub(crate) const PASTE_WAIT: Duration = Duration::from_secs(1);
 
 /// A rewrite of the clipboard waiting for it to be read (`ask_to_rewrite`): the copy's text there
 /// (`old`), what it gets if it still holds that (`new`: the items left, empty for none), and when.
@@ -100,7 +135,7 @@ fn ask_to_rewrite(ctx: &egui::Context, old: String, new: String) {
 /// Ctrl+V), it gets the items left, or is emptied; otherwise (another program's copy since) it stays
 /// as it is, and the text of the items left is given back: the copy with that text goes (as
 /// `forget_stale_clip`). Nothing read within a second (an empty clipboard sends nothing): forgotten.
-fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) -> Option<String> {
+fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput, own: Option<u64>) -> Option<String> {
     let w = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id()))?;
     let read = raw.events.iter().position(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
     if read.is_none() && w.at.elapsed() < std::time::Duration::from_secs(1) {
@@ -113,6 +148,8 @@ fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput) -> Option<St
             ctx.copy_text(w.new);
             None
         }
+        // The viewer's image (#430): left there, the copy stays.
+        Some(e) if own_image(own, &e) => None,
         Some(_) => Some(w.new),
         None => None,
     }
@@ -180,7 +217,12 @@ impl App {
         let Some(clip) = &self.clip else { return };
         log!("take out of the {}: {} of {}", if clip.cut { "cut" } else { "copy" }, paths.len(), clip.paths.len());
         let left = without(clip, paths, |p| self.display(p));
-        ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
+        // The viewer's image on the clipboard (#430): no copy's text there to write again.
+        if self.own_image_held() {
+            log!("take out: the viewer's image still on the clipboard, left as it is");
+        } else {
+            ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
+        }
         self.clip = left;
     }
 
@@ -199,7 +241,11 @@ impl App {
         let Some(clip) = self.clip.take() else { return };
         let n = clip.paths.len().to_string();
         log!("take everything out of the {}: {n}", if clip.cut { "cut" } else { "copy" });
-        ask_to_rewrite(ctx, clip.text, String::new());
+        if self.own_image_held() {
+            log!("take out: the viewer's image still on the clipboard, left as it is");
+        } else {
+            ask_to_rewrite(ctx, clip.text, String::new());
+        }
         let cut = if clip.cut { "yes" } else { "no" };
         self.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
         self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
@@ -240,7 +286,7 @@ impl App {
     /// goes, as below: Ctrl+V would not paste it (audit 6/12, F.3). Only that copy: not one made
     /// since.
     pub(crate) fn clipboard_read_for_take_out(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(left) = rewrite_clipboard(ctx, raw)
+        if let Some(left) = rewrite_clipboard(ctx, raw, self.copy_image.own)
             && self.clip.as_ref().is_some_and(|c| c.text == left)
         {
             log!("the clipboard holds something else: the copy left goes");
@@ -252,7 +298,7 @@ impl App {
     /// in another program): Ctrl+V would not paste these items, so the copy goes, and its marks.
     /// Read only when egui reads it: nothing asks the clipboard over and over.
     pub(crate) fn forget_stale_clip(&mut self, events: &[egui::Event]) {
-        if self.clip.as_ref().is_some_and(|c| stale(&c.text, events)) {
+        if self.clip.as_ref().is_some_and(|c| stale(&c.text, events, self.copy_image.own)) {
             log!("the clipboard holds something else: the copy goes");
             self.clip = None;
         }

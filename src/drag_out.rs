@@ -4,13 +4,13 @@
 //! items go on as a drag of the system, and the drag inside is over. Always a copy (Piero, 1/12).
 //! Only items of this computer (`Store::local_file`: its disks, and what the desktop mounts with
 //! gvfs), folders too; from a phone connected directly or a server nothing goes out, and the
-//! status bar says to copy them to the computer first. For now only on Linux with Wayland
-//! (`wayland.rs`); on X11 and Windows nothing happens outside the window, as before.
+//! status bar says to copy them to the computer first. On Linux with Wayland (`wayland.rs`) and on
+//! Windows (`ole.rs`); on X11 nothing happens outside the window, as before.
 //!
-//! Brought back over the window, the system's drag is ours again, as in GNOME Files and Dolphin:
-//! the window takes the offer of its own source, and the compositor's positions and drop lead the
-//! drag of #362 (frames, label, springs, scrolling, the drop a `paste_dropped`); out again, it is
-//! still the system's. During it the keyboard is the compositor's (Esc cancels the drag there): Ctrl
+//! On Wayland, brought back over the window, the system's drag is ours again, as in GNOME Files
+//! and Dolphin: the window takes the offer of its own source, and the compositor's positions and
+//! drop lead the drag of #362 (frames, label, springs, scrolling, the drop a `paste_dropped`); out
+//! again, it is still the system's. During it the keyboard is the compositor's (Esc cancels the drag there): Ctrl
 //! and Shift are read when the window has the keyboard back after the drop (winit says the keys held
 //! on `wl_keyboard.enter`), waiting at most `KEYS_WAIT`.
 
@@ -22,8 +22,14 @@ use crate::App;
 use crate::drag::Drag;
 use crate::source::Store;
 
+#[cfg(windows)]
+mod ole;
 #[cfg(target_os = "linux")]
 mod wayland;
+
+/// The image copied in the viewer offered on the clipboard on Wayland (#430).
+#[cfg(target_os = "linux")]
+pub(crate) use wayland::clip as wayland_clip;
 
 /// The format the other programs read: the `file://` addresses of the items.
 #[cfg(target_os = "linux")]
@@ -119,6 +125,44 @@ fn uri_list(files: &[PathBuf]) -> String {
     s
 }
 
+/// `path` as Windows programs read it in `CF_HDROP`: backslashes, and no `\\?\` in front
+/// (`Store::local_file` gives it; File Explorer copied without it, 2/12), a network share's
+/// `\\?\UNC\` back to `\\` (`source::shown_path`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn hdrop_path(path: &str) -> String {
+    crate::source::shown_path(&path.replace('/', "\\")).into_owned()
+}
+
+/// The `CF_HDROP` block of `paths`: a `DROPFILES` (where the list starts, no point, wide
+/// characters), then each path in UTF-16 with its zero, and one more zero at the end.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
+    // pFiles (u32), pt (two i32), fNC and fWide (BOOL, i32 each).
+    const HEAD: u32 = 20;
+    let mut b = Vec::new();
+    for v in [HEAD, 0, 0, 0, 1] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    for p in paths {
+        for u in p.encode_utf16().chain([0]) {
+            b.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    b.extend_from_slice(&[0, 0]);
+    b
+}
+
+/// Pixels of 32 bits (blue, green, red, alpha) made opaque when every alpha is 0: Windows gives
+/// photo thumbnails so, and beside the pointer they would not show (#382).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn opaque_without_alpha(pixels: &mut [u8]) {
+    if pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p[3] = 255;
+        }
+    }
+}
+
 /// For egui, once the system took the drag: the left button let go at `pos` (the system took
 /// the real release; without it egui thinks the button held until the next click, 1/12 P1),
 /// then the pointer gone, as it is out of the window.
@@ -130,6 +174,8 @@ pub(crate) fn release_events(pos: Pos2) -> [Event; 2] {
 pub(crate) fn bind(ctx: &egui::Context, frame: &eframe::Frame) {
     #[cfg(target_os = "linux")]
     wayland::bind(ctx, frame);
+    #[cfg(windows)]
+    ole::bind();
     #[cfg(not(target_os = "linux"))]
     let _ = (ctx, frame);
 }
@@ -262,17 +308,33 @@ fn system_back() -> Vec<Back> {
     wayland::take()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn system_ready() -> bool {
+    ole::ready()
+}
+
+#[cfg(windows)]
+fn system_start(files: &[PathBuf]) -> Result<(), String> {
+    ole::start(files)
+}
+
+/// On Windows the drag of the system ends inside `system_start`; its end comes at the next frame.
+#[cfg(windows)]
+fn system_back() -> Vec<Back> {
+    if ole::take_ended() { vec![Back::Ended] } else { Vec::new() }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn system_back() -> Vec<Back> {
     Vec::new()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn system_ready() -> bool {
     false
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn system_start(_: &[PathBuf]) -> Result<(), String> {
     Err("no drag of the system here".into())
 }
@@ -307,7 +369,7 @@ mod tests {
 
     /// #382: only items of this computer go out, folders too; none of a server.
     #[test]
-    #[cfg_attr(windows, ignore = "not tried on Windows, where nothing goes out yet")]
+    #[cfg_attr(windows, ignore = "the folder of the test written the Linux way, not tried on Windows")]
     fn only_files_of_the_computer() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();
@@ -318,6 +380,38 @@ mod tests {
         assert_eq!(got, vec![dir.join("a.png"), dir.join("sub")]);
         let server = crate::source::open("ftp://me:x@127.0.0.1:9/album/").unwrap();
         assert!(local_files(&server.op, &["album/a.png".to_string()]).is_none(), "a server's file handed over");
+    }
+
+    /// #382 on Windows: the paths in `CF_HDROP` without `\\?\`, a share as `\\server`.
+    #[test]
+    fn the_paths_windows_programs_read() {
+        assert_eq!(super::hdrop_path(r"\\?\C:\Users\me\Trip #2 (sea)\è.jpg"), r"C:\Users\me\Trip #2 (sea)\è.jpg");
+        assert_eq!(super::hdrop_path(r"\\?\UNC\nas\photos\a.png"), r"\\nas\photos\a.png");
+        assert_eq!(super::hdrop_path("C:/Users/me/Album"), r"C:\Users\me\Album");
+        assert_eq!(super::hdrop_path(r"D:\a b.png"), r"D:\a b.png");
+    }
+
+    /// #382 on Windows: `DROPFILES` (list at byte 20, wide characters), then each path in UTF-16
+    /// with its zero, and a last zero.
+    #[test]
+    fn the_list_windows_programs_read() {
+        let b = super::hdrop_bytes(&["C:\\è".to_string(), "D:\\🐝".to_string()]);
+        let head: Vec<u32> = b[..20].chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(head, [20, 0, 0, 0, 1]);
+        let wide: Vec<u16> = b[20..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let want: Vec<u16> = "C:\\è\0D:\\🐝\0\0".encode_utf16().collect();
+        assert_eq!(wide, want);
+    }
+
+    /// #382 on Windows: a thumbnail without transparency made opaque; one with it left as it is.
+    #[test]
+    fn a_thumbnail_that_shows() {
+        let mut photo = vec![10, 20, 30, 0, 40, 50, 60, 0];
+        super::opaque_without_alpha(&mut photo);
+        assert_eq!(photo, [10, 20, 30, 255, 40, 50, 60, 255]);
+        let mut icon = vec![10, 20, 30, 0, 40, 50, 60, 128];
+        super::opaque_without_alpha(&mut icon);
+        assert_eq!(icon, [10, 20, 30, 0, 40, 50, 60, 128]);
     }
 
     /// #382: the release given to egui at the last position, then the pointer gone.
@@ -380,8 +474,8 @@ mod tests {
     }
 
     /// #382: photos of a server stay inside: out of the window the status bar says to copy them
-    /// to the computer first, and the drag goes on. Where there is no drag of the system (X11,
-    /// Windows) nothing changes outside the window and nothing is said.
+    /// to the computer first, and the drag goes on. Where there is no drag of the system (X11)
+    /// nothing changes outside the window and nothing is said.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_servers_files_stay_inside() {

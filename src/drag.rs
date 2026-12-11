@@ -28,6 +28,21 @@ pub(crate) struct Target {
     pub(crate) label: String,
 }
 
+thread_local! {
+    /// Where the folders of this computer looked at by the drag under way really are
+    /// (`real_dir`): worked out once per folder and drag, not at every frame.
+    static REAL: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+/// The folder `dir` of this computer ("home/me/NAS/") where it really is ("mnt/nas-prova/"), its
+/// links followed on this computer only (`devices::real_on_this_computer`, which never touches a
+/// share): a folder reached through a link to a share is on that share, and files dropped on it
+/// were moved away from this computer (#429).
+fn real_dir(dir: &str) -> String {
+    let find = || crate::devices::real_on_this_computer(std::path::Path::new(&format!("/{dir}"))).to_string_lossy().trim_matches('/').to_string();
+    REAL.with(|r| r.borrow_mut().entry(dir.to_string()).or_insert_with(find).clone())
+}
+
 /// A drag under way.
 pub(crate) struct Drag {
     pub(crate) paths: Vec<String>,
@@ -41,6 +56,8 @@ pub(crate) struct Drag {
     hover: Option<(egui::Id, f64)>,
     /// The last address looked at, opened once (`source::open`), and where it goes.
     resolved: Option<(String, Option<transfer::Dest>)>,
+    /// The address looked at still opening (a share that does not answer): refused until done.
+    resolving: Option<(String, crate::opening::Job)>,
     /// Where the pointer was last seen (#382: where the release given to egui goes).
     pub(crate) last: Option<Pos2>,
     /// Out of the window, #382: the status bar said these items stay inside; the system's drag
@@ -51,7 +68,8 @@ pub(crate) struct Drag {
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
-        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, last: None, told: false, out_failed: false }
+        REAL.with(|r| r.borrow_mut().clear());
+        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false }
     }
 }
 
@@ -226,7 +244,7 @@ impl App {
         };
         d.seen = std::mem::take(&mut d.zones);
         let over = pos.and_then(|p| d.seen.iter().rev().find(|(r, _)| r.contains(p))).cloned();
-        let plan = over.as_ref().map(|(_, t)| self.plan(&mut d, t, mods.command, mods.shift));
+        let plan = over.as_ref().map(|(_, t)| self.plan(ctx, &mut d, t, mods.command, mods.shift));
         if released {
             match plan {
                 Some(Plan::Drop(drop)) => {
@@ -284,11 +302,11 @@ impl App {
     }
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
-    fn plan(&mut self, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
+    fn plan(&mut self, ctx: &egui::Context, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
         if let Some(id) = busy_id(self.undoing_files(), self.transfer.is_some() || self.paste_ask.is_some() || self.asking()) {
             return Plan::Busy(id);
         }
-        let Some(to) = self.dest(d, &t.to) else { return Plan::Refused };
+        let Some(to) = self.dest(ctx, d, &t.to) else { return Plan::Refused };
         // A phone opened through the file manager (gvfs): its root lists its storages.
         if self.devices.iter().any(|p| p.phone && p.path.trim_matches('/') == to.dir.trim_end_matches('/')) {
             return Plan::Refused;
@@ -303,15 +321,33 @@ impl App {
     }
 
     /// The place and folder of `to`: an address opened once (no connection yet), the store of the
-    /// place open when it is that one.
-    fn dest(&self, d: &mut Drag, to: &To) -> Option<transfer::Dest> {
+    /// place open when it is that one. One of this computer opens away from the window (a share
+    /// that does not answer stood it still while the pointer was over its row, audit of 9/12):
+    /// refused until it has opened.
+    pub(crate) fn dest(&self, ctx: &egui::Context, d: &mut Drag, to: &To) -> Option<transfer::Dest> {
         let loader = self.loader.as_ref()?;
         let address = match to {
             To::Here(dir) => return Some(transfer::Dest { op: loader.store(), base: self.base.clone(), dir: dir.clone(), home: false }),
             To::Address(a) => a,
         };
         if d.resolved.as_ref().is_none_or(|(a, _)| a != address) {
-            let opened = {
+            let opened = if crate::opening::away(address) {
+                // Waited for a moment when first over the row; then only looked at, every frame.
+                let (job, ready) = match d.resolving.take().filter(|(a, _)| a == address) {
+                    Some((_, job)) => (job.clone(), job.ready()),
+                    None => {
+                        let job = crate::opening::start(address, self.rt.handle(), ctx);
+                        (job.clone(), job.first(crate::opening::HOVER_WAIT))
+                    }
+                };
+                match ready {
+                    Some(opened) => opened,
+                    None => {
+                        d.resolving = Some((address.clone(), job));
+                        return None;
+                    }
+                }
+            } else {
                 let _guard = self.rt.enter();
                 source::open(address)
             };
@@ -326,10 +362,13 @@ impl App {
     }
 
     /// Whether the items `paths` of `base` and the folder of `to` are on one device: the same
-    /// place, and on this computer the same external disk (or none).
+    /// place, and on this computer the same external disk (or none) and the same share of the
+    /// Network block (or none): a share mounted as a folder is another computer's disk, and files
+    /// dropped on it were moved away from this one (#429). On Windows the bases differ already.
     fn same_device(&self, base: &str, paths: &[String], to: &transfer::Dest) -> bool {
         let from = paths.first().map(|p| source::parent(p)).unwrap_or_default();
-        base == to.base && (base != "/" || self.disk_of(&from) == self.disk_of(&to.dir))
+        let share = |dir: &str| crate::network::mount_holding(&self.network, &real_dir(dir));
+        base == to.base && (base != "/" || (self.disk_of(&from) == self.disk_of(&to.dir) && share(&from) == share(&to.dir)))
     }
 
     /// The end of a move dropped from the place open into another (#362): what went away leaves
@@ -345,6 +384,7 @@ impl App {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{To, busy_id, copies, refused};
+    use crate::transfer;
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
 
@@ -466,6 +506,69 @@ pub(crate) mod tests {
         // At once, in the frame the move ended: not when a thumbnail read again finds it gone.
         assert_eq!(h.app.files().len(), 1, "b.png still in the grid");
         assert!(!tree.lock().unwrap().files.contains_key("/album/b.png"), "b.png still on the server");
+    }
+
+    /// #429, Piero's list 9: on Linux a folder on a share of the Network block is another device:
+    /// files dragged from this computer onto its row, a folder of it in the tree or a folder tile
+    /// on it are copied, not moved away; and back. Within one share, and within this computer, a
+    /// move as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the bases of Windows differ by drive and share already")]
+    fn a_share_of_the_network_is_another_device() {
+        if own_folder("drag::tests::a_share_of_the_network_is_another_device") {
+            return;
+        }
+        let dir = folder("drag-share", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.loader.is_some() && a.files().len() == 1, "the folder listed");
+        let share = |path: &str| crate::network::Share { name: "foto (nas-prova)".into(), path: path.into(), unc: None };
+        h.app.network = vec![share("/mnt/nas-prova/"), share("/run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")];
+        let op = h.app.loader.as_ref().unwrap().store();
+        let to = |dir: &str| transfer::Dest { op: op.clone(), base: "/".into(), dir: dir.into(), home: false };
+        let photo = |dir: &str| vec![format!("{dir}a.png")];
+        let local = "home/me/Pictures/";
+        // From this computer onto the share's row (its mount point), a folder inside it, a gvfs one.
+        assert!(!h.app.same_device("/", &photo(local), &to("mnt/nas-prova/")), "moved onto the share's row");
+        assert!(!h.app.same_device("/", &photo(local), &to("mnt/nas-prova/Films/")), "moved onto a folder of the share");
+        assert!(!h.app.same_device("/", &photo(local), &to("run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")), "moved onto a gvfs share");
+        // Back, and between two shares.
+        assert!(!h.app.same_device("/", &photo("mnt/nas-prova/Films/"), &to(local)), "moved from the share to this computer");
+        assert!(!h.app.same_device("/", &photo("mnt/nas-prova/"), &to("run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")), "moved between shares");
+        // The same share, the same computer, and a folder beside the share named alike.
+        assert!(h.app.same_device("/", &photo("mnt/nas-prova/Films/"), &to("mnt/nas-prova/Old/")), "copied within the share");
+        assert!(h.app.same_device("/", &photo(local), &to("home/me/Other/")), "copied within this computer");
+        assert!(h.app.same_device("/", &photo(local), &to("mnt/nas-prova2/")), "a folder beside the share taken for it");
+    }
+
+    /// #429 (Piero, 9/12): on Linux a folder reached through a link to a share (`~/NAS` →
+    /// `/mnt/nas-prova`) is on that share: files dropped on it from this computer are copied, and
+    /// back; a link to a folder of this computer is this computer, a move as before.
+    #[test]
+    #[cfg(not(windows))]
+    fn a_link_to_a_share_is_the_share() {
+        if own_folder("drag::tests::a_link_to_a_share_is_the_share") {
+            return;
+        }
+        let dir = folder("drag-link-share", &["a.png"]);
+        let (home, mount) = (dir.join("home"), dir.join("mnt/nas-prova"));
+        for d in [home.join("Pictures"), mount.join("Films")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(&mount, home.join("NAS")).unwrap();
+        std::os::unix::fs::symlink("Pictures", home.join("Local")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.loader.is_some() && a.files().len() == 1, "the folder listed");
+        let rel = |p: &std::path::Path| format!("{}/", p.display().to_string().trim_matches('/'));
+        h.app.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path: format!("/{}", rel(&mount)), unc: None }];
+        let op = h.app.loader.as_ref().unwrap().store();
+        let to = |dir: &str| transfer::Dest { op: op.clone(), base: "/".into(), dir: dir.into(), home: false };
+        let photo = |dir: &str| vec![format!("{dir}a.png")];
+        let (pictures, nas, local) = (rel(&home.join("Pictures")), rel(&home.join("NAS")), rel(&home.join("Local")));
+        assert!(!h.app.same_device("/", &photo(&pictures), &to(&nas)), "moved onto the link to the share");
+        assert!(!h.app.same_device("/", &photo(&pictures), &to(&format!("{nas}Films/"))), "moved onto a folder of the share through the link");
+        assert!(!h.app.same_device("/", &photo(&format!("{nas}Films/")), &to(&pictures)), "moved from the share, opened through the link");
+        assert!(h.app.same_device("/", &photo(&format!("{nas}Films/")), &to(&rel(&mount))), "copied within the share");
+        assert!(h.app.same_device("/", &photo(&pictures), &to(&local)), "a link to this computer copied");
     }
 
     /// #362: without keys a move on the same device, a copy onto another; Ctrl copies, Shift

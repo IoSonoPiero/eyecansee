@@ -19,9 +19,9 @@ I video li converte FFmpeg.
 
 ## Le scelte
 
-- **Contenitore**: MP4 (quello predefinito), MKV, WebM, MOV, AVI o GIF.
-- **Codifica**: quelle che il contenitore accetta, tra H.264 (quella predefinita), HEVC, AV1, VP9, VP8, MPEG-4, ProRes e GIF. Una riga dice a che cosa serve la codifica scelta. Una codifica senza codificatori funzionanti su questo computer è grigia.
-- **Uguale all'originale (senza ricodifica)**: video e audio vengono copiati così come sono, in pochi secondi e senza nessuna perdita, con i metadati. Rotazione e dimensioni non si applicano. All'inizio il contenitore è quello degli originali (un WebM resta WebM), e l'elenco mostra solo i contenitori che possono contenerne le tracce. Video di formati diversi scelti insieme vengono copiati in MKV, che li contiene tutti. Se poi il contenitore scelto non può contenere le tracce di un video, quel video viene copiato in MKV, così la copia non fallisce per questo.
+- **Formato del file**: MP4 (quello predefinito), MKV, WebM, MOV, AVI o GIF.
+- **Codifica**: quelle che il formato del file accetta, tra H.264 (quella predefinita), HEVC, AV1, VP9, VP8, MPEG-4, ProRes e GIF. Una riga dice a che cosa serve la codifica scelta. Una codifica senza codificatori funzionanti su questo computer è grigia.
+- **Uguale all'originale (senza ricodifica)**: video e audio vengono copiati così come sono, in pochi secondi e senza nessuna perdita, con i metadati. Qui non si può ruotare né ridimensionare. All'inizio il formato del file è quello degli originali (un WebM resta WebM), e l'elenco mostra solo i formati che possono contenerne le tracce. Video di formati diversi scelti insieme vengono copiati in MKV, che li contiene tutti. Se poi il formato scelto non può contenere le tracce di un video, quel video viene copiato in MKV, così la copia non fallisce per questo.
 - **Codificatore**: prima quelli della scheda video, in verde (NVIDIA, Intel Quick Sync, AMD, VA-API su Linux), poi quello di Windows e quelli del processore. La scheda video è molto più veloce e lascia libero il computer; il processore fa file un po' più piccoli a parità di qualità. Una riga dice a che cosa serve il codificatore scelto.
 - **Qualità**: **Alta**, **Media** (quella predefinita) o **File piccolo**.
 - **Mantieni l'audio** e **Mantieni i metadati (data, posizione, fotocamera)**, tutte e due accese in modo predefinito.
@@ -40,7 +40,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora su video o file audio,
 
 ## Copia con i metadati
 
-**Strumenti > Copia con i metadati…** (anche nel clic destro) apre la stessa finestra sui video scelti. Qui la finestra si chiama **Copia con i metadati** e il suo pulsante è **Copia**. È già impostata su **Uguale all'originale**, nel contenitore degli originali (MKV per video di formati diversi), senza rotazione né riflessione. Di solito scegli solo dove mettere la copia. Il video viene riscritto in pochi secondi, con i suoi metadati dentro: per dashcam e droni, anche la posizione presa dai file accanto.
+**Strumenti > Copia con i metadati…** (anche nel clic destro) apre la stessa finestra sui video scelti. Qui la finestra si chiama **Copia con i metadati** e il suo pulsante è **Copia**. È già impostata su **Uguale all'originale**, nel formato degli originali (MKV per video di formati diversi), senza rotazione né riflessione. Di solito scegli solo dove mettere la copia. Il video viene riscritto in pochi secondi, con i suoi metadati dentro: per dashcam e droni, anche la posizione presa dai file accanto.
 
 Serve solo per i video: una foto ha già i suoi metadati dentro il file, quindi una copia normale (**Modifica > Copia** e **Incolla**) li conserva. Se insieme ai video scegli foto, file audio o altri file, la voce ha l'**\***: quei file restano fuori e alla fine vengono elencati. Senza nessun video scelto, la voce è grigia; se ci passi sopra col mouse, dice perché.
 
@@ -55,7 +55,7 @@ Un video senza audio resta fuori e alla fine viene elencato.
 
 ## Convertire i file audio
 
-**Converti…** lavora anche sui file audio, anche su molti insieme: se tra i file scelti ci sono file audio, la finestra ha una parte **File audio**. Scegli il **Formato** (MP3, AAC (M4A), Opus, FLAC, WAV od Ogg Vorbis; compaiono solo quelli che l'FFmpeg in uso sa scrivere) e, tranne per FLAC e WAV che non perdono niente, la **Qualità**. Poi la destinazione, come per le immagini, e **Converti**. Gli originali non vengono toccati: ogni file nuovo ha il nome dell'originale con la nuova estensione, per esempio `canzone.mp3` da `canzone.flac`.
+**Converti…** lavora anche sui file audio, anche su molti insieme: se tra i file selezionati ci sono file audio, la finestra ha una parte **File audio**. Scegli il **Formato** (MP3, AAC (M4A), Opus, FLAC, WAV od Ogg Vorbis; compaiono solo quelli che l'FFmpeg in uso sa scrivere) e, tranne per FLAC e WAV che non perdono niente, la **Qualità**. Poi la destinazione, come per le immagini, e **Converti**. Gli originali non vengono toccati: ogni file nuovo ha il nome dell'originale con la nuova estensione, per esempio `canzone.mp3` da `canzone.flac`.
 
 I tag (titolo, artista, album, traccia…) restano. Resta anche la copertina in MP3, M4A e FLAC; Opus, Ogg Vorbis e WAV non hanno posto per la copertina. Come per i video serve FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
 

@@ -4,7 +4,7 @@ Questi strumenti disegnano a mano libera, segnano il testo come un evidenziatore
 
 ## Mano libera
 
-![Mano libera](icon://pencil) **Mano libera** (P) segue il puntatore mentre trascini e ammorbidisce il tratto. Tutto il tratto è un oggetto solo: lo sposti con Seleziona e lo allarghi dagli angoli del suo riquadro.
+![Mano libera](icon://pencil) **Mano libera** (P) segue il puntatore mentre trascini e ammorbidisce il tratto. Tutto il tratto è un oggetto solo: lo sposti con Seleziona, lo allarghi dagli angoli del suo riquadro e lo ruoti con la maniglia tonda sopra il riquadro (con **Maiusc** a scatti di 15° da dove era).
 
 Opzioni: colore, spessore, opacità e tratto (continuo, tratteggiato o puntinato).
 

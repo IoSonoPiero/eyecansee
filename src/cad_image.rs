@@ -34,9 +34,11 @@ pub(crate) struct Pictures {
     pub(crate) left_out: bool,
 }
 
-/// Bytes of the different pictures of a sheet (PNG in base64), about a hundred photos of 2048
-/// pixels: the next ones are not read.
-const MAX_BYTES: usize = 1 << 30;
+/// Bytes of the different pictures of a sheet (PNG in base64), about 25 photos of 2048 pixels:
+/// the next ones are not read. A sheet drawn holds two or three times as much (its SVG, the
+/// pictures decoded), and so does every thumbnail of a drawing made at the same time; 1 GiB before
+/// (audit 8/12 V8.1).
+const MAX_BYTES: usize = 256 << 20;
 /// Pixels of the pictures placed on a sheet, every place counted: the drawing decodes each place
 /// again (resvg), about 100 million pixels a second [Inference, from audit M.5: 500 places of a
 /// 512 × 512 picture, 1.3 s], so a sheet stays within about ten seconds: 238 places of a picture
@@ -81,6 +83,28 @@ fn made(name: &str, sibling: Sibling) -> Option<(String, u64)> {
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
     Some((base64::engine::general_purpose::STANDARD.encode(png), u64::from(img.width()) * u64::from(img.height())))
+}
+
+/// Bytes a pixel of a picture decoded whole for a drawing (`decode_full`, then made smaller):
+/// four bytes and the decoder's copies, as `thumb_memory`'s other formats (2.3 times).
+const DECODED: u64 = 10;
+/// Bytes a pixel of a picture made smaller (at most `SIDE` × `SIDE`) kept until its sheet is drawn:
+/// its PNG in base64 in the drawing and again in the SVG (at most 5.4 each, noise), and its pixels
+/// in the tree drawn (4).
+const KEPT: u64 = 16;
+
+/// The memory a picture next to a drawing takes while a thumbnail of the drawing is made (audit
+/// 8/12 V8.1), from its header: its file, its decoding whole, what is kept until the sheet is
+/// drawn; for a format whose header is not read, the thumbnail's own estimate and the most kept.
+/// `None` for a file that is not a picture (a font, a drawing referenced).
+pub(crate) fn memory(bytes: &[u8], name: &str) -> Option<u64> {
+    let most = u64::from(SIDE) * u64::from(SIDE);
+    let Some(h) = crate::decode::header(bytes, name) else {
+        return crate::decode::is_image(name).then(|| crate::thumb_memory::estimate(bytes, name).saturating_add(most * KEPT));
+    };
+    let px = u64::from(h.size[0]) * u64::from(h.size[1]);
+    let own = (bytes.len() as u64).saturating_add(px.saturating_mul(DECODED)).saturating_add(px.min(most) * KEPT);
+    Some(own.max(crate::thumb_memory::estimate(bytes, name)))
 }
 
 /// The SVG `matrix` that puts a 1×1 picture (y down) on its corners in the picture's pixels:
@@ -224,6 +248,31 @@ mod tests {
         asked.set(0);
         assert!(super::picture(&doc, &r, &next, &mut full).is_none());
         assert_eq!(asked.get(), 0, "a file read beyond the bytes");
+        assert!(full.left_out);
+    }
+
+    /// Audit 8/12 V8.1: up to 1 GiB of pictures was kept for a sheet, two or three times that while
+    /// it was drawn, in the viewer and in every thumbnail made at the same time. Past 256 MiB of
+    /// pictures kept, the next files are not read: drawn as their frame, as beyond `MAX_PLACED`.
+    #[test]
+    fn v8_1_no_file_read_past_256_mib() {
+        use acadrust::entities::RasterImage;
+        use acadrust::objects::{ImageDefinition, ObjectType};
+        let mut doc = acadrust::CadDocument::new();
+        let h = doc.allocate_handle();
+        let mut def = ImageDefinition::new("other.png");
+        def.handle = h;
+        doc.objects.insert(h, ObjectType::ImageDefinition(def));
+        let mut r = RasterImage::new("other.png", acadrust::types::Vector3::new(0.0, 0.0, 0.0), 10.0, 10.0);
+        r.definition_handle = Some(h);
+        let asked = std::cell::Cell::new(0);
+        let next = |_: &str| {
+            asked.set(asked.get() + 1);
+            None
+        };
+        let mut full = super::Pictures { bytes: 256 << 20, ..Default::default() };
+        assert!(super::picture(&doc, &r, &next, &mut full).is_none());
+        assert_eq!(asked.get(), 0, "a file read past 256 MiB of pictures");
         assert!(full.left_out);
     }
 

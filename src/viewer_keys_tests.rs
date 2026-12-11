@@ -168,7 +168,10 @@ fn ctrl_page_down_on_a_video_without_chapters_changes_file() {
 #[test]
 fn audio_keys_say_no_video() {
     for ftl in [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")] {
-        let audio = ftl.lines().find(|l| l.starts_with("hint-audio = ")).expect("hint-audio");
-        assert!(!audio.to_lowercase().contains("video"), "{audio}");
+        // In groups (TKG): its own, and the other files' of a video and a sound.
+        for id in ["hint-audio-play = ", "hint-audio-volume = ", "hint-media-files = "] {
+            let audio = ftl.lines().find(|l| l.starts_with(id)).expect(id);
+            assert!(!audio.to_lowercase().contains("video"), "{audio}");
+        }
     }
 }

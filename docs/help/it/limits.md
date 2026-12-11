@@ -5,7 +5,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 ## Immagini
 
 - Le immagini più grandi di 8192 pixel per lato vengono mostrate ridotte; la barra di stato dice comunque le loro dimensioni. I disegni SVG vengono disegnati a 2048 pixel sul lato lungo, senza le immagini che prendono da altri file (quelle dentro il disegno si vedono).
-- Le immagini più grandi di 512 megapixel (larghezza × altezza) non si aprono, e nemmeno i file di GIMP (XCF) i cui livelli insieme li superano: il visore dice le loro dimensioni. Una foto vera da 300 megapixel si apre.
+- Le immagini più grandi di circa 537 milioni di pixel (larghezza × altezza) non si aprono, e nemmeno i file di GIMP (XCF) i cui livelli insieme li superano: il visore dice le loro dimensioni. Una foto vera da 300 megapixel si apre.
 - Un'immagine che chiede più di metà della memoria del computer non ha la miniatura. Il visore, Salva come e l'editor la aprono solo con **Apri comunque**, una scelta che vale finché EyeCanSee resta aperto (vedi [Guardare le immagini](viewer.md)). Converti e Ridimensiona la lasciano fuori e lo dicono nel riepilogo. Il salvataggio di una rotazione sopra l'originale (**Salva**, vedi [Ruotare e riflettere](rotate.md)) chiede lo stesso, o la lascia fuori se parte dalla griglia; un JPEG ruotato senza perdere qualità non viene decodificato, quindi per un JPEG così la domanda non compare mai.
 - Le immagini HDR (EXR, HDR, PFM) vengono mostrate senza tone mapping e possono sembrare sovraesposte.
 - Le sequenze AVIF mostrano nel visore solo il primo fotogramma (GIF, PNG e WebP animati vengono riprodotti).
@@ -18,6 +18,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - I file Sigma X3F (sensori Foveon) non si aprono.
 - I file della Phase One P40+ si aprono a piena risoluzione solo dove ImageMagick sa leggerli (il pacchetto per Fedora); nell'AppImage e nel Flatpak si vede la loro anteprima piccola.
 - I file della Sony DSC-F828 (SRF) si aprono con una forte dominante ciano: la fotocamera ha un sensore a quattro colori.
+- **Copiare un'immagine negli appunti**: in una sessione X11 un'immagine più grande di circa 16 MB (come PNG) non può andare negli appunti, ed EyeCanSee lo dice; salvala con **Salva come…** e apri il file nell'altro programma. Su Wayland e su Windows questo limite non c'è. Su Linux l'immagine resta negli appunti dopo la chiusura di EyeCanSee solo se il desktop se ne tiene una copia (GNOME sì). Su Wayland l'immagine va negli appunti solo mentre la finestra di EyeCanSee è in primo piano. Aspetta **Immagine copiata** nella barra di stato prima di passare all'altro programma: se passi prima, lì incolli quello che c'era già negli appunti, e l'immagine arriva solo quando torni su EyeCanSee, al posto di ciò che hai copiato nel frattempo.
 
 ## Navigare
 

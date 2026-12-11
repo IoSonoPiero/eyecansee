@@ -18,7 +18,7 @@ Fai doppio clic su un disegno, oppure selezionalo e premi **Invio**. Il disegno 
 | L, **Maiusc + L** | Layout successivo, precedente |
 | **Ctrl + L** | Riquadro dei livelli |
 | M | Misura |
-| N, **Maiusc + N** | Modifica successiva, precedente, confrontando due disegni |
+| N, **Maiusc + N** | Differenza successiva, precedente, confrontando due disegni |
 | **Ctrl + Maiusc + S** | Salva come immagine |
 | F11 | Schermo intero |
 | Esc | Torna alla griglia |
@@ -48,9 +48,9 @@ Un clic si aggancia a ciò che c'è sotto il puntatore, come nei programmi CAD: 
 
 ## Confrontare due versioni di un disegno
 
-Seleziona due disegni nella griglia (**Ctrl + clic**), poi scegli **Confronta disegni** nel menu del clic destro o nel menu File. Il visore li mostra uno sopra l'altro, allineati con le loro coordinate: ciò che c'è in tutti e due in grigio, ciò che c'è solo nel primo in rosso, ciò che c'è solo nel secondo in blu. La barra di stato dice con cosa è confrontato il disegno e in quanti punti è cambiato; **N** ingrandisce sulla modifica successiva e **Maiusc + N** su quella precedente.
+Seleziona due disegni nella griglia (**Ctrl + clic**), poi scegli **Confronta disegni** nel menu del clic destro o nel menu File. Il visore li mostra uno sopra l'altro, allineati con le loro coordinate: ciò che c'è in tutti e due in grigio, ciò che c'è solo nel primo in rosso, ciò che c'è solo nel secondo in blu. La barra di stato dice con cosa è confrontato il disegno e in quanti punti è cambiato; **N** ingrandisce sulla differenza successiva e **Maiusc + N** su quella precedente.
 
-Il riquadro dei livelli si apre con tre livelli, **In tutti e due**, **Solo in** il primo e **Solo in** il secondo, coi loro colori: è la legenda, e togliendo una spunta si vede solo il primo disegno, solo il secondo o solo le modifiche. Ingrandimento, Misura e **Salva come…** funzionano come su ogni disegno, così il confronto si può salvare come immagine.
+Il riquadro dei livelli si apre con tre livelli, **In tutti e due**, **Solo in** il primo e **Solo in** il secondo, coi loro colori: è la legenda, e togliendo una spunta si vede solo il primo disegno, solo il secondo o solo le differenze. Ingrandimento, Misura e **Salva come…** funzionano come su ogni disegno, così il confronto si può salvare come immagine.
 
 Le cose coincidono quando sono dello stesso tipo nello stesso posto (le linee in qualunque verso, i testi con le stesse parole): un blocco spostato risulta tolto e aggiunto, e un cambio solo di colore o di livello non si vede. I livelli nascosti nei file non contano; si confronta lo spazio modello, non i layout. Quando i due disegni hanno unità diverse (o uno non ne ha), un avviso nella barra di stato le nomina tutte e due: si confrontano così come sono, senza conversione. Passare a un altro file o uscire dal visore chiude il confronto.
 

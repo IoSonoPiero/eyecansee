@@ -188,7 +188,8 @@ mod tests {
             for copy in [Copy::Installer, Copy::Test] {
                 let text = explain(&i18n, folder, copy);
                 assert!(!text.to_lowercase().contains("zip"), "{lang}, {copy:?}: {text}");
-                assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), zip.lines().skip(1).collect::<Vec<_>>(), "{lang}, {copy:?}: the same steps");
+                // Its first two lines say the registration is gone and how to put it back.
+                assert_eq!(text.lines().skip(2).collect::<Vec<_>>(), zip.lines().skip(1).collect::<Vec<_>>(), "{lang}, {copy:?}: the same steps");
             }
         }
     }

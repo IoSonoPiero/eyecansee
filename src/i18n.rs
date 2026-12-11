@@ -150,8 +150,8 @@ mod tests {
     #[test]
     fn plural() {
         let it = I18n::new("it");
-        assert!(it.t_args("batch-skipped", &[("n", "1")]).starts_with("**1 immagine** viene esclusa"));
-        assert!(it.t_args("batch-skipped", &[("n", "3")]).starts_with("**3 immagini** vengono escluse"));
+        assert!(it.t_args("batch-skipped", &[("n", "1")]).starts_with("**1 immagine** viene saltata"));
+        assert!(it.t_args("batch-skipped", &[("n", "3")]).starts_with("**3 immagini** vengono saltate"));
         let en = I18n::new("en");
         assert!(en.t_args("batch-turn-confirm", &[("op", "X"), ("n", "1")]).contains("**1 image** will be"));
         assert!(en.t_args("save-format", &[("name", "007")]).contains("**007**"));

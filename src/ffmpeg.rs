@@ -325,7 +325,8 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         // An AVI's B-frames have no times: Matroska refused them ("unknown timestamp").
         a.extend(["-fflags".into(), "+genpts".into()]);
     }
-    a.extend(["-i".into(), input.into(), "-map".into(), "0:V:0".into()]);
+    a.extend(self::input(input));
+    a.extend(["-map".into(), "0:V:0".into()]);
     // Copied: the sound as it is, whatever encoders this FFmpeg has (`video_copy` checked that
     // the container holds it).
     let audio = if copy { Some(&"copy") } else { c.audio.iter().find(|e| audio_encoders.iter().any(|a| a == *e)) }.filter(|_| v.audio);
@@ -371,6 +372,23 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
     }
     a.extend(["-f".into(), c.muxer.into(), output.into()]);
     a
+}
+
+/// Before the `-i` of a file of the user: FFmpeg opens it from the disk and nothing it names
+/// inside. The program's own inputs (`lavfi`, `-`) need nothing.
+pub(crate) const ONLY_FILES: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
+
+/// `-i input`, a file of the user, with `ONLY_FILES` before it.
+pub(crate) fn input(input: &str) -> [String; 4] {
+    [ONLY_FILES[0], ONLY_FILES[1], "-i", input].map(String::from)
+}
+
+/// `ffmpeg -i file` without an output: it lists the streams and tags of a file of the user, then
+/// ends with an error.
+pub(crate) fn describe(program: &Path, file: &Path) -> Command {
+    let mut c = command(program);
+    c.arg("-hide_banner").args(ONLY_FILES).arg("-i").arg(file);
+    c
 }
 
 pub(crate) fn command(program: &Path) -> Command {
@@ -742,6 +760,30 @@ mod tests {
         assert!(Some((4, 4)) >= Some(MIN_VERSION) && (4, 2) < MIN_VERSION);
     }
 
+    /// Audit 8/12 S8.3: every `-i` of a file of the user (conversion, audio taken off or out,
+    /// rotation, audio conversion, the streams listed) comes after `-protocol_whitelist file,pipe`.
+    #[test]
+    fn s8_3_files_of_the_user_read_as_files_only() {
+        let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
+        let sound = crate::audio_convert::Sound { format: 0, quality: Quality::Medium };
+        let mut all: Vec<(&str, Vec<String>)> = vec![
+            ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], &[])),
+            ("strip", crate::audio_job::strip_args("in.mp4", "out.mp4", true)),
+            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()])),
+            ("turn", crate::video_turn::args("in.mp4", "out.mp4", 90, true, false)),
+            ("audio", crate::audio_convert::args(sound, ("in.mp3", "out.mp3"), true)),
+        ];
+        let described: Vec<String> = describe(Path::new("ffmpeg"), Path::new("in.mp4")).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        all.push(("describe", described));
+        for (name, a) in all {
+            let inputs: Vec<usize> = a.iter().enumerate().filter(|(_, x)| *x == "-i").map(|(i, _)| i).collect();
+            assert!(!inputs.is_empty(), "{name}: no input");
+            for i in inputs {
+                assert!(i >= 2 && a[i - 2..i] == ONLY_FILES, "{name}: {}", a.join(" "));
+            }
+        }
+    }
+
     #[test]
     fn arguments() {
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
@@ -762,7 +804,7 @@ mod tests {
         // Copy: no filters, no quality, the sound copied too.
         let v = Video { container: 0, encoder: "copy", quality: Quality::Small, audio: true, meta: true };
         let a = args(&v, Size::Percent(50), false, Turn::default().then(Op::Cw), false, ("a", "b"), &["aac".into()], &[]).join(" ");
-        assert!(a.contains("-fflags +genpts -i a -map 0:V:0 -map 0:a:0? -c:v copy -c:a copy -sn -dn -map_metadata 0"), "{a}");
+        assert!(a.contains("-fflags +genpts -protocol_whitelist file,pipe -i a -map 0:V:0 -map 0:a:0? -c:v copy -c:a copy -sn -dn -map_metadata 0"), "{a}");
         assert!(!a.contains("-vf"), "{a}");
         // Copied into WebM: the sound kept without an Opus or Vorbis encoder here.
         let v = Video { container: 2, ..v };
@@ -771,21 +813,21 @@ mod tests {
         // VA-API: the device, and frames uploaded to the card.
         let v = Video { container: 1, encoder: "hevc_vaapi", quality: Quality::Small, audio: false, meta: true };
         let a = args(&v, Size::Percent(50), false, Turn::default(), false, ("a", "b"), &[], &[]).join(" ");
-        assert!(a.contains("-vaapi_device /dev/dri/renderD128 -i a"), "{a}");
+        assert!(a.contains("-vaapi_device /dev/dri/renderD128 -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf scale=w='trunc(iw*50/200)*2':h=-2,format=nv12,hwupload -c:v hevc_vaapi -rc_mode CQP -global_quality:v 30 -an"), "{a}");
         // On the card: read there, turned and resized there; H.264 brought to 8 bits there.
         let v = Video { container: 0, encoder: "h264_nvenc", quality: Quality::Medium, audio: false, meta: false };
         let a = args(&v, Size::Fit(1920, 1080), false, Turn::default().then(Op::Cw), true, ("a", "b"), &[], &[]).join(" ");
-        assert!(a.contains("-hwaccel cuda -hwaccel_output_format cuda -i a"), "{a}");
+        assert!(a.contains("-hwaccel cuda -hwaccel_output_format cuda -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf transpose_cuda=dir=clock,scale_cuda=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:format=nv12 -c:v h264_nvenc"), "{a}");
         let v = Video { container: 1, encoder: "hevc_vaapi", quality: Quality::Small, audio: false, meta: true };
         let a = args(&v, Size::Same, false, Turn::default().then(Op::FlipH), true, ("a", "b"), &[], &[]).join(" ");
-        assert!(a.contains("-vaapi_device /dev/dri/renderD128 -hwaccel vaapi -hwaccel_output_format vaapi -i a"), "{a}");
+        assert!(a.contains("-vaapi_device /dev/dri/renderD128 -hwaccel vaapi -hwaccel_output_format vaapi -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf transpose_vaapi=dir=hflip -c:v hevc_vaapi"), "{a}");
         // Quick Sync: its own turn filter and flip names, sizes worked out by hand.
         let v = Video { container: 0, encoder: "h264_qsv", quality: Quality::Medium, audio: false, meta: false };
         let a = args(&v, Size::Fit(1920, 1080), false, Turn::default().then(Op::FlipH).then(Op::Cw), true, ("a", "b"), &[], &[]).join(" ");
-        assert!(a.contains("-hwaccel qsv -hwaccel_output_format qsv -i a"), "{a}");
+        assert!(a.contains("-hwaccel qsv -hwaccel_output_format qsv -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf vpp_qsv=transpose=cclock_hflip,scale_qsv=w='round(iw*min(1,min(1920/iw,1080/ih))/2)*2':h='round(ih*min(1,min(1920/iw,1080/ih))/2)*2':format=nv12 -c:v h264_qsv"), "{a}");
         let v = Video { encoder: "hevc_qsv", ..v };
         let a = args(&v, Size::Percent(50), false, Turn::default(), true, ("a", "b"), &[], &[]).join(" ");

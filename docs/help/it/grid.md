@@ -4,7 +4,7 @@ La griglia mostra cosa c'è nella cartella aperta: prima la cella ![..](icon://c
 
 ## Cosa si vede nella griglia
 
-- ![Cartella](icon://color-folder) Le **cartelle**, in ordine di nome.
+- ![Cartella](icon://color-folder) Le **cartelle**, in ordine di nome (di data quando i file sono ordinati per data).
 - Le **foto**, ognuna nella sua casella con il nome sotto.
 - I **video**, con un fotogramma del video e il simbolo ![Video](icon://color-video) nell'angolo. Vedi [Riprodurre i video](video.md).
 - I **file audio**, con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota musicale se non hanno copertina.
@@ -12,7 +12,7 @@ La griglia mostra cosa c'è nella cartella aperta: prima la cella ![..](icon://c
 
 Tieni il mouse fermo su un file per vederne i dettagli, in due colonne: il nome intero con l'estensione (quello sotto la miniatura può essere tagliato), il peso, la data del file e, quando i suoi metadati sono già stati letti, le dimensioni in pixel. Su una cartella compare il suo nome.
 
-Un cerchio che gira vuol dire che la miniatura è ancora in preparazione. Il simbolo ![Download](icon://color-download) vuol dire che per mostrare quel file bisogna prima scaricare un componente (vedi [Componenti aggiuntivi](components.md)). I file e le cartelle nascosti non si vedono. Una cartella vuota dice "Questa cartella non contiene immagini né sottocartelle".
+Un cerchio che gira vuol dire che la miniatura è ancora in preparazione. Il simbolo ![Download](icon://color-download) vuol dire che per mostrare quel file bisogna prima scaricare un componente (vedi [Componenti aggiuntivi](components.md)). I file e le cartelle nascosti non si vedono. Una cartella vuota dice "In questa cartella non c'è niente da mostrare".
 
 I file che hai copiato o tagliato portano il simbolo ![Copiati](icon://color-copied) o ![Tagliati](icon://color-cut) finché non li incolli, e quelli tagliati sono sbiaditi (vedi [Copiare e spostare](copy-move.md)). Una cartella in cui hai eliminato qualcosa su un telefono o su un server ha in alto una striscia con **Apri il cestino** (vedi [Eliminare e cestino](delete.md)).
 
@@ -29,7 +29,7 @@ Entrando in una cartella non è selezionato niente: la prima freccia che premi s
 
 La tendina accanto alla barra degli indirizzi sceglie l'ordine: **Nome**, **Data di modifica**, **Dimensione** o **Tipo** (l'estensione del file). Il pulsante accanto inverte l'ordine: ![Ordine crescente](icon://arrow-up-narrow-wide) **Ordine crescente** o ![Ordine decrescente](icon://arrow-down-wide-narrow) **Ordine decrescente**. Le stesse scelte sono in **Visualizza > Ordina per**.
 
-Le cartelle vengono sempre prima, in ordine di nome. I nomi sono ordinati senza distinguere maiuscole e minuscole e con i numeri secondo il loro valore: `foto2` viene prima di `foto10`, e `foto.jpg` prima di `foto (2).jpg`. A parità di data, dimensione o tipo, i file sono in ordine di nome. Ordinando per data, i file senza data vanno in fondo. EyeCanSee si ricorda la scelta.
+Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando scegli **Data di modifica**, nella stessa direzione dei file; le cartelle senza data (alcuni telefoni e server non la danno) vanno dopo le altre, in ordine di nome. I nomi sono ordinati senza distinguere maiuscole e minuscole e con i numeri secondo il loro valore: `foto2` viene prima di `foto10`, e `foto.jpg` prima di `foto (2).jpg`. A parità di data, dimensione o tipo, i file sono in ordine di nome. Ordinando per data, i file senza data vanno in fondo. EyeCanSee si ricorda la scelta.
 
 ## Quali file mostrare
 
@@ -63,11 +63,11 @@ Sotto ogni miniatura ci sono il nome, le dimensioni in pixel e il peso, e la dat
 
 EyeCanSee prepara prima la miniatura del file selezionato, poi quelle visibili nella finestra, poi le altre della cartella. Le miniature restano salvate su disco, così la volta dopo la cartella si apre subito; una miniatura viene rifatta quando il suo file cambia. Le foto grandi (RAW, HEIC, PSD, TIFF a 16 bit) occupano molta più memoria dei JPEG mentre se ne fa la miniatura: EyeCanSee ne prepara insieme solo quante ne stanno in un quarto della memoria del computer, così le loro miniature arrivano più lentamente, e una molto grande viene preparata da sola. Le miniature delle foto più piccole non aspettano dietro una grande: passano prima finché c'è posto, e dopo qualche secondo tocca alla grande. Una foto che chiederebbe più della metà della memoria del computer non ha la miniatura, e di un file più grande di 32 MB EyeCanSee legge solo l'inizio, quando basta a dirlo: al suo posto c'è ![Troppo grande per la miniatura](icon://color-picture) con la scritta **Troppo grande per la miniatura**. Il visore la apre solo se scegli **Apri comunque** (vedi [Guardare le immagini](viewer.md)).
 
-Se una miniatura sembra sbagliata, fai clic destro sul file (o su più file selezionati) e scegli **Aggiorna miniature**: vale per ogni tipo di file, anche per un file audio, la cui miniatura è la sua copertina. **Visualizza > Aggiorna tutte le miniature della cartella** (**Maiusc + F5**) le rifà tutte. Lo spazio che le miniature occupano su disco si regola nelle [Opzioni](options.md).
+Se una miniatura sembra sbagliata, fai clic destro sul file (o su più file selezionati) e scegli **Rifai le miniature**: vale per ogni tipo di file, anche per un file audio, la cui miniatura è la sua copertina. **Visualizza > Rifai tutte le miniature della cartella** (**Maiusc + F5**) le rifà tutte. Lo spazio che le miniature occupano su disco si regola nelle [Opzioni](options.md).
 
 ## Aggiornare
 
-**F5**, oppure ![Aggiorna](icon://refresh-cw) **Aggiorna** nella barra strumenti, rilegge la cartella. Una cartella di questo computer si aggiorna da sola quando un altro programma vi aggiunge, elimina o rinomina dei file; su un server premi **F5**.
+**F5**, oppure ![Aggiorna](icon://refresh-cw) **Aggiorna** nella barra strumenti, rilegge la cartella. Una cartella di questo computer si aggiorna da sola quando un altro programma vi aggiunge, elimina o rinomina dei file; una cartella di rete (per esempio di un NAS) viene anche riletta ogni pochi secondi mentre la finestra di EyeCanSee è in primo piano, perché ciò che un altro computer vi cambia può non essere annunciato; su un server premi **F5**.
 
 ## Il menu del clic destro
 
@@ -75,7 +75,7 @@ Se una miniatura sembra sbagliata, fai clic destro sul file (o su più file sele
 - Su una **cartella**: Apri, Nuova cartella qui dentro…, Taglia, Copia, Incolla in questa cartella, Aggiungi questa cartella ai segnalibri (vedi [Segnalibri](bookmarks.md)), Trova duplicati…, Rinomina…, Elimina…, Elimina definitivamente….
 - Su uno **spazio vuoto**: Incolla (quando hai copiato qualcosa), Seleziona tutto, Nuova cartella…, Cartella superiore, Aggiorna, Mostra e Trova duplicati….
 
-Una voce segnata con **\*** funziona solo su una parte dei file scelti (per esempio Converti… sulle foto e sui video tra quelli scelti, Ridimensiona sulle foto; anche le cartelle selezionate insieme ai file restano fuori); una riga in fondo al menu lo dice. Una voce che non funziona su nessuno resta al suo posto, grigia: tieni il mouse sopra per leggere il perché (per esempio "Nessuna immagine tra i file scelti").
+Una voce segnata con **\*** funziona solo su una parte dei file selezionati (per esempio Converti… sulle foto e sui video tra quelli scelti, Ridimensiona sulle foto; anche le cartelle selezionate insieme ai file restano fuori); una riga in fondo al menu lo dice. Una voce che non funziona su nessuno resta al suo posto, grigia: tieni il mouse sopra per leggere il perché (per esempio "Nessuna immagine tra i file selezionati").
 
 ## La barra di stato
 

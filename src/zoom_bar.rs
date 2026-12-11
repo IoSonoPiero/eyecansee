@@ -17,13 +17,6 @@ const SLIDER: f32 = 120.0;
 /// that the slider does not move when the field opens.
 const FIELD: f32 = 52.0;
 
-/// The field open: what is typed, and whether it has just opened (focus and all selected).
-#[derive(Clone, Default)]
-struct Typing {
-    text: String,
-    new: bool,
-}
-
 impl App {
     /// The viewer's zoom group, at the right of its status bar beside Keys: the zoom asked, of
     /// the file's pixels.
@@ -32,15 +25,24 @@ impl App {
     }
 }
 
+// Where − and + were drawn in the last pass, for the tests.
+#[cfg(test)]
+thread_local! {
+    static BUTTONS: std::cell::Cell<Option<[egui::Rect; 2]>> = const { std::cell::Cell::new(None) };
+}
+
 /// −, the percentage, the slider and + (#152), as in Paint, Paint.NET, Windows Photos and Word:
 /// at the right of a status bar drawn from the right, beside Keys.
 pub(crate) fn group(ui: &mut egui::Ui, i18n: &I18n, salt: &str, shown: f32, range: [f32; 2]) -> Option<Ask> {
     let ctx = ui.ctx().clone();
     let white = |icon| crate::icons::on_bar(&ctx, icon, 16.0);
     let hint = |id: &str, key: &str| format!("{} ({key})", i18n.t(id));
-    let zoom_in = ui.add(white(crate::icons::Line::ZoomIn)).on_hover_text(hint("edit-zoom-in", "+")).clicked();
+    let zoom_in = ui.add(white(crate::icons::Line::ZoomIn)).on_hover_text(hint("edit-zoom-in", "+"));
     let asked = controls(ui, i18n, salt, shown, range).map(Ask::To);
-    let zoom_out = ui.add(white(crate::icons::Line::ZoomOut)).on_hover_text(hint("edit-zoom-out", "−")).clicked();
+    let zoom_out = ui.add(white(crate::icons::Line::ZoomOut)).on_hover_text(hint("edit-zoom-out", "−"));
+    #[cfg(test)]
+    BUTTONS.with(|b| b.set(Some([zoom_out.rect, zoom_in.rect])));
+    let (zoom_in, zoom_out) = (zoom_in.clicked(), zoom_out.clicked());
     match () {
         _ if zoom_in => Some(Ask::In),
         _ if zoom_out => Some(Ask::Out),
@@ -66,55 +68,19 @@ fn controls(ui: &mut egui::Ui, i18n: &I18n, salt: &str, shown: f32, range: [f32;
 
 /// The field of `salt` is taking the keys: Esc is its, not the page's.
 pub(crate) fn typing(ctx: &egui::Context, salt: &str) -> bool {
-    ctx.memory(|m| m.has_focus(field_id(salt).with("edit")))
+    crate::bar_field::typing(ctx, field_id(salt))
 }
 
 fn field_id(salt: &str) -> egui::Id {
     egui::Id::unique(("zoom-field", salt))
 }
 
-/// The percentage, or the field it turns into when clicked.
+/// The percentage, or the field it turns into when clicked (`bar_field`).
 fn field(ui: &mut egui::Ui, i18n: &I18n, salt: &str, zoom: f32) -> Option<f32> {
-    let id = field_id(salt);
     let shown = zoom::percent_text(zoom, &i18n.t("decimal-separator"), &i18n.t("unit-percent"));
-    let Some(mut typing) = ui.data(|d| d.get_temp::<Typing>(id)) else {
-        let r = ui.add(egui::Button::new(&shown).frame(false).min_size(egui::vec2(FIELD, 0.0))).on_hover_cursor(egui::CursorIcon::Text).on_hover_text(i18n.t("zoom-field-hint"));
-        if r.clicked() {
-            let text = shown.trim_end_matches('%').to_string();
-            ui.data_mut(|d| d.insert_temp(id, Typing { text, new: true }));
-            ui.ctx().request_repaint();
-        }
-        return None;
-    };
-    // The field on the theme's background, its text in the theme's colour: the bar makes
-    // every text white, and it was white on white in the light theme.
-    let colour = ui.visuals().widgets.inactive.text_color();
-    let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, ..Default::default() };
-    let edit = egui::TextEdit::singleline(&mut typing.text).id(id.with("edit")).desired_width(FIELD).char_limit(9).text_color(colour);
-    let mut out = edit.event_filter(filter).show(ui);
-    let r = out.response.response.clone().on_hover_text(i18n.t("zoom-field-hint"));
-    if std::mem::take(&mut typing.new) {
-        // Just opened: the field takes the keys, its text all selected to be typed over.
-        r.request_focus();
-        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(typing.text.chars().count()));
-        out.state.cursor.set_char_range(Some(all));
-        out.state.store(ui.ctx(), r.id);
-        ui.data_mut(|d| d.insert_temp(id, typing));
-        return None;
-    }
-    // Enter ends the typing (the field lets the focus go), Esc is kept by the field and taken
-    // here, so that it does not also close the viewer or the editor.
-    let esc = r.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    // Taken: left in the input, the viewer read it too and went back to the grid (#320).
-    let enter = r.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-    if r.has_focus() && !esc {
-        ui.data_mut(|d| d.insert_temp(id, typing));
-        return None;
-    }
-    // Enter sets what was typed; Esc, a click elsewhere or Tab leave the zoom as it was.
-    r.surrender_focus();
-    ui.data_mut(|d| d.remove::<Typing>(id));
-    if enter { zoom::typed(&typing.text) } else { None }
+    let hint = i18n.t("zoom-field-hint");
+    let look = crate::bar_field::Look { width: FIELD, limit: 9, hint: Some(&hint), framed: false };
+    crate::bar_field::show(ui, field_id(salt), &shown, shown.trim_end_matches('%'), &look).and_then(|typed| zoom::typed(&typed))
 }
 
 /// Where the slider's id is kept, for `slider_focused`.
@@ -198,6 +164,52 @@ mod tests {
         click(&ctx, at, &mut draw);
         frame(&ctx, Vec::new(), &mut draw);
         assert!(!slider_focused(&ctx), "after a click the slider kept the keyboard");
+    }
+
+    /// PDF39: the zoom of the status bar works on the pages of a PDF as on a picture (− and +, the
+    /// percentage typed), beside the page's controls; the whole app without a screen with the
+    /// stand-in engine.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_zoom_of_a_pdf_in_the_status_bar() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        use crate::pdf::fake;
+        if own_folder_with("zoom_bar::tests::the_zoom_of_a_pdf_in_the_status_bar", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-zoom-bar", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(5, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.i18n = I18n::new("en");
+        h.app.activate(1);
+        let b = h.app.files()[1].path.clone();
+        h.until(|a| a.pdf_status(&b).is_some(), "the PDF shown");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let zoom = |h: &Harness| h.app.pdf.places.get(&b).map_or(1.0, |p| p.zoom.unwrap_or(h.app.zoom_shown));
+        let start = h.app.zoom_shown;
+        assert!(h.painted.iter().any(|(t, _)| t.contains("/ 5")), "the page's controls beside the zoom");
+        let [out, zoom_in] = BUTTONS.with(|b| b.get()).expect("− and + in the status bar");
+        h.click(zoom_in.center());
+        h.frame(Vec::new());
+        assert!((zoom(&h) - start * 1.5).abs() < 0.01, "+: {} from {start}", zoom(&h));
+        assert!((h.app.zoom_shown - zoom(&h)).abs() < 0.01, "the bar says another zoom");
+        h.click(out.center());
+        h.frame(Vec::new());
+        h.click(out.center());
+        h.frame(Vec::new());
+        assert!(zoom(&h) < start * 1.5 - 0.01, "−: {}", zoom(&h));
+        // Typed over the percentage, which a click selects: 200%.
+        let field = h.painted.iter().find(|(t, _)| t.ends_with('%')).map(|(_, r)| *r).expect("the percentage");
+        h.click(field.center());
+        h.frame(Vec::new());
+        h.frame(vec![egui::Event::Text("200".into())]);
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert!((zoom(&h) - 2.0).abs() < 0.01, "200% typed: {}", zoom(&h));
+        assert_eq!(h.app.viewing, Some(1), "the viewer left");
     }
 
     /// The rectangle of the slider drawn last (`SLIDER_ID`).

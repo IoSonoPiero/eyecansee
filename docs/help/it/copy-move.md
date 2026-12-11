@@ -9,7 +9,7 @@ Copia o sposta file e cartelle, con tutto quello che contengono, in un'altra car
 3. Apri la cartella dove devono andare: sul computer, su un disco, su un telefono o su un server (vedi [Cartelle e pannello laterale](folders.md)).
 4. Premi **Ctrl + V**, oppure fai clic su ![Incolla](icon://clipboard-paste), oppure scegli **Modifica > Incolla**. Alla fine ciò che hai incollato è selezionato nella cartella (l'ultimo elemento, se sono più di uno).
 
-Per incollare direttamente in una cartella senza aprirla, fai clic destro su di essa (nella griglia o nell'albero) e scegli **Incolla in questa cartella**. Nel visore **Ctrl + C** e **Ctrl + X** prendono l'immagine mostrata. **Ctrl + V** e **Modifica > Incolla** lì non fanno niente: per incollare si torna alla griglia.
+Per incollare direttamente in una cartella senza aprirla, fai clic destro su di essa (nella griglia o nell'albero) e scegli **Incolla in questa cartella**. Nel visore **Ctrl + C** copia l'immagine negli appunti, per un altro programma (vedi [Il visore](viewer.md)); per copiare il file mostrato usa **Modifica > Copia il file**, e **Ctrl + X** lo taglia. **Ctrl + V** e **Modifica > Incolla** lì non fanno niente: per incollare si torna alla griglia.
 
 ## Trascinare su una cartella
 
@@ -27,13 +27,13 @@ Puoi anche trascinare col mouse i file e le cartelle selezionati e lasciarli su 
 
 ## Trascinare verso altri programmi
 
-Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il file manager, un visualizzatore di immagini o un browser.
+Su Windows e su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra di EyeCanSee, in un altro programma, per esempio il file manager, un visualizzatore di immagini o un browser.
 
 - Comincia a trascinare da una miniatura o dal suo nome, come sopra, ed esci dalla finestra tenendo premuto il tasto: da lì continua l'altro programma. Lascia sopra di esso.
 - L'altro programma riceve sempre una **copia**: gli originali restano dove sono, anche se lasci su una cartella del file manager sullo stesso disco.
 - Escono solo file e cartelle del computer: quelli dei suoi dischi, e quelli di una cartella di rete aperta dal file manager. Da un telefono o da un server, l'etichetta accanto al puntatore e la barra di stato lo dicono: copiali prima sul computer, poi trascinali da lì.
-- Riportato sopra la finestra di EyeCanSee, torna un trascinamento di EyeCanSee: lascia su una cartella per spostare o copiare lì, come sopra, oppure esci di nuovo dalla finestra verso un altro programma. **Ctrl** e **Maiusc** contano quando lasci; fino ad allora l'etichetta dice cosa succede senza tasti.
-- Su X11 e su Windows il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
+- Su Wayland, riportato sopra la finestra di EyeCanSee, torna un trascinamento di EyeCanSee: lascia su una cartella per spostare o copiare lì, come sopra, oppure esci di nuovo dalla finestra verso un altro programma. **Ctrl** e **Maiusc** contano quando lasci; fino ad allora l'etichetta dice cosa succede senza tasti. Su Windows resta il trascinamento degli altri programmi: lasciato sopra EyeCanSee, non succede niente.
+- Su X11 il trascinamento funziona solo dentro EyeCanSee. Da altri programmi non si può trascinare niente dentro EyeCanSee.
 
 ## Che cosa vedi
 
@@ -46,9 +46,9 @@ Su Linux con Wayland puoi trascinare file e cartelle anche fuori dalla finestra 
 
 ## Correggere la copia
 
-- Hai copiato un file per sbaglio: clic destro su quel file, **Togli questo file dalla copia** (**dal taglio** se l'hai tagliato; su una cartella **Togli questa cartella dalla copia**). Toglie solo quello, anche se gli altri sono ancora selezionati. Gli altri restano pronti da incollare.
-- Per toglierne più insieme: selezionali (clic sul primo, **Ctrl + clic** sugli altri), clic destro su uno di loro, **Togli i 5 selezionati dalla copia** (la voce dice quanti sono). C'è anche **Modifica > Togli i selezionati dalla copia**, oppure **Ctrl + Maiusc + C** nella griglia: toglie i file selezionati che hanno il segno, e non fa niente se nessuno lo ha.
-- Per lasciar perdere tutto: la ![Chiudi](icon://x) nella barra di stato, **Esc** nella griglia, o **Modifica > Togli tutto dalla copia**. Se la casella delle lettere o il filtro sono aperti, **Esc** chiude prima quelli.
+- Hai copiato un file per sbaglio: clic destro su quel file, **Non copiare più questo file** (**Non tagliare più questo file** se l'hai tagliato; su una cartella **Non copiare più questa cartella**). Toglie solo quello, anche se gli altri sono ancora selezionati. Gli altri restano pronti da incollare.
+- Per toglierne più insieme: selezionali (clic sul primo, **Ctrl + clic** sugli altri), clic destro su uno di loro, **Non copiare più i 5 selezionati** (la voce dice quanti sono). C'è anche **Modifica > Non copiare più i selezionati**, oppure **Ctrl + Maiusc + C** nella griglia: toglie i file selezionati che hanno il segno, e non fa niente se nessuno lo ha.
+- Per lasciar perdere tutto: la ![Chiudi](icon://x) nella barra di stato, **Esc** nella griglia, o **Modifica > Non copiare più niente**. Se la casella delle lettere o il filtro sono aperti, **Esc** chiude prima quelli.
 - Col puntatore sulla scritta della barra di stato vedi da quale cartella vengono i file. Un file si toglie da solo nella sua cartella, dove si vede il segno.
 - Togliere dalla copia non tocca i file: restano dove sono. I file rimasti vanno negli appunti al posto di quelli di prima, così **Ctrl + V** incolla proprio i file col segno.
 - Quando togli tutto, EyeCanSee svuota anche gli appunti, così nemmeno il gestore di file incolla quei file; se nel frattempo hai copiato altro in un altro programma, gli appunti restano com'erano.
@@ -64,7 +64,7 @@ Se nella destinazione c'è già un elemento con lo stesso nome, EyeCanSee chiede
 
 Su Windows, sui dischi FAT ed exFAT, sui telefoni e su un server SFTP che non distingue le maiuscole, un nome che differisce solo per le maiuscole ("IMG_001.JPG" e "img_001.jpg") è lo stesso nome, ed EyeCanSee chiede; **Sostituisci** tiene il nome che c'è già. Altrove i due sono nomi diversi, ma **Tieni entrambi** non dà mai un nome che differisce solo per le maiuscole da uno che c'è già.
 
-Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri elementi con un nome già presente** per rispondere una volta sola.
+Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri nomi già presenti** per rispondere una volta sola.
 
 Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs, per esempio una cartella di rete aperta dall'app File, o un telefono quando il collegamento diretto non riesce, vedi [Telefoni Android](phone.md)), **Sostituisci** e **Unisci** non ci sono, e la finestra dice perché: lì sostituire un file può far perdere l'originale. Scegli **Tieni entrambi** o **Salta**; anche uno spostamento lì li tiene entrambi.
 
@@ -72,7 +72,7 @@ Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs,
 
 **Annulla** nel riquadro ferma la copia. I file già copiati restano; il file in corso non resta scritto a metà. Quando si copia verso un telefono, Annulla aspetta la fine del file in corso, perché un telefono che riceve mezzo file smette di rispondere.
 
-Chiudere EyeCanSee (la ✕ della finestra) durante una copia o uno spostamento chiede prima (**Chiudere EyeCanSee?**), e la finestra dice cosa succede ai file. **Continua la copia** (**Continua lo spostamento** in uno spostamento; evidenziato, anche **Esc**) lascia andare avanti la copia, ed EyeCanSee resta aperto quando finisce. **Chiudi EyeCanSee** la annulla come **Annulla**, ed EyeCanSee si chiude appena si è fermata: verso un telefono, dopo la fine del file in corso. In uno spostamento gli originali non ancora cancellati restano dove erano.
+Chiudere EyeCanSee (la ✕ della finestra) durante una copia o uno spostamento chiede prima (**Chiudere EyeCanSee?**), e la finestra dice cosa succede ai file. **Continua la copia** (**Continua lo spostamento** in uno spostamento; evidenziato, anche **Esc**) lascia andare avanti la copia, ed EyeCanSee resta aperto quando finisce. **Chiudi EyeCanSee** la annulla come **Annulla**, ed EyeCanSee si chiude appena si è fermata: verso un telefono, dopo la fine del file in corso. In uno spostamento gli originali non ancora tolti restano dove erano.
 
 ## Annullare uno spostamento o una copia
 

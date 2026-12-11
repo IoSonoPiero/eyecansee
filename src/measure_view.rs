@@ -454,7 +454,8 @@ mod tests {
 
     /// Ctrl+C while measuring copies the results, not the file shown: egui-winit gives Ctrl+C to
     /// the app as `Event::Copy`, never as the C key, and that event became "copy the file". On a
-    /// drawing with a distance and on a model with its size; with no results it still copies the file.
+    /// drawing with a distance and on a model with its size; with no results it copies the image of
+    /// the drawing (#430), no file.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn ctrl_c_copies_the_results() {
@@ -472,7 +473,7 @@ mod tests {
         };
         let results = |h: &Harness| h.app.model.measure.shown.as_ref().map(super::Shown::text).unwrap_or_default();
         // What Ctrl+C did, against what it should: the results copied and no file, or with no
-        // results the file. All three seen before the assert.
+        // results the image (#430), no file either. All three seen before the assert.
         let mut seen = Vec::new();
         h.app.model.measure.pts = vec![[0.0, 0.0], [100.0, 50.0]];
         h.frame(Vec::new());
@@ -480,8 +481,9 @@ mod tests {
         seen.push(("the drawing measured", copy(&mut h), (Some(results(&h)), false)));
         h.app.model.measure.pts.clear();
         h.frame(Vec::new());
-        let file = copy(&mut h);
-        seen.push(("the drawing without results", file.clone(), (file.0.clone(), true)));
+        let image = copy(&mut h);
+        seen.push(("the drawing without results", image.clone(), (image.0.clone(), false)));
+        assert!(h.app.copy_image.own.is_some() || h.app.status_note.is_some(), "Ctrl+C without results did not copy the image");
 
         open(&mut h, "a.obj");
         assert!(h.app.model.measure.on, "Measure went off from the drawing to the model");

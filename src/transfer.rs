@@ -17,9 +17,14 @@ mod dated_phone;
 mod free_taken;
 #[cfg(test)]
 mod kept_inside;
+#[cfg(test)]
+mod move_told;
+#[cfg(test)]
+mod mt42_live;
 mod names;
 mod originals;
 mod progress;
+mod renames;
 mod through_pc;
 #[cfg(test)]
 pub use by_phone::LONG_SECS;
@@ -28,8 +33,10 @@ pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
 pub(crate) use through_pc::remove_left;
 
-use crate::replaced::Renamed;
 use names::Names;
+use renames::renames;
+#[cfg(test)]
+use renames::renamed_on_device;
 
 /// What Ctrl+C or Ctrl+X took: the source it came from, which can be different from the one
 /// open when pasting.
@@ -262,61 +269,6 @@ fn left_below(src: &str, p: &Progress) -> bool {
     src.ends_with('/') && p.refused.lock().unwrap().iter().any(|r| r.starts_with(src))
 }
 
-/// The items of a paste on the same device that a move makes as renames (`renamed_on_device`),
-/// counted in the window as files and bytes (their sizes asked only on a phone, where between its
-/// storages each one is done by the phone and can take minutes, `mtp::across`); the folder they go
-/// to is read again after each, so what arrived shows (Piero, 25/11: it showed only at the end).
-/// What is left to copy.
-async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool), plan: Vec<Planned>, p: &Progress, gone: &mut Vec<String>) -> Result<Vec<Planned>, Error> {
-    let mut copies = Vec::new();
-    let mut told = HashSet::new();
-    let renamed = |e: &Planned| clip.cut && same && !(e.2 && e.1.ends_with('/'));
-    let phone = matches!(to, Store::Mtp(_));
-    // All the sizes first, so the total is right from the start (it grew file by file). A big
-    // file to the phone's other storage is copied through this computer and then deleted
-    // (`through_pc`), decided here: a rename refused later would come after the item it replaces
-    // was deleted.
-    let mut sizes = Vec::new();
-    for e in &plan {
-        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { clip.op.size(&e.0).await.unwrap_or(0) } else { 0 };
-        sizes.push((renamed(e) && !(phone && through_pc::by_computer(size, &e.0, &e.1, None))).then_some(size));
-    }
-    if sizes.iter().any(Option::is_some) {
-        p.files_total.store(sizes.iter().flatten().count(), Ordering::Relaxed);
-        p.total.store(sizes.iter().flatten().sum(), Ordering::Relaxed);
-        let _ = p.started.set(Instant::now());
-    }
-    for ((src, dest, exists, sides), size) in plan.into_iter().zip(sizes) {
-        if let Some(size) = size {
-            // Cancel stops before the next one (audit T.1 of 27/11: between the storages of a phone
-            // each file takes the phone a while, and all of them went); those moved stay moved.
-            if p.cancel.load(Ordering::Relaxed) {
-                return Err(("error-cancelled", String::new()));
-            }
-            *p.current.lock().unwrap() = name(&src).to_string();
-            let made = (!src.is_empty()).then(|| dest.clone());
-            let folder = src.ends_with('/');
-            match renamed_on_device(clip, (to, to_dir, &mut told), (src, dest, exists, sides), (gone, p)).await? {
-                Some(entry) => {
-                    p.total.fetch_sub(size, Ordering::Relaxed);
-                    p.files_total.fetch_sub(1, Ordering::Relaxed);
-                    copies.push(entry);
-                }
-                None => {
-                    p.made.lock().unwrap().extend(made);
-                    p.files.fetch_add(1, Ordering::Relaxed);
-                    p.folders_moved.fetch_add(usize::from(folder), Ordering::Relaxed);
-                    p.done.fetch_add(size, Ordering::Relaxed);
-                    p.touched.lock().unwrap().push(to_dir.to_string());
-                }
-            }
-            continue;
-        }
-        copies.push((src, dest, exists, sides));
-    }
-    Ok(copies)
-}
-
 /// Whether the paste of `clip` into `to_dir` of `to` is one the phone copies by itself inside
 /// one storage (`by_phone`), told to `p` as soon as the paste is asked, before `run` starts: its
 /// window is the one in the middle from its first frame (the copy box in the corner showed for a
@@ -338,26 +290,26 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let plan = planned(clip, to, to_dir, &here, choices, &present, &sidecars(clip).await);
     p.skipped.store(skips(clip, &here, choices), Ordering::Relaxed);
 
+    // Everything to copy, with sizes for the progress bar; a photo's sidecars after it. What is
+    // copied for sure first, then every check, before anything is renamed, deleted or made.
+    let start = Instant::now();
+    let (sure, stops) = checked(clip, (to, to_base, same), &plan, p).await?;
+    let looked = start.elapsed();
+
     // On the same device a move is a rename, unless a folder has to merge into an existing one;
     // if the rename fails (another disk: different file system) the files are copied. On this
     // computer the rename itself replaces a file: one that is there stays until then, and still
     // there if the copy fails (#90). Phones, servers and gvfs rename only onto a free name.
     let copies = renames(clip, (to, to_dir, same), plan, p, gone).await?;
 
-    // Everything to copy, with sizes for the progress bar; a photo's sidecars after it.
     let start = Instant::now();
-    let lists = lists_of(clip, to, &copies, p).await?;
-    // A move that would replace an item, or merge a folder into one, first tells whether it writes
-    // into the original itself, reached in another way (#195, audit F.1): nothing is written over
-    // it, not even once (L8 of 2026-11-21: told only after the copy, the file was written over
-    // itself). All of them before anything is copied.
-    originals::not_onto_itself(clip, (to, to_base, same), &copies, &lists, p).await?;
+    let lists = lists_after(clip, (to, to_base), &copies, sure, !stops, p).await?;
     // Counted as the files chosen: a photo with its sidecars is one.
     let files = || lists.iter().zip(&copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/'));
     // Added to the renames counted above, if any.
     p.files_total.fetch_add(files().count(), Ordering::Relaxed);
     p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
-    *p.looked.lock().unwrap() = start.elapsed().as_secs_f64();
+    *p.looked.lock().unwrap() = (looked + start.elapsed()).as_secs_f64();
     let _ = p.started.set(Instant::now());
 
     // The names in each destination folder of a merge, read once (`Present`).
@@ -393,16 +345,58 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     Ok(())
 }
 
+/// Everything to copy of one item of the plan: (source, destination, size), as `lists_of` reads it.
+type List = Vec<(String, String, u64)>;
+
+/// Before a move renames, deletes or makes anything (MNT, #424): the items of `plan` copied for
+/// sure, not renamed (`renames::renamed`), listed (`lists_of`; `p.refused` filled, which
+/// `left_below` reads), then every check of an item it would replace or merge into
+/// (`originals::not_onto_itself`): whether it writes into the original itself, reached in another
+/// way (#195, audit F.1), with nothing written over it, not even once (L8 of 2026-11-21: told only
+/// after the copy, the file was written over itself). A check made after a rename or a folder
+/// made left them there when it stopped the move. Returns those lists by source, and whether a
+/// check could stop the move: then no folder is made before it is copied, here and after the
+/// renames (`lists_after`); otherwise one shows up at once, as it is listed.
+async fn checked(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &[Planned], p: &Progress) -> Result<(HashMap<String, List>, bool), Error> {
+    let stops = clip.cut && plan.iter().any(|e| e.2 && !e.0.is_empty());
+    let sure: Vec<Planned> = plan.iter().filter(|e| !renames::renamed(clip, same, e)).cloned().collect();
+    let lists = lists_of(clip, to, &sure, p, !stops).await?;
+    let sure: HashMap<String, List> = sure.into_iter().map(|e| e.0).zip(lists).collect();
+    originals::not_onto_itself(clip, (to, to_base, same), plan, &sure, p).await?;
+    Ok((sure, stops))
+}
+
+/// The lists of `copies`, what is left to copy after the renames (`paste`), in their order: those
+/// read before the checks (`sure`, by source), and for what a rename could not move (another
+/// disk), read now (`make`: its folder made at once) and checked by the real places
+/// (`originals::within`), known only once the rename was tried. Never `not_the_same`: the items
+/// told apart that way are never renamed (`originals::not_onto_itself`).
+async fn lists_after(clip: &Clip, (to, to_base): (&Store, &str), copies: &[Planned], mut sure: HashMap<String, List>, make: bool, p: &Progress) -> Result<Vec<List>, Error> {
+    let mut lists = Vec::new();
+    for c in copies {
+        if let Some(list) = sure.remove(&c.0) {
+            lists.push(list);
+            continue;
+        }
+        let list = lists_of(clip, to, std::slice::from_ref(c), p, make).await?.remove(0);
+        if clip.cut && c.2 && !c.0.is_empty() && !left_below(&c.0, p) {
+            originals::within(clip, (to, to_base), &c.0, &list).await?;
+        }
+        lists.push(list);
+    }
+    Ok(lists)
+}
+
 /// Everything to copy of each item of `copies` (`paste`), with sizes for the progress bar: a
-/// folder's items (`folder_items`), a photo's sidecars after it.
-async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress) -> Result<Vec<Vec<(String, String, u64)>>, Error> {
+/// folder's items (`folder_items`; `make`: the folder made at once), a photo's sidecars after it.
+async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress, make: bool) -> Result<Vec<List>, Error> {
     let mut lists = Vec::new();
     for (src, dest, _, sides) in copies {
         // No photo: sidecars whose photo moved already (`renamed_on_device`).
         let mut list = if src.is_empty() {
             Vec::new()
         } else if src.ends_with('/') {
-            folder_items(clip, to, src, dest, p).await?
+            folder_items(clip, to, (src, dest, make), p).await?
         } else {
             vec![(src.clone(), dest.clone(), clip.op.size(src).await?)]
         };
@@ -522,54 +516,6 @@ fn skips(clip: &Clip, here: &HashSet<String>, choices: &HashMap<String, Choice>)
     clip.paths.iter().filter(|s| !here.contains(*s) && choices.get(*s) == Some(&Choice::Skip)).count()
 }
 
-/// A move on the same device, as a rename, the photo's sidecars after it (`paste`). What a rename
-/// cannot move is returned to be copied and deleted: the photo with its sidecars, or the sidecars
-/// alone once the photo moved. `told`: the folders of the files already told apart from `to_dir`
-/// (`originals::not_the_same`), once per folder: whether `to_dir` is the folder of a file reached
-/// through a link does not change from one file to the next.
-async fn renamed_on_device(clip: &Clip, (to, to_dir, told): (&Store, &str, &mut HashSet<String>), (src, dest, mut exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
-    // Phones, servers and gvfs rename only onto a free name: what is there goes first.
-    let overwrites = |d: &str| to.local_file(d).is_none() || to.gvfs(d);
-    // On this computer a rename replaces a file: one not seen as there, as one with other capitals
-    // where they do not count, is never renamed over (#204).
-    let unseen = |d: &str, there: bool| !there && to.local_file(d).is_some_and(|f| f.symlink_metadata().is_ok());
-    if unseen(&dest, exists) || sides.iter().any(|(_, d, there)| unseen(d, *there)) {
-        return Err(("error-exists", name(&dest).to_string()));
-    }
-    if exists && overwrites(&dest) {
-        // On FTP the item there may be the original itself, through a link (audit F.1 of 27/11).
-        if originals::places_unknown(to) && told.insert(parent(&src)) {
-            originals::not_the_same(&clip.op, &src, to, &dest).await?;
-        }
-        to.delete(&dest, Deletion::Permanent).await?;
-        exists = false;
-    }
-    let thumb = (!src.ends_with('/')).then(|| thumbcache::stored(&clip.base, &src)).flatten();
-    match crate::replaced::renamed(&clip.op, &src, (to, to_dir, &dest), exists, p).await? {
-        Renamed::Moved => {}
-        Renamed::Copy => return Ok(Some((src, dest, exists, sides))),
-        // Left where it is, with its sidecars, and said at the end: nothing to copy.
-        Renamed::Kept => return Ok(Some((String::new(), String::new(), false, Vec::new()))),
-    }
-    keep_thumbnail(thumb, &dest, None);
-    gone.push(src.clone());
-    p.arrived(&src, &dest);
-    let mut left = Vec::new();
-    for (s, d, mut there) in sides {
-        if there && overwrites(&d) {
-            to.delete(&d, Deletion::Permanent).await?;
-            there = false;
-        }
-        match crate::replaced::renamed(&clip.op, &s, (to, to_dir, &d), there, p).await? {
-            Renamed::Moved => p.arrived(&s, &d),
-            Renamed::Copy => left.push((s, d, there)),
-            Renamed::Kept => {}
-        }
-    }
-    // The photo moved already: its sidecars are copied alone, as files of no photo, after it.
-    Ok((!left.is_empty()).then(|| (String::new(), String::new(), false, left)))
-}
-
 /// The names already in the destination folders of a merge, each folder read once, when its first
 /// file is copied: asking for every file whether it is there cost a request each (#90 follow-up).
 /// A folder the merge makes is empty.
@@ -600,11 +546,14 @@ impl Present {
     }
 }
 
-/// A folder and everything to copy from below it: (source, destination, size).
-async fn folder_items(clip: &Clip, to: &Store, src: &str, dest: &str, p: &Progress) -> Result<Vec<(String, String, u64)>, Error> {
+/// A folder and everything to copy from below it: (source, destination, size). `make`: the folder
+/// made at once, unless a check can still stop the move (`checked`); `copy_item` makes it anyway.
+async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, bool), p: &Progress) -> Result<List, Error> {
     // Made before looking inside, which can take seconds on a phone: the folder shows up at once.
-    to.create_dir(dest).await?;
-    p.touched.lock().unwrap().push(parent(dest));
+    if make {
+        to.create_dir(dest).await?;
+        p.touched.lock().unwrap().push(parent(dest));
+    }
     let below = clip.op.walk(src, p).await?;
     let mut list = vec![(src.to_string(), dest.to_string(), 0)];
     let mut trashes = HashMap::new();
@@ -1489,7 +1438,7 @@ mod tests {
             assert_eq!(e.0, "error-exists");
             let clip = Clip { op: op.clone(), base: "test-claim://".into(), paths: vec!["a/x.jpg".into()], cut: true, text: String::new() };
             let planned = ("a/x.jpg".to_string(), "b/x.jpg".to_string(), false, Vec::new());
-            let e = renamed_on_device(&clip, (&op, "b/", &mut HashSet::new()), planned, (&mut Vec::new(), &Progress::default())).await.unwrap_err();
+            let e = renamed_on_device(&clip, (&op, "b/"), planned, (&mut Vec::new(), &Progress::default())).await.unwrap_err();
             assert_eq!(e.0, "error-exists");
         });
         assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"there");
@@ -1559,6 +1508,42 @@ mod tests {
         names.sort();
         assert_eq!(names, ["a.jpg", "sub"], "nothing left aside");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MNT (#424): a move between two sources that merges a folder into one there, whose original
+    /// cannot be put aside to tell the two apart (`originals::not_the_same`), stops with
+    /// `error-move-not-told`. The original it names stays where it was, with the same content,
+    /// and nothing of it was copied: the check comes before any copy. Here the source is a store
+    /// that renames no folders (OpenDAL's memory), as a server that refuses the rename.
+    #[test]
+    fn move_not_told_leaves_the_original_where_it_was() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-not-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Dest/sub")).unwrap();
+        std::fs::write(dir.join("Dest/sub/there.jpg"), b"already there").unwrap();
+        let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        rt.block_on(async {
+            op.write("Photos/sub/b.jpg", b"the only b".to_vec()).await.unwrap();
+            op.write("Photos/sub/deep/c.jpg", b"the only c".to_vec()).await.unwrap();
+            let clip = Clip { op: Store::Dal(op.clone()), base: "test-memory://".into(), paths: vec!["Photos/sub/".into()], cut: true, text: String::new() };
+            let replace = HashMap::from([("Photos/sub/".to_string(), Choice::Replace)]);
+            let (gone, r) = run(&clip, &to, "test-fs://", "Dest/", &replace, &Progress::default()).await;
+            assert_eq!(r.unwrap_err(), ("error-move-not-told", "sub".to_string()));
+            assert!(gone.is_empty(), "{gone:?}");
+            assert_eq!(op.read("Photos/sub/b.jpg").await.unwrap().to_vec(), b"the only b");
+            assert_eq!(op.read("Photos/sub/deep/c.jpg").await.unwrap().to_vec(), b"the only c");
+            let mut left: Vec<String> = op.list_with("Photos/").recursive(true).await.unwrap().into_iter().map(|e| e.path().to_string()).filter(|p| !p.ends_with('/')).collect();
+            left.sort();
+            assert_eq!(left, ["Photos/sub/b.jpg", "Photos/sub/deep/c.jpg"], "nothing put aside");
+        });
+        let mut there: Vec<String> = std::fs::read_dir(dir.join("Dest/sub")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        let kept = std::fs::read(dir.join("Dest/sub/there.jpg")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(there, ["there.jpg"], "nothing copied");
+        assert_eq!(kept, b"already there");
     }
 
     /// Audit T.1 of 27/11 (#353): a move on one device is a rename for each item, and between the

@@ -323,10 +323,18 @@ pub fn drawn(kind: Kind, a: Pt, b: Pt, angle: f32, style: Style, square: bool) -
 /// keeps: its box, with its line and an arrow's head, does not reach it at all. A spotlight never
 /// is: it darkens all the rest, the result too.
 pub fn outside(o: &Obj, angle: f32, crop: crate::rotate::Crop) -> bool {
+    let Some((l, t, r, b)) = reach(o, angle) else { return false };
+    let (hw, hh) = (crop.w / 2.0, crop.h / 2.0);
+    !(l < crop.cx + hw && r > crop.cx - hw && t < crop.cy + hh && b > crop.cy - hh)
+}
+
+/// The box (left, top, right, bottom) that `o` reaches on the image turned by `angle`: its box,
+/// with its line and an arrow's head. `None` for a spotlight, which darkens all the rest.
+pub fn reach(o: &Obj, angle: f32) -> Option<(f32, f32, f32, f32)> {
     let w = o.style.width;
     let line = |a: Pt, b: Pt, c: Option<Pt>| [a, b].into_iter().chain(c).collect::<Vec<_>>();
     let (points, reach) = match &o.shape {
-        Shape::Spotlight(_) => return false,
+        Shape::Spotlight(_) => return None,
         // The curve stays within its ends and its control point.
         Shape::Line(a, b, c) => (line(*a, *b, *c), w / 2.0),
         // The head is 4 widths and 4 pixels long, as wide.
@@ -342,8 +350,7 @@ pub fn outside(o: &Obj, angle: f32, crop: crate::rotate::Crop) -> bool {
     for p in points.into_iter().map(|p| turned(p, angle)) {
         (l, t, r, b) = (l.min(p.x), t.min(p.y), r.max(p.x), b.max(p.y));
     }
-    let (hw, hh) = (crop.w / 2.0, crop.h / 2.0);
-    !(l - reach < crop.cx + hw && r + reach > crop.cx - hw && t - reach < crop.cy + hh && b + reach > crop.cy - hh)
+    Some((l - reach, t - reach, r + reach, b + reach))
 }
 
 /// `new`, made again by a drag (drawn, moved, resized) from what was `old`, with `old`'s preview

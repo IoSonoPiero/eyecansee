@@ -116,6 +116,9 @@ impl App {
     pub(crate) fn viewer_menu(&self, full: bool) -> Vec<MenuItem> {
         let mut items = self.item_menu(None, None);
         items.insert(1, Some((self.i18n.t(crate::viewer::full_label(full)), "F11".into(), Act::FullScreen)));
+        // On a PDF: its text, copied and selected (#425).
+        #[cfg(feature = "pdf")]
+        items.splice(2..2, self.pdf_menu_items());
         items
     }
 
@@ -256,7 +259,13 @@ impl App {
         }
         items.push(None);
         items.push(Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))));
-        items.push(Some((t("menu-copy"), t("key-copy"), Act::Copy(path.clone()))));
+        if in_viewer {
+            // Copy image (Copy frame) and Copy file, as in Edit (#430); no "Ctrl + C" on a PDF,
+            // where it copies the text (`copy_key`).
+            items.extend(self.copy_entries().into_iter().map(|(label, keys, off, a)| Some((label, keys, off.map_or(a, Act::Off)))));
+        } else {
+            items.push(Some((t("menu-copy"), self.copy_key(), Act::Copy(path.clone()))));
+        }
         // Only in the grid, where the marks of the copy are (#384).
         if let Some(clicked) = path.as_deref().filter(|_| !in_viewer) {
             items.extend(self.take_out_items(path.clone(), clicked));
@@ -510,9 +519,9 @@ mod tests {
         }
         let mut h = Harness::new(&folder("menu-viewer", &["a.png", "b.png", "c.png"]));
         h.app.viewing = Some(0);
-        for _ in 0..5 {
-            h.frame(Vec::new());
-        }
+        // The menu is the picture's: no menu while it is still read. Under load five frames were
+        // not always enough for it (TSB).
+        h.until(|a| a.zoom_of == Some(0), "a.png shown");
         click(&mut h, egui::pos2(500.0, 400.0), egui::PointerButton::Secondary);
         assert!(egui::Popup::is_any_open(&h.ctx), "the menu of the viewer open");
         h.key(egui::Key::ArrowRight);

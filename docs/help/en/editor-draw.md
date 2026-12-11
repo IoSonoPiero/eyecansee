@@ -4,7 +4,7 @@ These tools draw freehand, mark text like a highlighter pen, and frame things wi
 
 ## Freehand
 
-![Freehand](icon://pencil) **Freehand** (P) follows the pointer while you drag, and smooths the stroke. The whole stroke is one object: move it with Select, and stretch it by dragging the corners of its box.
+![Freehand](icon://pencil) **Freehand** (P) follows the pointer while you drag, and smooths the stroke. The whole stroke is one object: move it with Select, stretch it by dragging the corners of its box, and rotate it with the round handle above the box (with **Shift**, 15° at a time from where it was).
 
 Options: colour, width, opacity and line (solid, dashed or dotted).
 
@@ -14,7 +14,7 @@ Options: colour, width, opacity and line (solid, dashed or dotted).
 
 Options:
 
-- **Border:** its colour, **Width** and line (solid, dashed or dotted).
+- **Border:** its colour, **Thickness** and line (solid, dashed or dotted).
 - **Fill:** none (the white square crossed out in red) or a colour.
 - **Opacity**, for the whole shape.
 

@@ -10,8 +10,9 @@ use resvg::usvg;
 
 use super::doc::{Area, Doc, Obj, Pixels, Preview, Pt, Shape};
 
-/// A filter's pixels over its box (at any size), for a lens over it.
-pub type Filtered<'a> = (Area, &'a RgbaImage);
+/// A filter's pixels, for a lens over it: its box, the box they lie on (`layer_box`) and them
+/// (at any size).
+pub type Filtered<'a> = (Area, Area, &'a RgbaImage);
 
 /// A highlighter on the pixels under it: its box and what it multiplies each colour by
 /// (`highlight_factor`).
@@ -31,7 +32,8 @@ pub fn refresh_layers(doc: &mut Doc, photo: &DynamicImage, side: impl Fn(&Shape)
     for i in order {
         let o = &doc.objects[i];
         let (Shape::Filter { area, preview, .. } | Shape::Highlight { area, preview }) = &o.shape else { continue };
-        let area = *area;
+        let along = matches!(o.shape, Shape::Filter { filter: super::filter::Filter::Pixelate, .. });
+        let area = layer_box(doc, area, along, photo);
         let scale = (side(&o.shape) / area.w.max(area.h)).min(1.0);
         let (filtered, marks, under) = beneath(doc, i);
         let key = own_key(o, under);
@@ -57,6 +59,35 @@ pub fn refresh_layers(doc: &mut Doc, photo: &DynamicImage, side: impl Fn(&Shape)
     made
 }
 
+/// The box the pixels of the preview of a filter or highlighter over `area` lie on: for a box
+/// turned on the document the upright box around it on the photo's whole pixels, not past the
+/// photo, filtered as the saved file filters it (`save::filter_in_place`) and cut to `area` where
+/// drawn; taken along the box and drawn turned back, the photo was resampled twice, softer than
+/// the file (2026-12-10). With a free angle the image is resampled once more, as the photo around
+/// it. `area` itself when upright, or `along` (Pixelate, whose blocks go along the box's sides, as
+/// the file has them). Never on the image's angle: turning the image does not make it again.
+pub fn layer_box(doc: &Doc, area: &Area, along: bool, photo: &DynamicImage) -> Area {
+    if along || (area.rot / 90.0 - (area.rot / 90.0).round()).abs() * 90.0 < 1e-3 {
+        return *area;
+    }
+    let (s, c) = area.rot.to_radians().sin_cos();
+    // A pixel more on every side: whole pixels round its sides.
+    let (ex, ey) = ((c.abs() * area.w + s.abs() * area.h) / 2.0 + 1.0, (s.abs() * area.w + c.abs() * area.h) / 2.0 + 1.0);
+    let (w, h) = (photo.width() as f32, photo.height() as f32);
+    let (fw, fh) = if doc.turn.parts().1 % 2 == 1 { (h, w) } else { (w, h) };
+    let (l, t) = ((area.centre.x - ex).max(-fw / 2.0), (area.centre.y - ey).max(-fh / 2.0));
+    let (r, b) = ((area.centre.x + ex).min(fw / 2.0), (area.centre.y + ey).min(fh / 2.0));
+    if r <= l || b <= t {
+        return *area;
+    }
+    doc.on_pixels(Area { centre: Pt::new((l + r) / 2.0, (t + b) / 2.0), w: r - l, h: b - t, rot: 0.0 }, (photo.width(), photo.height()))
+}
+
+/// The filters of `doc` with their previews, for a lens.
+pub fn filtered(doc: &Doc) -> Vec<Filtered<'_>> {
+    doc.objects.iter().filter_map(|f| if let Shape::Filter { area, preview: Preview(Some((at, _, p))), .. } = &f.shape { Some((*area, *at, p.image())) } else { None }).collect()
+}
+
 /// What the saved file has already put on the photo where the filter or highlighter `i` goes:
 /// for a filter the filters before it, for a highlighter all the filters and the highlighters
 /// before it; only those whose box reaches `i`'s. The filters as their previews (each made over
@@ -71,9 +102,9 @@ fn beneath(doc: &Doc, i: usize) -> (Vec<Filtered<'_>>, Vec<Mark>, u64) {
         match &o.shape {
             Shape::Filter { area, preview, .. } if (before || mark) && reaches(area, me) => {
                 hash_area(&mut h, area);
-                if let Some((_, key, p)) = &preview.0 {
+                if let Some((at, key, p)) = &preview.0 {
                     (key, p.image().dimensions()).hash(&mut h);
-                    filtered.push((*area, p.image()));
+                    filtered.push((*area, *at, p.image()));
                 }
             }
             Shape::Highlight { area, .. } if before && mark && reaches(area, me) => {
@@ -168,10 +199,12 @@ fn on_photo(part: &mut RgbaImage, a: &Area, filtered: &[Filtered], marks: &[Mark
     let at = points(part, a);
     for (u, v, px) in part.enumerate_pixels_mut() {
         let p = at(u, v);
-        for (box_, pixels) in filtered {
-            if let Some((fx, fy)) = local(box_, p, 0.0) {
+        for (box_, at, pixels) in filtered {
+            if local(box_, p, 0.0).is_some()
+                && let Some((fx, fy)) = local(at, p, f32::INFINITY)
+            {
                 let (fw, fh) = pixels.dimensions();
-                *px = *pixels.get_pixel(((fx * fw as f32 / box_.w) as u32).min(fw - 1), ((fy * fh as f32 / box_.h) as u32).min(fh - 1));
+                *px = *pixels.get_pixel(((fx * fw as f32 / at.w) as u32).min(fw - 1), ((fy * fh as f32 / at.h) as u32).min(fh - 1));
             }
         }
         for (box_, f) in marks {
@@ -352,7 +385,7 @@ mod tests {
         let area = Area { centre: Pt::new(0.0, 0.0), w: 20.0, h: 20.0, rot: 0.0 };
         let filtered = RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255]));
         let f = Area { centre: Pt::new(4.0, 0.0), w: 4.0, h: 4.0, rot: 0.0 };
-        let l = lens(&doc, &photo, &area, (2.0, 8000), &[(f, &filtered)], None);
+        let l = lens(&doc, &photo, &area, (2.0, 8000), &[(f, f, &filtered)], None);
         // The lens's 10 × 10 of photo from -5 to 5, twice as large: the cover from -4 to 0 at 2..10,
         // the filter from 2 to 6 at 14..20.
         assert_eq!((l.get_pixel(5, 10).0, l.get_pixel(17, 10).0, l.get_pixel(10, 2).0), ([0, 0, 255, 255], [0, 255, 0, 255], [255; 4]));

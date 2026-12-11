@@ -119,7 +119,8 @@ impl App {
         let text = match self.listings.get(&self.dir)? {
             Err(e) => e.clone(),
             Ok(l) if l.dirs.is_empty() && l.files.is_empty() && self.dir.is_empty() => {
-                self.i18n.t_args("error-no-storage", &[("detail", &self.phone_root(&self.dir)?.name)])
+                // The phone's name goes to the log only, as the system's detail (Fable, 7/12).
+                self.i18n.error("error-no-storage", &self.phone_root(&self.dir)?.name)
             }
             Ok(_) => return None,
         };
@@ -332,7 +333,7 @@ mod tests {
         assert_eq!(tree_line(&long), format!("{}: rest", "è".repeat(91)));
         assert_eq!(tree_line(""), "");
         let it = I18n::new("it");
-        let device = it.t_args("error-no-device", &[("detail", "USB 3-2: no MTP device")]);
+        let device = it.error("error-no-device", "USB 3-2: no MTP device");
         assert_eq!(tree_line(&device), "Il dispositivo non è stato trovato");
     }
 
@@ -393,13 +394,15 @@ mod tests {
     #[test]
     fn real_messages() {
         let it = I18n::new("it");
-        let fault = it.fault(crate::fault::Kind::NoSpaceToReplace, Some("x.jpg"));
-        let trash = it.t_args("error-trash-failed", &[("detail", &fault)]);
+        let fault = it.fault(crate::fault::Kind::Denied, Some("x.jpg"));
+        let trash = it.error("error-trash-failed", "PermissionDenied (permanent) at write, context: { service: fs, path: x.jpg } => permission denied");
+        assert!(trash.ends_with(&format!("\n({fault})")), "{trash}");
         let p = bar_parts(&trash);
-        assert_eq!((p.lead, p.lines.len(), p.detail.len()), ("Non è stato possibile spostare l'originale nel cestino", 0, 2), "{trash}");
-        let device = it.t_args("error-no-device", &[("detail", "USB 3-2: no MTP device")]);
+        assert_eq!((p.lead, p.lines.len(), p.detail.len()), ("Non è stato possibile spostare l'originale nel cestino", 0, 1), "{trash}");
+        // The phone's own text in English to the log only (Fable, 7/12).
+        let device = it.error("error-no-device", "USB 3-2: no MTP device");
         let device = bar_parts(&device);
-        assert_eq!((device.lead, device.lines.len(), device.detail), ("Il dispositivo non è stato trovato", 1, vec!["(USB 3-2: no MTP device)"]));
+        assert_eq!((device.lead, device.lines.len(), device.detail.len()), ("Il dispositivo non è stato trovato", 1, 0));
         let host = it.error("error-host-changed", "nas.local (known_hosts, line 12)");
         let host = bar_parts(&host);
         assert_eq!((host.lead, host.lines.len(), host.detail.len()), ("La chiave di nas.local (known_hosts, line 12) è cambiata", 2, 0));
@@ -421,8 +424,8 @@ mod tests {
         h.app.note_until = Some(1e9);
         h.app.tx.send(Msg::Compared(Err("a.dwg\u{1}not a drawing".into()))).unwrap();
         h.frame(Vec::new());
-        assert_eq!(h.app.error, Some(h.app.i18n.t_args("compare-failed", &[("error", &h.app.i18n.cannot_load("a.dwg", "not a drawing"))])));
-        assert_eq!(bar_parts(h.app.error.as_deref().unwrap()).detail, ["(not a drawing)"]);
+        assert_eq!(h.app.error, Some(h.app.i18n.t_args("compare-failed", &[("error", &h.app.i18n.t_args("cannot-load", &[("file", "a.dwg"), ("error", "")]))]).trim_end().to_string()));
+        assert!(bar_parts(h.app.error.as_deref().unwrap()).detail.is_empty(), "the library's English in the log only");
         assert!(h.app.status_note.is_none() && h.app.note_until.is_none(), "the note of the comparison stays");
         h.app.error = None;
         let a = h.app.files()[0].path.clone();
@@ -489,6 +492,21 @@ mod tests {
             let md = h.app.i18n.error_md(crate::source::ADDRESS_MISSING, "/home/anna/foto");
             assert!(md.starts_with(&format!("**{}**", crate::save_dialogs::md("/home/anna/foto"))), "{lang}: {md}");
             assert!(h.app.dir.ends_with("address-not-there/"), "{lang}: the folder open changed: {:?}", h.app.dir);
+        }
+    }
+
+    /// P87 (9/12): a network address out of reach is said with it in bold, its two "\\" kept, as
+    /// the start of the sentence, with no detail apart.
+    #[test]
+    fn a_network_address_out_of_reach_is_said_with_it() {
+        let unc = r"\\nas-prova\foto\Film";
+        for (lang, said) in [("en", r"\\nas-prova\foto\Film can't be reached"), ("it", r"\\nas-prova\foto\Film non si raggiunge")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let short = i18n.error(crate::source::NETWORK_UNREACHED, unc);
+            assert_eq!((bar_parts(&short).lead, bar_parts(&short).detail.len()), (said, 0), "{lang}: {short}");
+            assert!(!short.contains("**"), "{lang}: stars painted: {short}");
+            let md = i18n.error_md(crate::source::NETWORK_UNREACHED, unc);
+            assert!(md.starts_with(&format!("**{}**", crate::save_dialogs::md(unc))), "{lang}: {md}");
         }
     }
 }

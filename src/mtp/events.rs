@@ -12,7 +12,6 @@
 //! phone is open, with no call at all from the app (issue #52); only unplugging frees it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -105,9 +104,6 @@ pub(super) struct Watch {
     pub complete: Arc<Mutex<HashSet<String>>>,
     pub own: Arc<Own>,
     pub added: Added,
-    /// Set while no task listens (`Phone::untold`): the device announces no events, or the task
-    /// ended. Not when the task is stopped by `Quiet`, which then clears the folders read whole.
-    pub untold: Arc<AtomicBool>,
 }
 
 /// Starts the task of a phone just opened. It stops when the returned sender is dropped (the
@@ -116,10 +112,8 @@ pub(super) fn start(w: Watch) -> tokio::sync::oneshot::Sender<()> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     if w.device.capabilities().supports_events {
         log!("phone {}: events on: changes made on the phone show by themselves", w.serial);
-        w.untold.store(false, Ordering::Relaxed);
         tokio::spawn(run(w, rx));
     } else {
-        w.untold.store(true, Ordering::Relaxed);
         log!("phone {}: events off (the device announces none): changes made on the phone show at the next reading", w.serial);
     }
     tx
@@ -131,13 +125,11 @@ async fn run(w: Watch, mut stop: tokio::sync::oneshot::Receiver<()>) {
             Either::Left((Ok(event), _)) => w.event(event),
             Either::Left((Err(mtp_rs::Error::Disconnected), _)) => {
                 log!("phone {}: events end: disconnected", w.serial);
-                w.untold.store(true, Ordering::Relaxed);
                 return;
             }
             // Never in a loop: an error that came back at once would spin.
             Either::Left((Err(e), _)) => {
                 log!("phone {}: events end: ERROR {e}", w.serial);
-                w.untold.store(true, Ordering::Relaxed);
                 return;
             }
             // On Windows also an unplugged phone ends here: WPD never says Disconnected

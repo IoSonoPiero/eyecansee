@@ -770,6 +770,7 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod move_told;
     mod pool;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
@@ -1161,7 +1162,7 @@ pub(crate) mod tests {
                 assert_eq!(failed.len(), 1);
                 assert_eq!(failed[0].0, "cut/b.jpg");
                 let said = crate::i18n::I18n::new("en").error(failed[0].1.0, &failed[0].1.1);
-                assert!(said.starts_with("The server stopped sending \"b.jpg\" before its end.\n(") && !said.contains("eof"), "{said}");
+                assert!(said.starts_with("The server stopped sending \"b.jpg\" before the end.\n(") && !said.contains("eof"), "{said}");
                 let left = server.names("cut/").await.unwrap().into_iter().collect::<std::collections::BTreeSet<_>>();
                 if cut {
                     assert!(gone.is_empty(), "the folder stays: {gone:?}");

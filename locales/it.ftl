@@ -4,7 +4,7 @@
 language-name = Italiano
 
 counter = { $n } di { $total }
-folder-empty = Questa cartella non contiene immagini né sottocartelle
+folder-empty = In questa cartella non c'è niente da mostrare
 cannot-load =
     Impossibile aprire { $file }
     { $error }
@@ -12,8 +12,8 @@ video-no-mpv = Per i video manca libmpv: installa mpv-libs (Fedora), libmpv2 (De
 video-component-title = Motore video
 video-component-restart-needed = Il motore video è scaricato, ma non è stato possibile avviarlo. Di solito basta riavviare EyeCanSee.
 video-component-restart = Riavvia EyeCanSee
-video-component-ask = Per guardare i video EyeCanSee ha bisogno del motore video (mpv), da scaricare una volta sola: { $size }.
-video-component-ask-update = Il motore video scaricato è di una versione precedente: aggiornalo per guardare i video ({ $size }).
+video-component-ask = Per guardare i video serve il motore video, da scaricare una volta sola: { $size }.
+video-component-ask-update = Il motore video che hai è vecchio: aggiornalo per guardare i video ({ $size }).
 video-component-button = Scarica il motore video ({ $size })
 video-component-update-button = Aggiorna il motore video ({ $size })
 video-copying = Lettura dal telefono: { $done } di { $total }
@@ -21,8 +21,9 @@ video-component-progress = Scaricamento: { $done } di { $total }
 video-component-error = Scaricamento non riuscito: { $error }
 video-engine-old = Il motore video di questo computer è troppo vecchio: { $found }, mentre a EyeCanSee serve almeno libmpv { $required }. EyeCanSee può scaricare il suo, una volta sola ({ $size }).
 video-engine-lacks = Il motore video di questo computer ({ $found }) non sa riprodurre { $missing }, i formati in cui registrano i telefoni. EyeCanSee può scaricare il suo, che li riproduce, una volta sola ({ $size }).
-video-engine-system-only = Il motore video (libmpv) su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema. Installalo (il pacchetto mpv), oppure cambia la scelta in Strumenti > Opzioni… > Video.
-meta-video-engine = I dati di video e file audio li legge il motore video, che non è installato. Scaricalo una volta sola ({ $size }) con il pulsante Scarica il motore video nella barra dei menu, oppure apri il file.
+video-engine-system-only = Su questo computer il motore video (libmpv) non è installato, e nelle Opzioni hai scelto di usare solo quello di sistema.
+    Installalo (mpv-libs su Fedora, libmpv2 su Debian e Ubuntu, mpv su Arch), oppure cambia la scelta in Strumenti > Opzioni… > Video.
+meta-video-engine = I dati di video e file audio li legge il motore video, che non è installato. Si scarica una volta sola ({ $size }): premi il pulsante «Scarica il motore video» nella barra dei menu, oppure apri il file e te lo chiede lì.
 video-play = Riproduci (Spazio)
 video-pause = Pausa (Spazio)
 video-mute = Silenzia (M)
@@ -69,7 +70,7 @@ lang-ko = Coreano
 video-no-audio = Questo video non ha l'audio
 video-not-video = Il file non è un video, o è rovinato.
 video-no-frame = Nessun fotogramma si può mostrare: il video è rovinato.
-video-no-sound = L'audio non si può riprodurre: non si è potuta aprire nessuna uscita audio.
+video-no-sound = L'audio non si sente: EyeCanSee non ha trovato un'uscita audio che funziona (casse o cuffie).
 video-no-decoder = Il video usa un formato che il motore video non sa leggere.
 # Gli errori di un fotogramma di un video (una miniatura, la presentazione), dopo "Impossibile aprire" e il nome del file.
 video-cannot-play = Il motore video non riesce a riprodurre questo file.
@@ -80,31 +81,32 @@ video-info-timeout = I dati del video non sono arrivati entro 20 secondi.
 video-cannot-open = Il motore video non riesce ad aprire questo file.
 # Perché un video non si apre, non si riproduce o non mostra i suoi dati: il motore video non è partito o non ha preso il file.
 video-engine-not-started = Il motore video non è riuscito ad avviarsi.
-video-engine-not-loaded = Il motore video non è riuscito a caricare questo file.
+video-engine-not-loaded = Il motore video non è riuscito ad aprire questo file.
 video-frame-back-busy = Preparo il fotogramma precedente…
 video-stalled =
     Da 20 secondi non arrivano dati: il telefono o il server non risponde.
-    Il video parte appena risponde. Premi Invio per tornare alle miniature.
-error-unsupported = Protocollo non supportato: **{ $detail }**
+    Il video parte appena risponde. Premi Invio per tornare alla griglia.
+error-unsupported = EyeCanSee non sa aprire gli indirizzi di tipo **{ $detail }**.
 error-no-host = Nell'indirizzo manca il nome del server: **{ $detail }**
 error-path = Impossibile aprire **{ $detail }**
 error-address-missing = **{ $detail }** non esiste: controlla l'indirizzo.
+error-network-unreached = **{ $detail }** non si raggiunge: è scollegato o non risponde.
+place-unreached-home = **{ $place }** non si raggiunge: è scollegato o non risponde. Ora è aperta la cartella home.
 error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.
 error-login-ssh = Il server **{ $detail }** ha rifiutato l'accesso.
     Non ha accettato nessuna delle tue chiavi SSH e non c'è una password, oppure la password è sbagliata.
 error-key-failed = La chiave salvata per **{ $detail }** non si apre: la passphrase è sbagliata, oppure il file manca o non è una chiave.
-    Correggila in File > Gestione server.
+    Correggila in File > Gestione server….
 error-key-failed-open = La chiave salvata per **{ $detail }** non si apre: la passphrase è sbagliata, oppure il file manca o non è una chiave.
     Correggila nella Gestione server, aperta su questo server.
 error-permission = Permesso negato: { $detail }
 error-no-sftp = Il server risponde in SSH ma non ha il servizio SFTP.
     Su un NAS, attiva SFTP nelle sue impostazioni.
-    ({ $detail })
-error-host-unknown = **{ $detail }** non è mai stato usato da questo computer: conferma la sua chiave per collegarti.
-error-cert-unknown = Il certificato di **{ $detail }** non è firmato da un'autorità riconosciuta: confermalo per collegarti.
-error-ftp-listing-too-big = Il server ha mandato un elenco di **{ $detail }** più grande di 64 MB: EyeCanSee ha smesso di leggerlo.
+error-host-unknown = È la prima volta che questo computer si collega a **{ $detail }**: conferma la sua chiave per collegarti.
+error-cert-unknown = Il certificato di **{ $detail }** non è garantito da un'autorità riconosciuta: confermalo per collegarti.
+error-ftp-listing-too-big = L'elenco dei file di **{ $detail }** mandato dal server supera 64 MB: EyeCanSee ha smesso di leggerlo.
 error-host-changed = La chiave di **{ $detail }** è cambiata: non è quella registrata in ~/.ssh/known_hosts, quindi EyeCanSee non si collega.
     Qualcuno potrebbe fingersi quel server.
     Se il server è stato reinstallato, togli la sua riga vecchia da known_hosts.
@@ -112,10 +114,11 @@ error-server-silent = Il server **{ $detail }** non risponde: controlla che sia 
 error-server-cut = Il server ha smesso di inviare **"{ $name }"** prima della fine.
 error-server-cut-brief = il server ha smesso di inviarlo prima della fine
 error-transfer-lost = La connessione al server si è interrotta durante il trasferimento di **"{ $name }"**: riprova.
-error-longer-than-said = **"{ $name }"** è più lungo di quanto ha detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
-error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e supera metà della memoria di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
-error-file-shrank = **"{ $name }"** si è accorciato mentre veniva letto: forse un altro programma l'ha cambiato.
-error-not-a-link = **"{ $name }"** non è più un collegamento: è rimasto dov'è.
+error-longer-than-said = **"{ $name }"** è più grande di quanto aveva detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
+error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e supera metà della memoria RAM di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
+error-file-shrank = **"{ $name }"** è diventato più piccolo mentre veniva letto: forse un altro programma l'ha cambiato.
+error-not-a-link = **"{ $name }"** non è stato tolto: non è più un collegamento a una cartella.
+    È rimasto dov'è.
 host-ask =
     { "**" }Primo collegamento a { $host }.**
 
@@ -123,7 +126,7 @@ host-ask =
 
     `{ $fingerprint }`
 
-    Se è il server che ti aspetti, EyeCanSee la ricorda in ~/.ssh/known_hosts, come fa ssh, e si collega.
+    Se è uguale, premi **Collegati**: EyeCanSee la ricorda in ~/.ssh/known_hosts, come fa ssh.
 cert-ask =
     { "**" }Primo collegamento a { $host } (FTPS).**
 
@@ -132,7 +135,7 @@ cert-ask =
 
     `{ $fingerprint }`
 
-    Se è il server che ti aspetti, EyeCanSee lo ricorda e si collega.
+    Se è uguale, premi **Collegati**: EyeCanSee ricorda il certificato.
 cert-changed-ask =
     { "**" }Il certificato di { $host } (FTPS) è cambiato.**
 
@@ -143,7 +146,7 @@ cert-changed-ask =
 
     Ora: `{ $fingerprint }`
 
-    Se è il server che ti aspetti, EyeCanSee ricorda il certificato nuovo al posto di quello vecchio e si collega.
+    Se l'impronta nuova è uguale a quella che mostra il server, premi **Collegati**: EyeCanSee ricorda il certificato nuovo al posto di quello vecchio.
 host-ok = Collegati
 sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
 
@@ -151,49 +154,40 @@ sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
     Meglio passare a una chiave ed25519 (ssh-keygen -t ed25519).
 
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
-error-trash-failed = Non è stato possibile spostare l'originale nel cestino: l'originale è intatto.
-    ({ $detail })
-error-replaced-trash = **"{ $name }"**, già presente, non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
+error-trash-failed = Non è stato possibile spostare l'originale nel cestino: è rimasto intatto.
+error-replaced-trash = **"{ $name }"** c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** ha caratteri che EyeCanSee non sa leggere.
     Rinominalo nel file manager per aprirlo.
-error-image-too-large = L'immagine è troppo grande: { $detail } pixel, mentre EyeCanSee apre immagini fino a 512 megapixel.
-view-too-large-title = Immagine troppo grande per la memoria
+error-image-too-large = L'immagine è troppo grande: { $detail } pixel.
+    EyeCanSee apre immagini fino a circa 537 milioni di pixel.
+view-too-large-title = Immagine troppo grande per la memoria RAM
 view-too-large-ask =
-    L'immagine ha bisogno di circa { $need } di memoria, più di metà della memoria di questo computer ({ $ram }).
+    L'immagine ha bisogno di circa { $need } di memoria RAM, più di metà di quella di questo computer ({ $ram }).
 
     Se la apri comunque, il computer può rallentare molto o EyeCanSee può chiudersi.
 view-open-anyway = Apri comunque
 error-device-busy =
     EyeCanSee non riesce ad aprire il dispositivo: lo sta usando un altro programma.
     Chiudi il file manager e gli altri programmi che lo usano, poi premi F5.
-    Se non basta, scollega il dispositivo, ricollegalo (sul telefono scegli Trasferimento file) e aprilo prima in EyeCanSee.
+    Se non basta, scollega il dispositivo, ricollegalo (sul telefono scegli "Trasferimento file") e aprilo prima in EyeCanSee.
 error-device-kde-back = KDE ha ripreso il telefono: chiudi Dolphin e premi di nuovo Libera il telefono.
-    ({ $detail })
-error-device-kde = Il telefono è in uso da KDE (il suo servizio kiod).
+error-device-kde = KDE sta usando il telefono (con il suo servizio kiod).
     Premi F5 per aprirlo comunque in EyeCanSee.
-    ({ $detail })
 error-no-device = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
     EyeCanSee riprova da solo ogni 2 secondi.
-    ({ $detail })
 error-phone-disconnected = Il telefono è stato scollegato.
-    ({ $detail })
 error-phone-busy =
     Il telefono è occupato con un altro programma, per esempio un'importazione di foto.
     Aspetta che finisca o chiudilo, poi premi F5.
 error-phone-timeout = Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato.
-    ({ $detail })
 error-phone-name-taken = Il telefono ha rifiutato la copia: nella cartella c'è già un file con quel nome.
     Non è cambiato niente.
-    ({ $detail })
 error-not-ready = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
     EyeCanSee riprova da solo ogni 2 secondi.
-    ({ $detail })
 error-use-mount = L'accesso diretto al dispositivo non è riuscito.
-    ({ $detail })
 error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
     EyeCanSee riprova da solo ogni 2 secondi.
-    ({ $detail })
 
 menu-file = File
 menu-new-window = Nuova finestra
@@ -221,6 +215,9 @@ help-nothing-found = Nessun risultato.
 help-previous-match = Risultato precedente
 help-next-match = Risultato successivo
 menu-copy = Copia
+menu-copy-image = Copia l'immagine
+menu-copy-frame = Copia il fotogramma
+menu-copy-file = Copia il file
 menu-undo = Annulla
 menu-undo-move = Annulla lo spostamento
 menu-undo-copy = Annulla la copia
@@ -228,24 +225,24 @@ menu-cut = Taglia
 menu-paste = Incolla
 menu-paste-into = Incolla in questa cartella
 menu-take-out-file = { $cut ->
-    [yes] Togli questo file dal taglio
-   *[no] Togli questo file dalla copia
+    [yes] Non tagliare più questo file
+   *[no] Non copiare più questo file
 }
 menu-take-out-folder = { $cut ->
-    [yes] Togli questa cartella dal taglio
-   *[no] Togli questa cartella dalla copia
+    [yes] Non tagliare più questa cartella
+   *[no] Non copiare più questa cartella
 }
 menu-take-out-n = { $cut ->
-    [yes] Togli i { $n } selezionati dal taglio
-   *[no] Togli i { $n } selezionati dalla copia
+    [yes] Non tagliare più i { $n } selezionati
+   *[no] Non copiare più i { $n } selezionati
 }
 menu-take-out-chosen = { $cut ->
-    [yes] Togli i selezionati dal taglio
-   *[no] Togli i selezionati dalla copia
+    [yes] Non tagliare più i selezionati
+   *[no] Non copiare più i selezionati
 }
 menu-take-out-all = { $cut ->
-    [yes] Togli tutto dal taglio
-   *[no] Togli tutto dalla copia
+    [yes] Non tagliare più niente
+   *[no] Non copiare più niente
 }
 key-copy = Ctrl + C
 key-cut = Ctrl + X
@@ -257,8 +254,8 @@ key-pick = I
 key-pick-screen = I, Maiusc + I
 paste-taken = **"{ $name }"** è già in questa cartella.
 paste-skip = Salta
-paste-all = Fai lo stesso per tutti gli altri elementi con un nome già presente
-paste-gvfs = Qui **non si può sostituire** un file né unire una cartella: questa cartella è aperta tramite il file manager (gvfs), dove sostituire un file può far perdere l'originale.
+paste-all = Fai lo stesso per tutti gli altri nomi già presenti
+paste-gvfs = Qui **non si può sostituire** un file né unire una cartella: questa cartella è aperta tramite il file manager, e lì sostituire un file può far perdere l'originale.
     Scegli **Tieni entrambi** o **Salta**.
 transfer-copying = Copia in corso
 transfer-moving = Spostamento in corso
@@ -276,7 +273,7 @@ drag-move = Sposta in **{ $dir }**
 drag-copy = Copia in **{ $dir }**
 drag-busy = **C'è una copia in corso**: aspetta che finisca, poi trascina di nuovo.
 drag-busy-undo = **C'è un annullamento in corso**: aspetta che finisca, poi trascina di nuovo.
-drag-out-local = In altri programmi si trascinano **solo i file del computer**: **copiali prima sul computer**.
+drag-out-local = Questi file non sono sul computer: per trascinarli in un altro programma, **copiali prima sul computer**.
 transfer-why-pc = Perché passa dal computer?
 # Il titolo della sezione della pagina phone.md della guida che apre `transfer-why-pc`: le stesse parole.
 transfer-why-pc-section = File grandi: passano dal computer
@@ -284,19 +281,20 @@ transfer-why-pc-section = File grandi: passano dal computer
 phone-copy-title = Il telefono sta copiando
 phone-copy-counting = Conto i file…
 phone-copy-nth = File { $n } di { $total }
-phone-copy-for = { $size }, in copia da { $time }
+phone-copy-for = { $size }, la copia dura da { $time }
 phone-copy-total = { $size } in tutto
 phone-copy-done = Già copiati { $done } di { $size }
-phone-copy-speed = { $speed }/s sui file grandi già copiati, circa { $time } alla fine
+phone-copy-speed = { $speed }/s (misurati sui file grandi già copiati), mancano circa { $time }
 phone-copy-notice = Il telefono copia da solo e intanto non risponde: per questo EyeCanSee aspetta.
 phone-copy-keep = Non scollegare il telefono.
-phone-copy-long = Questo file dura da più di 3 minuti. Il telefono continua finché non ha finito: puoi solo aspettare.
+phone-copy-long = La copia di questo file dura da più di 3 minuti. Il telefono continua finché non ha finito: puoi solo aspettare.
 phone-copy-cancel-tip = Il telefono finisce il file in corso, poi EyeCanSee toglie quella copia. I file già copiati restano.
 phone-copy-cancel-tip-kept = Il telefono finisce il file in corso, che resta. I file già copiati restano.
 phone-copy-cancel-tip-through-pc = Ferma subito la lettura del file dal telefono; un file che si sta già scrivendo sul telefono viene finito e resta. I file già copiati restano.
 phone-copy-cancelled = Annullata, aspetto il telefono
 phone-copy-leaving = Smetto di aspettare…
-phone-copy-through-pc = Questo file è grande e passa da questo computer: la barra è vera. Annulla ferma subito la lettura; la scrittura si ferma a file finito.
+phone-copy-through-pc = Questo file è grande e passa da questo computer: la barra mostra a che punto è davvero.
+    Se premi Annulla, la lettura si ferma subito; un file che il telefono sta già ricevendo viene finito.
 phone-copy-leaving-note = EyeCanSee smette di aspettare. Se il telefono finisce questo file da solo, la copia può restare sul telefono.
 phone-copy-cancelled-note = Il telefono finisce questo file, poi EyeCanSee toglie la copia appena fatta.
 phone-copy-cancelled-kept-note = Il telefono finisce questo file, che resta.
@@ -307,9 +305,9 @@ phone-copy-others = { $n ->
 phone-copy-why = Perché devo aspettare?
 # Il titolo della sezione della pagina phone.md della guida che apre `phone-copy-why`: le stesse parole.
 phone-copy-why-section = Copie dentro una memoria: il telefono fa da solo
-transfer-left = { $percent } %, { $speed }/s, circa { $time } alla fine
+transfer-left = { $percent }%, { $speed }/s, mancano circa { $time }
 transfer-removing = Tolgo gli originali
-transfer-removed = { $n } di { $total } file tolti da dove erano
+transfer-removed = { $n } di { $total } originali tolti
 transfer-summary = { $size } in { $time }, in media { $speed }/s.
 transfer-copied = Copia finita
 transfer-moved = Spostamento finito
@@ -325,8 +323,8 @@ transfer-files-moved = { $n ->
    *[other] **{ $n } file** spostati in **{ $dir }**.
 }
 transfer-files-kept = { $n ->
-    [one] **1 file** copiato in **{ $dir }** ma non spostato: l'originale è rimasto dov'era.
-   *[other] **{ $n } file** copiati in **{ $dir }** ma non spostati: gli originali sono rimasti dov'erano.
+    [one] **1 file** copiato in **{ $dir }** ma non spostato: l'originale è rimasto dove era.
+   *[other] **{ $n } file** copiati in **{ $dir }** ma non spostati: gli originali sono rimasti dove erano.
 }
 transfer-folders-moved = { $n ->
     [one] **1 cartella** spostata in **{ $dir }**.
@@ -343,8 +341,8 @@ transfer-skipped = { $n ->
     [one] **1 elemento** saltato: il nome c'era già.
    *[other] **{ $n } elementi** saltati: i nomi c'erano già.
 }
-transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir }** prima di Annulla.
-transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima di Annulla.
+transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'annullamento.
+transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'annullamento.
 transfer-done-before-error = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'interruzione.
 transfer-moved-before-error = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'interruzione.
 # Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
@@ -399,16 +397,18 @@ undo-gone-heading = { $n ->
    *[other] { $n } file sostituiti non trovati nel cestino:
 }
 undo-gone-why = { $n ->
-    [one] È stato tolto dal cestino, o ripristinato, dopo l'incolla.
-   *[other] Sono stati tolti dal cestino, o ripristinati, dopo l'incolla.
+    [one] È stato tolto dal cestino, o ripristinato, dopo che hai incollato.
+   *[other] Sono stati tolti dal cestino, o ripristinati, dopo che hai incollato.
 }
 not-replaced-heading = { $n ->
     [one] 1 file non sostituito:
    *[other] { $n } file non sostituiti:
 }
 not-replaced-why = { $n ->
-    [one] Il cestino non ha preso il file già presente: è intatto, e quello incollato è rimasto dov'era.
-   *[other] Il cestino non ha preso i file già presenti: sono intatti, e quelli incollati sono rimasti dov'erano.
+    [one] Il file già presente non si è potuto spostare nel cestino: è intatto.
+        Il file da incollare è rimasto dove era.
+   *[other] I file già presenti non si sono potuti spostare nel cestino: sono intatti.
+        I file da incollare sono rimasti dove erano.
 }
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto
@@ -416,8 +416,8 @@ transfer-links-heading = { $n ->
     [one] 1 collegamento a una cartella saltato:
    *[other] { $n } collegamenti a cartelle saltati:
 }
-transfer-links-why = Un collegamento a una cartella su un server FTP, o che riporta dentro le cartelle copiate, non viene copiato.
-transfer-links-why-moved = Un collegamento a una cartella su un server FTP, o che riporta dentro le cartelle copiate, resta dov'era, con la cartella che lo contiene.
+transfer-links-why = I collegamenti a cartelle non vengono copiati in due casi: su un server FTP, e quando portano dentro le cartelle che stai copiando.
+transfer-links-why-moved = I collegamenti a cartelle restano dove erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano dentro le cartelle che stai spostando.
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; non è stato copiato niente.
@@ -460,14 +460,15 @@ error-phone-copy-lost = Non si sa se la copia di **{ $detail }** è riuscita: il
     Aspetta qualche minuto, scollega e ricollega il telefono, poi controlla se la copia c'è: se manca, rifalla.
 error-copy-not-made = Il telefono non ha fatto la copia di **{ $detail }**: l'originale non è stato toccato.
 error-copy-not-whole = La copia di **{ $detail }** non è arrivata intera: l'originale non è stato toccato.
-error-pc-space = Non c'è abbastanza spazio libero su questo computer per **{ $detail }**: un file grande dentro il telefono passa da qui. Libera un po' di spazio e riprova.
-error-phone-full = Il telefono non ha accettato il file: la memoria è piena, oppure il file è troppo grande per lei (su una scheda di memoria FAT32 un file deve restare sotto i 4 GB).
+error-pc-space = Non c'è abbastanza spazio libero su questo computer per **{ $detail }**: un file grande, per essere copiato dentro il telefono, passa da questo computer.
+    Libera un po' di spazio e riprova.
+error-phone-full = Il telefono non ha accettato il file: la memoria è piena, oppure il file è troppo grande per quella memoria (su una scheda di memoria FAT32 un file deve restare sotto i 4 GB).
 error-phone-space = Non c'è abbastanza spazio libero sul telefono per **{ $detail }**.
-error-move-same-item = Spostamento fermato: **{ $detail }** sostituirebbe se stesso, raggiunto da un'altra strada.
-    L'elemento è rimasto com'era.
-error-move-not-told = Spostamento fermato prima di cancellare **{ $detail }**: è stato copiato ed è rimasto anche dove era.
-    EyeCanSee non poteva sapere se l'elemento da sostituire era lo stesso.
-error-paste-inside = Una cartella non può andare dentro sé stessa: **{ $detail }**
+error-move-same-item = Spostamento fermato: nella destinazione c'è già **{ $detail }**, ed è lo stesso elemento, raggiunto da un altro indirizzo o da un collegamento.
+    È rimasto com'era.
+error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è rimasto dove era.
+    EyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.
+error-paste-inside = Una cartella non può andare dentro se stessa: **{ $detail }**
 error-cancelled = Annullato.
 error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
@@ -490,16 +491,23 @@ gpu-virtual = scheda virtuale
 gpu-cpu = processore (senza scheda video)
 gpu-other = altra scheda
 menu-open-selected = Apri
-menu-next = Avanti
-menu-prev = Indietro
+menu-next = Successivo
+menu-prev = Precedente
 menu-first = Primo
 menu-last = Ultimo
+menu-first-page = Prima pagina
+menu-last-page = Ultima pagina
+menu-first-file = Primo file
+menu-last-file = Ultimo file
 menu-parent = Cartella superiore
 
 key-enter = Invio
 key-backspace = Backspace
 key-home = Inizio
 key-end = Fine
+# Su un PDF nel visore, dove Inizio e Fine vanno alla prima e all'ultima pagina (PDF35).
+key-ctrl-home = Ctrl + Inizio
+key-ctrl-end = Ctrl + Fine
 
 tb-up = Cartella superiore (Backspace)
 tb-address-hint = Cartella, ftp://… o sftp://…
@@ -535,25 +543,25 @@ quit-copy-ask = { $what ->
                 [phone]
                     { "**" }Uno spostamento è ancora in corso.**
 
-                    Se chiudi adesso lo spostamento **viene annullato**:
+                    Se chiudi adesso, lo spostamento **viene interrotto**:
                     - ciò che è già arrivato **resta**
                     - un file che il telefono sta già ricevendo **viene finito e resta**
-                    - gli originali non ancora cancellati **restano dove erano**
+                    - gli originali non ancora tolti **restano dove erano**
 
                     EyeCanSee si chiude **appena lo spostamento si è fermato**.
                *[other]
                     { "**" }Uno spostamento è ancora in corso.**
 
-                    Se chiudi adesso lo spostamento **viene annullato**:
+                    Se chiudi adesso, lo spostamento **viene interrotto**:
                     - ciò che è già arrivato **resta**
                     - il file a metà **viene tolto**
-                    - gli originali non ancora cancellati **restano dove erano**
+                    - gli originali non ancora tolti **restano dove erano**
             }
        *[other] { $to ->
                 [phone]
                     { "**" }Una copia è ancora in corso.**
 
-                    Se chiudi adesso la copia **viene annullata**:
+                    Se chiudi adesso, la copia **viene interrotta**:
                     - i file già copiati **restano**
                     - un file che il telefono sta già ricevendo **viene finito e resta**: il telefono deve riceverlo intero
 
@@ -561,7 +569,7 @@ quit-copy-ask = { $what ->
                 [removed]
                     { "**" }Una copia è ancora in corso.**
 
-                    Se chiudi adesso la copia **viene annullata**:
+                    Se chiudi adesso, la copia **viene interrotta**:
                     - i file già copiati **restano**
                     - il telefono **finisce il file in corso**, poi EyeCanSee **toglie quella copia**
 
@@ -569,7 +577,7 @@ quit-copy-ask = { $what ->
                 [kept]
                     { "**" }Una copia è ancora in corso.**
 
-                    Se chiudi adesso la copia **viene annullata**:
+                    Se chiudi adesso, la copia **viene interrotta**:
                     - i file già copiati **restano**
                     - il telefono **finisce il file in corso**, che **resta**
 
@@ -577,7 +585,7 @@ quit-copy-ask = { $what ->
                *[other]
                     { "**" }Una copia è ancora in corso.**
 
-                    Se chiudi adesso la copia **viene annullata**:
+                    Se chiudi adesso, la copia **viene interrotta**:
                     - i file già copiati **restano**
                     - il file a metà **viene tolto**
             }
@@ -585,12 +593,12 @@ quit-copy-ask = { $what ->
 quit-convert-title = Chiudere EyeCanSee?
 quit-convert-ask = **Una conversione è ancora in corso.**
 
-    Se chiudi adesso la conversione **viene annullata**:
+    Se chiudi adesso, la conversione **viene interrotta**:
     - i file già convertiti **restano**
     - il file a metà **viene tolto**
 quit-convert-ask-copy = **Una copia è ancora in corso.**
 
-    Se chiudi adesso la copia **viene annullata**:
+    Se chiudi adesso, la copia **viene interrotta**:
     - i file già copiati **restano**
     - il file a metà **viene tolto**
 quit-convert-no = Continua la conversione
@@ -619,35 +627,34 @@ status-phone-working = Il telefono sta { $what ->
 status-phone-deaf = Il telefono sta scrivendo **{ $name }**: le sue cartelle si aprono quando ha finito.
 status-phone-waiting = Il telefono non risponde da { $s } s ({ $name }): aspetto…
 status-phone-waiting-open = Il telefono non risponde da { $s } s: aspetto…
-status-phone-stalled = Windows non comunica col telefono da { $s } s: stacca e ricollega il cavo, oppure aspetta
+status-phone-stalled = Windows non comunica col telefono da { $s } s: scollega e ricollega il cavo, oppure aspetta
 phone-stalled =
     { "**" }Windows ha perso il collegamento con il telefono.**
 
-    Stacca e ricollega il cavo (poi Trasferimento file), oppure aspetta qualche minuto: si sblocca da solo.
+    Scollega e ricollega il cavo (poi "Trasferimento file"), oppure aspetta qualche minuto: si sblocca da solo.
     Telefono e file sono a posto.
 phone-stalled-upload =
     { "**" }Windows ha perso il collegamento con il telefono.**
 
-    Stacca e ricollega il cavo (poi Trasferimento file), oppure aspetta qualche minuto: si sblocca da solo.
+    Scollega e ricollega il cavo (poi "Trasferimento file"), oppure aspetta qualche minuto: si sblocca da solo.
     Telefono e file sono a posto.
 
     { "**" }{ $name }** andrà ricopiato.
 phone-stalled-why = Perché succede?
 phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.it.md
 status-copied = { $n } copiati: Ctrl + V per incollare
-device-unplugged = Dispositivo scollegato: { $name }. Ora è aperta la cartella home.
 status-cut = { $n } tagliati: Ctrl + V per spostare
 status-taken-out = { $cut ->
-    [yes] Tolti dal taglio: { $n }
-   *[no] Tolti dalla copia: { $n }
+    [yes] Non più tagliati: { $n }
+   *[no] Non più copiati: { $n }
 }
 status-clip-from = { $cut ->
-    [yes] Da: { $dir }. Clic destro su un file per toglierlo dal taglio
-   *[no] Da: { $dir }. Clic destro su un file per toglierlo dalla copia
+    [yes] Da: { $dir }. Clic destro su un file per non tagliarlo più
+   *[no] Da: { $dir }. Clic destro su un file per non copiarlo più
 }
 status-temp-copy = Copia temporanea fatta da Windows, non l'originale: per tenere le modifiche usa Salva come…
 status-taken-from-gvfs = Il telefono ora è aperto in EyeCanSee. Per aprirlo nel file manager, chiudi EyeCanSee.
-status-through-mount = Il telefono è aperto tramite il file manager, che è più lento ({ $detail })
+status-through-mount = Il telefono è aperto tramite il file manager, che è più lento
 status-marked = Selezionati: { $n } ({ $size })
 decimal-separator = ,
 date-format = %d/%m/%Y %H:%M
@@ -655,25 +662,34 @@ date-day-format = %d/%m/%Y
 
 options-title = Opzioni
 opt-remember-location = Riapri l'ultima cartella all'avvio
-opt-remember-scroll = Ricorda la posizione di scorrimento di ogni cartella
-opt-remember-scroll-hint = Tornando in una cartella già vista, la griglia riparte dal punto in cui l'avevi lasciata invece che dalla prima anteprima. Vale finché EyeCanSee resta aperto.
+opt-remember-scroll = Ricorda fin dove eri arrivato in ogni cartella
+opt-remember-scroll-hint = Tornando in una cartella già vista, la griglia riparte dal punto in cui l'avevi lasciata invece che dalla prima miniatura. Vale finché EyeCanSee resta aperto.
 opt-wrap-around = Dopo l'ultima immagine ricomincia dalla prima
-opt-wrap-around-hint = E dalla prima immagine, tornando indietro, mostra l'ultima. Spenta, il visore si ferma alla prima e all'ultima immagine.
+opt-wrap-around-hint = Andando indietro dalla prima immagine, mostra l'ultima.
+    Spenta: il visore si ferma alla prima e all'ultima immagine.
 opt-close-to-grid = La ✕ della finestra torna alla griglia
-opt-close-to-grid-hint = Accesa: la ✕ fa come Esc, un passo alla volta: l'editor, poi il visore, poi EyeCanSee. Spenta: dal visore sia la ✕ sia Esc chiudono EyeCanSee (Esc esce prima dallo schermo intero), e la ✕ lo chiude anche dall'editor. Prima chiede delle modifiche non salvate.
+opt-close-to-grid-hint = Accesa: la ✕ fa come Esc e chiude una cosa alla volta, prima l'editor, poi il visore, poi EyeCanSee.
+    Spenta: la ✕ chiude EyeCanSee anche dal visore e dall'editor; dal visore lo chiude anche Esc, dopo essere uscito dallo schermo intero.
+    Se ci sono modifiche non salvate, prima chiede cosa farne.
 opt-wheel = Rotellina del mouse nel visore:
 opt-wheel-zoom = Ingrandisce e rimpicciolisce
 opt-wheel-next = Mostra l'immagine successiva o precedente
 opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
+# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9): bozza per Piero.
+opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
+opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
+opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
+opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
 opt-double = Doppio clic nel visore:
 opt-double-grid = Torna alla griglia
 opt-double-full = Va a schermo intero
 opt-double-hint = A schermo intero un altro doppio clic torna alla finestra; Esc fa lo stesso.
 opt-max-zoom = Ingrandimento massimo nel visore:
-opt-max-zoom-hint = Fin dove la rotellina e il tasto + possono ingrandire un'immagine, in percentuale dei suoi pixel (100% = un pixel dell'immagine per pixel dello schermo).
+opt-max-zoom-hint = Fin dove la rotellina e il tasto + possono ingrandire un'immagine.
+    A 100% un pixel dell'immagine occupa un pixel dello schermo.
 opt-remember-location-hint = Quando EyeCanSee parte senza una cartella (per esempio dal menu delle applicazioni), apre quella che stavi guardando alla chiusura. Un server salvato si riapre con la sua password salvata; negli altri server può servire riscrivere la password.
-opt-cache-maintenance = Pulizia della cache miniature
-opt-cache-maintenance-hint = Una volta per sessione, per ogni indirizzo aperto: elimina le miniature delle immagini cancellate, rifà quelle delle immagini modificate e tiene la cache entro il limite. Le cartelle che non si trovano o non si raggiungono vengono saltate.
+opt-cache-maintenance = Pulizia della cache delle miniature
+opt-cache-maintenance-hint = Una volta a ogni avvio, per ogni indirizzo aperto: elimina le miniature delle immagini cancellate, rifà quelle delle immagini modificate e tiene la cache entro il limite. Le cartelle che non si trovano o non si raggiungono vengono saltate.
 opt-cache-limit = Limite della cache
 opt-window = Finestra all'avvio
 opt-window-normal = Dimensione normale
@@ -686,15 +702,20 @@ opt-theme-system = Come il sistema
 opt-theme-light = Chiari
 opt-theme-dark = Scuri
 opt-smooth = Ammorbidisci le immagini mostrate sotto il 100%
-opt-smooth-hint = Un'immagine mostrata più piccola dei suoi pixel viene filtrata: i bordi restano lisci e i dettagli fini (erba, capelli, righe sottili) non diventano grana o strisce. Nel visore, nel carosello, nell'editor e nelle miniature. Spenta: come fino alla versione 0.76, un po' più nitida ma con scalini e grana. Sopra il 100% non cambia nulla.
-opt-smooth-halves = Veloce: dalle copie dimezzate
-opt-smooth-halves-hint = Il filtro parte da una copia dell'immagine già ridotta a metà, a un quarto…: leggero per la scheda video. Su motivi molto fitti può restare qualche falso disegno debole.
-opt-smooth-whole = Preciso: dall'immagine intera
-opt-smooth-whole-hint = Il filtro parte sempre dall'immagine intera: quasi nessun falso disegno, ma più lavoro per la scheda video, tanto più quanto più l'immagine è rimpicciolita.
-opt-smooth-mitchell = Morbido: Mitchell dall'immagine intera
-opt-smooth-mitchell-hint = Un filtro più morbido di quello degli altri due (Lanczos), dall'immagine intera: meno aloni attorno ai bordi, un po' meno nitido.
+opt-smooth-hint = Rende lisci i bordi e i dettagli fini (erba, capelli, righe sottili) quando un'immagine è mostrata rimpicciolita, nel visore, nel carosello, nell'editor e nelle miniature.
+    Spenta: un po' più nitida, ma con scalini e grana.
+    Sopra il 100% non cambia nulla.
+opt-smooth-halves = Veloce
+opt-smooth-halves-hint = Il più leggero per la scheda video.
+    Su motivi molto fitti possono restare deboli disegni che nell'immagine non ci sono.
+opt-smooth-whole = Preciso
+opt-smooth-whole-hint = Quasi nessun disegno falso, ma più lavoro per la scheda video, soprattutto con immagini molto rimpicciolite.
+opt-smooth-mitchell = Morbido
+opt-smooth-mitchell-hint = Come Preciso, ma con meno aloni attorno ai bordi e un po' meno nitido.
 opt-graphics = Grafica: disegna con
-opt-graphics-hint = Con che cosa EyeCanSee disegna sulla scheda video. DirectX 12: la schermata non lampeggia entrando a schermo intero (F11, carosello). Vulkan: come fino alla versione 0.76; da scegliere se con DirectX 12 immagini o video non si vedono bene.
+opt-graphics-hint = Il sistema che EyeCanSee usa per disegnare con la scheda video.
+    DirectX 12: lo schermo non lampeggia passando a schermo intero (F11, carosello).
+    Vulkan: sceglilo se con DirectX 12 immagini o video non si vedono bene.
 opt-graphics-directx12 = DirectX 12
 opt-graphics-vulkan = Vulkan
 vulkan-failed-title = Vulkan non è partito
@@ -712,11 +733,14 @@ graphics-no-window-linux = EyeCanSee non è riuscito ad aprire la sua finestra c
 
 devices = Dispositivi
 servers = Server
+network = Rete
+network-forget = Togli dall'elenco
 this-computer = Questo computer
-device-mount-hint = Non montata ({ $device }): clic per montarla e aprirla
+device-mount-hint = Disco non ancora aperto ({ $device }): fai clic per aprirlo
 error-mount = Impossibile aprire il disco.
     ({ $detail })
-opt-purge = Svuota la cache miniature…
+mount-not-allowed = il sistema non ha dato il permesso
+opt-purge = Svuota la cache delle miniature…
 opt-purge-confirm = Eliminare { $n } miniature ({ $size })?
 
     Le tue immagini non vengono toccate: le miniature si rifanno quando servono.
@@ -726,7 +750,7 @@ opt-copies-hint = Di ogni immagine, modello 3D o disegno aperto da un telefono o
 opt-copies-space = Spazio per le copie dei file aperti da telefoni e server
 opt-unit-mb = MB
 opt-unit-gb = GB
-opt-copies-empty = Svuota le copie…
+opt-copies-empty = Elimina le copie…
 opt-copies-empty-confirm = { $n ->
     [one] Eliminare 1 copia ({ $size })?
    *[other] Eliminare { $n } copie ({ $size })?
@@ -736,7 +760,7 @@ opt-copies-empty-confirm = { $n ->
 
 meta-title = Metadati
 meta-collapse = Comprimi il pannello
-meta-expand = Apri il pannello
+meta-expand = Espandi il pannello
 meta-file = File
 meta-file-name = Nome
 meta-file-size = Dimensione
@@ -812,7 +836,7 @@ meta-label-blue = Blu
 meta-label-purple = Viola
 meta-map = Apri sulla mappa
 meta-close = Chiudi (si riapre da Visualizza o col pulsante ℹ)
-meta-none-selected = Seleziona un'immagine
+meta-none-selected = Seleziona un file
 meta-loading = Lettura…
 loading-file = Caricamento del file in corso…
 meta-no-exif = Questo file non contiene metadati
@@ -850,9 +874,11 @@ rename-ok = Rinomina
 rename-bad = Nome non valido
 rename-taken = Nella cartella c'è già un elemento con questo nome
 error-exists = Esiste già un elemento con questo nome: **{ $detail }**
-error-save-temp-copy = Questo file è una copia temporanea fatta da Windows, non l'originale (per esempio la foto sul telefono).
+error-save-temp-copy = Questo file è una copia temporanea fatta da Windows: l'originale è altrove, per esempio sul telefono.
+    Usa Salva come…
     ({ $detail })
-error-save-gvfs = La cartella è aperta tramite il file manager, dove sostituire un file può far perdere l'originale.
+error-save-gvfs = Questa cartella è aperta tramite il file manager: qui EyeCanSee non salva sopra un file, perché l'originale potrebbe andare perso.
+    Usa Salva come…
     ({ $detail })
 delete-confirm-dir-trash = Spostare la cartella **"{ $name }"**, con tutto quello che contiene, **nel cestino**?
 delete-confirm-dir-folder = Spostare la cartella **"{ $name }"**, con tutto quello che contiene, nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash)?
@@ -871,17 +897,17 @@ delete-confirm-permanent = Eliminare **definitivamente** **"{ $name }"** ({ $siz
     { "**" }Non si può annullare.**
 delete-confirm-many-trash = Spostare **{ $n } elementi nel cestino**?
 
-    Immagini: { $size }.{ $folders }
+    File: { $size }.{ $folders }
 delete-confirm-many-folder = Spostare **{ $n } elementi** nel **Cestino della loro cartella** (la cartella nascosta .EyeCanSee-trash)?
 
-    Immagini: { $size }.{ $folders }
+    File: { $size }.{ $folders }
 
     Potrai **ripristinarli** da EyeCanSee con **Apri il cestino**, in cima alla griglia.
 delete-confirm-many-permanent = Eliminare **definitivamente { $n } elementi**?
 
-    Immagini: { $size }.{ $folders }
+    File: { $size }.{ $folders }
     { "**" }Non si può annullare.**
-delete-many-folders = Le cartelle vanno con tutto il loro contenuto.
+delete-many-folders = Le cartelle vengono eliminate con tutto quello che contengono.
 delete-unseen-found = { $n ->
     [one] Questa cartella contiene
    *[other] La cartella **{ $folder }** contiene
@@ -894,43 +920,45 @@ delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe 
 delete-move-to-trash = Sposta nel cestino
 delete-yes = Elimina
 delete-no = Annulla
-opt-local-permanent = Elimina i file del computer definitivamente, senza cestino (pericoloso)
-opt-local-permanent-hint = Le immagini eliminate non si possono recuperare. Spenta: vanno nel cestino di sistema.
+opt-local-permanent = Elimina definitivamente i file di questo computer, senza cestino (pericoloso)
+opt-local-permanent-hint = I file eliminati non si possono recuperare. Con l'opzione spenta vanno nel cestino del sistema.
 opt-remote-delete = Eliminare su telefoni e server (non hanno un cestino):
-opt-remote-delete-folder = Sposta nella cartella nascosta .EyeCanSee-trash accanto all'immagine
+opt-remote-delete-folder = Sposta nella cartella nascosta .EyeCanSee-trash accanto al file
 opt-remote-delete-permanent = Elimina definitivamente
 opt-tab-general = Generale
 opt-tab-look = Aspetto
 opt-tab-viewer = Visore
+opt-tab-pdf = PDF
 opt-tab-deleting = Eliminazione
 opt-tab-thumbnails = Miniature
 opt-tab-addons = Componenti aggiuntivi
 opt-tab-diagnostics = Diagnosi
 opt-log = Scrivi un registro di diagnosi, dal prossimo avvio
-opt-log-hint = Ogni avvio di EyeCanSee scrive ciò che fa in un file suo, nella cartella dei registri: allegalo quando segnali un problema. A 5 MB comincia un file nuovo; si tengono i 10 file più recenti e i più vecchi si cancellano.
+opt-log-hint = A ogni avvio EyeCanSee scrive ciò che fa in un file nuovo, nella cartella dei registri: allegalo quando segnali un problema. A 5 MB comincia un file nuovo; si tengono i 10 file più recenti e i più vecchi si cancellano.
 opt-log-private = Il registro contiene i nomi delle cartelle e dei file che apri, gli indirizzi e i nomi utente dei tuoi server e i numeri di serie dei tuoi telefoni: leggilo prima di allegarlo a una segnalazione pubblica.
 opt-log-variable = La variabile d'ambiente EYECANSEE_LOG è impostata: decide lei dove va il registro, e questo interruttore non ha effetto.
 opt-log-now = Questa sessione scrive il registro in { $file }
 opt-log-folder = Apri la cartella dei registri
-opt-addons-text = Parti di EyeCanSee che si scaricano solo se le vuoi. Ognuna viene proposta anche la prima volta che serve.
+opt-addons-text = Si scaricano solo se li vuoi.
+    Ognuno ti viene proposto anche quando serve.
 opt-under-thumbs = Sotto le miniature
 opt-under-thumbs-hint = I dati scelti vanno su una riga sotto il nome. Con le miniature piccole resta solo il nome.
 opt-under-name = Nome
 opt-under-pixels = Dimensioni in pixel
-opt-under-pixels-hint = Lette da ogni foto insieme alla sua miniatura e conservate con lei: la volta dopo arrivano subito.
+opt-under-pixels-hint = Si leggono da ogni foto quando si fa la sua miniatura e si conservano con lei: la volta dopo compaiono subito.
 opt-under-size = Peso
 opt-under-date = Data
 opt-under-date-hint = Quando la foto è stata scattata, se il file lo dice; altrimenti quando il file è stato modificato. Passando il mouse sulla data, un suggerimento dice quale delle due è.
 opt-under-duration = Durata
 opt-under-duration-hint = Di video e audio, accanto alla data. Letta una volta da ogni file e conservata con la sua miniatura.
 opt-under-drawing = Numero e revisione del disegno
-opt-under-drawing-hint = Dei disegni DWG e DXF, prima della dimensione: dal cartiglio (attributi come DWG_NO o NUMERO, e REV), altrimenti dal titolo e dal numero di revisione del disegno. Letti una volta da ogni disegno e conservati con la sua miniatura.
+opt-under-drawing-hint = Dei disegni DWG e DXF, prima del peso: dal cartiglio (attributi come DWG_NO o NUMERO, e REV), altrimenti dal titolo e dal numero di revisione del disegno. Letti una volta da ogni disegno e conservati con la sua miniatura.
 thumb-pixels = { $w } × { $h }
 thumb-taken-on = Scattata il { $date }
 thumb-recorded-on = Registrato il { $date }
 tip-taken = Scattata
 tip-recorded = Registrato
-thumb-modified-on = Modificata il { $date }
+thumb-modified-on = Ultima modifica: { $date }
 thumb-too-large = Troppo grande per la miniatura
 trash = Cestino
 menu-restore = Ripristina
@@ -948,15 +976,15 @@ restore-replace = Sostituisci
 restore-keep-both = Tieni entrambi
 restore-merge = Unisci
 delete-ntfs = Questo è un **disco NTFS**: l'app File (Nautilus) non riesce a ripristinare dal suo cestino.
-    Il file si può comunque ripristinare dal terminale con "gio trash --restore" (vedi la guida, Limiti noti).
+    Il file si può comunque ripristinare: la guida (F1), in Limiti noti, dice come.
 
 opt-check-updates = Controlla gli aggiornamenti all'avvio
-opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione pubblicata. Se è più nuova la scarica in background e la controlla; la installa solo quando fai clic su "Installa … e riavvia". Windows (installer e zip) e AppImage; la copia del Microsoft Store chiede invece allo Store, e il pulsante apre la sua pagina.
+opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione pubblicata. Se è più nuova la scarica in background e la controlla; la installa solo quando fai clic su "Installa … e riavvia". Vale per le copie Windows (installer e zip) e per l'AppImage. La copia del Microsoft Store chiede invece allo Store, e il pulsante apre la sua pagina.
 update-install = Installa la { $version } e riavvia
 update-failed = Impossibile installare l'aggiornamento: { $detail }
 update-close-others = Chiudi prima le altre finestre di EyeCanSee.
 new-window-failed = Impossibile aprire una nuova finestra.
-menu-check-updates = Verifica aggiornamenti
+menu-check-updates = Controlla gli aggiornamenti
 update-checking = Controllo degli aggiornamenti…
 update-latest = EyeCanSee { $version } è l'ultima versione.
 update-found = EyeCanSee { $version } è pronto: per installarlo fai clic sul pulsante rosso in alto a destra.
@@ -975,30 +1003,31 @@ update-check-failed = Impossibile controllare gli aggiornamenti: { $detail }
 # Dopo "Scaricamento non riuscito:" o "Impossibile controllare gli aggiornamenti:".
 download-stalled = dal server non arriva più nulla da un minuto. Riprova più tardi.
 download-no-data-folder = questo sistema non ha una cartella per i dati dei programmi
-download-too-large = il file è più grande del previsto: oltre { $size }
-download-sha-mismatch = il file non è quello atteso (SHA-256 diverso)
-download-archive-damaged = l'archivio è rovinato
-download-file-missing = nello scaricamento manca { $file }
+download-no-connection = controlla la connessione a internet.
+download-no-answer = il server non risponde.
+download-damaged = il file è arrivato rovinato.
+download-try-later = riprova più tardi.
 download-stopped = lo scaricamento si è fermato all'improvviso
 update-no-file = la versione { $tag } non ha un file per questa copia
 update-incomplete-file = un file della versione { $tag } è incompleto
-update-no-sha = { $name } non ha lo SHA-256 su GitHub
+update-no-sha = su GitHub manca il codice di controllo (SHA-256) di { $name }
 update-no-signature = la versione { $tag } non ha la firma di questo file
 update-bad-signature = la firma di { $name } non è valida
 update-not-our-key = { $name } non è firmato con una chiave di EyeCanSee
 update-signature-other = la firma di { $name } è di un altro file o di un'altra versione
 update-no-folder = la cartella del programma non è stata trovata
 update-store-own = il Microsoft Store installa da sé i suoi aggiornamenti
-menu-redo-thumbs = Aggiorna miniature
-menu-redo-all-thumbs = Aggiorna tutte le miniature della cartella
+menu-redo-thumbs = Rifai le miniature
+menu-redo-all-thumbs = Rifai tutte le miniature della cartella
 key-shift-f5 = Maiusc + F5
 convert-title = Salva come
 convert-original = Originale
 convert-result = Convertita
 convert-working = Conversione in corso…
-convert-no-preview = Anteprima non disponibile per questo formato: il file si salva comunque.
+convert-no-preview = Per questo formato non c'è l'anteprima: il file si può salvare lo stesso.
 convert-calculating = Calcolo della dimensione in corso…
 convert-error = Impossibile convertire: { $detail }
+convert-error-other = Impossibile convertire l'immagine in questo formato.
 convert-actual = 100% (trascina le immagini per spostarti)
 convert-pixels = { $w } × { $h } pixel
 convert-frame-at = fotogramma a { $time }
@@ -1028,7 +1057,7 @@ error-glb-cut-sizes = Il file è incompleto{ $detail }: dovrebbe essere di { $ex
 # A 3D model with more triangles than EyeCanSee opens in its format: { $max } in millions (10, 20, 50), { $format } the kind of file.
 # The formats read whole before the cap is met (OFF, Collada, VRML, X3D, FBX, IFC, a binary PLY left to the old parser, the CAD engine's) do not say why.
 error-model-too-many-triangles = Il modello ha più di { $max } milioni di triangoli.
-    EyeCanSee non apre { $format ->
+    EyeCanSee apre { $format ->
         [obj] i file OBJ
         [three-mf] i file 3MF
         [ply-text] i file PLY in testo
@@ -1047,7 +1076,7 @@ error-model-too-many-triangles = Il modello ha più di { $max } milioni di trian
         [amf] i file AMF
         [ifc] i file IFC
        *[other] i modelli 3D
-    } con più di { $max } milioni di triangoli{ $format ->
+    } fino a { $max } milioni di triangoli{ $format ->
         [off] .
         [collada] .
         [vrml] .
@@ -1056,17 +1085,17 @@ error-model-too-many-triangles = Il modello ha più di { $max } milioni di trian
         [ply-binary-whole] .
         [ifc] .
         [other] .
-       *[read] , perché la lettura non riempia la memoria del computer.
+       *[read] , per non riempire la memoria del computer.
     }
 # A point cloud (PLY) with more points than EyeCanSee opens: { $max } in millions (2.5, 12.5), { $format } the kind of file.
 error-model-too-many-points = La nuvola di punti ha più di { $max } milioni di punti.
-    EyeCanSee non apre { $format ->
+    EyeCanSee apre { $format ->
         [ply-binary] i file PLY binari
         [ply-binary-whole] i file PLY binari
        *[ply-text] i file PLY in testo
-    } con più di { $max } milioni di punti{ $format ->
+    } fino a { $max } milioni di punti{ $format ->
         [ply-binary-whole] .
-       *[read] , perché la lettura non riempia la memoria del computer.
+       *[read] , per non riempire la memoria del computer.
     }
 # The rarer refusals of a model or a drawing too large: { $max } in millions (1, 1.25, 200) where the sentence says "million", else as it is (1000 files, "2 GB" with its unit, 100 times).
 error-model-too-many-offered = Il modello ha più di { $max } milioni di punti e triangoli, troppi per aprirlo.
@@ -1114,10 +1143,49 @@ error-drawing-too-many-placed-brief = blocchi ripetuti più di { $max } { $max -
     } di volte
 error-model-needs-too-much-memory-brief = troppa memoria per aprirlo
 error-model-takes-too-long-brief = parti ripetute troppe volte
-# The keys of the viewer, under the status bar.
-hint-cad = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | Ctrl + L: livelli | M: misura | N, Maiusc + N: modifica successiva, precedente di un confronto | →, Spazio, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-cad-layouts = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | L, Maiusc + L: layout successivo, precedente | Ctrl + L: livelli | M: misura | N, Maiusc + N: modifica successiva, precedente di un confronto | →, Spazio, Pag↓: file successivo | ←, Backspace, Pag↑: file precedente | Inizio, Fine: primo, ultimo file | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+# The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
+hint-image-files = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente
+hint-image-zoom = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100%
+hint-image-edit = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Ctrl + C: copia l'immagine, per incollarla in un altro programma
+hint-image-view = Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | P su un panorama a 360°: vista a 360° | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-image-edit-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Ctrl + P: stampa | Ctrl + C: copia l'immagine, per incollarla in un altro programma
+hint-pano-files = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima
+hint-pano-zoom = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro
+hint-pano-edit = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Ctrl + C: copia l'immagine, per incollarla in un altro programma
+hint-pano-view = P: foto piatta | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-pano-edit-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Ctrl + P: stampa | Ctrl + C: copia l'immagine, per incollarla in un altro programma
+hint-video-play = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se il video non ne ha) | Punto, virgola: un fotogramma avanti, indietro | Maiusc + virgola, punto: più lento, più veloce | T: tempo che manca o durata
+hint-video-volume = ↑ ↓, rotellina: volume | M: toglie e rimette l'audio | V: mostra e nasconde i sottotitoli
+hint-video-turn = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | Ctrl + C: copia il fotogramma, per incollarlo in un altro programma
+hint-media-files = →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo
+hint-viewer-leave = F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-audio-play = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se non ne ha) | Maiusc + virgola, punto: più lento, più veloce | T: tempo che manca o durata
+hint-audio-volume = ↑ ↓, rotellina: volume | M: toglie e rimette l'audio
+hint-pdf-pages = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina
+hint-pdf-pages-print = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina | Ctrl + P: stampa
+hint-pdf-zoom = Ctrl + rotellina, + e −: zoom | Trascinare fuori dal testo: spostare | 0: larga come la finestra (al massimo 100%) | 1: 100%, la misura vera
+hint-pdf-text = Trascinare sul testo: selezionare | Doppio clic su una parola: selezionarla | Ctrl + A: tutto il testo | Ctrl + C: copia il testo selezionato | Ctrl + F: cerca
+hint-pdf-view = F9: mostra o nasconde le miniature delle pagine | Ctrl + L: livelli | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-pdf-files = →, Spazio: file successivo | ←, Backspace: file precedente | Ctrl + Inizio, Ctrl + Fine: primo, ultimo file
+hint-model-turn = Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | Rotellina, + e −: zoom | 0: vista di partenza
+hint-model-section = S: mette e toglie la sezione | X, Y, Z: asse della sezione | Punto, virgola o Alt + rotellina: sposta la sezione | F: l'altro lato della sezione
+hint-viewer-measure = M: misura | Ctrl + Maiusc + S: salva come immagine | Ctrl + C: copia l'immagine, per incollarla in un altro programma
+hint-model-files = Spazio, Pag↓: successivo | Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo
+hint-cad-zoom = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100%
+hint-cad-layers = Ctrl + L: livelli | N, Maiusc + N: differenza successiva, precedente di un confronto
+hint-cad-files = →, Spazio, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo
+hint-cad-layouts-layers = L, Maiusc + L: layout successivo, precedente | Ctrl + L: livelli | N, Maiusc + N: differenza successiva, precedente di un confronto
+hint-cad-layouts-files = →, Spazio, Pag↓: file successivo | ←, Backspace, Pag↑: file precedente | Inizio, Fine: primo, ultimo file
+hint-measure-cad-points = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura
+hint-measure-cad-files = →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file
+hint-measure-cad-view = Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come sempre
+hint-measure-cad-layouts = L, Maiusc + L: layout successivo, precedente
+hint-measure-3d-points = Clic su due punti: la loro distanza | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura
+hint-measure-3d-section = S, X, Y, Z, F, punto, virgola e Alt + rotellina: la sezione, come sempre
+hint-measure-3d-files = Spazio, Pag↓, Pag↑, Inizio, Fine: altri file
+hint-measure-3d-view = Ctrl + Maiusc + S, F11, F1: come sempre | Invio: torna alla griglia
 menu-layers = Livelli del disegno
+menu-layers-pdf = Livelli del documento
 key-layers = Ctrl + L
 cad-layers-title = Livelli
 cad-layers-close = Chiudi il riquadro dei livelli (Ctrl + L)
@@ -1126,20 +1194,20 @@ cad-layers-count = { $shown } di { $total } visibili
 cad-layers-search = Cerca
 cad-layers-all-on = Tutti accesi
 cad-layers-all-off = Tutti spenti
-cad-layers-all-hint = I livelli elencati: tutti, o quelli trovati dalla ricerca
+cad-layers-all-hint = Vale per i livelli dell'elenco: tutti, o solo quelli trovati dalla ricerca
 cad-layers-none = Nessun livello con questo nome
 menu-measure = Misura
 menu-compare = Confronta disegni
 compare-off = Scegli due disegni CAD nella griglia per confrontarli
-compare-reading = Confronto i disegni…
+compare-reading = Confronto dei disegni in corso…
 compare-failed =
     Non è stato possibile confrontare i disegni
     { $error }
 compare-both = In tutti e due
 compare-only = Solo in { $name }
 compare-status = Confrontato con { $name }: { $n ->
-    [one] 1 modifica
-   *[other] { $n } modifiche
+    [one] 1 differenza
+   *[other] { $n } differenze
 } (N: la successiva)
 compare-units = ⚠ Unità diverse: { $first } in { $a }, { $second } in { $b }. Confrontati così come sono, senza conversione.
 compare-no-unit = nessuna unità
@@ -1153,16 +1221,13 @@ measure-hint-distance = fai clic su due punti; si agganciano a estremi, punti me
 measure-hint-area = fai clic sugli angoli; Invio o un doppio clic chiudono la forma
 measure-hint-angle = fai clic su un punto, sul vertice, poi su un punto dell'altro lato
 measure-hint-3d = fai clic su due punti del modello per la loro distanza
-hint-measure-cad = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come senza misura
-hint-measure-cad-layouts = Clic: un punto, agganciato a estremi, punti medi, centri e incroci | D: distanza | A: area | G: angolo | Invio, doppio clic: chiude un'area | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia file) | Trascinare: spostare | 0: tutto il disegno | 1: 100% | L, Maiusc + L: layout successivo, precedente | →, ←, Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + L, N, Maiusc + N, Ctrl + Maiusc + S, F11, F1: come senza misura
-hint-measure-3d = Clic su due punti: la loro distanza | Backspace: toglie l'ultimo punto | Ctrl + C: copia i risultati | Esc: cancella i punti, poi chiude la misura | M: chiude la misura | Rotellina, + e −: zoom | Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | 0: vista di partenza | S, X, Y, Z, F, . , e Alt + rotellina: la sezione, come senza misura | Spazio, Pag↓, Pag↑, Inizio, Fine: altri file | Ctrl + Maiusc + S, F11, F1: come senza misura | Invio: torna alla griglia
-measure-measuring = Misuro il modello…
+measure-measuring = Misura del modello in corso…
 measure-size = Ingombro (X × Y × Z)
 measure-surface = Superficie
 measure-volume = Volume
-measure-open = nessuno: il modello non è chiuso ({ $n } spigoli aperti)
-measure-flipped = nessuno: alcune facce sono girate al contrario ({ $n } spigoli tra facce girate in versi opposti)
-measure-no-unit = il file non dice la sua unità
+measure-open = non calcolabile: il modello non è chiuso ({ $n } spigoli aperti)
+measure-flipped = non calcolabile: alcune facce sono girate al contrario ({ $n } spigoli)
+measure-no-unit = il file non dice l'unità di misura
 measure-copy = Copia
 section-title = Sezione
 section-flip = Altro lato
@@ -1178,16 +1243,25 @@ keys-group-select = Selezionare e cercare
 keys-group-files = File
 keys-group-images = Immagini
 keys-group-other = Altro
-keys-screen-image = Immagine
-keys-screen-pano = Panorama a 360°
-keys-screen-video = Video
-keys-screen-audio = Audio
-keys-screen-model = Modello 3D
-keys-screen-cad = Disegno CAD
-keys-screen-pdf = PDF
-keys-screen-measure = Misura
-keys-screen-editor = Editor
-keys-screen-dup = Duplicati
+keys-group-other-images = Altre immagini
+keys-group-zoom-move = Zoom e spostare
+keys-group-edit = Ruotare, modificare e salvare
+keys-group-leave = Vista e uscire
+keys-group-pages = Pagine
+keys-group-text = Testo
+keys-group-other-files = Altri file
+keys-group-playback = Riproduzione
+keys-group-volume = Volume e sottotitoli
+keys-group-turn-save = Ruotare e salvare
+keys-group-turn-zoom = Ruotare e zoom
+keys-group-section = Sezione
+keys-group-measure-save = Misura e salvare
+keys-group-layers = Livelli, layout e confronto
+keys-group-tools = Strumenti
+keys-group-view = Vista
+keys-group-changes = Modifiche
+keys-group-file = File
+keys-group-copies = Copie
 menu-export-3d = Esporta come modello 3D…
 status-exported = Salvato come { $name }
 model-export-title = Esporta come modello 3D
@@ -1221,8 +1295,8 @@ model-export-smaller-heading = { $n ->
    *[other] { $n } modelli esportati con immagini più piccole:
 }
 model-export-smaller-why = { $n ->
-    [one] EyeCanSee legge le immagini più grandi di 2048 pixel a 2048, e le salva così.
-   *[other] EyeCanSee legge le immagini più grandi di 2048 pixel a 2048, e le salva così.
+    [one] EyeCanSee riduce a 2048 pixel le immagini più grandi, e le salva così.
+   *[other] EyeCanSee riduce a 2048 pixel le immagini più grandi, e le salva così.
 }
 model-export-left-out-heading = { $n ->
     [one] 1 modello esportato senza alcune delle sue immagini:
@@ -1233,14 +1307,14 @@ model-export-left-out-why = { $n ->
    *[other] Hanno più di 64 immagini: EyeCanSee legge le prime 64, e salva quelle.
 }
 model-export-solids-heading = { $n ->
-    [one] 1 modello esportato con i suoi punti e le sue linee come piccoli solidi:
-   *[other] { $n } modelli esportati con i loro punti e le loro linee come piccoli solidi:
+    [one] 1 modello esportato con punti e linee trasformati in triangoli:
+   *[other] { $n } modelli esportati con punti e linee trasformati in triangoli:
 }
 model-export-solids-why = { $n ->
-    [one] EyeCanSee disegna punti e linee come piccoli solidi, e li salva così: ognuno diventa qualche triangolo.
-        I programmi per le nuvole di punti non lo leggono più come una nuvola.
-   *[other] EyeCanSee disegna punti e linee come piccoli solidi, e li salva così: ognuno diventa qualche triangolo.
-        I programmi per le nuvole di punti non li leggono più come nuvole.
+    [one] Nel file nuovo, al posto di ogni punto e di ogni linea c'è una piccola forma fatta di triangoli.
+        Si vede come prima, ma un programma per le nuvole di punti non lo apre più come una nuvola.
+   *[other] Nei file nuovi, al posto di ogni punto e di ogni linea c'è una piccola forma fatta di triangoli.
+        Si vedono come prima, ma un programma per le nuvole di punti non li apre più come nuvole.
 }
 model-export-running = Esportazione dei modelli 3D
 model-export-counts = Modello { $n } di { $total }
@@ -1249,8 +1323,8 @@ model-export-files = { $n ->
    *[other] **{ $n } modelli** esportati.
 }
 model-export-before-cancel = { $n ->
-    [one] **1 modello su { $total }** esportato prima di Annulla.
-   *[other] **{ $n } modelli su { $total }** esportati prima di Annulla.
+    [one] **1 modello su { $total }** esportato prima dell'annullamento.
+   *[other] **{ $n } modelli su { $total }** esportati prima dell'annullamento.
 }
 model-export-failed-heading = { $n ->
     [one] 1 modello non esportato:
@@ -1261,8 +1335,8 @@ model-export-again-heading = { $n ->
    *[other] { $n } modelli esportati con una modifica:
 }
 model-export-again-why = { $n ->
-    [one] Metteva una sua parte più volte nella gerarchia, cosa che glTF non permette: nel file nuovo c'è una volta sola.
-   *[other] Mettevano una loro parte più volte nella gerarchia, cosa che glTF non permette: nei file nuovi c'è una volta sola.
+    [one] Ripeteva una sua parte in un modo che glTF non permette: nel file nuovo c'è una volta sola.
+   *[other] Ripetevano una loro parte in un modo che glTF non permette: nei file nuovi c'è una volta sola.
 }
 # The window of Export, when models already read have more triangles than EyeCanSee opens in the format chosen: { $n } of them, { $all } yes when they are all the models chosen, { $max } the cap in millions, { $format } the format ("OBJ").
 model-export-beyond = { $n ->
@@ -1283,55 +1357,56 @@ model-export-beyond-why = { $n ->
     [one] Ha più triangoli di quanti EyeCanSee ne possa aprire in quel formato.
    *[other] Hanno più triangoli di quanti EyeCanSee ne possa aprire in quel formato.
 }
-hint-model = Frecce o trascinare: ruotare | Maiusc + trascinare, trascinare col tasto centrale: spostare | Rotellina, + e −: zoom | 0: vista di partenza | M: misura | S: sezione sì e no | X, Y, Z: asse della sezione | . , o Alt + rotellina: sposta la sezione | F: l'altro lato della sezione | Spazio, Pag↓: successivo | Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | Ctrl + Maiusc + S: salva come immagine | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-edit-select = Clic: seleziona un oggetto | Trascinare: lo sposta | Trascinare un angolo o un capo: ridimensiona (Maiusc: un riquadro mantiene le proporzioni; un pezzo incollato le mantiene, Maiusc le libera) | Trascinare la maniglia tonda sopra l'oggetto: lo ruota (Maiusc: a scatti di 15°) | Doppio clic su un testo o un fumetto: cambia le lettere | I, Maiusc + I: contagocce, su un oggetto con un colore | Canc: elimina | Esc: toglie la selezione dell'oggetto, poi chiude l'editor
+hint-edit-select = Clic: seleziona un oggetto | Trascinare: lo sposta | Trascinare un angolo o un capo: ridimensiona (Maiusc mantiene le proporzioni di un riquadro; un pezzo incollato le mantiene da solo, e Maiusc le libera) | Trascinare la maniglia tonda sopra l'oggetto: lo ruota (Maiusc: a scatti di 15°) | Doppio clic su un testo o un fumetto: cambia il testo | I, Maiusc + I: contagocce, su un oggetto con un colore | Canc: elimina | Esc: toglie la selezione dell'oggetto, poi chiude l'editor
 hint-edit-marquee = Trascinare: sceglie una zona | Maiusc + trascinare: un quadrato | Ctrl + C: copia la zona | Ctrl + X: la taglia | Ctrl + V: incolla come oggetto | Clic o Esc: toglie la selezione della zona (Esc di nuovo: chiude l'editor)
-hint-edit-arrow = Trascinare: disegna | Trascinare il punto di mezzo: curva | Trascinare un capo: lo sposta | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
-hint-edit-line = Trascinare: disegna | Trascinare il punto di mezzo: curva | Trascinare un capo: lo sposta | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
-hint-edit-pen = Trascinare: disegna | Trascinare un angolo: allarga | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
+hint-edit-arrow = Trascinare: disegna | Trascinare il punto di mezzo: curva | Trascinare un capo: lo sposta | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
+hint-edit-line = Trascinare: disegna | Trascinare il punto di mezzo: curva | Trascinare un capo: lo sposta | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
+hint-edit-pen = Trascinare: disegna | Trascinare un angolo: allarga | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15° da dove era) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-rect = Trascinare: disegna | Maiusc + trascinare: un quadrato | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-ellipse = Trascinare: disegna | Maiusc + trascinare: un cerchio | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-highlight = Trascinare: evidenzia | Maiusc + trascinare: un quadrato | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-spotlight = Trascinare: illumina una zona | Maiusc + trascinare: un quadrato o un cerchio | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
-hint-edit-text = Clic: mette un testo, poi lo scrivi | Invio: a capo | Doppio clic su un testo: lo cambia | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina (fuori dal campo) | Esc: finisce il testo, poi chiude l'editor
+hint-edit-text = Clic: mette un testo da scrivere | Invio: a capo | Doppio clic su un testo: lo cambia | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina il testo (quando non lo stai scrivendo) | Esc: finisce il testo, poi chiude l'editor
 hint-edit-bubble = Trascinare: disegna un fumetto, poi scrivi il testo | Invio: a capo | Trascinare la punta della coda: la orienta | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | Doppio clic: cambia il testo | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: finisce il testo, poi chiude l'editor
-hint-edit-step = Clic: numero seguente | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
+hint-edit-step = Clic: numero seguente | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-stamp = Clic: mette il timbro | Trascinare un angolo: ridimensiona | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-lens = Trascinare: disegna una lente | Maiusc + trascinare: un quadrato o un cerchio | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
 hint-edit-cover = Trascinare: copre | Maiusc + trascinare: un quadrato | Trascinare un angolo: ridimensiona (Maiusc: stesse proporzioni) | Trascinare la maniglia tonda: ruota (Maiusc: a scatti di 15°) | I, Maiusc + I: contagocce sull'immagine, sullo schermo | Alt + clic: prende un colore, lo strumento resta | Canc: elimina | Esc: toglie la selezione, poi chiude l'editor
-hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare dentro: sposta il ritaglio | Trascinare fuori: sposta la vista | Maiusc + rotellina: ruota di 0,1° | Doppio clic: tutta l'immagine in vista | Invio: applica | Esc: chiude l'editor
-hint-edit-common = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio) | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia il risultato, incolla un'immagine (con Selezione: come sopra) | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della barra e degli strumenti | F1: guida
-hint-image = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Spazio su un'animazione: pausa e riprendi | Spazio su una foto in movimento: riproduce il video | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente | P su un panorama a 360°: vista a 360° | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100% | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-pano = Trascinare: guardarsi intorno | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | 0: vista di partenza | 1: 100% al centro | P: foto piatta | →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra (si vede piatta) | Ctrl + E: modifica immagine | Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-pdf = Pag↓, Pag↑: pagina successiva, precedente (poi il file successivo, precedente) | →, Spazio: successivo | ←, Backspace: precedente | Inizio, Fine: primo, ultimo | Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare una pagina ingrandita | 0: adatta alla finestra | 1: 100% | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+hint-edit-crop = Trascinare un lato o un angolo: ritaglia | Trascinare la maniglia tonda sopra il ritaglio, o appena fuori da un angolo: ruota l'immagine (Maiusc: a scatti di 15°) | Trascinare dentro: sposta il ritaglio | Trascinare più lontano: sposta la vista | Maiusc + rotellina: ruota di 0,1° | Doppio clic: tutta l'immagine in vista | Invio: applica | Esc: chiude l'editor
+hint-edit-tools = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: gli strumenti | Tab, Maiusc + Tab: i pulsanti della barra e degli strumenti
+hint-edit-view = Rotellina, + e −: zoom | 0: tutta l'immagine | Trascinare col tasto destro o centrale: sposta la vista (con Ritaglia: qualunque tasto, fuori dal ritaglio)
+hint-edit-changes = Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripeti | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Alt + I: ridimensiona | Ctrl + C, Ctrl + V: copia l'oggetto selezionato o il risultato, incolla l'oggetto o un'immagine (con Zona: vedi Adesso) | Ctrl + D: duplica l'oggetto selezionato
+hint-edit-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | F1: guida
 hint-grid-move = Frecce: sposta | Inizio, Fine: primo, ultimo | Invio: apre | Backspace: cartella superiore | Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnalibri, i dispositivi e le cartelle
-hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un segnalibro o un dispositivo: lo apre
-hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: vai al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiudi la casella, poi il filtro, poi togli tutto dalla copia
-hint-grid-letters = ↓ ↑ con la casella delle lettere aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: togli una lettera
-hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: togli i selezionati dalla copia | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
+hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Invio su un segnalibro, un dispositivo o una cartella di rete: lo apre
+hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi non copia più niente
+hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
+hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
 hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
-hint-grid-other = Ctrl + Maiusc + D: segnalibri | F5: rileggi la cartella | Maiusc + F5: rifai le miniature | F11: schermo intero | F1: guida
-hint-dup = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte) | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
-hint-video = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se il video non ne ha) | . ,: un fotogramma avanti, indietro | Maiusc + , .: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: audio sì e no | V: sottotitoli sì e no | Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + Z: annulla una rotazione non salvata | Ctrl + Y, Ctrl + Maiusc + Z: ripete la rotazione | Ctrl + S: salva la rotazione | Ctrl + Maiusc + S: salva il fotogramma come immagine | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
-hint-audio = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi indietro, avanti | J, L: 10 secondi indietro, 30 avanti | Ctrl + Pag↑, Pag↓: capitolo precedente, successivo (file, se non ne ha) | Maiusc + , .: più lento, più veloce | T: tempo che manca o durata | ↑ ↓, rotellina: volume | M: audio sì e no | →, Pag↓: successivo | ←, Backspace, Pag↑: precedente | Inizio, Fine: primo, ultimo | F11: schermo intero | F1: guida | Doppio clic: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
+# With printing built in (#385, feature `print`): the lists above with Ctrl + P.
+hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-other = Ctrl + Maiusc + D: segnalibri | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
+hint-dup-copies = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte)
+hint-dup-other = Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)
 hint-jobs = F6, poi Invio: annulla un lavoro (F6 di nuovo: il successivo)
-hint-phone-left = F6, poi Invio: chiudi il riquadro della copia annullata sul telefono
-hint-help-open = F1: chiude la guida | Esc due volte: la chiude, col puntatore o la tastiera nella guida
+hint-phone-left = F6, poi Invio: chiude il riquadro della copia annullata sul telefono
+hint-help-open = F1: chiude la guida | Esc due volte di seguito: la chiude, col puntatore sopra la guida o mentre scrivi nella sua ricerca
 hint-options-open = Esc: chiude le Opzioni
 hint-asking = Invio: risponde alla finestra aperta | Esc: la chiude
 hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la proposta
+hint-pdf-find = Invio, Maiusc + Invio: risultato successivo, precedente | Esc: chiude la ricerca
 keys-double-grid = torna alla griglia
-keys-double-full = schermo intero, e di nuovo la finestra
+keys-double-full = entra ed esce dallo schermo intero
 cad-engine-title = Motore CAD
-cad-engine-ask = Per aprire i modelli STEP, IGES e BREP dei programmi CAD EyeCanSee ha bisogno del motore CAD (Open CASCADE), da scaricare una volta sola: { $size }.
-cad-engine-ask-update = Il motore CAD scaricato è di una versione precedente: aggiornalo per aprire i modelli STEP, IGES e BREP ({ $size }).
+cad-engine-ask = Per aprire i modelli CAD (STEP, IGES, BREP) serve il motore CAD, da scaricare una volta sola: { $size }.
+cad-engine-ask-update = Il motore CAD che hai è vecchio: aggiornalo per aprire i modelli STEP, IGES e BREP ({ $size }).
 cad-engine-button = Scarica il motore CAD ({ $size })
 cad-engine-update-button = Aggiorna il motore CAD ({ $size })
 cad-engine-missing = Manca il motore CAD.
 cad-engine-missing-brief = manca il motore CAD
 pdf-engine-missing = Manca il motore PDF.
 magick-ask = Per aprire questo file servono i formati aggiuntivi, da scaricare una volta sola: { $size }.
-magick-ask-update = I formati aggiuntivi scaricati sono di una versione precedente: aggiornali per aprire questo file ({ $size }).
+magick-ask-update = I formati aggiuntivi che hai sono vecchi: aggiornali per aprire questo file ({ $size }).
 magick-button = Scarica i formati aggiuntivi ({ $size })
 magick-update-button = Aggiorna i formati aggiuntivi ({ $size })
 magick-missing = Mancano i formati aggiuntivi.
@@ -1339,48 +1414,51 @@ magick-missing-brief = mancano i formati aggiuntivi
 addon-video = Motore video
 addon-video-about = Riproduce video e file audio.
 addon-ffmpeg = FFmpeg
-addon-ffmpeg-about = Converte i video, salva quelli ruotati e salva le foto in HEIC.
+addon-ffmpeg-about = Converte i video, salva i video ruotati e le foto in HEIC.
 addon-cad = Motore CAD
-addon-cad-about = Apre i modelli STEP, IGES e BREP dei programmi CAD.
+addon-cad-about = Apre i modelli 3D dei programmi CAD (STEP, IGES, BREP).
 addon-magick = Formati aggiuntivi
-addon-magick-about = Apre altri formati, come PSB (Photoshop di grandi dimensioni), XCF (GIMP) e DPX.
+addon-magick-about = Apre formati meno comuni, come PSB (Photoshop) e XCF (GIMP).
 # PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
 addon-pdf = Motore PDF
 addon-pdf-about = Mostra le pagine dei documenti PDF.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
-pdf-engine-ask = Per mostrare le pagine dei documenti PDF EyeCanSee ha bisogno del motore PDF, da scaricare una volta sola: { $size }.
-pdf-engine-download = Scarica il motore PDF
+pdf-engine-title = Motore PDF
+pdf-engine-ask = Per vedere i documenti PDF serve il motore PDF, da scaricare una volta sola: { $size }.
+pdf-engine-ask-update = Il motore PDF che hai è vecchio: aggiornalo per vedere i documenti PDF ({ $size }).
+pdf-engine-button = Scarica il motore PDF ({ $size })
+pdf-engine-update-button = Aggiorna il motore PDF ({ $size })
 addon-download = Scarica
 addon-update = Aggiorna
 addon-downloaded = Scaricato.
-addon-older = La versione scaricata è precedente: finché non la aggiorni non viene usata.
+addon-older = Hai una versione vecchia: finché non la aggiorni non viene usata.
 addon-on-system = Già presente su questo computer: { $version }.
-addon-system-only = Non scaricato: in Strumenti > Opzioni… > Video è scelto di usare solo quello del sistema.
+addon-system-only = Non si scarica: in Opzioni > Video hai scelto "Sempre di sistema".
 first-start-welcome = Benvenuto in EyeCanSee
 first-start-welcome-text = Scegli la lingua e i colori.
 first-start-welcome-later = In Strumenti > Opzioni… puoi cambiarli quando vuoi.
 first-start-addons = Componenti aggiuntivi
-first-start-addons-text = Queste parti sono grandi e non servono a tutti.
-    Spunta quelle che vuoi scaricare adesso.
-first-start-addons-later = Le altre vengono proposte la prima volta che servono.
-    Sono sempre in Strumenti > Opzioni… > Componenti aggiuntivi.
+first-start-addons-text = Sono grandi e non servono a tutti.
+    Spunta quelli che vuoi scaricare adesso.
+first-start-addons-later = Gli altri ti vengono proposti quando servono.
+    Li trovi tutti in Strumenti > Opzioni… > Componenti aggiuntivi.
 first-start-addons-why = { $what ->
     [update] { $n ->
-        [one] Questa versione di EyeCanSee usa una versione nuova di un componente che hai scaricato.
+        [one] C'è una versione nuova di un componente che hai scaricato.
             Spuntalo se vuoi aggiornarlo adesso.
-       *[other] Questa versione di EyeCanSee usa versioni nuove di { $n } componenti che hai scaricato.
+       *[other] Ci sono versioni nuove di { $n } componenti che hai scaricato.
             Spunta quelli che vuoi aggiornare adesso.
     }
-    [both] Questa versione di EyeCanSee porta componenti aggiuntivi nuovi e versioni nuove di quelli che hai scaricato.
+    [both] Ci sono componenti nuovi, e versioni nuove di quelli che hai scaricato.
         Spunta quelli che vuoi scaricare adesso.
    *[new] { $n ->
-        [one] Questa versione di EyeCanSee porta un componente aggiuntivo nuovo.
+        [one] C'è un componente nuovo.
             Spuntalo se vuoi scaricarlo adesso.
-       *[other] Questa versione di EyeCanSee porta { $n } componenti aggiuntivi nuovi.
+       *[other] Ci sono { $n } componenti nuovi.
             Spunta quelli che vuoi scaricare adesso.
     }
 }
-first-start-addons-alone-later = Tutti i componenti aggiuntivi sono sempre in Strumenti > Opzioni… > Componenti aggiuntivi.
+first-start-addons-alone-later = Trovi tutti i componenti in Strumenti > Opzioni… > Componenti aggiuntivi.
 first-start-count = { $n } di { $of }
 first-start-back = Indietro
 first-start-next = Avanti
@@ -1411,7 +1489,7 @@ desktop-icon-there = Sul desktop c'è già un'icona che avvia EyeCanSee.
 default-app-title = App predefinita
 default-app-text =
     Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
-    Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi che apre.
+    Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi di file che EyeCanSee deve aprire.
 default-app-button = Rendi EyeCanSee predefinito…
 default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
@@ -1425,7 +1503,8 @@ default-app-explain =
     Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
     Altro nella guida (F1).
 default-app-explain-gone =
-    Questa copia di EyeCanSee **non è registrata in Windows**: la sua registrazione manca. Installarla di nuovo la rimette.
+    Questa copia di EyeCanSee **non è registrata in Windows**: la sua registrazione manca.
+    Per rimetterla, installa di nuovo EyeCanSee.
     Per aprire un tipo di file con EyeCanSee, fai clic destro su un file di quel tipo e scegli **Apri con > Scegli un'altra app**.
     Poi **Scegli un'app nel PC**, **eyecansee.exe** in **{ $folder }**, e **Sempre**.
     Altro nella guida (F1).
@@ -1434,7 +1513,7 @@ convert-ratio = { $percent }% dell'originale
 convert-format = Formato
 convert-quality = Qualità
 convert-speed = Velocità
-convert-speed-hint = Più lenta fa un file più piccolo a parità di qualità.
+convert-speed-hint = Una velocità più bassa dà un file più piccolo, con la stessa qualità.
 convert-lossless = Senza perdita: gli stessi pixel dell'originale.
 convert-gif = Al massimo 256 colori.
 convert-keep-meta = Mantieni i metadati (EXIF, XMP, IPTC, profilo colore)
@@ -1446,9 +1525,9 @@ meta-keep-nothing = Nessuno (solo il profilo colore)
 # The image has a cover box and the photo records where it was taken (#359).
 edit-place-kept =
     Questa foto contiene il luogo dello scatto.
-    Scegli Tutti tranne il luogo per toglierlo.
+    Scegli "Tutti tranne il luogo" per toglierlo.
 convert-keep-density = Mantieni i metadati (solo la risoluzione)
-convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo in JPEG con i metadati.
+convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo se la salvi in JPEG e mantieni i metadati.
 convert-first-only = Questa immagine è animata o ha più pagine: viene salvata solo l'immagine mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.
@@ -1460,7 +1539,7 @@ convert-folder = Cartella
 convert-name = Nome del file
 convert-save = Salva
 convert-cancel = Annulla
-convert-exists = Esiste già un elemento con questo nome: verrà salvato come { $name }.
+convert-exists = Esiste già un elemento con questo nome: il file nuovo verrà salvato come { $name }.
 convert-saved-elsewhere-title = Immagine salvata
 convert-saved-elsewhere = Salvata come **{ $path }**.
 
@@ -1471,7 +1550,7 @@ convert-chroma-half = Metà (4:2:2)
 convert-chroma-quarter = Un quarto (4:2:0)
 convert-chroma-grey = Solo grigi
 convert-progressive = Progressivo (si vede prima sfocato mentre si carica)
-convert-optimize = Tabelle di Huffman ottimizzate (più piccolo, stessa qualità)
+convert-optimize = Compressione ottimizzata (più piccolo, stessa qualità)
 convert-arithmetic = Codifica aritmetica (più piccolo, ma molti programmi non lo aprono)
 convert-jpeg-lossless = JPEG senza perdita (molti programmi non lo aprono)
 convert-png-level = Livello di compressione (0 = nessuna)
@@ -1483,9 +1562,9 @@ convert-lossy = Con perdita
 convert-lossless-mode = Senza perdita
 convert-near-lossless = Quasi senza perdita (100 = spento)
 convert-sharp-yuv = Bordi dei colori più nitidi (più lento)
-convert-effort = Sforzo
+convert-effort = Cura della compressione
 convert-alpha-quality = Qualità della trasparenza
-convert-ten-bit = 10 bit per canale
+convert-ten-bit = 10 bit per colore
 convert-heic-needs-ffmpeg = HEIC (serve FFmpeg)
 convert-heic-system-only = L'FFmpeg di sistema non sa salvare in HEIC. In Strumenti > Opzioni… > Video si può scegliere quello scaricato da EyeCanSee.
 error-heic-too-large = Questa immagine è troppo grande per HEIC (al massimo circa 142 milioni di pixel).
@@ -1496,7 +1575,7 @@ convert-deflate-fast = Deflate, veloce
 convert-deflate-best = Deflate, massima
 convert-predictor = Predittore orizzontale (più piccolo con LZW e Deflate)
 convert-gif-quality = Qualità della riduzione dei colori
-convert-tga-rle = Compresso (RLE; pochi programmi vecchi leggono solo i TGA non compressi)
+convert-tga-rle = Compresso (RLE; qualche vecchio programma non lo apre)
 convert-ico-reduced = Un'icona contiene al massimo 256 × 256 pixel: l'immagine viene ridotta.
 convert-on-white = Questo formato non ha la trasparenza: le parti trasparenti diventano bianche.
 menu-image = Immagine
@@ -1513,23 +1592,23 @@ rc-rotation = Rotazione
 rc-reset = Torna a 0°
 rc-straighten = Raddrizza
 rc-straighten-hint = Traccia una linea lungo l'orizzonte, o lungo qualcosa di verticale: l'immagine ruota per metterla dritta.
-rc-one-only = Modifica immagine e Ruota e ritaglia lavorano su una foto alla volta. Per ruotare più foto insieme usa le voci qui sopra o Converti…
+rc-one-only = "Modifica immagine" e "Ruota e ritaglia" lavorano su un'immagine alla volta. Per ruotarne più insieme usa le voci qui sopra o Converti…
 rename-one-only = Rinomina lavora su un file alla volta.
-rc-rotation-hint = Maiusc + rotellina sull'immagine: 0,1° alla volta.
+rc-rotation-hint = Puoi anche trascinare la maniglia tonda sopra il ritaglio, o appena fuori da un suo angolo; con Maiusc ruota a scatti di 15°. Maiusc + rotellina sull'immagine: 0,1° alla volta.
 rc-crop = Ritaglio
 rc-free = Proporzioni libere
 rc-original = Come l'originale
 rc-custom = Personalizzate
 rc-swap = Scambia larghezza e altezza
-rc-inside = Solo immagine
+rc-inside = Senza angoli vuoti
 rc-inside-hint = Il ritaglio più grande senza angoli vuoti.
 rc-whole = Tutta l'immagine
 rc-whole-hint = Tutta l'immagine ruotata, con gli angoli vuoti riempiti.
 rc-empty = Angoli vuoti
 rc-transparent = Trasparenti
 rc-color = Colore
-rc-jpeg-white = Il JPEG non ha trasparenza: Salva li rende bianchi.
-rc-save = Salva…
+rc-jpeg-white = Il JPEG non ha la trasparenza: con Salva gli angoli vuoti diventano bianchi.
+rc-save = Salva
 rc-save-hint = Salva una copia accanto all'originale, col suo nome e "(modificata)"; l'originale resta com'è.
 rc-save-as-hint = Salva il risultato in un file nuovo, nel formato che scegli; l'originale resta com'è.
 rc-close = Chiudi
@@ -1553,24 +1632,24 @@ edit-tool-text = Testo
 edit-tool-stamp = Timbri
 edit-tool-lens = Lente
 edit-tool-bubble = Fumetto
-edit-tool-step = Numeri di passaggio
+edit-tool-step = Passaggi numerati
 edit-tool-cover = Copertura
-edit-tool-crop = Ritaglia e ruota
+edit-tool-crop = Ruota e ritaglia
 edit-save-copy = Salva copia
 edit-update-copy = Aggiorna copia
-edit-update-hint = Riscrive la copia salvata prima, dall'originale con tutte le modifiche; se non c'è più o un altro programma l'ha cambiata, ne fa una nuova.
+edit-update-hint = Salva di nuovo la copia di prima, con tutte le modifiche; se non c'è più o un altro programma l'ha cambiata, ne fa una nuova.
 edit-update-confirm = **{ $copy }** viene riscritta con le modifiche.
 
     L'originale resta com'è.
-edit-overwrite-again = **{ $name }**, già sovrascritto, viene riscritto con le modifiche, partendo dall'originale com'era all'apertura.
-    L'originale è già nel cestino: ciò che era stato scritto prima viene sostituito.
+edit-overwrite-again = **{ $name }** è già stato sovrascritto: ora viene riscritto con tutte le modifiche.
+    L'originale resta nel cestino.
 edit-copy-gone = La copia salvata prima non c'è più o è stata cambiata da un altro programma: ne è stata fatta una nuova.
-edit-off-sending = Il salvataggio di prima è ancora in invio.
+edit-off-sending = Il salvataggio di prima è ancora in corso.
 edit-overwrite-busy = Un salvataggio di **{ $name }** è ancora in corso.
     Potrai sovrascriverlo appena quel salvataggio finisce.
 edit-save-more = Altri modi di salvare
 edit-off-unchanged = Nessuna modifica da salvare.
-edit-off-preparing = Il file si sta preparando.
+edit-off-preparing = L'immagine è ancora in preparazione.
 edit-off-undo = Niente da annullare.
 edit-off-redo = Niente da ripetere.
 edit-off-copying = La copia negli appunti è in corso.
@@ -1588,7 +1667,7 @@ edit-col-other = Altro colore
 edit-tip-select = Clic su un oggetto per selezionarlo, trascinalo per spostarlo.
 edit-tip-draw = Trascina sull'immagine per disegnare (con Maiusc un quadrato o un cerchio); trascina il punto di mezzo di una linea o di una freccia per curvarla.
 edit-tip-text = Clic sull'immagine dove va il testo.
-edit-tip-stamp = Clic sull'immagine per mettere il timbro scelto nella barra.
+edit-tip-stamp = Scegli un timbro nella barra, poi clic sull'immagine per metterlo.
 edit-stamp-check = Spunta
 edit-stamp-cross = Croce
 edit-stamp-warning = Avviso
@@ -1616,8 +1695,8 @@ edit-stamp-pin = Luogo
 edit-stamp-target = Bersaglio
 edit-stamp-idea = Idea
 edit-stamp-bell = Campanella
-edit-stamp-lock = Chiuso
-edit-stamp-unlock = Aperto
+edit-stamp-lock = Lucchetto chiuso
+edit-stamp-unlock = Lucchetto aperto
 edit-stamp-eye = Guarda
 edit-stamp-clock = Orologio
 edit-stamp-calendar = Calendario
@@ -1651,8 +1730,8 @@ edit-tip-spotlight = Trascina sull'immagine sopra ciò che deve risaltare: il re
 edit-intensity = Intensità
 edit-tip-lens = Trascina sull'immagine per disegnare una lente: mostra più grande la parte che copre; con Maiusc un quadrato o un cerchio.
 edit-zoom = Ingrandimento:
-edit-lens-objects = Con gli oggetti
-edit-lens-objects-hint = La lente mostra anche gli oggetti disegnati prima di lei (quelli disegnati dopo le restano sopra); coperture e filtri li mostra sempre.
+edit-lens-objects = Ingrandisci anche gli oggetti
+edit-lens-objects-hint = La lente ingrandisce anche gli oggetti disegnati prima (quelli disegnati dopo le restano sopra). Coperture e filtri si vedono sempre.
 edit-round = Rotonda
 edit-square = Quadrata
 edit-tip-bubble = Trascina sull'immagine per disegnare un fumetto, poi scrivine il testo; trascina la punta della coda per orientarla.
@@ -1662,10 +1741,10 @@ edit-bubble-square = Squadrato
 edit-bubble-cloud = Pensiero (nuvola)
 edit-bubble-shout = Urlo
 edit-letters = Lettere:
-edit-tip-step = Clic sull'immagine per mettere il numero seguente (il più alto più uno); il numero si cambia nella barra.
+edit-tip-step = Clic sull'immagine per mettere il numero successivo; puoi cambiarlo nella barra.
 edit-step-number = Numero
 edit-tip-cover = Trascina sopra ciò che va nascosto: nel file salvato non ne resta niente.
-edit-tip-crop = Trascina lati e angoli per ritagliare; Maiusc + rotellina ruota.
+edit-tip-crop = Trascina lati e angoli per ritagliare; la maniglia tonda, o appena fuori da un angolo, per ruotare.
 rc-apply = Applica
 rc-apply-hint = Torna allo strumento di prima, con il risultato ritagliato. Ctrl + Z annulla il ritaglio.
 rc-reset-off = L'angolo è già 0°.
@@ -1677,9 +1756,9 @@ edit-head-double = Punta ai due capi
 edit-head-dot = Pallino
 edit-font-default = Predefinito
 edit-font-hint = Passa sopra un font nell'elenco per vederlo sul testo; scegline uno con un clic.
-edit-pick = Contagocce: da qualsiasi punto dello schermo con il selettore del sistema (pulsante, Maiusc + I); I lo prende sull'immagine, disegni compresi, con un riquadro che mostra il colore
+edit-pick = Contagocce: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema (questo pulsante o Maiusc + I). Il tasto I lo prende dall'immagine, disegni compresi
 edit-pick-image = Contagocce: prendi un colore dall'immagine
-edit-picked = Colore preso: { $codes } (il codice esadecimale è negli appunti)
+edit-picked = Colore preso: { $codes } (codice copiato negli appunti)
 edit-pick-size = Un pixel, o la media dei pixel intorno
 # Uguali in ogni lingua oggi (audit 5.16): il tasto di Chiudi, le misure del contagocce, l'ingrandimento della lente.
 key-esc = Esc
@@ -1688,8 +1767,11 @@ edit-pick-three = 3×3
 edit-pick-five = 5×5
 edit-lens-times = { $zoom }×
 edit-pick-screen-busy = Scegli il punto dello schermo nella finestra del sistema.
-edit-pick-failed = Impossibile prendere il colore dallo schermo.
+edit-pick-failed = Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.
     ({ $detail })
+edit-pick-no-answer = il sistema non ha risposto
+edit-pick-no-colour = il sistema non ha mandato un colore
+edit-pick-not-here = su questo sistema non si può
 edit-result-failed = Non è stato possibile creare l'immagine modificata: { $detail }
 edit-result-failed-alone = Non è stato possibile creare l'immagine modificata.
 edit-tip-pick = Clic sull'immagine per prenderne il colore; Esc annulla.
@@ -1700,7 +1782,7 @@ edit-props-selected-hint = Le modifiche vanno all'oggetto selezionato, e restano
 edit-border = Bordo:
 edit-fill = Riempimento:
 edit-fill-none = Nessun riempimento
-edit-tool-marquee = Selezione
+edit-tool-marquee = Zona
 edit-tip-marquee = Trascina sull'immagine per scegliere una zona; Ctrl + C la copia, Ctrl + X la taglia, Ctrl + V la incolla come oggetto.
 edit-copy-part = Copia la zona
 edit-cut-part = Taglia la zona
@@ -1710,14 +1792,22 @@ edit-off-no-clip = Niente da incollare: prima copia o taglia una zona.
 edit-paste-none = Negli appunti non c'è un'immagine.
 edit-paste-too-big = Non incollata: l'immagine è di { $w } × { $h } pixel, e l'editor ne accetta al massimo { $max } per lato e { $mp } megapixel in tutto.
 edit-crop-max = Il ritaglio non può essere più grande: al massimo { $w } × { $h } pixel, e { $mp } megapixel in tutto.
-edit-copy-too-large = Copia troppo grande per gli altri programmi ({ $size }, massimo 16 MB): Ctrl + V la incolla qui.
+edit-copy-too-large = Copia troppo grande per gli altri programmi ({ $size }, massimo 16 MB): si può incollare solo qui, con Ctrl + V.
+status-image-copying = Preparo l'immagine per gli appunti…
+status-image-copied = Immagine copiata: Ctrl + V la incolla in un altro programma.
+status-frame-copied = Fotogramma copiato: Ctrl + V lo incolla in un altro programma.
+image-copy-x11-too-large = Immagine non copiata: è troppo grande per gli appunti di questo desktop ({ $size }, al massimo 16 MB). Si può salvare con Salva come… e aprire il file nell'altro programma.
+image-copy-memory = Immagine non copiata: servirebbe circa { $need } di memoria RAM, più di metà di quella di questo computer ({ $ram }).
+image-copy-failed = Immagine non copiata: { $detail }
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
+edit-object-copied = Copiato l'oggetto, non tutta l'immagine: Ctrl + V lo incolla.
 edit-filters = Filtri
 edit-tools-grip = Trascina per spostare gli strumenti; lasciali sul bordo sinistro per riattaccarli
 edit-tools-detach = Stacca gli strumenti
 edit-tools-attach = Riattacca gli strumenti al bordo sinistro
+edit-tools-no-room = Non c'è posto per staccarlo: ingrandisci la finestra
 edit-filters-part = Sulla zona scelta:
-edit-filters-whole = Su tutta l'immagine (scegli prima una zona con Selezione per un pezzo solo):
+edit-filters-whole = Su tutta l'immagine (per una zona sola, sceglila prima con Zona):
 edit-filter-blur = Sfoca
 edit-filter-pixelate = Pixel grossi
 edit-filter-sharpen = Nitidezza
@@ -1728,7 +1818,7 @@ edit-filter-contrast = Contrasto
 edit-filter-done = Fatto
 edit-filter-done-hint = Il filtro è già applicato: resta così e finisce nel file con Salva copia. Un clic sul filtro lo riapre per modificarlo.
 edit-filter-amount = Intensità
-edit-filter-not-cover = Per testi o numeri sensibili usa Copertura (B): Sfoca e Pixel grossi non li nascondono davvero.
+edit-filter-not-cover = Per testi o numeri riservati usa Copertura (B): Sfoca e Pixel grossi non li nascondono davvero.
 edit-text-curve = Su una curva
 edit-text-curve-hint = Il testo segue una linea: trascina il punto di mezzo per curvarla, i capi per allungarla o ruotarla.
 edit-outline = Contorno
@@ -1746,7 +1836,7 @@ clip-open-none = Negli appunti non c'è un'immagine.
     Copiane prima una in un altro programma (una schermata, un'immagine da una pagina web), poi scegli di nuovo Apri dagli appunti.
 new-title = Nuova immagine
 new-name = Nuova immagine
-new-size = Misura
+new-size = Dimensione
 new-custom = Personalizzata
 new-width-height = Larghezza × Altezza
 new-swap = Scambia larghezza e altezza
@@ -1757,7 +1847,7 @@ new-white = Bianco
 new-transparent = Trasparente
 new-colour = Colore
 new-pixels = { $w } × { $h } pixel
-new-too-big = { $w } × { $h } pixel, { $mp } megapixel: un'immagine nuova può averne al massimo { $max }.
+new-too-big = { $w } × { $h } pixel, { $mp } megapixel: un'immagine nuova può avere al massimo { $max } megapixel.
 new-create = Crea
 # Uguali in ogni lingua oggi (audit 4.16): unità scritte dopo un numero. Misure e risoluzione di Nuova immagine, fotogrammi al secondo di un video o di un modello 3D, secondi della presentazione, pixel, altitudine, velocità, bit rate e audio del pannello dei metadati.
 unit-px = px
@@ -1784,7 +1874,7 @@ new-letter = Lettera
 new-legal = Legale
 new-square = Quadrata
 new-story = Verticale per le storie
-edit-new-off = È un'immagine nuova: non c'è ancora un file da sovrascrivere. Usa Salva come….
+edit-new-off = È un'immagine nuova: non c'è ancora un file da sovrascrivere. Usa Salva come…
 edit-undo = Annulla
 edit-redo = Ripeti
 edit-resize = Ridimensiona
@@ -1797,7 +1887,7 @@ resize-pixels = { $w } × { $h } pixel
 resize-unit-pixels = pixel
 resize-percent = per cento
 resize-keep = Mantieni le proporzioni
-resize-keep-off = L'immagine è ruotata di un angolo: con altre proporzioni verrebbe storta.
+resize-keep-off = L'immagine è stata ruotata: cambiando le proporzioni verrebbe deformata.
 resize-result = Il risultato sarà
 resize-same = È la dimensione che l'immagine ha già.
 resize-too-big = Troppo grande: al massimo { $max } pixel per lato.
@@ -1811,7 +1901,7 @@ edit-solid = Continuo
 edit-dashed = Tratteggiato
 edit-dotted = Puntinato
 edit-delete = Elimina
-edit-turn-hint = Il suo angolo sullo schermo. Puoi anche trascinare la maniglia tonda sopra l'oggetto; con Maiusc ruota a scatti di 15°.
+edit-turn-hint = Di quanto è ruotato l'oggetto. Puoi anche trascinare la maniglia tonda sopra l'oggetto; con Maiusc ruota a scatti di 15°.
 edit-patch-ccw = Ruota il pezzo di 90° in senso antiorario
 edit-patch-cw = Ruota il pezzo di 90° in senso orario
 edit-patch-flip-h = Rifletti il pezzo orizzontalmente
@@ -1832,13 +1922,13 @@ edit-overwrite-yes = Sovrascrivi
 edit-save-confirm = Una copia di **{ $name }** viene salvata accanto all'originale come **{ $copy }**.
 
     L'originale resta com'è.
-edit-loss-lossy = La copia viene **ricodificata** e può perdere un po' di qualità.
-edit-loss-8bit = La copia ha **8 bit per colore**, l'originale di più: l'originale resta com'è, per ciò che li richiede.
+edit-loss-lossy = La copia viene **compressa di nuovo** e può perdere un po' di qualità.
+edit-loss-8bit = La copia ha **8 bit per colore**, meno dell'originale: le sfumature più fini restano solo nell'originale.
 edit-loss-hdr = La copia è un PNG a 16 bit: ciò che nell'originale è **più luminoso del bianco** viene tagliato.
-edit-loss-ultra-hdr = Senza metadati la copia non è più **Ultra HDR**: niente tiene la sua parte HDR.
+edit-loss-ultra-hdr = La copia non è più **Ultra HDR**: la parte HDR resta solo nell'originale.
 edit-loss-video = La copia non ha il **video**: la foto in movimento resta solo nell'originale.
 edit-loss-pictures = La copia è la sola foto: la **mappa di profondità** o le altre immagini che l'originale contiene restano solo nell'originale.
-edit-loss-other = La copia è la sola foto: gli **altri dati** che l'originale porta dopo la foto restano solo nell'originale.
+edit-loss-other = La copia è la sola foto: gli **altri dati** che il file originale contiene restano solo nell'originale.
 edit-loss-meta = La copia è un JPEG senza i dati **{ $parts }** dell'originale, perché sono troppo grandi per un file JPEG.
 edit-overwrite-trash = **{ $name }** viene sostituito dall'immagine modificata.
 
@@ -1846,13 +1936,13 @@ edit-overwrite-trash = **{ $name }** viene sostituito dall'immagine modificata.
 edit-overwrite-folder = **{ $name }** viene sostituito dall'immagine modificata.
 
     L'originale va nel **Cestino di questa cartella**, da cui si ripristina con **Apri il cestino**.
-edit-over-loss-lossy = Il file nuovo viene **ricodificato** e può perdere un po' di qualità.
+edit-over-loss-lossy = Il file nuovo viene **compresso di nuovo** e può perdere un po' di qualità.
 edit-over-loss-8bit = Il file nuovo ha **8 bit per colore**, l'originale di più.
 edit-over-loss-hdr = Il file nuovo ha 16 bit per colore: ciò che nell'originale è **più luminoso del bianco** viene tagliato.
-edit-over-loss-ultra-hdr = Senza metadati il file nuovo non è più **Ultra HDR**: niente tiene la sua parte HDR.
+edit-over-loss-ultra-hdr = Il file nuovo non è più **Ultra HDR**: la parte HDR si perde.
 edit-over-loss-video = Il file nuovo non ha il **video**: la foto in movimento diventa una foto ferma.
 edit-over-loss-pictures = Il file nuovo è la sola foto: la **mappa di profondità** o le altre immagini che l'originale contiene non vengono tenute.
-edit-over-loss-other = Il file nuovo è la sola foto: gli **altri dati** che l'originale porta dopo la foto non vengono tenuti.
+edit-over-loss-other = Il file nuovo è la sola foto: gli **altri dati** che il file originale contiene non vengono tenuti.
 edit-over-loss-meta = Il file nuovo è un JPEG senza i dati **{ $parts }** dell'originale, perché sono troppo grandi per un file JPEG.
 edit-leave = Le modifiche a **{ $name }** non sono salvate.
 
@@ -1866,7 +1956,7 @@ edit-leave-over = Le modifiche a **{ $name }** non sono salvate.
     { "**" }Non salvare** le perde.
 edit-leave-new = L'immagine nuova **{ $name }** non è ancora salvata.
 
-    { "**" }Salva** e **Salva come…** scelgono dove salvarla e in quale formato.
+    Con **Salva** o **Salva come…** scegli dove salvarla e in quale formato.
     { "**" }Non salvare** la perde.
 edit-temp-copy = Copia temporanea fatta da Windows: scegli dove salvarla, perché Windows potrebbe cancellare ciò che salvi accanto.
 edit-remote-phone = L'immagine si modifica in una copia su questo computer: Salva manda il risultato al telefono.
@@ -1879,6 +1969,9 @@ key-save = Ctrl + S
 menu-save-copy = Salva come…
 menu-save-frame = Salva il fotogramma come…
 key-save-copy = Ctrl + Maiusc + S
+# Printing (#385, feature `print`).
+menu-print = Stampa…
+key-print = Ctrl + P
 save-confirm-trash = Salvare le modifiche sopra **{ $name }**?
 
     L'originale va **nel cestino**.
@@ -1889,11 +1982,12 @@ save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 
     L'originale viene eliminato **definitivamente**.
 save-yes = Salva
-save-failed = Impossibile salvare: { $detail }
+save-failed = Impossibile salvare.
+    { $detail }
 ## Errors said plainly (src/fault.rs). $known is "yes" when the file's name is known, then in $name.
 fault-denied = { $known ->
-    [yes] Accesso negato a **"{ $name }"**: la cartella o il file sono protetti e il tuo utente non può scrivere o leggere lì.
-   *[no] Accesso negato: la cartella o il file sono protetti e il tuo utente non può scrivere o leggere lì.
+    [yes] Accesso negato a **"{ $name }"**: il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.
+   *[no] Accesso negato: il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.
 }
 fault-read-only = { $known ->
     [yes] Il disco o la cartella sono in sola lettura: lì non si può scrivere **"{ $name }"**.
@@ -1910,8 +2004,8 @@ fault-no-space-replace = { $known ->
         Libera un po' di spazio e riprova.
 }
 fault-too-large = { $known ->
-    [yes] **"{ $name }"** è troppo grande per questo disco: i dischi FAT32 accettano file fino a 4 GB.
-   *[no] Il file è troppo grande per questo disco: i dischi FAT32 accettano file fino a 4 GB.
+    [yes] **"{ $name }"** è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano file fino a 4 GB.
+   *[no] Il file è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano file fino a 4 GB.
 }
 fault-not-found = { $known ->
     [yes] **"{ $name }"** non c'è più: forse è stato spostato, rinominato o eliminato.
@@ -1922,12 +2016,12 @@ fault-exists = { $known ->
    *[no] Lì c'è già un elemento con questo nome.
 }
 fault-in-use = { $known ->
-    [yes] **"{ $name }"** è in uso da un altro programma: chiudilo e riprova.
-   *[no] Il file è in uso da un altro programma: chiudilo e riprova.
+    [yes] **"{ $name }"** è aperto in un altro programma: chiudi quel programma e riprova.
+   *[no] Il file è aperto in un altro programma: chiudi quel programma e riprova.
 }
 fault-bad-name = { $known ->
-    [yes] Il nome **"{ $name }"** lì non è accettato: è troppo lungo o ha caratteri che questo disco non permette.
-   *[no] Il nome lì non è accettato: è troppo lungo o ha caratteri che questo disco non permette.
+    [yes] Il nome **"{ $name }"** non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
+   *[no] Il nome non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
 }
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = accesso negato
@@ -1937,7 +2031,7 @@ fault-no-space-replace-brief = sul disco non c'è abbastanza spazio
 fault-too-large-brief = troppo grande per questo disco
 fault-not-found-brief = non c'è più
 fault-exists-brief = lì c'è già un elemento con questo nome
-fault-in-use-brief = in uso da un altro programma
+fault-in-use-brief = aperto in un altro programma
 fault-bad-name-brief = nome non accettato lì
 ## Titles of the message and confirmation windows.
 save-title = Salva sopra l'originale
@@ -1960,33 +2054,38 @@ sftp-rsa-title = Meglio cambiare questa chiave RSA
 edit-overwrite-title = Sovrascrivi l'originale
 dup-ask-title = Cerca duplicati
 vault-plain-title = Server salvati in chiaro
-kept-failed-phone = **{ $name }** non è stato salvato sul telefono: { $error }
+vault-rewritten-title = File dei server scritto di nuovo
+kept-failed-phone = **{ $name }** non è stato salvato sul telefono.
+
+    { $error }
 
     L'originale sul telefono è intatto.
 
-    L'immagine modificata resta su questo computer finché non viene salvata lì, in:
+    L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul telefono:
 
     { $folder }
-kept-failed-server = **{ $name }** non è stato salvato sul server: { $error }
+kept-failed-server = **{ $name }** non è stato salvato sul server.
+
+    { $error }
 
     L'originale sul server è intatto.
 
-    L'immagine modificata resta su questo computer finché non viene salvata lì, in:
+    L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul server:
 
     { $folder }
 kept-retry = Riprova
 kept-open-folder = Apri la cartella
 kept-saved = Salvata come **{ $path }**.
 
-    La copia su questo computer resta dov'era, finché l'immagine non viene salvata al suo posto.
+    La copia su questo computer resta dov'era, finché l'immagine non viene salvata sul telefono o sul server.
 status-modified = Modificata, non salvata
 status-saving = Salvataggio in corso…
 status-preparing = Preparo il salvataggio…
 edit-working-resize = Ridimensiono l'immagine…
 edit-working-copy = Copio la zona scelta…
 edit-working-paste = Preparo l'immagine incollata…
-zoom-field-hint = Zoom: clic per scrivere una percentuale, poi Invio (Esc: come prima)
-zoom-slider-hint = Zoom: trascina per ingrandire o rimpicciolire la foto
+zoom-field-hint = Zoom: clic per scrivere una percentuale, poi Invio (Esc annulla)
+zoom-slider-hint = Zoom: trascina per ingrandire o rimpicciolire l'immagine
 batch-turn-confirm = { $what ->
     [videos] { $n ->
         [one] **1 video** verrà ruotato e salvato sopra l'originale.
@@ -2001,13 +2100,13 @@ batch-turn-confirm = { $what ->
 batch-originals-trash = Gli originali vanno **nel cestino**.
 batch-originals-folder = Gli originali vanno nel **Cestino di questa cartella**, da cui si ripristinano con **Apri il cestino**.
 batch-originals-permanent = Gli originali vengono eliminati **definitivamente**.
-batch-lossy = I JPEG vengono ruotati senza perdere qualità quando i lati sono multipli di 16 pixel.
-    Gli altri, e i WebP, gli AVIF e i GIF, vengono ricodificati e possono perdere un po' di qualità.
+batch-lossy = I JPEG con i lati multipli di 16 pixel vengono ruotati senza perdere qualità.
+    Gli altri JPEG, i WebP, gli AVIF e i GIF vengono compressi di nuovo e possono perdere un po' di qualità.
 batch-skipped = { $n ->
-    [one] **1 immagine** viene esclusa: il suo formato non si può risalvare (HEIC, RAW…).
-   *[other] **{ $n } immagini** vengono escluse: il loro formato non si può risalvare (HEIC, RAW…).
+    [one] **1 immagine** viene saltata: Salva non riscrive i file in questo formato (HEIC, RAW…).
+   *[other] **{ $n } immagini** vengono saltate: Salva non riscrive i file in questo formato (HEIC, RAW…).
 }
-batch-none = Nessuna di queste **{ $n } immagini** si può risalvare: il loro formato non si può scrivere (HEIC, RAW…).
+batch-none = Nessuna di queste **{ $n } immagini** si può salvare sopra l'originale: Salva non riscrive i file in questo formato (HEIC, RAW…).
 
     Aprile una alla volta e usa **Salva come…**.
 # A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
@@ -2021,9 +2120,12 @@ batch-busy = { $n ->
 }
 batch-save-as-hint = Con **Salva come…** la salvi già ruotata in un file nuovo, nel formato che scegli.
     L'originale resta com'è.
-status-saving-n = Salvataggio in corso: { $n }…
-save-lossy = Questa immagine viene **ricodificata** e può perdere un po' di qualità.
-    Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre ricodificati.
+status-saving-n = { $n ->
+    [one] Salvataggio di 1 file…
+   *[other] Salvataggio di { $n } file…
+}
+save-lossy = Questa immagine viene **compressa di nuovo** e può perdere un po' di qualità.
+    Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre compressi di nuovo.
 save-skipped = Le modifiche non si possono salvare sopra **{ $detail }**.
     È animata, ha più pagine o contiene più di un'immagine (il video di una foto in movimento, una mappa di profondità): queste parti andrebbero perse.
 save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
@@ -2032,25 +2134,25 @@ save-pages = Le modifiche non si possono salvare sopra **{ $detail }**.
     Ha più pagine: salvandoci sopra resterebbe solo la prima.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
-save-temp-copy = Questa immagine **non si può salvare sopra se stessa**: è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo, non il file che sta lì.
+save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.
     Salvarci sopra cambierebbe solo la copia, che Windows può cancellare.
     Usa **Salva come…** per tenere le modifiche.
-save-gvfs = Qui le immagini **non si possono salvare sopra se stesse**.
-    Questa cartella è aperta tramite il file manager (gvfs), dove sostituire un file può far perdere l'originale.
-save-no-rename = Qui le immagini **non si possono salvare sopra se stesse**.
-    Questa sorgente non sa rinominare i file.
-save-video-no-rotation = { $detail }: solo i video MP4, MOV, MKV e WebM tengono una rotazione. Per ruotarlo usa Converti….
-batch-turn-videos = I **video** non vengono ricodificati: cambia solo la rotazione che leggono i lettori, in pochi secondi e senza perdite.
-off-video-flip = Un video qui si può solo ruotare: per rifletterlo usa Converti….
-batch-animated = I file **animati**, **multipagina**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltati: salvandoci sopra quelle parti andrebbero perse.
+save-gvfs = Qui non si può **salvare sopra l'originale**.
+    Questa cartella è su un telefono, una fotocamera o una cartella di rete collegati dal sistema, dove sostituire un file può far perdere l'originale.
+save-no-rename = Qui non si può **salvare sopra l'originale**.
+    Su questo server un file non si può sostituire.
+save-video-no-rotation = { $detail }: così si ruotano solo i video MP4, MOV, MKV e WebM. Per ruotarlo usa Converti…
+batch-turn-videos = I **video** non perdono qualità: cambia solo l'indicazione di come mostrarli, in pochi secondi.
+off-video-flip = Un video qui si può solo ruotare: per rifletterlo usa Converti…
+batch-animated = Le immagini **animate** o **con più pagine**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltate: salvandoci sopra quelle parti andrebbero perse.
     Le foto Ultra HDR vengono ruotate insieme alla loro mappa HDR, e al loro video se sono anche foto in movimento.
 batch-skipped-heading = { $n ->
     [one] 1 immagine saltata:
    *[other] { $n } immagini saltate:
 }
 batch-skipped-why = { $n ->
-    [one] È animata, multipagina, una foto in movimento o con una mappa di profondità: Salva non la riscrive.
-   *[other] Sono animate, multipagina, foto in movimento o con una mappa di profondità: Salva non le riscrive.
+    [one] È animata, ha più pagine, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
+   *[other] Sono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
 }
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
@@ -2111,7 +2213,7 @@ batch-done = { $what ->
     }
 }
 save-psd-flatten = **Questo PSD verrà appiattito**: livelli, testi, effetti e maschere si perdono, resta solo l'immagine come si vede.
-    Per tenerli usa **Salva come…** o modificalo con Photoshop.
+    Per non perderli usa **Salva come…**, che lascia il PSD com'è, o modificalo con Photoshop.
 batch-psd-flatten = I PSD con più livelli, testi o effetti vengono **appiattiti**: resta solo l'immagine come si vede.
 save-format = Le modifiche non si possono salvare sopra **{ $name }**.
     Salva non riscrive i file in questo formato (HEIC, RAW…).
@@ -2133,26 +2235,28 @@ addr-folder = Cartella
 addr-bad-port = La porta deve essere un numero da 1 a 65535.
 addr-open = Apri
 addr-save-open = Salva e apri
-addr-save-open-hint = Salva anche il server con la sua password in File > Gestione server: un server salvato con questo accesso prende la password nuova.
-addr-save-open-local = Si può salvare solo un server.
+addr-save-open-hint = Salva anche il server con la sua password in File > Gestione server. Se c'è già con lo stesso utente, la sua password viene aggiornata.
+addr-save-open-local = Questo indirizzo non è un server: non si può salvare.
 addr-name = Nome
 addr-key = File della chiave
 addr-key-hint = ~/.ssh/id_ed25519
 addr-passphrase = Passphrase della chiave
 srv-disconnect = Chiudi connessione
 srv-edit = Modifica…
+# Sotto il campo delle finestre che chiedono una password (un PDF, i server salvati): quanto dura.
+password-note = EyeCanSee la ricorda solo finché non lo chiudi.
 vault-unlock-title = Server salvati
-vault-unlock-text = I server salvati sono cifrati con la password principale. Scrivila per usarli fino alla chiusura di EyeCanSee.
+vault-unlock-text = Sono cifrati con la password principale. Scrivila per usarli.
 vault-unlock = Sblocca
 vault-unlock-row = Sblocca i server salvati…
 vault-wrong = Password sbagliata.
 vault-unreadable = Il file dei server non si legge: { $detail }
 vault-no-random = il sistema non ha dato numeri casuali
 vault-encrypt-failed = cifratura non riuscita
-vault-damaged-header = la sua intestazione è rovinata
+vault-damaged-header = è rovinato
 vault-not-vault = non è un file cifrato di EyeCanSee
 vault-on = 🔒 Password principale attiva: l'elenco dei server è cifrato.
-vault-on-hint = Ogni modifica viene scritta subito, cifrata. EyeCanSee chiede la password una volta per sessione, al primo server.
+vault-on-hint = Ogni modifica viene scritta subito, cifrata. EyeCanSee chiede la password una volta per finestra, al primo server che apri, e la ricorda finché la finestra resta aperta.
 vault-off = Nessuna password principale: password e passphrase sono salvate in chiaro.
 vault-off-hint =
     Chiunque possa leggere i tuoi file può leggere anche queste password.
@@ -2160,7 +2264,7 @@ vault-off-hint =
 vault-set = Imposta una password principale…
 vault-change = Cambia la password principale…
 vault-remove = Togli la password principale…
-vault-remove-warning = Senza la password principale il file dei server torna in chiaro: password e passphrase si possono leggere da chiunque legga i tuoi file.
+vault-remove-warning = Senza la password principale il file dei server torna in chiaro: chiunque possa leggere i tuoi file può leggere anche password e passphrase.
 vault-remove-yes = Toglila e salva in chiaro
 vault-new = Nuova password principale
 vault-again = Scrivila di nuovo
@@ -2173,34 +2277,40 @@ vault-too-weak = Non abbastanza forte: usa una password più lunga, per esempio 
 vault-different = Le due password sono diverse.
 vault-forget = Se la dimentichi, i server salvati non si recuperano: conservala in un gestore di password.
 vault-save = Salva la password principale
+vault-rewritten-text = Il file cifrato dei server salvati non c'era più. EyeCanSee lo ha scritto di nuovo, cifrato con la stessa password principale, con i server che questa finestra ricordava.
 vault-plain-warning =
-    Le password e le passphrase dei tuoi server sono scritte **così come sono** nel file dei server.
+    Le password e le passphrase dei tuoi server sono scritte **in chiaro**, cioè leggibili, nel file dei server.
 
     { "**" }Chiunque possa leggere i tuoi file può leggere anche queste password.**
 
-    Per proteggerle imposta una **password principale** in alto in File > Gestione server.
+    Per proteggerle imposta una **password principale** in alto in File > Gestione server….
 
     Questo avviso compare una volta sola.
 srv-title = Gestione server
 srv-new = Nuovo server
 srv-connect = Salva e connetti
 srv-save = Salva
+srv-master-first = Prima salva o annulla la nuova password principale.
 srv-delete = Elimina
 srv-close = Chiudi
 srv-empty = Nessun server salvato: compila i campi e premi Salva.
 srv-file = Salvati in { $path }, password in chiaro.
 srv-file-vault = Salvati cifrati in { $path }.
 srv-delete-ask = Eliminare "{ $name }" dai server salvati?
-srv-save-failed = Impossibile salvare i server: { $detail }
-srv-locked = i server salvati sono bloccati: sbloccali con la password principale
-srv-read-back = il file scritto, riletto, non è uguale
+srv-save-failed = Impossibile salvare i server.
+    { $detail }
+srv-locked = I server salvati sono bloccati: sbloccali con la password principale.
+srv-read-back = Il file dei server non è stato scritto bene: riprova.
+srv-unreadable = Il file dei server non si legge: non è stato scritto niente al suo posto.
 kiod-ask = KDE tiene il telefono con il suo servizio kiod, quello che Dolphin usa per i telefoni.
 
-    Per aprirlo, EyeCanSee deve chiudere quel servizio.
+    Per aprire il telefono, EyeCanSee deve chiudere quel servizio.
     KDE lo riavvia da solo, ma **dimentica le password delle cartelle di rete** (Samba, SFTP…) aperte in Dolphin e le chiederà di nuovo al prossimo accesso.
 
     Questo **non dipende da EyeCanSee**: KDE tiene i telefoni e quelle password nello stesso servizio, e non permette di liberare solo il telefono.
-kiod-ok = OK
+
+    Premi **Libera il telefono** per continuare.
+kiod-ok = Libera il telefono
 kiod-ask-flatpak =
     Il telefono è tenuto da un servizio di KDE, ed EyeCanSee in versione Flatpak non può prenderlo da solo.
 
@@ -2214,7 +2324,7 @@ kiod-free = Libera il telefono
 menu-duplicates = Trova duplicati…
 dup-ask = Cercare le immagini identiche in **{ $folder }**?
 
-    Identiche vuol dire lo stesso file, byte per byte.
+    Identiche vuol dire lo stesso contenuto, anche con un altro nome.
 dup-sub = Anche nelle sottocartelle
 dup-phone = Sul telefono ci vuole tempo: ogni immagine che potrebbe essere una copia viene letta per intero.
 dup-search = Cerca
@@ -2237,8 +2347,10 @@ dup-summary = Gruppi: { $groups }. Copie da eliminare: { $n }, spazio liberato {
 dup-delete = Elimina le copie segnate…
 dup-none = Nessun duplicato in questa cartella.
 menu-batch = Converti…
-menu-batch-about = Tutti i file selezionati nella griglia insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti (anche ridimensionare, video e disegni), ognuno col suo nome.
-menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi (con le rotazioni non salvate, il lavoro dell'editor, di un video il fotogramma mostrato): scegli tu nome, formato e cartella, con l'anteprima.
+menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
+menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
+menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine va su un foglio a parte. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
+menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina di PDF va su un foglio a parte. Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
@@ -2253,7 +2365,7 @@ preset-small = Piccola
 preset-medium = Media
 preset-large = Grande
 preset-half = Metà
-preset-desc-percent = { $a } %
+preset-desc-percent = { $a }%
 preset-desc-fit = entro { $a } × { $b } px
 preset-desc-long = lato lungo { $a } px
 preset-desc-short = lato corto { $a } px
@@ -2262,23 +2374,23 @@ preset-desc-height = altezza { $a } px
 preset-desc-crop = esattamente { $a } × { $b } px, tagliata
 preset-desc-stretch = esattamente { $a } × { $b } px, deformata
 menu-export-drawings = Esporta disegno…
-menu-partial = * Solo su una parte dei file scelti
-menu-partial-hint = Le voci con * lavorano solo sui file dei tipi per cui sono fatte (per esempio Converti… su foto e video); gli altri file scelti vengono esclusi.
+menu-partial = * Solo su una parte dei file selezionati
+menu-partial-hint = Le voci con * lavorano solo sui file dei tipi per cui sono fatte (per esempio Converti… su foto e video); gli altri file selezionati vengono esclusi.
 menu-copy-meta = Copia con i metadati…
 menu-strip-audio = Copia senza audio…
 menu-extract-audio = Salva l'audio in un file…
 batch-title = Converti
 batch-title-strip = Copia senza audio
 batch-title-extract = Salva l'audio in un file
-batch-strip-hint = Crea un video nuovo, uguale all'originale ma senza audio. L'originale non viene toccato. Il video e le sue altre tracce (sottotitoli, capitoli) vengono copiati così come sono, senza l'audio: nessuna ricodifica, nessuna perdita, metadati conservati. Il file nuovo ha il formato dell'originale.
-batch-extract-hint = Salva l'audio del video in un file a parte (per esempio .m4a). Il video non viene toccato. Ogni traccia audio viene copiata così com'è in un file suo, nel formato del suo codec (AAC come .m4a, Opus come .opus, MP3 come .mp3, FLAC come .flac): nessuna ricodifica, nessuna perdita, metadati conservati. Per un altro formato usa Converti…
+batch-strip-hint = Crea un video nuovo, uguale all'originale ma senza audio, nello stesso formato. L'originale non viene toccato. Immagini, sottotitoli, capitoli e metadati vengono copiati così come sono, senza perdere qualità.
+batch-extract-hint = Salva l'audio del video in un file a parte. Il video non viene toccato. Ogni traccia audio viene copiata così com'è in un file suo, senza perdere qualità e con i metadati; il tipo di file dipende dall'audio (AAC diventa .m4a, Opus .opus, MP3 .mp3, FLAC .flac). Per un altro formato usa Converti…
 batch-audio-not-ready = FFmpeg non è ancora pronto.
 batch-images = { $n ->
     [one] **1 file** in **{ $folder }**.
    *[other] **{ $n } file** in **{ $folder }**.
 }
 batch-same-format = Uguale all'originale
-batch-same-format-hint = Ogni immagine nel suo formato, scritta come la scrive Salva (un JPEG con la sua qualità). I formati che EyeCanSee non sa scrivere (HEIC, RAW…) vengono esclusi.
+batch-same-format-hint = Ogni immagine resta nel suo formato (un JPEG resta JPEG, con la qualità che aveva). I formati che EyeCanSee non sa scrivere (HEIC, RAW…) vengono esclusi.
 batch-ultra-hdr-lost = Se tra le foto ce ne sono in Ultra HDR, in questo formato perdono l'HDR: solo JPEG lo tiene.
 batch-size = Dimensioni
 batch-size-same = Invariate
@@ -2292,7 +2404,7 @@ batch-size-width = Larghezza
 batch-size-height = Altezza
 batch-size-crop = Misura esatta, tagliata al centro
 batch-size-stretch = Misura esatta, deformata
-batch-size-images-only = Solo per le immagini: spenta se tra i file scelti ci sono dei video.
+batch-size-images-only = Solo per le immagini: non si può scegliere se tra i file selezionati ci sono dei video.
 batch-enlarge = Ingrandisci anche i file più piccoli
 batch-filter = Filtro
 batch-filter-lanczos = Lanczos (il più nitido)
@@ -2305,23 +2417,23 @@ batch-same-folder = Accanto agli originali
 batch-subfolder = Nella sottocartella
 batch-subfolder-name = convertite
 batch-keep = Gli originali non vengono toccati. Un nome già presente prende " (2)".
-batch-nothing = Scegli un altro formato, altre dimensioni o una rotazione: così le immagini perderebbero solo qualità.
+batch-nothing = Scegli un altro formato, altre dimensioni o una rotazione: senza cambiare niente, le immagini perderebbero solo qualità.
 batch-bad-folder = Scrivi il nome della sottocartella (senza / né \).
 batch-start = Converti
 batch-working = Conversione in corso
 batch-counts = { $n } di { $total } file
 batch-stopping = Mi fermo…
 batch-left-out-kind = { $n ->
-    [one] 1 file scelto è escluso: questa voce non lavora su quel tipo di file.
-   *[other] { $n } file scelti sono esclusi: questa voce non lavora su quei tipi di file.
+    [one] 1 file selezionato è escluso: questa voce non lavora su quel tipo di file.
+   *[other] { $n } file selezionati sono esclusi: questa voce non lavora su quei tipi di file.
 }
 summary-saved = { $n ->
     [one] **1 file** salvato in **{ $folder }**.
    *[other] **{ $n } file** salvati in **{ $folder }**.
 }
 summary-left-out = { $n ->
-    [one] **1 file** lasciato fuori.
-   *[other] **{ $n } file** lasciati fuori.
+    [one] **1 file** escluso.
+   *[other] **{ $n } file** esclusi.
 }
 summary-not-done = { $n ->
     [one] **1 file** non fatto: il lavoro è stato fermato.
@@ -2329,10 +2441,10 @@ summary-not-done = { $n ->
 }
 summary-nothing = Nessun file è stato salvato.
 summary-took = Ci sono voluti { $time }.
-summary-sizes = Dimensione: { $before } prima, { $after } dopo ({ $percent }%).
+summary-sizes = Peso dei file: { $before } prima, { $after } dopo ({ $percent }%).
 summary-kind = { $n ->
-    [one] 1 file di un tipo su cui questo comando non lavora:
-   *[other] { $n } file di un tipo su cui questo comando non lavora:
+    [one] 1 file di un tipo su cui questa voce non lavora:
+   *[other] { $n } file di un tipo su cui questa voce non lavora:
 }
 summary-format = { $n ->
     [one] 1 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:
@@ -2343,12 +2455,12 @@ summary-format-preset = { $n ->
    *[other] { $n } file in un formato che EyeCanSee non sa scrivere; Ridimensiona > Personalizzata… può salvarli in un altro:
 }
 summary-same-size = { $n ->
-    [one] 1 file già di questa dimensione, o più piccolo e non ingrandito:
-   *[other] { $n } file già di questa dimensione, o più piccoli e non ingranditi:
+    [one] 1 file già di questa misura, o più piccolo e non ingrandito:
+   *[other] { $n } file già di questa misura, o più piccoli e non ingranditi:
 }
 summary-inside = { $n ->
-    [one] 1 file animato o con più pagine, che il file nuovo non conterrebbe:
-   *[other] { $n } file animati o con più pagine, che i file nuovi non conterrebbero:
+    [one] 1 file animato o con più pagine, che nel file nuovo avrebbe solo la prima immagine:
+   *[other] { $n } file animati o con più pagine, che nei file nuovi avrebbero solo la prima immagine:
 }
 summary-no-ffmpeg = { $n ->
     [one] 1 video o file audio, e FFmpeg manca:
@@ -2363,39 +2475,41 @@ summary-would-lose = { $n ->
    *[other] { $n } disegni che nell'altro formato perderebbero una parte:
 }
 summary-too-large = { $n ->
-    [one] 1 immagine troppo grande per la memoria di questo computer, lasciata fuori:
-   *[other] { $n } immagini troppo grandi per la memoria di questo computer, lasciate fuori:
+    [one] 1 immagine troppo grande per la memoria di questo computer, esclusa:
+   *[other] { $n } immagini troppo grandi per la memoria di questo computer, escluse:
 }
 summary-meta-left-out = { $n ->
     [one] **1 file** salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG.
    *[other] **{ $n } file** salvati senza una parte dei loro metadati, perché sono troppo grandi per un file JPEG.
 }
 summary-meta-group = { $n ->
-    [one] 1 file salvato senza i metadati tra parentesi, perché sono troppo grandi per un file JPEG:
-   *[other] { $n } file salvati senza i metadati tra parentesi, perché sono troppo grandi per un file JPEG:
+    [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
+   *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
 }
 summary-errors = { $n ->
     [one] 1 errore:
    *[other] { $n } errori:
 }
 summary-no-preview = { $n ->
-    [one] 1 copia salvata senza l'anteprima della videocamera, perché non è stato possibile scriverla:
-   *[other] { $n } copie salvate senza le anteprime della videocamera, perché non è stato possibile scriverle:
+    [one] 1 copia salvata senza l'anteprima fatta dalla fotocamera (la sua miniatura sarà un fotogramma del video):
+   *[other] { $n } copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):
 }
 summary-open-folder = Apri la cartella
-summary-open-covered = Chiudi prima la pagina davanti: le miniature sono sotto.
+summary-open-covered = Chiudi prima la pagina aperta sopra le miniature.
 drawing-title = Esporta disegno
 drawing-start = Esporta
 drawing-side = Lato lungo
 drawing-pixels = pixel
 drawing-side-hint = Il disegno viene ridisegnato a questa misura, quindi resta nitido anche grande.
 drawing-svg-hint = Un disegno che resta nitido a ogni ingrandimento, che si apre nei browser e nei programmi di grafica. Livelli e blocchi non vengono conservati.
-drawing-cad-hint = Tutto il disegno nell'altro formato AutoCAD, nella versione in cui era salvato: livelli, blocchi, layout e stili. Ogni file viene riletto e confrontato con l'originale: se qualcosa andrebbe perso non viene salvato, e il riepilogo lo dice.
+drawing-cad-hint = Tutto il disegno nell'altro formato AutoCAD, nella versione in cui era salvato: livelli, blocchi, layout e stili. Ogni file viene riletto e confrontato con l'originale: un file che perderebbe qualcosa non viene salvato, e il riepilogo lo dice.
 batch-skip-format = { $detail }: EyeCanSee non sa scrivere il suo formato; scegli un altro formato.
 batch-skip-same-size = { $detail }: ha già questa misura, o è più piccola e non viene ingrandita; nessuna copia.
-batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; lasciata fuori.
+batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; esclusa.
 batch-skip-inside = { $detail }: animata o con più pagine; il file nuovo avrebbe solo la prima.
 batch-failed = { $detail }
+batch-failed-other = errore imprevisto
+batch-failed-unreadable = il file è rovinato o non si legge
 # L'FFmpeg di una conversione che è finito con un errore senza scrivere niente (un crash, o fermato
 # da fuori); $code è il suo codice di uscita, "none" quando non ce l'ha.
 ffmpeg-stopped-silent = { $code ->
@@ -2433,13 +2547,13 @@ opt-edit-after = Dopo il salvataggio:
 opt-edit-after-stay = Resta nell'editor
 opt-edit-after-back = Torna da dove eri (miniature o visore)
 opt-edit-after-grid = Torna alle miniature
-opt-edit-after-hint = Dopo Salva copia, Aggiorna copia o Sovrascrivi l'originale…: l'editor resta aperto per continuare a modificare; oppure si chiude appena il file è scritto e torni da dove l'avevi aperto (le miniature con l'immagine salvata selezionata, o il visore che la mostra), oppure sempre alle miniature con l'immagine salvata selezionata.
+opt-edit-after-hint = Vale dopo ogni salvataggio dall'editor (Salva copia, Aggiorna copia, Sovrascrivi l'originale…). L'editor può restare aperto, per continuare a modificare. Oppure si chiude appena il file è scritto: torni da dove l'avevi aperto, o sempre alle miniature, con l'immagine salvata selezionata o mostrata.
 opt-edit-main = Pulsante principale di salvataggio (anche Ctrl + S):
 opt-edit-main-overwrite = Sovrascrivi l'originale
-opt-edit-main-hint = L'altro resta nel menu della freccia accanto. Dove l'originale non si può sovrascrivere (un'immagine nuova, HEIC, RAW…) il pulsante principale è Salva copia.
+opt-edit-main-hint = Il comando non scelto resta nel menu della freccia accanto al pulsante. Dove l'originale non si può sovrascrivere (un'immagine nuova, HEIC, RAW…) il pulsante principale è Salva copia.
 opt-engine = Motore video (libmpv) e FFmpeg da usare
-opt-engine-hint = I video li riproduce libmpv e li converte FFmpeg. Entrambi possono venire dal sistema (su Linux i pacchetti della distribuzione, meglio integrati con la scheda video; su Windows una copia accanto al programma) oppure essere scaricati una volta sola da EyeCanSee. A EyeCanSee servono almeno libmpv 1.109 (mpv 0.33) e FFmpeg 4.3. Automatica usa quelli di sistema se abbastanza recenti e capaci di riprodurre H.264 e HEVC (i video dei telefoni), altrimenti quelli scaricati; per FFmpeg anche quello scaricato quando lascia più lavoro alla scheda video.
-opt-engine-system-recent = Automatica: la migliore per questo computer
+opt-engine-hint = I video li riproduce il motore video (libmpv) e li converte FFmpeg. Possono essere quelli già presenti sul computer oppure quelli che EyeCanSee scarica una volta sola. Automatica sceglie da sola: usa quelli del computer se sono abbastanza recenti (libmpv 1.109, FFmpeg 4.3) e leggono i video dei telefoni (H.264 e HEVC), altrimenti quelli scaricati. Per FFmpeg sceglie quello scaricato anche quando fa lavorare di più la scheda video.
+opt-engine-system-recent = Automatica: il migliore per questo computer
 opt-engine-system = Sempre di sistema, qualunque versione sia
 opt-engine-downloaded = Sempre quello scaricato
 opt-engine-restart = Una modifica vale dal prossimo avvio di EyeCanSee.
@@ -2447,10 +2561,10 @@ opt-engine-mpv = Motore video adesso: { $what }
 opt-engine-ffmpeg = FFmpeg adesso: { $what }
 engine-system = di sistema, { $version }
 engine-downloaded = quello scaricato, { $version }
-engine-missing = non trovato; si scarica quando un video ne ha bisogno
-engine-too-old = quello di sistema è troppo vecchio ({ $found }, serve almeno { $required }); lo scaricamento viene proposto quando un video ne ha bisogno
-engine-lacks = quello di sistema ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni; lo scaricamento viene proposto quando un video ne ha bisogno
-engine-system-only = non trovato, ed è permesso solo quello di sistema
+engine-missing = non trovato; EyeCanSee propone di scaricarlo quando un video ne ha bisogno
+engine-too-old = quello di sistema è troppo vecchio ({ $found }, serve almeno { $required }); EyeCanSee propone di scaricarne uno quando un video ne ha bisogno
+engine-lacks = quello di sistema ({ $found }) non sa leggere { $missing }, che i telefoni usano per registrare; lo scaricamento viene proposto quando un video ne ha bisogno
+engine-system-only = non trovato, e nelle Opzioni hai scelto solo quello di sistema
 opt-show-secs = Ogni immagine resta per
 opt-show-fade = Passaggio tra le immagini
 opt-show-loop = Ricomincia dopo l'ultima immagine
@@ -2492,10 +2606,10 @@ bm-remove = Togli dai segnalibri
 bm-file = Salvati in { $path }.
 bm-missing-place = **{ $name }** non si apre: **{ $address }** non esiste più, oppure è su un disco non collegato.
 
-    Il segnalibro resta: collega il disco e sceglilo di nuovo, oppure toglilo in **Segnalibri > Configura…**.
-bm-missing-phone = **{ $name }** non si apre: il telefono di **{ $address }** non è collegato.
+    Il segnalibro resta: collega il disco e riprova, oppure togli il segnalibro in **Segnalibri > Configura…**.
+bm-missing-phone = **{ $name }** non si apre: il suo telefono non è collegato (**{ $address }**).
 
-    Il segnalibro resta: collega il telefono, scegli "Trasferimento file" e sceglilo di nuovo, oppure toglilo in **Segnalibri > Configura…**.
+    Il segnalibro resta: collega il telefono, scegli "Trasferimento file" sul telefono e riprova, oppure togli il segnalibro in **Segnalibri > Configura…**.
 tb-more = Altre operazioni
 tb-off-nothing = Seleziona prima un file o una cartella.
 tb-off-viewer = Non nel visore: torna alla griglia.
@@ -2505,20 +2619,20 @@ tb-off-folder = Qui non si può creare una cartella (cestino, elenco delle memor
 tb-off-no-picture = Seleziona prima una o più immagini.
 tb-off-save = Niente da salvare: prima ruota l'immagine nel visore.
 tb-off-one-picture = Seleziona prima una sola immagine.
-tb-off-busy = Un'elaborazione è già in corso.
+tb-off-busy = Un altro lavoro è già in corso: aspetta che finisca.
 tb-off-batch = Seleziona prima immagini, video o file audio.
 tb-off-no-folder = Apri prima una cartella.
-off-no-picture = Nessuna immagine tra i file scelti.
-off-no-video = Nessun video tra i file scelti.
-off-no-model = Nessun modello 3D tra i file scelti.
-off-no-drawing = Nessun disegno CAD tra i file scelti.
-off-no-played = Nessuna immagine o video tra i file scelti.
-off-no-converted = Nessuna immagine, video o file audio tra i file scelti.
+off-no-picture = Nessuna immagine tra i file selezionati.
+off-no-video = Nessun video tra i file selezionati.
+off-no-model = Nessun modello 3D tra i file selezionati.
+off-no-drawing = Nessun disegno CAD tra i file selezionati.
+off-no-played = Nessuna immagine o video tra i file selezionati.
+off-no-converted = Nessuna immagine, video o file audio tra i file selezionati.
 off-copy-meta-no-video = Serve per i video: le foto hanno già i loro metadati dentro il file.
-off-no-kind = Nessuno dei file scelti è di un tipo su cui questa voce lavora.
+off-no-kind = Nessuno dei file selezionati è di un tipo su cui questa voce lavora.
 off-edit-picture = Modifica immagine e Ruota e ritaglia lavorano solo sulle immagini.
 off-edit-video = I video si ruotano con Ruota di 90° e Ruota di 180°, non nell'editor: Modifica immagine e Ruota e ritaglia lavorano solo sulle immagini.
-off-video-no-rotation = Solo i video MP4, MOV, MKV e WebM tengono una rotazione senza essere ricodificati: gli altri si ruotano con Converti…
+off-video-no-rotation = Solo i video MP4, MOV, MKV e WebM si ruotano così: gli altri si ruotano con Converti…
 off-video-convert = I video AVI, MPEG e gli altri che non tengono una rotazione si riflettono e si ruotano con Converti…
 off-no-turned = Seleziona prima una o più immagini o video.
 off-turn-kind = Si ruotano solo immagini e video.
@@ -2533,18 +2647,22 @@ tb-off-trash = Non nel cestino.
 off-empty = Questa cartella è vuota.
 off-top = Questa è già la cartella più in alto.
 off-not-viewer = Solo nel visore.
+off-copy-image-audio = Un file audio non ha un'immagine da copiare.
+off-copy-image-busy = Aspetta: l'immagine di prima è ancora in preparazione.
+off-copy-frame-wait = Il fotogramma si può copiare quando il video si è aperto nel visore.
+off-copy-image-pdf = Sui PDF non ancora: seleziona il testo e copialo con Ctrl + C.
 off-no-show = Nessuna immagine o video in questa cartella.
 off-no-file = Seleziona prima uno o più file.
-off-save-model = Un modello 3D non si salva sopra il suo file: Salva come… ne fa un'immagine, Esporta come modello 3D una copia in un altro formato 3D.
-off-save-drawing = Un disegno CAD non si salva sopra il suo file: Salva come… fa un'immagine del layout mostrato, Esporta disegno… una copia come immagine, SVG, DWG o DXF.
+off-save-model = Un modello 3D non si salva sopra il suo file. Usa Salva come… per farne un'immagine, o Esporta come modello 3D… per una copia in un altro formato 3D.
+off-save-drawing = Un disegno CAD non si salva sopra il suo file. Usa Salva come… per un'immagine del layout mostrato, o Esporta disegno… per una copia come immagine, SVG, DWG o DXF.
 off-save-played = Niente da salvare: prima ruota il video; i file audio non si modificano nel visore.
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
 off-undo-nothing = Nessuno spostamento o copia di file da annullare.
-off-undo-remote = Non si può annullare: l'ultima copia o spostamento era con un telefono o un server.
+off-undo-remote = Non si può annullare: l'ultima copia o l'ultimo spostamento riguardava un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
-off-clip-empty = Non c'è niente in copia.
-off-clip-none-chosen = Nessuno dei file selezionati è in copia.
+off-clip-empty = Niente da togliere: prima Copia o Taglia.
+off-clip-none-chosen = Nessuno dei file selezionati è stato copiato o tagliato.
 off-trash-clip = Gli elementi del cestino non si tagliano né si copiano: prima ripristinali.
 off-trash-rename = Gli elementi del cestino non si rinominano: prima ripristinali.
 off-trash-change = Un file del cestino non si modifica né si salva: prima ripristinalo.
@@ -2554,13 +2672,13 @@ new-folder-ok = Crea
 new-folder-name = Nuova cartella
 
 batch-video = Video
-batch-video-container = Contenitore
+batch-video-container = Formato del file
 batch-video-codec = Codifica
 batch-video-copy = Uguale all'originale (senza ricodifica)
 batch-video-encoder = Codificatore
 batch-video-hw-note = In verde: lavora la scheda video, molto più veloce e senza appesantire il computer.
 batch-video-unavailable = { $codec } (nessun codificatore su questo computer)
-batch-video-none = Su questo computer nessun codificatore funziona per questa codifica.
+batch-video-none = Su questo computer questa codifica non si può usare.
 batch-video-quality = Qualità:
 batch-video-high = Alta
 batch-video-medium = Media
@@ -2568,12 +2686,12 @@ batch-video-small = File piccolo
 batch-video-audio = Mantieni l'audio
 batch-video-meta = Mantieni i metadati (data, posizione, fotocamera)
 batch-video-checking = Controllo quali codificatori funzionano su questo computer…
-batch-video-need-ffmpeg = Per convertire i video EyeCanSee ha bisogno di FFmpeg, che su questo computer non c'è, da scaricare una volta sola: { $size }.
+batch-video-need-ffmpeg = Per convertire i video serve FFmpeg, da scaricare una volta sola: { $size }.
 batch-video-download = Scarica FFmpeg ({ $size })
 batch-video-update = Aggiorna FFmpeg ({ $size })
 batch-video-better-ffmpeg = Qui l'FFmpeg di sistema lascia al processore una parte del lavoro della scheda video. Quello che scarica EyeCanSee ({ $size }) lo lascia alla scheda.
 batch-video-old-ffmpeg = L'FFmpeg di questo computer è troppo vecchio: { $found }, mentre a EyeCanSee serve almeno { $required }. EyeCanSee può scaricare il suo, una volta sola ({ $size }).
-batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, i formati in cui registrano i telefoni. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }).
+batch-video-lacks-ffmpeg = L'FFmpeg di questo computer ({ $found }) non sa leggere { $missing }, che i telefoni usano per registrare. EyeCanSee può scaricare il suo, che li legge, una volta sola ({ $size }).
 ffmpeg-ask-title = Serve FFmpeg
 turn-video-need-ffmpeg = Un video ruotato lo salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }); poi il salvataggio prosegue.
@@ -2581,7 +2699,7 @@ turn-video-old-ffmpeg = L'FFmpeg di questo computer è **troppo vecchio** per sa
     EyeCanSee può **scaricare il suo**, una volta sola ({ $size }); poi il salvataggio prosegue.
 heic-need-ffmpeg = Una foto in HEIC la salva FFmpeg, che EyeCanSee qui non ha ancora.
     Si scarica una volta sola ({ $size }); poi premi di nuovo **Salva** o **Converti**.
-batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni è scelto di usare solo quello di sistema.
+batch-video-system-only = FFmpeg su questo computer non c'è, e nelle Opzioni hai scelto di usare solo quello di sistema.
     Installalo, oppure cambia la scelta in Strumenti > Opzioni… > Video.
 batch-video-not-ready = Scegli come convertire i video.
 batch-skip-video = { $detail }: è un video e manca FFmpeg.
@@ -2609,26 +2727,28 @@ video-codec-vp9 = Senza royalty, per il web (lo usa YouTube); più piccolo di H.
 video-codec-vp8 = Formato web vecchio: solo per i browser vecchi.
 video-codec-mpeg4 = Formato vecchio (epoca DivX, Xvid): solo per lettori vecchi. File grandi.
 video-codec-prores = Per i programmi di montaggio (Final Cut, DaVinci Resolve): qualità massima, file molto grandi.
-video-codec-copy = Video e audio copiati così come sono, in pochi secondi e senza perdere qualità; scrive i metadati (anche la posizione delle dashcam). Rotazione e ridimensionamento non si applicano.
+video-codec-copy = Video e audio copiati così come sono, in pochi secondi e senza perdere qualità; i metadati vengono scritti (anche la posizione delle dashcam). Qui non si può ruotare né ridimensionare.
 video-codec-gif = Immagine animata: niente audio, 256 colori, file molto grandi. Solo per spezzoni brevi.
 video-enc-nvenc = Scheda video NVIDIA: molto veloce e non appesantisce il computer; file un po' più grandi che con il processore a parità di qualità.
 video-enc-qsv = Grafica Intel (Quick Sync): veloce e non appesantisce il computer; file un po' più grandi che con il processore.
 video-enc-amf = Scheda video AMD: veloce e non appesantisce il computer; file un po' più grandi che con il processore.
 video-enc-mf = Il codificatore di Windows, sulla scheda video quando può: veloce; meno opzioni.
 video-enc-vaapi = Scheda video tramite VA-API (Intel, AMD su Linux): veloce e non appesantisce il computer; file un po' più grandi.
-video-enc-x264 = Processore (x264): il miglior H.264 per qualità e peso; più lento della scheda video e usa tutti i core.
-video-enc-x265 = Processore (x265): qualità molto buona e file piccoli; lento, usa tutti i core.
+video-enc-x264 = Processore (x264): il miglior H.264 per qualità e peso; più lento della scheda video e impegna tutto il processore.
+video-enc-x265 = Processore (x265): qualità molto buona e file piccoli; lento, impegna tutto il processore.
 video-enc-svtav1 = Processore (SVT-AV1): file piccoli a buona velocità; il miglior AV1 per quasi tutti gli usi.
 video-enc-aom = Processore (libaom, l'AV1 di riferimento): i file più piccoli, ma molto lento.
-video-enc-rav1e = Processore (rav1e): AV1 scritto in Rust; più lento di SVT-AV1.
+video-enc-rav1e = Processore (rav1e): AV1, più lento di SVT-AV1.
 video-enc-vpx = Processore (libvpx): buona qualità, lento.
-video-enc-openh264 = Processore (OpenH264, di Cisco): H.264 semplice, file più grandi di x264. Spesso l'unico H.264 delle distribuzioni senza codec brevettati.
+video-enc-openh264 = Processore (OpenH264, di Cisco): H.264 semplice, file più grandi di x264. Su alcuni Linux è l'unico H.264 che c'è.
 video-enc-plain = Processore (codificatore interno di FFmpeg).
 frames-frame = Fotogramma { $n } / { $total }
 frames-page = Pagina { $n } / { $total }
 frames-page-prev = Pagina precedente (Pag↑)
 frames-page-next = Pagina successiva (Pag↓)
-frames-too-large = Troppo grande da riprodurre qui: si vede solo la prima immagine
+status-page-mm = { $w } × { $h } mm
+frames-too-large = Troppo grande da riprodurre qui: si vede solo il primo fotogramma
+frames-pages-too-large = Troppo grande da sfogliare qui: si vede solo la prima pagina
 motion-play = Riproduci il movimento (Spazio)
 
 ## Suggerimenti all'avvio (issue #113)
@@ -2644,17 +2764,17 @@ tip-welcome-title = Ti diamo il benvenuto in EyeCanSee
 tip-welcome-text =
     EyeCanSee mostra le foto, i video, i modelli 3D e i disegni CAD di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo su questo computer, su dischi e chiavette USB, sui telefoni Android e sui server.
 
-    A sinistra il pannello con dischi, telefoni e server; al centro la cartella in miniature; sotto, le informazioni sul file scelto. **Avanti** mostra gli altri suggerimenti.
+    A sinistra il pannello con dischi, telefoni e server; al centro la cartella in miniature; sotto, le informazioni sul file selezionato. **Avanti** mostra gli altri suggerimenti.
 tip-help-title = F1 apre la guida dove sei
 tip-help-text =
-    Premi **F1** in qualunque momento: la guida si apre sulla pagina di quello che stai facendo, l'editor, un video, un telefono, una finestra. Premi di nuovo **F1** per chiuderla.
+    Premi **F1** in qualunque momento. La guida si apre sulla pagina di quello che stai facendo: l'editor, un video, un telefono, una finestra. Premi di nuovo **F1** per chiuderla.
 
     Il campo in alto a sinistra della guida cerca in tutte le pagine.
 tip-right-click-title = Clic destro su qualunque cosa
 tip-right-click-text =
     Un clic destro su una miniatura, una cartella, uno spazio vuoto della griglia o l'immagine nel visore apre un menu con quello che puoi farci.
 
-    Una voce grigia dice perché, se ci passi sopra col puntatore, come i pulsanti della barra.
+    Se una voce è grigia, passaci sopra col puntatore: dice perché non si può usare. Lo fanno anche i pulsanti della barra.
 tip-phone-title = Le foto di un telefono Android
 tip-phone-text =
     1. Collega il telefono col cavo USB e sbloccalo.
@@ -2693,9 +2813,9 @@ tip-resize-text =
 
     { "**" }Converti…** (**Ctrl + B**) cambia il formato di molte immagini insieme.
 tip-convert-video-title = Convertire i video
-tip-convert-video-text = I video passano dalla stessa finestra **Converti…** delle foto: un altro formato, una misura più piccola, ruotati, o un pezzo breve come GIF. Nel clic destro ci sono anche **Copia senza audio** e **Salva l'audio in un file**. Il lavoro lo fa FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
+tip-convert-video-text = I video passano dalla stessa finestra **Converti…** delle foto: per cambiare formato, rimpicciolirli, ruotarli o fare una GIF di uno spezzone breve. Nel menu del clic destro ci sono anche **Copia senza audio** e **Salva l'audio in un file**. Il lavoro lo fa FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
 tip-bookmarks-title = Segnalibri
-tip-bookmarks-text = La **stella** accanto alla barra degli indirizzi fa della cartella aperta un segnalibro: una cartella del computer, di un telefono o di un server. Il menu a tendina **Segnalibri** lì accanto, il blocco **Segnalibri** in cima al pannello a sinistra, o **Ctrl + Maiusc + D**, ti riporta lì con un clic.
+tip-bookmarks-text = La **stella** accanto alla barra degli indirizzi aggiunge ai segnalibri la cartella aperta: del computer, di un telefono o di un server. Per tornarci: il menu **Segnalibri** lì accanto, il blocco **Segnalibri** in cima al pannello a sinistra, oppure **Ctrl + Maiusc + D**.
 tip-metadata-title = Dove e quando è stata scattata una foto
 tip-metadata-text =
     Sotto la griglia, il pannello dei metadati mostra la fotocamera, la data dello scatto, l'esposizione e il luogo. **Apri sulla mappa** mostra il luogo su OpenStreetMap.
@@ -2705,18 +2825,18 @@ tip-models-title = Modelli 3D e disegni CAD
 tip-models-text =
     I modelli 3D (STL, OBJ, glTF, FBX, IFC, STEP e altri) e i disegni CAD (DWG, DXF) compaiono nella griglia con la loro immagine e si aprono nel visore.
 
-    Trascina o usa le frecce per ruotare un modello, la rotella per ingrandire; un disegno si sposta trascinandolo, e **Ctrl + L** ne accende e spegne i livelli. **M** li misura tutti e due.
+    Trascina o usa le frecce per ruotare un modello, la rotellina per ingrandire; un disegno si sposta trascinandolo, e **Ctrl + L** ne accende e spegne i livelli. Con **M** prendi le misure, sui modelli e sui disegni.
 tip-duplicates-title = Trovare i duplicati
-tip-duplicates-text = **Strumenti > Trova duplicati…** (**Ctrl + D**) trova i file identici, anche con un altro nome o in un'altra cartella, sul computer, su un disco, su un telefono o su un server. Scegli tu le copie da eliminare; una resta sempre.
+tip-duplicates-text = **Strumenti > Trova duplicati…** (**Ctrl + D**) trova le immagini identiche di una cartella, anche con un altro nome o in una sottocartella, sul computer, su un disco, su un telefono o su un server. Scegli tu le copie da eliminare; una resta sempre.
 tip-trash-title = Eliminato per sbaglio?
-tip-trash-text = I file di questo computer vanno nel cestino di sistema. Telefoni e server non hanno un cestino che EyeCanSee possa usare, quindi EyeCanSee ne tiene uno suo in ogni cartella: una striscia in cima alla cartella lo dice, con **Apri il cestino**, da dove puoi ripristinarli.
+tip-trash-text = I file eliminati da questo computer vanno nel cestino di sistema. Telefoni e server non hanno un cestino che EyeCanSee possa usare: EyeCanSee ne tiene uno suo in ogni cartella. Una striscia in cima alla cartella lo dice; con **Apri il cestino** puoi ripristinare i file.
 tip-details-title = Più dati sotto le miniature
 tip-details-text = Sotto ogni miniatura EyeCanSee scrive il nome, le dimensioni in pixel, il peso del file, la data e, per i video, la durata. Scegli cosa vedere in **Strumenti > Opzioni… > Miniature > Sotto le miniature**.
 tip-slideshow-title = Carosello
 tip-slideshow-text =
-    { "**" }Visualizza > Carosello** mostra le foto e i video della cartella uno dopo l'altro a tutto schermo; con più file selezionati, solo quelli.
+    { "**" }Visualizza > Carosello** mostra le foto e i video della cartella uno dopo l'altro a schermo intero; con più file selezionati, solo quelli.
 
-    { "**" }Spazio** mette in pausa, le frecce passano subito alla successiva o alla precedente, **Esc** finisce. Il tempo e il passaggio tra le foto sono in **Strumenti > Opzioni… > Carosello**.
+    { "**" }Spazio** mette in pausa, le frecce passano alla foto successiva o alla precedente, **Esc** chiude il carosello. Il tempo e il passaggio tra le immagini si scelgono in **Strumenti > Opzioni… > Carosello**.
 tip-addons-title = Componenti aggiuntivi
 tip-addons-text =
     { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD e, su Windows, i formati aggiuntivi.
@@ -2734,7 +2854,7 @@ tip-pano-text =
 tip-filter-title = Trovare un file dal nome
 tip-filter-text = Scrivi nella griglia per andare al primo nome che comincia così, **↓** e **↑** per i successivi. **Ctrl + I** mostra solo i file il cui nome contiene ciò che scrivi, o corrisponde a uno schema come `*.jpg`; **Esc** mostra di nuovo tutto.
 tip-drag-title = Trascina i file su una cartella
-tip-drag-text = Trascina i file selezionati su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostati, su un altro vengono copiati. Tieni premuto **Ctrl** quando lasci per copiare, **Maiusc** per spostare.
+tip-drag-text = Trascina i file selezionati su una cartella della griglia o del pannello laterale, anche su un disco, un telefono o un server: sullo stesso dispositivo vengono spostati, su un altro vengono copiati. Per copiare in ogni caso tieni premuto **Ctrl** mentre lasci i file; per spostare, **Maiusc**.
 tip-player-title = Velocità e capitoli
 tip-player-text =
     La barra sotto un video non serve solo ad avviarlo e fermarlo.
@@ -2765,17 +2885,21 @@ letter-menu-save-frame = C
 letter-menu-export-3d = O
 letter-menu-export-drawings = D
 letter-menu-compare = F
+letter-menu-print = T
 letter-menu-restore = P
 letter-menu-restore-all = P
 letter-menu-rename = R
 letter-menu-delete = L
-letter-menu-delete-permanent = T
+letter-menu-delete-permanent = V
 letter-menu-quit = E
 letter-menu-undo = A
 letter-menu-undo-move = A
 letter-menu-undo-copy = A
 letter-menu-cut = T
 letter-menu-copy = C
+letter-menu-copy-image = C
+letter-menu-copy-frame = C
+letter-menu-copy-file = F
 letter-menu-paste = I
 letter-menu-take-out-chosen = S
 letter-menu-take-out-all = O
@@ -2793,9 +2917,11 @@ letter-menu-full-screen = S
 letter-menu-leave-full-screen = S
 letter-menu-slideshow = C
 letter-menu-next = V
-letter-menu-prev = I
-letter-menu-first = P
+letter-menu-prev = P
+letter-menu-first = I
 letter-menu-last = U
+letter-menu-first-file = I
+letter-menu-last-file = U
 letter-menu-parent = E
 letter-menu-refresh = O
 letter-menu-redo-thumbs = N
@@ -2804,6 +2930,7 @@ letter-sort-by = D
 letter-show-menu = R
 letter-menu-filter = F
 letter-menu-layers = L
+letter-menu-layers-pdf = L
 letter-menu-measure = M
 letter-menu-meta = Q
 letter-sort-name = N
@@ -2834,12 +2961,12 @@ letter-menu-duplicates = D
 letter-menu-desktop-icon = I
 letter-menu-options = O
 letter-menu-manual = G
-letter-menu-check-updates = V
+letter-menu-check-updates = C
 letter-menu-about = I
 tip-subtitles-title = Sottotitoli e lingue
 tip-subtitles-text =
-    Un video con i sottotitoli li mostra, nella lingua che hai scelto l'ultima volta o in quella di EyeCanSee.
-    - Il pulsante dei sottotitoli nella barra sotto il video sceglie un'altra traccia o li spegne; **V** li spegne e li riaccende.
+    Un video con i sottotitoli li mostra nella lingua che hai scelto l'ultima volta, altrimenti nella traccia che il file segna come forzata o come predefinita, altrimenti nella lingua di EyeCanSee.
+    - Il pulsante dei sottotitoli sceglie un'altra traccia o li spegne; **V** li spegne e li riaccende.
     - Anche un file `.srt`, `.ass` o `.vtt` accanto al video, con lo stesso nome, è una traccia.
     - Con l'audio in due lingue, il pulsante accanto ne sceglie una.
 tip-new-window-title = Più finestre
@@ -2847,10 +2974,96 @@ tip-new-window-text =
     Scegli **File > Nuova finestra** per un'altra finestra di EyeCanSee sulla cartella che stai guardando, con la sua griglia, il suo visore e il suo editor.
     - Copia una zona di una foto in una finestra e incollala nell'editor dell'altra.
     - Una foto aperta da un altro programma compare nella finestra usata per ultima in cui non ne stai modificando una, o in una finestra nuova.
+tip-copy-image-title = Copiare l'immagine in un altro programma
+tip-copy-image-text =
+    Nel visore **Ctrl + C** mette l'immagine negli appunti, alla sua dimensione piena e ruotata come la vedi: incollala con **Ctrl + V** in un programma di grafica, in un documento o in una chat.
+    - Su un video copia il fotogramma mostrato; su un modello 3D o un disegno, l'immagine che farebbe **Salva come…**.
+    - Per copiare il file stesso, da incollare in una cartella: **Modifica > Copia il file**.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
-pdf-engine-failed = Il motore PDF ha smesso di funzionare: { $detail }
-pdf-error-read = Non si riesce a leggere il PDF: { $detail }
-pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF ({ $detail }).
+pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
+pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
+pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.
+# La finestrella che chiede la password di un PDF che ne chiede una per aprirsi (PDFPW, #425).
+pdf-password-title = PDF protetto
+pdf-password-text = È protetto da una password. Scrivila per aprirlo.
+pdf-password-open = Apri
+pdf-password-wrong = Password sbagliata.
 pdf-error-page = Questa pagina non c'è nel PDF.
-pdf-error-timeout = La pagina del PDF ci ha messo troppo a comparire.
+pdf-error-timeout = Il PDF ci ha messo troppo a rispondere.
+pdf-error-size = Il PDF è più grande di 1 GB: il motore PDF non apre file così grandi.
+pdf-find-hint = Cerca nel documento
+pdf-find-count = { $n } di { $total }
+pdf-find-searching = Cerco… pagina { $page } di { $pages }
+pdf-find-none = Nessun risultato
+pdf-find-stopped = Ricerca interrotta: il motore PDF non ha risposto
+pdf-find-prev = Risultato precedente (Maiusc + Invio)
+pdf-find-next = Risultato successivo (Invio)
+pdf-find-close = Chiudi la ricerca (Esc)
+pdf-find-list-title = Risultati
+pdf-find-list-page = pag. { $page }
+pdf-layers-old = Il motore PDF che hai non sa mostrare i livelli di questo documento: va aggiornato o scaricato di nuovo.
+pdf-layers-fixed = EyeCanSee non riesce a cambiare i livelli di questo documento: lo mostra con quelli accesi di partenza.
+pdf-layers-locked = Chi ha fatto questo documento non permette di cambiare questo livello
+pdf-page-field-hint = Clicca per scrivere il numero della pagina
+pdf-strip-show = Mostra le miniature delle pagine (F9)
+pdf-strip-hide = Nascondi le miniature delle pagine (F9)
+menu-pdf-strip = Miniature delle pagine
+pdf-no-text = In questo documento non c'è testo da selezionare o cercare: forse è una scansione.
+pdf-text-old-engine = Il motore PDF che hai non sa leggere il testo: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
+pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+pdf-copied = Testo copiato
+pdf-copy-failed = Testo non copiato: il motore PDF non ha risposto.
+pdf-ctx-copy-text = Copia il testo
+pdf-ctx-select-all = Seleziona tutto il testo
+pdf-select-all-busy = { $pages ->
+    [one] Raccolgo il testo di 1 pagina…
+   *[other] Raccolgo il testo di { $pages } pagine…
+}
+
+# Printing (#385, feature `print`): the messages.
+print-off = Solo per le immagini: quella aperta nel visore, o quelle selezionate nella griglia
+print-off-pdf = Solo per le immagini e i documenti PDF: quello aperto nel visore, o quelli selezionati nella griglia
+print-off-editor = Chiudi l'editor per stampare: l'immagine con le modifiche si stampa dopo averla salvata
+print-no-portal = Questo desktop non offre la stampa: EyeCanSee stampa con la finestra di stampa del sistema, che qui manca.
+print-no-printer = In Windows non è installata nessuna stampante.
+print-nothing = Nessuna immagine da stampare: seleziona una o più immagini nella griglia.
+print-nothing-pdf = Nessuna immagine o documento PDF da stampare: selezionane uno o più nella griglia.
+print-skipped = { $n ->
+    [one] 1 file lasciato fuori: si stampano solo le immagini.
+   *[other] { $n } file lasciati fuori: si stampano solo le immagini.
+}
+print-skipped-pdf = { $n ->
+    [one] 1 file lasciato fuori: si stampano solo le immagini e i documenti PDF.
+   *[other] { $n } file lasciati fuori: si stampano solo le immagini e i documenti PDF.
+}
+print-skipped-no-engine = { $n ->
+    [one] 1 documento PDF lasciato fuori: manca il motore PDF.
+   *[other] { $n } documenti PDF lasciati fuori: manca il motore PDF.
+}
+print-off-denied = Chi ha fatto questo documento non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+print-skipped-denied = { $n ->
+    [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+   *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
+}
+print-many-confirm = Stampare { $n } fogli? Ogni immagine va su un foglio a parte.
+print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina di PDF va su un foglio a parte.
+print-long-confirm = Stampare { $n } fogli? Con tante pagine la preparazione può essere lenta e usare molta memoria.
+status-print-counting = Preparo la stampa…
+status-preparing-print = { $n ->
+    [one] Preparo la pagina…
+   *[other] Preparo { $n } pagine…
+}
+status-printed = { $n ->
+    [one] Pagina consegnata al sistema per la stampa.
+   *[other] { $n } pagine consegnate al sistema per la stampa.
+}
+print-failed = Impossibile stampare: { $detail }
+print-unreadable = { $n ->
+    [one] 1 immagine non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini non si sono potute leggere e non sono state stampate.
+}
+print-unreadable-pdf = { $n ->
+    [one] 1 immagine o pagina di PDF non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini o pagine di PDF non si sono potute leggere e non sono state stampate.
+}

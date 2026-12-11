@@ -6,40 +6,52 @@
 //! the pointer are read (`around_cursor`): what is drawn on the image too, and anywhere on the screen
 //! when the pointer is pressed on the image and let go elsewhere.
 
-/// The colour the user picked on the screen, 0-255; `Err` with why not (cancelled, no portal).
+use crate::fault::said;
+
+/// The colour the user picked on the screen, 0-255; `Err` with why not: "cancelled", ours as
+/// `fault::said` (put in the user's language where it is shown: they were English, Fable 7/12),
+/// or the text of D-Bus.
 #[cfg(target_os = "linux")]
 pub async fn pick() -> Result<[u8; 3], String> {
     use std::collections::HashMap;
 
-    use futures_util::StreamExt;
-    use zbus::zvariant::{OwnedValue, Structure, Value};
+    use zbus::zvariant::{Structure, Value};
 
-    let err = |e: zbus::Error| e.to_string();
+    let err = |e: zbus::Error| portal_error(&e.to_string());
     let conn = zbus::Connection::session().await.map_err(err)?;
-    // The portal answers on a request object named after us and a token of ours: listened to
-    // before asking, or the answer could come first.
-    let token = format!("eyecansee{}", std::process::id());
-    let sender = conn.unique_name().ok_or("no D-Bus name")?.trim_start_matches(':').replace('.', "_");
-    let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
-    let request = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", path, "org.freedesktop.portal.Request").await.map_err(err)?;
-    let mut answers = request.receive_signal("Response").await.map_err(err)?;
-    let screenshot = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot").await.map_err(err)?;
+    let token = crate::portal_request::token();
     let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str()))]);
-    let _: zbus::zvariant::OwnedObjectPath = screenshot.call("PickColor", &("", options)).await.map_err(err)?;
-    let answer = answers.next().await.ok_or("no answer from the desktop")?;
-    let (code, results): (u32, HashMap<String, OwnedValue>) = answer.body().deserialize().map_err(err)?;
+    let answer = crate::portal_request::ask(&conn, "org.freedesktop.portal.Screenshot", "PickColor", &token, &("", options)).await.map_err(err)?;
+    let (code, results) = answer.ok_or_else(|| said(NO_ANSWER, ""))?;
     if code != 0 {
         return Err("cancelled".into());
     }
-    let colour = results.get("color").ok_or("no colour in the answer")?;
-    let fields = Structure::try_from(Value::try_from(colour).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let channel = |i: usize| fields.fields().get(i).and_then(|v| f64::try_from(v).ok()).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).ok_or("not a colour");
+    let colour = results.get("color").ok_or_else(|| said(NO_COLOUR, ""))?;
+    let fields = Structure::try_from(Value::try_from(colour).map_err(|_| said(NO_COLOUR, ""))?).map_err(|_| said(NO_COLOUR, ""))?;
+    let channel = |i: usize| fields.fields().get(i).and_then(|v| f64::try_from(v).ok()).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).ok_or_else(|| said(NO_COLOUR, ""));
     Ok([channel(0)?, channel(1)?, channel(2)?])
 }
 
 #[cfg(not(target_os = "linux"))]
 pub async fn pick() -> Result<[u8; 3], String> {
-    Err("not on this system".into())
+    Err(said(NOT_HERE, ""))
+}
+
+/// The desktop gave no answer, or an answer without a name of ours to wait on.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const NO_ANSWER: &str = "edit-pick-no-answer";
+/// The desktop answered without a colour, or with something that is not one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const NO_COLOUR: &str = "edit-pick-no-colour";
+/// No picker on this system: not Linux, or a desktop without the portal's PickColor.
+const NOT_HERE: &str = "edit-pick-not-here";
+
+/// The error of D-Bus `text`: a portal or a method that is not there said as no picker on this
+/// system; any other as it is. The raw text to the log.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn portal_error(text: &str) -> String {
+    log!("eyedropper: D-Bus {text}");
+    if crate::portal_request::missing(text) { said(NOT_HERE, "") } else { text.to_string() }
 }
 
 /// Can the eyedropper take colours outside the image here, through the desktop's picker?
@@ -112,6 +124,20 @@ pub fn codes([r, g, b]: [u8; 3]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Fable, 7/12 (block 3, 3): a desktop without the picker said in the user's language, not
+    /// as the English of D-Bus; ours said too; another D-Bus error as it is.
+    #[test]
+    fn picker_errors_said() {
+        let missing = "org.freedesktop.DBus.Error.UnknownMethod: No such method \u{2018}PickColor\u{2019}";
+        assert_eq!(super::portal_error(missing), crate::fault::said(super::NOT_HERE, ""));
+        assert_eq!(super::portal_error("org.freedesktop.DBus.Error.NoReply: timeout"), "org.freedesktop.DBus.Error.NoReply: timeout");
+        let en = crate::i18n::I18n::new("en");
+        for id in [super::NO_ANSWER, super::NO_COLOUR, super::NOT_HERE] {
+            let said = en.told_inside("edit-pick-failed", &crate::fault::said(id, ""));
+            assert!(said.starts_with("Cannot take the colour from the screen: the I key takes it from the image.\n(") && !said.contains(id), "{said}");
+        }
+    }
+
     /// Hex, RGB and HSL of a few colours.
     #[test]
     fn colour_codes() {

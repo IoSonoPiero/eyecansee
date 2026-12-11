@@ -1,6 +1,6 @@
 # 3D models
 
-3D models appear in the grid next to the pictures, with a picture of the model as their thumbnail. In the viewer the graphics card draws them, and you can turn them and look at them from every side. While a model is being read, the viewer shows the background of the 3D view with a spinner and **Loading the file…**, until the model appears.
+3D models appear in the grid next to the photos, with an image of the model as their thumbnail. In the viewer the graphics card draws them, and you can turn them and look at them from every side. While a model is being read, the viewer shows the background of the 3D view with a spinner and **Loading the file…**, until the model appears.
 
 ![3D models](../img/model-3d.webp)
 
@@ -59,7 +59,7 @@ While the plane moves, a see-through blue rectangle shows for a moment where it 
 
 ## What is shown
 
-The colours stored in the file are shown, and in many formats also the pictures on the surfaces (textures). A model without colours is light grey. The materials of glTF models (also the older "specular-glossiness" ones) and FBX models, and of OBJ models (their `.mtl` file), also show how shiny or metallic a surface is, the light it gives off (a lamp), and the small bumps of a normal map. Curved surfaces look smooth and edges stay sharp, even in models that do not store this information.
+The colours stored in the file are shown, and in many formats also the images on the surfaces (textures). A model without colours is light grey. The materials of glTF models (also the older "specular-glossiness" ones) and FBX models, and of OBJ models (their `.mtl` file), also show how shiny or metallic a surface is, the light it gives off (a lamp), and the small bumps of a normal map. Curved surfaces look smooth and edges stay sharp, even in models that do not store this information.
 
 A glTF model that places one of its parts in more than one spot of its hierarchy, which the format does not allow, shows that part once, and the status bar says so. **Save as…** and **Export as a 3D model…** say so too: the new file has that part once.
 
@@ -67,7 +67,7 @@ Without a graphics card EyeCanSee can use, the processor draws the model, more s
 
 ## Saving
 
-- **Ctrl + Shift + S**, or **Save as…** in the File menu or in the right-click menu of the viewer, saves the model as it is shown, as a picture, at least 1920 pixels on its long side. See [Save as](save-as.md).
+- **Ctrl + Shift + S**, or **Save as…** in the File menu or in the right-click menu of the viewer, saves the model as it is shown, as an image, at least 1920 pixels on its long side. See [Save as](save-as.md).
 - **Export as a 3D model…** saves it in another 3D format. See [Exporting 3D models](model-export.md).
 
 Turning and flipping from the Image menu do not apply to models: a model turns with the mouse and the arrows.

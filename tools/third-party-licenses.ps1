@@ -8,10 +8,21 @@
 # which had the same twenty lines each (audit 7.14).
 # -Program <crate> with -Project <its folder>: the same for another program of ours, the PDF engine
 # (tools\build-pdf-engine-windows.ps1), without EyeCanSee's own icons.
-param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows, [string]$Program = "eyecansee")
+# -MinCrates: fewer crates than this stops the script (cargo metadata gone wrong). 100 for
+# EyeCanSee; the PDF engine, a much smaller program (91 crates on 7/12/2026), passes its own.
+param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows, [string]$Program = "eyecansee", [int]$MinCrates = 100)
 Push-Location $Project
-$json = cargo metadata --format-version 1 --filter-platform $Target $Features.Split(' ') 2>$null | ConvertFrom-Json
+# cargo writes "Downloading crates ..." on stderr: Windows PowerShell 5.1 takes that as an error
+# even with 2>$null when the caller has $ErrorActionPreference = "Stop" (build-pdf-engine-windows.ps1,
+# 7/12/2026). So "Continue" only around cargo, and its exit code checked instead.
+$eap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$text = cargo metadata --format-version 1 --filter-platform $Target $Features.Split(' ') 2>$null
+$code = $LASTEXITCODE
+$ErrorActionPreference = $eap
 Pop-Location
+if ($code) { throw "cargo metadata failed with $code" }
+$json = ($text -join "`n") | ConvertFrom-Json
 $ids = $json.resolve.nodes | ForEach-Object { $_.id }
 $pkgs = $json.packages | Where-Object { $ids -contains $_.id -and $_.name -ne $Program } | Sort-Object name, version
 $sb = [System.Text.StringBuilder]::new()
@@ -121,6 +132,6 @@ if ($Windows) {
 "crates: $($pkgs.Count)"
 "without licence file: $($missing.Count)"
 $missing
-if ($pkgs.Count -lt 100) { throw "cargo metadata gave $($pkgs.Count) crates" }
+if ($pkgs.Count -lt $MinCrates) { throw "cargo metadata gave $($pkgs.Count) crates, fewer than $MinCrates" }
 if ($uncovered) { throw "Without a licence file and with a licence whose text is not at the end (add tools\licenses\<id>.txt and its id to `$standard): $($uncovered -join ', ')" }
 if ($unlisted) { throw "C or C++ inside without its copyright notice (add tools\licenses\c\<crate>.txt): $($unlisted -join ', ')" }

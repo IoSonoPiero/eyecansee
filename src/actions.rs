@@ -33,6 +33,13 @@ pub(crate) enum Act {
     DesktopIcon,
     /// Ctrl+A in the grid.
     SelectAll,
+    /// The right-click menu of a PDF in the viewer (#425): Copy the text, Select all the text.
+    #[cfg(feature = "pdf")]
+    #[allow(dead_code, reason = "in the menu once selecting the text works (#425)")]
+    PdfCopyText,
+    #[cfg(feature = "pdf")]
+    #[allow(dead_code, reason = "in the menu once selecting the text works (#425)")]
+    PdfSelectAll,
     /// Edit > Undo, Ctrl+Z in the grid: the last move or copy of files (#377).
     UndoFiles,
     /// Save as… of Rotate and crop, from the message saying it cannot save over the original.
@@ -84,17 +91,24 @@ pub(crate) enum Act {
     RotateCrop(Option<String>),
     /// Edit image…: the editor on one image (`None` = the selected one or the one in the viewer).
     Edit(Option<String>),
-    /// The editor's result to the clipboard (Ctrl+C or Copy there); with Selection, that part.
+    /// The editor's result to the clipboard (Copy there); with Selection, that part.
     EditCopy,
+    /// Ctrl+C in the editor: the object selected kept for Ctrl+V (`edit::dup`); else as `EditCopy`.
+    EditCopyKey,
     /// Selection: the part copied, then covered with the background colour.
     EditCut,
     /// The part copied, as a patch; or an image from the clipboard of another program.
     EditPaste(Option<std::sync::Arc<eframe::egui::ColorImage>>),
     /// The turned image saved over the original (after a confirmation).
     Save,
+    /// File > Print…, Ctrl + P (#385): the image in the viewer, or the images chosen in the grid.
+    #[cfg(feature = "print")]
+    Print,
     /// Puts back from the trash an item, or everything if it is a trash folder (`None` = selected).
     Restore(Option<String>),
     Copy(Option<String>),
+    /// The viewer's image (a video's frame) to the system clipboard, for another program (#430).
+    CopyImage,
     Cut(Option<String>),
     /// Into a folder (`None` = the one open), from a menu or the toolbar: first the clipboard is
     /// read (`App::ask_paste`), then it is a Ctrl+V.
@@ -117,6 +131,12 @@ pub(crate) enum Act {
     Back,
     Refresh,
     Go(Go),
+    /// The View menu's first and last page of the PDF open, as Home and End on it (PDF35).
+    #[cfg(feature = "pdf")]
+    Page(crate::pdf_column::Move),
+    /// View > Page thumbnails (F9): the strip of a PDF's page thumbnails shown and hidden (PDF36).
+    #[cfg(feature = "pdf")]
+    PdfStrip,
     Up,
     Manual,
     CheckUpdates,
@@ -178,7 +198,9 @@ impl Act {
             Act::Transform(Op::FlipV, _) => Line::FlipV,
             Act::RotateCrop(_) => Line::Crop,
             Act::Edit(_) => Line::Edit,
-            Act::EditCopy | Act::Copy(_) => Line::Copy,
+            Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage => Line::Copy,
+            #[cfg(feature = "pdf")]
+            Act::PdfCopyText => Line::Copy,
             Act::EditCut => Line::Cut,
             Act::EditPaste(_) => Line::Paste,
             Act::Save => Line::Save,
@@ -201,20 +223,27 @@ impl Act {
         match self {
             Act::Convert(_) => Some("menu-save-copy-about"),
             Act::Batch(_) => Some("menu-batch-about"),
+            #[cfg(feature = "print")]
+            Act::Print => Some(crate::print::text::ABOUT),
             _ => None,
         }
     }
 }
 
 /// The texts `Act::about` names, translated, for the menus drawn this frame.
-pub(crate) const ABOUT: [&str; 2] = ["menu-save-copy-about", "menu-batch-about"];
+#[cfg(not(feature = "print"))]
+pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about"];
+#[cfg(feature = "print")]
+pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about", crate::print::text::ABOUT];
 
 impl App {
     pub(crate) fn global_keys(&mut self, ctx: &egui::Context) {
         let (refresh, delete, shift, rename) = ctx.input(|i| (i.key_pressed(Key::F5), i.key_pressed(Key::Delete), i.modifiers.shift, i.key_pressed(Key::F2)));
         // Ctrl+Shift+N, as in the file managers.
         let new_folder = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::N));
-        if new_folder && !ctx.egui_wants_keyboard_input() {
+        // Nothing into the folder, nor on its items, while the grid turns over it (`list_hidden`).
+        let hidden = self.list_hidden();
+        if new_folder && !ctx.egui_wants_keyboard_input() && !hidden {
             self.ask_new_folder(None);
         }
         // Ctrl+N: a new image (after Ctrl+Shift+N, which took the key for a folder), as the menu.
@@ -224,6 +253,11 @@ impl App {
         // Ctrl+E, as Photos on Windows: Edit image.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E)) && !ctx.egui_wants_keyboard_input() && self.can_edit(None) && !self.chosen_in_trash() {
             self.open_editor(None, crate::edit_page::Tool::Select);
+        }
+        // Ctrl+P: File > Print… (#385).
+        #[cfg(feature = "print")]
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::P)) && !ctx.egui_wants_keyboard_input() && !hidden {
+            self.ask_print(ctx);
         }
         self.bookmark_keys(ctx);
         self.turn_keys(ctx);
@@ -252,7 +286,9 @@ impl App {
         }
         // In the viewer as F5, where the menu's item is greyed out (#343).
         if refresh && shift && self.viewing.is_none() {
-            self.redo_all_thumbs(ctx);
+            if !hidden {
+                self.redo_all_thumbs(ctx);
+            }
         } else if refresh {
             self.refresh();
         }
@@ -317,17 +353,12 @@ impl App {
         log!("menu {act:?}");
         match act {
             Act::Address => self.open_address = Some(AddressForm::new()),
-            Act::Servers if crate::servers::locked() => self.ask_master(crate::vault_page::Then::Manager),
-            Act::Servers => self.server_manager = Some(AddressForm::manager()),
+            Act::Servers => _ = self.open_server_manager(None, |_| {}),
             Act::Options => self.options = true,
             Act::DesktopIcon => self.desktop_icon(),
             Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
             Act::SelectAll => self.select_all(),
-            Act::RotateSaveAs => {
-                if let Some(w) = &mut self.editor {
-                    w.save_as = true;
-                }
-            }
+            Act::RotateSaveAs => self.editor.iter_mut().for_each(|w| w.save_as = true),
             Act::Delete(path, permanent) => self.ask_delete(path, permanent),
             Act::Rename(path) => self.ask_rename(path),
             Act::NewFolder(dir) => self.ask_new_folder(dir),
@@ -350,29 +381,40 @@ impl App {
             Act::RotateCrop(path) => self.open_editor(path, crate::edit_page::Tool::Crop),
             Act::Edit(path) => self.open_editor(path, crate::edit_page::Tool::Select),
             Act::EditCopy => self.edit_copy(ctx),
+            Act::EditCopyKey => self.edit_copy_key(ctx),
             Act::EditCut => self.edit_cut(ctx),
             Act::EditPaste(img) => self.edit_paste(ctx, img),
             Act::Save => self.ask_save(),
+            #[cfg(feature = "print")]
+            Act::Print => self.ask_print(ctx),
             Act::Submenu(_) | Act::Off(_) => {}
             Act::Restore(path) => self.ask_restore(path),
             Act::UndoFiles => self.undo_files(ctx),
             Act::Copy(path) => self.clip(ctx, path, false),
+            Act::CopyImage => self.copy_image(ctx),
+            #[cfg(feature = "pdf")]
+            Act::PdfCopyText => self.pdf_copy_text(ctx),
+            #[cfg(feature = "pdf")]
+            Act::PdfSelectAll => {
+                self.pdf_select_all();
+                crate::pdf_select_view::keys_to_the_page(ctx);
+            }
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),
             Act::PasteNow(dir) => self.paste(dir),
             Act::TakeOut(path) => self.take_out(ctx, &[path]),
             Act::TakeOutChosen(path) => self.take_out_chosen(ctx, path),
             Act::TakeOutAll => self.take_out_all(ctx),
-            Act::Quit => {
-                log!("quit from the menu");
-                self.quit(ctx);
-            }
+            // "menu Quit" in the log, above.
+            Act::Quit => self.quit(ctx),
             Act::Update => self.install_update(ctx),
             Act::Open => self.open_selected(),
             Act::OpenDir(dir) => self.set_dir(dir),
             Act::Back => self.close_viewer(),
             Act::Refresh => self.refresh(),
             Act::Go(to) => self.go(to),
+            #[cfg(feature = "pdf")]
+            Act::Page(_) | Act::PdfStrip => self.pdf_act(ctx, act),
             Act::Up => self.go_up(),
             Act::Manual => self.open_help("index"),
             Act::About => self.about = true,
@@ -383,7 +425,7 @@ impl App {
             Act::SortDesc => self.set_sort(self.settings.sort_by, !self.settings.sort_desc),
             Act::Show(show) => self.set_show(show),
             Act::Filter => self.open_filter(),
-            Act::Layers => self.model.cad.panel = !self.model.cad.panel,
+            Act::Layers => self.layers_clicked(),
             Act::Measure => self.toggle_measure(),
             Act::Compare => self.start_compare(ctx),
             Act::FullScreen => self.full_screen_act(ctx),
@@ -423,7 +465,7 @@ impl App {
             Ok(false) => {}
             Err(e) => {
                 log!("update: ERROR {e}");
-                self.error = Some(self.i18n.t_args("update-failed", &[("detail", &self.i18n.told(&e))]));
+                self.error = Some(self.i18n.t_args("update-failed", &[("detail", &update::error_detail(&self.i18n, &e))]));
                 // Refused and removed (changed since it arrived): no button for a file that is
                 // gone, and the update looked for again, to be downloaded anew (S8 of 28/11).
                 if !self.update.as_ref().is_some_and(update::Ready::still_there) {

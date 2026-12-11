@@ -33,7 +33,7 @@
 - [Timbri](editor-stamps.md)
 - [Coprire parti dell'immagine](editor-cover.md)
 - [Filtri](editor-filters.md)
-- [Ritagliare e ruotare](editor-crop.md)
+- [Ruotare e ritagliare](editor-crop.md)
 - [Colori, linee e contagocce](editor-colors.md)
 - [Salvare un'immagine modificata](editor-save.md)
 - [Ruotare e riflettere](rotate.md)

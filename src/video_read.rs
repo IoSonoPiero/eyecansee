@@ -15,9 +15,27 @@ use crate::source::{File, Store};
 use crate::thumbcache;
 use crate::loader::THUMB_SIDE;
 
+/// The videos found without a preview this session: source, path, size and modification time.
+/// Each rewrite of the thumbnail queue put them back and the preview was searched again, up to
+/// 13 times for a file of a NAS folder (Windows log of 9/12). Emptied past `NO_PREVIEW_KEPT`.
+static NO_PREVIEW: std::sync::Mutex<Option<std::collections::HashSet<NoPreview>>> = std::sync::Mutex::new(None);
+const NO_PREVIEW_KEPT: usize = 4096;
+
+/// A video of `NO_PREVIEW`: source, path, size, modification time.
+type NoPreview = (String, String, u64, String);
+
+/// The key of `file` in `NO_PREVIEW`.
+fn no_preview_key(base: &str, file: &File) -> NoPreview {
+    (base.to_string(), file.path.clone(), file.size, file.modified.clone())
+}
+
 /// The preview a camera stored inside the video (`mp4::thumbnail`), saved in the cache: 64 KB
-/// read instead of opening the video.
+/// read instead of opening the video. A video found without one is not searched again.
 pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<ColorImage> {
+    let key = no_preview_key(base, file);
+    if NO_PREVIEW.lock().unwrap().as_ref().is_some_and(|none| none.contains(&key)) {
+        return None;
+    }
     let start = std::time::Instant::now();
     let found = match phone_thumbnail(op, &file.path).await {
         Some(jpeg) => Some((jpeg, "the phone's thumbnail")),
@@ -27,6 +45,14 @@ pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<Color
         None => preview_jpeg(op, &file.path, file.size).await.map(|j| (j, "the video's preview")),
     };
     log!("preview {:?}: {} in {:.2} s", file.path, found.as_ref().map_or("none", |f| f.1), start.elapsed().as_secs_f64());
+    if found.is_none() {
+        let mut none = NO_PREVIEW.lock().unwrap();
+        let none = none.get_or_insert_default();
+        if none.len() >= NO_PREVIEW_KEPT {
+            none.clear();
+        }
+        none.insert(key);
+    }
     let jpeg = found?.0;
     let (base, file) = (base.to_string(), file.clone());
     tokio::task::spawn_blocking(move || {
@@ -104,7 +130,7 @@ where
 
 /// The metadata panel for a video: container tags and tracks (`mpv::info`), the file not read whole.
 pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::meta::Meta>, String> {
-    let size = op.size(path).await.map_err(|(_, detail)| detail)?;
+    let size = op.size(path).await.map_err(said)?;
     let input = video_input(Handle::current(), op, path, size);
     let file = op.local_file(path);
     let srt = drone_start(op, path).await;
@@ -610,6 +636,10 @@ impl crate::mpv::Reader for StoreReader {
 /// on USB 2 seek among them and none ends: 32 on a dashcam all failed after 20 s (2026-10-27).
 pub(crate) static SLOW: Semaphore = Semaphore::const_new(2);
 
+/// Tests that take the places of `SLOW` themselves, one at a time.
+#[cfg(test)]
+pub(crate) static SLOW_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A video whose stills go through `SLOW`: not on the disk of the home folder.
 pub(crate) fn slow_video(op: &Store, path: &str) -> bool {
     decode::is_played(path) && op.local_file(path).is_none_or(|f| !on_home_disk(&f))
@@ -622,10 +652,23 @@ fn on_home_disk(file: &std::path::Path) -> bool {
     std::env::home_dir().is_some_and(|home| dev(file).is_some() && dev(file) == dev(&home))
 }
 
-/// Same drive letter as the home folder.
+/// Same drive letter as the home folder. A local folder's files come as `\\?\C:\…` (verbatim,
+/// `source::paths`) and the home as `C:\…`: their first parts never matched, so every local
+/// video went through `SLOW` (audit of 9/12, [Inference] from the Windows log).
 #[cfg(windows)]
 fn on_home_disk(file: &std::path::Path) -> bool {
-    std::env::home_dir().is_some_and(|home| file.components().next() == home.components().next())
+    std::env::home_dir().is_some_and(|home| same_drive(&file.to_string_lossy(), &home.to_string_lossy()))
+}
+
+/// Two Windows paths on the same drive letter, verbatim (`\\?\C:\`) or not; a network path
+/// (`\\server\share`, `\\?\UNC\…`) has none.
+#[cfg(any(windows, test))]
+fn same_drive(a: &str, b: &str) -> bool {
+    let drive = |p: &str| {
+        let p = p.strip_prefix(r"\\?\").unwrap_or(p).as_bytes();
+        (p.len() >= 2 && p[0].is_ascii_alphabetic() && p[1] == b':').then(|| p[0].to_ascii_uppercase())
+    };
+    drive(a).is_some_and(|d| drive(b) == Some(d))
 }
 
 /// A frame of a video (see `mpv::still`), opaque so the cache keeps it as JPEG. On the home disk
@@ -645,13 +688,39 @@ pub(crate) async fn video_still(op: &Store, path: &str, size: u64, side: u32) ->
     if whole_only(op) {
         return still_from_copy(op, path, size, side).await;
     }
+    still_tries(op, path, size, side).await.0
+}
+
+/// Where a thumbnail looks again when its frame at a tenth did not come in time. A film of a
+/// network folder in Matroska without an index (3 GB, 93 minutes) is read from its start up to
+/// the time asked: 310 MB to a tenth, past the 20 s of `mpv::still` at 14 MB/s. At 0.5% it reads
+/// 23.5 MB (2.2 s) and its frame is the film's; at 0.25% the distributor's logo, at 0% black
+/// (measured 9/12/2026, `still_reads::start_points`).
+const NEAR_START: &str = "0.5%";
+
+/// The frame of `mpv::still`, from a new reading of the file each time; a thumbnail whose frame
+/// at a tenth did not come in time looks once more near the start (`NEAR_START`; Piero, 9/12).
+/// A video whose frame comes, or that fails otherwise, is read once, as before. With the
+/// attempts made.
+async fn still_tries(op: &Store, path: &str, size: u64, side: u32) -> (Result<image::DynamicImage, String>, u32) {
+    let first = still_at(op, path, size, side, None).await;
+    if side == 0 || first.as_ref().err().is_none_or(|e| e != crate::mpv::STILL_TIMEOUT) {
+        return (first, 1);
+    }
+    log!("still {path:?}: no frame at a tenth in time, again at {NEAR_START}");
+    (still_at(op, path, size, side, Some(NEAR_START)).await, 2)
+}
+
+/// One attempt of `still_tries`: `mpv::still`, from `start` when given.
+async fn still_at(op: &Store, path: &str, size: u64, side: u32, start: Option<&'static str>) -> Result<image::DynamicImage, String> {
     let input = video_input(Handle::current(), op, path, size);
-    let start = std::time::Instant::now();
-    let still = tokio::task::spawn_blocking(move || crate::mpv::still(input, side).map(|i| image::DynamicImage::ImageRgba8(i).to_rgb8().into()))
+    let begun = std::time::Instant::now();
+    let more: Vec<_> = start.map(|s| ("start", s)).into_iter().collect();
+    let still = tokio::task::spawn_blocking(move || crate::mpv::still_with(input, side, &more).map(|i| image::DynamicImage::ImageRgba8(i).to_rgb8().into()))
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
     if op.local_file(path).is_none() {
-        log!("still {path:?}: {} in {:.2} s, read a piece at a time", if still.is_ok() { "a frame" } else { "failed" }, start.elapsed().as_secs_f64());
+        log!("still {path:?}: {} in {:.2} s, read a piece at a time", if still.is_ok() { "a frame" } else { "failed" }, begun.elapsed().as_secs_f64());
     }
     still
 }
@@ -1039,5 +1108,72 @@ mod tests {
         assert_eq!((first.width(), first.height()), (16, 9));
         assert!(rt.block_on(head_preview(&op, "last.mp4", size("last.mp4"), 16)).is_none(), "moov after the first bytes");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Piero, 9/12: only a thumbnail whose frame at a tenth did not come in time looks again near
+    /// the start. A video whose frame comes is read once, at a tenth as before: from the home disk
+    /// and from a server (the fake FTP server). Skipped without libmpv.
+    #[test]
+    fn a_good_video_is_read_once() {
+        use crate::source::Store;
+        if !crate::mpv_load::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let video = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/img/mtp-open.mp4");
+        let (dir, size) = (video.parent().unwrap().to_path_buf(), std::fs::metadata(&video).unwrap().len());
+        let (target, seen) = crate::ftp::tests::fake::start();
+        *seen.disk.lock().unwrap() = Some(dir.clone());
+        let home = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (op, path) in [(home, "mtp-open.mp4"), (Store::Ftp(crate::ftp::Server::shared(target)), "disk/mtp-open.mp4")] {
+            let (still, tries) = rt.block_on(super::still_tries(&op, path, size, crate::loader::THUMB_SIDE));
+            assert!(still.is_ok() && tries == 1, "{path}: {:?}, {tries} attempts", still.err());
+        }
+    }
+
+    /// Audit of 9/12: on Windows a local folder's video (`\\?\C:\…`) is on the home disk
+    /// (`C:\…`); a network folder's is not. The comparison, on every system.
+    #[test]
+    fn same_drive_with_verbatim_paths() {
+        use super::same_drive;
+        assert!(same_drive(r"\\?\C:\Users\someone\Desktop\a.mkv", r"C:\Users\someone"));
+        assert!(same_drive(r"c:\Videos\a.mp4", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\?\D:\Videos\a.mp4", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\?\UNC\nas\Media\a.mkv", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\nas\Media\a.mkv", r"C:\Users\someone"));
+        assert!(!same_drive(r"\\nas\Media\a.mkv", r"\\nas\Media"));
+    }
+
+    /// The same on Windows with the real home folder (runs only there: winvm).
+    #[cfg(windows)]
+    #[test]
+    fn home_disk_with_verbatim_paths() {
+        let home = std::env::home_dir().unwrap();
+        let local = format!(r"\\?\{}\a.mp4", home.display());
+        assert!(super::on_home_disk(std::path::Path::new(&local)), "{local}");
+        assert!(!super::on_home_disk(std::path::Path::new(r"\\?\UNC\nas\Media\a.mp4")));
+    }
+
+    /// Windows log of 9/12: the preview inside a video was searched again and again for the same
+    /// file (up to 13 times). A video without one is searched once in the session: here a server's
+    /// (the fake FTP server, which counts its reads), the second time with no read.
+    #[test]
+    fn a_video_without_preview_is_searched_once() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-no-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join("a.mp4")).unwrap();
+        let (target, seen) = crate::ftp::tests::fake::start();
+        *seen.disk.lock().unwrap() = Some(dir.clone());
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let file = File { path: "disk/a.mp4".into(), size: std::fs::metadata(dir.join("a.mp4")).unwrap().len(), modified: "2026-12-09 12:00".into() };
+        let base = format!("ftp-no-preview-{}/", std::process::id());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt.block_on(super::preview(&op, &base, &file)).is_none(), "the video has a preview");
+        let first = seen.retrs.load(Ordering::SeqCst);
+        assert!(rt.block_on(super::preview(&op, &base, &file)).is_none());
+        let again = seen.retrs.load(Ordering::SeqCst) - first;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(first > 0 && again == 0, "{first} reads the first time, {again} the second");
     }
 }

@@ -1,6 +1,6 @@
 # Componenti aggiuntivi
 
-Alcune parti di EyeCanSee sono grandi e non servono a tutti, quindi non sono nel pacchetto: EyeCanSee le scarica la prima volta che servono, una volta sola, dopo avertelo chiesto.
+Alcuni componenti di EyeCanSee sono grandi e non servono a tutti, quindi non sono nel pacchetto: EyeCanSee li scarica la prima volta che servono, una volta sola, dopo avertelo chiesto.
 
 ## I componenti
 

@@ -311,7 +311,7 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
 /// The picture `image` made from `bytes` (named `name`, cut by `cut`, with the XMP of the RAW
 /// photo's `sidecar`) written as `job` asks: the new name, without its tag, and the content.
 fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut: Option<(u32, u32, u32, u32)>, sidecar: Option<&[u8]>) -> Result<Made, (&'static str, String)> {
-    let failed = |e: String| ("batch-failed", format!("{name}: {e}"));
+    let failed = |e: String| crate::ffmpeg_files::failed(name, e);
     // An Ultra HDR photo written as JPEG with its metadata stays Ultra HDR, its gain map turned
     // and resized with it (#65); without metadata there is nothing to hold the gain map.
     let to_jpeg = job.format.map_or(Format::of_file(name) == Some(Format::Jpeg), |f| f == Format::Jpeg);
@@ -343,7 +343,7 @@ fn inside_or_missing(name: &str, e: &str) -> (&'static str, String) {
 
 /// A CAD drawing as `drawn` says; its pictures read through `sibling`.
 fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::model::Sibling) -> Result<(String, Vec<u8>), (&'static str, String)> {
-    let failed = |e: String| ("batch-failed", format!("{name}: {e}"));
+    let failed = |e: String| crate::ffmpeg_files::failed(name, e);
     let side = match drawn {
         Drawn::Cad(_) if !crate::cad_convert::can_convert(name) => return Err((SKIP_NOT_AUTOCAD, name.to_string())),
         Drawn::Cad(to) => {
@@ -662,7 +662,8 @@ async fn picture(op: &Store, path: &str, name: String, job: &Job, p: Arc<Progres
     job.shown = job.layers.get(path).cloned();
     let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
     let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
-    let made = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || p.cancel.load(Ordering::Relaxed), || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref())))).await.unwrap_or_else(|e| Err(("batch-failed", e.to_string())));
+    let who = name.clone();
+    let made = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || p.cancel.load(Ordering::Relaxed), || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref())))).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(&who, e.to_string())));
     made.map(|(name, data, left)| (name, data, before, left))
 }
 

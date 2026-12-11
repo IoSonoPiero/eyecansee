@@ -97,7 +97,8 @@ pub fn args(input: &str, output: &str, rotation: i32, data: bool, old: bool) -> 
     if !old {
         a.extend(["-display_rotation:v:0".into(), rotation.to_string()]);
     }
-    a.extend(["-i", input, "-map", "0"].map(String::from));
+    a.extend(crate::ffmpeg::input(input));
+    a.extend(["-map", "0"].map(String::from));
     if !data {
         a.extend(["-map".into(), "-0:d".into()]);
     }
@@ -112,7 +113,7 @@ pub fn args(input: &str, output: &str, rotation: i32, data: bool, old: bool) -> 
 /// The rotation of a local video, read by `ffmpeg -i` (which ends with an error after listing
 /// the streams).
 fn read_rotation(program: &Path, file: &Path) -> Result<f64, String> {
-    let out = crate::ffmpeg::command(program).args(["-hide_banner", "-i"]).arg(file).output().map_err(|e| e.to_string())?;
+    let out = crate::ffmpeg::describe(program, file).output().map_err(|e| e.to_string())?;
     Ok(rotation_of(&String::from_utf8_lossy(&out.stderr)))
 }
 
@@ -186,7 +187,7 @@ pub(crate) async fn replace(op: &crate::source::Store, path: &str, quarters: u8,
     }
     let r = match written {
         Ok(()) => crate::replace::replace_with_file(op, path, &output, how).await,
-        Err(e) => Err(("batch-failed", format!("{name}: {e}"))),
+        Err(e) => Err(crate::ffmpeg_files::failed(&name, e)),
     };
     let _ = std::fs::remove_file(&output);
     r
@@ -299,7 +300,7 @@ mod tests {
     #[test]
     fn arguments() {
         let a = args("in.mp4", "out.mp4", -90, true, false).join(" ");
-        assert!(a.contains("-display_rotation:v:0 -90 -i in.mp4 -map 0 -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
+        assert!(a.contains("-display_rotation:v:0 -90 -protocol_whitelist file,pipe -i in.mp4 -map 0 -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
         let a = args("in.mp4", "out.mp4", -90, false, true).join(" ");
         assert!(a.contains("-i in.mp4 -map 0 -map -0:d -c copy -metadata:s:v:0 rotate=270 -map_metadata 0"), "{a}");
         // The "rotate" tag takes the same counter-clockwise degrees (FFmpeg 4.4).

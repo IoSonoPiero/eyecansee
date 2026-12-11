@@ -20,9 +20,10 @@ pub(crate) fn temp(what: &str, name: &str) -> std::io::Result<PathBuf> {
     crate::temp_file::create(&format!("{}-{what}-", crate::test_copy::NAME), ext.unwrap_or("tmp")).map(|(path, _)| path)
 }
 
-/// The error of a file of the job: its name and what went wrong.
+/// The error of a file of the job: its name and what went wrong, said in the user's language
+/// (`fault::job_failed`).
 pub(crate) fn failed(name: &str, e: String) -> source::Error {
-    ("batch-failed", format!("{name}: {e}"))
+    crate::fault::job_failed(name, &e)
 }
 
 /// The original as a local file for FFmpeg; a temporary copy is removed when this is dropped.
@@ -291,14 +292,14 @@ mod tests {
             let output = Output::new(&out, "a.mkv".into(), "clip-cancel.mp4").unwrap();
             convert(&input, &output).unwrap();
             let r = send(&out, std::slice::from_ref(&output), &input.phases, Err(failed("clip-cancel.mp4", "no".into())), |e| failed("x", e)).await;
-            assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: no".into())));
+            assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
             assert!(!output.file.exists() && !out.exists("a.mkv").await);
             // Cancel before the upload: stopped, nothing half written there or here.
             let output = Output::new(&out, "b.mkv".into(), "clip-cancel.mp4").unwrap();
             convert(&input, &output).unwrap();
             p.cancel.store(true, Ordering::Relaxed);
             let r = send(&out, std::slice::from_ref(&output), &input.phases, Ok(()), |e| failed("clip-cancel.mp4", e)).await;
-            assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: cancelled".into())));
+            assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
             assert!(!output.file.exists() && !out.exists("b.mkv").await);
             // Cancel during the download: the half copy removed.
             assert!(Input::fetch(&op, "clip-cancel.mp4", (&out, ""), &p).await.is_err());

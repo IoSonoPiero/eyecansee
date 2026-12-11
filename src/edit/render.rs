@@ -142,10 +142,7 @@ fn object(out: &mut String, o: &Obj, options: &usvg::Options) {
         }
         // The photo multiplied (`photo::highlighted`), made by the page: over a layer of its own an
         // SVG multiply would have no photo to blend with (tried: plain yellow).
-        Shape::Highlight { area, preview } => match &preview.0 {
-            Some((.., pixels)) => image(out, &rect(area), pixels),
-            None => Ok(()),
-        },
+        Shape::Highlight { area, preview } => layer(out, area, preview),
         Shape::Text { text, size, font, path: Some(path), .. } => {
             let _ = band(out, *path, *size, o.style.back);
             text_on(out, *path, (text, *size), font.as_deref(), &(fill.clone() + &outline(&o.style, *size)))
@@ -165,10 +162,7 @@ fn object(out: &mut String, o: &Obj, options: &usvg::Options) {
             image(out, &patch_rect(area, *mirrored), pixels)
         }
         // Its preview (made by the page from the photo), over the box as it is now.
-        Shape::Filter { area, preview, .. } => match &preview.0 {
-            Some((_, _, pixels)) => image(out, &rect(area), pixels),
-            None => Ok(()),
-        },
+        Shape::Filter { area, preview, .. } => layer(out, area, preview),
     };
     out.push_str("</g>");
 }
@@ -291,6 +285,20 @@ fn step(out: &mut String, a: &Area, n: u32, colour: [u8; 3]) -> std::fmt::Result
 /// `pixels` stretched over the box `at` (`rect`, `patch_rect`), turned with it.
 fn image(out: &mut String, at: &str, pixels: &Pixels) -> std::fmt::Result {
     write!(out, r#"<image {at} preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/>"#, pixels.png_base64())
+}
+
+/// A filter's or highlighter's preview: over its box as it is now, or, made on an upright box
+/// around a turned one (`photo::layer_box`), on that box cut to its own.
+fn layer(out: &mut String, a: &Area, preview: &super::doc::Preview) -> std::fmt::Result {
+    let Some((at, _, pixels)) = &preview.0 else { return Ok(()) };
+    if at.rot == a.rot {
+        return image(out, &rect(a), pixels);
+    }
+    let id = format!("f{:x}", a as *const Area as usize);
+    write!(out, r#"<defs><clipPath id="{id}"><rect {}/></clipPath></defs><g clip-path="url(#{id})">"#, rect(a))?;
+    image(out, &rect(at), pixels)?;
+    out.push_str("</g>");
+    Ok(())
 }
 
 /// A lens: its picture (the preview, or the full size one when saving) cut to a circle or to its

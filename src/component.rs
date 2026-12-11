@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::download_fault as dl;
 use crate::fault::said;
 
 #[derive(Clone, Copy)]
@@ -124,21 +125,41 @@ pub const OCCT: Option<Component> = Some(Component {
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
 /// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
+/// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
+/// an older engine offers the update and `remove_old` drops its folder once the new one is there.
+/// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
+/// is engine 1.4 of the protocol (the commits "PDF engine 1.4: …": what the owner allows, printing
+/// and copying, Refs #385, and the password of a PDF, with the layers of 1.3), built from 8bff2c7a
+/// of the branch giorno-pdfpw-motore, the same pdf-engine/ as on main. Shown as 1.0 until the PDF viewer ships (Piero,
+/// 8/12): the update is told by the folder's name, not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-1",
+    version: "8193-5",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-5.tar.gz",
     archive: true,
-    sha256: "8ec2c89bc1566d5fc0ce5ca8fbfdfee84d1f248a5eb6c4d524d7eb7c180b7aa4",
-    size: 7_023_559,
+    sha256: "1b74a61c1fd2a5d7e6ef5a3ae916797582cdbb143e0af49c151c0cd734e4a2a9",
+    size: 7_133_282,
     shown: "1.0",
 });
 
-/// Not yet on Windows: `tools/build-pdf-engine-windows.ps1` makes it in winvm, then it goes here.
+/// The engine on Windows, with pdfium.dll next to it, built in winvm by
+/// `tools/build-pdf-engine-windows.ps1`. Today it is engine 1.4 of the protocol, as Linux's 8193-5
+/// (what the owner allows, printing and copying, the password of a PDF, the layers), built in
+/// winvm on 9/12 from main ea0ee7b3, whose pdf-engine/ is that of 2ac7a386; the same number as
+/// Linux's. 8193-1 stays in the release until Piero says otherwise. Shown as 1.0, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
-pub const PDF: Option<Component> = None;
+pub const PDF: Option<Component> = Some(Component {
+    kind: "pdf-engine",
+    version: "8193-5",
+    file: "eyecansee-pdf-engine.exe",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-5.tar.gz",
+    archive: true,
+    sha256: "6690844c44d79237cf1f207c2e8521a7d34d525d1d0e0ce0e5ba7a79e9f128f6",
+    size: 7_236_852,
+    shown: "1.0",
+});
 
 /// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.
 #[cfg(not(feature = "pdf"))]
@@ -181,6 +202,9 @@ pub fn dir() -> Option<PathBuf> {
         Some(id) => std::env::home_dir().map(|h| h.join(".var/app").join(id).join("data")),
         None => std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::home_dir().map(|h| h.join(".local/share"))),
     };
+    // The tests: a folder of their own, never the user's add-ons (`test_folders`).
+    #[cfg(test)]
+    let base = crate::test_folders::own("data").or(base);
     Some(base?.join(crate::test_copy::NAME).join(folder_name(cfg!(windows) && crate::update::packaged())))
 }
 
@@ -202,8 +226,8 @@ pub fn path(c: &Component) -> Option<PathBuf> {
 }
 
 /// `c`'s file, when it is on the disk (audit 6/12 P.9: asked in five places, some at every
-/// frame): once there, remembered; missing, looked for again only after a component is installed
-/// (`Presence`).
+/// frame): once there, remembered; missing, looked for again after a component is installed or
+/// a few seconds later (`Presence`).
 pub fn on_disk(c: &Component) -> Option<PathBuf> {
     static KNOWN: std::sync::Mutex<Vec<(PathBuf, Presence)>> = std::sync::Mutex::new(Vec::new());
     let p = path(c)?;
@@ -239,37 +263,44 @@ pub(crate) fn pretend_installed(c: &Component) {
     INSTALLED.fetch_add(1, Ordering::SeqCst);
 }
 
+/// How long an add-on found missing is taken as missing, unless a component is installed here:
+/// another window may download it meanwhile (#130, audit 8/12 C.3). A look at the disk every
+/// 5 s weighs nothing.
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Whether an add-on is on the disk, asked of the disk as little as possible (audit 6/12 C.10:
 /// the menu bar asked at every frame while it was missing): once there it stays there; missing,
-/// it is looked for again only after a component is installed (`INSTALLED`).
+/// it is looked for again after a component is installed (`INSTALLED`) or after `AGAIN`.
 pub(crate) struct Presence {
     found: std::sync::atomic::AtomicBool,
-    missing_at: AtomicU64,
+    /// Installed components counted, and when, the last time it was found missing.
+    missing: std::sync::Mutex<Option<(u64, std::time::Instant)>>,
 }
 
 impl Presence {
     pub(crate) const fn new() -> Self {
-        Presence { found: std::sync::atomic::AtomicBool::new(false), missing_at: AtomicU64::new(u64::MAX) }
+        Presence { found: std::sync::atomic::AtomicBool::new(false), missing: std::sync::Mutex::new(None) }
     }
 
     /// There, by `look` when it must be looked for.
     pub(crate) fn get(&self, look: impl FnOnce() -> bool) -> bool {
-        self.get_at(INSTALLED.load(Ordering::SeqCst), look)
+        self.get_at(INSTALLED.load(Ordering::SeqCst), std::time::Instant::now(), look)
     }
 
-    /// `get` with `installed` components so far.
-    fn get_at(&self, installed: u64, look: impl FnOnce() -> bool) -> bool {
+    /// `get` with `installed` components so far, at `now`.
+    fn get_at(&self, installed: u64, now: std::time::Instant, look: impl FnOnce() -> bool) -> bool {
         if self.found.load(Ordering::Relaxed) {
             return true;
         }
-        if self.missing_at.load(Ordering::Relaxed) == installed {
+        let mut missing = self.missing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if missing.is_some_and(|(at, since)| at == installed && now.saturating_duration_since(since) < AGAIN) {
             return false;
         }
         let found = look();
         if found {
             self.found.store(true, Ordering::Relaxed);
         } else {
-            self.missing_at.store(installed, Ordering::Relaxed);
+            *missing = Some((installed, now));
         }
         found
     }
@@ -277,7 +308,8 @@ impl Presence {
 
 /// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
 fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let what = format!("component {}", c.kind);
+    std::fs::create_dir_all(dir).map_err(|e| dl::local(&what, &e))?;
     // One window at a time (#130): two downloads of the same component would share the folder
     // aside. The one waiting finds it there once the other is done; one that did not load here
     // (`broken`) is downloaded again all the same.
@@ -290,11 +322,11 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     let staging = staging(dir, c);
     let gz = staging.with_extension("gz");
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&staging).map_err(|e| dl::local(&what, &e))?;
     let r = fetch(c, agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
         let target = dir.join(folder(c));
         let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+        std::fs::rename(&staging, &target).map_err(|e| dl::local(&what, &e))?;
         remove_old(dir, c);
         mend(c.kind);
         Ok(())
@@ -308,49 +340,50 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
 /// `c.size` or another SHA-256 is an error, before anything is unpacked: a file that is not ours
 /// never expands on the disk.
 fn fetch(c: &Component, agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
-    let body = agent.get(c.url).call().map_err(|e| e.to_string())?.into_body().into_reader();
+    let what = format!("component {}", c.kind);
+    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, &e))?.into_body().into_reader();
     // One byte more than expected is enough to know it is too large.
     let mut hashed = Hashed { inner: body.take(c.size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
-    let mut out = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let mut out = std::fs::File::create(to).map_err(|e| dl::local(&what, &e))?;
     let mut buf = vec![0; 1 << 16];
     let mut total = 0;
     loop {
-        let n = hashed.read(&mut buf).map_err(crate::update::read_error)?;
+        let n = hashed.read(&mut buf).map_err(|e| dl::read(&what, &e))?;
         if n == 0 {
             break;
         }
         total += n as u64;
         if total > c.size {
-            return Err(said("download-too-large", c.size));
+            return Err(dl::damaged(&what, format_args!("larger than expected: more than {} bytes", c.size)));
         }
-        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        out.write_all(&buf[..n]).map_err(|e| dl::local(&what, &e))?;
     }
     let got: String = hashed.ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
     if got != c.sha256 {
-        log!("component {}: SHA-256 {got}, expected {}", c.kind, c.sha256);
-        return Err(said("download-sha-mismatch", ""));
+        return Err(dl::damaged(&what, format_args!("SHA-256 {got}, expected {}", c.sha256)));
     }
     Ok(())
 }
 
 /// The checked download `gz` unpacked into `staging`.
 fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
-    let file = std::fs::File::open(gz).map_err(|e| e.to_string())?;
+    let what = format!("component {}", c.kind);
+    let file = std::fs::File::open(gz).map_err(|e| dl::local(&what, &e))?;
     let mut gz = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
     if c.archive {
-        untar(&mut gz, staging)?;
+        untar(&mut gz, staging, &what)?;
     } else {
-        let mut out = std::fs::File::create(staging.join(c.file)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut gz, &mut out).map_err(|e| e.to_string())?;
+        let mut out = std::fs::File::create(staging.join(c.file)).map_err(|e| dl::local(&what, &e))?;
+        std::io::copy(&mut gz, &mut out).map_err(|e| dl::unpacked(&what, &e))?;
     }
     if !staging.join(c.file).is_file() {
-        return Err(said("download-file-missing", c.file));
+        return Err(dl::damaged(&what, format_args!("{} is missing from the download", c.file)));
     }
     // A program (FFmpeg) must be executable; tar's modes are not kept by `untar`.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(staging.join(c.file), std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(staging.join(c.file), std::fs::Permissions::from_mode(0o755)).map_err(|e| dl::local(&what, &e))?;
     }
     Ok(())
 }
@@ -359,10 +392,8 @@ fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
 /// the video engine and FFmpeg downloaded together emptied each other's folder (2026-10-29).
 /// `.lock-<kind>` in `dir`, held by one window at a time while it installs `c`; `None` when it
 /// cannot be made: the install goes on without it, as before #130.
-fn lock(dir: &Path, c: &Component) -> Option<std::fs::File> {
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!(".lock-{}", c.kind))).ok()?;
-    file.lock().ok()?;
-    Some(file)
+fn lock(dir: &Path, c: &Component) -> Option<crate::proc_lock::Held> {
+    crate::proc_lock::hold(&dir.join(format!(".lock-{}", c.kind)))
 }
 
 fn staging(dir: &Path, c: &Component) -> PathBuf {
@@ -402,20 +433,17 @@ fn remove_old(dir: &Path, c: &Component) {
 }
 
 /// The plain files of a tar into `into`, by their bare name: no folders, no links, nothing
-/// outside `into`.
+/// outside `into`. `what`: the component, for the log.
 // ponytail: ustar names up to 100 bytes, no GNU long names; enough for our own archives
-fn untar(tar: &mut impl Read, into: &Path) -> Result<(), String> {
+fn untar(tar: &mut impl Read, into: &Path, what: &str) -> Result<(), String> {
     let mut header = [0u8; 512];
     loop {
-        tar.read_exact(&mut header).map_err(|e| e.to_string())?;
+        tar.read_exact(&mut header).map_err(|e| dl::unpacked(what, &e))?;
         if header.iter().all(|&b| b == 0) {
             return Ok(()); // end of the archive
         }
         let text = |r: std::ops::Range<usize>| String::from_utf8_lossy(&header[r]).trim_matches(|c| c == '\0' || c == ' ').to_string();
-        let size = u64::from_str_radix(&text(124..136), 8).map_err(|e| {
-            log!("component: tar: {e}");
-            said("download-archive-damaged", "")
-        })?;
+        let size = u64::from_str_radix(&text(124..136), 8).map_err(|e| dl::damaged(what, format_args!("tar: {e}")))?;
         let name = text(0..100);
         let name = name.trim_start_matches("./");
         let mut body = tar.take(size.div_ceil(512) * 512);
@@ -424,10 +452,10 @@ fn untar(tar: &mut impl Read, into: &Path) -> Result<(), String> {
         let bare = matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None));
         let plain = matches!(header[156], b'0' | 0) && bare && !name.contains(['/', '\\']);
         if plain {
-            let mut out = std::fs::File::create(into.join(name)).map_err(|e| e.to_string())?;
-            std::io::copy(&mut (&mut body).take(size), &mut out).map_err(|e| e.to_string())?;
+            let mut out = std::fs::File::create(into.join(name)).map_err(|e| dl::local(what, &e))?;
+            std::io::copy(&mut (&mut body).take(size), &mut out).map_err(|e| dl::unpacked(what, &e))?;
         }
-        std::io::copy(&mut body, &mut std::io::sink()).map_err(|e| e.to_string())?;
+        std::io::copy(&mut body, &mut std::io::sink()).map_err(|e| dl::unpacked(what, &e))?;
     }
 }
 
@@ -468,6 +496,9 @@ fn begin(kind: &'static str, work: impl FnOnce(&AtomicU64) -> Result<(), String>
     let ends = Ends(d.clone());
     crate::logging::spawn_named("component-download", move || {
         let r = work(&ends.0.done);
+        if let Err(e) = &r {
+            log!("component {kind}: not downloaded: {e:?}");
+        }
         *ends.0.result.lock().unwrap() = Some(r);
         repaint();
     });
@@ -575,7 +606,7 @@ pub enum Have {
 static BROKEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
 /// The add-on `kind`, downloaded, did not load: missing until it is downloaded again.
-#[cfg_attr(not(any(test, all(windows, feature = "magick"))), expect(dead_code, reason = "only the additional formats of Windows load their folder"))]
+#[cfg_attr(not(any(test, all(windows, feature = "magick"))), expect(dead_code, reason = "the additional formats of Windows only"))]
 pub(crate) fn broke(kind: &'static str) {
     let mut broken = BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !broken.contains(&kind) {
@@ -669,7 +700,9 @@ mod tests {
     #[test]
     fn sizes_in_the_guide_are_the_ones_shown() {
         let (os, i18n) = (if cfg!(windows) { "Windows" } else { "Linux" }, crate::i18n::I18n::new);
-        let said = |lang: &str, c: Option<super::Component>, on: &str| format!("{} {on} {os}", crate::human::size(&i18n(lang), c.unwrap().size));
+        // The pages have a plain space where the program keeps number and unit together (CAC).
+        let shown = |lang: &str, c: Option<super::Component>| crate::human::size(&i18n(lang), c.unwrap().size).replace(crate::human::NBSP, " ");
+        let said = |lang: &str, c: Option<super::Component>, on: &str| format!("{} {on} {os}", shown(lang, c));
         for (page, text) in [("README.md", include_str!("../README.md")), ("docs/video-formats.md", include_str!("../docs/video-formats.md"))] {
             assert!(text.contains(&said("en", super::FFMPEG, "on")), "{page}: FFmpeg is {}", said("en", super::FFMPEG, "on"));
         }
@@ -678,7 +711,7 @@ mod tests {
         let engine = said("it", super::OCCT, "su");
         assert!(include_str!("../docs/help/it/formats.md").contains(&engine), "it/formats.md: the CAD engine is {engine}");
         #[cfg(not(windows))]
-        assert!(include_str!("../README.md").contains(&format!("its video engine ({})", crate::human::size(&i18n("en"), super::VIDEO.unwrap().size))));
+        assert!(include_str!("../README.md").contains(&format!("its video engine ({})", shown("en", super::VIDEO))));
     }
 
     /// Piero, 23/11/2026: with an older version downloaded, the buttons say Update, not Download;
@@ -697,12 +730,12 @@ mod tests {
     }
 
     /// Audit C.6: next to an Update button the line above it says the engine is there but older,
-    /// not "downloaded once"; the same `button_id` picks it (`video.rs`, `cad_engine.rs`).
+    /// not "downloaded once"; the same `button_id` picks it (`video.rs`, `cad_engine.rs`, `pdf_view.rs`).
     #[test]
     fn update_has_its_own_line() {
         for (lang, ftl, once) in [("en", include_str!("../locales/en.ftl"), "once"), ("it", include_str!("../locales/it.ftl"), "una volta")] {
             let text = |id: &str| ftl.lines().find_map(|l| l.strip_prefix(&format!("{id} = "))).map(str::to_owned);
-            for (download, update) in [("video-component-ask", "video-component-ask-update"), ("cad-engine-ask", "cad-engine-ask-update")] {
+            for (download, update) in [("video-component-ask", "video-component-ask-update"), ("cad-engine-ask", "cad-engine-ask-update"), ("pdf-engine-ask", "pdf-engine-ask-update")] {
                 assert!(text(download).is_some(), "{lang}: {download}");
                 let line = text(update).unwrap_or_else(|| panic!("{lang}: no {update}"));
                 assert!(!line.contains(once) && line.contains("{ $size }"), "{lang}: {update} = {line}");
@@ -726,7 +759,7 @@ mod tests {
         if cfg!(all(windows, feature = "magick")) {
             want.push("magick");
         }
-        if cfg!(all(feature = "pdf", not(windows))) {
+        if cfg!(feature = "pdf") {
             want.push("pdf-engine");
         }
         assert_eq!(kinds, want);
@@ -755,6 +788,24 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The PDF engine with the same number shown ("1.0" until the PDF viewer ships): a copy with
+    /// an engine of before still gets the update, told by the folder's name.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn the_pdf_engine_updated_by_its_name() {
+        let c = PDF.unwrap();
+        // An engine of before with the same number shown (a copy may still have 8193-1 or 8193-4).
+        let old = Component { version: "8193-0", ..c };
+        assert_eq!((c.shown, old.shown), ("1.0", "1.0"));
+        assert_ne!(c.version, old.version);
+        let dir = scratch("pdf-update");
+        std::fs::create_dir_all(dir.as_path().join(folder(&old))).unwrap();
+        std::fs::write(dir.as_path().join(folder(&old)).join(old.file), "").unwrap();
+        assert_eq!(have_in(dir.as_path(), &c, None), Have::Older);
+        assert_eq!(button_id_in(dir.as_path(), &c, "download", "update"), "update");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use super::*;
 
     /// Audit 6/12 C.10: an add-on missing from the disk is looked for once, then again only after
@@ -767,14 +818,27 @@ mod tests {
             looked.set(looked.get() + 1);
             there
         };
-        assert!(!p.get_at(0, || look(false)));
-        assert!(!p.get_at(0, || look(false)));
+        let now = std::time::Instant::now();
+        assert!(!p.get_at(0, now, || look(false)));
+        assert!(!p.get_at(0, now, || look(false)));
         assert_eq!(looked.get(), 1, "missing: looked for once, not at every frame");
-        assert!(!p.get_at(1, || look(false)));
+        assert!(!p.get_at(1, now, || look(false)));
         assert_eq!(looked.get(), 2, "looked for again after an install");
-        assert!(p.get_at(2, || look(true)));
-        assert!(p.get_at(2, || look(false)) && p.get_at(3, || look(false)));
+        assert!(p.get_at(2, now, || look(true)));
+        assert!(p.get_at(2, now, || look(false)) && p.get_at(3, now, || look(false)));
         assert_eq!(looked.get(), 3, "there: never looked for again");
+    }
+
+    /// Audit 8/12 C.3: downloaded in another window (a process of its own, `INSTALLED` not
+    /// counted here), a missing add-on is found once `AGAIN` has passed since it was looked for,
+    /// not before.
+    #[test]
+    fn audit_8_12_c3_downloaded_in_another_window_found() {
+        let p = Presence::new();
+        let start = std::time::Instant::now();
+        assert!(!p.get_at(0, start, || false));
+        assert!(!p.get_at(0, start + AGAIN / 2, || true), "looked for again at once");
+        assert!(p.get_at(0, start + AGAIN, || true), "not found once the other window downloaded it");
     }
 
     /// Audit 6/12 P.9: whether a component is on the disk, asked in one place, of the disk as
@@ -862,7 +926,7 @@ mod tests {
         std::fs::write(dir.join("src/sub/nested"), b"no").unwrap();
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let tar = std::process::Command::new("tar").args(["-C", "src", "-cf", "-", "."]).current_dir(&dir).output().unwrap().stdout;
-        untar(&mut &tar[..], &dir.join("out")).unwrap();
+        untar(&mut &tar[..], &dir.join("out"), "test").unwrap();
         assert_eq!(std::fs::read(dir.join("out/libx.so.2")).unwrap(), vec![7u8; 1000]);
         assert!(!dir.join("out/nested").exists() && !dir.join("out/sub").exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -914,10 +978,10 @@ mod tests {
         tar.extend(tar_entry("folder", b'5', "", b""));
         tar.extend(tar_entry("./libok.so", b'0', "", b"the plain file"));
         tar.extend([0u8; 1024]);
-        let whole = super::untar(&mut &tar[..], &out);
+        let whole = super::untar(&mut &tar[..], &out, "test");
         let found = (names_in(&dir), names_in(&beside), names_in(&out));
         let plain = std::fs::read(out.join("libok.so")).ok();
-        let cut = super::untar(&mut &tar[..512 + 300], &out);
+        let cut = super::untar(&mut &tar[..512 + 300], &out, "test");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(whole, Ok(()));
         assert_eq!(found, (vec!["a".to_string()], vec!["out".to_string()], vec!["libok.so".to_string()]), "(above, beside, inside) the folder");
@@ -940,7 +1004,7 @@ mod tests {
         let mut tar = tar_entry(&name, b'0', "", b"outside");
         tar.extend(tar_entry("libok.dll", b'0', "", b"the plain file"));
         tar.extend([0u8; 1024]);
-        let whole = super::untar(&mut &tar[..], &dir);
+        let whole = super::untar(&mut &tar[..], &dir, "test");
         let outside = std::path::Path::new(&name).exists();
         let _ = std::fs::remove_file(&name);
         let inside = names_in(&dir);
@@ -1038,7 +1102,8 @@ mod tests {
         assert_eq!(sha, c.sha256);
         let into = scratch("pdf-unpacked");
         unpack(&c, Path::new(&gz), &into).unwrap();
-        assert_eq!(listing(&into), ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"]);
+        let want = if cfg!(windows) { ["LICENSES-PDF.txt", "eyecansee-pdf-engine.exe", "pdfium.dll"] } else { ["LICENSES-PDF.txt", "eyecansee-pdf-engine", "libpdfium.so"] };
+        assert_eq!(listing(&into), want);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1159,8 +1224,8 @@ mod tests {
         c.size -= 1;
         let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
         // Said in the user's language (audit 2.30, Q30), as the windows show it.
-        let size = crate::human::size(&crate::i18n::I18n::new("it"), c.size);
-        assert_eq!(r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e)), Err(format!("il file è più grande del previsto: oltre {size}")));
+        // The precise case in the log, "the file arrived damaged" for the user (componenti 14).
+        assert_eq!(r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e)), Err("il file è arrivato rovinato.".into()));
         assert!(listing(&dir).is_empty(), "{:?}", listing(&dir));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1223,26 +1288,31 @@ mod tests {
         let left = listing(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         let said = r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e));
-        assert_eq!(said, Err("il file non è quello atteso (SHA-256 diverso)".into()));
+        assert_eq!(said, Err("il file è arrivato rovinato.".into()));
         assert_eq!(peak, 0, "bytes unpacked before the SHA-256 was compared");
         assert!(left.is_empty(), "{left:?}");
     }
 
-    /// Audit 2.30 (Q30): an archive without the component's file, and one whose header is
-    /// damaged, are said in the user's language; they were "lib.bin missing from the download"
-    /// and "tar: invalid digit found in string" under "Scaricamento non riuscito:".
+    /// Audit 2.30 (Q30): an archive without the component's file, one whose header is damaged and
+    /// one cut short are said in the user's language; they were "lib.bin missing from the download"
+    /// and "tar: invalid digit found in string" under "Scaricamento non riuscito:". The same words
+    /// for all, the precise case in the log (componenti 14).
     #[test]
     fn q30_bad_archives_said() {
         let it = crate::i18n::I18n::new("it");
         let mut damaged = vec![0u8; 512];
         damaged[..5].copy_from_slice(b"x.bin");
         damaged[124..126].copy_from_slice(b"zz");
-        for (name, tar, said) in [("empty", vec![0u8; 1024], "nello scaricamento manca lib.bin"), ("damaged", damaged, "l'archivio è rovinato")] {
+        let mut cut = vec![0u8; 512];
+        cut[..7].copy_from_slice(b"lib.bin");
+        cut[124..135].copy_from_slice(b"00000001750");
+        cut[156] = b'0';
+        for (name, tar) in [("empty", vec![0u8; 1024]), ("damaged", damaged), ("cut", cut)] {
             let dir = scratch(name);
             let c = served(name, "lib.bin", true, gzip(|gz| gz.write_all(&tar).unwrap()), usize::MAX, std::time::Duration::ZERO);
             let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
             std::fs::remove_dir_all(dir).unwrap();
-            assert_eq!(r.map_err(|e| crate::update::error_detail(&it, &e)), Err(said.to_string()), "{name}");
+            assert_eq!(r.map_err(|e| crate::update::error_detail(&it, &e)), Err("il file è arrivato rovinato.".to_string()), "{name}");
         }
     }
 

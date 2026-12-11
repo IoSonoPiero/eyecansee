@@ -233,7 +233,7 @@ pub fn need_of(e: &str) -> Option<u64> {
 /// 6.4 GB, also below 1 GB (0.5 GB), for memory (`human::size` writes files from 1 GB on with it).
 pub fn gigabytes(i18n: &crate::i18n::I18n, bytes: u64) -> String {
     let n = format!("{:.1}", bytes as f64 / f64::from(1u32 << 30)).replace('.', &i18n.t("decimal-separator"));
-    format!("{n} {}", i18n.t("unit-gb"))
+    format!("{n}{}{}", crate::human::NBSP, i18n.t("unit-gb"))
 }
 
 impl App {
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn sizes_in_gigabytes() {
-        assert_eq!(gigabytes(&crate::i18n::I18n::new("en"), 6 * GIB + GIB / 2), "6.5 GB");
-        assert_eq!(gigabytes(&crate::i18n::I18n::new("it"), 8 * GIB), "8,0 GB");
+        assert_eq!(gigabytes(&crate::i18n::I18n::new("en"), 6 * GIB + GIB / 2), "6.5\u{a0}GB");
+        assert_eq!(gigabytes(&crate::i18n::I18n::new("it"), 8 * GIB), "8,0\u{a0}GB");
     }
 }

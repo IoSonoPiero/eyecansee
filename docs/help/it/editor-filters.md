@@ -4,7 +4,7 @@ Il menu ![Filtri](icon://wand-sparkles) **Filtri** nella colonna degli strumenti
 
 ## Aggiungere un filtro
 
-1. Per filtrare solo una parte, prima sceglila con ![Selezione](icon://square-dashed) **Selezione** (M). Vedi [Selezionare un'area](editor-marquee.md). Senza una zona scelta, il filtro va su tutta l'immagine.
+1. Per filtrare solo una zona, prima sceglila con ![Zona](icon://square-dashed) **Zona** (M). Vedi [Selezionare un'area](editor-marquee.md). Senza una zona scelta, il filtro va su tutta l'immagine.
 2. Fai clic su ![Filtri](icon://wand-sparkles) **Filtri** e scegline uno. La prima riga del menu dice dove andrà.
 3. Il filtro si applica subito ed è selezionato. Regola l'**Intensità** nella barra delle proprietà.
 4. Fai clic su **Fatto** (o premi Esc, o fai clic altrove) per lasciarlo così.
@@ -23,7 +23,7 @@ Il menu ![Filtri](icon://wand-sparkles) **Filtri** nella colonna degli strumenti
 
 Un filtro è un oggetto come gli altri. Fai clic sul filtro per riaprirlo: cambia l'intensità, spostalo, ridimensionalo trascinando gli angoli, oppure eliminalo con ![Elimina](icon://trash) o Canc. Resta modificabile fino al salvataggio.
 
-Sfoca e Pixel grossi si possono anche ruotare, con la maniglia tonda sopra di loro o con **Rotazione** nella barra delle proprietà. I pixel grossi girano con il riquadro.
+Ogni filtro si può anche ruotare, con la maniglia tonda sopra il riquadro o con **Rotazione** nella barra delle proprietà. I pixel grossi girano con il riquadro.
 
 Un filtro sta sotto gli oggetti che disegni, quindi un clic lo prende solo dove non c'è nessun altro oggetto.
 
@@ -31,5 +31,5 @@ Un filtro sta sotto gli oggetti che disegni, quindi un clic lo prende solo dove 
 
 - Sullo schermo vedi un'anteprima. Nel file salvato il filtro è applicato a piena grandezza.
 - Dove i filtri si sovrappongono, ognuno lavora sul risultato di quelli aggiunti prima. Un evidenziatore lavora sul risultato di tutti i filtri. Lo schermo lo mostra proprio come sarà nel file salvato.
-- Sfoca e Pixel grossi non bastano per nascondere testi o numeri sensibili: con poca intensità si leggono ancora, o si possono ricostruire. La barra delle proprietà lo ricorda. Per quelli usa [Copertura](editor-cover.md).
+- Sfoca e Pixel grossi non bastano per nascondere testi o numeri riservati: con poca intensità si leggono ancora, o si possono ricostruire. La barra delle proprietà lo ricorda. Per quelli usa [Copertura](editor-cover.md).
 - In una foto Ultra HDR, Sfoca e Pixel grossi nascondono anche la parte HDR che hanno sotto.

@@ -1,5 +1,5 @@
 //! The editor's clipboard and eyedropper: Copy (the result, or the part chosen with Selection),
-//! Cut, Paste (the part, or an image from another program, as a patch), the colour the screen's
+//! Cut, Paste (an object copied, `dup`; the part, or an image from another program, as a patch), the colour the screen's
 //! eyedropper took. Moved from `edit_page.rs` on 2026-11-05, unchanged.
 
 use eframe::egui::{self, ColorImage};
@@ -10,7 +10,7 @@ use crate::actions::Act;
 use crate::edit::doc::{Obj, Pt, Shape, Style};
 
 impl App {
-    /// Ctrl+C or Copy: the result at full size, made in the background (`Msg::EditCopy`); with
+    /// Copy (and Ctrl+C without an object selected, `edit_copy_key`): the result at full size, made in the background (`Msg::EditCopy`); with
     /// Selection, the part chosen (kept for Paste, and in the clipboard for other programs).
     pub(crate) fn edit_copy(&mut self, ctx: &egui::Context) {
         if self.copy_part(ctx) {
@@ -22,6 +22,8 @@ impl App {
             return;
         }
         w.copying = true;
+        // Ctrl+V pastes the last thing copied: the object kept goes (`edit::dup`).
+        self.edit_held = None;
         let (doc, tx, ctx) = (w.doc.clone(), self.tx.clone(), ctx.clone());
         let size = watch_size(w);
         crate::logging::spawn_named("edit-copy", move || {
@@ -57,7 +59,7 @@ impl App {
             // bar that went after six seconds.
             Err(e) => {
                 log!("eyedropper: ERROR {e}");
-                self.error = Some(self.i18n.t_args("edit-pick-failed", &[("detail", &e)]));
+                self.error = Some(self.i18n.told_inside("edit-pick-failed", &e));
             }
         }
     }
@@ -73,13 +75,14 @@ impl App {
         let (area, mut doc) = (w.doc.on_pixels(area, w.upright()), w.doc.clone());
         let size = watch_size(w);
         w.aside.copying_part = true;
+        self.edit_held = None;
         w.aside(ctx, "edit-copy-part", super::work::Job::Part, move || {
-            use crate::edit::doc::{Pixels, Preview};
+            use crate::edit::doc::Pixels;
             // The photo at the document's size, also while it is resampled (`follow_size`), and
             // the previews of the filters and highlighters that waited for it, as the page makes them.
             let photo = crate::edit::resize::at_size(&photo, doc.scale);
             crate::edit::photo::refresh_layers(&mut doc, &photo.image, |s| if matches!(s, Shape::Highlight { .. }) { 3000.0 } else { 1200.0 });
-            let filtered: Vec<crate::edit::photo::Filtered> = doc.objects.iter().filter_map(|f| if let Shape::Filter { preview: Preview(Some((a, _, p))), .. } = &f.shape { Some((*a, p.image())) } else { None }).collect();
+            let filtered = crate::edit::photo::filtered(&doc);
             let fonts = crate::decode::usvg_options();
             let pixels = Pixels::new(crate::edit::photo::lens(&doc, &photo.image, &area, (1.0, 8000), &filtered, Some((&doc.objects, &fonts))));
             let img = pixels.image();
@@ -97,6 +100,7 @@ impl App {
     /// The part copied (`copy_part`) came: in the clipboard, kept for Paste, and pasted when a
     /// Paste waited for it.
     pub(super) fn part_copied(&mut self, ctx: &egui::Context, w: &mut super::Window, (area, pixels, shown): (crate::edit::doc::Area, crate::edit::doc::Pixels, ColorImage)) {
+        self.copy_image.editor = Some(crate::copy_image::fingerprint_pasted(&shown));
         ctx.copy_image(shown);
         w.clip = Some((area, pixels));
         w.note = Some((self.i18n.t("edit-part-copied"), ctx.input(|i| i.time) + 4.0));
@@ -134,7 +138,8 @@ impl App {
         act
     }
 
-    /// Ctrl+V or Paste: the part copied, as a patch a little aside of where it was; without one,
+    /// Ctrl+V or Paste: an object copied (`paste_object`); else the part copied, as a patch a
+    /// little aside of where it was; without one,
     /// an image from the clipboard of another program, in the middle of the result, at most 80% of
     /// it. Selected, with Select chosen to move it. Nothing to paste: a note says so (it was
     /// silent, as when the clipboard holds text).
@@ -145,6 +150,10 @@ impl App {
             w.aside.paste_after = true;
             return;
         }
+        if self.paste_object(img.as_deref()) {
+            return;
+        }
+        let Some(w) = &mut self.editor else { return };
         let (area, pixels) = match (w.clip_patch(img.as_deref()), img) {
             (Some(patch), _) => patch,
             (None, Some(img)) => {
@@ -176,6 +185,7 @@ impl App {
         w.copying = false;
         match r {
             Ok(img) => {
+                self.copy_image.editor = Some(crate::copy_image::fingerprint_pasted(&img));
                 ctx.copy_image(img);
                 w.note = Some((self.i18n.t("edit-copied"), ctx.input(|i| i.time) + 4.0));
             }
@@ -211,8 +221,7 @@ fn patch_pixels(img: &ColorImage) -> Option<crate::edit::doc::Pixels> {
     if !crate::edit::resize::fits(img.size[0], img.size[1]) {
         return None;
     }
-    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, rgba).map(crate::edit::doc::Pixels::new)
+    Some(crate::edit::doc::Pixels::new(crate::frames::unmultiplied(img)))
 }
 
 impl super::Window {
@@ -243,7 +252,7 @@ fn watch_size(w: &mut super::Window) -> Option<std::sync::mpsc::Sender<usize>> {
 /// the clipboard gave something since the last Ctrl+V let go.
 fn clip_event(e: &egui::Event, pasted: &mut bool) -> (Option<Act>, bool) {
     match e {
-        egui::Event::Copy => (Some(Act::EditCopy), false),
+        egui::Event::Copy => (Some(Act::EditCopyKey), false),
         egui::Event::Cut => (Some(Act::EditCut), false),
         egui::Event::Paste(_) => {
             *pasted = true;

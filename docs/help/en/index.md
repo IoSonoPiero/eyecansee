@@ -8,7 +8,7 @@
 
 - [The thumbnail grid](grid.md)
 - [Folders and the side panel](folders.md)
-- [Address bar and Open location](address.md)
+- [Address bar and Open address](address.md)
 - [Bookmarks](bookmarks.md)
 - [Selecting files](selection.md)
 
@@ -33,7 +33,7 @@
 - [Stamps](editor-stamps.md)
 - [Covering parts of an image](editor-cover.md)
 - [Filters](editor-filters.md)
-- [Crop and rotate](editor-crop.md)
+- [Rotate and crop](editor-crop.md)
 - [Colours, lines and the eyedropper](editor-colors.md)
 - [Saving an edited image](editor-save.md)
 - [Rotating and flipping](rotate.md)

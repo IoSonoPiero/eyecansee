@@ -28,8 +28,10 @@ pub enum Sequence {
     Animation(Vec<(Arc<ColorImage>, Duration)>),
     /// The pages of a TIFF.
     Pages(Vec<Arc<ColorImage>>),
-    /// More than one picture, too many to keep in memory: the first one only.
+    /// An animation too large to keep in memory: the first frame only.
     TooLarge,
+    /// A TIFF of too many pages, or too large to keep in memory: the first page only.
+    PagesTooLarge,
 }
 
 impl Sequence {
@@ -38,7 +40,7 @@ impl Sequence {
         match self {
             Sequence::Animation(f) => f.len(),
             Sequence::Pages(p) => p.len(),
-            Sequence::TooLarge => 0,
+            Sequence::TooLarge | Sequence::PagesTooLarge => 0,
         }
     }
 
@@ -46,7 +48,17 @@ impl Sequence {
         match self {
             Sequence::Animation(f) => f.get(at).map(|f| f.0.clone()),
             Sequence::Pages(p) => p.get(at).cloned(),
-            Sequence::TooLarge => None,
+            Sequence::TooLarge | Sequence::PagesTooLarge => None,
+        }
+    }
+
+    /// The note shown in place of the frames or pages (a Fluent id), when too large: an
+    /// animation is not played, a TIFF's pages are not turned.
+    pub fn too_large_note(&self) -> Option<&'static str> {
+        match self {
+            Sequence::TooLarge => Some("frames-too-large"),
+            Sequence::PagesTooLarge => Some("frames-pages-too-large"),
+            Sequence::Animation(_) | Sequence::Pages(_) => None,
         }
     }
 }
@@ -63,7 +75,7 @@ pub fn read(bytes: &[u8], name: &str) -> Option<Sequence> {
         _ => None,
     };
     match read? {
-        Ok(Sequence::TooLarge) => Some(Sequence::TooLarge),
+        Ok(s) if s.too_large_note().is_some() => Some(s),
         Ok(s) if s.len() < 2 => None,
         Ok(s) => Some(s),
         Err(e) => {
@@ -110,7 +122,7 @@ fn pages(bytes: &[u8], name: &str) -> Result<Sequence, String> {
         return Ok(Sequence::Pages(Vec::new()));
     }
     if offsets.len() > MAX_PAGES {
-        return Ok(Sequence::TooLarge);
+        return Ok(Sequence::PagesTooLarge);
     }
     // One copy of the file for all the pages, its header pointed at each in turn (audit 3.12).
     let mut page = bytes.to_vec();
@@ -123,7 +135,7 @@ fn pages(bytes: &[u8], name: &str) -> Result<Sequence, String> {
         let image = crate::decode::decode(&page, name)?;
         size += image.pixels.len() * 4;
         if size > MAX_BYTES {
-            return Ok(Sequence::TooLarge);
+            return Ok(Sequence::PagesTooLarge);
         }
         out.push(Arc::new(image));
     }
@@ -168,8 +180,27 @@ thread_local! {
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The pixels of a picture of the viewer (egui's, with the colour multiplied by the alpha) as an
+/// image: a frame or page shown, printed (#385) or copied (#430), or an image pasted in the editor.
+pub fn unmultiplied(frame: &ColorImage) -> image::RgbaImage {
+    let [w, h] = frame.size;
+    let raw = frame.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    image::RgbaImage::from_raw(w as u32, h as u32, raw).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
+    /// A frame of the viewer back to its own colours: half transparent red stays red.
+    #[test]
+    fn frame_pixels_unmultiplied() {
+        let frame = super::ColorImage::new([2, 1], vec![eframe::egui::Color32::from_rgba_unmultiplied(200, 0, 0, 128), eframe::egui::Color32::from_rgb(1, 2, 3)]);
+        let px = super::unmultiplied(&frame);
+        assert_eq!(px.dimensions(), (2, 1));
+        let red = px.get_pixel(0, 0);
+        assert!(red[0] >= 198 && red[1] == 0 && red[3] == 128, "{red:?}");
+        assert_eq!(px.get_pixel(1, 0).0, [1, 2, 3, 255]);
+    }
+
     use super::*;
     use image::{Delay, Frame, ImageEncoder, Rgba, RgbaImage};
 
@@ -276,7 +307,21 @@ mod tests {
         let bytes = tiff_pages(&[(1, 1, 10); 3000]);
         let read_dirs = page_offsets(&bytes).unwrap().len();
         assert!(read_dirs <= MAX_PAGES + 1, "{read_dirs} directories read");
-        assert!(matches!(read(&bytes, "many.tif"), Some(Sequence::TooLarge)));
+        assert!(matches!(read(&bytes, "many.tif"), Some(Sequence::PagesTooLarge)));
+    }
+
+    /// Piero, 2026-12-07: a TIFF too large says its pages are not turned, and only the first is
+    /// shown, as the guide says; an animation too large keeps its note about not being played.
+    #[test]
+    fn too_large_note_of_a_tiff_and_of_an_animation() {
+        let tiff = read(&tiff_pages(&[(1, 1, 10); MAX_PAGES + 1]), "many.tif").expect("a sequence");
+        assert_eq!(tiff.too_large_note(), Some("frames-pages-too-large"));
+        let n = MAX_BYTES / (2048 * 2048 * 4) + 1;
+        let big = (0..n).map(|i| Frame::from_parts(RgbaImage::from_pixel(2048, 2048, Rgba([i as u8, 0, 0, 255])), 0, 0, Delay::from_numer_denom_ms(100, 1)));
+        let gif = read(&gif(big.collect()), "big.gif").expect("a sequence");
+        assert_eq!(gif.too_large_note(), Some("frames-too-large"));
+        let pages = read(&tiff_pages(&[(4, 3, 10), (5, 2, 200)]), "scan.tif").expect("a sequence");
+        assert_eq!(pages.too_large_note(), None);
     }
 
     /// Audit 3.12: the ceiling on the pages turns down no TIFF of the test files (any file with a

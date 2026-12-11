@@ -235,6 +235,8 @@ impl App {
 
     /// The thumbnails of the destination, after asking about turns not saved in the viewer.
     pub(crate) fn open_folder_after_batch(&mut self, ctx: &egui::Context, address: String) {
+        // The destination the user chose: its share comes back if removed (R4 of 9/12).
+        self.choose_share(&address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(address.clone())) {
             return;
         }
@@ -271,7 +273,7 @@ mod tests {
         let i18n = I18n::new("en");
         let s = summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), "/p/converted".into());
         assert_eq!(s.title, "Convert");
-        assert_eq!(s.text, "**3 files** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nSize: 4.0 MB before, 1.0 MB after (25%).");
+        assert_eq!(s.text, "**3 files** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         assert_eq!(s.open.as_deref(), Some("/p/converted"));
         let failed = [("skip-not-picture", "a.txt".to_string())];
         let s = summary(&i18n, "batch-title", &outcome(&failed, 1, 5, 9), String::new());
@@ -282,9 +284,9 @@ mod tests {
         let s = summary(&i18n, "batch-title", &outcome(&[], 0, 0, 0), String::new());
         assert!(s.text.starts_with("No file was saved.\n\n"), "{}", s.text);
         // Nothing left out: Copy takes the text as it reads.
-        assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nSize: 4.0 MB before, 1.0 MB after (25%).");
+        assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         let it = summary(&I18n::new("it"), "batch-title", &outcome(&[], 2, 2, 2), String::new());
-        assert!(it.text.starts_with("**2 file** salvati in **\\/p\\/converted**.\n\nCi sono voluti 1 min 15 s.\nDimensione: 4,0 MB prima, 1,0 MB dopo (25%)."), "{}", it.text);
+        assert!(it.text.starts_with("**2 file** salvati in **\\/p\\/converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0\u{a0}MB prima, 1,0\u{a0}MB dopo (25%)."), "{}", it.text);
     }
 
     /// The files that do not decode, as Convert… leaves them out, in the order of their names: a
@@ -372,8 +374,8 @@ mod tests {
         let s = summary(&i18n, "batch-title", &outcome(&failed, 2, 18, 18), String::new());
         assert!(s.groups[0].items.len() > FOLD);
         let files: Vec<String> = (1..=15).map(|i| format!("- foto_{i}.heic")).collect();
-        let want = format!("\n\n15 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:\n{}\n\n1 file di un tipo su cui questo comando non lavora:\n- nota.txt", files.join("\n"));
-        assert!(s.copy.starts_with("2 file salvati in /p/converted.\n16 file lasciati fuori.\n\nCi sono voluti 1 min 15 s."), "{}", s.copy);
+        let want = format!("\n\n15 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:\n{}\n\n1 file di un tipo su cui questa voce non lavora:\n- nota.txt", files.join("\n"));
+        assert!(s.copy.starts_with("2 file salvati in /p/converted.\n16 file esclusi.\n\nCi sono voluti 1 min 15 s."), "{}", s.copy);
         assert!(s.copy.ends_with(&want), "{}", s.copy);
     }
 
@@ -391,7 +393,7 @@ mod tests {
         ];
         let g = groups(&i18n, &failed, false);
         let headings: Vec<_> = g.iter().map(|g| g.heading.as_str()).collect();
-        assert_eq!(headings, ["2 files of a kind this command does not work on:", "1 file already of this size, or smaller and not enlarged:", "1 error:", "1 file in a format EyeCanSee cannot write; choose another format:"]);
+        assert_eq!(headings, ["2 files of a kind this entry does not work on:", "1 file already of this size, or smaller and not enlarged:", "1 error:", "1 file in a format EyeCanSee cannot write; choose another format:"]);
         assert_eq!(g[0].items, ["a\\.txt", "c\\_d"]);
         // In each group in the order of the names, as the grid has them; Copy too.
         let mixed = [("skip-not-picture", "img10.txt".to_string()), (SKIP_SAME_SIZE, "z.jpg".to_string()), ("skip-folder", "Img2".to_string()), ("skip-not-picture", "a.txt".to_string()), crate::fault::not_opened("b.png", "cut"), crate::fault::not_opened("A.png", "cut")];
@@ -401,12 +403,12 @@ mod tests {
         assert_eq!(m[2].copied, ["Cannot open A\\.png \\(cut\\)", "Cannot open b\\.png \\(cut\\)"]);
         assert_eq!(g[2].items, ["e\\.png\\: broken"]);
         // A reason said on several lines stays one item of the list.
-        let trash = groups(&i18n, &[("error-trash-failed", "f.jpg: busy".to_string())], false);
-        assert!(!trash[0].items[0].contains('\n') && trash[0].items[0].contains("unchanged. (f"), "{:?}", trash[0].items);
+        let trash = groups(&i18n, &[("error-trash-failed", "PermissionDenied (permanent) at delete, context: { service: fs, path: f.jpg } => permission denied".to_string())], false);
+        assert!(!trash[0].items[0].contains('\n') && trash[0].items[0].contains("unchanged. (Access denied"), "{:?}", trash[0].items);
         assert_eq!(groups(&i18n, &failed[4..], true)[0].heading, "1 file in a format EyeCanSee cannot write; Resize > Custom… can save it in another one:");
         let large = [(SKIP_TOO_LARGE, "a.cr3".to_string()), (SKIP_TOO_LARGE, "b.tif".to_string())];
-        assert_eq!(groups(&i18n, &large, false)[0].heading, "2 pictures too large for the memory of this computer, left out:");
-        assert_eq!(groups(&I18n::new("it"), &large[..1], true)[0].heading, "1 immagine troppo grande per la memoria di questo computer, lasciata fuori:");
+        assert_eq!(groups(&i18n, &large, false)[0].heading, "2 images too large for the memory of this computer, left out:");
+        assert_eq!(groups(&I18n::new("it"), &large[..1], true)[0].heading, "1 immagine troppo grande per la memoria di questo computer, esclusa:");
         for (id, _) in failed.iter().chain(&[(SKIP_INSIDE, String::new()), (SKIP_VIDEO, String::new()), (SKIP_AUDIO, String::new()), (SKIP_NOT_AUTOCAD, String::new()), (SKIP_WOULD_LOSE, String::new()), (SKIP_TOO_LARGE, String::new())]) {
             for lang in ["en", "it"] {
                 let g = groups(&I18n::new(lang), &[(id, "x".into())], false);
@@ -432,9 +434,9 @@ mod tests {
             assert_eq!(summary(&i18n, "batch-title", &outcome(&failed, 2, 3, 3), String::new()).groups.len(), 1);
         }
         let one = summary(&I18n::new("en"), "batch-title", &Outcome { no_preview: &["v (2).mp4".into()], ..outcome(&[], 1, 1, 1) }, String::new());
-        assert_eq!(one.groups[0].heading, "1 copy saved without the camera preview, because it could not be written:");
+        assert_eq!(one.groups[0].heading, "1 copy saved without the preview made by the camera (its thumbnail will be a frame of the video):");
         let two = summary(&I18n::new("it"), "batch-title", &Outcome { no_preview: &["a.mp4".into(), "b.mp4".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!(two.groups[0].heading, "2 copie salvate senza le anteprime della videocamera, perché non è stato possibile scriverle:");
+        assert_eq!(two.groups[0].heading, "2 copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):");
     }
 
     /// Files saved without metadata too large for a JPEG (#217): a line after the files saved,
@@ -446,7 +448,7 @@ mod tests {
         let failed = [("skip-not-picture", "c.txt".to_string())];
         let s = summary(&i18n, "batch-title", &Outcome { left_out_meta: &thin, ..outcome(&failed, 2, 3, 3) }, String::new());
         assert!(s.text.starts_with("**2 files** saved in **\\/p\\/converted**.\n**2 files** saved without part of their metadata, because it is too large for a JPEG file.\n**1 file** left out."), "{}", s.text);
-        assert_eq!(s.groups[0].heading, "2 files saved without the metadata in brackets, because it is too large for a JPEG file:");
+        assert_eq!(s.groups[0].heading, "2 files saved without the metadata named in brackets, too large for a JPEG file:");
         assert_eq!(s.groups[0].items, ["a\\.tif \\(EXIF and XMP\\)", "b\\.png \\(EXIF\\)"]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { left_out_meta: &thin[..1], ..outcome(&[], 1, 1, 1) }, String::new());
         assert!(it.text.contains("**1 file** salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG."), "{}", it.text);

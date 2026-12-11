@@ -178,6 +178,13 @@ pub(crate) struct Harness {
     pub painted_clip: Vec<egui::Rect>,
     /// With `keep_painted`, every shape of the last frame, in the order painted, groups opened.
     pub shapes: Vec<egui::Shape>,
+    /// The rectangle each shape of `shapes` was clipped to.
+    pub shapes_clip: Vec<egui::Rect>,
+    /// The window's clock given to the next frames, in seconds (egui's `RawInput::time`); `None`:
+    /// egui's own, a sixtieth of a second more at each frame.
+    pub clock: Option<f64>,
+    /// The window not focused, another program's in front (egui's `RawInput::focused`).
+    pub away: bool,
 }
 
 /// The probe of HEIC stopped and waited for, as EyeCanSee does on the way out (`App::at_exit`): a
@@ -206,13 +213,13 @@ impl Harness {
         let ctx = egui::Context::default();
         let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new() }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
     pub fn frame(&mut self, events: Vec<egui::Event>) {
         let twice = events.iter().any(|e| matches!(e, egui::Event::Key { key, .. } if self.two_passes.contains(key)));
-        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), ..Default::default() };
+        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), time: self.clock, focused: !self.away, ..Default::default() };
         if self.full {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
         }
@@ -244,10 +251,12 @@ impl Harness {
             self.painted.clear();
             self.painted_clip.clear();
             self.shapes.clear();
-            flat(out.shapes.iter().map(|c| &c.shape), &mut self.shapes);
+            self.shapes_clip.clear();
             for c in &out.shapes {
                 painted(std::iter::once(&c.shape), &mut self.painted);
                 self.painted_clip.resize(self.painted.len(), c.clip_rect);
+                flat(std::iter::once(&c.shape), &mut self.shapes);
+                self.shapes_clip.resize(self.shapes.len(), c.clip_rect);
             }
         }
     }
@@ -325,6 +334,20 @@ impl Harness {
     /// A widget has the keyboard, as the button that opened a question inside a form.
     pub fn focus_somewhere(&mut self) {
         self.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("the button that opened it")));
+    }
+
+    /// A click of the left button at `at`, the pointer left there.
+    pub fn click(&mut self, at: egui::Pos2) {
+        self.click_with(at, egui::PointerButton::Primary);
+    }
+
+    /// A click of `button` at `at`, the pointer left there.
+    pub fn click_with(&mut self, at: egui::Pos2, button: egui::PointerButton) {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE };
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(Vec::new());
     }
 }
 

@@ -349,10 +349,10 @@ mod tests {
         assert_eq!([OFF, COLLADA, VRML, X3D, FBX, THREE_DS, GLTF].map(|l| l.max), [20_000_000; 7]);
         assert_eq!([AMF, IFC].map(|l| l.max), [5_000_000, 5_000_000]);
         let (en, it) = (I18n::new("en"), I18n::new("it"));
-        assert_eq!(en.load_error(&IFC.error()).lines().nth(1), Some("EyeCanSee does not open IFC files with more than 5 million triangles."));
-        assert_eq!(en.load_error(&THREE_DS.error()).lines().nth(1), Some("EyeCanSee does not open 3DS files with more than 20 million triangles, so that reading them does not fill the computer's memory."));
-        assert_eq!(it.load_error(&GLTF.error()).lines().nth(1), Some("EyeCanSee non apre i file glTF con più di 20 milioni di triangoli, perché la lettura non riempia la memoria del computer."));
-        assert_eq!(it.load_error(&COLLADA.error()).lines().nth(1), Some("EyeCanSee non apre i file Collada con più di 20 milioni di triangoli."));
+        assert_eq!(en.load_error(&IFC.error()).lines().nth(1), Some("EyeCanSee opens IFC files with up to 5 million triangles."));
+        assert_eq!(en.load_error(&THREE_DS.error()).lines().nth(1), Some("EyeCanSee opens 3DS files with up to 20 million triangles, so as not to fill the computer's memory."));
+        assert_eq!(it.load_error(&GLTF.error()).lines().nth(1), Some("EyeCanSee apre i file glTF fino a 20 milioni di triangoli, per non riempire la memoria del computer."));
+        assert_eq!(it.load_error(&COLLADA.error()).lines().nth(1), Some("EyeCanSee apre i file Collada fino a 20 milioni di triangoli."));
     }
 
     /// `n` + 2 corners of one face, `first` to `first` + 2 over and over: `n` triangles in a fan,
@@ -408,8 +408,8 @@ mod tests {
         }
         let e = refused(crate::model::parse(ply.as_bytes(), "a.ply")).unwrap();
         assert_eq!(e, "error-model-too-many-points\u{1}ply-text 2500000");
-        assert_eq!(I18n::new("en").load_error(&e), "The point cloud has more than 2.5 million points.\nEyeCanSee does not open text PLY files with more than 2.5 million points, so that reading them does not fill the computer's memory.");
-        assert_eq!(I18n::new("it").load_error(&e), "La nuvola di punti ha più di 2,5 milioni di punti.\nEyeCanSee non apre i file PLY in testo con più di 2,5 milioni di punti, perché la lettura non riempia la memoria del computer.");
+        assert_eq!(I18n::new("en").load_error(&e), "The point cloud has more than 2.5 million points.\nEyeCanSee opens text PLY files with up to 2.5 million points, so as not to fill the computer's memory.");
+        assert_eq!(I18n::new("it").load_error(&e), "La nuvola di punti ha più di 2,5 milioni di punti.\nEyeCanSee apre i file PLY in testo fino a 2,5 milioni di punti, per non riempire la memoria del computer.");
         assert_eq!(I18n::new("en").brief_load(&e).as_deref(), Some("more than 2.5 million points"));
         assert_eq!(I18n::new("it").brief_load(&e).as_deref(), Some("più di 2,5 milioni di punti"));
     }
@@ -426,8 +426,8 @@ mod tests {
         }
         let e = refused(crate::model::parse(stl.as_bytes(), "a.stl")).unwrap();
         assert_eq!(e, "error-model-too-many-triangles\u{1}stl-text 10000000");
-        assert_eq!(I18n::new("en").load_error(&e).lines().nth(1), Some("EyeCanSee does not open text STL files with more than 10 million triangles, so that reading them does not fill the computer's memory."));
-        assert_eq!(I18n::new("it").load_error(&e).lines().nth(1), Some("EyeCanSee non apre i file STL in testo con più di 10 milioni di triangoli, perché la lettura non riempia la memoria del computer."));
+        assert_eq!(I18n::new("en").load_error(&e).lines().nth(1), Some("EyeCanSee opens text STL files with up to 10 million triangles, so as not to fill the computer's memory."));
+        assert_eq!(I18n::new("it").load_error(&e).lines().nth(1), Some("EyeCanSee apre i file STL in testo fino a 10 milioni di triangoli, per non riempire la memoria del computer."));
     }
 
     /// The formats not named by D1, measured (22/11/2026), at 20 million (Piero, 22/11/2026):
@@ -440,7 +440,7 @@ mod tests {
         let x3d = format!(r#"<X3D><Scene><Shape><Extrusion crossSection="{section}" spine="{spine}"/></Shape></Scene></X3D>"#);
         let e = refused(crate::model::parse(x3d.as_bytes(), "a.x3d")).unwrap();
         assert_eq!(e, "error-model-too-many-triangles\u{1}x3d 20000000");
-        assert_eq!(I18n::new("en").load_error(&e).lines().nth(1), Some("EyeCanSee does not open X3D files with more than 20 million triangles."));
+        assert_eq!(I18n::new("en").load_error(&e).lines().nth(1), Some("EyeCanSee opens X3D files with up to 20 million triangles."));
     }
 
     /// The formats read whole before their cap is met name the format, without the why: the
@@ -457,15 +457,15 @@ mod tests {
             ("fbx", 20, "FBX files", "i file FBX"),
             ("ifc", 5, "IFC files", "i file IFC"),
         ] {
-            assert_eq!(line(&en, format, max * 1_000_000), format!("EyeCanSee does not open {english} with more than {max} million triangles."));
-            assert_eq!(line(&it, format, max * 1_000_000), format!("EyeCanSee non apre {italian} con più di {max} milioni di triangoli."));
+            assert_eq!(line(&en, format, max * 1_000_000), format!("EyeCanSee opens {english} with up to {max} million triangles."));
+            assert_eq!(line(&it, format, max * 1_000_000), format!("EyeCanSee apre {italian} fino a {max} milioni di triangoli."));
         }
         // AMF, counted before it is read (Piero, 22/11/2026), 3DS, read part by part, and glTF
         // and GLB, counted from their accessors (T5): the why.
-        assert_eq!(line(&en, "glb", 20_000_000), "EyeCanSee does not open GLB files with more than 20 million triangles, so that reading them does not fill the computer's memory.");
-        assert_eq!(line(&en, "amf", 5_000_000), "EyeCanSee does not open AMF files with more than 5 million triangles, so that reading them does not fill the computer's memory.");
-        assert_eq!(line(&it, "amf", 5_000_000), "EyeCanSee non apre i file AMF con più di 5 milioni di triangoli, perché la lettura non riempia la memoria del computer.");
-        assert_eq!(line(&en, "three-ds", 20_000_000), "EyeCanSee does not open 3DS files with more than 20 million triangles, so that reading them does not fill the computer's memory.");
+        assert_eq!(line(&en, "glb", 20_000_000), "EyeCanSee opens GLB files with up to 20 million triangles, so as not to fill the computer's memory.");
+        assert_eq!(line(&en, "amf", 5_000_000), "EyeCanSee opens AMF files with up to 5 million triangles, so as not to fill the computer's memory.");
+        assert_eq!(line(&it, "amf", 5_000_000), "EyeCanSee apre i file AMF fino a 5 milioni di triangoli, per non riempire la memoria del computer.");
+        assert_eq!(line(&en, "three-ds", 20_000_000), "EyeCanSee opens 3DS files with up to 20 million triangles, so as not to fill the computer's memory.");
     }
 
     /// An AMF of one triangle more than 5 million (Piero, 22/11/2026) is refused by the count
@@ -489,7 +489,7 @@ mod tests {
     fn said_where_the_model_does_not_open_d1() {
         let e = OBJ.error();
         let en = I18n::new("en");
-        let said = "The model has more than 10 million triangles.\nEyeCanSee does not open OBJ files with more than 10 million triangles, so that reading them does not fill the computer's memory.";
+        let said = "The model has more than 10 million triangles.\nEyeCanSee opens OBJ files with up to 10 million triangles, so as not to fill the computer's memory.";
         assert_eq!(en.load_error(&e), said);
         assert_eq!(en.cannot_load("a.obj", &e), format!("Cannot open a.obj\n{said}"));
         assert_eq!(en.brief_load(&e).as_deref(), Some("more than 10 million triangles"));
@@ -502,15 +502,15 @@ mod tests {
         let (id, detail) = e.split_once('\u{1}').unwrap();
         assert_eq!(en.error_md(id, detail), crate::save_dialogs::md(said));
         let it = I18n::new("it");
-        assert_eq!(it.load_error(&PLY_TEXT.error()), "Il modello ha più di 10 milioni di triangoli.\nEyeCanSee non apre i file PLY in testo con più di 10 milioni di triangoli, perché la lettura non riempia la memoria del computer.");
-        assert_eq!(it.load_error(&OTHER.error()), "Il modello ha più di 5 milioni di triangoli.\nEyeCanSee non apre i modelli 3D con più di 5 milioni di triangoli.");
+        assert_eq!(it.load_error(&PLY_TEXT.error()), "Il modello ha più di 10 milioni di triangoli.\nEyeCanSee apre i file PLY in testo fino a 10 milioni di triangoli, per non riempire la memoria del computer.");
+        assert_eq!(it.load_error(&OTHER.error()), "Il modello ha più di 5 milioni di triangoli.\nEyeCanSee apre i modelli 3D fino a 5 milioni di triangoli.");
         assert_eq!(it.brief_load(&STL.error()).as_deref(), Some("più di 20 milioni di triangoli"));
         // The formats read whole before the cap is met (AMF, Collada, X3D…): without the why, which
         // would be true only in part (Piero, 22/11/2026).
-        assert_eq!(en.load_error(&OTHER.error()), "The model has more than 5 million triangles.\nEyeCanSee does not open 3D models with more than 5 million triangles.");
-        assert_eq!(en.load_error(&PLY_TEXT.error()).lines().nth(1), Some("EyeCanSee does not open text PLY files with more than 10 million triangles, so that reading them does not fill the computer's memory."));
+        assert_eq!(en.load_error(&OTHER.error()), "The model has more than 5 million triangles.\nEyeCanSee opens 3D models with up to 5 million triangles.");
+        assert_eq!(en.load_error(&PLY_TEXT.error()).lines().nth(1), Some("EyeCanSee opens text PLY files with up to 10 million triangles, so as not to fill the computer's memory."));
         assert_eq!(en.brief_load(&OTHER.error()).as_deref(), Some("more than 5 million triangles"));
-        assert_eq!(en.load_error(&GLB.error()).lines().nth(1), Some("EyeCanSee does not open GLB files with more than 20 million triangles, so that reading them does not fill the computer's memory."));
+        assert_eq!(en.load_error(&GLB.error()).lines().nth(1), Some("EyeCanSee opens GLB files with up to 20 million triangles, so as not to fill the computer's memory."));
     }
 
     /// The rarer refusals of a model or a drawing too large are said in the language of the
@@ -643,7 +643,7 @@ mod tests {
         assert_eq!(OBJ.check(OBJ.max + 1), Err(OBJ.error()));
         assert_eq!(PLY_BINARY.check_points(12_500_000), Ok(()));
         assert_eq!(PLY_BINARY.check_points(12_500_001), Err("error-model-too-many-points\u{1}ply-binary 12500000".into()));
-        assert_eq!(I18n::new("it").load_error(&PLY_BINARY.check_points(12_500_001).unwrap_err()).lines().nth(1), Some("EyeCanSee non apre i file PLY binari con più di 12,5 milioni di punti, perché la lettura non riempia la memoria del computer."));
+        assert_eq!(I18n::new("it").load_error(&PLY_BINARY.check_points(12_500_001).unwrap_err()).lines().nth(1), Some("EyeCanSee apre i file PLY binari fino a 12,5 milioni di punti, per non riempire la memoria del computer."));
     }
 
     /// D1, for the formats without a cap of their own: the model in `EYECANSEE_PROBE` read as the

@@ -20,7 +20,7 @@ Con più file selezionati, Invio apre il primo, e il visore si muove solo tra qu
 | ←, Backspace, Pag↑ | Foto precedente |
 | Inizio, Fine | Prima, ultima foto |
 
-Le stesse voci sono nel menu **Visualizza** (Avanti, Indietro, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
+Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
 
 ## Immagini molto grandi
 
@@ -52,7 +52,7 @@ Un panorama più grande di 8192 pixel si vede ridotto a 8192 (vedi Immagini molt
 
 ## Ingrandire
 
-- La **rotellina del mouse** ingrandisce e rimpicciolisce attorno al puntatore; **+** e **−** attorno al centro della finestra. Sul touchpad, avvicina o allontana due dita.
+- La **rotellina del mouse** ingrandisce e rimpicciolisce attorno al puntatore (come impostato nelle [Opzioni](options.md), e sempre con **Ctrl**); **+** e **−** attorno al centro della finestra.
 - **0** adatta di nuovo la foto alla finestra; **1** la mostra al 100%, un pixel della foto per ogni pixel dello schermo. Le percentuali contano i pixel del file, anche per una foto molto grande mostrata ridotta e per un disegno SVG (alla grandezza che dichiara).
 - A destra nella barra di stato, accanto a **Tasti**: ![Riduci](icon://zoom-out) e ![Ingrandisci](icon://zoom-in) fanno come **−** e **+**; fai clic sulla percentuale e scrivine un'altra (per esempio **37** e **Invio**; **Esc** la lascia com'era), oppure trascina il cursore accanto: le sue tacche stanno su zoom tondi (10%, 25%, 50%, 100%, 200%…), e più è a sinistra, più la foto è piccola.
 - Trascina una foto ingrandita per spostarla.
@@ -60,11 +60,15 @@ Un panorama più grande di 8192 pixel si vede ridotto a 8192 (vedi Immagini molt
 
 Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza vera, senza ingrandirla. Puoi rimpicciolirla sotto la misura adattata, fino all'1% (un panorama lungo si ferma quando il lato corto è di 16 pixel sullo schermo): rimpicciolendo, la rotellina e **−** si fermano una volta sulla misura adattata, poi proseguono; più piccola della finestra, la foto resta al centro. Un disegno SVG si ingrandisce fino a riempire la finestra, anche quando è più piccolo. Un disegno CAD non si vede mai più piccolo della misura adattata alla finestra. L'ingrandimento massimo (2000% come valore predefinito) si regola nelle [Opzioni](options.md); per un disegno SVG più piccolo di 2048 pixel si conta sui 2048 pixel a cui viene disegnato, quindi la sua percentuale può salire molto di più. Nelle Opzioni puoi anche far cambiare foto alla rotellina invece di ingrandire: allora **Ctrl** e la rotellina ingrandiscono comunque. La foto successiva parte di nuovo adattata.
 
+## Copiare l'immagine
+
+**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menù del tasto destro) mette negli appunti l'immagine intera, alla sua dimensione e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
+
 ## La barra di stato del visore
 
 In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
 
-Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD) e quelli per passare a un altro file e per uscire; con una finestra aperta sopra (un lavoro in corso, la guida, le Opzioni), anche i tasti di quella finestra, in cima sotto **Adesso**, e sotto quelli del visore, con il nome di ciò a cui servono come titolo (**Immagine**, **Video**, **Modello 3D**…). I tasti dei file (copia, rinomina, elimina…) funzionano anche nel visore e sono in [Scorciatoie da tastiera](keyboard.md). L'elenco resta finché il mouse sta sul pulsante, o finché non ci fai clic di nuovo.
+Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD) e quelli per passare a un altro file e per uscire, divisi in gruppi con un titolo (**Zoom e spostare**, **Altri file**, **Vista e uscire**…); con una finestra aperta sopra (un lavoro in corso, la guida, le Opzioni), anche i tasti di quella finestra, in cima sotto **Adesso**, dove vanno anche i tasti della Misura quando è accesa. I tasti dei file (copia, rinomina, elimina…) funzionano anche nel visore e sono in [Scorciatoie da tastiera](keyboard.md). L'elenco resta finché il mouse sta sul pulsante, o finché non ci fai clic di nuovo.
 
 ## La barra strumenti nel visore
 

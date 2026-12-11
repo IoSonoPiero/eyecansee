@@ -30,9 +30,12 @@ mod busy;
 mod cache;
 mod events;
 mod left;
+mod paced;
 #[cfg(test)]
 mod probe;
 mod refused;
+#[cfg(test)]
+mod sd_live;
 mod storages;
 pub(crate) mod turn;
 mod undo;
@@ -68,9 +71,6 @@ pub struct Phone {
     complete: Arc<Mutex<HashSet<String>>>,
     /// When each folder of `complete` was read, and how long its listing took (`whole.rs`).
     read_at: Mutex<HashMap<String, (std::time::Instant, std::time::Duration)>>,
-    /// The phone tells no changes now (`whole.rs`): it announces no events, its events task ended,
-    /// or they stay off (`Quiet::stay`).
-    untold: Arc<AtomicBool>,
     /// Objects added on the phone, told by their events, not known yet as ours (`events::settle`).
     added: events::Added,
     /// One request at a time, in order of arrival. mtp-rs serialises too, but its lock lets the
@@ -218,7 +218,6 @@ impl Phone {
             _events: Mutex::new(None),
             complete: Arc::default(),
             read_at: Mutex::default(),
-            untold: Arc::default(),
             added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
             downloads: tokio::sync::Mutex::const_new(()),
@@ -283,7 +282,7 @@ impl Phone {
                 if storages.is_empty() {
                     return Err(("error-no-storage", self.serial.clone()));
                 }
-                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone(), untold: self.untold.clone() };
+                let watch = events::Watch { serial: self.serial.clone(), device: device.clone(), handles: self.handles.clone(), complete: self.complete.clone(), own: self.own.clone(), added: self.added.clone() };
                 *self._events.lock().unwrap() = Some(events::start(watch));
                 Ok::<_, Error>((device, storages))
             })
@@ -764,23 +763,16 @@ impl Phone {
         let (storage, parent) = self.locate(&source::parent(path)).await?;
         // mtp-rs takes each chunk as the phone takes the one before (back pressure).
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
-        // Marked as soon as it exists: its ObjectAdded event may come at once.
-        let upload = async {
-            let mut info = NewObjectInfo::file(source::name(path), size);
-            info.modified = modified.and_then(wire_date);
-            let r = storage.upload(parent, info, data).await;
-            if let Some(h) = r.as_ref().ok().copied().or(r.as_ref().err().and_then(|e| e.partial)) {
-                self.own.mark(h);
-            }
-            r
-        };
-        let _deaf = (size >= LONG_COPY).then(|| turn::Deaf::start(&self.serial, path));
-        match self.queued("upload", path, upload).await {
+        let mut info = NewObjectInfo::file(source::name(path), size);
+        info.modified = modified.and_then(wire_date);
+        // The date first, in windows when that keeps it; the phone's turn held only while a
+        // transfer is in flight (`paced`).
+        match self.send_paced(&storage, parent, info, path, data, paced::PACING).await {
             Ok(h) => {
                 self.handles.lock().unwrap().insert(path.to_string(), h);
                 Ok(())
             }
-            Err(e) => Err(self.not_uploaded(&storage, path, e).await),
+            Err((cause, partial)) => Err(self.not_uploaded(&storage, path, cause, partial).await),
         }
     }
 

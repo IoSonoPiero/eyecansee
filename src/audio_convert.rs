@@ -68,7 +68,9 @@ fn quality_args(encoder: &str, q: Quality) -> Vec<String> {
 /// copied as it is when `cover` and the format holds one.
 pub fn args(s: Sound, (input, output): (&str, &str), cover: bool) -> Vec<String> {
     let f = &FORMATS[s.format];
-    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i", input, "-map", "0:a:0"].map(String::from).to_vec();
+    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"].map(String::from).to_vec();
+    a.extend(crate::ffmpeg::input(input));
+    a.extend(["-map", "0:a:0"].map(String::from));
     if cover && f.cover {
         // `v`, not `V`: the attached picture is the only "video" of an audio file.
         a.extend(["-map", "0:v:0?", "-c:v", "copy", "-disposition:v:0", "attached_pic"].map(String::from));
@@ -126,7 +128,7 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
 /// `ffmpeg -i` of a file: its streams and tags, as FFmpeg prints them.
 #[cfg(test)]
 fn described(program: &std::path::Path, file: &std::path::Path) -> String {
-    let out = crate::ffmpeg::command(program).args(["-hide_banner", "-i"]).arg(file).output().map(|o| String::from_utf8_lossy(&o.stderr).into_owned());
+    let out = crate::ffmpeg::describe(program, file).output().map(|o| String::from_utf8_lossy(&o.stderr).into_owned());
     out.unwrap_or_default()
 }
 

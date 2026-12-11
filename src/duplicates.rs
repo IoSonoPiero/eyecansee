@@ -183,7 +183,8 @@ async fn head_hash(op: &Store, f: &File, p: &Progress) -> Result<Vec<u8>, Error>
     let len = f.size.min(HEAD);
     let bytes = if len == 0 { Vec::new() } else { op.read_range(&f.path, 0, len).await? };
     if bytes.len() as u64 != len {
-        return Err(("error-detail", format!("{}: {} bytes read of {len}", f.path, bytes.len())));
+        log!("duplicates: {} bytes read of {len} from {:?}", bytes.len(), f.path);
+        return Err((crate::fault::FILE_SHRANK, format!("{}\u{1}", crate::source::name(&f.path))));
     }
     p.read.fetch_add(len, Ordering::Relaxed);
     Ok(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().to_vec())
@@ -203,7 +204,7 @@ async fn whole_hash(op: &Store, f: &File, p: &Progress) -> Result<Vec<u8>, Error
     let sent = op.send_chunks(&f.path, f.size, tx, &p.read, &p.cancel).await;
     let hash = hashing.await.map_err(|e| ("error-detail", e.to_string()))?;
     sent?;
-    hash.ok_or_else(|| ("error-detail", format!("{}: not read to the end", f.path)))
+    hash.ok_or_else(|| (crate::fault::FILE_SHRANK, format!("{}\u{1}", crate::source::name(&f.path))))
 }
 
 /// Every image of `dir`, and below it with `sub` (trash folders and hidden folders stay out,

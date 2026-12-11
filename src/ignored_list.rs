@@ -1,5 +1,6 @@
-//! Tests only: every test left out of `cargo test` (`#[ignore]`) is named in
-//! `tools/ignored-tests.md`, which says which of them run before each release (audit P.6).
+//! Tests only: every test left out of `cargo test` (`#[ignore]`), EyeCanSee's and the PDF
+//! engine's (`pdf-engine/`, audit 8/12 G.7), is named in `tools/ignored-tests.md`, which says
+//! which of them run before each release (audit P.6).
 //! Those ignored on one system only (`cfg_attr(windows, ignore = …)`) are not counted.
 
 use std::path::Path;
@@ -34,6 +35,7 @@ fn every_ignored_test_is_listed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut ignored = Vec::new();
     ignored_in(&root.join("src"), &mut ignored);
+    ignored_in(&root.join("pdf-engine/src"), &mut ignored);
     let list = listed(&std::fs::read_to_string(root.join("tools/ignored-tests.md")).unwrap());
     let missing: Vec<_> = ignored.iter().filter(|n| !list.contains(n)).collect();
     assert!(missing.is_empty(), "ignored tests not in tools/ignored-tests.md: {missing:?}");

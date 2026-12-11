@@ -9,7 +9,7 @@ libde265, dav1d and ImageMagick are built at the same version for the AppImage
 (.github/actions/windows-deps) and that of the ImageMagick component for Windows (src/component.rs,
 MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-36-1"). OCCT, the CAD engine, is built from the same archive on Linux and
 Windows. Each file writes its own version and SHA-256: nothing else kept them the same (audit 7.14).
-Run by check.yml at every push.
+Run by ci.yml at every push.
 """
 import pathlib
 import re

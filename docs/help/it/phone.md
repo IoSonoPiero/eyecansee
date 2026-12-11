@@ -55,7 +55,7 @@ Una copia dentro una memoria del telefono (da una cartella della memoria interna
 
 - Su GNOME e KDE, aprire il telefono in EyeCanSee lo toglie al file manager. Per rivederlo lì, chiudi EyeCanSee e fai clic sul telefono nel file manager, oppure scollegalo e ricollegalo.
 - Una foto del telefono aperta dal file manager (doppio clic nell'app File di GNOME) si apre anch'essa con il collegamento diretto, e la barra di stato lo dice.
-- Su KDE EyeCanSee chiede prima: per prendere il telefono deve chiudere il servizio kiod di KDE, e così si perdono anche le password delle cartelle di rete aperte in Dolphin. **Annulla** lascia il telefono a KDE; **F5** chiede di nuovo.
+- Su KDE EyeCanSee chiede prima: per prendere il telefono deve chiudere il servizio kiod di KDE, e così si perdono anche le password delle cartelle di rete aperte in Dolphin. **Libera il telefono** chiude quel servizio e apre il telefono; **Annulla** lascia il telefono a KDE; **F5** chiede di nuovo.
 - **Flatpak su KDE**: il telefono può restare tenuto da kiod anche dopo aver chiuso Dolphin. EyeCanSee propone **Libera il telefono**: chiudi Dolphin e premilo. Quando EyeCanSee lascia il telefono (alla chiusura, o andando in un'altra cartella), KDE lo rivede.
 
 ## Windows
@@ -66,7 +66,7 @@ Una copia dentro una memoria del telefono (da una cartella della memoria interna
 
 ## Da sapere
 
-- Scollegando il telefono mentre una sua cartella è aperta si apre la cartella home, e la barra di stato dice quale dispositivo è stato scollegato (vedi [Dischi e chiavette](devices.md)).
+- Se stacchi il telefono, o il telefono dà un errore, mentre sei in una sua cartella, si apre la cartella home e la barra dice che il telefono non si raggiunge (vedi [Dischi e chiavette](devices.md)).
 - Eliminare su un telefono sposta il file in una cartella nascosta `.EyeCanSee-trash` accanto al file, a meno che tu non abbia scelto altro nelle opzioni (vedi [Eliminare e cestino](delete.md)).
 - Un telefono accetta nomi di file lunghi al massimo 254 caratteri (un'emoji conta per due): un nome più lungo viene rifiutato, e non viene copiato niente.
 - Su un telefono i video ricevono la miniatura dopo le foto, perché per farla un video spesso va letto tutto.

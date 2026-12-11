@@ -48,6 +48,11 @@ impl App {
             }
         }
         self.receive(ctx);
+        self.poll_opening(ctx);
+        self.give_up_waiting(ctx);
+        self.watch_place(ctx);
+        self.poll_bookmark_check(ctx);
+        self.give_up_deleting(ctx);
         self.end_turn_saved_as();
         self.open_held(ctx);
         self.phone_events(ctx);
@@ -57,6 +62,7 @@ impl App {
         self.video_note_left();
         self.retry(ctx);
         self.reread_changed(ctx);
+        self.reread_network(ctx);
         // F1 everywhere, also over the pages, the dialogs and in a field: the guide on the page of
         // what is in front (`help_spot`).
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
@@ -81,6 +87,11 @@ impl App {
             if self.viewing.is_some() {
                 self.viewer_keys(ctx);
             }
+        }
+        // Ctrl+P in the editor, which has no File menu: why it does not print there (#385).
+        #[cfg(feature = "print")]
+        if self.editor.is_some() && !self.asking() && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
+            self.ask_print(ctx);
         }
         if let Some(current) = self.viewing {
             self.prefetch_full(current);
@@ -133,6 +144,9 @@ impl App {
                     // The keys of the viewer: listed while the button is pointed at, or until it is
                     // clicked again.
                     let ([keys, layers, copy], zoom_asked) = status.inner;
+                    // The arrows and the field of a PDF's page in the bar.
+                    #[cfg(feature = "pdf")]
+                    self.pdf_page_asked(ctx);
                     if zoom_asked.is_some() {
                         self.zoom_bar.ask = zoom_asked;
                     }
@@ -141,19 +155,24 @@ impl App {
                         self.copy_measure(ctx);
                     }
                     if layers.is_some_and(|b| b.clicked()) {
-                        self.model.cad.panel = !self.model.cad.panel;
+                        self.layers_clicked();
                     }
                     if let (Some(button), Some(id)) = (keys, self.keys_hint(current)) {
                         if button.clicked() {
                             self.keys_open = !self.keys_open;
                         }
                         if self.keys_open || button.hovered() {
-                            self.keys_window(ctx, &[id], status.response.rect.top());
+                            self.keys_window(ctx, crate::keys_list::viewer_lists(id), status.response.rect.top());
                         }
                     }
                     if self.cad_layers_shown() {
                         self.cad_layers_panel(ui);
                     }
+                    // A PDF's thumbnails at the left of its pages (PDF36), its panels at the right.
+                    #[cfg(feature = "pdf")]
+                    self.pdf_strip(ui);
+                    #[cfg(feature = "pdf")]
+                    self.pdf_panels(ui);
                     egui::CentralPanel::default()
                         .frame(egui::Frame::central_panel(ui.style()).fill(Color32::from_gray(18)))
                         .show(ui, |ui| self.viewer(ui, current));
@@ -253,7 +272,7 @@ impl App {
         self.options_window(ctx);
         self.tip_window(ctx);
         self.first_start_window(ctx);
-        if let Some(a) = self.act.take() {
+        if let Some(a) = self.act.take().filter(|a| !self.refused_hidden(a)) {
             self.run(ctx, a);
         }
         self.duplicates_window(ctx);
@@ -264,16 +283,21 @@ impl App {
         self.save_big_window(ctx);
         self.ffmpeg_window(ctx);
         self.batch_turn_window(ctx);
+        self.rewritten_servers_notice();
         self.notice_window(ctx);
         self.batch_summary_window(ctx);
         self.jobs_report_window(ctx);
         self.kept_window(ctx);
         self.kiod_window(ctx);
+        #[cfg(feature = "print")]
+        self.print_window(ctx);
         self.host_window(ctx);
         self.address_window(ctx);
         self.server_manager_window(ctx);
         self.bookmarks_window(ctx);
         self.unlock_window(ctx);
+        #[cfg(feature = "pdf")]
+        self.pdf_password_window(ctx);
         self.paste_window(ctx);
         self.transfer_window(ctx);
         self.undo_files_window(ctx);

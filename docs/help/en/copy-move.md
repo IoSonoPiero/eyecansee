@@ -9,7 +9,7 @@ Copies or moves files and folders, with everything inside them, to another folde
 3. Open the folder where they should go: on this computer, a disk, a phone or a server (see [Folders and the side panel](folders.md)).
 4. Press **Ctrl + V**, or click ![Paste](icon://clipboard-paste), or choose **Edit > Paste**. When it ends, what was pasted is selected in the folder (the last item, if there are several).
 
-To paste straight into a folder without opening it, right-click it (in the grid or in the tree) and choose **Paste into this folder**. In the viewer, **Ctrl + C** and **Ctrl + X** take the image shown. **Ctrl + V** and **Edit > Paste** do nothing there: go back to the grid to paste.
+To paste straight into a folder without opening it, right-click it (in the grid or in the tree) and choose **Paste into this folder**. In the viewer, **Ctrl + C** copies the image to the clipboard, for another program (see [The viewer](viewer.md)); to copy the file shown use **Edit > Copy file**, and **Ctrl + X** cuts it. **Ctrl + V** and **Edit > Paste** do nothing there: go back to the grid to paste.
 
 ## Dragging onto a folder
 
@@ -23,17 +23,17 @@ You can also drag the selected files and folders with the mouse and let go of th
 - Hold the drag on a closed folder of the tree for a moment and it opens, so you can reach a folder inside it. Near the top or bottom edge the grid and the tree scroll by themselves.
 - **Esc**, or letting go anywhere else, cancels the drag.
 - Then it goes as with **Ctrl + V**: the same questions when a name is already there, the same box at the bottom right, the same message at the end. What you copied or cut with **Ctrl + C** or **Ctrl + X** stays ready to paste.
-- A folder cannot take items while another copy, or an undo (**Ctrl + Z**), is under way: wait for it to end. Nothing can be dropped on a trash, on a phone's own name (the list of its storage areas), or on a folder being dragged.
+- A folder cannot take items while another copy, or an undo (**Ctrl + Z**), is in progress: wait for it to end. Nothing can be dropped on a trash, on a phone's own name (the list of its storage areas), or on a folder being dragged.
 
 ## Dragging to other programs
 
-On Linux with Wayland you can also drag files and folders out of the EyeCanSee window into another program, for example the file manager, an image viewer or a browser.
+On Windows and on Linux with Wayland you can also drag files and folders out of the EyeCanSee window into another program, for example the file manager, an image viewer or a browser.
 
 - Start the drag on a thumbnail or on its name, as above, and move out of the window while holding the button: from there the other program takes over. Let go over it.
 - The other program always gets a **copy**: the originals stay where they are, even when you let go on a folder of the file manager on the same disk.
 - Only files and folders on the computer can go out: those on its disks, and those of a network folder opened through the file manager. From a phone or a server, the label beside the pointer and the status bar tell you: copy them to the computer first, then drag them from there.
-- If you bring the drag back over the EyeCanSee window, it becomes an EyeCanSee drag again: let go on a folder to move or copy there, as above, or leave the window again for another program. **Ctrl** and **Shift** count when you let go; until then the label shows what happens without keys.
-- On X11 and on Windows dragging works inside EyeCanSee only. Nothing can be dragged into EyeCanSee from other programs.
+- On Wayland, if you bring the drag back over the EyeCanSee window, it becomes an EyeCanSee drag again: let go on a folder to move or copy there, as above, or leave the window again for another program. **Ctrl** and **Shift** count when you let go; until then the label shows what happens without keys. On Windows it stays the other programs' drag: letting go over EyeCanSee does nothing.
+- On X11 dragging works inside EyeCanSee only. Nothing can be dragged into EyeCanSee from other programs.
 
 ## What you see
 
@@ -46,9 +46,9 @@ On Linux with Wayland you can also drag files and folders out of the EyeCanSee w
 
 ## Correcting the copy
 
-- You copied a file by mistake: right-click that file, **Take this file out of the copy** (**out of the cut** if you cut it; on a folder **Take this folder out of the copy**). It takes out only that one, even if the others are still selected. The others stay ready to paste.
-- To take out several at once: select them (click the first, **Ctrl + click** the others), right-click one of them, **Take the 5 selected out of the copy** (the item says how many). There is also **Edit > Take the selected out of the copy**, or **Ctrl + Shift + C** in the grid: it takes out the selected files that have the badge, and does nothing when none of them has it.
-- To drop it all: the ![Close](icon://x) in the status bar, **Esc** in the grid, or **Edit > Take everything out of the copy**. If the box of the letters or the filter is open, **Esc** closes that first.
+- You copied a file by mistake: right-click that file, **Don't copy this file any more** (**Don't cut this file any more** if you cut it; on a folder **Don't copy this folder any more**). It takes out only that one, even if the others are still selected. The others stay ready to paste.
+- To take out several at once: select them (click the first, **Ctrl + click** the others), right-click one of them, **Don't copy the 5 selected any more** (the item says how many). There is also **Edit > Don't copy the selected any more**, or **Ctrl + Shift + C** in the grid: it takes out the selected files that have the badge, and does nothing when none of them has it.
+- To drop it all: the ![Close](icon://x) in the status bar, **Esc** in the grid, or **Edit > Don't copy anything any more**. If the box of the letters or the filter is open, **Esc** closes that first.
 - With the pointer on the text in the status bar you see which folder the files come from. A file is taken out on its own in its folder, where its badge shows.
 - Taking files out of the copy does not touch them: they stay where they are. The files left go on the clipboard in place of the ones before, so **Ctrl + V** pastes exactly the files with the badge.
 - When you take everything out, EyeCanSee also empties the clipboard, so the file manager does not paste those files either; if you have copied something else in another program meanwhile, the clipboard stays as it was.
@@ -64,7 +64,7 @@ If an item with the same name is already in the destination, EyeCanSee asks what
 
 On Windows, on FAT and exFAT disks, on phones and on an SFTP server that ignores capitals, a name that differs only in capitals ("IMG_001.JPG" and "img_001.jpg") is the same name, and EyeCanSee asks; **Replace** keeps the name already there. Elsewhere the two are different names, but **Keep both** never gives a name that differs only in capitals from one already there.
 
-With several such items, tick **Do the same for all the other items with a name already there** to answer once.
+With several such items, tick **Do the same for all the other names already there** to answer once.
 
 On Linux, in a folder opened through the file manager's connection (gvfs, for example a network folder opened from the Files app, or a phone when the direct connection fails, see [Android phones](phone.md)), **Replace** and **Merge** are not offered, and the window says why: there replacing a file can lose the original. Choose **Keep both** or **Skip**; a move there also keeps both.
 

@@ -2,7 +2,7 @@
 //! it (from the cache when there, otherwise made from the file: videos of slow disks two at a
 //! time, after the pictures), and the upkeep of the cache. Split from `loader.rs` on 2026-11-01.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -24,14 +24,31 @@ pub(crate) struct ThumbQueue {
     /// The files of the folder of this generation, copied once for all the queues of it: each
     /// row scrolled copied the file of nearly every one (audit 1.9).
     pub(crate) files: Arc<Vec<File>>,
-    /// Items taken from `items` so far: the position of each one in the queue.
+    /// Items taken so far in this generation: the number of each one, in the order taken. Not
+    /// counted from 0 again when the queue is rewritten: a video taken from the queue before
+    /// still goes to `slow` with its number (audit of 9/12: it took another one's place there,
+    /// which was then never made).
     pub(crate) taken: usize,
-    /// Videos of a slow disk not in the cache, by position: made two at a time (`SLOW`), always
-    /// the first one, so they come in the order of the queue whatever order the cache checks end in.
+    /// Videos of a slow disk not in the cache, by their number (`taken`): made two at a time
+    /// (`SLOW`), always the first one, so they come in the order taken whatever order the cache
+    /// checks end in.
     pub(crate) slow: BTreeMap<usize, (usize, File)>,
     /// Source closed: the workers exit and release the source. They used to stay alive forever,
     /// and a phone stayed open: reopening it after switching elsewhere gave "device in use".
     pub(crate) closed: bool,
+    /// A queue with files was given for this generation (the log says the first one).
+    asked: bool,
+    /// Videos of this generation whose preview is being searched, by position in `files`: not
+    /// taken again meanwhile when a new queue puts them back (Windows log of 9/12).
+    previewing: HashSet<usize>,
+    /// Slow videos of this generation being made (`make_slow`), by position in `files`: not taken
+    /// again meanwhile, nor put back among those waiting, when a new queue puts them back (audit
+    /// of 9/12: one made twice held one of the two SLOW places for about 40 s).
+    making: HashSet<usize>,
+    /// A worker waits for a SLOW place for the slow videos (`idle`): only one, so a place asked
+    /// for by the viewer meanwhile is not put behind every worker of the folder. Kept by the
+    /// queues after it: it belongs to the worker, not to a queue.
+    slow_waiter: bool,
 }
 
 impl ThumbQueue {
@@ -39,7 +56,82 @@ impl ThumbQueue {
     /// generation kept, or copied by `files` for a new one.
     pub(crate) fn replace(&mut self, generation: u64, order: Vec<usize>, files: impl FnOnce() -> Vec<File>) {
         let files = if self.generation == generation && !self.files.is_empty() { self.files.clone() } else { Arc::new(files()) };
-        *self = ThumbQueue { generation, items: order.into(), files, taken: 0, slow: BTreeMap::new(), closed: false };
+        // Piero, 9/12: the moment a folder's thumbnails are asked for, to measure each one from it.
+        let first = self.first_asked(generation, &order);
+        if first {
+            log!("thumbnails asked: {} of {} files, generation {generation}", order.len(), files.len());
+        }
+        let same = self.generation == generation;
+        let asked = first || (same && self.asked);
+        let previewing = if same { std::mem::take(&mut self.previewing) } else { HashSet::new() };
+        let making = if same { std::mem::take(&mut self.making) } else { HashSet::new() };
+        let slow_waiter = self.slow_waiter;
+        let taken = if same { self.taken } else { 0 };
+        *self = ThumbQueue { generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, making, slow_waiter };
+    }
+
+    /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
+    /// an empty one first, so the log said "0 of 0" for every folder.
+    fn first_asked(&self, generation: u64, order: &[usize]) -> bool {
+        !order.is_empty() && (self.generation != generation || !self.asked)
+    }
+
+    /// The next file to make: its generation, its number among those taken, and its position
+    /// in `files` with the file.
+    /// A video's preview is then being searched (`previewing`) until `previewed`.
+    fn take(&mut self) -> Option<(u64, usize, (usize, File))> {
+        let (generation, at) = (self.generation, self.taken);
+        let item = loop {
+            let i = self.items.pop_front()?;
+            if !self.previewing.contains(&i) && !self.making.contains(&i) {
+                break self.files.get(i).map(|f| (i, f.clone()));
+            }
+        };
+        if let Some((i, file)) = &item
+            && decode::is_played(&file.path)
+        {
+            self.previewing.insert(*i);
+        }
+        self.taken += usize::from(item.is_some());
+        item.map(|item| (generation, at, item))
+    }
+
+    /// The video at `index` of a slow disk, taken `at`, its preview searched and not found, waits
+    /// for the slow videos' turn (not for a queue of another generation). Out of `previewing` here,
+    /// not before: in between a new queue took it again, and it was made twice. Not if it is already
+    /// waiting or being made. Whether pictures are still queued before it.
+    fn wait_slow(&mut self, generation: u64, at: usize, index: usize, file: File) -> bool {
+        if self.generation == generation {
+            self.previewing.remove(&index);
+            if !self.making.contains(&index) && !self.slow.values().any(|(i, _)| *i == index) {
+                self.slow.insert(at, (index, file));
+            }
+        }
+        !self.items.is_empty()
+    }
+
+    /// The first slow video waiting, with its generation; none for a closed queue (its loader
+    /// dropped): nothing more is made for it.
+    /// It is then being made (`making`) until `slow_made`.
+    fn next_slow(&mut self) -> Option<(u64, (usize, File))> {
+        let generation = self.generation;
+        let (_, item) = if self.closed { None } else { self.slow.pop_first() }?;
+        self.making.insert(item.0);
+        Some((generation, item))
+    }
+
+    /// The slow video at `index` was made (or not).
+    fn slow_made(&mut self, generation: u64, index: usize) {
+        if self.generation == generation {
+            self.making.remove(&index);
+        }
+    }
+
+    /// The preview of the video at `index` was searched (found or not).
+    fn previewed(&mut self, generation: u64, index: usize) {
+        if self.generation == generation {
+            self.previewing.remove(&index);
+        }
     }
 }
 
@@ -65,40 +157,45 @@ pub(crate) async fn thumb_worker(
             if q.closed {
                 return;
             }
-            let (generation, at) = (q.generation, q.taken);
-            let item = q.items.pop_front().and_then(|i| Some((i, q.files.get(i)?.clone())));
-            q.taken += usize::from(item.is_some());
-            item.map(|item| (generation, at, item))
+            q.take()
         };
         let Some((generation, at, (index, file))) = next else {
-            // No pictures left: now the slow videos waiting.
-            if !make_slow(&op, &base, &queue, &send).await {
+            if !idle(&op, &base, &queue, &send, notified).await {
                 return;
             }
-            notified.await;
             continue;
         };
+        let start = std::time::Instant::now();
+        log!("thumbnail {index} {:?}: started, {} bytes", file.path, file.size);
         // From the cache at once: a thumbnail already made never waits for a SLOW place.
         // Then a preview inside the video: it never needs a SLOW place either.
-        let found = match cached(&base, &file).await {
-            None if decode::is_played(&file.path) => preview(&op, &base, &file).await,
-            found => found,
+        let (found, how) = match cached(&base, &file).await {
+            None if decode::is_played(&file.path) => (preview(&op, &base, &file).await, "the preview inside the video"),
+            found => (found, "from the cache"),
         };
+        // A slow video leaves `previewing` when it waits for its turn (`wait_slow`).
+        let slow = found.is_none() && slow_video(&op, &file.path);
+        if !slow {
+            queue.lock().unwrap().previewed(generation, index);
+        }
         let sent = match found {
-            Some(img) => send(generation, index, Ok(img)),
+            Some(img) => {
+                log!("thumbnail {index} {:?}: {how}, in {:.2} s", file.path, start.elapsed().as_secs_f64());
+                send(generation, index, Ok(img))
+            }
             // Made after the pictures still queued: a phone video is copied whole first (8.8 s for
             // one on a POCO X6 Pro, Windows), and every photo waited behind it (2026-11-08).
-            None if slow_video(&op, &file.path) => {
-                let pictures_left = {
-                    let mut q = queue.lock().unwrap();
-                    if q.generation == generation {
-                        q.slow.insert(at, (index, file));
-                    }
-                    !q.items.is_empty()
-                };
-                pictures_left || make_slow(&op, &base, &queue, &send).await
+            None if slow => {
+                log!("thumbnail {index} {:?}: waits for the slow videos' turn", file.path);
+                let pictures_left = queue.lock().unwrap().wait_slow(generation, at, index, file);
+                pictures_left || make_slow(&op, &base, &queue, &send, None).await
             }
-            None => send(generation, index, generate(&op, &base, file, || wanted(&queue, generation)).await),
+            None => {
+                let path = file.path.clone();
+                let made = generate(&op, &base, file, || wanted(&queue, generation)).await;
+                done(index, &path, start, &made);
+                send(generation, index, made)
+            }
         };
         if !sent {
             return; // window closed
@@ -106,28 +203,77 @@ pub(crate) async fn thumb_worker(
     }
 }
 
-/// While a SLOW place is free, the slow videos waiting, first position first. Whoever adds one
-/// tries afterwards; whoever finds none gives the place back and looks again, so none is left
-/// waiting. False if the window is closed.
-async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool) -> bool {
+/// No pictures left: the slow videos waiting, then a wait for a new queue; while slow videos
+/// still wait, one worker also waits for a SLOW place, which another loader or the viewer may
+/// give back without waking anyone (audit of 9/12: a video waited until the grid rewrote the
+/// queue, forever if it did not). Only one: SLOW gives its places in order of asking, and the
+/// viewer's came after every worker (7 of 8 videos made before it). False if the window is closed.
+async fn idle(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, notified: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> bool {
+    if !make_slow(op, base, queue, send, None).await {
+        return false;
+    }
+    let waiter = {
+        let mut q = queue.lock().unwrap();
+        let waiter = !q.slow.is_empty() && !q.slow_waiter;
+        q.slow_waiter |= waiter;
+        waiter
+    };
+    if !waiter {
+        notified.await;
+        return true;
+    }
+    let _waiting = SlowWaiter(queue);
+    tokio::select! {
+        () = notified => true,
+        place = SLOW.acquire() => match place {
+            Ok(place) => make_slow(op, base, queue, send, Some(place)).await,
+            Err(_) => true,
+        },
+    }
+}
+
+/// The worker of `idle` waiting for a SLOW place: when it stops, another may.
+struct SlowWaiter<'a>(&'a Mutex<ThumbQueue>);
+
+impl Drop for SlowWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).slow_waiter = false;
+    }
+}
+
+/// While a SLOW place is free, the slow videos waiting, first position first; `first`, a place
+/// already taken, is used first. Whoever adds one tries afterwards; whoever finds none gives the
+/// place back and looks again, so none is left waiting. False if the window is closed.
+async fn make_slow(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(u64, usize, Result<ColorImage, String>) -> bool, mut first: Option<tokio::sync::SemaphorePermit<'static>>) -> bool {
     loop {
-        let Ok(place) = SLOW.try_acquire() else { return true };
-        let next = {
-            let mut q = queue.lock().unwrap();
-            let generation = q.generation;
-            q.slow.pop_first().map(|(_, item)| (generation, item))
-        };
+        let Some(place) = first.take().or_else(|| SLOW.try_acquire().ok()) else { return true };
+        let next = queue.lock().unwrap().next_slow();
         let Some((generation, (index, file))) = next else {
             drop(place);
-            if queue.lock().unwrap().slow.is_empty() {
+            let q = queue.lock().unwrap();
+            if q.closed || q.slow.is_empty() {
                 return true;
             }
             continue;
         };
-        if !send(generation, index, generate(op, base, file, || true).await) {
+        let (start, path) = (std::time::Instant::now(), file.path.clone());
+        log!("thumbnail {index} {path:?}: slow video started");
+        let made = generate(op, base, file, || true).await;
+        done(index, &path, start, &made);
+        queue.lock().unwrap().slow_made(generation, index);
+        if !send(generation, index, made) {
             return false;
         }
     }
+}
+
+/// Piero, 9/12: the end of a thumbnail made from the file, with its time and how it ended.
+fn done(index: usize, path: &str, start: std::time::Instant, made: &Result<ColorImage, String>) {
+    let how = match made {
+        Ok(_) => "made".to_string(),
+        Err(e) => format!("not made: {}", e.replace('\u{1}', ": ")),
+    };
+    log!("thumbnail {index} {path:?}: {how}, in {:.2} s", start.elapsed().as_secs_f64());
 }
 
 /// From the disk cache if present, otherwise generated and saved.
@@ -301,10 +447,10 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
             crate::occt::from_file(local, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
         } else if crate::cad::is_cad(&file.path) {
             let missed = missed(&base);
-            let d = crate::cad::read_model(&bytes, &file.path, &crate::cad_text::remembering(&missed, &file.path, &sibling))?;
+            let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
             // Its number and revision kept with it, for the line under it (#144).
-            thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
-            image::DynamicImage::ImageRgba8(decode::cad_render(&d, THUMB_SIDE, None)?)
+            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
+            image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, thumb_memory::budget(), info)?)
         } else {
             let (img, own) = decode::thumbnail_sized(&bytes, &file.path, THUMB_SIDE)?;
             // The file is read now anyway: its details are kept with its thumbnail, for the line
@@ -317,6 +463,57 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     })
     .await
     .unwrap_or_else(|e| Err(not_tried(e)))
+}
+
+/// A drawing's thumbnail, with the memory of the pictures next to it reserved in `budget` as each
+/// is read and held until the drawing is drawn (audit 8/12 V8.1): before, a drawing reserved
+/// nothing, and as many as the workers (one per logical processor) each held up to a sheet of
+/// pictures (`cad_image::MAX_BYTES`) two or three times. `info` gets the drawing before it is drawn.
+fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, budget: &Budget, info: impl FnOnce(&crate::cad::Drawing)) -> Result<image::RgbaImage, String> {
+    let memory = PicturesMemory::new(budget);
+    let counted = |rel: &str| {
+        let bytes = sibling(rel)?;
+        if let Some(need) = crate::cad_image::memory(&bytes, rel) {
+            memory.add(need);
+        }
+        Some(bytes)
+    };
+    let d = crate::cad::read_model(bytes, path, &counted)?;
+    info(&d);
+    decode::cad_render(&d, THUMB_SIDE, None)
+}
+
+/// The memory reserved for the pictures of a drawing, given back when it is dropped: the bytes,
+/// and the reservations that hold them.
+struct PicturesMemory<'a> {
+    budget: &'a Budget,
+    held: std::cell::RefCell<(u64, Vec<Reservation>)>,
+}
+
+impl<'a> PicturesMemory<'a> {
+    fn new(budget: &'a Budget) -> Self {
+        PicturesMemory { budget, held: Default::default() }
+    }
+
+    /// `need` more, waiting while there is no room (on a thread that may block, as
+    /// `thumb_memory::wait_for`). It waits holding nothing, then takes all it needs at once: two
+    /// drawings each holding a part and waiting for more would wait for ever. Meanwhile the
+    /// pictures already made stay in memory uncounted, as the bytes of a picture read before
+    /// its wait (`reserved`). Outside the runtime, where it cannot wait, it goes on without.
+    fn add(&self, need: u64) {
+        let mut held = self.held.borrow_mut();
+        if let Some(r) = self.budget.try_reserve(need) {
+            held.0 = held.0.saturating_add(need);
+            held.1.push(r);
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let all = held.0.saturating_add(need);
+        log!("thumbnail of a drawing: waits for {} MiB of memory for its pictures", all >> 20);
+        held.1.clear();
+        let r = rt.block_on(self.budget.reserve(all));
+        *held = (all, vec![r]);
+    }
 }
 
 /// The files read whole by the thumbnails at the same time, by the size listed: at most 1 GiB, a
@@ -701,5 +898,186 @@ pub(super) mod tests {
         let took = start.elapsed();
         assert!(took < Duration::from_secs(10), "read on for {took:?} after the thumbnail was no longer wanted: {r:?}");
         assert_eq!(r.err().as_deref(), Some(NOT_WANTED));
+    }
+
+    /// A DXF with one place of each of the pictures `names`.
+    fn drawing_of(names: &[&str]) -> Vec<u8> {
+        use acadrust::entities::{EntityType, RasterImage};
+        use acadrust::objects::{ImageDefinition, ObjectType};
+        let mut doc = acadrust::CadDocument::new();
+        for (i, name) in names.iter().enumerate() {
+            let h = doc.allocate_handle();
+            let mut def = ImageDefinition::new(*name);
+            def.handle = h;
+            doc.objects.insert(h, ObjectType::ImageDefinition(def));
+            let mut r = RasterImage::new(name, acadrust::types::Vector3::new(i as f64 * 20.0, 0.0, 0.0), 10.0, 10.0);
+            r.definition_handle = Some(h);
+            doc.add_entity(EntityType::RasterImage(r)).unwrap();
+        }
+        acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
+    }
+
+    /// Audit 8/12 V8.1: the thumbnail of a drawing reserved no memory for the pictures next to
+    /// it, so as many drawings as the workers each held a sheet of them. Three pictures: while
+    /// the drawing is drawn, the memory of each (`cad_image::memory`) is reserved; then given back.
+    #[test]
+    fn v8_1_pictures_of_a_drawing_reserved_until_drawn() {
+        const MIB: u64 = 1 << 20;
+        let names = ["a.png", "b.png", "c.png"];
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1024, 768, image::Rgba([20, 120, 220, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let sibling = |n: &str| names.contains(&n).then(|| png.clone());
+        let one = crate::cad_image::memory(&png, "a.png").expect("a picture");
+        assert!(one >= 1024 * 768 * 16, "{one} bytes for a picture of 1024 x 768");
+        let budget = Budget::new(1 << 30);
+        let total = budget.free();
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let _rt = rt.enter();
+        let mut seen = None;
+        let img = drawing(&drawing_of(&names), "a.dxf", &sibling, &budget, |_| seen = Some(budget.free())).unwrap();
+        assert_eq!(img.width().max(img.height()), THUMB_SIDE);
+        let reserved = u64::from(total - seen.unwrap()) * MIB;
+        assert!(reserved >= 3 * one, "{} MiB reserved for three pictures of {} MiB each", reserved / MIB, one / MIB);
+        assert_eq!(budget.free(), total, "given back once drawn");
+    }
+
+    /// Audit 8/12 V8.1: a drawing that needs more for its pictures than there is room for waits
+    /// holding none of it, then takes it all: two drawings each holding a part and waiting for
+    /// more would wait for ever.
+    #[test]
+    fn v8_1_a_drawing_waits_for_more_holding_nothing() {
+        const MIB: u64 = 1 << 20;
+        let budget = Budget::new(100 * MIB);
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let other = budget.try_reserve(60 * MIB).unwrap();
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| {
+                let _rt = rt.enter();
+                let memory = PicturesMemory::new(&budget);
+                memory.add(30 * MIB);
+                memory.add(30 * MIB);
+                memory
+            });
+            let wait = crate::test_wait::Wait::new();
+            while budget.waiting() == 0 && !wait.over() {
+                std::thread::yield_now();
+            }
+            let seen = (budget.waiting(), waiting.is_finished(), budget.free());
+            // Room before any assert: a failed one would wait for the thread for ever.
+            drop(other);
+            let memory = waiting.join().unwrap();
+            assert_eq!(seen, (1, false, 40), "waiting for 60 MiB, its first 30 given back");
+            assert_eq!(budget.free(), 40, "60 MiB held once there is room");
+            drop(memory);
+        });
+        assert_eq!(budget.free(), 100);
+    }
+
+    /// Audit of 9/12 (Windows log): a closed queue (its loader dropped, another folder or source
+    /// open) makes none of the slow videos it still held; an old loader's workers went on making
+    /// the left folder's videos, holding the SLOW places.
+    #[test]
+    fn a_closed_queue_makes_no_slow_video() {
+        let _one = crate::video_read::SLOW_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        let video = |i: usize| (i, File { path: format!("{i}.mp4"), size: 10, modified: String::new() });
+        let queue = Mutex::new(ThumbQueue { slow: (0..3).map(|i| (i, video(i))).collect(), closed: true, ..Default::default() });
+        let sent = std::sync::atomic::AtomicUsize::new(0);
+        let send = |_, _, _| {
+            sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt.block_on(make_slow(&op, "memory-closed/", &queue, &send, None)));
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 0, "videos made for a closed queue");
+    }
+
+    /// The log says when a folder's thumbnails are asked for: at its first queue with files, not
+    /// at the empty one of `next_generation`, nor at the queues after it.
+    #[test]
+    fn thumbnails_asked_once_a_generation() {
+        let files = || vec![File { path: "a.png".into(), size: 1, modified: String::new() }; 2];
+        let mut q = ThumbQueue::default();
+        q.replace(5, Vec::new(), files);
+        assert!(!q.first_asked(5, &[]) && q.first_asked(5, &[0, 1]));
+        q.replace(5, vec![0, 1], files);
+        assert!(!q.first_asked(5, &[1]));
+        assert!(q.first_asked(6, &[0]) && !q.first_asked(6, &[]));
+    }
+
+    /// Windows log of 9/12: 817 searches of the preview inside a video for the 109 files of a
+    /// NAS folder, up to 13 for one file. Every rewrite of the queue puts back the videos not
+    /// shown yet: one whose preview is being searched is not taken again meanwhile; the pictures
+    /// after it are.
+    #[test]
+    fn a_video_whose_preview_is_searched_is_not_taken_again() {
+        let file = |path: &str| File { path: path.into(), size: 10, modified: String::new() };
+        let files = || vec![file("a.mp4"), file("b.png")];
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0));
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(1), "the video taken again while its preview is searched");
+        // Searched: a queue after puts it back as before.
+        q.previewed(1, 0);
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0));
+    }
+
+    /// Audit of 9/12: a rewrite of the queue while videos' previews were searched (a click, an
+    /// arrow, a scroll as the thumbnails of a slow folder start) numbered the queue from 0 again;
+    /// a video found without a preview then went among the slow ones waiting with its number of
+    /// the queue before, in place of another one, which was never made (its cell spinning).
+    #[test]
+    fn a_rewrite_during_previews_loses_no_video() {
+        let files = || (0..4).map(|i| File { path: format!("{i}.mp4"), size: 10, modified: String::new() }).collect();
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0, 1, 2, 3], files);
+        let first: Vec<_> = (0..2).map(|_| q.take().unwrap()).collect();
+        q.replace(1, vec![0, 1, 2, 3], files);
+        let after: Vec<_> = (0..2).map(|_| q.take().unwrap()).collect();
+        // Found without a preview, in any order: every one waits for its turn.
+        for (generation, at, (index, file)) in after.into_iter().chain(first) {
+            q.wait_slow(generation, at, index, file);
+        }
+        let waiting: Vec<usize> = q.slow.values().map(|(i, _)| *i).collect();
+        assert_eq!(waiting, [0, 1, 2, 3], "a video lost among the slow ones waiting, or out of order");
+    }
+
+    /// Audit of 9/12: a slow video being made (about 40 s) was taken again by a queue written
+    /// meanwhile, as the grid still waited for it, and made a second time, holding one of the two
+    /// SLOW places. Nor is it put back among those waiting by a worker that took it before. Once
+    /// made, a queue after puts it back as before.
+    #[test]
+    fn a_video_being_made_is_not_made_again() {
+        let file = |path: &str| File { path: path.into(), size: 10, modified: String::new() };
+        let files = || vec![file("a.mp4"), file("b.png")];
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0, 1], files);
+        let (generation, at, (index, video)) = q.take().unwrap();
+        q.wait_slow(generation, at, index, video.clone());
+        assert_eq!(q.next_slow().map(|n| (n.0, n.1.0)), Some((1, 0)));
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(1), "the video taken again while it is made");
+        q.wait_slow(generation, at + 5, index, video.clone());
+        assert!(q.slow.is_empty(), "the video put back among those waiting while it is made");
+        q.slow_made(1, 0);
+        q.replace(1, vec![0, 1], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0));
+    }
+
+    /// A slow video found without a preview leaves `previewing` as it starts waiting, in one step:
+    /// a queue written after it puts it back once (`slow` is emptied by a rewrite), not twice.
+    #[test]
+    fn a_slow_video_waiting_is_in_the_queue_once() {
+        let files = || vec![File { path: "a.mp4".into(), size: 10, modified: String::new() }];
+        let mut q = ThumbQueue::default();
+        q.replace(1, vec![0], files);
+        let (generation, at, (index, video)) = q.take().unwrap();
+        q.wait_slow(generation, at, index, video.clone());
+        q.wait_slow(generation, at + 1, index, video);
+        assert_eq!(q.slow.len(), 1, "the same video waiting twice");
+        q.replace(1, vec![0], files);
+        assert_eq!(q.take().map(|t| t.2.0), Some(0), "the video waiting lost by a rewrite");
     }
 }

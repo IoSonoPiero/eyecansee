@@ -26,14 +26,19 @@ pub(crate) fn date(i18n: &I18n, modified: &str) -> Option<String> {
 /// be "1024.0 MB" (G1: a 2 GB video was "2048.0 MB"). The one function that writes the size of
 /// a file or of a download (MB2: FFmpeg was "67 MB" where it was offered, in megabytes of a
 /// million bytes, and "64.2 MB" in the Options); the limits in the texts are in the same unit.
+/// Number and unit are kept on one line by a no-break space (`NBSP`, CAC: "10,7" at the end of a
+/// line and "MB" alone under it).
 pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
     let kb = bytes as f64 / 1024.0;
     if kb / 1024.0 >= 1023.95 {
         return crate::view_memory::gigabytes(i18n, bytes);
     }
     let (n, unit) = if kb < 1024.0 { (format!("{kb:.0}"), "unit-kb") } else { (format!("{:.1}", kb / 1024.0), "unit-mb") };
-    format!("{} {}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
+    format!("{}{NBSP}{}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
 }
+
+/// The space between a number and its unit in a size: lines are not broken there.
+pub(crate) const NBSP: char = '\u{a0}';
 
 /// `File::modified` as an instant: Unix seconds (servers, a phone that writes its time zone),
 /// RFC 3339 (OpenDAL) or a date without a zone (a phone's clock, `mtp::phone_modified`), read
@@ -106,16 +111,22 @@ mod tests {
         const GB: u64 = 1 << 30;
         let cases = [(1023 << 10, "1023 KB", "1023 KB"), (MB, "1.0 MB", "1,0 MB"), (1023 * MB + MB * 9 / 10, "1023.9 MB", "1023,9 MB"), (GB, "1.0 GB", "1,0 GB"), (6 * GB, "6.0 GB", "6,0 GB")];
         let (en, it) = (crate::i18n::I18n::new("en"), crate::i18n::I18n::new("it"));
+        // Number and unit joined by a no-break space (CAC), written here as a plain one.
+        let size = |i18n: &crate::i18n::I18n, bytes| {
+            let said = super::size(i18n, bytes);
+            assert!(!said.contains(' ') && said.contains(super::NBSP), "{said:?}");
+            said.replace(super::NBSP, " ")
+        };
         for (bytes, in_en, in_it) in cases {
-            assert_eq!(super::size(&en, bytes), in_en, "{bytes}");
-            assert_eq!(super::size(&it, bytes), in_it, "{bytes}");
+            assert_eq!(size(&en, bytes), in_en, "{bytes}");
+            assert_eq!(size(&it, bytes), in_it, "{bytes}");
         }
-        assert_eq!(super::size(&en, GB + GB / 2), "1.5 GB");
-        assert_eq!(super::size(&en, 850 << 10), "850 KB");
-        assert_eq!(super::size(&it, 500 * MB), "500,0 MB");
-        assert_eq!(super::size(&en, 1023 * MB), "1023.0 MB");
+        assert_eq!(size(&en, GB + GB / 2), "1.5 GB");
+        assert_eq!(size(&en, 850 << 10), "850 KB");
+        assert_eq!(size(&it, 500 * MB), "500,0 MB");
+        assert_eq!(size(&en, 1023 * MB), "1023.0 MB");
         // Never "1024.0 MB" just under 1 GB.
-        assert_eq!(super::size(&en, GB - 1), "1.0 GB");
+        assert_eq!(size(&en, GB - 1), "1.0 GB");
     }
 
     #[test]

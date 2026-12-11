@@ -20,14 +20,24 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 
 - Chiavette USB, schede di memoria e dischi collegati via USB compaiono con il nome che hanno in Esplora file, per esempio "Backup (D:)".
 - Le unità interne (C: ed eventuali altre) sono sotto **Questo computer**: un clic apre un'altra unità.
-- Le unità di rete e i CD o DVD non compaiono nel pannello: aprili con **File > Apri indirizzo…**, per esempio `E:\` (vedi [Barra degli indirizzi e Apri indirizzo](address.md)).
+- I CD e i DVD non compaiono nel pannello: aprili con **File > Apri indirizzo…**, per esempio `E:\` (vedi [Barra degli indirizzi e Apri indirizzo](address.md)). Le unità di rete sono nel blocco **Rete** (più sotto).
 - Chiavette USB, schede di memoria e unità di rete non hanno il Cestino: un file eliminato lì va in una cartella nascosta `.EyeCanSee-trash` accanto al file, che puoi aprire da EyeCanSee (vedi [Eliminare e cestino](delete.md)).
+
+## Cartelle di rete
+
+- Il blocco **Rete**, dopo **Dispositivi**, mostra le cartelle condivise della rete (un NAS, un altro computer) che questo computer raggiunge già, con l'icona ![Server](icon://color-server). C'è solo quando ha qualcosa.
+- Su Linux: le condivisioni montate come cartelle (SMB, NFS, sshfs) e quelle aperte dal desktop, per esempio dall'app File (`smb://…`).
+- Su Windows: le unità di rete collegate a una lettera, con il nome che hanno in Esplora file, per esempio `Media (\\nas) (Z:)`.
+- Su Windows, una cartella condivisa che apri col suo indirizzo, per esempio `\\nas\Media\Film` nella barra degli indirizzi, resta nel blocco come la sua condivisione (`\\nas\Media`), la più recente in cima, fino a 10. Per toglierne una, fai clic col tasto destro e scegli **Togli dall'elenco**.
+- Sotto una cartella condivisa in cui sei già entrato, il pannello mostra l'ultima cartella che hai aperto lì ![Cartella](icon://color-folder), come sotto un disco: un clic ti riporta lì, e puoi trascinarci sopra dei file per copiarli lì.
+- Un clic su una riga la apre. EyeCanSee non cerca i computer della rete e non chiede nome utente e password: collega prima la condivisione dal sistema (Esplora file, l'app File), come prima.
 
 ## Da sapere
 
-- Se scolleghi un disco, una chiavetta o un telefono mentre una sua cartella è aperta, si apre la cartella home e la barra di stato dice per qualche secondo quale dispositivo è stato scollegato ("Dispositivo scollegato: …"). Un'immagine o un video aperti da lì si chiudono.
+- Se stacchi un disco o una chiavetta mentre sei in una sua cartella, si apre la cartella home e la barra lo dice col suo nome. Un'immagine o un video aperti da lì si chiudono.
+- Una cartella di rete o un server si vedono solo finché rispondono. Se smettono di rispondere mentre sei in una loro cartella (il NAS spento, il Wi-Fi caduto), dopo circa 10 secondi si apre la cartella home e la barra lo dice ("… non si raggiunge: è scollegato o non risponde."): i loro file non restano sullo schermo. Se stavi entrando in una loro cartella da un altro posto, resti dov'eri. Mentre EyeCanSee aspetta, la finestra non si blocca e i tasti sui file non fanno niente.
 - Le miniature di un dispositivo restano nella cache quando lo scolleghi, così la volta dopo si apre subito.
 - Un'immagine, un modello 3D o un disegno aperto da un telefono o da un server viene tenuto nella cartella della cache di EyeCanSee su questo computer, dove solo tu puoi leggerlo. Riaperto quando la sua cartella lo elenca con la stessa dimensione e la stessa data, si legge da lì invece di scaricarlo di nuovo, e nemmeno il salvataggio lo scarica di nuovo. Le copie restano anche dopo la chiusura di EyeCanSee, nello spazio scelto in **Strumenti > Opzioni… > Miniature** (2 GB all'inizio): quando è pieno, se ne vanno prima quelle aperte meno di recente (vedi [Opzioni](options.md)).
-- Le cartelle del computer e dei dischi si aggiornano da sole: i file aggiunti, eliminati o rinominati da un altro programma compaiono e spariscono senza F5.
+- Le cartelle del computer e dei dischi si aggiornano da sole: i file aggiunti, eliminati o rinominati da un altro programma compaiono e spariscono senza F5. Anche le cartelle di rete, entro pochi secondi, mentre la finestra di EyeCanSee è in primo piano.
 - Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs, per esempio una cartella di rete aperta dall'app File), EyeCanSee non salva mai sopra un file: lì sostituire un file può far perdere l'originale. Usa **Salva come…**.
 - Su Linux, su un disco **NTFS** l'app File non riesce a ripristinare dal cestino: vedi [Limiti noti](limits.md).

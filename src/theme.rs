@@ -285,6 +285,17 @@ pub fn on_dark(ui: &mut egui::Ui) {
     *ui.visuals_mut() = dark();
 }
 
+/// The scroll bars over the viewer, which is dark in both themes (a PDF's pages): the track, its
+/// edge, the thumb, the thumb under the pointer and while dragged. Track and edge as the dark
+/// theme's buttons, the thumb as its weak text, lighter as its text and white: the grey thumb of a
+/// few pixels on an almost black track was not seen (Piero, 7/12).
+#[cfg(feature = "pdf")]
+pub fn viewer_bar() -> [Color32; 5] {
+    let v = dark();
+    let w = &v.widgets;
+    [w.inactive.bg_fill, w.inactive.bg_stroke.color, v.weak_text_color(), v.text_color(), w.hovered.fg_stroke.color]
+}
+
 /// Buttons with the same rounding as windows and tiles.
 fn rounded(v: &mut Visuals) {
     let r = CornerRadius::same(5);

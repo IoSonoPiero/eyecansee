@@ -346,7 +346,7 @@ mod tests {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
         let old = Status::TooOld { found: "4.4".into(), required: "6.1" };
         let lacks = Status::Lacks { found: "8.1".into(), missing: "HEVC".into() };
-        for (lang, size) in [("en", "64.2 MB"), ("it", "64,2 MB")] {
+        for (lang, size) in [("en", "64.2\u{a0}MB"), ("it", "64,2\u{a0}MB")] {
             let i18n = I18n::new(lang);
             for text in [need_text(&i18n, &Status::Missing, &c), need_text(&i18n, &old, &c), need_text(&i18n, &lacks, &c), better_text(&i18n, &c)] {
                 assert!(text.contains(size), "{lang}: {text}");

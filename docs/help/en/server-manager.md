@@ -22,9 +22,11 @@ Choose **File > Server manager…** (![Server manager…](icon://server)). If th
 - **Delete**: asks "Delete … from the saved servers?" in place of the buttons; **Delete** removes it, **Cancel** keeps it.
 - **Close** (or **Esc**): closes the window.
 
+While the fields of a new master password are open (**Set a master password…** or **Change the master password…**), **Save and connect**, **Save** and **Delete** are greyed out: save or cancel the new master password first.
+
 ## How a saved server logs in
 
-A saved server logs in **only** with the password and key saved here, never with the SSH agent or the system's keys in `~/.ssh`. If the key cannot be opened (wrong passphrase, missing file), the login fails and the server manager opens on that server so you can fix it. The message is shown inside the window, above the fields of that server, until you save it; it does not also appear in the bar at the bottom. If the server manager was already open, the message asks you to fix the key in **File > Server manager**.
+A saved server logs in **only** with the password and key saved here, never with the SSH agent or the system's keys in `~/.ssh`. If the key cannot be opened (wrong passphrase, missing file), the login fails and the server manager opens on that server so you can fix it. The message is shown inside the window, above the fields of that server, until you save it; it does not also appear in the bar at the bottom. If the server manager was already open, the message asks you to fix the key in **File > Server manager…**.
 
 An address that matches a saved server (same protocol, server, port and user), typed in the address bar or reopened at startup, uses its password and key too.
 
@@ -38,7 +40,7 @@ Every saved server appears in the panel on the left, in the **Servers** section 
 
 ## Things to know
 
-- A server can also be saved from **File > Open location…** with **Save and open**, for example when a server refuses the login and asks for the password: a saved server with the same login gets the new password and keeps the rest (see [Address bar and Open location](address.md)).
+- A server can also be saved from **File > Open address…** with **Save and open**, for example when a server refuses the login and asks for the password: a saved server with the same login gets the new password and keeps the rest (see [Address bar and Open address](address.md)).
 - Without a master password, passwords and passphrases are saved in plain text: the first time you save a server, here or with **Save and open**, EyeCanSee warns you once. See [Saved passwords](passwords.md).
 - The port can be left empty: FTP uses 21, SFTP 22.
 - Spaces before or after a value (for example, pasted along with it) are removed when the server is saved, except in passwords and passphrases, where they can be part of them.

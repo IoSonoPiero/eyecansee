@@ -1,12 +1,12 @@
 # Filters
 
-The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column changes the look of the photo, on the whole image or on a part of it.
+The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column changes the look of the photo, on the whole image or on an area of it.
 
 ## Adding a filter
 
-1. To filter only a part, first choose it with ![Selection](icon://square-dashed) **Selection** (M). See [Selecting an area](editor-marquee.md). Without a part chosen, the filter applies to the whole image.
+1. To filter only an area, first choose it with ![Area](icon://square-dashed) **Area** (M). See [Selecting an area](editor-marquee.md). Without an area chosen, the filter applies to the whole image.
 2. Click ![Filters](icon://wand-sparkles) **Filters** and choose one. The top line of the menu says where it will be applied.
-3. The filter is applied at once and selected. Set its **Amount** in the properties bar.
+3. The filter is applied at once and selected. Set its **Intensity** in the properties bar.
 4. Click **Done** (or press Esc, or click elsewhere) to leave it as it is.
 
 ## The filters
@@ -23,7 +23,7 @@ The ![Filters](icon://wand-sparkles) **Filters** menu in the tools column change
 
 A filter is an object like the others. Click it to open it again: change its amount, move it, resize it by dragging its corners, or delete it with ![Delete](icon://trash) or Del. It stays changeable until you save.
 
-Blur and Pixelate can also be rotated, with the round handle above them or with **Rotation** in the properties bar. Pixelate's big pixels turn with the box.
+Every filter can also be rotated, with the round handle above its box or with **Rotation** in the properties bar. Pixelate's big pixels turn with the box.
 
 A filter lies under the objects you draw, so a click picks it only where there is no other object.
 

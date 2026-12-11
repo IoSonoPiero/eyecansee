@@ -5,7 +5,7 @@
 //! nothing of. Said "already exists", as when the paste finds it (`Phone::still_free`), not the
 //! phone's "device error: GeneralError" (212C).
 
-use mtp_rs::mtp::{ObjectHandle, Storage, UploadError};
+use mtp_rs::mtp::{ObjectHandle, Storage};
 
 use super::{Phone, cache, error};
 use crate::source::{self, Error};
@@ -19,22 +19,22 @@ fn refused_unnamed(e: &mtp_rs::Error, partial: Option<ObjectHandle>) -> bool {
 }
 
 impl Phone {
-    /// The error of the upload of `path` that failed with `e`: a half-written object it left on
-    /// the phone goes first. Refused at once (`refused_unnamed`): its folder read again, and a
-    /// name there like it, capitals and small letters alike, is "already exists".
-    pub(super) async fn not_uploaded(&self, storage: &Storage, path: &str, e: UploadError) -> Error {
-        if let Some(h) = e.partial {
+    /// The error of the upload of `path` that failed with `cause`: a half-written object it
+    /// left on the phone (`partial`) goes first. Refused at once (`refused_unnamed`): its folder
+    /// read again, and a name there like it, capitals and small letters alike, is "already exists".
+    pub(super) async fn not_uploaded(&self, storage: &Storage, path: &str, cause: mtp_rs::Error, partial: Option<ObjectHandle>) -> Error {
+        if let Some(h) = partial {
             let _ = self.queued("delete", path, storage.delete(h)).await;
         }
-        if !refused_unnamed(&e.source, e.partial) {
-            log!("phone {}: upload of {path:?} failed ({}), half-written object: {:?}", self.serial, e.source, e.partial);
-            return error(e.source);
+        if !refused_unnamed(&cause, partial) {
+            log!("phone {}: upload of {path:?} failed ({cause}), half-written object: {partial:?}", self.serial);
+            return error(cause);
         }
         let dir = source::parent(path);
         let listed = self.names(&dir).await;
         let taken = listed.is_ok() && cache::same_name(&self.handles.lock().unwrap(), &dir, source::name(path));
-        log!("phone {}: upload of {path:?} refused ({}), its folder read again: {}", self.serial, e.source, listed.map_or_else(|l| format!("ERROR {l:?}"), |_| format!("name taken {taken}")));
-        if taken { ("error-exists", source::name(path).to_string()) } else { error(e.source) }
+        log!("phone {}: upload of {path:?} refused ({cause}), its folder read again: {}", self.serial, listed.map_or_else(|l| format!("ERROR {l:?}"), |_| format!("name taken {taken}")));
+        if taken { ("error-exists", source::name(path).to_string()) } else { error(cause) }
     }
 }
 

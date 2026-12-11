@@ -13,6 +13,7 @@ fn main() {
         panic!("the test copy (feature test-copy) is never built on GitHub Actions");
     }
     delay_magick();
+    imports_from_system();
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
@@ -36,5 +37,19 @@ fn delay_magick() {
             println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
         }
         println!("cargo:rustc-link-arg=delayimp.lib");
+    }
+}
+
+/// On Windows the libraries the program is linked to at start are all Windows' own (System32):
+/// the loader looks for them only there, never in the program's folder first, where another user
+/// may have put a library of the same name (a folder outside Program Files). Windows 10 1607 and
+/// later; older ones ignore it. Only the program, not the test executables. ImageMagick's two
+/// libraries, linked with delayed loading, are already loaded by their full path from the
+/// add-on's folder before the first call (`magick_win`).
+fn imports_from_system() {
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") && std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
+    if windows {
+        // LOAD_LIBRARY_SEARCH_SYSTEM32
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
 }

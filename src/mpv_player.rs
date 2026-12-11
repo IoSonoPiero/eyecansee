@@ -76,6 +76,10 @@ struct Shared {
     /// it go: a copy of subtitles that comes just then (audit 6/12 V.2).
     #[cfg(test)]
     hold: Option<Hold>,
+    /// A test's player with no sound output (`ao=null`, as the tests that open mpv themselves):
+    /// on a computer without one (winvm) a file with sound was dropped (`Player::open_silent`).
+    #[cfg(test)]
+    silent: bool,
 }
 
 /// Where a test holds the player's thread (`Shared::hold`): it says it is `at` the place, then
@@ -233,6 +237,13 @@ impl Player {
         Player::open_in(Arc::new(Shared::default()), input, volume, mute, at, choice, repaint)
     }
 
+    /// As `open`, without a sound output (`Shared::silent`).
+    #[cfg(test)]
+    pub(crate) fn open_silent(input: Input) -> Result<Player, String> {
+        let shared = Shared { silent: true, ..Default::default() };
+        Player::open_in(Arc::new(shared), input, 0, true, None, Choice::default(), || {})
+    }
+
     /// As `open_with`, with the state shared with its thread given (a test's hold, `Shared::hold`).
     fn open_in(shared: Arc<Shared>, input: Input, volume: u32, mute: bool, at: Option<Place>, choice: Choice, repaint: impl Fn() + Send + 'static) -> Result<Player, String> {
         let s = shared.clone();
@@ -249,6 +260,10 @@ impl Player {
         options.extend(BACK_CACHE);
         options.push(LINES_UNDER_WAY);
         options.extend(start.iter().map(|(k, v)| (*k, v.as_str())));
+        #[cfg(test)]
+        if shared.silent {
+            options.push(("ao", "null"));
+        }
         let mut mpv = Mpv::new(&options, move || s.change(|st| st.dirty = true))?;
         mpv.load(input)?;
         let mpv = Arc::new(mpv);
@@ -625,20 +640,9 @@ fn wait_loaded(mpv: &Mpv, shared: &Shared, repaint: &impl Fn()) -> bool {
     }
 }
 
-fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice, repaint: impl Fn()) {
-    // The rotation is known once the file is loaded; a filter turns every frame from then on,
-    // set before any track plays (`start_tracks`). `dwidth`/`dheight` follow the filter.
-    if !wait_loaded(mpv, shared, &repaint) {
-        return;
-    }
-    let video = video_track(mpv);
-    let chapters = Arc::new(read_chapters(mpv));
-    if !chapters.is_empty() {
-        log!("video: {} chapters", chapters.len());
-    }
-    shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
-    // The subtitle files beside the video, those copied from a phone or a server meanwhile too,
-    // then the tracks chosen (#193), before the first frame.
+/// The subtitle files beside the video, those copied from a phone or a server meanwhile too,
+/// then the tracks chosen (#193), before the first frame.
+fn open_tracks(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice) {
     let beside = {
         let mut st = shared.state.lock().unwrap();
         let mut beside = choice.beside.clone();
@@ -668,6 +672,21 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
         tracks = add_late(mpv, shared, late, choice);
     }
     shared.cv.notify_all();
+}
+
+fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Choice, repaint: impl Fn()) {
+    // The rotation is known once the file is loaded; a filter turns every frame from then on,
+    // set before any track plays (`start_tracks`). `dwidth`/`dheight` follow the filter.
+    if !wait_loaded(mpv, shared, &repaint) {
+        return;
+    }
+    let video = video_track(mpv);
+    let chapters = Arc::new(read_chapters(mpv));
+    if !chapters.is_empty() {
+        log!("video: {} chapters", chapters.len());
+    }
+    shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
+    open_tracks(mpv, shared, seek, choice);
     loop {
         let (size, grab) = {
             let mut st = shared.state.lock().unwrap();
@@ -806,15 +825,23 @@ mod tests {
         vec![(path.to_path_buf(), Beside { name: "film.srt".into(), lang: None, forced: false })]
     }
 
-    /// The subtitle tracks of `p` and the one on, once its first frame is shown and its tracks set.
+    /// The subtitle tracks of `p` and the one on, once its first frame is shown and one of its
+    /// subtitle tracks has been on for 300 ms: mpv sets the track asked a moment after. Counted
+    /// from when it is there, not from a fixed time after the first frame, which a busy machine
+    /// missed (audit 8/12 V.3); none on, or not for long: the limit is waited, the test says so.
     fn subtitles_of(p: &Player) -> (Vec<Track>, Option<i64>) {
-        let wait = Wait::new();
-        while (p.tracks().is_empty() || p.video_size().is_none()) && !wait.over() {
+        let subs = || p.tracks().iter().filter(|t| t.is(crate::video_tracks::Kind::Sub)).cloned().collect::<Vec<_>>();
+        let on = || p.video_size().is_some() && p.subtitle().is_some_and(|id| subs().iter().any(|t| t.id == id));
+        let (wait, mut since) = (Wait::new(), None::<Instant>);
+        while !wait.over() {
+            if !on() {
+                since = None;
+            } else if since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(300) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        // mpv sets the tracks asked a moment after.
-        std::thread::sleep(Duration::from_millis(300));
-        (p.tracks().iter().filter(|t| t.is(crate::video_tracks::Kind::Sub)).cloned().collect(), p.subtitle())
+        (subs(), p.subtitle())
     }
 
     /// Audit 6/12 V.2 (#193): subtitles copied from a phone that come while the player chooses its

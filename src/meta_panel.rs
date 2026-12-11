@@ -41,12 +41,11 @@ impl App {
         if self.settings.meta_collapsed {
             return;
         }
-        let ndirs = match self.listings.get(&self.dir) {
-            Some(Ok(l)) => l.dirs.len(),
-            _ => 0,
-        };
-        let file = self.selected.checked_sub(ndirs).filter(|_| self.cursor);
-        let file = file.and_then(|i| self.files().get(i).map(|f| (i, f.clone())));
+        // Of the listing as the grid shows it: none while the grid turns over one not shown
+        // (Piero, 9/12: nothing of it shown meanwhile).
+        let shown = self.shown_listing();
+        let file = self.selected.checked_sub(shown.map_or(0, |l| l.dirs.len())).filter(|_| self.cursor);
+        let file = file.and_then(|i| shown?.files.get(i).map(|f| (i, f.clone())));
         if let (Some((i, f)), Some(loader)) = (&file, &self.loader)
             && self.meta_asked != Some((self.generation, *i))
         {
@@ -258,14 +257,29 @@ impl App {
         });
     }
 
-    /// The frame or page shown of the open file, for the status bar: an animation's, a TIFF's or
-    /// a PDF's (#396).
-    fn place_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
+    /// The frame or page shown of the open file, in the status bar: of a PDF with the arrows and
+    /// the number to type over (`pdf_page`, #396); an animation's or a TIFF's as a text.
+    fn place_status(&self, ui: &mut Ui, path: &str) {
         #[cfg(feature = "pdf")]
-        if let Some(place) = self.pdf_status(path) {
-            return Some(place);
+        if self.pdf_page_status(ui, path) {
+            return;
         }
-        self.frames_status(path)
+        if let Some((id, place)) = self.frames_status(path) {
+            ui.separator();
+            crate::frames_view::counter(ui, &self.i18n, id, place, egui::RichText::new);
+        }
+    }
+
+    /// The size in the viewer's status bar: of a PDF the page shown, in millimetres (#396; not the
+    /// pixels its first page was drawn at); of the others the pixels.
+    fn size_text(&self, path: &str, [w, h]: [u32; 2]) -> String {
+        #[cfg(feature = "pdf")]
+        if let Some([w, h]) = self.pdf_page_mm(path) {
+            return self.i18n.t_args("status-page-mm", &[("w", &w.to_string()), ("h", &h.to_string())]);
+        }
+        #[cfg(not(feature = "pdf"))]
+        let _ = path;
+        self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())])
     }
 
     /// Status bar of the viewer, like the grid's: name, position, pixels, size on disk, date
@@ -302,29 +316,16 @@ impl App {
                 crate::bar_rows::steady(ui, &format!("{:.0}%", self.zoom_shown * 100.0), "0000%");
                 self.section_bar(ui);
             } else if crate::cad::is_cad(&f.path) {
-                // A drawing has no pixels: its own size, in its unit.
-                for text in [self.cad_size_text(current), self.cad_sheet_name(current), self.compare_text(current)].into_iter().flatten() {
-                    ui.separator();
-                    ui.label(text);
-                }
-                for warning in [self.compare_units(current), self.cad_pictures_note(current)].into_iter().flatten() {
-                    ui.separator();
-                    ui.label(crate::theme::alert(warning));
-                }
-                ui.separator();
-                ui.label(format!("{:.0}%", self.zoom_shown * 100.0));
+                self.cad_status(ui, current);
             } else if let Some(Ok(tex)) = self.full.get(&current) {
                 // Its own size, as the metadata panel: not the reduced one beyond 8192 px, nor the
                 // 2048 px an SVG is drawn at.
                 let [w, h] = self.own_sizes.get(&f.path).copied().unwrap_or_else(|| tex.size().map(|n| n as u32));
-                let (w, h) = if self.turn.sideways() { (h, w) } else { (w, h) };
+                let size = if self.turn.sideways() { [h, w] } else { [w, h] };
                 ui.separator();
-                ui.label(self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]));
+                ui.label(self.size_text(&f.path, size));
                 zoom_on = true;
-                if let Some((id, place)) = self.place_status(&f.path) {
-                    ui.separator();
-                    crate::frames_view::counter(ui, &self.i18n, id, place, egui::RichText::new);
-                }
+                self.place_status(ui, &f.path);
             }
             if let Some([w, h]) = self.video_size() {
                 ui.separator();
@@ -356,6 +357,22 @@ impl App {
             buttons[2] = top_copy;
         }
         (buttons, zoom)
+    }
+
+    /// A drawing in the status bar of the viewer: its size, sheet, comparison, their warnings
+    /// and the zoom.
+    fn cad_status(&self, ui: &mut Ui, current: usize) {
+        // A drawing has no pixels: its own size, in its unit.
+        for text in [self.cad_size_text(current), self.cad_sheet_name(current), self.compare_text(current)].into_iter().flatten() {
+            ui.separator();
+            ui.label(text);
+        }
+        for warning in [self.compare_units(current), self.cad_pictures_note(current)].into_iter().flatten() {
+            ui.separator();
+            ui.label(crate::theme::alert(warning));
+        }
+        ui.separator();
+        ui.label(format!("{:.0}%", self.zoom_shown * 100.0));
     }
 
     /// What the model's reader did differently from the file (a glTF node with two parents,
@@ -395,6 +412,9 @@ impl App {
         let button = |id: &str| crate::icons::bar_text(ui, self.i18n.t(id));
         let (layers, copy) = (button("cad-layers-title"), button("measure-copy"));
         let layers_on = self.cad_layers_off().is_none();
+        // A PDF with layers too (PDF38).
+        #[cfg(feature = "pdf")]
+        let layers_on = layers_on || self.pdf_layers().is_some();
         let measure = self.measure_parts();
         crate::bar_rows::right_end(ui, "viewer-status", |ui| {
             let keys = self.keys_hint(current).map(|_| self.keys_button(ui));
@@ -588,7 +608,7 @@ mod tests {
             assert_eq!(shown("meta-audio", "PCM\u{1}\u{1}"), "PCM");
             assert_eq!(shown("meta-audio", "H.265 (HEVC)\u{1}\u{1}2"), "H.265 (HEVC) stereo");
         }
-        assert_eq!(super::shown_value(&en, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 ch");
+        assert_eq!(super::shown_value(&en, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 channels");
         assert_eq!(super::shown_value(&it, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 canali");
     }
 
@@ -600,14 +620,14 @@ mod tests {
         let f = crate::source::File { path: "DCIM/Camera/a rather long holiday name.jpg".into(), size: 4_089_123, modified: String::new() };
         let en = I18n::new("en");
         let row = |label: &str, value: &str| (label.to_string(), value.to_string());
-        assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9 MB (4,089,123 bytes)")]);
+        assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9\u{a0}MB (4,089,123 bytes)")]);
         let meta = Meta { fields: vec![(Group::Image, "meta-width", "4000".into()), (Group::Image, "meta-height", "3000".into())], gps: None };
         let it = I18n::new("it");
         let dated = crate::source::File { modified: "1776333600".into(), ..f };
         let rows = super::file_hint(&it, &dated, Some(&meta));
         assert_eq!(rows.len(), 4, "{rows:?}");
         assert_eq!(rows[0], row("Nome", "a rather long holiday name.jpg"));
-        assert_eq!(rows[1], row("Dimensione", "3,9 MB (4.089.123 byte)"));
+        assert_eq!(rows[1], row("Dimensione", "3,9\u{a0}MB (4.089.123 byte)"));
         assert!(rows[2].0 == "Data del file" && rows[2].1.contains("/2026 "), "{:?}", rows[2]);
         assert_eq!(rows[3], row("Pixel", "4000 × 3000 px"));
     }

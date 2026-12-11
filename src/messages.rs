@@ -18,11 +18,14 @@ use crate::listing::Arrival;
 mod read;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
-/// once they are all told (`relist`, `App::relist_deleted`).
+/// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
+/// deletion waited for and those given up (`share_wait`).
 #[derive(Default)]
 pub(crate) struct Deleting {
     pub(crate) left: usize,
     relist: std::collections::BTreeSet<String>,
+    pub(crate) wait: Option<crate::share_wait::DeletionWait>,
+    pub(crate) late: crate::share_wait::Late,
 }
 
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
@@ -48,7 +51,7 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
 fn keeps_deletions(app: &App, msg: &Msg) -> bool {
     match msg {
-        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed => true,
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
         Msg::Devices(d) => !app.open_device_gone(d),
         _ => false,
     }
@@ -56,6 +59,9 @@ fn keeps_deletions(app: &App, msg: &Msg) -> bool {
 
 impl App {
     pub(crate) fn receive(&mut self, ctx: &egui::Context) {
+        // The compositor took the image the viewer offered on Wayland (#430): not a message of the
+        // loader's channel, it is told by the thread of the Wayland queue.
+        self.copy_image_back(ctx);
         // The deletions done in a row, taken out of their listings together (audit 1.8), before
         // any other message, which comes after them as before, but those that keep them held.
         let mut deleted = Vec::new();
@@ -95,6 +101,7 @@ impl App {
                 Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
+                Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
                 Msg::Animated(path) => {
                     self.animated.insert(path);
                 }
@@ -102,7 +109,13 @@ impl App {
                     self.frames.read.insert(path, seq);
                 }
                 #[cfg(feature = "pdf")]
-                Msg::Pdf(got) => self.on_pdf(ctx, got),
+                Msg::Pdf(got) => self.on_pdf_read(ctx, got),
+                #[cfg(feature = "print")]
+                Msg::PrintPreparing(n) => self.on_print_preparing(n),
+                #[cfg(all(feature = "print", feature = "pdf"))]
+                Msg::PrintCounted(job) => self.on_print_counted(ctx, *job),
+                #[cfg(feature = "print")]
+                Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
                 Msg::Motion(path, video) => {
                     self.motion.read.insert(path, video);
@@ -128,6 +141,7 @@ impl App {
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
+                Msg::Network(shares) => self.on_network(shares),
             }
         }
         self.on_deleted_ok(deleted);
@@ -195,12 +209,16 @@ impl App {
             // login refused (Piero, 21/11, the rule of 20/11): closed there while it lasts.
             Err((id, detail)) if *id == "error-key-failed" && dir == self.dir && self.server_manager.is_none() => {
                 let address = format!("{}{}", self.base, self.dir);
-                let mut f = AddressForm::manager();
-                f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
-                *id = "error-key-failed-open";
-                f.key_problem = f.chosen.map(|i| (i, self.i18n.error(id, detail)));
-                self.server_manager = Some(f);
-                self.lasting_closed = Some(self.i18n.error(id, detail));
+                let problem = self.i18n.error("error-key-failed-open", detail);
+                let opened = self.open_server_manager(None, |f| {
+                    f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
+                    f.key_problem = f.chosen.map(|i| (i, problem.clone()));
+                });
+                // The master password asked first: the message stays in the bar.
+                if opened {
+                    *id = "error-key-failed-open";
+                    self.lasting_closed = Some(problem);
+                }
             }
             _ => {}
         }
@@ -226,6 +244,13 @@ impl App {
         if self.relist_again.remove(&dir) {
             self.relist(dir.clone());
         }
+        if self.moved_to_failed(ctx, &dir, &r) {
+            return;
+        }
+        self.listing_came(&dir);
+        if self.network_listed(&dir, &r) {
+            return;
+        }
         let mut r = r;
         if let Ok(l) = &mut r {
             // What View > Show leaves out is taken all the same: Save frame… of a video wrote
@@ -233,7 +258,7 @@ impl App {
             let show = self.settings.show;
             l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
             l.files.retain(|f| show.allows(&f.path));
-            l.sort_files(self.settings.sort_by, self.settings.sort_desc);
+            l.sort_items(self.settings.sort_by, self.settings.sort_desc);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {
@@ -299,8 +324,13 @@ impl App {
         if done.is_empty() {
             return;
         }
-        // An emptied trash going away comes as one more: never below zero.
-        self.deleting.left = self.deleting.left.saturating_sub(done.len());
+        // An emptied trash going away comes as one more: never below zero. The late answers of a
+        // deletion given up are not counted (`share_wait`).
+        let late = done.iter().filter(|(path, _)| self.came_late(path, true)).count();
+        self.deleting.left = self.deleting.left.saturating_sub(done.len() - late);
+        if late < done.len() {
+            self.deletion_answered();
+        }
         let items: Vec<(String, bool)> = done.iter().map(|(path, how)| (path.clone(), *how == source::Deletion::TrashFolder)).collect();
         self.remove_items(&items);
         for (path, _) in done {
@@ -334,9 +364,19 @@ impl App {
             (path, how, Ok(())) => self.on_deleted_ok(vec![(path, how)]),
             (path, _, Err((id, detail))) => {
                 log!("delete {path:?}: ERROR {id} {detail}");
-                // The loader stops at the first error: the others will not come.
-                self.deleting.left = 0;
-                self.relist_deleted();
+                // The loader stops at the first error: the others will not come. That of a
+                // deletion given up (`share_wait`) is not of the one under way.
+                if !self.came_late(&path, false) {
+                    self.deleting.left = 0;
+                    self.deletion_answered();
+                    self.relist_deleted();
+                }
+                // A share of the network out of reach (on Windows "not found"): not the file gone.
+                let folder = source::parent(&path);
+                if crate::fault::unreached(cfg!(windows), &detail) && self.on_network_share(&folder) {
+                    self.error = Some(self.i18n.error(source::NETWORK_UNREACHED, &self.display(&folder)));
+                    return;
+                }
                 // Gone already (deleted by another program, and the watcher did not tell, #207):
                 // said with its name, and its folder read again, which takes it from the grid.
                 if crate::fault::gone(&detail) {
@@ -480,7 +520,7 @@ impl App {
             }
             Err(e) => {
                 log!("mount failed: {e}");
-                self.error = Some(self.i18n.t_args("error-mount", &[("detail", &e)]));
+                self.error = Some(self.i18n.told_in("error-mount", &e));
             }
         }
     }
@@ -681,8 +721,10 @@ impl App {
             p.by_phone.unplugged();
         }
         // The last folder of a disk unplugged goes with it: the panel no longer shows it under a
-        // disk plugged at the same place (another stick of the same label, audit 27/11 F.12).
-        self.last_dirs.retain(|k, _| !k.starts_with('/') || k == "/" || d.iter().any(|e| e.path == *k));
+        // disk plugged at the same place (another stick of the same label, audit 27/11 F.12). Not
+        // that of a share of the Network block, which is no device.
+        let share = |k: &String| self.network.iter().any(|s| s.path == *k);
+        self.last_dirs.retain(|k, _| !k.starts_with('/') || k == "/" || d.iter().any(|e| e.path == *k) || share(k));
         // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy,
         // the viewer) keeps it, the next opening gets a new one (audit 27/11 T.3, #40).
         for s in self.devices.iter().filter_map(|e| e.serial.as_deref()).filter(|s| !has(&d, s)) {
@@ -692,16 +734,10 @@ impl App {
         self.devices = d;
         if gone {
             log!("device with the open folder unplugged");
-            // Gone with the device: its turns not saved cannot be saved any more.
-            self.turn = Default::default();
-            let home = crate::navigation::home_or("/");
-            self.open_source(ctx, &home);
-            // Said in the status bar for a while, as a file gone from a phone (opening the home
-            // folder clears the bar first).
-            if let Some(name) = name {
-                self.status_note = Some(self.i18n.t_args("device-unplugged", &[("name", &name)]));
-                self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
-            }
+            // Gone with the device: its turns not saved cannot be saved any more (`go_home_lost`).
+            // Said as any place out of reach (Piero, 10/12 evening: «la frase unica»).
+            let name = name.unwrap_or_else(|| self.place_name());
+            self.go_home_lost(ctx, &name);
         }
     }
 }
@@ -710,13 +746,15 @@ impl App {
 /// `id\u{1}detail` translated here, where the language is; a thumbnail's error that the grid
 /// draws as a sign (`grid::too_large_sign`: a model beyond its cap) kept as it is, for the grid
 /// to know it; a PDF's without the PDF engine (`pdf::missing`) kept too, for the grid's sign, the
-/// viewer's card and the reading again once the engine arrives (`fault::load_error` says it).
+/// viewer's card and the reading again once the engine arrives (`fault::load_error` says it);
+/// a PDF's that asks a password (`pdf_password::asks`) kept too, for the window that asks it, and
+/// in the grid any of a PDF that asks one (`pdf_password::locked`), for its lock (#425).
 fn kept_error(i18n: &crate::i18n::I18n, e: String, thumb: bool) -> String {
     if thumb && crate::grid::too_large_sign(&e).is_some() {
         return e;
     }
     #[cfg(feature = "pdf")]
-    if crate::pdf::is_missing(&e) {
+    if crate::pdf::is_missing(&e) || crate::pdf_password::asks(&e) || (thumb && crate::pdf_password::locked(&e)) {
         return e;
     }
     match e.split_once('\u{1}') {
@@ -729,6 +767,22 @@ fn kept_error(i18n: &crate::i18n::I18n, e: String, thumb: bool) -> String {
 mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::loader::Msg;
+
+    /// #130: a saved key that does not open, after another window changed the master password:
+    /// the password asked first, not the server manager on an empty list; the message stays.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn key_failed_after_a_master_password_changed_elsewhere() {
+        if own_folder("messages::tests::key_failed_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("msg-elsewhere");
+        let dir = h.app.dir.clone();
+        let mut r: Result<crate::source::Listing, crate::source::Error> = Err(("error-key-failed", "no key".to_string()));
+        h.app.listing_error(&dir, &mut r);
+        crate::server_manager::password_asked(&h);
+        assert!(matches!(r, Err(("error-key-failed", _))), "said as shown in the server manager");
+    }
 
     /// Audit 4.16: the errors of a video's still are kept as they are, untranslated, in the
     /// thumbnails and the viewer's pictures: the slideshow compares them (`mpv::CANNOT_PLAY`,

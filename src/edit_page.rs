@@ -5,7 +5,8 @@
 //! change goes into the document (`edit::doc`); once an operation is over (no button held, no
 //! field being typed in) it becomes a step of the history (`edit::history`).
 //! The bars (properties, status) are in `tools`, the tools' column in `column`, the style of the objects in the properties
-//! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas`, the questions
+//! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas` (Rotate and crop's part in
+//! `crop_canvas`), the questions
 //! before saving or closing in `save`, the page opened in `open`, its keys in `keys`, the previews
 //! of the filters in `previews`, Resize in `resize`.
 
@@ -27,8 +28,10 @@ mod canvas;
 mod clip;
 mod column;
 mod crop;
+mod crop_canvas;
 #[cfg(test)]
 mod defects;
+mod dup;
 mod field_font;
 #[cfg(test)]
 mod frame_work;
@@ -55,6 +58,8 @@ const ZOOM_MOST: f32 = 64.0;
 const ZOOM_SALT: &str = "editor-zoom";
 pub(crate) use save::{Prepared, Written};
 pub(crate) use open::Animated;
+#[cfg(test)]
+pub(crate) use tools::every_tool_keys;
 
 type Loaded = Result<(Arc<Original>, crate::mipmap::Picture, u64), String>;
 
@@ -110,7 +115,7 @@ enum Follow {
 }
 
 /// Rotate and crop: what a drag started on: a side or corner of the crop (signs of x and y), its
-/// inside, or the view.
+/// inside, the view, or what turns the image.
 #[derive(Clone, Copy, PartialEq)]
 enum Grab {
     Side(i8, i8),
@@ -118,6 +123,10 @@ enum Grab {
     Pan,
     /// A line along the horizon (or something upright), for Straighten.
     Line,
+    /// The image turned: by the round handle above the crop (`None`), or from just outside a
+    /// corner of it (its signs, as `Side`); `from`, the angle when the drag started (Esc puts it
+    /// back).
+    Turn { corner: Option<(i8, i8)>, from: f32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -133,8 +142,9 @@ pub(crate) enum Tool {
 enum Hold {
     Move { index: usize, start: Obj, from: Pt },
     Handle { index: usize, handle: usize, start: Obj },
-    /// An object turned by the handle above it (`edit::turn`).
-    Turn { index: usize, start: Obj },
+    /// An object turned by the handle above it (`edit::turn`); `rot`, the angle of its turn box
+    /// now (a stroke's box stays upright on the image: its handle is drawn from this).
+    Turn { index: usize, start: Obj, rot: f32 },
     /// The object drawn is at `index` once the drag is long enough.
     Draw { kind: Kind, from: Pt, index: Option<usize> },
     Pan { at: Vec2, k: f32, from: Pos2 },

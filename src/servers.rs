@@ -74,15 +74,25 @@ fn vault_path() -> Option<PathBuf> {
     crate::settings::config_path("servers.vault")
 }
 
-/// The key of the master password, once given: until the program closes.
-static KEY: Mutex<Option<vault::Key>> = Mutex::new(None);
+/// The key of the master password, once given (until the program closes, or another window
+/// changes the master password), with the servers last read or written with it: the only copy
+/// left when `servers.vault` disappears while this window has the key (audit 8/12 SVR).
+/// `rewritten`: the file written again from them, not said yet.
+#[derive(Clone)]
+struct Unlocked {
+    key: vault::Key,
+    servers: Vec<Saved>,
+    rewritten: bool,
+}
+
+static KEY: Mutex<Option<Unlocked>> = Mutex::new(None);
 
 /// The saved servers' two files and the key of the master password: those of the configuration
 /// (`Files::config`), or a test's own.
 struct Files<'a> {
     plain: Option<PathBuf>,
     vault: Option<PathBuf>,
-    key: &'a Mutex<Option<vault::Key>>,
+    key: &'a Mutex<Option<Unlocked>>,
 }
 
 impl Files<'static> {
@@ -104,9 +114,42 @@ pub(crate) fn locked() -> bool {
 /// The master password, to read the encrypted file. `Err(None)`: wrong password.
 pub(crate) fn unlock(password: &str) -> Result<(), Option<String>> {
     let data = std::fs::read(vault_path().ok_or(Some(String::new()))?).map_err(|e| Some(e.to_string()))?;
-    let (key, _) = vault::open(password, &data)?;
-    *KEY.lock().unwrap() = Some(key);
+    let (key, plain) = vault::open(password, &data)?;
+    let servers = serde_json::from_slice(&plain).unwrap_or_default();
+    *KEY.lock().unwrap() = Some(Unlocked { key, servers, rewritten: false });
     Ok(())
+}
+
+/// Tests: another window changes the master password to `password`, from the key this window has:
+/// this window keeps its key, which no longer opens the file (#130).
+#[cfg(test)]
+pub(crate) fn changed_in_another_window(password: &str) {
+    let key = Mutex::new(KEY.lock().unwrap().clone());
+    Files { plain: path(), vault: vault_path(), key: &key }.set_password(password).unwrap();
+}
+
+/// The pictures (`shots`, `master <password>`): the servers encrypted with `password`, then locked as
+/// at the start of a session, so that the window that asks it opens.
+#[cfg(feature = "shots")]
+pub(crate) fn locked_with(password: &str) {
+    set_password(password).unwrap_or_else(|e| panic!("shots: master password: {e}"));
+    *KEY.lock().unwrap() = None;
+}
+
+/// The master password to ask before a saved server is used: locked, or changed in another window
+/// and this window's key no longer opens the file (#130; `load_now` lets the key go). Not for a
+/// plain file that cannot be read: there is no master password to ask then. First, `servers.vault`
+/// gone while this window has the key: written again (audit 8/12 SVR); not written, nothing is
+/// asked, and a save tries again, never in plain text.
+pub(crate) fn needs_master() -> bool {
+    let _ = Files::config().restore();
+    locked() || (encrypted() && load_now().is_err())
+}
+
+/// `servers.vault` written again from the servers this window remembered since this was last
+/// asked: to say once (audit 8/12 SVR).
+pub(crate) fn take_rewritten() -> bool {
+    KEY.lock().unwrap().as_mut().is_some_and(|u| std::mem::take(&mut u.rewritten))
 }
 
 /// Missing file, or encrypted and locked: no servers. Unreadable plain file: set aside as `.bad`,
@@ -124,7 +167,7 @@ pub(crate) fn load_now() -> std::io::Result<Vec<Saved>> {
 /// Every change, at once: encrypted with the master password's key when there is one,
 /// otherwise in plain text.
 pub(crate) fn save(servers: &[Saved]) -> std::io::Result<()> {
-    Files::config().save(servers)
+    Files::config().save(servers).inspect_err(|e| log!("servers: save ERROR {e}"))
 }
 
 /// A new master password (also in place of the old one, or to encrypt the plain file): the
@@ -138,7 +181,22 @@ pub(crate) fn remove_password() -> std::io::Result<()> {
     Files::config().remove_password()
 }
 
+/// The lock of the saved servers between windows (#130), held by a change from the reading to the
+/// writing (`AddressForm::change`, "Save and open"): until it is dropped no other window changes
+/// them (audit 8/12 T8.3). `None` when it cannot be made: as before, without it.
+pub(crate) fn hold() -> Option<crate::proc_lock::Held> {
+    Files::config().hold()
+}
+
 impl Files<'_> {
+    /// `hold`: `servers.lock` beside the files. Without it two windows saving at once could lose
+    /// a server, or, one removing the master password while the other saved, both files.
+    fn hold(&self) -> Option<crate::proc_lock::Held> {
+        let dir = self.plain.as_ref().or(self.vault.as_ref())?.parent()?;
+        std::fs::create_dir_all(dir).ok()?;
+        crate::proc_lock::hold(&dir.join("servers.lock"))
+    }
+
     fn encrypted(&self) -> bool {
         self.vault.as_ref().is_some_and(|p| p.exists())
     }
@@ -147,24 +205,39 @@ impl Files<'_> {
         self.encrypted() && self.key.lock().unwrap().is_none()
     }
 
+    /// `servers.vault` gone with the key here: the servers this window remembers, nothing written
+    /// (the panel, `find`; `load_now` and `needs_master` write the file again).
     fn load(&self) -> Vec<Saved> {
+        if self.gone() {
+            return self.key.lock().unwrap().as_ref().map(|u| u.servers.clone()).unwrap_or_default();
+        }
         if self.encrypted() {
-            return self.open_vault().ok().and_then(|p| serde_json::from_slice(&p).ok()).unwrap_or_default();
+            return self.read_vault().unwrap_or_default();
         }
         let Some(path) = &self.plain else { return Vec::new() };
         let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
-            let _ = std::fs::rename(path, path.with_extension("json.bad"));
-            Vec::new()
-        })
+        plain_list(path, &text)
     }
 
-    /// `load`, but an error when the encrypted file cannot be opened.
+    /// `load`, but an error when the file cannot be read: the encrypted one not opened with the
+    /// key, or the plain one there and unreadable (no rights, not UTF-8): read as an empty list and
+    /// saved, it took the place of the servers (audit 8/12 T8.4). None there: no servers.
+    /// `servers.vault` gone with the key here: first written again (`rewrite`; the caller holds the
+    /// lock of the servers, as every change does).
     fn load_now(&self) -> std::io::Result<Vec<Saved>> {
+        self.rewrite()?;
         if self.encrypted() {
-            return Ok(serde_json::from_slice(&self.open_vault()?).unwrap_or_default());
+            return self.read_vault();
         }
-        Ok(self.load())
+        let Some(path) = &self.plain else { return Ok(Vec::new()) };
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(plain_list(path, &text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => {
+                log!("servers: {} cannot be read: {e}", path.display());
+                Err(std::io::Error::other(crate::fault::said("srv-unreadable", "")))
+            }
+        }
     }
 
     /// The encrypted file opened with the key. One the key does not open was sealed by another
@@ -172,7 +245,7 @@ impl Files<'_> {
     /// until the new one is typed.
     fn open_vault(&self) -> std::io::Result<Vec<u8>> {
         let mut key = self.key.lock().unwrap();
-        let k = key.clone().ok_or_else(locked_error)?;
+        let k = key.as_ref().map(|u| u.key.clone()).ok_or_else(locked_error)?;
         let data = std::fs::read(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
         vault::open_with(&k, &data).ok_or_else(|| {
             log!("servers: the master password changed in another window, locked");
@@ -183,12 +256,19 @@ impl Files<'_> {
 
     fn save(&self, servers: &[Saved]) -> std::io::Result<()> {
         let text = serde_json::to_vec_pretty(servers)?;
-        let key = self.key.lock().unwrap().clone();
+        let key = self.key.lock().unwrap().as_ref().map(|u| u.key.clone());
         match key {
             // Never over a file this key does not open (#130: sealed by another window).
             Some(_) if self.encrypted() && self.open_vault().is_err() => Err(locked_error()),
-            Some(key) if self.encrypted() => self.write_vault(&key, &text),
-            // The master password removed in another window (#130): in plain text, as it chose.
+            // Also with `servers.vault` gone and no `servers.json`: never in plain text while the
+            // key is here (audit 8/12 SVR).
+            Some(key) if self.encrypted() || !self.plain_there() => {
+                self.write_vault(&key, &text)?;
+                self.remember(servers);
+                Ok(())
+            }
+            // The master password removed in another window (#130): it wrote `servers.json` before
+            // removing `servers.vault`. In plain text, as it chose.
             Some(_) => {
                 *self.key.lock().unwrap() = None;
                 write_safely(self.plain.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &text, |_| true)
@@ -201,24 +281,81 @@ impl Files<'_> {
     /// Locked, the list read is empty: written, it would take the place of the servers (audit
     /// 2.20). Refused, as `save` does.
     fn set_password(&self, password: &str) -> std::io::Result<()> {
+        let _lock = self.hold();
         if self.locked() {
             return Err(locked_error());
         }
         let servers = self.load_now()?;
         let key = vault::new_key(password).map_err(std::io::Error::other)?;
         self.write_vault(&key, &serde_json::to_vec_pretty(&servers)?)?;
-        *self.key.lock().unwrap() = Some(key);
+        let mut held = self.key.lock().unwrap();
+        let rewritten = held.as_ref().is_some_and(|u| u.rewritten);
+        *held = Some(Unlocked { key, servers, rewritten });
         Ok(())
     }
 
     fn remove_password(&self) -> std::io::Result<()> {
+        let _lock = self.hold();
         if self.locked() {
             return Err(locked_error());
         }
         let servers = self.load_now()?;
         write_safely(self.plain.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &serde_json::to_vec_pretty(&servers)?, |_| true)?;
-        std::fs::remove_file(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
+        // Already gone when another window removed the master password first (#130).
+        remove_if_there(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?)?;
         *self.key.lock().unwrap() = None;
+        Ok(())
+    }
+
+    /// The encrypted file opened with the key and read; the servers remembered with the key.
+    fn read_vault(&self) -> std::io::Result<Vec<Saved>> {
+        let servers: Vec<Saved> = serde_json::from_slice(&self.open_vault()?).unwrap_or_default();
+        self.remember(&servers);
+        Ok(servers)
+    }
+
+    /// The servers just read or written with the key, kept beside it (audit 8/12 SVR).
+    fn remember(&self, servers: &[Saved]) {
+        if let Some(u) = self.key.lock().unwrap().as_mut() {
+            u.servers = servers.to_vec();
+        }
+    }
+
+    /// Is `servers.json` there? Not when that cannot be told: never in plain text then.
+    fn plain_there(&self) -> bool {
+        self.plain.as_ref().is_some_and(|p| matches!(p.try_exists(), Ok(true)))
+    }
+
+    /// Audit 8/12 SVR: `servers.vault` gone while this window has the key, and no `servers.json`.
+    /// No window leaves the files so (removing the master password writes `servers.json` first):
+    /// removed by hand, a sync tool, a folder restored.
+    fn gone(&self) -> bool {
+        let missing = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| matches!(p.try_exists(), Ok(false)));
+        self.key.lock().unwrap().is_some() && missing(&self.vault) && missing(&self.plain)
+    }
+
+    /// `rewrite` under the lock of the servers, for a reading outside a change (`needs_master`).
+    fn restore(&self) -> std::io::Result<()> {
+        if !self.gone() {
+            return Ok(());
+        }
+        let _lock = self.hold();
+        self.rewrite()
+    }
+
+    /// `gone`: `servers.vault` written again at once, encrypted with the key, from the servers this
+    /// window remembers, to be said once (`take_rewritten`). A server another window added after
+    /// this one last read them does not come back. The caller holds the lock of the servers.
+    fn rewrite(&self) -> std::io::Result<()> {
+        if !self.gone() {
+            return Ok(());
+        }
+        let Some(u) = self.key.lock().unwrap().clone() else { return Ok(()) };
+        log!("servers: servers.vault gone, written again with {} servers this window remembered", u.servers.len());
+        self.write_vault(&u.key, &serde_json::to_vec_pretty(&u.servers)?)?;
+        if let Some(u) = self.key.lock().unwrap().as_mut() {
+            u.rewritten = true;
+        }
         Ok(())
     }
 
@@ -227,10 +364,23 @@ impl Files<'_> {
     fn write_vault(&self, key: &vault::Key, text: &[u8]) -> std::io::Result<()> {
         let data = vault::seal(key, text).map_err(std::io::Error::other)?;
         write_safely(self.vault.as_ref().ok_or(std::io::ErrorKind::NotFound)?, &data, |d| vault::open_with(key, d).as_deref() == Some(text))?;
-        if let Some(plain) = self.plain.as_ref().filter(|p| p.exists()) {
-            std::fs::remove_file(plain)?;
-        }
-        Ok(())
+        self.plain.as_ref().map_or(Ok(()), |p| remove_if_there(p))
+    }
+}
+
+/// The servers of the plain file; one that is not JSON is set aside as `.bad`, as for the settings.
+fn plain_list(path: &std::path::Path, text: &str) -> Vec<Saved> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+        Vec::new()
+    })
+}
+
+/// A file removed; one already gone (another window removed it first, #130) is no error.
+fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
     }
 }
 
@@ -240,24 +390,34 @@ fn locked_error() -> std::io::Error {
 
 /// Written to a temporary file (only the user can read it on Linux), flushed to the disk, read
 /// back and checked with `good`, then renamed over `path`: the old file stays whole until the new
-/// one is.
+/// one is. At any failure the temporary file goes too (audit 8/12 R2.4: with a full disk it stayed).
 fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().ok_or(std::io::ErrorKind::NotFound)?)?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
+    let tmp = path.with_extension(format!("{}.tmp", crate::other_windows::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&tmp)?;
+    let f = options.open(&tmp)?;
+    let r = write_checked(f, &tmp, data, good).and_then(|()| std::fs::rename(&tmp, path));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// `write_safely`: `data` written into `f`, just made as `tmp`, flushed to the disk, read back and
+/// checked with `good`.
+fn write_checked(mut f: std::fs::File, tmp: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::io::Write::write_all(&mut f, data)?;
     f.sync_all()?;
     drop(f);
-    let back = std::fs::read(&tmp)?;
+    let back = std::fs::read(tmp)?;
     if back != data || !good(&back) {
-        let _ = std::fs::remove_file(&tmp);
         return Err(std::io::Error::other(crate::fault::said("srv-read-back", "")));
     }
-    std::fs::rename(&tmp, path)
+    Ok(())
 }
 
 /// The saved server an address points to: same protocol, server, port and user. Of two saved
@@ -327,9 +487,17 @@ fn port(scheme: &str, port: Option<u16>) -> Option<u16> {
 /// A change of the server manager made on the list as the file has it now (#130: another window
 /// may have saved servers since this one read them): `was` (the server as this window read it)
 /// replaced by `now`, or removed with `now` `None`; `now` added at the end when `was` is not there
-/// any more (or is `None`: a new server). With the index of `now`.
-pub(crate) fn changed(mut fresh: Vec<Saved>, was: Option<&Saved>, now: Option<Saved>) -> (Vec<Saved>, Option<usize>) {
-    let at = was.and_then(|w| fresh.iter().position(|s| s == w));
+/// any more (or is `None`: a new server). With the index of `now`. A server changed meanwhile in
+/// the other window and changed here too is the one server there with its name that this window
+/// did not read (`known`): it takes this window's change in its place (audit 8/12 T8.5 (d): it was
+/// added at the end, two nearly the same). None or more such, or a server without a name: at the
+/// end, as before; one this window read is never taken for another.
+pub(crate) fn changed(mut fresh: Vec<Saved>, known: &[Saved], was: Option<&Saved>, now: Option<Saved>) -> (Vec<Saved>, Option<usize>) {
+    let at = was.and_then(|w| fresh.iter().position(|s| s == w)).or_else(|| {
+        let w = was.filter(|w| now.is_some() && !w.name.is_empty())?;
+        let mut named = fresh.iter().enumerate().filter(|(_, s)| s.name == w.name && !known.contains(s)).map(|(i, _)| i);
+        named.next().filter(|_| named.next().is_none())
+    });
     match (at, now) {
         (Some(i), Some(now)) => {
             fresh[i] = now;
@@ -357,14 +525,33 @@ mod tests {
         let server = |name: &str| super::Saved { name: name.into(), host: format!("{name}.lan"), ..Default::default() };
         let (a, b, other) = (server("a"), server("b"), server("other"));
         let fresh = vec![a.clone(), other.clone(), b.clone()];
+        // What this window read: a and b (other was saved meanwhile in the other window).
+        let read = vec![a.clone(), b.clone()];
         let a2 = super::Saved { port: Some(21), ..a.clone() };
-        assert_eq!(super::changed(fresh.clone(), Some(&a), Some(a2.clone())), (vec![a2, other.clone(), b.clone()], Some(0)));
-        assert_eq!(super::changed(fresh.clone(), Some(&b), None), (vec![a.clone(), other.clone()], None));
+        assert_eq!(super::changed(fresh.clone(), &read, Some(&a), Some(a2.clone())), (vec![a2, other.clone(), b.clone()], Some(0)));
+        assert_eq!(super::changed(fresh.clone(), &read, Some(&b), None), (vec![a.clone(), other.clone()], None));
         let new = server("new");
-        assert_eq!(super::changed(fresh.clone(), None, Some(new.clone())), (vec![a.clone(), other.clone(), b.clone(), new.clone()], Some(3)));
+        assert_eq!(super::changed(fresh.clone(), &read, None, Some(new.clone())), (vec![a.clone(), other.clone(), b.clone(), new.clone()], Some(3)));
         // Removed in the other window meanwhile: changed here, it comes back at the end.
-        assert_eq!(super::changed(vec![other.clone()], Some(&a), Some(new.clone())), (vec![other.clone(), new], Some(1)));
-        assert_eq!(super::changed(vec![other.clone()], Some(&a), None), (vec![other], None));
+        assert_eq!(super::changed(vec![other.clone()], &read, Some(&a), Some(new.clone())), (vec![other.clone(), new.clone()], Some(1)));
+        assert_eq!(super::changed(vec![other.clone()], &read, Some(&a), None), (vec![other.clone()], None));
+        // Audit 8/12 T8.5 (d): changed meanwhile in the other window (here its port), changed here:
+        // the one server with its name gets this window's change, in its place; it was added at the
+        // end, two servers nearly the same. Two with that name: at the end, as before.
+        let theirs = super::Saved { port: Some(2121), ..a.clone() };
+        assert_eq!(super::changed(vec![theirs.clone(), other.clone()], &read, Some(&a), Some(new.clone())), (vec![new.clone(), other.clone()], Some(0)));
+        let twice = vec![theirs.clone(), other.clone(), super::Saved { folder: "/x".into(), ..theirs.clone() }];
+        assert_eq!(super::changed(twice.clone(), &read, Some(&a), Some(new.clone())).1, Some(3));
+        let nameless = super::Saved { name: String::new(), ..a.clone() };
+        let theirs_nameless = super::Saved { port: Some(2121), ..nameless.clone() };
+        assert_eq!(super::changed(vec![theirs_nameless], &read, Some(&nameless), Some(new.clone())).1, Some(1), "a server without a name taken for another");
+        // Two with the name this window knew (a and its namesake y), a deleted in the other window:
+        // a changed here comes back at the end, y stays as it is (the change of a is not y's).
+        let y = super::Saved { folder: "/y".into(), ..a.clone() };
+        let read_both = vec![a.clone(), y.clone()];
+        assert_eq!(super::changed(vec![y.clone(), other.clone()], &read_both, Some(&a), Some(new.clone())), (vec![y, other.clone(), new.clone()], Some(2)));
+        // Deleted here: only the server as this window read it, never one changed meanwhile.
+        assert_eq!(super::changed(vec![theirs.clone(), other.clone()], &read, Some(&a), None), (vec![theirs, other], None));
     }
 
     use super::Saved;
@@ -548,6 +735,222 @@ mod tests {
         assert_eq!(theirs, vec![nas]);
     }
 
+    /// P26 (7/12) step by step, two windows on the same files: the second unlocks as `unlock` does
+    /// (the key derived from the password and the file). The first changes the master password:
+    /// a server saved in the second is refused, the file stays as the first wrote it, the second is
+    /// locked, and only the new password opens the three servers. Then the other changes made
+    /// elsewhere: a master password set while this window reads plain text, and one removed while
+    /// this window still has the key, also when this window removes it too.
+    #[test]
+    fn p26_two_windows_never_undo_each_other() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-vault-p26-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let server = |name: &str| Saved { name: name.into(), scheme: "ftp".into(), host: format!("{name}.invalid"), ..Default::default() };
+        let three = vec![server("uno"), server("due"), server("tre")];
+        let (first_key, second_key) = (std::sync::Mutex::new(None), std::sync::Mutex::new(None));
+        let first = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &first_key };
+        let second = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &second_key };
+        let (a, b) = ("Tramonto-viola-sul-Gran-Sasso-1976", "Un-altra-frase-lunga-per-il-NAS-2026");
+        let unlock = |files: &super::Files, password: &str| {
+            let (key, plain) = super::vault::open(password, &std::fs::read(&vault).unwrap()).unwrap();
+            *files.key.lock().unwrap() = Some(super::Unlocked { key, servers: serde_json::from_slice(&plain).unwrap(), rewritten: false });
+        };
+        first.save(&three).unwrap();
+        // A master password set in the first window while the second reads plain text.
+        first.set_password(a).unwrap();
+        let plain_window = second.save(&[server("quattro")]).map_err(|e| e.to_string());
+        assert_eq!(plain_window, Err("srv-locked\u{1}".into()), "the second window wrote over a master password set elsewhere");
+        unlock(&second, a);
+        assert_eq!(second.load_now().unwrap(), three);
+        // P26: the first window changes it, the second saves "Prova quattro" with the old key.
+        first.set_password(b).unwrap();
+        let sealed = std::fs::read(&vault).unwrap();
+        let mut four = three.clone();
+        four.push(server("quattro"));
+        let saved = second.load_now().and_then(|_| second.save(&four)).map_err(|e| e.to_string());
+        let (now, locked) = (std::fs::read(&vault).unwrap(), second.locked());
+        let old_opens = super::vault::open(a, &now).is_ok();
+        let new_opens = super::vault::open(b, &now).map(|(_, p)| serde_json::from_slice::<Vec<Saved>>(&p).unwrap()).ok();
+        // The master password removed in the first window while the second still has the key; then
+        // the second removes it too.
+        unlock(&second, b);
+        first.remove_password().unwrap();
+        let removed_twice = second.remove_password().map_err(|e| e.to_string());
+        let (after, still_locked) = (first.load(), second.locked());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved, Err("srv-locked\u{1}".into()), "saved with the old master password");
+        assert_eq!(now, sealed, "the file the first window wrote changed");
+        assert!(locked, "the second window not locked until the new password");
+        assert!(!old_opens, "the old master password opens the file");
+        assert_eq!(new_opens, Some(three.clone()), "the new master password does not open the three servers");
+        assert_eq!(removed_twice, Ok(()), "removed in both windows: an error");
+        assert_eq!(after, three);
+        assert!(!still_locked);
+    }
+
+    /// Audit 8/12 T8.3: a new master password, or none, waits while another window holds the lock
+    /// of the servers (its change between reading and writing), then is made. Without the lock,
+    /// one window removing the master password while the other saved could leave no file at all.
+    #[test]
+    fn master_password_changes_wait_for_another_window() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let nas = Saved { name: "NAS".into(), scheme: "ftp".into(), host: "nas.lan".into(), ..Default::default() };
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
+        files.save(std::slice::from_ref(&nas)).unwrap();
+        let mut seen = Vec::new();
+        for set in [true, false] {
+            let held = files.hold().expect("the lock");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let r = if set { files.set_password("Tramonto-viola-sul-Gran-Sasso-1976") } else { files.remove_password() };
+                    tx.send(r.is_ok()).unwrap();
+                });
+                let early = rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
+                let files_then = (plain.exists(), vault.exists());
+                drop(held);
+                // The tests' own limit, longer on the CI (it was 60 s fixed): a key is derived meanwhile.
+                seen.push((set, early, files_then, rx.recv_timeout(crate::test_wait::limit(30)).ok()));
+            });
+        }
+        let after = files.load_now().ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen, [(true, false, (true, false), Some(true)), (false, false, (false, true), Some(true))], "(set, done while held, (plain, vault) while held, done)");
+        assert_eq!(after, Some(vec![nas]));
+    }
+
+    /// Audit 8/12 T8.4: the plain file there but unreadable (here not UTF-8, as one saved in ANSI
+    /// by hand on Windows): read as an error, not as an empty list, and nothing written over it,
+    /// also by a new master password. A missing file is no servers.
+    #[test]
+    fn an_unreadable_plain_file_is_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
+        let missing = files.load_now().map_err(|e| e.to_string());
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
+        std::fs::write(&plain, &ansi).unwrap();
+        let read = files.load_now().map_err(|e| e.to_string());
+        let set = files.set_password("Tramonto-viola-sul-Gran-Sasso-1976").map_err(|e| e.to_string());
+        let (now, vault_made) = (std::fs::read(&plain).ok(), vault.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(missing, Ok(Vec::new()), "a missing file");
+        assert_eq!(read, Err("srv-unreadable\u{1}".into()), "read as a list");
+        assert_eq!(set, Err("srv-unreadable\u{1}".into()), "a master password set on an empty list");
+        assert_eq!(now.as_deref(), Some(&ansi[..]), "the file was written over");
+        assert!(!vault_made, "an encrypted file of no servers");
+    }
+
+    /// Audit 8/12 SVR: `test` on a folder of its own with three servers under a master password,
+    /// this window unlocked, then `servers.vault` gone (removed by hand, a sync tool) and no
+    /// `servers.json`: no window removing the master password leaves the files so. The folder goes
+    /// after; with what `test` saw, and the three servers.
+    fn vault_gone<R>(name: &str, test: impl FnOnce(&std::path::Path, &super::Files) -> R) -> (R, Vec<Saved>) {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = |name: &str| Saved { name: name.into(), scheme: "ftp".into(), host: format!("{name}.invalid"), password: format!("segreta-{name}"), ..Default::default() };
+        let three = vec![server("uno"), server("due"), server("tre")];
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(dir.join("servers.json")), vault: Some(dir.join("servers.vault")), key: &key };
+        files.save(&three).unwrap();
+        files.set_password(MASTER).unwrap();
+        std::fs::remove_file(dir.join("servers.vault")).unwrap();
+        let seen = test(&dir, &files);
+        let _ = std::fs::remove_dir_all(&dir);
+        (seen, three)
+    }
+
+    const MASTER: &str = "Tramonto-viola-sul-Gran-Sasso-1976";
+
+    /// Every file of `dir` with one of the servers' passwords in plain text.
+    fn in_clear(dir: &std::path::Path) -> Vec<String> {
+        let files = std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path());
+        files.filter(|p| std::fs::read(p).is_ok_and(|d| d.windows(8).any(|w| w == b"segreta-"))).map(|p| p.display().to_string()).collect()
+    }
+
+    /// `servers.vault` of `dir` opened with the master password.
+    fn opened(dir: &std::path::Path) -> Option<Vec<Saved>> {
+        let (_, plain) = super::vault::open(MASTER, &std::fs::read(dir.join("servers.vault")).ok()?).ok()?;
+        serde_json::from_slice(&plain).ok()
+    }
+
+    /// Audit 8/12 SVR: with the key of the master password in hand and `servers.vault` gone, a save
+    /// writes `servers.vault`, encrypted with that key, never `servers.json` in plain text; the key
+    /// stays. It wrote the plain file and let the key go.
+    #[test]
+    fn a_save_without_the_encrypted_file_stays_encrypted() {
+        let ((saved, plain, vault, clear, kept), three) = vault_gone("svr-save", |dir, files| {
+            let saved = files.save(&[Saved { name: "uno".into(), password: "segreta-uno".into(), ..Default::default() }]).map_err(|e| e.to_string());
+            (saved, dir.join("servers.json").exists(), opened(dir), in_clear(dir), files.key.lock().unwrap().is_some())
+        });
+        assert_eq!(saved, Ok(()));
+        assert!(!plain, "written in plain text");
+        assert_eq!(vault.map(|v| v.len()), Some(1), "not written encrypted with the master password");
+        assert!(clear.is_empty(), "passwords in clear in {clear:?}");
+        assert!(kept, "the key let go");
+        assert_eq!(three.len(), 3);
+    }
+
+    /// Audit 8/12 SVR: in the same case the first reading of the servers gives the three this window
+    /// remembers, not an empty list, and writes `servers.vault` again at once (so the server manager
+    /// says the master password is on); a save after it keeps the three and adds the new one.
+    #[test]
+    fn the_encrypted_file_written_again_at_the_first_reading() {
+        let new = Saved { name: "quattro".into(), scheme: "sftp".into(), host: "quattro.invalid".into(), ..Default::default() };
+        let ((read, encrypted, clear, said, saved, after, plain), three) = vault_gone("svr-read", |dir, files| {
+            let read = files.load_now().map_err(|e| e.to_string());
+            let (encrypted, clear) = (files.encrypted(), in_clear(dir));
+            let to_say = |files: &super::Files| files.key.lock().unwrap().as_mut().is_some_and(|u| std::mem::take(&mut u.rewritten));
+            // Said once: a second reading finds the file there.
+            let first = to_say(files);
+            let again = files.load_now().is_ok() && to_say(files);
+            let said = (first, again);
+            let mut four = read.clone().unwrap_or_default();
+            four.push(new.clone());
+            let saved = files.save(&four).map_err(|e| e.to_string());
+            (read, encrypted, clear, said, saved, opened(dir), dir.join("servers.json").exists())
+        });
+        assert_eq!(read, Ok(three.clone()), "not the servers this window remembered");
+        assert!(encrypted, "servers.vault not written again");
+        assert!(clear.is_empty(), "passwords in clear in {clear:?}");
+        assert_eq!(said, (true, false), "(to say after the first reading, after the second)");
+        assert_eq!(saved, Ok(()));
+        let mut four = three;
+        four.push(new);
+        assert_eq!(after, Some(four));
+        assert!(!plain, "written in plain text");
+    }
+
+    /// Audit 8/12 SVR, the right case that stays: the master password removed in another window
+    /// (`servers.json` there, `servers.vault` gone): this window writes in plain text, as that
+    /// window chose, and lets its key go; nothing is written encrypted again.
+    #[test]
+    fn removed_in_another_window_stays_plain() {
+        let other = Saved { name: "altro".into(), scheme: "ftp".into(), host: "altro.invalid".into(), ..Default::default() };
+        let ((read, saved, vault, plain, kept), _) = vault_gone("svr-removed", |dir, files| {
+            // What the other window's `remove_password` wrote first, before removing servers.vault.
+            std::fs::write(dir.join("servers.json"), serde_json::to_vec_pretty(std::slice::from_ref(&other)).unwrap()).unwrap();
+            let read = files.load_now().map_err(|e| e.to_string());
+            let saved = files.save(&[]).map_err(|e| e.to_string());
+            (read, saved, dir.join("servers.vault").exists(), std::fs::read(dir.join("servers.json")).ok(), files.key.lock().unwrap().is_some())
+        });
+        assert_eq!(read, Ok(vec![other]), "not the plain file the other window wrote");
+        assert_eq!(saved, Ok(()));
+        assert!(!vault, "written encrypted again over a master password removed elsewhere");
+        assert_eq!(plain.as_deref(), Some(&b"[]"[..]));
+        assert!(!kept, "the key kept");
+    }
+
     #[test]
     fn kept_from_open_location() {
         let home = Saved { name: "Home".into(), scheme: "sftp".into(), host: "nas.lan".into(), port: Some(2222), user: "me".into(), password: "old".into(), key_file: "~/.ssh/id".into(), ..Default::default() };
@@ -576,5 +979,23 @@ mod tests {
     fn missing_fields_are_empty() {
         let s: Vec<Saved> = serde_json::from_str(r#"[{"name": "NAS", "scheme": "ftp", "host": "nas.lan"}]"#).unwrap();
         assert_eq!((s[0].port, s[0].password.as_str()), (None, ""));
+    }
+
+    /// Audit 8/12 R2.4: a save of the servers that fails while the temporary file is written (a
+    /// full disk: `/dev/full` behind its name) leaves no temporary file in the folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn audit_8_12_r2_4_failed_write_leaves_no_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("servers.json");
+        let tmp = path.with_extension(format!("{}.tmp", crate::other_windows::id()));
+        std::os::unix::fs::symlink("/dev/full", &tmp).unwrap();
+        let r = super::write_safely(&path, b"[]", |_| true);
+        let left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(r.is_err(), "the full disk said so");
+        assert!(left.is_empty(), "left in the folder: {left:?}");
     }
 }

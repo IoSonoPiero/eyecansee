@@ -276,6 +276,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-export-3d"],
             &["menu-export-drawings"],
             &["menu-compare"],
+            &["menu-print"],
             &["menu-restore", "menu-restore-all"],
             &["menu-rename"],
             &["menu-delete"],
@@ -288,7 +289,9 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
         &[
             &["menu-undo", "menu-undo-move", "menu-undo-copy"],
             &["menu-cut"],
-            &["menu-copy"],
+            // In the viewer Copy image (Copy frame on a video), then Copy file (#430).
+            &["menu-copy", "menu-copy-image", "menu-copy-frame"],
+            &["menu-copy-file"],
             &["menu-paste"],
             &["menu-take-out-chosen"],
             &["menu-take-out-all"],
@@ -309,8 +312,11 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-slideshow"],
             &["menu-next"],
             &["menu-prev"],
-            &["menu-first"],
-            &["menu-last"],
+            // On a PDF First and Last are First file and Last file, with the same letter; its
+            // First page and Last page have none (in Italian the View menu has more entries than
+            // letters in their texts), and are reached with the arrows.
+            &["menu-first", "menu-first-file"],
+            &["menu-last", "menu-last-file"],
             &["menu-parent"],
             &["menu-refresh"],
             &["menu-redo-thumbs"],
@@ -318,7 +324,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["sort-by"],
             &["show-menu"],
             &["menu-filter"],
-            &["menu-layers"],
+            &["menu-layers", "menu-layers-pdf"],
             &["menu-measure"],
             &["menu-meta"],
         ],
@@ -344,9 +350,17 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
 ];
 
 /// The entries of `MENUS` that a menu draws only in some places: Restore in a trash, the desktop
-/// icon on Windows.
+/// icon on Windows, Copy file in the viewer, Print… only with the feature `print` (#385; its letter is checked without).
 #[cfg(test)]
-pub(crate) const NOW_AND_THEN: &[&str] = &["menu-restore", "menu-restore-all", "menu-desktop-icon"];
+pub(crate) const NOW_AND_THEN: &[&str] = &[
+    "menu-restore",
+    "menu-restore-all",
+    "menu-desktop-icon",
+    // Copy file: only in the viewer (#430).
+    "menu-copy-file",
+    #[cfg(not(feature = "print"))]
+    "menu-print",
+];
 
 #[cfg(test)]
 mod tests {
@@ -518,7 +532,7 @@ mod tests {
             for (menu, slots) in MENUS {
                 let mut seen: Vec<(char, &str)> = Vec::new();
                 for slot in *slots {
-                    let mut mine: Vec<char> = slot.iter().map(|id| letters[id]).collect();
+                    let mut mine: Vec<char> = slot.iter().filter_map(|id| letters.get(id).copied()).collect();
                     mine.sort_unstable();
                     mine.dedup();
                     for c in mine {

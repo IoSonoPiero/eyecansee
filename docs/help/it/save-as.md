@@ -43,11 +43,11 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 
 | Formato | Opzioni |
 |---|---|
-| JPEG | Qualità, Dettaglio del colore, Progressivo, Tabelle di Huffman ottimizzate, Codifica aritmetica, JPEG senza perdita |
+| JPEG | Qualità, Dettaglio del colore, Progressivo, Compressione ottimizzata, Codifica aritmetica, JPEG senza perdita |
 | PNG | Livello di compressione (da 0 a 9), Filtro |
-| WebP | Con perdita (Qualità, Bordi dei colori più nitidi) o Senza perdita (Quasi senza perdita); Sforzo |
-| AVIF | Qualità, Qualità della trasparenza (per le immagini con trasparenza), Velocità, 10 bit per canale, RGB dentro il file |
-| HEIC | Qualità, 10 bit per canale |
+| WebP | Con perdita (Qualità, Bordi dei colori più nitidi) o Senza perdita (Quasi senza perdita); Cura della compressione |
+| AVIF | Qualità, Qualità della trasparenza (per le immagini con trasparenza), Velocità, 10 bit per colore, RGB dentro il file |
+| HEIC | Qualità, 10 bit per colore |
 | TIFF | Compressione (Nessuna, LZW, Deflate veloce, normale o massima, PackBits), Predittore orizzontale |
 | GIF | Qualità della riduzione dei colori (al massimo 256 colori) |
 | TGA | Compresso (RLE) |
@@ -56,7 +56,7 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 - Per un originale JPEG vengono proposti la sua qualità e il suo dettaglio del colore, letti dal file; altrimenti qualità 90 e dettaglio Un quarto (4:2:0).
 - Sotto le opzioni una riga dice quando il file nuovo tiene esattamente gli stessi pixel ("Senza perdita").
 - Codifica aritmetica e JPEG senza perdita fanno file più piccoli o identici, ma molti programmi non li aprono.
-- Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: sceglierla apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere; passandoci sopra si legge il perché. **10 bit per canale** è grigia quando quell'FFmpeg scrive solo a 8 bit.
+- Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: sceglierla apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere; passandoci sopra si legge il perché. **10 bit per colore** è grigia quando quell'FFmpeg scrive solo a 8 bit.
 
 ## Metadati
 

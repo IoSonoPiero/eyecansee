@@ -1,6 +1,6 @@
 # Finding duplicates
 
-Finds identical files in a folder and its subfolders, so you can delete the extra copies and free space. Identical means the same file byte for byte, even under another name or in another folder. Photos that were resized, converted or saved again are not identical, and are not found. It works on every source: the computer, external disks, phones and servers.
+Finds identical files in a folder and its subfolders, so you can delete the extra copies and free space. Identical means the same content, even under another name or in another folder. Photos that were resized, converted or saved again are not identical, and are not found. It works on every source: the computer, external disks, phones and servers.
 
 ## Searching
 
@@ -36,7 +36,7 @@ At the start every group keeps its first copy and marks the others. **Order** de
 
 ## Deleting
 
-The line at the bottom says how many groups there are, how many copies will be deleted and how much space is freed. **Delete the marked copies…** asks for confirmation and deletes them as **Del** does: to the trash, to the folder's own trash, or for good, as set in the options (see [Deleting and the trash](delete.md)). **Close** or **Esc** closes the results; **Keys**, beside them, lists the keys of the page.
+The line at the bottom says how many groups there are, how many copies will be deleted and how much space is freed. **Delete the marked copies…** asks for confirmation and deletes them as **Del** does: to the trash, to the folder's own trash, or for good, as set in the options (see [Deleting and the trash](delete.md)). **Close** or **Esc** closes the results; **Keys**, beside them, lists the keys of the page, in two groups (**Copies** and **Other**).
 
 ## Keys
 

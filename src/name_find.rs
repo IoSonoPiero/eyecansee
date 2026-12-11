@@ -178,7 +178,7 @@ impl App {
     pub(crate) fn filter_sorted(&mut self) {
         let (by, desc) = (self.settings.sort_by, self.settings.sort_desc);
         if let Some(full) = self.names.filter.as_mut().and_then(|f| f.full.as_mut()) {
-            full.sort_files(by, desc);
+            full.sort_items(by, desc);
         }
     }
 

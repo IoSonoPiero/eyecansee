@@ -20,7 +20,7 @@ Una cartella viene eliminata con tutto quello che contiene. Quando tra gli eleme
 - **I file del computer e dei dischi esterni** vanno nel cestino di sistema, da cui si ripristinano con il file manager.
 - **Su Windows, chiavette USB, schede di memoria e unità di rete** non hanno il Cestino: lì il file va nella cartella nascosta `.EyeCanSee-trash` accanto al file, come sui telefoni, e la finestra lo dice.
 - **Telefoni e server**: in modo predefinito il file va in una cartella nascosta `.EyeCanSee-trash` dentro la sua cartella. In **Strumenti > Opzioni… > Eliminazione** puoi scegliere invece **Elimina definitivamente** (vedi [Opzioni](options.md)).
-- Con l'opzione **Elimina i file del computer definitivamente, senza cestino (pericoloso)**, i file del computer vengono eliminati per sempre.
+- Con l'opzione **Elimina definitivamente i file di questo computer, senza cestino (pericoloso)**, i file del computer vengono eliminati per sempre.
 
 **Maiusc + Canc**, oppure **File > Elimina definitivamente…**, elimina per sempre solo quella volta, qualunque cosa dicano le opzioni.
 

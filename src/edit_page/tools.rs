@@ -96,7 +96,9 @@ impl App {
         if w.copying {
             ui.spinner();
         }
-        let copy = bar_button(ui, icons::button(ui, Line::Copy), tip(i18n, "edit-copy", &i18n.t("key-copy")), w.copying.then(|| i18n.t("edit-off-copying")));
+        // With an object selected Ctrl+C copies the object (`dup`), the button still the result.
+        let hint = if copy_key_copies_result(w) { tip(i18n, "edit-copy", &i18n.t("key-copy")) } else { i18n.t("edit-copy") };
+        let copy = bar_button(ui, icons::button(ui, Line::Copy), hint, w.copying.then(|| i18n.t("edit-off-copying")));
         (ask, copy)
     }
 
@@ -182,7 +184,7 @@ impl App {
                 w.apply_crop();
             }
         } else if w.tool == Tool::Marquee {
-            if let Some(act) = marquee_bar(ui, w, i18n) {
+            if let Some(act) = marquee_bar(ui, w, i18n, self.edit_held.is_some()) {
                 self.act = Some(act);
             }
         } else if super::style_bar::style_bar(ui, w, i18n) && !w.screen_picking {
@@ -357,9 +359,16 @@ pub(super) fn filters_menu(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     r.on_hover_text(i18n.t("edit-filters"));
 }
 
-/// Selection's bar: copy, cut, paste, with their keys and why they are off.
-fn marquee_bar(ui: &mut egui::Ui, w: &Window, i18n: &I18n) -> Option<Act> {
-    let (none, empty) = marquee_off(w.marquee.is_some(), w.clip.is_some());
+/// Ctrl+C copies what the Copy button does: the result, or the area; not with an object selected
+/// and no area chosen, whose copy it makes (`dup`).
+fn copy_key_copies_result(w: &Window) -> bool {
+    w.marquee.is_some() || w.selected.is_none_or(|i| i >= w.doc.objects.len())
+}
+
+/// Selection's bar: copy, cut, paste, with their keys and why they are off. `held`: an object
+/// copied, which Paste pastes too (`dup`).
+fn marquee_bar(ui: &mut egui::Ui, w: &Window, i18n: &I18n, held: bool) -> Option<Act> {
+    let (none, empty) = marquee_off(w.marquee.is_some(), w.clip.is_some() || held);
     let mut act = None;
     if bar_button(ui, icons::button(ui, Line::Copy), tip(i18n, "edit-copy-part", &i18n.t("key-copy")), none.map(|id| i18n.t(id))) {
         act = Some(Act::EditCopy);
@@ -390,10 +399,23 @@ fn hint_id(tool: Tool) -> &'static str {
     }
 }
 
-/// The Fluent ids of the keys listed for `tool`: its own, then those of every tool (#331), which
-/// its own list does not repeat.
-pub(super) fn keys_ids(tool: Tool) -> [&'static str; 2] {
-    [keys_id(tool), "hint-edit-common"]
+/// The Fluent ids of the keys listed for `tool`: its own, under "Now", then those of every tool
+/// in their groups (#331; Piero, 10/12), which its own list does not repeat.
+pub(super) fn keys_ids(tool: Tool) -> [&'static str; 5] {
+    let [tools, view, changes, file] = EVERY_TOOL_KEYS;
+    [keys_id(tool), tools, view, changes, file]
+}
+
+/// The lists of the keys of every tool, one for each group of the Keys button (`keys_list`):
+/// Tools, View, Edits, File.
+const EVERY_TOOL_KEYS: [&str; 4] = ["hint-edit-tools", "hint-edit-view", "hint-edit-changes", "hint-edit-file"];
+
+/// The lists of the Keys button of every tool, Patch's and Filter's too (the tests of
+/// `keys_list`).
+#[cfg(test)]
+pub(crate) fn every_tool_keys() -> Vec<Vec<&'static str>> {
+    let kinds = [Tool::Draw(Kind::Patch), Tool::Draw(Kind::Filter)];
+    TOOLS.iter().map(|t| t.0).chain(kinds).map(|t| keys_ids(t).to_vec()).collect()
 }
 
 /// The Fluent id of the keys of `tool`, for the Keys button: only those of the tool in use (user,
@@ -503,6 +525,23 @@ mod tests {
         in_both_languages(&["edit-off-undo", "edit-off-redo"]);
     }
 
+    /// Ctrl+C copies what the Copy button does but with an object selected and no area chosen
+    /// (`dup`): then the button's hint has no key.
+    #[test]
+    fn copy_key_of_the_button() {
+        use crate::edit::doc::{Doc, Obj, Pt, Shape, Style};
+        let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Select);
+        w.doc = Doc::new(64, 48, None);
+        assert!(copy_key_copies_result(&w));
+        w.doc.objects.push(Obj { shape: Shape::Line(Pt::new(0.0, 0.0), Pt::new(9.0, 9.0), None), style: Style::default() });
+        w.selected = Some(0);
+        assert!(!copy_key_copies_result(&w));
+        w.marquee = Some(crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w: 4.0, h: 4.0, rot: 0.0 });
+        assert!(copy_key_copies_result(&w));
+        (w.marquee, w.selected) = (None, Some(5));
+        assert!(copy_key_copies_result(&w), "an index left selected");
+    }
+
     /// Selection's Copy and Cut need a part chosen, its Paste something copied.
     #[test]
     fn marquee_buttons() {
@@ -538,8 +577,8 @@ mod tests {
         let bytes = 41 * 1_048_576 / 2;
         let en = copy_too_large(&I18n::new("en"), bytes);
         let it = copy_too_large(&I18n::new("it"), bytes);
-        assert!(en.contains("(20.5 MB, at most 16 MB)"), "{en}");
-        assert!(it.contains("(20,5 MB, massimo 16 MB)"), "{it}");
+        assert!(en.contains("(20.5\u{a0}MB, at most 16 MB)"), "{en}");
+        assert!(it.contains("(20,5\u{a0}MB, massimo 16 MB)"), "{it}");
     }
 
     /// The warning that Blur and Pixelate are no cover is in both languages.
@@ -552,22 +591,23 @@ mod tests {
         assert!(Filter::Blur.hides() && Filter::Pixelate.hides() && !Filter::Gray.hides());
     }
 
-    /// Every tool lists its own keys, then those of every tool (#331); its own list does not
-    /// repeat a row of those.
+    /// Every tool lists its own keys, then those of every tool in their four groups (#331); its
+    /// own list does not repeat a row of those.
     #[test]
     fn keys_with_those_of_every_tool() {
         for (tool, ..) in super::TOOLS {
-            assert_eq!(super::keys_ids(tool), [super::keys_id(tool), "hint-edit-common"]);
+            assert_eq!(super::keys_ids(tool)[0], super::keys_id(tool));
+            assert_eq!(super::keys_ids(tool)[1..], super::EVERY_TOOL_KEYS);
         }
         for kind in [super::Kind::Patch, super::Kind::Filter] {
-            assert_eq!(super::keys_ids(Tool::Draw(kind)), ["hint-edit-select", "hint-edit-common"]);
+            assert_eq!(super::keys_ids(Tool::Draw(kind))[0], "hint-edit-select");
         }
         for ftl in [include_str!("../../locales/en.ftl"), include_str!("../../locales/it.ftl")] {
             let keys = |id: &str| -> Vec<String> {
                 let text = ftl.lines().find_map(|l| l.strip_prefix(&format!("{id} = "))).unwrap_or_else(|| panic!("{id}"));
                 text.split('|').filter_map(|row| row.split_once(':')).map(|(k, _)| k.trim().to_string()).collect()
             };
-            let common = keys("hint-edit-common");
+            let common: Vec<String> = super::EVERY_TOOL_KEYS.iter().flat_map(|id| keys(id)).collect();
             for (tool, ..) in super::TOOLS {
                 let own = keys(super::keys_id(tool));
                 assert!(own.iter().all(|k| !common.contains(k)), "{tool:?} repeats a row of every tool: {own:?}");

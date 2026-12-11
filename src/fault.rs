@@ -84,14 +84,28 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 34] = [
+pub(crate) const TOLD: [(&str, &str); 50] = [
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
-    ("download-too-large", "size"),
-    ("download-sha-mismatch", ""),
-    ("download-archive-damaged", ""),
-    ("download-file-missing", "file"),
     ("download-stopped", ""),
+    // Why a download failed, by the kind of the error (`download_fault`, CAE).
+    (crate::download_fault::NO_CONNECTION, ""),
+    (crate::download_fault::NO_ANSWER, ""),
+    (crate::download_fault::DAMAGED, ""),
+    (crate::download_fault::TRY_LATER, ""),
+    ("fault-denied-brief", ""),
+    ("fault-read-only-brief", ""),
+    ("fault-no-space-brief", ""),
+    // A file of a job that failed, said after its name (`job_failed`): the others in brief, and
+    // what is not recognised.
+    ("fault-no-space-replace-brief", ""),
+    ("fault-too-large-brief", ""),
+    ("fault-not-found-brief", ""),
+    ("fault-exists-brief", ""),
+    ("fault-in-use-brief", ""),
+    ("fault-bad-name-brief", ""),
+    (JOB_FAILED_OTHER, ""),
+    (JOB_UNREADABLE, ""),
     ("update-no-file", "tag"),
     ("update-incomplete-file", "tag"),
     ("update-no-sha", "name"),
@@ -103,6 +117,7 @@ pub(crate) const TOLD: [(&str, &str); 34] = [
     ("update-store-own", ""),
     ("srv-locked", ""),
     ("srv-read-back", ""),
+    ("srv-unreadable", ""),
     ("vault-no-random", ""),
     ("vault-encrypt-failed", ""),
     ("vault-damaged-header", ""),
@@ -119,12 +134,63 @@ pub(crate) const TOLD: [(&str, &str); 34] = [
     (crate::ffmpeg::SILENT, "code"),
     (crate::heic_write::TOO_LARGE, ""),
     (crate::heic_write::NO_FFMPEG, ""),
+    // The system's eyedropper and udisks: said in the user's language, not as our English (7/12).
+    ("edit-pick-no-answer", ""),
+    ("edit-pick-no-colour", ""),
+    ("edit-pick-not-here", ""),
+    ("mount-not-allowed", ""),
 ];
+
+/// Ours that are sentences of their own, said on the line under the sentence they explain
+/// (`told_under`).
+const OWN_LINE: &[&str] = &["srv-locked", "srv-read-back", "srv-unreadable"];
 
 /// The error `id` of `TOLD`, with its value, as it travels.
 pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
     debug_assert!(TOLD.iter().any(|(k, _)| *k == id), "{id} not in TOLD");
     format!("{id}\u{1}{value}")
+}
+
+/// What a file of a job that failed says when its error is not recognised (`job_failed`).
+pub(crate) const JOB_FAILED_OTHER: &str = "batch-failed-other";
+
+/// What a file of a job says when FFmpeg could not read it (`ffmpeg_said`).
+pub(crate) const JOB_UNREADABLE: &str = "batch-failed-unreadable";
+
+/// The error of a file `name` of a job (Convert…, Resize…, a video turned) that failed with the
+/// text `e`, as "name: id\u{1}value" (`failed_told` says it): ours as they are; a refusal of the
+/// system (`recognise`, or as FFmpeg says it, `ffmpeg_said`) in brief, the name kept; anything
+/// else, a library's or FFmpeg's English, `JOB_FAILED_OTHER` (Piero, 7/12: "il dettaglio grezzo
+/// va nel registro"). The raw text to the log.
+pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
+    let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
+    if TOLD.iter().any(|(k, _)| *k == id) {
+        return ("batch-failed", format!("{name}: {id}\u{1}{value}"));
+    }
+    log!("job: {name} failed: {e}");
+    let id = recognise(e).map(|(kind, _)| kind.brief_id()).or_else(|| ffmpeg_said(e)).unwrap_or(JOB_FAILED_OTHER);
+    ("batch-failed", format!("{name}: {id}\u{1}"))
+}
+
+/// The common errors of FFmpeg's last lines (`ffmpeg::run`), which give the system's words without
+/// its code ("Error opening output files: Permission denied"): always in English, whatever the
+/// language of the system. Tried by FFmpeg 7 on 7/12: a file that is not a video, a folder that
+/// cannot be written, a folder that is not there.
+fn ffmpeg_said(e: &str) -> Option<&'static str> {
+    const SAID: [(&str, &str); 5] = [
+        ("Invalid data found when processing input", JOB_UNREADABLE),
+        ("No space left on device", "fault-no-space-brief"),
+        ("Permission denied", "fault-denied-brief"),
+        ("Read-only file system", "fault-read-only-brief"),
+        ("No such file or directory", "fault-not-found-brief"),
+    ];
+    SAID.iter().find(|(words, _)| e.contains(words)).map(|(_, id)| *id)
+}
+
+/// The words in brief of a refusal of the system the user can act on (no permission, a disk
+/// read-only or full), as ids of `TOLD`, for an error that travels as text (`download_fault`).
+pub(crate) fn io_brief(e: &std::io::Error) -> Option<&'static str> {
+    Kind::of_io(e.kind()).filter(|k| matches!(k, Kind::Denied | Kind::ReadOnly | Kind::NoSpace)).map(Kind::brief_id)
 }
 
 /// What went wrong, as the user can act on it.
@@ -156,6 +222,21 @@ impl Kind {
             Kind::Exists => "fault-exists",
             Kind::InUse => "fault-in-use",
             Kind::BadName => "fault-bad-name",
+        }
+    }
+
+    /// The Fluent id of its few words (`I18n::brief`), as an id of `TOLD`.
+    fn brief_id(self) -> &'static str {
+        match self {
+            Kind::Denied => "fault-denied-brief",
+            Kind::ReadOnly => "fault-read-only-brief",
+            Kind::NoSpace => "fault-no-space-brief",
+            Kind::NoSpaceToReplace => "fault-no-space-replace-brief",
+            Kind::TooLarge => "fault-too-large-brief",
+            Kind::NotFound => "fault-not-found-brief",
+            Kind::Exists => "fault-exists-brief",
+            Kind::InUse => "fault-in-use-brief",
+            Kind::BadName => "fault-bad-name-brief",
         }
     }
 
@@ -233,6 +314,22 @@ pub(crate) fn gone(detail: &str) -> bool {
     matches!(recognise(detail), Some((Kind::NotFound, _)))
 }
 
+/// Whether an error of a file of a share of the network says the share is out of reach, by the
+/// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
+/// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
+/// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
+/// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
+/// share of the network, where EIO is not a disk failing.
+/// On Windows also, the network gone (P96W, 10/12 evening, Piero's go on the codes): an
+/// unexpected network error (59), the network name no longer there (64) or not found (67), the
+/// network location out of reach (1231). Also as the `trash` crate gives them on Windows, as
+/// HRESULTs (0x80070035 for 53, `of_hresult`).
+pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
+    const WINDOWS: [i32; 5] = [53, 59, 64, 67, 1231];
+    let codes: &[i32] = if windows { &WINDOWS } else { &[5, 100, 101, 112, 113] };
+    os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && WINDOWS.iter().any(|c| detail.contains(&format!("(0x{:08X})", 0x8007_0000u32 | *c as u32))))
+}
+
 /// N in "(os error N)".
 fn os_code(text: &str) -> Option<i32> {
     let (_, after) = text.rsplit_once("(os error ")?;
@@ -264,9 +361,10 @@ fn context_path(text: &str) -> Option<String> {
 const WRAPPERS: [&str; 5] = ["error-detail", NOT_FOUND, "error-path", "error-permission", "error-exists"];
 
 /// Ids whose detail is a name or an address, part of the sentence: never put apart as a detail.
-const NAMED: [&str; 10] = [
+const NAMED: [&str; 11] = [
     "error-path",
     source::ADDRESS_MISSING,
+    source::NETWORK_UNREACHED,
     NOT_FOUND,
     "error-exists",
     "error-paste-inside",
@@ -287,6 +385,48 @@ const BRIEF: [&str; 7] = [
     crate::model_gltf::CUT_SIZES,
     SERVER_CUT,
 ];
+
+/// Ids whose sentence says all the user can act on (Fable's reading of the texts, 7/12): the
+/// text the phone, the server, the trash or the system gave, in English, is not shown under it
+/// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
+/// language, when it can be (`I18n::said_plainly`).
+const ALONE: [&str; 11] = [
+    "error-phone-disconnected",
+    "error-phone-timeout",
+    "error-phone-name-taken",
+    "error-no-device",
+    "error-not-ready",
+    "error-no-storage",
+    "error-device-kde",
+    "error-device-kde-back",
+    "error-use-mount",
+    "error-no-sftp",
+    "error-trash-failed",
+];
+
+/// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
+/// as a window draws its error at every frame.
+fn log_alone(id: &str, detail: &str) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let line = format!("error {id}, said without its detail: {detail}");
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != line {
+        log!("{line}");
+        *last = line;
+    }
+}
+
+/// `said`, the text of an error as it is shown, and `raw`, its detail: when nothing better than
+/// the raw text could be said, the raw text in brackets, as the detail (`kept`: as it is kept in
+/// the text, `md` in a message window). For a sentence that ends where the error starts on a
+/// line of its own (`save-failed`, `kept-failed-phone`).
+fn apart(said: String, raw: &str, kept: &str) -> String {
+    let raw = raw.trim();
+    if said.trim() != kept.trim() || raw.is_empty() || raw.starts_with('(') || raw.contains('\n') {
+        return said;
+    }
+    format!("({})", kept.trim())
+}
 
 /// A sentence and, apart, a library's text: the text under the sentence as its detail, in
 /// brackets on a line of its own (`error_bar::with_detail`); as it is when it has more lines or
@@ -312,6 +452,24 @@ impl I18n {
         }
     }
 
+    /// An error that travelled as text, when it can be said in the user's language: ours
+    /// (`told`), or a refusal of the system in brief (`recognise`); `None` for a library's or the
+    /// system's other words, never shown (Piero, 7/12). Nothing logged: called at every frame.
+    pub(crate) fn told_known(&self, e: &str) -> Option<String> {
+        let said = self.told(e);
+        if said != e {
+            return Some(said);
+        }
+        recognise(e).map(|(kind, _)| self.t(kind.brief_id()))
+    }
+
+    /// The sentence `id` with the error `e` (`told_known`) as its detail, or the sentence `other`
+    /// alone when it cannot be said: never the English of a library under it (`convert-error`,
+    /// Piero 7/12, 17:42). The raw text is in the log, written where the error was made.
+    pub(crate) fn told_plainly(&self, id: &str, e: &str, other: &str) -> String {
+        self.told_known(e).map_or_else(|| self.t(other), |said| self.t_args(id, &[("detail", &said)]))
+    }
+
     /// The sentence `id` with the error `e` that travelled as text: ours (`told`) in the sentence,
     /// the system's own text under it as the detail (`error_bar::with_detail`).
     pub(crate) fn told_in(&self, id: &str, e: &str) -> String {
@@ -323,6 +481,9 @@ impl I18n {
     /// The text of an error, said plainly when its detail is recognised (`recognise`); its raw
     /// text goes to the log.
     pub(crate) fn error(&self, id: &str, detail: &str) -> String {
+        if ALONE.contains(&id) {
+            return self.alone(id, detail, false);
+        }
         // A GLB cut short, with the two sizes written as the program writes them (#178).
         if let Some(text) = crate::model_gltf::cut_text(self, id, detail) {
             return text;
@@ -392,24 +553,15 @@ impl I18n {
         under(self.cannot_load_apart(file, e))
     }
 
-    /// `not_opened` in one text, as `cannot_load`: the sentence, and the library's text under it
-    /// as the detail. For an error about a file that did not open said in the error bar (two
-    /// drawings that could not be compared, `compare_failed`).
-    pub(crate) fn not_opened_told(&self, name: &str, raw: &str) -> String {
-        under(self.not_opened(name, raw))
-    }
-
     /// Why two drawings were not compared (`e`: the name of the one that did not open and the
     /// text of its library, `name\u{1}raw`, or what else went wrong), for the error bar: the
-    /// drawing said as the viewer says a file that does not open, the library's text under it as
-    /// the detail, not in the sentence ("…: rotto.dwg: Unsupported CAD version: "Questo"", R13
-    /// of 2026-11-21).
+    /// drawing said as the viewer says a file that does not open ("…: rotto.dwg: Unsupported CAD
+    /// version: "Questo"", R13 of 2026-11-21). Without the library's text, which the log has
+    /// (`on_compared`): never English under the sentence (Piero, 7/12, 17:42); anything else is
+    /// the sentence alone.
     pub(crate) fn compare_failed(&self, e: &str) -> String {
-        let why = match e.split_once('\u{1}') {
-            Some((name, raw)) => self.not_opened_told(name, raw),
-            None => under((String::new(), Some(e.trim().to_string()))).trim_start().to_string(),
-        };
-        self.t_args("compare-failed", &[("error", &why)])
+        let why = e.split_once('\u{1}').map(|(name, raw)| self.not_opened(name, raw).0).unwrap_or_default();
+        self.t_args("compare-failed", &[("error", &why)]).trim_end().to_string()
     }
 
     /// `cannot_load` in two parts: the sentence, with why said plainly under it when it is
@@ -468,6 +620,9 @@ impl I18n {
     /// words (`plain` of it is `error`), with the name, the folder or the server in bold where the
     /// message has it so (Piero, 28/11), and the detail protected.
     pub(crate) fn error_md(&self, id: &str, detail: &str) -> String {
+        if ALONE.contains(&id) {
+            return self.alone(id, detail, true);
+        }
         if id == NAME_NOT_HERE {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
         }
@@ -492,9 +647,68 @@ impl I18n {
         if WRAPPERS.contains(&id) { said } else { self.t_args(id, &[("detail", &said)]) }
     }
 
-    /// "Cannot save: …", with the error said plainly.
+    /// "Cannot save.", with the error said plainly under it; a text not recognised in brackets,
+    /// as the detail (it was in the sentence: "Cannot save: timeout", Fable 7/12).
     pub(crate) fn save_failed(&self, (id, detail): &source::Error) -> String {
-        self.t_args("save-failed", &[("detail", &self.error(id, detail))])
+        self.t_args("save-failed", &[("detail", &apart(self.error(id, detail), detail, detail))])
+    }
+
+    /// `error_md`, for a message where the error stands on a line of its own (`kept-failed-phone`):
+    /// a text not recognised in brackets, as the detail.
+    pub(crate) fn error_md_apart(&self, id: &str, detail: &str) -> String {
+        apart(self.error_md(id, detail), detail, &md(detail.trim()))
+    }
+
+    /// An error that travelled as text, to go inside a sentence's brackets (`edit-pick-failed`): ours in the user's language (`told`), what the system said in a few
+    /// words (`recognise`: "Permission denied (os error 13)" was shown as it is, Fable 7/12); any
+    /// other text as it is.
+    pub(crate) fn told_inside(&self, id: &str, e: &str) -> String {
+        self.t_args(id, &[("detail", &self.told_brief(e))])
+    }
+
+    /// `told_inside`'s words for `e`: ours, the system's in brief, or the text as it is.
+    fn told_brief(&self, e: &str) -> String {
+        let said = self.told(e);
+        match recognise(e) {
+            Some((kind, _)) if said == e => self.t(&format!("{}-brief", kind.id())),
+            _ => said,
+        }
+    }
+
+    /// The sentence `id` on a line of its own (`srv-save-failed`: bold whole in the bar), and why
+    /// on the line under it: ours that are sentences of their own (`OWN_LINE`) as they are, in
+    /// plain text; anything else in brackets, as the detail (`told_brief`). In brackets inside
+    /// the sentence, the bold stopped at the colon of "…are locked: unlock them…" (Piero, 7/12,
+    /// P26R).
+    pub(crate) fn told_under(&self, id: &str, e: &str) -> String {
+        let ours = e.split_once('\u{1}').is_some_and(|(k, _)| OWN_LINE.contains(&k));
+        let why = if ours { self.told(e) } else { format!("({})", self.told_brief(e)) };
+        self.t_args(id, &[("detail", &why)])
+    }
+
+    /// Why an error happened, in the user's language when it can be: ours (`TOLD`) or what the
+    /// system said (`recognise`); `None` for any other text. `bold`: for a message window.
+    fn said_plainly(&self, detail: &str, bold: bool) -> Option<String> {
+        let said = self.told(detail);
+        if said != detail {
+            return Some(said);
+        }
+        let (kind, name) = recognise(detail)?;
+        Some(match bold {
+            true => self.t_args(kind.id(), &[("known", if name.is_some() { "yes" } else { "no" }), ("name", &md(name.as_deref().unwrap_or_default()))]),
+            false => self.fault(kind, name.as_deref()),
+        })
+    }
+
+    /// An error of `ALONE`: its sentence, and under it in brackets why, when it can be said
+    /// plainly; the raw detail to the log.
+    fn alone(&self, id: &str, detail: &str, bold: bool) -> String {
+        log_alone(id, detail);
+        let text = if bold { self.t(id) } else { self.t_plain(id, &[]) };
+        match self.said_plainly(detail, bold) {
+            Some(why) => format!("{text}\n({why})"),
+            None => text,
+        }
     }
 
     /// The sentence of `kind`, with the file's name when it is known.
@@ -523,6 +737,13 @@ mod tests {
 
     /// The save into a folder without write permission, as the user saw it (2026-11-10).
     const DENIED: &str = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: prove/sola-lettura/Orchid (modificata).jpg, size: 2392621, written: 0 } => permission denied, source: Permission denied (os error 13)";
+
+    /// A full disk as the system says it, with its own code: Linux's ENOSPC (28); Windows'
+    /// ERROR_DISK_FULL (112, `ErrorKind::StorageFull`), where 28 is ERROR_OUT_OF_PAPER.
+    #[cfg(not(windows))]
+    const FULL: &str = "No space left on device (os error 28)";
+    #[cfg(windows)]
+    const FULL: &str = "There is not enough space on the disk. (os error 112)";
 
     #[test]
     fn opendal_permission() {
@@ -559,10 +780,24 @@ mod tests {
         }
     }
 
+    /// A full disk as Windows says it: ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39), the
+    /// two codes Rust calls `StorageFull`; 28 is ERROR_OUT_OF_PAPER there, not a full disk.
+    #[cfg(windows)]
+    #[test]
+    fn windows_disk_full() {
+        assert_eq!(recognise(FULL), Some((Kind::NoSpace, None)));
+        // OpenDAL's words around it written as in `system_codes_first`, not seen on Windows.
+        let full = "Unexpected (temporary) at write, context: { service: fs, path: a/b.jpg } => no storage space, source: There is not enough space on the disk. (os error 112)";
+        assert_eq!(recognise(full), Some((Kind::NoSpace, Some("b.jpg".into()))));
+        assert_eq!(recognise("write => (os error 39)"), Some((Kind::NoSpace, None)));
+        assert_eq!(recognise("No space left on device (os error 28)"), None);
+    }
+
     /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21), with the error as the
     /// CAD library gives it: the bar says that the drawings were not compared and which one did
-    /// not open, as the viewer says it; the library's English stays out of the sentence, under
-    /// it as the detail. A drawing that is gone is said plainly; an error without a file too.
+    /// not open, as the viewer says it; the library's English stays out, in the log only (Piero,
+    /// 7/12, 17:42). A drawing that is gone is said plainly; an error without a file, the
+    /// sentence alone.
     #[test]
     fn drawings_not_compared() {
         let none: crate::model::Sibling = &|_| None;
@@ -570,11 +805,10 @@ mod tests {
         for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", "Impossibile aprire rotto.dwg"), ("en", "The drawings could not be compared", "Cannot open rotto.dwg")] {
             let i18n = I18n::new(lang);
             let text = i18n.compare_failed(&format!("rotto.dwg\u{1}{raw}"));
-            assert_eq!(text, format!("{lead}\n{open}\n({raw})"));
-            assert_eq!(text, format!("{lead}\n{}", i18n.cannot_load("rotto.dwg", &raw)), "as the viewer says it");
+            assert_eq!(text, format!("{lead}\n{open}"));
             let p = crate::error_bar::bar_parts(&text);
-            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", vec![open], vec![format!("({raw})").as_str()]));
-            assert_eq!(i18n.compare_failed("task 7 panicked"), format!("{lead}\n(task 7 panicked)"));
+            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", vec![open], Vec::<&str>::new()));
+            assert_eq!(i18n.compare_failed("task 7 panicked"), lead);
         }
         let gone = "NotFound (permanent) at read, context: { service: fs, path: disegni/a.dxf } => entry not found";
         let it = I18n::new("it");
@@ -640,10 +874,10 @@ mod tests {
     fn server_cut_said_plainly() {
         let detail = "self\u{1}550 Issue during transfer: read /prove/self: is a directory";
         let en = I18n::new("en").error(SERVER_CUT, detail);
-        assert_eq!(en, "The server stopped sending \"self\" before its end.\n(550 Issue during transfer: read /prove/self: is a directory)");
+        assert_eq!(en, "The server stopped sending \"self\" before the end.\n(550 Issue during transfer: read /prove/self: is a directory)");
         let it = I18n::new("it").error(SERVER_CUT, detail);
         assert!(it.starts_with("Il server ha smesso di inviare \"self\" prima della fine.\n("), "{it}");
-        assert_eq!(I18n::new("en").error(SERVER_CUT, "a.jpg\u{1}"), "The server stopped sending \"a.jpg\" before its end.");
+        assert_eq!(I18n::new("en").error(SERVER_CUT, "a.jpg\u{1}"), "The server stopped sending \"a.jpg\" before the end.");
         assert!(!I18n::new("it").error_md(SERVER_CUT, detail).contains('\u{1}'));
     }
 
@@ -653,9 +887,9 @@ mod tests {
     fn replaced_trash_said_with_the_name() {
         let detail = "x.jpg\u{1}Permission denied";
         let en = I18n::new("en").error(REPLACED_TRASH, detail);
-        assert_eq!(en, "\"x.jpg\", already there, could not be moved to the trash: it was not replaced and is unchanged.\n(Permission denied)");
+        assert_eq!(en, "\"x.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged.\n(Permission denied)");
         let it = I18n::new("it").error(REPLACED_TRASH, detail);
-        assert!(it.starts_with("\"x.jpg\", già presente, non si è potuto spostare nel cestino") && it.ends_with("\n(Permission denied)"), "{it}");
+        assert!(it.starts_with("\"x.jpg\" c'era già e non si è potuto spostare nel cestino") && it.ends_with("\n(Permission denied)"), "{it}");
         let md_text = crate::save_dialogs::md;
         for lang in ["en", "it"] {
             let md = I18n::new(lang).error_md(REPLACED_TRASH, detail);
@@ -688,6 +922,54 @@ mod tests {
         assert_eq!(failed_told(&en, "error-detail", &said(crate::ffmpeg::SILENT, 1)), None);
     }
 
+    /// Blocco 4, voce 10: a file of a job that failed (`job_failed`) keeps its name in the
+    /// summary; a refusal of the system is said in brief after it, ours as they are, and a
+    /// library's or FFmpeg's English never: "unexpected error", the raw text in the log. Before,
+    /// a full disk lost the name ("Sul disco non c'è più spazio: …" for which file?).
+    #[test]
+    fn job_errors_said_with_the_name() {
+        let it = I18n::new("it");
+        let shown = |name: &str, e: &str| {
+            let (id, detail) = job_failed(name, e);
+            (it.error(id, &detail), it.error_md(id, &detail))
+        };
+        let cases = [
+            ("a.png", FULL, "a.png: sul disco non c'è più spazio"),
+            ("clip: 1.mp4", "Permission denied (os error 13)", "clip: 1.mp4: accesso negato"),
+            ("b.jpg", "PermissionDenied (permanent) at write, context: { service: fs, path: x/b.jpg } => permission denied", "b.jpg: accesso negato"),
+            ("c.mp4", "Error opening output file /tmp/x.mkv.", "c.mp4: errore imprevisto"),
+            ("d.webp", "VP8_ENC_ERROR_OUT_OF_MEMORY", "d.webp: errore imprevisto"),
+            // FFmpeg's last lines, as FFmpeg 7 wrote them (`ffmpeg::run`).
+            ("g.mp4", "[in#0 @ 0x5] Error opening input: Invalid data found when processing input\nError opening input file /tmp/g.mp4.\nError opening input files: Invalid data found when processing input", "g.mp4: il file è rovinato o non si legge"),
+            ("h.mp4", "[out#0/matroska @ 0x5] Error opening output /tmp/x/out.mkv: Permission denied\nError opening output file /tmp/x/out.mkv.\nError opening output files: Permission denied", "h.mp4: accesso negato"),
+            ("i.mp4", "av_interleaved_write_frame(): No space left on device", "i.mp4: sul disco non c'è più spazio"),
+            ("e.heic", &said(crate::heic_write::NO_FFMPEG, ""), "e.heic: Nessun FFmpeg su questo computer sa salvare in HEIC."),
+            ("f.mp4", crate::mpv::CANNOT_PLAY, "f.mp4: Il motore video non riesce a riprodurre questo file."),
+        ];
+        for (name, e, want) in cases {
+            assert_eq!(shown(name, e), (want.to_string(), md(want)), "{name} {e}");
+        }
+        let en = I18n::new("en");
+        let (id, detail) = job_failed("a.png", FULL);
+        assert_eq!(en.error(id, &detail), "a.png: no space left on the disk");
+        let (id, detail) = job_failed("c.mp4", "Conversion failed!");
+        assert_eq!(en.error(id, &detail), "c.mp4: unexpected error");
+        // As it was sent before: the kind recognised, the name lost.
+        assert!(!it.error("batch-failed", &format!("a.png: {FULL}")).contains("a.png"));
+    }
+
+    /// Convert…'s preview that could not be made (Piero, 7/12, 17:42): ours and a refusal of the
+    /// system in the sentence, anything else the sentence of its own, never a library's English.
+    #[test]
+    fn convert_error_without_english() {
+        let it = I18n::new("it");
+        let shown = |e: &str| it.told_plainly("convert-error", e, "convert-error-other");
+        assert_eq!(shown(&said(crate::heic_write::NO_FFMPEG, "")), "Impossibile convertire: Nessun FFmpeg su questo computer sa salvare in HEIC.");
+        assert_eq!(shown(FULL), "Impossibile convertire: sul disco non c'è più spazio");
+        assert_eq!(shown("VP8_ENC_ERROR_BAD_DIMENSION"), "Impossibile convertire l'immagine in questo formato.");
+        assert_eq!(I18n::new("en").told_plainly("convert-error", "Format error encoding Tiff", "convert-error-other"), "The image cannot be converted to this format.");
+    }
+
     #[test]
     fn engine_missing_translated() {
         assert_eq!(I18n::new("en").load_error(crate::occt::MISSING), "The CAD engine is missing.");
@@ -695,7 +977,7 @@ mod tests {
         assert_eq!(I18n::new("it").load_error("timeout"), "timeout");
         // A picture too large (`pixel_limit`), with its size.
         let e = crate::pixel_limit::check(60000, 60000).unwrap_err();
-        assert_eq!(I18n::new("en").load_error(&e), "The picture is too large: 60000 × 60000 pixels, while EyeCanSee opens pictures of up to 512 megapixels.");
+        assert_eq!(I18n::new("en").load_error(&e), "The image is too large: 60000 × 60000 pixels.\nEyeCanSee opens images of up to about 537 million pixels.");
         // Also as the detail of another error (a turn saved over the original, `replace::rewritten`).
         assert_eq!(I18n::new("en").error("error-detail", &e), I18n::new("en").load_error(&e));
         assert!(!I18n::new("it").error_md("batch-failed", &e).contains('\u{1}'));
@@ -928,4 +1210,113 @@ mod tests {
         }
     }
 
+
+    /// Fable's reading of the texts (7/12, block 1, 13): the errors whose sentence says it all
+    /// show no raw text of the phone, the server or the trash under it, in either language and in
+    /// a message window; why stays when it can be said plainly, and no sentence waits for a detail.
+    #[test]
+    fn fable_alone_without_the_raw_detail() {
+        let ftl = [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")];
+        for id in ALONE {
+            for text in ftl {
+                let start = text.find(&format!("\n{id} =")).unwrap_or_else(|| panic!("{id} missing"));
+                let entry: String = text[start + 1..].lines().enumerate().take_while(|(i, l)| *i == 0 || l.starts_with("    ")).map(|(_, l)| l).collect();
+                assert!(!entry.contains("$detail"), "{entry}");
+            }
+            for lang in ["en", "it"] {
+                let i18n = I18n::new(lang);
+                assert_eq!(i18n.error(id, "device disconnected"), i18n.t_plain(id, &[]), "{lang} {id}");
+                assert_eq!(i18n.error_md(id, "device disconnected"), i18n.t(id), "{lang} {id}");
+                let denied = i18n.error(id, DENIED);
+                assert_eq!(denied, format!("{}\n({})", i18n.t_plain(id, &[]), i18n.fault(Kind::Denied, Some("Orchid (modificata).jpg"))), "{lang} {id}");
+                assert!(!denied.contains("PermissionDenied"), "{denied}");
+            }
+        }
+        // The trash's refusal as `replace::trash_failed` sends it now: the system's text alone.
+        let trash = I18n::new("it").error("error-trash-failed", DENIED);
+        assert!(trash.starts_with("Non è stato possibile spostare l'originale nel cestino") && trash.contains("Accesso negato a \"Orchid (modificata).jpg\""), "{trash}");
+    }
+
+    /// Fable, 7/12 (block 3, 1-2): "Cannot save." and why under it, said plainly; a text not
+    /// recognised in brackets as the detail, no longer inside the sentence ("Cannot save: timeout").
+    /// The same in the window of an image kept on this computer.
+    #[test]
+    fn fable_save_failed_apart() {
+        for (lang, cannot) in [("en", "Cannot save."), ("it", "Impossibile salvare.")] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.save_failed(&("error-detail", "timeout".into())), format!("{cannot}\n(timeout)"), "{lang}");
+            let denied = i18n.save_failed(&("error-detail", DENIED.into()));
+            assert_eq!(denied, format!("{cannot}\n{}", i18n.fault(Kind::Denied, Some("Orchid (modificata).jpg"))), "{lang}");
+            // A sentence of ours with its own detail stays as it is said.
+            let source = i18n.save_failed(&("error-source", "boom 42".into()));
+            assert_eq!(source, format!("{cannot}\n{}", i18n.error("error-source", "boom 42")), "{lang}");
+            assert_eq!(i18n.error_md_apart("error-detail", "a_b*c"), format!("({})", md("a_b*c")), "{lang}");
+            assert_eq!(i18n.error_md_apart("error-detail", DENIED), i18n.error_md("error-detail", DENIED), "{lang}");
+        }
+    }
+
+    /// Fable, 7/12 (block 3, 3-4; block 4, 8): inside a sentence's brackets, ours in the user's
+    /// language and what the system said in a few words; the file of the servers said damaged in
+    /// plain words.
+    #[test]
+    fn fable_told_inside() {
+        let en = I18n::new("en");
+        let denied = "PermissionDenied (permanent) at write, context: { service: fs, path: servers.json } => permission denied";
+        assert_eq!(en.told_under("srv-save-failed", denied), "The servers cannot be saved.\n(access denied)");
+        assert_eq!(en.told_under("srv-save-failed", "boom"), "The servers cannot be saved.\n(boom)");
+        let it = I18n::new("it");
+        assert_eq!(it.told_under("srv-save-failed", denied), "Impossibile salvare i server.\n(accesso negato)");
+        assert_eq!(it.told_inside("edit-pick-failed", &said("edit-pick-no-answer", "")), "Impossibile prendere il colore dallo schermo: con il tasto I puoi prenderlo dall'immagine.\n(il sistema non ha risposto)");
+        assert_eq!(it.told_in("vault-unreadable", &said("vault-damaged-header", "")), "Il file dei server non si legge: è rovinato");
+        assert_eq!(en.told_in("error-mount", &said("mount-not-allowed", "")), "Cannot open the disk.\n(the system did not give permission)");
+    }
+
+    /// Piero, 7/12 (P26R): a save of the servers refused, on two lines, bold only the first (in
+    /// brackets the bold stopped at the colon of "…are locked: unlock them…"); ours that are
+    /// sentences on the second line, any other reason under it in brackets, as the detail.
+    #[test]
+    fn servers_not_saved_on_two_lines() {
+        use crate::error_bar::bar_parts;
+        let (en, it) = (I18n::new("en"), I18n::new("it"));
+        let cases = [
+            (&en, said("srv-locked", ""), "The servers cannot be saved.", "The saved servers are locked: unlock them with the master password."),
+            (&it, said("srv-locked", ""), "Impossibile salvare i server.", "I server salvati sono bloccati: sbloccali con la password principale."),
+            (&en, said("srv-read-back", ""), "The servers cannot be saved.", "The servers file was not written correctly: try again."),
+            (&it, said("srv-read-back", ""), "Impossibile salvare i server.", "Il file dei server non è stato scritto bene: riprova."),
+            (&en, said("srv-unreadable", ""), "The servers cannot be saved.", "The servers file cannot be read: nothing was written over it."),
+            (&it, said("srv-unreadable", ""), "Impossibile salvare i server.", "Il file dei server non si legge: non è stato scritto niente al suo posto."),
+        ];
+        for (i18n, e, first, second) in cases {
+            let text = i18n.told_under("srv-save-failed", &e);
+            assert_eq!(text, format!("{first}\n{second}"));
+            let parts = bar_parts(&text);
+            assert_eq!((parts.lead, parts.rest, parts.lines, parts.detail), (first, "", vec![second], Vec::new()), "{text}");
+        }
+        let text = it.told_under("srv-save-failed", &said("vault-encrypt-failed", ""));
+        assert_eq!(text, "Impossibile salvare i server.\n(cifratura non riuscita)");
+        let parts = bar_parts(&text);
+        assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
+    }
+
+    /// Defects 4 and 5 of winvm (9/12): a NAS switched off answers on Windows "not found" with
+    /// ERROR_BAD_NETPATH (53): the share out of reach, not the file gone. On Linux 53 is another
+    /// error; there the network down or no route to the computer.
+    #[test]
+    fn a_share_out_of_reach_is_recognised_by_its_code() {
+        let off = "NotFound (permanent) at read, context: { service: fs, path: foto/a.jpg } => The network path was not found. (os error 53)";
+        assert!(super::unreached(true, off) && !super::unreached(false, off));
+        let trash = r#"Error during a `trash` operation: Os { code: -2147024843, description: "windows error: Impossibile trovare il percorso di rete. (0x80070035)" }"#;
+        assert!(super::unreached(true, trash) && !super::unreached(false, trash));
+        let linux = "Unexpected (permanent) at read => No route to host (os error 113)";
+        assert!(super::unreached(false, linux) && !super::unreached(true, linux));
+        let gvfs = "Unexpected (permanent) at read => Input/output error (os error 5)";
+        assert!(super::unreached(false, gvfs) && !super::unreached(true, gvfs));
+        // The network gone on Windows (P96W, 10/12 evening), also as HRESULTs.
+        for code in ["(os error 59)", "(os error 64)", "(os error 67)", "(os error 1231)", "(0x8007003B)", "(0x80070040)", "(0x80070043)", "(0x800704CF)"] {
+            assert!(super::unreached(true, code), "{code}");
+        }
+        for gone in ["NotFound (permanent) at read => No such file or directory (os error 2)", "NotFound (permanent) at read", "(os error 3)"] {
+            assert!(!super::unreached(true, gone) && !super::unreached(false, gone), "{gone}");
+        }
+    }
 }
