@@ -838,6 +838,28 @@ pub(crate) mod tests {
         assert!(waiting(&place) > 0, "not checked at once back in front");
     }
 
+    /// Back in front with a request of ours waiting (a big folder read, a copy), no check starts:
+    /// the request is the place's check (Piero, 10/12 evening).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn back_in_front_with_a_request_waiting_nothing_more_is_asked() {
+        if crate::audit_family_1::own_folder("place_watch::tests::back_in_front_with_a_request_waiting_nothing_more_is_asked") {
+            return;
+        }
+        let (mut h, dir) = on_share("in-front-asked", &["a.png"]);
+        let place = h.app.place_of(&h.app.dir).expect("not a place");
+        h.away = true;
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let _held = hold(&dir, Held::Silent);
+        let _request = start(Some(place.clone())).unwrap();
+        assert_eq!(waiting(&place), 1, "asked while away");
+        h.away = false;
+        h.frame(Vec::new());
+        assert_eq!(waiting(&place), 1, "checked back in front with a request waiting");
+    }
+
     /// P102W: the phone shown, left alone, is asked (`Phone::answers`), not its folder read from
     /// memory. On mtp-rs's virtual phone.
     #[test]
