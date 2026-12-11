@@ -644,8 +644,11 @@ mod tests {
         let from = Store::Ftp(crate::ftp::Server::shared(target));
         let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = crate::transfer::Clip { op: from, base: "ftp://tester@127.0.0.1/".into(), paths: vec!["album/".into()], cut: true, text: String::new() };
-        let p = crate::transfer::Progress::default();
+        let mut p = crate::transfer::Progress::default();
         let (gone, r) = tokio::runtime::Runtime::new().unwrap().block_on(crate::transfer::run(&clip, &to, "/", "pc/", &HashMap::new(), &p));
+        // How long the copy took is not what this test checks: from a second on (a slow runner)
+        // the message gets the line "… in 2 s, … on average." under the first.
+        p.begun = std::sync::OnceLock::new();
         let copied = dir.join("pc/album/a.jpg").exists() && dir.join("pc/album/b.jpg").exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(r.is_ok() && gone.is_empty() && copied, "{r:?} {gone:?} copied: {copied}");
