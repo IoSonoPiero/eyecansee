@@ -32,40 +32,48 @@ impl App {
     }
 
     /// A listing of the place open came (`on_listed`). The folder open, from a phone that said it
-    /// was disconnected: `phone_broke`.
-    pub(crate) fn phone_listed(&mut self, dir: &str, r: &Result<source::Listing, source::Error>) {
+    /// was disconnected: `phone_broke`; `true` once it is read again, the listing dropped (as F5:
+    /// the viewer stays).
+    pub(crate) fn phone_listed(&mut self, dir: &str, r: &Result<source::Listing, source::Error>) -> bool {
         match r {
             // The phone answered the folder open: a break after this one is new.
             Ok(_) if dir == self.dir => self.phone_reread = None,
-            Err((id, _)) if *id == crate::mtp::DISCONNECTED && dir == self.dir => {
-                self.phone_broke();
-            }
+            Err((id, _)) if *id == crate::mtp::DISCONNECTED && dir == self.dir => return self.phone_broke(),
             _ => {}
         }
+        false
     }
 
     /// The phone open lost for `place_watch` (Piero, 11/12: "disconnected" is no answer, but the
     /// home folder opens only once a new session failed too): first `phone_broke`; `false` once
-    /// that was done (its reading again failed as well), or not a phone: the place is left.
+    /// that was done (its reading again failed as well: that session is forgotten too, and the
+    /// phone from the left panel opens a new one), or not a phone: the place is left.
     pub(crate) fn phone_lost(&mut self) -> bool {
-        self.phone_reread.as_deref() != Some(self.dir.as_str()) && self.phone_broke()
+        if self.phone_reread.as_deref() != Some(self.dir.as_str()) {
+            return self.phone_broke();
+        }
+        if let Some(Store::Mtp(phone)) = self.loader.as_ref().map(|l| l.store()) {
+            log!("phone {}: disconnected also with a new session", phone.serial());
+            phone.forget_session();
+        }
+        false
     }
 
     /// The session of the phone open broke: forgotten, the place takes a new one (F5 and the phone
     /// from the left panel open it, `Phone::shared`), and the folder open is read again once with
     /// it as F5 reads it: `place_watch` sees it, and nothing of before is shown until the phone
-    /// answers (F5's viewer stays, on the image it shows). Once that reading again failed too, the
-    /// new session is forgotten as well and nothing more is done (`place_watch` leaves the place);
+    /// answers (F5's viewer stays, on the image it shows). Once that reading again failed too,
+    /// nothing more: a listing does not say which session it came from (a late one of the session
+    /// before must not drop the new one), `place_watch` does and leaves the place (`phone_lost`).
     /// `false` then, or for a place that is not a phone.
     fn phone_broke(&mut self) -> bool {
         let Some(loader) = &self.loader else { return false };
         let Store::Mtp(phone) = loader.store() else { return false };
-        phone.forget_session();
         let dir = self.dir.clone();
         if self.phone_reread.as_deref() == Some(dir.as_str()) {
-            log!("phone {}: disconnected also with a new session", phone.serial());
             return false;
         }
+        phone.forget_session();
         let new = crate::mtp::Phone::shared(phone.serial());
         log!("phone {}: disconnected, the open folder read again with a new session", phone.serial());
         self.loader = Some(loader.with_store(Store::Mtp(new)));
@@ -203,6 +211,8 @@ mod tests {
         assert_eq!(h.app.base, base, "left for the home folder before trying a new session");
         h.until(at_home, "back home");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        // The new session failed too: forgotten, the phone from the left panel opens it anew.
+        assert!(!std::sync::Arc::ptr_eq(&crate::mtp::Phone::shared("TESTPHONE0042"), &new), "the session that failed handed out again");
     }
 
     /// #40: the session breaks with nothing asked, the phone answers the new one: the folder comes
@@ -225,10 +235,57 @@ mod tests {
         assert_eq!(h.app.base, base, "left for the home folder before trying a new session");
         h.frame(Vec::new());
         assert!(h.app.files().is_empty(), "the files of before shown while the new session is not answered");
+        // A late reading of the old session, said "disconnected": it tells nothing of the new one,
+        // which stays in use.
+        h.app.tx.send(Msg::Listed(base.clone(), dir.clone(), Err((crate::mtp::DISCONNECTED, "HRESULT 0x802a0002".into())))).unwrap();
+        h.frame(Vec::new());
+        assert!(std::sync::Arc::ptr_eq(&crate::mtp::Phone::shared("TESTPHONE0043"), &new), "the new session forgotten for a reading of the old one");
         // The phone answers the reading again.
         h.app.tx.send(Msg::Listed(base.clone(), dir.clone(), Ok(listing))).unwrap();
         h.frame(Vec::new());
         assert_eq!((h.app.base.as_str(), h.app.files().len()), (base.as_str(), 2), "the folder not back");
         assert!(h.app.error.is_none(), "{:?}", h.app.error);
+    }
+
+    /// #40 (Piero, 11/12): the folder is read again with the new session as F5 reads it, also
+    /// with the viewer open: the viewer stays on its image, with its turn not saved, while the
+    /// phone is asked.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_viewer_stays_while_the_phone_is_read_again() {
+        use crate::place_watch::{Held, hold};
+        if own_folder("phone_session::tests::the_viewer_stays_while_the_phone_is_read_again") {
+            return;
+        }
+        let (mut h, base, dir, new, [_, next]) = broken_phone("phone-viewer", "TESTPHONE0045");
+        let _next = hold(std::path::Path::new(&next), Held::Silent);
+        (h.app.viewing, h.app.selected) = (Some(1), 1);
+        h.app.turn = h.app.turn.then(crate::transform::Op::Cw);
+        let turn = h.app.turn;
+        h.app.tx.send(Msg::Listed(base, dir.clone(), Err((crate::mtp::DISCONNECTED, "HRESULT 0x802a0002".into())))).unwrap();
+        h.frame(Vec::new());
+        assert!(matches!(h.app.loader.as_ref().map(|l| l.store()), Some(Store::Mtp(p)) if std::sync::Arc::ptr_eq(&p, &new)), "the open folder kept the session that broke");
+        assert!(h.app.listing_pending.contains(&dir), "the folder not read again with the new session");
+        assert_eq!((h.app.viewing, h.app.turn), (Some(1), turn), "the viewer closed, or its turn lost");
+    }
+
+    /// #40 (Piero, 11/12): the viewer open, the phone says "disconnected" also to the new
+    /// session: back to the home folder with the message of the rule of 10/12, the viewer closed,
+    /// nothing of the phone's folder left on screen.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_viewer_closes_when_the_new_session_fails_too() {
+        use crate::place_watch::tests::{at_home, said_unreached};
+        use crate::place_watch::{Held, hold};
+        if own_folder("phone_session::tests::the_viewer_closes_when_the_new_session_fails_too") {
+            return;
+        }
+        let (mut h, _, dir, _new, [old, next]) = broken_phone("phone-viewer-gone", "TESTPHONE0046");
+        let (_old, _next) = (hold(std::path::Path::new(&old), Held::Disconnected), hold(std::path::Path::new(&next), Held::Disconnected));
+        (h.app.viewing, h.app.selected) = (Some(1), 1);
+        h.until(at_home, "back home");
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert_eq!(h.app.viewing, None, "the viewer still open");
+        assert!(!h.app.listings.contains_key(&dir) && !h.app.files().iter().any(|f| f.path.starts_with(&dir)), "the phone's folder still held");
     }
 }

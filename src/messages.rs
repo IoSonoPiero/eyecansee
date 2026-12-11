@@ -246,7 +246,9 @@ impl App {
             self.relist(dir.clone());
         }
         // A phone that said it was disconnected: a new session, the folder read again once (#40).
-        self.phone_listed(&dir, &r);
+        if self.phone_listed(&dir, &r) {
+            return;
+        }
         if self.moved_to_failed(ctx, &dir, &r) {
             return;
         }
