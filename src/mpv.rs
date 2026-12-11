@@ -402,6 +402,11 @@ pub const CANNOT_OPEN: &str = "video-cannot-open";
 /// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
 /// began: Piero, 2026-11-18).
 pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
+    still_with(input, side, &[])
+}
+
+/// `still` with more mpv options, set after its own (the later wins).
+pub(crate) fn still_with(input: Input, side: u32, more: &[(&str, &str)]) -> Result<RgbaImage, String> {
     let signal = Arc::new(Signal::default());
     let s = signal.clone();
     // One decoding thread: stills are made many at a time, one per core. A small read buffer:
@@ -410,6 +415,7 @@ pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     // folder is not listed for subtitles, audio and covers beside the video.
     let start = if side == 0 { "0%" } else { "10%" };
     let options = [("pause", "yes"), ("start", start), ("aid", "no"), ("sid", "no"), ("hwdec", "no"), ("vd-lavc-threads", "1"), ("stream-buffer-size", "4k"), ("autoload-files", "no")];
+    let options: Vec<_> = options.iter().chain(more).copied().collect();
     let mut mpv = Mpv::new(&options, move || s.raise())?;
     mpv.load(input)?;
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -670,14 +676,15 @@ pub(crate) mod tests {
     /// #209: a file mpv cannot play says why instead of a spinner forever: one it does not
     /// recognise (noise, as a file and as a stream), one that opens but has no frame that decodes,
     /// one whose stream fails (its own error); a file with sound only is not an error. Skipped
-    /// without libmpv (the Windows CI).
+    /// without libmpv (the Windows CI). Without a sound output (`Player::open_silent`): on a
+    /// computer with none it failed (winvm, 9/12).
     #[test]
     fn broken_videos_say_why() {
         if !available() {
             crate::test_skip::skip("no libmpv");
             return;
         }
-        let open = |input| Player::open(input, 0, true, || {}).unwrap();
+        let open = |input| Player::open_silent(input).unwrap();
         let dir = std::env::temp_dir().join(format!("eyecansee-209-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("broken.mp4");
@@ -741,7 +748,8 @@ pub(crate) mod tests {
     /// Audit 27/11 V.2a (#209): a video whose frames all fail to decode, with sound (here a
     /// Matroska H.264 track marked as MPEG-4 Part 2: the decoder opens, no frame comes out). The
     /// sound played under a spinner to the end of the file, and only then was it said. Said a few
-    /// seconds in, and paused. Skipped without libmpv (the Windows CI) or ffmpeg.
+    /// seconds in, and paused. Skipped without libmpv (the Windows CI) or ffmpeg. Without a sound
+    /// output (`Player::open_silent`): on a computer with none it failed (winvm, 9/12).
     #[test]
     fn sound_under_a_picture_that_does_not_decode() {
         if !available() {
@@ -761,20 +769,24 @@ pub(crate) mod tests {
         };
         let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
         bytes[at..at + 15].copy_from_slice(b"V_MPEG4/ISO/ASP");
-        let player = Player::open(stream(bytes), 0, true, || {}).unwrap();
+        let player = Player::open_silent(stream(bytes)).unwrap();
         // Before its tracks are chosen (`start_tracks`) mpv is at an end too, with nothing to
         // play (see `settled`): the wait below ended there under load, before anything was said.
         let wait = crate::test_wait::Wait::new();
         while player.error().is_none() && player.tracks().is_empty() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let t = Instant::now();
-        while player.error().is_none() && !player.ended() && t.elapsed() < Duration::from_secs(60) {
+        let wait = crate::test_wait::Wait::within(60);
+        while player.error().is_none() && !player.ended() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         let (said, at) = (player.error(), player.position());
-        // The pause asked is taken a moment after.
-        std::thread::sleep(Duration::from_millis(300));
+        // The pause asked is taken a moment after: waited for, not a fixed time a busy machine
+        // misses (audit 8/12 V.3).
+        let wait = crate::test_wait::Wait::new();
+        while said.is_some() && !player.paused() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         println!("{said:?} at {at:.1} s: {}", mpv_state(&player));
         assert_eq!(said, Some(Failure::NoPicture), "{}", mpv_state(&player));
         assert!(at < 10.0, "said only at {at:.1} s of the file");

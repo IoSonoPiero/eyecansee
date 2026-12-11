@@ -1,5 +1,5 @@
-//! The editor's keys: undo and redo, Del, the tools' letters, the quarter turns, Resize, zoom and
-//! the saves.
+//! The editor's keys: undo and redo, Del, Ctrl+D, the tools' letters, the quarter turns, Resize,
+//! zoom and the saves.
 
 use eframe::egui;
 
@@ -7,8 +7,8 @@ use super::{Ask, Tool, Window, tools};
 use crate::App;
 
 impl App {
-    /// Without a field taking the keys (text has its own undo there): undo and redo, Del, the
-    /// tools' letters, the quarter turns, Ctrl+Alt+I (Resize), zoom, Ctrl+S (the main save: Save
+    /// Without a field taking the keys (text has its own undo there): undo and redo, Del, Ctrl+D
+    /// (duplicate), the tools' letters, the quarter turns, Ctrl+Alt+I (Resize), zoom, Ctrl+S (the main save: Save
     /// copy, or Overwrite as chosen in the Options) and Ctrl+Shift+S (Save as…).
     pub(super) fn edit_keys(&self, ctx: &egui::Context, w: &mut Window) -> Option<Ask> {
         if ctx.egui_wants_keyboard_input() || w.hold.is_some() || w.drag.is_some() {
@@ -31,6 +31,12 @@ impl App {
         }
         if w.tool == Tool::Crop && ctx.input_mut(|i| i.consume_key(M::NONE, Key::Enter)) {
             w.apply_crop();
+        }
+        // Ctrl+D, as in PowerPoint: the object selected duplicated (`dup`); exactly, not with Shift
+        // or Alt. Taken here: the grid's Ctrl+D (Find duplicates) is not read under the editor.
+        let (other, duplicate) = ctx.input_mut(|i| (i.consume_key(cmd_shift, Key::D) || i.consume_key(M::COMMAND | M::ALT, Key::D), i.consume_key(M::COMMAND, Key::D)));
+        if duplicate && !other {
+            w.duplicate();
         }
         // Ctrl+Alt+I, as Image Size in Photoshop: Resize.
         if ctx.input_mut(|i| i.consume_key(M::COMMAND | M::ALT, Key::I)) {

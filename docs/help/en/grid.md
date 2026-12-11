@@ -4,15 +4,15 @@ The grid shows what is in the open folder: first the ![..](icon://color-up) **..
 
 ## What you see in the grid
 
-- ![Folder](icon://color-folder) **Folders**, by name.
-- **Pictures**, each in its own tile with its name under it.
+- ![Folder](icon://color-folder) **Folders**, by name (by date when the files are sorted by date).
+- **Photos**, each in its own tile with its name under it.
 - **Videos**, with a frame of the video and the ![Video](icon://color-video) sign in the corner. See [Playing videos](video.md).
 - **Audio files**, with their cover and the ![Audio](icon://color-audio) sign, or a musical note when they have no cover.
-- **3D models** and **CAD drawings**, with a picture of the model or the drawing. See [3D models](model-3d.md) and [CAD drawings](cad.md).
+- **3D models** and **CAD drawings**, with an image of the model or the drawing. See [3D models](model-3d.md) and [CAD drawings](cad.md).
 
 Rest the mouse on a file to see its details, in two columns: the full name with its extension (the name under the thumbnail may be cut short), the size, the file date and, once its metadata have been read, the size in pixels. On a folder you see its name.
 
-A spinning circle means the thumbnail is still being made. The ![Download](icon://color-download) sign means that an add-on must be downloaded first to show that file (see [Add-ons](components.md)). Hidden files and folders are not shown. An empty folder says "This folder contains no images or subfolders".
+A spinning circle means the thumbnail is still being made. The ![Download](icon://color-download) sign means that an add-on must be downloaded first to show that file (see [Add-ons](components.md)). Hidden files and folders are not shown. An empty folder says "Nothing to show in this folder".
 
 Files you have copied or cut show the ![Copied](icon://color-copied) or ![Cut](icon://color-cut) sign until you paste them, and cut files look faded (see [Copying and moving](copy-move.md)). A folder where you deleted something on a phone or a server has a strip at the top with **Open the trash** (see [Deleting and the trash](delete.md)).
 
@@ -27,16 +27,16 @@ When you enter a folder, nothing is selected: the first arrow you press selects 
 
 ## Order of the files
 
-The drop-down list next to the address bar chooses the order: **Name**, **Modification date**, **Size** or **Type** (the file extension). The button next to it reverses the order: ![Ascending order](icon://arrow-up-narrow-wide) **Ascending order** or ![Descending order](icon://arrow-down-wide-narrow) **Descending order**. The same choices are in **View > Sort by**.
+The drop-down list next to the address bar chooses the order: **Name**, **Date modified**, **Size** or **Type** (the file extension). The button next to it reverses the order: ![Ascending order](icon://arrow-up-narrow-wide) **Ascending order** or ![Descending order](icon://arrow-down-wide-narrow) **Descending order**. The same choices are in **View > Sort by**.
 
-Folders always come first, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
+Folders always come first. They are sorted by name, or by date when you choose **Date modified**, in the same direction as the files; folders without a date (some phones and servers do not give one) come after the others, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
 
 ## Which files to show
 
 **View > Show** (also in the right-click menu on an empty space in the grid) chooses what the grid shows:
 
 - **Images, videos and audio** (the default): everything.
-- **Images only**: pictures, 3D models and CAD drawings, without videos and audio.
+- **Images only**: photos, 3D models and CAD drawings, without videos and audio.
 - **Videos only** or **Audio only**.
 
 The choice stays for every folder until you change it. The status bar counts images, videos and audio files separately.
@@ -67,7 +67,7 @@ If a thumbnail looks wrong, right-click the file (or several selected files) and
 
 ## Refreshing
 
-**F5**, or ![Refresh](icon://refresh-cw) **Refresh** in the toolbar, reads the folder again. A folder on this computer updates by itself when another program adds, deletes or renames files in it; on a server press **F5**.
+**F5**, or ![Refresh](icon://refresh-cw) **Refresh** in the toolbar, reads the folder again. A folder on this computer updates by itself when another program adds, deletes or renames files in it; a folder of a network share (a NAS, say) is also read again every few seconds while the EyeCanSee window is in front, since what another computer changes there may not be announced; on a server press **F5**.
 
 ## The right-click menu
 
@@ -75,7 +75,7 @@ If a thumbnail looks wrong, right-click the file (or several selected files) and
 - On a **folder**: Open, New folder inside…, Cut, Copy, Paste into this folder, Add this folder to the bookmarks (see [Bookmarks](bookmarks.md)), Find duplicates…, Rename…, Delete…, Delete for good….
 - On an **empty space**: Paste (when you have copied something), Select all, New folder…, Parent folder, Refresh, Show and Find duplicates….
 
-An entry marked with **\*** works only on some of the files chosen (for example Convert… on the pictures and videos among them, Resize on the pictures; folders selected with the files are left out too); a line at the bottom of the menu says so. An entry that works on none of them stays in its place, greyed out: hold the mouse over it to read why (for example "No picture among the files chosen").
+An entry marked with **\*** works only on some of the selected files (for example Convert… on the photos and videos among them, Resize on the photos; folders selected with the files are left out too); a line at the bottom of the menu says so. An entry that works on none of them stays in its place, greyed out: hold the mouse over it to read why (for example "No image among the selected files").
 
 ## The status bar
 

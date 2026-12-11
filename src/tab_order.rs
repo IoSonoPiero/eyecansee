@@ -1,5 +1,6 @@
-//! Tab and Shift+Tab between the parts of the window: the grid, the Bookmarks and Devices blocks
-//! and the folder tree of the left panel (`tree`), and the boxes of a work under way (`box_keys`).
+//! Tab and Shift+Tab between the parts of the window: the grid, the Bookmarks, Devices and Network
+//! blocks and the folder tree of the left panel (`tree`), and the boxes of a work under way
+//! (`box_keys`).
 
 use eframe::egui;
 
@@ -44,7 +45,7 @@ impl App {
     }
 
     /// Tab: next image in the grid, then the bookmarks one by one (#351), then the devices, then
-    /// the tree in one stop (#386: the arrows go from folder to folder), then the boxes of a work
+    /// the network folders (#429), then the tree in one stop (#386: the arrows go from folder to folder), then the boxes of a work
     /// under way (`box_keys`), then the grid again from the first item. Shift+Tab (`back`) goes
     /// round the same way in reverse. Where it goes: `step`.
     pub(crate) fn tab(&mut self, ctx: &egui::Context, back: bool) {
@@ -55,6 +56,7 @@ impl App {
             selected: self.selected,
             bookmarks: self.settings.bookmarks.len(),
             devices: self.external().len(),
+            network: self.network_rows().len(),
             boxes: !boxes.is_empty(),
         };
         match step(self.focus, back, &parts) {
@@ -66,6 +68,7 @@ impl App {
                 self.focus = Focus::Devices(i);
                 self.scroll_to_device = true;
             }
+            Step::Network(i) => self.focus_network(i),
             Step::Tree => self.tab_to_tree(back),
             Step::FirstBox => crate::box_keys::focus(ctx, boxes[0]),
             Step::LastBox => {
@@ -87,6 +90,8 @@ struct Parts {
     selected: usize,
     bookmarks: usize,
     devices: usize,
+    /// Rows of the Network block.
+    network: usize,
     /// A work under way shows its boxes (`box_keys`).
     boxes: bool,
 }
@@ -100,6 +105,7 @@ enum Step {
     Grid,
     Bookmark(usize),
     Device(usize),
+    Network(usize),
     /// Into the tree, on the folder open (`tab_to_tree`).
     Tree,
     FirstBox,
@@ -108,27 +114,28 @@ enum Step {
 
 /// The order of Tab (`back`: Shift+Tab) from the part that has the keys, without egui.
 fn step(from: Focus, back: bool, p: &Parts) -> Step {
-    let (n, nbm, ndev) = (p.items, p.bookmarks, p.devices);
+    let (n, nbm, ndev, nnet) = (p.items, p.bookmarks, p.devices, p.network);
     match (from, back) {
         (Focus::Grid, false) if n > 0 && (!p.cursor || p.selected + 1 < n) => Step::NextItem,
         (Focus::Grid, false) if nbm > 0 => Step::Bookmark(0),
         (Focus::Bookmarks(i), false) if i + 1 < nbm => Step::Bookmark(i + 1),
         (Focus::Grid | Focus::Bookmarks(_), false) if ndev > 0 => Step::Device(0),
-        (Focus::Grid | Focus::Bookmarks(_), false) => Step::Tree,
         (Focus::Devices(i), false) if i + 1 < ndev => Step::Device(i + 1),
-        (Focus::Devices(_), false) => Step::Tree,
+        (Focus::Grid | Focus::Bookmarks(_) | Focus::Devices(_), false) if nnet > 0 => Step::Network(0),
+        (Focus::Network(i), false) if i + 1 < nnet => Step::Network(i + 1),
+        (Focus::Grid | Focus::Bookmarks(_) | Focus::Devices(_) | Focus::Network(_), false) => Step::Tree,
         // The tree is one stop, whatever folder has the keys (#386).
         (Focus::Tree, false) if p.boxes => Step::FirstBox,
         (Focus::Tree, false) => Step::Grid,
         (Focus::Grid, true) if p.cursor && p.selected > 0 => Step::PrevItem,
         (Focus::Grid, true) if p.boxes => Step::LastBox,
         (Focus::Grid, true) => Step::Tree,
-        (Focus::Tree, true) if ndev > 0 => Step::Device(ndev - 1),
-        (Focus::Tree, true) if nbm > 0 => Step::Bookmark(nbm - 1),
-        (Focus::Tree, true) => Step::Grid,
+        (Focus::Tree, true) if nnet > 0 => Step::Network(nnet - 1),
+        (Focus::Network(i), true) if i > 0 && nnet > 0 => Step::Network((i - 1).min(nnet - 1)),
+        (Focus::Tree | Focus::Network(_), true) if ndev > 0 => Step::Device(ndev - 1),
         (Focus::Devices(i), true) if i > 0 => Step::Device(i - 1),
-        (Focus::Devices(_), true) if nbm > 0 => Step::Bookmark(nbm - 1),
-        (Focus::Devices(_), true) => Step::Grid,
+        (Focus::Tree | Focus::Network(_) | Focus::Devices(_), true) if nbm > 0 => Step::Bookmark(nbm - 1),
+        (Focus::Tree | Focus::Network(_) | Focus::Devices(_), true) => Step::Grid,
         (Focus::Bookmarks(i), true) if i > 0 && nbm > 0 => Step::Bookmark((i - 1).min(nbm - 1)),
         (Focus::Bookmarks(_), true) => Step::Grid,
     }
@@ -139,9 +146,10 @@ mod tests {
     use super::{Parts, Step, step};
     use crate::tree::Focus;
 
-    /// Five items, the third with the keyboard, two bookmarks, two devices, no work under way.
+    /// Five items, the third with the keyboard, two bookmarks, two devices, two network folders, no
+    /// work under way.
     fn parts() -> Parts {
-        Parts { items: 5, cursor: true, selected: 2, bookmarks: 2, devices: 2, ..Parts::default() }
+        Parts { items: 5, cursor: true, selected: 2, bookmarks: 2, devices: 2, network: 2, ..Parts::default() }
     }
 
     /// The grid goes item by item, then to the first bookmark; backwards to the last box of a
@@ -156,7 +164,8 @@ mod tests {
         let last = Parts { selected: 4, ..p };
         assert_eq!(step(Focus::Grid, false, &last), Step::Bookmark(0));
         assert_eq!(step(Focus::Grid, false, &Parts { bookmarks: 0, ..last }), Step::Device(0));
-        assert_eq!(step(Focus::Grid, false, &Parts { bookmarks: 0, devices: 0, ..last }), Step::Tree);
+        assert_eq!(step(Focus::Grid, false, &Parts { bookmarks: 0, devices: 0, ..last }), Step::Network(0));
+        assert_eq!(step(Focus::Grid, false, &Parts { bookmarks: 0, devices: 0, network: 0, ..last }), Step::Tree);
         // An empty folder: straight on.
         assert_eq!(step(Focus::Grid, false, &Parts { items: 0, cursor: false, selected: 0, ..p }), Step::Bookmark(0));
         let first = Parts { selected: 0, ..p };
@@ -164,14 +173,15 @@ mod tests {
         assert_eq!(step(Focus::Grid, true, &Parts { boxes: true, ..first }), Step::LastBox);
     }
 
-    /// #351: the bookmarks one by one, then the devices (without, the tree); backwards to the
-    /// grid.
+    /// #351: the bookmarks one by one, then the devices (without, the network folders, then the
+    /// tree); backwards to the grid.
     #[test]
     fn the_bookmarks_one_by_one() {
         let p = parts();
         assert_eq!(step(Focus::Bookmarks(0), false, &p), Step::Bookmark(1));
         assert_eq!(step(Focus::Bookmarks(1), false, &p), Step::Device(0));
-        assert_eq!(step(Focus::Bookmarks(1), false, &Parts { devices: 0, ..p }), Step::Tree);
+        assert_eq!(step(Focus::Bookmarks(1), false, &Parts { devices: 0, ..p }), Step::Network(0));
+        assert_eq!(step(Focus::Bookmarks(1), false, &Parts { devices: 0, network: 0, ..p }), Step::Tree);
         assert_eq!(step(Focus::Bookmarks(1), true, &p), Step::Bookmark(0));
         assert_eq!(step(Focus::Bookmarks(0), true, &p), Step::Grid);
         // On a bookmark just removed: the last one left.
@@ -179,20 +189,22 @@ mod tests {
     }
 
     /// #386: the tree is one stop: Tab goes on to the grid (or the boxes of a work under way),
-    /// Shift+Tab back to the last device, the last bookmark or the grid.
+    /// Shift+Tab back to the last network folder, the last device, the last bookmark or the grid.
     #[test]
     fn the_tree_in_one_stop() {
         let p = parts();
         assert_eq!(step(Focus::Tree, false, &p), Step::Grid);
         assert_eq!(step(Focus::Tree, false, &Parts { boxes: true, ..p }), Step::FirstBox);
+        assert_eq!(step(Focus::Tree, true, &p), Step::Network(1));
+        assert_eq!(step(Focus::Tree, true, &Parts { boxes: true, ..p }), Step::Network(1));
+        let p = Parts { network: 0, ..p };
         assert_eq!(step(Focus::Tree, true, &p), Step::Device(1));
-        assert_eq!(step(Focus::Tree, true, &Parts { boxes: true, ..p }), Step::Device(1));
         assert_eq!(step(Focus::Tree, true, &Parts { devices: 0, ..p }), Step::Bookmark(1));
         assert_eq!(step(Focus::Tree, true, &Parts { devices: 0, bookmarks: 0, ..p }), Step::Grid);
     }
 
     /// Tab goes once round the window and back to the grid, Shift+Tab the same way in reverse:
-    /// each bookmark and device once, the tree once.
+    /// each bookmark, device and network folder once, the tree once.
     #[test]
     fn once_round_the_window() {
         // From the last item of the grid going ahead, from the first going back.
@@ -203,15 +215,16 @@ mod tests {
                 at = match step(at, back, &p) {
                     Step::Bookmark(i) => Focus::Bookmarks(i),
                     Step::Device(i) => Focus::Devices(i),
+                    Step::Network(i) => Focus::Network(i),
                     Step::Tree => Focus::Tree,
                     Step::Grid => return seen,
                     other => panic!("{other:?} going round"),
                 };
                 seen.push(at);
-                assert!(seen.len() <= 5, "round and round: {seen:?}");
+                assert!(seen.len() <= 7, "round and round: {seen:?}");
             }
         };
-        let ahead = vec![Focus::Bookmarks(0), Focus::Bookmarks(1), Focus::Devices(0), Focus::Devices(1), Focus::Tree];
+        let ahead = vec![Focus::Bookmarks(0), Focus::Bookmarks(1), Focus::Devices(0), Focus::Devices(1), Focus::Network(0), Focus::Network(1), Focus::Tree];
         assert_eq!(round(false), ahead);
         assert_eq!(round(true), ahead.into_iter().rev().collect::<Vec<_>>());
     }
@@ -246,11 +259,12 @@ mod tests {
         // Back into the tree from the first item.
         h.key_with(Key::Tab, Modifiers::SHIFT);
         assert_eq!((h.app.focus, h.app.dir.as_str()), (Focus::Tree, middle.as_str()), "Shift+Tab from the first item");
-        let (ndev, nbm) = (h.app.external().len(), h.app.settings.bookmarks.len());
-        let before = match (ndev, nbm) {
-            (0, 0) => Focus::Grid,
-            (0, _) => Focus::Bookmarks(nbm - 1),
-            _ => Focus::Devices(ndev - 1),
+        let (nnet, ndev, nbm) = (h.app.network_rows().len(), h.app.external().len(), h.app.settings.bookmarks.len());
+        let before = match (nnet, ndev, nbm) {
+            (0, 0, 0) => Focus::Grid,
+            (0, 0, _) => Focus::Bookmarks(nbm - 1),
+            (0, _, _) => Focus::Devices(ndev - 1),
+            _ => Focus::Network(nnet - 1),
         };
         h.key_with(Key::Tab, Modifiers::SHIFT);
         assert_eq!((h.app.focus, h.app.dir.as_str()), (before, middle.as_str()), "Shift+Tab in the tree");
@@ -260,14 +274,32 @@ mod tests {
         assert_eq!((h.app.focus, h.app.dir.as_str()), (Focus::Tree, middle.as_str()), "Tab into the tree");
     }
 
-    /// The devices one by one, then the tree; backwards to the last bookmark (without, the grid).
+    /// The devices one by one, then the network folders (without, the tree); backwards to the last
+    /// bookmark (without, the grid).
     #[test]
     fn the_devices_one_by_one() {
         let p = parts();
         assert_eq!(step(Focus::Devices(0), false, &p), Step::Device(1));
-        assert_eq!(step(Focus::Devices(1), false, &p), Step::Tree);
+        assert_eq!(step(Focus::Devices(1), false, &p), Step::Network(0));
+        assert_eq!(step(Focus::Devices(1), false, &Parts { network: 0, ..p }), Step::Tree);
         assert_eq!(step(Focus::Devices(1), true, &p), Step::Device(0));
         assert_eq!(step(Focus::Devices(0), true, &p), Step::Bookmark(1));
         assert_eq!(step(Focus::Devices(0), true, &Parts { bookmarks: 0, ..p }), Step::Grid);
+    }
+
+    /// #429: the network folders one by one, after the devices, then the tree; backwards to the
+    /// last device, the last bookmark or the grid.
+    #[test]
+    fn the_network_one_by_one() {
+        let p = parts();
+        assert_eq!(step(Focus::Network(0), false, &p), Step::Network(1));
+        assert_eq!(step(Focus::Network(1), false, &p), Step::Tree);
+        assert_eq!(step(Focus::Network(1), true, &p), Step::Network(0));
+        assert_eq!(step(Focus::Network(0), true, &p), Step::Device(1));
+        assert_eq!(step(Focus::Network(0), true, &Parts { devices: 0, ..p }), Step::Bookmark(1));
+        assert_eq!(step(Focus::Network(0), true, &Parts { devices: 0, bookmarks: 0, ..p }), Step::Grid);
+        // On a row gone meanwhile: the last one left.
+        assert_eq!(step(Focus::Network(5), true, &p), Step::Network(1));
+        assert_eq!(step(Focus::Network(5), false, &p), Step::Tree);
     }
 }

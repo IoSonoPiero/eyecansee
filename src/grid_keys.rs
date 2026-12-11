@@ -69,6 +69,22 @@ impl App {
     }
 }
 
+impl App {
+    /// While the grid turns over a listing it does not show (`list_hidden`): Backspace still goes
+    /// up, which ends the wait, and Esc still takes the copy out; the keys on the items do nothing.
+    pub(crate) fn hidden_keys(&mut self, ctx: &egui::Context) {
+        // As `grid_keys`: with the tree in front its own keys go up (`tree_keys`).
+        if !self.list_hidden() || self.focus != crate::Focus::Grid || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        self.clip_esc(ctx);
+        if ctx.input(|i| i.key_pressed(Key::Backspace)) {
+            // After the frame, as from the grid's keys (`Act::Up`).
+            self.act = Some(crate::actions::Act::Up);
+        }
+    }
+}
+
 /// Where the arrows, Home and End pressed in a frame (`pressed`) take the position `pos` in a grid
 /// of `total` cells (at least one), `cols` to a row, the ".." cell first when `up` is 1. `pos` as
 /// it is when no key moves (`None`: no selection shown).

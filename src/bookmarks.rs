@@ -49,7 +49,15 @@ pub(crate) struct State {
 
 /// The same place, with or without the separator at the end.
 pub(crate) fn same(a: &str, b: &str) -> bool {
-    a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
+    same_on(cfg!(windows), a, b)
+}
+
+/// `same` on Windows (`windows`) or elsewhere. On Windows a place on a network share also written
+/// with "/" or in other capitals (`network::share_key`): a bookmark of a share's root saved as
+/// `\\nas\photos` is the root shown `\\nas\photos\` (since 9/12).
+fn same_on(windows: bool, a: &str, b: &str) -> bool {
+    let share = || crate::network::share_key(a).is_some_and(|k| crate::network::share_key(b) == Some(k));
+    a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']) || (windows && share())
 }
 
 /// Where the place is among the bookmarks, with or without the separator at the end.
@@ -236,16 +244,28 @@ impl App {
     /// connected is said in a message, and the bookmark stays.
     pub(crate) fn open_bookmark(&mut self, ctx: &egui::Context, i: usize) {
         let Some(b) = self.settings.bookmarks.get(i).cloned() else { return };
+        // Its share comes back to the Network block if removed (R4 of 9/12), also after a
+        // question first.
+        self.choose_share(&b.address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Bookmark(i)) {
             return;
         }
-        if let Some(id) = missing(&b.address, &self.devices) {
-            log!("bookmark {:?} cannot be opened: {id}", b.address);
-            let md = crate::save_dialogs::md;
-            self.tell("bm-missing-title", self.i18n.t_args(id, &[("name", &md(b.label())), ("address", &md(&b.address))]));
-            return;
+        // A folder of a share seen before is not looked at on the window's thread (Piero, 9/12).
+        let gone = match self.seen_place(&b.address) {
+            Some(s) => self.bookmark_gone(ctx, &b, &s),
+            None => missing(&b.address, &self.devices),
+        };
+        if let Some(id) = gone {
+            return self.tell_missing_bookmark(&b, id);
         }
         self.open_source(ctx, &b.address);
+    }
+
+    /// The bookmark `b` that cannot be opened, said with the reason `id`; it stays.
+    pub(crate) fn tell_missing_bookmark(&mut self, b: &Bookmark, id: &str) {
+        log!("bookmark {:?} cannot be opened: {id}", b.address);
+        let md = crate::save_dialogs::md;
+        self.tell("bm-missing-title", self.i18n.t_args(id, &[("name", &md(b.label())), ("address", &md(&b.address))]));
     }
 
     /// "+ Add current folder" (in the viewer "+ Add this image"), or the folder `path` of a
@@ -403,6 +423,25 @@ pub(crate) fn menu_button(ui: &egui::Ui) -> egui::Button<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A share opened at its root shows `\\nas-prova\foto\` (winvm, 9/12; it showed
+    /// `\\nas-prova\foto`): a bookmark saved before, without the "\" at the end, written with "/"
+    /// or in other capitals, is still its place on Windows, highlighted and not added twice.
+    /// Elsewhere capitals and "//" are other folders, as before.
+    #[test]
+    fn a_bookmark_of_a_share_saved_before() {
+        let here = r"\\nas-prova\foto\";
+        for saved in [r"\\nas-prova\foto", "//nas-prova/foto", r"\\NAS-PROVA\Foto", "//NAS-prova/foto/"] {
+            assert!(same_on(true, saved, here), "{saved}");
+            assert!(same_on(true, &format!("{}/Film", saved.trim_end_matches('/')), r"\\nas-prova\foto\Film\"), "{saved}");
+            assert!(!same_on(true, saved, r"\\nas-prova\fotografie\"), "{saved}");
+        }
+        let mut list = vec![Bookmark { name: "foto".into(), address: r"\\nas-prova\foto".into() }];
+        assert_eq!(position(&list, here), Some(0));
+        assert!(!add(&mut list, "foto", here) && list.len() == 1, "added twice");
+        assert!(!same_on(false, "//nas-prova/foto", here) && !same_on(false, "/home/Me", "/home/me/"));
+        assert!(same_on(false, "/home/me", "/home/me/"));
+    }
 
     fn names(list: &[Bookmark]) -> Vec<&str> {
         list.iter().map(Bookmark::label).collect()

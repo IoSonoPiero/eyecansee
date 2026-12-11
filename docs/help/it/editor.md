@@ -7,7 +7,7 @@ L'editor è una pagina a sé dove disegni su un'immagine, copri i dati sensibili
 ## Aprire l'editor
 
 - **Immagine > Modifica immagine…** (**Ctrl + E**), il pulsante ![Modifica immagine](icon://square-pen) nella barra degli strumenti, oppure **Modifica immagine…** nel menu del clic destro.
-- **Immagine > Ruota e ritaglia…** apre la stessa pagina con lo strumento del ritaglio già scelto. Vedi [Ritagliare e ruotare](editor-crop.md).
+- **Immagine > Ruota e ritaglia…** apre la stessa pagina con lo strumento del ritaglio già scelto. Vedi [Ruotare e ritagliare](editor-crop.md).
 - **File > Nuova immagine…** (**Ctrl + N**) apre un'immagine vuota nell'editor. Vedi [Nuova immagine](new-image.md).
 - **File > Apri dagli appunti** apre nell'editor un'immagine copiata in un altro programma. Vedi [Nuova immagine](new-image.md).
 
@@ -18,7 +18,7 @@ Un'immagine che, letta tutta, chiederebbe più di metà della memoria del comput
 ## La pagina
 
 - **Strumenti** (la colonna a sinistra): un pulsante per strumento, due per riga, poi ![Ruota di 90° in senso antiorario](icon://rotate-ccw-square) e ![Ruota di 90° in senso orario](icon://rotate-cw-square), ![Ridimensiona](icon://scaling) e ![Filtri](icon://wand-sparkles). Lo strumento in uso è evidenziato. Passando sopra un pulsante vedi il nome e il tasto; su un pulsante spento anche il perché. In una finestra troppo bassa per la colonna, la colonna scorre con la rotellina.
-- La colonna si può staccare: trascinala dai puntini in cima, o fai clic sul pulsante accanto, e diventa un piccolo pannello sopra l'immagine, che sposti dai puntini dove ti è comodo; resta sempre dentro l'editor. Riportala al bordo sinistro, o fai clic sul pulsante accanto ai puntini, per riattaccarla. La volta dopo l'editor si apre con la colonna dove l'hai lasciata.
+- La colonna si può staccare: trascinala dai puntini in cima, o fai clic sul pulsante accanto, e diventa un piccolo pannello sopra l'immagine, che sposti dai puntini dove ti è comodo; resta sempre dentro l'editor. In un editor troppo basso per il pannello, si mostra come colonna a sinistra finché non c'è di nuovo posto, poi torna dov'era. In una finestra troppo bassa per la colonna degli strumenti, il pulsante accanto ai puntini è grigio: ingrandisci la finestra per staccare la colonna. Riportala al bordo sinistro, o fai clic sul pulsante accanto ai puntini, per riattaccarla. La volta dopo l'editor si apre con la colonna dove l'hai lasciata.
 - **Barra delle proprietà** (in alto): ![Annulla](icon://undo-2) e ![Ripeti](icon://redo-2), poi lo stile dell'oggetto selezionato, o del prossimo che lo strumento disegnerà; con lo strumento del ritaglio, i comandi del ritaglio. Vedi [Colori, linee e contagocce](editor-colors.md). A destra: ![Copia](icon://copy), ![Chiudi](icon://x) e **Salva copia** (o **Sovrascrivi…**, cioè Sovrascrivi l'originale…, se scelto nelle [Opzioni](options.md)) con la sua freccia ![Altri modi di salvare](icon://chevron-down).
 - **Barra di stato** (in basso): il nome del file, la misura del risultato in pixel, un breve suggerimento sullo strumento, l'ingrandimento con il suo cursore e il pulsante **Tasti**. Mentre l'editor lavora a qualcosa in sottofondo (ridimensionare l'immagine, copiare la zona scelta, preparare un'immagine incollata o un salvataggio), la barra di stato dice quale, in giallo.
 
@@ -27,7 +27,7 @@ Un'immagine che, letta tutta, chiederebbe più di metà della memoria del comput
 | Strumento | Tasto | Pagina |
 |---|---|---|
 | ![Seleziona](icon://mouse-pointer-2) Seleziona | V | questa pagina |
-| ![Selezione](icon://square-dashed) Selezione | M | [Selezionare un'area](editor-marquee.md) |
+| ![Zona](icon://square-dashed) Zona | M | [Selezionare un'area](editor-marquee.md) |
 | ![Freccia](icon://move-up-right) Freccia | A | [Linee e frecce](editor-lines.md) |
 | ![Linea](icon://slash) Linea | L | [Linee e frecce](editor-lines.md) |
 | ![Mano libera](icon://pencil) Mano libera | P | [Penna, evidenziatore e forme](editor-draw.md) |
@@ -37,11 +37,11 @@ Un'immagine che, letta tutta, chiederebbe più di metà della memoria del comput
 | ![Riflettore](icon://spotlight) Riflettore | S | [Lente e riflettore](editor-lens.md) |
 | ![Testo](icon://type) Testo | T | [Testo, fumetti e passi](editor-text.md) |
 | ![Fumetto](icon://message-circle) Fumetto | U | [Testo, fumetti e passi](editor-text.md) |
-| ![Numeri di passaggio](icon://list-ordered) Numeri di passaggio | N | [Testo, fumetti e passi](editor-text.md) |
+| ![Passaggi numerati](icon://list-ordered) Passaggi numerati | N | [Testo, fumetti e passi](editor-text.md) |
 | ![Timbri](icon://stamp) Timbri | K | [Timbri](editor-stamps.md) |
 | ![Lente](icon://search) Lente | Z | [Lente e riflettore](editor-lens.md) |
 | ![Copertura](icon://eye-off) Copertura | B | [Coprire parti dell'immagine](editor-cover.md) |
-| ![Ritaglia e ruota](icon://crop) Ritaglia e ruota | C | [Ritagliare e ruotare](editor-crop.md) |
+| ![Ruota e ritaglia](icon://crop) Ruota e ritaglia | C | [Ruotare e ritagliare](editor-crop.md) |
 
 I tasti degli strumenti sono lettere sole, senza Ctrl. Mentre scrivi in un campo non fanno niente.
 
@@ -52,18 +52,27 @@ Tutto ciò che disegni resta un oggetto a sé fino al salvataggio: puoi spostarl
 1. Scegli ![Seleziona](icon://mouse-pointer-2) **Seleziona** (V).
 2. Fai clic su un oggetto per selezionarlo. La barra delle proprietà mostra il suo stile: cambialo lì.
 3. Trascina l'oggetto per spostarlo. Trascina un angolo o un capo per ridimensionarlo; tieni premuto Maiusc per mantenere le proporzioni di un riquadro. Un pezzo incollato mantiene le proporzioni senza Maiusc, e Maiusc le libera (vedi [Selezionare un'area](editor-marquee.md)).
-4. Trascina la maniglia tonda sopra l'oggetto selezionato per ruotarlo intorno al suo centro; tieni premuto **Maiusc** per girarlo a scatti di 15°. Il suo angolo è anche nella barra delle proprietà, da -180° a 180°, da scrivere o trascinare. Ruotano rettangoli, ellissi, evidenziatori, coperture, lenti, riflettori, fumetti (con la coda), testi, timbri, pezzi incollati e i filtri Sfoca e Pixel grossi; linee e frecce si girano dai capi, e i numeri di passaggio restano dritti.
+4. Trascina la maniglia tonda sopra l'oggetto selezionato per ruotarlo intorno al suo centro; tieni premuto **Maiusc** per girarlo a scatti di 15°. Il suo angolo è anche nella barra delle proprietà, da -180° a 180°, da scrivere o trascinare. Ruotano tutti gli oggetti: le linee e le frecce intorno al loro punto di mezzo (anche curve), i fumetti con la coda, i numeri di passaggio (un numero rimasto storto dopo aver ruotato l'immagine si raddrizza così) e tutti i filtri. Un tratto a mano libera non ha un angolo nella barra delle proprietà: si gira solo con la maniglia, e con Maiusc a scatti di 15° da dove era.
 5. Premi **Canc**, o fai clic su ![Elimina](icon://trash) nella barra delle proprietà, per toglierlo.
 
 Da sapere:
 
-- Con uno strumento di disegno, un clic seleziona solo un oggetto del suo tipo (una freccia con Freccia, un numero con Numeri di passaggio). Altrove lo strumento fa il suo lavoro, anche sopra altri oggetti.
+- Con uno strumento di disegno, un clic seleziona solo un oggetto del suo tipo (una freccia con Freccia, un numero con Passaggi numerati). Altrove lo strumento fa il suo lavoro, anche sopra altri oggetti.
 - Gli angoli e la maniglia tonda dell'oggetto selezionato si trascinano con qualsiasi strumento. Su un oggetto ruotato gli angoli girano con l'oggetto.
 - Una forma, una linea o un fumetto disegnati interamente sulla zona scura intorno all'immagine non restano: resta solo ciò che arriva sull'immagine.
 - Un rettangolo o un'ellisse senza riempimento si prende dal bordo, non dall'interno vuoto.
 - Filtri, evidenziatori e riflettori stanno sotto gli altri oggetti: un clic li prende solo dove non c'è nient'altro.
 - Gli oggetti stanno uno sopra l'altro nell'ordine in cui li disegni. Con un oggetto selezionato, ![Porta in primo piano](icon://to-front) **Porta in primo piano** e ![Porta dietro](icon://to-back) **Porta dietro** nella barra delle proprietà lo mettono sopra tutti gli altri o sotto; ognuno è un passo di Annulla. Filtri, evidenziatori e riflettori stanno sempre sotto gli altri oggetti, quindi non hanno questi pulsanti.
 - Cambiare strumento deseleziona l'oggetto (tranne quando scegli Seleziona).
+
+## Copiare e duplicare un oggetto
+
+- Con un oggetto selezionato, **Ctrl + C** copia l'oggetto, non tutta l'immagine, e **Ctrl + V** lo incolla un po' più in basso a destra; ogni volta che incolli di nuovo, la copia va un po' più in là. L'oggetto copiato si incolla anche in un'altra immagine aperta dopo nell'editor: nello stesso punto se ci sta tutto, altrimenti al centro, della stessa misura in pixel.
+- **Ctrl + D** duplica l'oggetto selezionato, un po' più in basso a destra.
+- La copia resta selezionata, con lo strumento Seleziona scelto, così la trascini subito dove vuoi. Ogni copia è un passo di Annulla. Un numero di passaggio copiato prende il numero seguente.
+- Subito dopo averlo disegnato un oggetto è selezionato, quindi **Ctrl + C** copia quell'oggetto. Per copiare tutta l'immagine usa il pulsante ![Copia](icon://copy) **Copia**, oppure premi Esc per deselezionare l'oggetto e poi **Ctrl + C**.
+- L'oggetto copiato non va negli appunti: si incolla solo in EyeCanSee. Una copia di tutta l'immagine o di una zona fatta dopo, anche nel visore, prende il suo posto: **Ctrl + V** incolla l'ultima cosa copiata. Se dopo aver copiato l'oggetto passi a un altro programma e quando torni negli appunti c'è un'immagine copiata in un altro programma, **Ctrl + V** incolla quell'immagine, anche se l'avevi copiata prima dell'oggetto.
+- Mentre scrivi un testo, **Ctrl + C** e **Ctrl + V** copiano e incollano le lettere, e **Ctrl + D** non fa niente.
 
 ## Annullare e ripetere
 
@@ -83,13 +92,13 @@ Ciò che hai disegnato segue l'immagine: frecce, riquadri, testi e gli spessori 
 Da sapere:
 
 - **Annulla** (**Ctrl + Z**) riporta l'immagine alla dimensione che aveva, in un passo. Ridimensionare di nuovo riparte sempre dall'originale, così l'immagine non perde qualità due volte.
-- Con l'immagine ruotata di un angolo (vedi [Ritagliare e ruotare](editor-crop.md)) le proporzioni restano quelle: con altre proporzioni verrebbe storta.
+- Con l'immagine ruotata di un angolo (vedi [Ruotare e ritagliare](editor-crop.md)) le proporzioni restano quelle: cambiandole verrebbe deformata.
 - La nuova dimensione va nei metadati del file salvato; il resto dei metadati resta. Una foto Ultra HDR resta HDR.
 - Al massimo 20000 pixel per lato. Per ridimensionare molte immagini insieme usa [Convertire e ridimensionare le immagini](convert.md).
 
 ## Muoversi nell'immagine
 
-- Rotellina del mouse (o **Ctrl + rotellina**, o il pizzico): ingrandisce intorno al puntatore.
+- Rotellina del mouse (o **Ctrl + rotellina**): ingrandisce intorno al puntatore.
 - **+** e **−**: ingrandiscono intorno al centro. **0** o un doppio clic: tutto in vista.
 - Nella barra di stato, fai clic sulla percentuale e scrivine un'altra (per esempio **37** e **Invio**; **Esc** la lascia com'era), oppure trascina il cursore accanto, con le tacche su zoom tondi (10%, 25%, 50%, 100%, 200%…), come nel [visore](viewer.md).
 - Trascina col tasto destro o centrale per spostare la vista. Con Seleziona, anche trascinare su un punto vuoto sposta la vista.
@@ -97,9 +106,10 @@ Da sapere:
 
 ## Tasti
 
-Il pulsante **Tasti** nella barra di stato elenca i tasti e i movimenti del mouse dello strumento in uso. Passaci sopra per vedere l'elenco, o fai clic per tenerlo aperto.
+Il pulsante **Tasti** nella barra di stato elenca i tasti e i movimenti del mouse dell'editor in gruppi con un titolo, in due colonne: sotto **Adesso** quelli dello strumento in uso, poi quelli di tutti gli strumenti (**Strumenti**, **Vista**, **Modifiche**, **File**). Passaci sopra per vedere l'elenco, o fai clic per tenerlo aperto.
 
-- **Ctrl + C** (o ![Copia](icon://copy) **Copia**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Selezione copia solo la zona scelta.
+- ![Copia](icon://copy) **Copia** (o **Ctrl + C** senza un oggetto selezionato) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Con Zona copia solo la zona scelta. Con un oggetto selezionato **Ctrl + C** copia l'oggetto (vedi sopra).
+- **Ctrl + D** duplica l'oggetto selezionato.
 - **Ctrl + R** e **Ctrl + Maiusc + R** girano l'immagine di un quarto a destra o a sinistra.
 - **Ctrl + Alt + I** apre Ridimensiona.
 - **Esc** fa una cosa alla volta: ferma il contagocce o un trascinamento (ciò che il trascinamento ha fatto torna com'era: l'oggetto dov'era, la vista com'era; ciò che hai fatto prima resta), finisce il testo che stai scrivendo, toglie la selezione dalla zona o dall'oggetto. Quando non c'è più niente da fermare, chiude la pagina.

@@ -189,7 +189,7 @@ impl App {
                     let title = egui::FontId::new(20.0, egui::FontFamily::Name(crate::BOLD.into()));
                     ui.label(egui::RichText::new(t("video-component-title", &[])).font(title).color(light));
                     ui.add_space(10.0);
-                    let wrap = |ui: &mut egui::Ui, text: egui::RichText| ui.add(egui::Label::new(text).wrap());
+                    let wrap = |ui: &mut egui::Ui, text: egui::RichText| crate::balanced::label(ui, text);
                     match state {
                         Engine::SystemOnly => {
                             wrap(ui, egui::RichText::new(t("video-engine-system-only", &[])).color(light));

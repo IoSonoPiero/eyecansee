@@ -16,6 +16,12 @@
 //!
 //! Tried on GNOME 50 (1/12, `rapporti/trascina-fuori-382-2026-12-01/`): the files arrive
 //! copied in Files, and the clipboard keeps working with this second data device.
+//!
+//! The same data device puts the image copied in the viewer on the clipboard (#430, `clip`); for
+//! it a keyboard of ours too, which says whether the window has the keyboard, and with our pointer
+//! gives the serial of the latest key or click (`State::latest`).
+
+pub(crate) mod clip;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -31,6 +37,7 @@ use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceMa
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_client::protocol::wl_data_source::{self, WlDataSource};
 use wayland_client::protocol::wl_pointer::{self, ButtonState, WlPointer};
+use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
 use wayland_client::protocol::{wl_registry::WlRegistry, wl_surface::WlSurface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
@@ -119,7 +126,7 @@ fn run(display: usize, surface: usize) -> Result<(), String> {
     let manager = globals.bind::<WlDataDeviceManager, State, ()>(&qh, 3..=3, ()).map_err(|e| format!("wl_data_device_manager 3: {e}"))?;
     let device = manager.get_data_device(&seat, &qh, ());
     let serial = Arc::new(Mutex::new(None));
-    let mut state = State { serial: serial.clone(), pointer: None, offer: None, ours: false, own: own_type(), here: false, window: surface.id() };
+    let mut state = State { serial: serial.clone(), pointer: None, keyboard: None, focus: false, latest: 0, offer: None, ours: false, own: own_type(), here: false, window: surface.id() };
     // Our pointer comes with the seat's capabilities; without it no serial, and `start` refuses.
     queue.roundtrip(&mut state).map_err(|e| format!("roundtrip: {e}"))?;
     let _ = BOUND.set(Bound { conn, qh, manager, device, surface, serial });
@@ -145,6 +152,11 @@ pub(super) fn start(files: &[PathBuf]) -> Result<(), String> {
 struct State {
     serial: Arc<Mutex<Option<u32>>>,
     pointer: Option<WlPointer>,
+    /// Our keyboard; whether the window has it; the serial of the latest key, click or entry of
+    /// the keyboard or the pointer, for the clipboard (`clip`).
+    keyboard: Option<WlKeyboard>,
+    focus: bool,
+    latest: u32,
     /// What a drag that came over the window offers, destroyed when it leaves; whether it is
     /// ours (`own`, its type); whether ours was let go over the window.
     offer: Option<WlDataOffer>,
@@ -187,22 +199,32 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 
 impl Dispatch<WlSeat, ()> for State {
     fn event(state: &mut Self, seat: &WlSeat, event: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = event
-            && c.contains(Capability::Pointer)
-            && state.pointer.is_none()
-        {
-            state.pointer = Some(seat.get_pointer(qh, ()));
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = event {
+            if c.contains(Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
+            if c.contains(Capability::Keyboard) && state.keyboard.is_none() {
+                state.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
         }
     }
 }
 
 impl Dispatch<WlPointer, ()> for State {
-    /// Our pointer gets the presses on the window only: the serial of the left one, while held.
+    /// Our pointer gets the presses on the window only: the serial of the left one, while held;
+    /// of every press, release and entry, the latest, for the clipboard.
     fn event(state: &mut Self, _: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_pointer::Event::Button { serial, button: BTN_LEFT, state: s, .. } = event
-            && let Ok(mut held) = state.serial.lock()
-        {
-            *held = matches!(s, WEnum::Value(ButtonState::Pressed)).then_some(serial);
+        match event {
+            wl_pointer::Event::Button { serial, button, state: s, .. } => {
+                state.input_serial(serial);
+                if button == BTN_LEFT
+                    && let Ok(mut held) = state.serial.lock()
+                {
+                    *held = matches!(s, WEnum::Value(ButtonState::Pressed)).then_some(serial);
+                }
+            }
+            wl_pointer::Event::Enter { serial, .. } => state.input_serial(serial),
+            _ => {}
         }
     }
 }

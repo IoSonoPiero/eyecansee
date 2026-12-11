@@ -39,7 +39,8 @@ fn save_as_waits_for_no_ffmpeg() {
     h.until(|app| app.convert.as_ref().is_some_and(|w| w.read().is_some()), "the picture read");
     h.frame(Vec::new());
     assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-    assert!(start.elapsed() < Duration::from_secs(15), "Save as… open in {:?}", start.elapsed());
+    // Below the fake's 30 s also on the CI, where the limit is longer (audit 8/12 G.5).
+    assert!(start.elapsed() < crate::test_wait::limit(15).min(Duration::from_secs(25)), "Save as… open in {:?}", start.elapsed());
 }
 
 /// HP1: closing EyeCanSee while the probe ran left it in libheif, which the end of the process
@@ -60,7 +61,7 @@ fn the_probe_stops_at_once() {
     assert_eq!(state(), State::Checking, "the fake FFmpeg still sleeps");
     let start = Instant::now();
     assert!(stop_probe(Duration::from_secs(5)), "the probe still runs");
-    assert!(start.elapsed() < Duration::from_secs(2), "stopped in {:?}", start.elapsed());
+    assert!(start.elapsed() < crate::test_wait::limit(2), "stopped in {:?}", start.elapsed());
     assert_eq!(state(), State::Checking, "a stopped probe keeps nothing: it is tried again");
     assert!(!PROBE_STOP.load(Ordering::Relaxed), "a later probe is not stopped");
     assert!(!DONE.load(Ordering::Relaxed), "a stopped probe says nothing: the window may be gone");

@@ -607,9 +607,9 @@ mod tests {
     fn no_sound_said_in_words() {
         let id = super::said(&crate::mpv::Failure::NoSound);
         let it = crate::i18n::I18n::new("it").cannot_load("a.mp3", &id);
-        assert!(it.contains("L'audio non si può riprodurre: non si è potuta aprire nessuna uscita audio."), "{it}");
+        assert!(it.contains("L'audio non si sente: EyeCanSee non ha trovato un'uscita audio che funziona (casse o cuffie)."), "{it}");
         let en = crate::i18n::I18n::new("en").cannot_load("a.mp3", &id);
-        assert!(en.contains("The audio cannot be played: no audio output could be opened."), "{en}");
+        assert!(en.contains("The audio cannot be heard: EyeCanSee found no working audio output (speakers or headphones)."), "{en}");
     }
     /// The spinner of a video waits half a second: a video quicker to its first frame never shows it.
     #[test]

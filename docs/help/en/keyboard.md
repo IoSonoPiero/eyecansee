@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing, and, at the top under **Now**, those of a window open over it while it is open (the others then come under a title of their own, such as **Image** or **Editor**); this page has them all.
+All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing, and, at the top under **Now**, those of a window open over it while it is open, Measure's own with Measure on and, in the editor, those of the tool in use (the others come under their own titles, such as **Other files** or **Tools**); this page has them all.
 
 ## Everywhere
 
@@ -24,7 +24,7 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | A letter | In an open menu: choose the entry with that letter underlined |
 | Esc | One step back: it closes the submenu, then the menu; a second Esc leaves the menu bar |
 
-While the menu bar has the keyboard, its keys reach nothing else: Esc does not take the files out of the copy, the arrows do not move the grid. Alt held with a click, the mouse wheel or another key keeps its own use (the editor's eyedropper, the section of a 3D model, **Ctrl + Alt + I**). With a window that asks, the Options, New image or this guide open, Alt and F10 do nothing; the editor and full screen have no menu bar. The bookmarks you added have no letter.
+While the menu bar has the keyboard, its keys reach nothing else: Esc does not cancel the copy of the files, the arrows do not move the grid. Alt held with a click, the mouse wheel or another key keeps its own use (the editor's eyedropper, the section of a 3D model, **Ctrl + Alt + I**). With a window that asks, the Options, New image or this guide open, Alt and F10 do nothing; the editor and full screen have no menu bar. The bookmarks you added have no letter.
 
 ## In the grid and the viewer
 
@@ -32,17 +32,17 @@ While the menu bar has the keyboard, its keys reach nothing else: Esc does not t
 |---|---|
 | F5 | Read the open folder again, and only that one (in the viewer, the open image stays shown) |
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
-| **Ctrl + R**, **Ctrl + Shift + R** | Turn the picture 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected pictures are saved after asking (see [Rotating and flipping](rotate.md)) |
+| **Ctrl + R**, **Ctrl + Shift + R** | Turn the photo 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected photos are saved after asking (see [Rotating and flipping](rotate.md)) |
 | **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
-| Tab (in the address bar, with a folder name in grey) | Write the folder proposed, with the separator after it; the first folder inside it is proposed at once, so **Tab** again goes one folder deeper (see [Address bar and Open location](address.md)) |
+| Tab (in the address bar, with a folder name in grey) | Write the folder proposed, with the separator after it; the first folder inside it is proposed at once, so **Tab** again goes one folder deeper (see [Address bar and Open address](address.md)) |
 | Esc (in the address bar, with a folder name in grey) | Take the proposal away; what you typed stays. A second **Esc** leaves the bar |
 
-In windows that report how an operation went, **Enter** or **Esc** closes the window; after its buttons, **Tab** reaches the small copy icon (**Copy the message**), and **Enter** on it copies the text. In windows that ask for a choice, one button is highlighted when the window opens: the main choice, or **Cancel** when the main choice cannot be undone (deleting for good or in a trash, deleting folders, saving over many pictures or over an original deleted for good, trusting a new server, deleting a saved server or the master password) or would lose data. The button the window opens on is filled with blue and keeps its colour; a ring shows the highlighted one, which the keys move. The button that deletes for good is red. **Tab**, **Shift + Tab** and the arrows move between the buttons and the other controls of the window, in their order on screen. **Enter** or **Space** presses the highlighted one (on a check box, a list or a link, they tick the box, open the list or open the link; in an open list, the arrows and **Enter** choose, and **Esc** closes only the list). **Esc** cancels. When a name is already taken, **Keep both** is highlighted. With this guide open over the window, **Esc** goes to the guide first (two close it, as everywhere), **Enter** does not answer the window, and what you type in the guide's search field stays there.
+In windows that report how an operation went, **Enter** or **Esc** closes the window; after its buttons, **Tab** reaches the small copy icon (**Copy the message**), and **Enter** on it copies the text. In windows that ask for a choice, one button is highlighted when the window opens: the main choice, or **Cancel** when the main choice cannot be undone (deleting for good or in a trash, deleting folders, saving over many photos or over an original deleted for good, trusting a new server, deleting a saved server or the master password) or would lose data. The button the window opens on is filled with blue and keeps its colour; a ring shows the highlighted one, which the keys move. The button that deletes for good is red. **Tab**, **Shift + Tab** and the arrows move between the buttons and the other controls of the window, in their order on screen. **Enter** or **Space** presses the highlighted one (on a check box, a list or a link, they tick the box, open the list or open the link; in an open list, the arrows and **Enter** choose, and **Esc** closes only the list). **Esc** cancels. When a name is already taken, **Keep both** is highlighted. With this guide open over the window, **Esc** goes to the guide first (two close it, as everywhere), **Enter** does not answer the window, and what you type in the guide's search field stays there.
 
 In **About EyeCanSee** nothing is highlighted when it opens: **Enter** or **Esc** closes it. **Tab** and **Shift + Tab** go through its links and **Copy (to report a problem)**; **Enter** or **Space** opens or presses the highlighted one.
 
-In **New image** and **Options**, **Tab** and **Shift + Tab** cycle through their controls: from the last one back to the first, and the other way round; they never reach the menus or the grid under the window. The same applies in **Server manager** and in the folder picker of **Save as** and **Convert**: **Tab** and the arrows go through places, folders and buttons, and **Enter** on a folder goes into it. In **Open location**, **Bookmarks > Configure…**, the master password window, **Convert** and the editor's **Resize**, **Tab** with nothing highlighted goes to their fields, lists and buttons, and the arrows move between them.
+In **New image** and **Options**, **Tab** and **Shift + Tab** cycle through their controls: from the last one back to the first, and the other way round; they never reach the menus or the grid under the window. The same applies in **Server manager** and in the folder picker of **Save as** and **Convert**: **Tab** and the arrows go through places, folders and buttons, and **Enter** on a folder goes into it. In **Open address**, **Bookmarks > Configure…**, the master password window, **Convert** and the editor's **Resize**, **Tab** with nothing highlighted goes to their fields, lists and buttons, and the arrows move between them.
 
 In a drop-down list (a format, a size, a unit) **Space** or **Enter** opens it with the keyboard on the entry chosen, the arrows go on from there, **Enter** or **Space** chooses an entry and closes the list, and **Esc** closes it without changing the choice.
 
@@ -65,8 +65,8 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
 | **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
-| **Ctrl + Shift + C** | Take the selected files out of the copy or the cut (see [Copying and moving](copy-move.md), "Correcting the copy") |
-| Esc | Closes the box of the letters, then the filter, then takes everything out of the copy (see [Copying and moving](copy-move.md), "Correcting the copy") |
+| **Ctrl + Shift + C** | Stop copying or cutting the selected files (see [Copying and moving](copy-move.md), "Correcting the copy") |
+| Esc | Closes the box of the letters, then the filter, then stops copying everything (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | **Ctrl + Z** | Undo the last move or copy of files (see [Copying and moving](copy-move.md)) |
 | F2 | Rename (see [Renaming and new folders](rename.md)) |
 | **Ctrl + Shift + N** | New folder |
@@ -80,7 +80,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 
 With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, dragging from the empty space of the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection), and dragging thumbnails onto a folder moves them on the same device and copies them onto another (held when letting go, **Ctrl** copies and **Shift** moves; **Esc** cancels). See [Selecting files](selection.md) and [Copying and moving](copy-move.md).
 
-## In the folder tree, the bookmarks and the devices
+## In the folder tree, the bookmarks, the devices and the network folders
 
 | Key | Action |
 |---|---|
@@ -89,11 +89,13 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
 | Tab | Leave the tree, whatever folder is selected: to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
-| **Shift + Tab** | Leave the tree, whatever folder is selected: to the last device, or without devices to the last bookmark (without either, to the last item of the grid) |
+| **Shift + Tab** | Leave the tree, whatever folder is selected: to the last network folder, or without network folders to the last device, or without devices to the last bookmark (without any of them, to the last item of the grid) |
 
-In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
+In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the network folders; without either, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
 
-In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last bookmark, or without bookmarks to the last item of the grid.
+In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device enters its first folder), → and ← expand and collapse it, **Enter** opens it on the right, **Tab** goes to the next one and from the last one to the network folders (without them, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last bookmark, or without bookmarks to the last item of the grid.
+
+In the **Network** block: ↓ and ↑ change folder, **Enter** opens it, **Tab** goes to the next one and from the last one to the computer's folders, **Shift + Tab** to the previous one and from the first one to the last device (without devices, to the last bookmark, or without bookmarks to the last item of the grid).
 
 ## In the viewer: images
 
@@ -106,7 +108,7 @@ In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device e
 | Space (on an animation) | Pause and play it |
 | Space (on a motion photo) | Play its video |
 | Page Down, Page Up (on a TIFF with pages) | Next, previous page |
-| P (on a 360° panorama) | Flat picture, and back to the 360° view |
+| P (on a 360° panorama) | Flat photo, and back to the 360° view |
 | Esc | Back to the grid (in full screen it first leaves full screen); closes EyeCanSee when **The window's ✕ goes back to the grid** is off in the [Options](options.md) |
 | Double click | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | Enter | Back to the grid, even when Esc closes EyeCanSee |
@@ -116,12 +118,13 @@ In the **Devices** block: ↓ and ↑ change device (↓ on an expanded device e
 | **Ctrl + S** | Save the turned image over the original |
 | **Ctrl + Shift + S** | Save as (see [Save as](save-as.md)) |
 | **Ctrl + E** | Edit image |
-| **Ctrl + C**, **Ctrl + X** | Copy or cut the image shown, to paste it in a folder from the grid (**Ctrl + V** does nothing in the viewer) |
+| **Ctrl + C** | Copy the image to the clipboard, to paste it into another program (an editor, a chat, a document); on a video the frame. The file is copied from **Edit > Copy file** |
+| **Ctrl + X** | Cut the file shown, to paste it in a folder from the grid (**Ctrl + V** does nothing in the viewer) |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 
 The mouse wheel zooms around the pointer, + and − around the middle of the window; Ctrl and the wheel always zoom, even when the wheel is set to change image (see [Options](options.md)).
 
-**Tab**, the double click, **Ctrl + C**, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, 3D models and drawings.
+**Tab**, the double click, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, 3D models and drawings.
 
 ## In the viewer: videos and audio
 
@@ -138,9 +141,9 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | Undo, redo a turn not saved |
 | **Ctrl + S** | Save the turn of the video |
 | ↑, ↓ (or the mouse wheel on the video) | Volume up, down |
-| M | Audio off and on |
+| M | Mute and unmute |
 | V | Subtitles off and on |
-| **Ctrl + Shift + S** | Pause and save the frame shown as a picture (see [Playing videos](video.md)) |
+| **Ctrl + Shift + S** | Pause and save the frame shown as an image (see [Playing videos](video.md)) |
 | →, Page Down | Next item |
 | ←, Backspace, Page Up | Previous item |
 | Home, End | First, last item |
@@ -199,13 +202,13 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 |---|---|
 | Tab, **Shift + Tab** | Go through the buttons of the bars, of the tools and the image; on the zoom slider ← and → change the zoom |
 | V | Select |
-| M | Selection (a part of the image) |
+| M | Area (a part of the image) |
 | A, L, P | Arrow, Line, Freehand |
 | R, E | Rectangle, Ellipse |
 | H, S | Highlighter, Spotlight |
 | T, U, N | Text, Speech bubble, Step numbers |
 | K, Z, B | Stamps, Magnifier, Cover |
-| C | Crop and rotate |
+| C | Rotate and crop |
 | I | Eyedropper on the image |
 | **Shift + I** | Eyedropper anywhere on the screen |
 | **Alt + click** | Take a colour and keep the drawing tool |
@@ -213,16 +216,17 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Del | Delete the selected object |
 | **Ctrl + Z** | Undo |
 | **Ctrl + Y**, **Ctrl + Shift + Z** | Redo |
-| **Ctrl + C** | Copy the result (with Selection, the part chosen) |
-| **Ctrl + X** | With Selection: cut the part |
-| **Ctrl + V** | Paste the part cut or copied with Selection, or an image copied in another program, as an object |
+| **Ctrl + C** | Copy the selected object; with no object selected, the result (with Area, the area chosen) |
+| **Ctrl + X** | With Area: cut the area |
+| **Ctrl + V** | Paste the object copied, a little further; or the area cut or copied with Area, or an image copied in another program, as an object |
+| **Ctrl + D** | Duplicate the selected object |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn right, left |
 | **Ctrl + Alt + I** | Resize the image (see [Editing an image](editor.md)) |
-| **Shift + wheel** | With Crop and rotate: turn by 0.1° |
-| Enter | With Crop and rotate: apply the crop |
+| **Shift + wheel** | With Rotate and crop: turn by 0.1° |
+| Enter | With Rotate and crop: apply the crop |
 | + and − (or the mouse wheel), 0 | Zoom in and out; 0: everything in view |
-| Drag with the right or middle button | Move the view (with Crop and rotate: drag outside the crop, with any button) |
-| Double click | With Crop and rotate: everything in view |
+| Drag with the right or middle button | Move the view (with Rotate and crop: drag outside the crop, with any button) |
+| Double click | With Rotate and crop: everything in view |
 | **Ctrl + S** | Save copy, or Overwrite the original when chosen in the Options (see [Saving an edited image](editor-save.md)) |
 | **Ctrl + Shift + S** | Save as |
 | Esc | One step at a time: stops what is under way, ends the text, deselects; then closes the editor |

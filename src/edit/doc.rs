@@ -717,6 +717,21 @@ pub(crate) mod tests {
         back(&[Op::FlipH, Op::FlipV, Op::Half]);
     }
 
+    /// A step turns with its handle since 2026-12-10, and keeps its own angle when the image turns
+    /// by quarters (its number stays as it read on the screen, as before); a flip mirrors its
+    /// tilt, never the digits (they are drawn as letters, turned by that angle).
+    #[test]
+    fn steps_stay_as_they_read() {
+        let area = Area { centre: Pt::new(3.0, -2.0), w: 6.0, h: 6.0, rot: 20.0 };
+        let mut start = Doc::new(40, 30, None);
+        start.objects = vec![Obj { shape: Shape::Step { area, n: 2 }, style: Style::default() }];
+        for (op, rot) in [(Op::Cw, 20.0), (Op::Ccw, 20.0), (Op::Half, 20.0), (Op::FlipH, -20.0), (Op::FlipV, -20.0)] {
+            let mut d = start.clone();
+            d.turned(op);
+            assert_eq!(d.objects[0].shape.area().map(|a| a.rot), Some(rot), "{op:?}");
+        }
+    }
+
     /// After any flip or turn every object is over the same point of the upright image.
     #[test]
     fn objects_stay_on_the_image() {

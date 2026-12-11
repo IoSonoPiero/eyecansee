@@ -81,7 +81,7 @@ impl App {
                     let font = egui::FontId::new(20.0, egui::FontFamily::Name(crate::BOLD.into()));
                     ui.label(egui::RichText::new(t(title, &[])).font(font).color(light));
                     ui.add_space(10.0);
-                    ui.add(egui::Label::new(egui::RichText::new(t(ask, &[("size", &size)])).color(light)).wrap());
+                    crate::balanced::label(ui, egui::RichText::new(t(ask, &[("size", &size)])).color(light));
                     download = self.offer_tail(ui, c, state, button, true);
                 });
             });

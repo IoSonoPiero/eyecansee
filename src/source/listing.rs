@@ -5,6 +5,7 @@ use super::{TRASH_DIR, android_trashed, is_trash, leftover};
 use crate::decode::is_media;
 use crate::settings::SortBy;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 /// The order of names wherever they are listed (the grid, the tree, the lists of the messages;
 /// Piero, 21/11: "img10" came before "img2"): capitals and small letters together, numbers by
@@ -62,7 +63,12 @@ thread_local! {
 
 #[derive(Default, Clone)]
 pub struct Listing {
+    /// In the grid's order (`sort_items`): by name, or by date when the files are (`Listing::sort`
+    /// leaves them by name, as the folder pickers want them).
     pub dirs: Vec<String>,
+    /// The date of each folder of `dirs`, by its path, as the source gives it (as
+    /// `File::modified`); one without a date (or dated the first second of 1970) is not in it. For the sorting by date (Piero, 7/12).
+    pub dir_dates: HashMap<String, String>,
     pub files: Vec<File>,
     /// The trash folder in this folder, if any: kept out of `dirs`, it opens from its own button
     /// in the toolbar (among the folders it was in the way).
@@ -82,6 +88,10 @@ pub struct Listing {
     /// starts without it; one whose `files` change in place is given `OnceLock::new()`
     /// (`App::renamed`).
     pub kinds: std::sync::OnceLock<Kinds>,
+    /// The folder was not found, or is not a folder (`local::list`): read as empty. A share of the
+    /// network that cannot be reached gives it too (on Windows ERROR_BAD_NETPATH is io's
+    /// NotFound), so its timed reading, or the watcher's, keeps the grid (`App::network_listed`).
+    pub missing: bool,
 }
 
 /// What the files of a listing are, as their names say (`Listing::kinds`).
@@ -126,6 +136,10 @@ impl Listing {
             return;
         }
         if is_dir {
+            // An FTP server that gives no date gives the first second of 1970 (`ftp::Server::list`).
+            if !modified.is_empty() && modified != "0" {
+                self.dir_dates.insert(path.clone(), modified);
+            }
             self.dirs.push(path);
         } else if is_media(name) {
             self.files.push(File { path, size, modified });
@@ -161,11 +175,14 @@ impl Listing {
         self.files.sort_by(|a, b| natural(&a.path, &b.path));
     }
 
-    /// Images in the order chosen by the user; ties broken by name (`natural`). Those without a
-    /// date (or with zero size) go last, in descending order too. The extension and the date of
-    /// each file are worked out once, not for each comparison (audit 2.28).
-    pub fn sort_files(&mut self, by: SortBy, desc: bool) {
+    /// Items in the order chosen by the user: folders (always before the files) by name, or by
+    /// date when sorting by date (Piero, 7/12, as File Explorer and Nautilus); the images by
+    /// it, ties broken by name (`natural`). Those without a date (or with zero size) go last, in
+    /// descending order too. The extension and the date of each item are worked out once, not
+    /// for each comparison (audit 2.28).
+    pub fn sort_items(&mut self, by: SortBy, desc: bool) {
         let tz = jiff::tz::TimeZone::system();
+        self.sort_dirs(by, desc, &tz);
         let key = |f: &File| match by {
             SortBy::Type => Key::Ext(f.path.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default()),
             SortBy::Date => Key::Date(crate::human::parse_modified_in(&f.modified, &tz)),
@@ -178,17 +195,38 @@ impl Listing {
             let primary = match (x, y) {
                 (Key::Ext(x), Key::Ext(y)) => flip(x.cmp(y)),
                 (Key::Size(x), Key::Size(y)) => (*x == 0).cmp(&(*y == 0)).then(flip(x.cmp(y))),
-                (Key::Date(Some(x)), Key::Date(Some(y))) => flip(x.cmp(y)),
-                (Key::Date(x), Key::Date(y)) => x.is_none().cmp(&y.is_none()),
+                (Key::Date(x), Key::Date(y)) => by_date(*x, *y, desc),
                 _ => flip(natural(&a.path, &b.path)),
             };
             primary.then_with(|| natural(&a.path, &b.path))
         });
         self.files = keyed.into_iter().map(|(_, f)| f).collect();
     }
+
+    /// The folders by date with `SortBy::Date`, those without one after the others, in
+    /// descending order too, and among them by name; by name (ascending) otherwise.
+    fn sort_dirs(&mut self, by: SortBy, desc: bool, tz: &jiff::tz::TimeZone) {
+        if by != SortBy::Date {
+            self.dirs.sort_by(|a, b| natural(a, b));
+            return;
+        }
+        let date = |d: &String| self.dir_dates.get(d).and_then(|m| crate::human::parse_modified_in(m, tz));
+        let mut keyed: Vec<_> = std::mem::take(&mut self.dirs).into_iter().map(|d| (date(&d), d)).collect();
+        keyed.sort_by(|(x, a), (y, b)| by_date(*x, *y, desc).then_with(|| natural(a, b)));
+        self.dirs = keyed.into_iter().map(|(_, d)| d).collect();
+    }
 }
 
-/// What `sort_files` compares the files by, worked out once for each.
+/// Two dates in the order chosen (`desc`); without a date after one with it, in both orders.
+fn by_date(x: Option<jiff::Timestamp>, y: Option<jiff::Timestamp>, desc: bool) -> Ordering {
+    match (x, y) {
+        (Some(x), Some(y)) if desc => y.cmp(&x),
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => x.is_none().cmp(&y.is_none()),
+    }
+}
+
+/// What `sort_items` compares the files by, worked out once for each.
 enum Key {
     Name,
     Size(u64),
@@ -201,7 +239,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sort_files() {
+    fn sort_items() {
         let f = |path: &str, size, modified: &str| File { path: path.into(), size, modified: modified.into() };
         let mut l = Listing {
             files: vec![
@@ -212,17 +250,48 @@ mod tests {
             ..Default::default()
         };
         let names = |l: &Listing| l.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
-        l.sort_files(SortBy::Name, false);
+        l.sort_items(SortBy::Name, false);
         assert_eq!(names(&l), ["A.jpg", "b.png", "c.jpg"]);
-        l.sort_files(SortBy::Size, true);
+        l.sort_items(SortBy::Size, true);
         assert_eq!(names(&l), ["b.png", "c.jpg", "A.jpg"]);
         // Without a date last, in reverse order too.
-        l.sort_files(SortBy::Date, false);
+        l.sort_items(SortBy::Date, false);
         assert_eq!(names(&l), ["c.jpg", "b.png", "A.jpg"]);
-        l.sort_files(SortBy::Date, true);
+        l.sort_items(SortBy::Date, true);
         assert_eq!(names(&l), ["b.png", "c.jpg", "A.jpg"]);
-        l.sort_files(SortBy::Type, false);
+        l.sort_items(SortBy::Type, false);
         assert_eq!(names(&l), ["A.jpg", "c.jpg", "b.png"]);
+    }
+
+    /// Sorted by date the folders follow their date too, before the files all the same (Piero,
+    /// 7/12); those without one (a phone or a server that does not say) after the others, in
+    /// descending order too, and among them by name. Sorted otherwise, by name as before.
+    #[test]
+    fn folders_by_date() {
+        let mut l = Listing::default();
+        for (name, modified) in [("p/Old", "1600000000"), ("p/none 2", ""), ("p/new", "2026-11-01T10:00:00Z"), ("p/None 10", ""), ("p/mid", "2025-03-01T08:00:00"), ("p/same", "1600000000"), ("p/epoch", "0")] {
+            l.add(format!("{name}/"), name.rsplit('/').next().unwrap(), true, 0, modified.into(), true);
+        }
+        l.add("p/z.jpg".into(), "z.jpg", false, 5, "1500000000".into(), true);
+        l.add("p/a.jpg".into(), "a.jpg", false, 5, "2027-01-01T00:00:00Z".into(), true);
+        assert_eq!(l.dir_dates.len(), 4, "a folder without a date has none: {:?}", l.dir_dates);
+        l.sort();
+        let dirs = |l: &Listing| l.dirs.iter().map(|d| d.trim_start_matches("p/").trim_end_matches('/').to_string()).collect::<Vec<_>>();
+        let files = |l: &Listing| l.files.iter().map(|f| f.path.trim_start_matches("p/").to_string()).collect::<Vec<_>>();
+        assert_eq!(dirs(&l), ["epoch", "mid", "new", "none 2", "None 10", "Old", "same"]);
+        l.sort_items(SortBy::Date, false);
+        assert_eq!(dirs(&l), ["Old", "same", "mid", "new", "epoch", "none 2", "None 10"]);
+        assert_eq!(files(&l), ["z.jpg", "a.jpg"]);
+        l.sort_items(SortBy::Date, true);
+        assert_eq!(dirs(&l), ["new", "mid", "Old", "same", "epoch", "none 2", "None 10"]);
+        assert_eq!(files(&l), ["a.jpg", "z.jpg"]);
+        // The files after the folders, whatever their dates: the first file is the item after the last folder.
+        assert_eq!(crate::listing::place(&l, "p/a.jpg"), Some(l.dirs.len()));
+        assert_eq!(crate::listing::place(&l, "p/new/"), Some(0));
+        for (by, desc) in [(SortBy::Name, false), (SortBy::Name, true), (SortBy::Size, true), (SortBy::Type, false)] {
+            l.sort_items(by, desc);
+            assert_eq!(dirs(&l), ["epoch", "mid", "new", "none 2", "None 10", "Old", "same"], "{} desc {desc}", by.label());
+        }
     }
 
     /// Audit 1.9: the status bar counts the videos and the audio files of the folder once, not
@@ -262,7 +331,7 @@ mod tests {
         let files = (0..N).map(|i| File { path: format!("p/{i:04}.jpg"), size: 1, modified: format!("2026-11-{:02}T10:{:02}:{:02}", 1 + i * 7 % 28, i * 13 % 60, i % 60) }).collect();
         let mut l = Listing { files, ..Default::default() };
         crate::human::PARSED.with(|n| n.set(0));
-        l.sort_files(SortBy::Date, false);
+        l.sort_items(SortBy::Date, false);
         let parsed = crate::human::PARSED.with(|n| n.get());
         let dates: Vec<_> = l.files.iter().map(|f| crate::human::parse_modified(&f.modified).unwrap()).collect();
         assert!(dates.is_sorted(), "not by date");
@@ -307,10 +376,10 @@ mod tests {
         l.sort();
         assert_eq!(l.dirs, ["p/Viaggio 1/", "p/viaggio 2/", "p/Viaggio 10/"]);
         assert_eq!(names(&l), ["a.jpg", "img1.png", "IMG2.jpg", "img10.jpg"]);
-        l.sort_files(SortBy::Name, true);
+        l.sort_items(SortBy::Name, true);
         assert_eq!(names(&l), ["img10.jpg", "IMG2.jpg", "img1.png", "a.jpg"]);
         for (by, desc, want) in [(SortBy::Date, false, ["img1.png", "IMG2.jpg", "img10.jpg", "a.jpg"]), (SortBy::Date, true, ["a.jpg", "img1.png", "IMG2.jpg", "img10.jpg"]), (SortBy::Size, false, ["img1.png", "IMG2.jpg", "img10.jpg", "a.jpg"]), (SortBy::Size, true, ["a.jpg", "img1.png", "IMG2.jpg", "img10.jpg"]), (SortBy::Type, false, ["a.jpg", "IMG2.jpg", "img10.jpg", "img1.png"])] {
-            l.sort_files(by, desc);
+            l.sort_items(by, desc);
             assert_eq!(names(&l), want, "{} desc {desc}", by.label());
         }
     }

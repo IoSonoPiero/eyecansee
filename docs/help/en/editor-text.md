@@ -21,7 +21,7 @@ When selected, a text shows a frame round its letters, as wide as they are in it
 
 - **Colour**, **Size** and **Opacity**.
 - **Outline**: a line round the letters, with its own colour and width, to read them on any photo.
-- **Box**: a box behind the letters, with its colour, opacity, **Margin** and round **Corners**.
+- **Background**: a box behind the letters, with its colour, opacity, **Margin** and round **Corners**.
 
 When the text is selected, the bar also has:
 
@@ -40,7 +40,7 @@ The text wraps at the width of the bubble, and the bubble grows taller to hold i
 Options:
 
 - The shape: ![Rounded](icon://message-square) rounded, ![Oval](icon://message-circle) oval, ![Square](icon://balloon-square) square, ![Thought (cloud)](icon://balloon-cloud) a cloud for thoughts (with round puffs for a tail) or ![Shout](icon://balloon-shout) spiky for a shout.
-- **Border:** its colour and **Width**. **Fill:** a colour, or none. **Opacity**, for the whole bubble.
+- **Border:** its colour and **Thickness**. **Fill:** a colour, or none. **Opacity**, for the whole bubble.
 - **Letters:** their colour and size. When the bubble is selected, also their font.
 
 ## Step numbers
@@ -49,7 +49,7 @@ Options:
 2. Click the image: a disc with the next number appears. The next number is one more than the highest already on the image.
 3. Click again for the next step.
 
-The disc takes the colour chosen; the number is black or white, whichever reads better on it. When a step is selected, the bar has a **Number** field to change it. Change the size in the bar or by dragging a corner (the disc stays round).
+The disc takes the colour chosen; the number is black or white, whichever reads better on it. When a step is selected, the bar has a **Number** field to change it. Change the size in the bar or by dragging a corner (the disc stays round). The number is placed upright; if you then rotate the image by an angle with [Rotate and crop](editor-crop.md), it tilts with it, and you straighten it with the round handle above it or with **Rotation** in the bar (Shift: 15° at a time).
 
 A click on an existing step selects it. A click anywhere else on the image, even inside a rectangle, places a new step; a click outside the image places none. To move a step, use Select and drag it; with Step numbers, dragging moves the view.
 

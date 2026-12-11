@@ -15,6 +15,8 @@ pub enum Msg {
     Open(String),
     /// Connected external devices, sent by `devices::watch` when the list changes.
     Devices(Vec<crate::devices::Device>),
+    /// The shares of the network this computer reaches, sent by `network::watch` when they change (#429).
+    Network(Vec<crate::network::Share>),
     /// Outcome of mounting a partition: absolute path or error.
     Mounted(Result<String, String>),
     /// `halves`: the picture's halved copies for the viewer (`mipmap`), none for a thumbnail.
@@ -64,6 +66,8 @@ pub enum Msg {
     EditCopy(Result<ColorImage, String>),
     /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).
     EditPicked(Result<[u8; 3], String>),
+    /// The viewer's image put on the clipboard, offered to the compositor, or why not (#430).
+    ImageCopied(crate::copy_image::Copied),
     /// File > Open from clipboard: the image read, or why there is none (`clip_open`).
     ClipImage(Result<image::RgbaImage, String>),
     /// An image read by the viewer is animated or has several pages: the editor is off for it.
@@ -73,6 +77,15 @@ pub enum Msg {
     /// A PDF read for the viewer, or one of its pages (#396).
     #[cfg(feature = "pdf")]
     Pdf(crate::pdf::Got),
+    /// The print window closed with this many pages to print, being made (#385).
+    #[cfg(feature = "print")]
+    PrintPreparing(usize),
+    /// The PDFs of a print read and their pages counted, before the print window (#385, PST).
+    #[cfg(all(feature = "print", feature = "pdf"))]
+    PrintCounted(Box<crate::print::Job>),
+    /// How a print went (#385).
+    #[cfg(feature = "print")]
+    Printed(crate::print::Outcome),
     /// The subtitle files beside a video on a phone or a server, copied for its player (#193):
     /// the video's path, the copies with what their names say.
     Subtitles(String, Vec<(std::path::PathBuf, crate::subtitle_files::Beside)>),

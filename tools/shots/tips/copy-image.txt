@@ -1,0 +1,10 @@
+# Tip "Copying the image to another program": Quebec City in the viewer, the Edit menu open with
+# the pointer on Copy image (Ctrl + C), Copy file under it.
+open /home/demo/Pictures/Holiday
+width 640
+2 open Quebec City.jpg
+en: 4 click 54 12
+it: 4 click 66 12
+4.5 move 130 94
+5.5 shot copy-image 0 0 720 405
+6 end

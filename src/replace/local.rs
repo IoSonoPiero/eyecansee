@@ -41,12 +41,9 @@ pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, chunks: Ch
     let real = real_file(&file);
     // `Store::recover` leaves the hidden file alone, also next to the file a link leads to.
     let saving: Vec<String> = [Some(path.to_string()), store_path(op, &real)].into_iter().flatten().collect();
-    source::SAVING.lock().unwrap().extend(saving.iter().cloned());
+    let saving = crate::save_lock::saving(op, saving);
     let r = tokio::task::spawn_blocking(move || replace(&file, &real, chunks, away)).await;
-    let mut s = source::SAVING.lock().unwrap();
-    for p in &saving {
-        s.remove(p);
-    }
+    drop(saving);
     r.map_err(|e| ("error-detail", e.to_string()))?
 }
 

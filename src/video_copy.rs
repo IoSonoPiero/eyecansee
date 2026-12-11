@@ -108,7 +108,7 @@ pub fn codecs(text: &str, kind: &str) -> Vec<String> {
 /// its streams read by `ffmpeg -i`, which ends with an error after listing them. MKV when they
 /// cannot be read.
 pub fn for_file(chosen: usize, name: &str, program: &Path, input: &Path) -> usize {
-    let Ok(out) = crate::ffmpeg::command(program).args(["-hide_banner", "-i"]).arg(input).output() else { return mkv() };
+    let Ok(out) = crate::ffmpeg::describe(program, input).output() else { return mkv() };
     let text = String::from_utf8_lossy(&out.stderr);
     let (video, audio) = (codecs(&text, "Video"), codecs(&text, "Audio"));
     let c = choose(chosen, of_name(name), video.first().map(String::as_str), audio.first().map(String::as_str));

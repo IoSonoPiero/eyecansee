@@ -1,10 +1,11 @@
 //! The angle of an object on the screen and its turn handle, without the interface: moved from
 //! `patch.rs` (the pasted piece, the first object with a handle) on 2026-11-15; every object with
 //! a box, and a text, turns the same way since (issue #137). Angles as seen on the screen: the
-//! box's own angle plus the image's free angle (Rotate and crop).
+//! box's own angle plus the image's free angle (Rotate and crop). Since 2026-12-10 everything
+//! turns: lines, arrows, strokes by hand, steps and every filter too.
 
 use super::doc::{Area, Pt, Shape};
-use super::geom::{bend_handle, text_area, turned};
+use super::geom::{bend_handle, pen_box, text_area, turned};
 
 /// The steps of the turn with Shift held, in degrees.
 pub const SNAP: f32 = 15.0;
@@ -47,26 +48,29 @@ pub fn turned_to(a: &Area, p: Pt, angle: f32, snap: bool) -> f32 {
 }
 
 /// The box an object turns about, its handle above it: its own box, the box of a text's letters,
-/// or for a text on a curve a box along the line from one end to the other, round the middle of
-/// the curve. `None` for what does not turn: lines and arrows (their ends set their direction),
-/// strokes by hand, steps (turned, the number would be crooked) and the filters that do not hide
-/// (issue #137).
+/// for a line, an arrow or a text on a curve a box along the line from one end to the other, round
+/// the middle of the curve (its angle the line's), for a stroke by hand the box round its points,
+/// upright on the image (a stroke has no angle of its own: its turns are counted from where a
+/// drag starts). Every object has one (issue #137 left out lines, arrows, strokes, steps and
+/// the filters that do not hide).
 pub fn turn_box(shape: &Shape) -> Option<Area> {
+    let along = |(a, b, c): (Pt, Pt, Option<Pt>), h: f32| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        Area { centre: bend_handle(a, b, c), w: dx.hypot(dy), h, rot: dy.atan2(dx).to_degrees() }
+    };
     match shape {
-        Shape::Line(..) | Shape::Arrow(..) | Shape::Pen(_) | Shape::Step { .. } => None,
-        Shape::Filter { filter, .. } if !filter.hides() => None,
-        Shape::Text { size, path: Some((a, b, c)), .. } => {
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            Some(Area { centre: bend_handle(*a, *b, *c), w: dx.hypot(dy), h: 1.2 * size, rot: dy.atan2(dx).to_degrees() })
-        }
+        Shape::Line(a, b, c) | Shape::Arrow(a, b, c) => Some(along((*a, *b, *c), 0.0)),
+        Shape::Pen(points) => (!points.is_empty()).then(|| pen_box(points)),
+        Shape::Text { size, path: Some(path), .. } => Some(along(*path, 1.2 * size)),
         Shape::Text { at, text, size, rot, font, .. } => Some(text_area(*at, text, *size, *rot, font.as_deref())),
         shape => shape.area().copied(),
     }
 }
 
 /// The object turned round the middle of its `turn_box` until the box's own angle is `rot`: a
-/// bubble's tail and a text's curve turn with it, and a text's own angle follows its curve's, so
-/// taken off the curve it lies as the curve did.
+/// bubble's tail, a text's curve and the points of a line or a stroke turn with it, and a text's
+/// own angle follows its curve's, so taken off the curve it lies as the curve did. A stroke's box
+/// stays upright: it turns by `rot`.
 pub fn set_rot(shape: &mut Shape, rot: f32) {
     let Some(b) = turn_box(shape) else { return };
     let d = rot - b.rot;
@@ -89,6 +93,7 @@ pub fn set_rot(shape: &mut Shape, rot: f32) {
             area.rot = normal(rot);
             about(tail);
         }
+        Shape::Line(..) | Shape::Arrow(..) | Shape::Pen(_) => shape.points_mut().into_iter().for_each(about),
         shape => {
             if let Some(a) = shape.area_mut() {
                 a.rot = normal(rot);
@@ -139,21 +144,70 @@ mod tests {
         }
     }
 
-    /// Which objects turn: those with a box and texts; not lines, arrows, strokes by hand, steps
-    /// or the filters that do not hide (issue #137).
+    /// Every object turns: those with a box, texts, and since 2026-12-10 lines, arrows, strokes
+    /// by hand, steps and the filters that do not hide (issue #137 left them out).
     #[test]
     fn what_turns() {
         use crate::edit::doc::{Preview, Shape};
         use crate::edit::filter::Filter;
         let a = area(0.0);
         let filter = |filter| Shape::Filter { area: a, filter, amount: 4.0, preview: Preview::default() };
-        for shape in [Shape::Rect(a), Shape::Ellipse(a), Shape::Cover(a), Shape::Spotlight(a), Shape::Stamp(a), Shape::Highlight { area: a, preview: Preview::default() }, Shape::Lens { area: a, preview: Preview::default() }, filter(Filter::Blur), filter(Filter::Pixelate)] {
+        for shape in [Shape::Rect(a), Shape::Ellipse(a), Shape::Cover(a), Shape::Spotlight(a), Shape::Stamp(a), Shape::Step { area: a, n: 1 }, Shape::Highlight { area: a, preview: Preview::default() }, Shape::Lens { area: a, preview: Preview::default() }]
+            .into_iter()
+            .chain(Filter::ALL.map(filter))
+        {
             assert_eq!(turn_box(&shape), Some(a), "{shape:?}");
         }
-        let p = Pt::new(0.0, 0.0);
-        for shape in [Shape::Line(p, Pt::new(9.0, 0.0), None), Shape::Arrow(p, Pt::new(9.0, 0.0), None), Shape::Pen(vec![p]), Shape::Step { area: a, n: 1 }, filter(Filter::Gray), filter(Filter::Sharpen)] {
-            assert_eq!(turn_box(&shape), None, "{shape:?}");
+        // A line along its ends, round its middle; a stroke in its upright box.
+        let line = turn_box(&Shape::Arrow(Pt::new(0.0, 0.0), Pt::new(0.0, 10.0), None)).unwrap();
+        assert!(near(line.centre.x, 0.0) && near(line.centre.y, 5.0) && near(line.w, 10.0) && near(line.rot, 90.0), "{line:?}");
+        let pen = turn_box(&Shape::Pen(vec![Pt::new(0.0, 0.0), Pt::new(4.0, -2.0), Pt::new(8.0, 6.0)])).unwrap();
+        assert_eq!(pen, Area { centre: Pt::new(4.0, 2.0), w: 8.0, h: 8.0, rot: 0.0 });
+        assert_eq!(turn_box(&Shape::Pen(Vec::new())), None);
+    }
+
+    /// Turned to an angle, every object but a stroke by hand has its box at that angle, round the
+    /// same middle: the slider of the properties bar reads back what it set, and turning again
+    /// does not move it. A stroke turns its points round the middle of its box by the angle.
+    #[test]
+    fn turned_to_an_angle_reads_back() {
+        use crate::edit::doc::{Preview, Shape};
+        use crate::edit::filter::Filter;
+        let a = area(12.0);
+        let (p, q) = (Pt::new(-6.0, 3.0), Pt::new(14.0, -9.0));
+        let shapes = [
+            Shape::Line(p, q, None),
+            Shape::Line(p, q, Some(Pt::new(0.0, 20.0))),
+            Shape::Arrow(p, q, Some(Pt::new(-3.0, -8.0))),
+            Shape::Step { area: a, n: 4 },
+            Shape::Filter { area: a, filter: Filter::Gray, amount: 0.0, preview: Preview::default() },
+            Shape::Filter { area: a, filter: Filter::Sharpen, amount: 2.0, preview: Preview::default() },
+            Shape::Rect(a),
+            Shape::Text { at: Pt::new(3.0, 4.0), text: "Hi".into(), size: 10.0, rot: 5.0, font: None, path: Some((p, q, None)) },
+        ];
+        for shape in shapes {
+            for rot in [-170.0, -45.0, 0.0, 33.0, 179.0] {
+                let mut s = shape.clone();
+                let before = turn_box(&s).unwrap();
+                set_rot(&mut s, rot);
+                let after = turn_box(&s).unwrap();
+                assert!(near(normal(after.rot - rot), 0.0), "{shape:?} to {rot}: {}", after.rot);
+                assert!(near(after.centre.x, before.centre.x) && near(after.centre.y, before.centre.y), "{shape:?} to {rot}: moved");
+                assert!(near(after.w, before.w), "{shape:?} to {rot}: {} long", after.w);
+            }
         }
+        // A quarter turn of a line from left to right: from top to bottom, round its middle.
+        let mut line = Shape::Line(Pt::new(-10.0, 0.0), Pt::new(10.0, 0.0), None);
+        set_rot(&mut line, 90.0);
+        let Shape::Line(a, b, None) = line else { unreachable!() };
+        assert!(near(a.x, 0.0) && near(a.y, -10.0) && near(b.x, 0.0) && near(b.y, 10.0), "{a:?} {b:?}");
+        // A stroke: its points turned by the angle round the middle of its box.
+        let mut pen = Shape::Pen(vec![Pt::new(0.0, 0.0), Pt::new(10.0, 0.0), Pt::new(10.0, 4.0)]);
+        set_rot(&mut pen, 90.0);
+        let Shape::Pen(points) = &pen else { unreachable!() };
+        let want = [Pt::new(7.0, -3.0), Pt::new(7.0, 7.0), Pt::new(3.0, 7.0)];
+        assert!(points.iter().zip(want).all(|(p, w)| near(p.x, w.x) && near(p.y, w.y)), "{points:?}");
+        assert_eq!(turn_box(&pen).unwrap().rot, 0.0, "upright again");
     }
 
     /// A box turned by its handle or its angle: its centre and sides stay; a bubble's tail turns

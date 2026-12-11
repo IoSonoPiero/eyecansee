@@ -4,9 +4,13 @@
 # work branch of the next version (lavoro-<version>, kept off main until the freeze), with the same C libraries as the AppImage (tools/build-appimage.sh --check)
 # and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping, plus a
 # warning for files over 800 lines; the same on Windows, with the libraries of the Windows release
-# (the code under #[cfg(windows)] is compiled only there). rustfmt is not used: the code does not
-# follow its style.
-name: check
+# (the code under #[cfg(windows)] is compiled only there) and, for the video tests, the video engine
+# and FFmpeg the program downloads (release `components`, checked against the SHA-256 written in
+# src/component.rs). On both, also the tests of the PDF pages
+# and of printing (features `pdf` and `print`, off in the packages) and Clippy and the tests of the PDF engine (pdf-engine/, a
+# program of its own with its own Cargo.lock), which no other build ran (audit 8/12 G.1). rustfmt
+# is not used: the code does not follow its style.
+name: CI
 
 # A commit that changes only the README is not checked: nothing built comes from it.
 on:
@@ -25,7 +29,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  linux:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     # A stuck test stops the job here, not at GitHub's 6 hours (audit P.5): the longest run
@@ -76,7 +80,7 @@ jobs:
           # Saved again only when the crates change (Cargo.lock): EyeCanSee itself is quick to build.
           # The C libraries in the key too: libheif-sys keeps in target the folder of libde265 and
           # dav1d it was built with, gone once their versions change (dav1d 1.5.5, #172).
-          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock') }}
+          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock', 'pdf-engine/Cargo.lock') }}
           restore-keys: appimage-check-${{ steps.deps.outputs.key }}-
       - name: Clippy and tests
         env:
@@ -94,31 +98,80 @@ jobs:
       # The same as the release (and its vcpkg cache, readable from main and its pull requests).
       - uses: ./.github/actions/windows-deps
       # The crates compiled by the previous run: from the second run on only EyeCanSee is built again.
+      # The PDF engine's too, with its own Cargo.lock and target folder.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Also with the PDF pages (#396), off in the packages until they are finished: their Windows
-      # code is compiled by no other build of the CI.
+        with:
+          workspaces: |
+            . -> target
+            pdf-engine -> target
+      # Also with the PDF pages (#396) and printing (#385), off in the packages until they are
+      # finished: their Windows code is compiled by no other build of the CI. Each alone, as either
+      # can be turned on alone, and together, as the test copy has them.
       - name: Clippy
         run: |
           cargo clippy --locked --all-targets --no-default-features --features heif,magick -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,print -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf,print -- -D warnings
+      # The video engine (libmpv) and FFmpeg for Windows, the same files the program downloads
+      # (release `components`), with the SHA-256 written in src/component.rs, checked also when
+      # they come from the cache; unpacked where the program puts them, the components folder under
+      # the LOCALAPPDATA of the tests (CIMPV, Piero 9/12/2026): without them the video tests were
+      # skipped on Windows. Also when Clippy fails, as the tests.
+      - id: components-key
+        name: Key of the video engine and FFmpeg
+        if: ${{ !cancelled() }}
+        run: python tools/ci-components.py key windows VIDEO FFMPEG
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ runner.temp }}/components-download
+          key: ${{ steps.components-key.outputs.key }}
+      - id: components
+        name: Video engine and FFmpeg
+        if: ${{ !cancelled() }}
+        run: python tools/ci-components.py install windows "$env:RUNNER_TEMP\components-download" "$env:RUNNER_TEMP\local\eyecansee\components" VIDEO FFMPEG
       # The tests find the ImageMagick DLLs on the PATH, its coders through the registry the
-      # installer wrote; the configuration goes to a temporary folder.
+      # installer wrote; the configuration goes to a temporary folder. libmpv in the components
+      # folder of that LOCALAPPDATA, as the program finds it; FFmpeg there too and on the PATH,
+      # where the video tests call it to make their videos.
       # Also when Clippy fails: a lint should not hide a failing test.
       - name: Tests
         if: ${{ !cancelled() }}
+        env:
+          FFMPEG_DIR: ${{ steps.components.outputs.ffmpeg }}
         run: |
-          $env:Path = "$env:IMAGE_MAGICK_DIR;$env:Path"
+          $env:Path = "$env:IMAGE_MAGICK_DIR;$env:FFMPEG_DIR;$env:Path"
           $env:APPDATA = "$env:RUNNER_TEMP\roaming"; $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
+          # These folders are temporary already, with libmpv and FFmpeg in them: the tests use them (src/test_folders.rs).
+          $env:EYECANSEE_TEST_FOLDERS_FROM_ENV = "1"
           # The tests skipped because a tool is missing (libmpv, FFmpeg), listed at the end (audit P.2).
           $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
           cargo test --locked --no-default-features --features heif,magick
           $r = $LASTEXITCODE
+          # The PDF pages (#396) and printing (#385), off in the packages: their tests (names with
+          # "pdf" or "print") with the features on, which build without the PDF engine; those that
+          # need it are #[ignore].
+          cargo test --locked --no-default-features --features heif,magick,pdf,print -- pdf print
+          if ($LASTEXITCODE -ne 0) { $r = $LASTEXITCODE }
           if (Test-Path $env:EYECANSEE_SKIPPED) {
             $skipped = Get-Content $env:EYECANSEE_SKIPPED | Sort-Object
             Write-Output "::warning::$($skipped.Count) tests skipped, a tool missing: listed below"
             $skipped
           }
+          exit $r
+      # The PDF engine (pdf-engine/), a program of its own: Clippy and its tests; those that need
+      # PDFium are #[ignore]. On Windows it is built for the add-on's Windows archive.
+      - name: PDF engine
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked --all-targets --manifest-path pdf-engine/Cargo.toml -- -D warnings
+          $r = $LASTEXITCODE
+          cargo test --locked --manifest-path pdf-engine/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { $r = $LASTEXITCODE }
           exit $r
 
   # Known vulnerabilities, licences, banned crates and sources of the crates (deny.toml).
@@ -129,4 +182,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          command: check advisories licenses bans sources
+      # The PDF engine's crates (pdf-engine/Cargo.lock), with the same deny.toml (audit 8/12 G.1).
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        if: ${{ !cancelled() }}
+        with:
+          manifest-path: pdf-engine/Cargo.toml
           command: check advisories licenses bans sources

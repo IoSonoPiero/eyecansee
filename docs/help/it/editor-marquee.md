@@ -1,10 +1,10 @@
 # Selezionare un'area
 
-![Selezione](icon://square-dashed) **Selezione** (M) sceglie una parte dell'immagine, per copiarla, tagliarla, incollarla di nuovo come oggetto o limitare un filtro a quella parte.
+![Zona](icon://square-dashed) **Zona** (M) sceglie una zona dell'immagine, per copiarla, tagliarla, incollarla di nuovo come oggetto o limitare un filtro a quella zona.
 
 ## Scegliere una zona
 
-1. Scegli ![Selezione](icon://square-dashed) **Selezione** (M).
+1. Scegli ![Zona](icon://square-dashed) **Zona** (M).
 2. Trascina sull'immagine. Tieni premuto Maiusc per un quadrato.
 3. Un contorno tratteggiato mostra la zona scelta. I suoi lati seguono i bordi dei pixel dell'immagine, così una copia ha i pixel come sono.
 
@@ -15,8 +15,8 @@ Un clic sull'immagine, o Esc, deseleziona la zona. Esc mentre disegni una zona n
 La barra delle proprietà ha tre pulsanti, che hanno anche il loro tasto:
 
 - ![Copia la zona](icon://copy) **Copia la zona** (**Ctrl + C**): copia la zona come la vedi, la foto con ciò che ci hai disegnato sopra. Va anche negli appunti, così puoi incollarla in un altro programma.
-- ![Taglia la zona](icon://scissors) **Taglia la zona** (**Ctrl + X**): copia la zona, poi la copre con un riquadro pieno. Il riquadro prende il colore scelto per gli angoli vuoti in [Ritagliare e ruotare](editor-crop.md), o il bianco se non ce n'è uno. Come con il riquadro di [Copertura](editor-cover.md), nel file salvato non resta niente di ciò che nasconde.
-- ![Incolla](icon://clipboard-paste) **Incolla** (**Ctrl + V**): rimette la zona come oggetto nuovo, un po' spostata rispetto a dov'era. È selezionata, con lo strumento Seleziona scelto, così la trascini al suo posto, la ridimensioni e la ruoti: vedi sotto.
+- ![Taglia la zona](icon://scissors) **Taglia la zona** (**Ctrl + X**): copia la zona, poi la copre con un riquadro pieno. Il riquadro prende il colore scelto per gli angoli vuoti in [Ruotare e ritagliare](editor-crop.md), o il bianco se non ce n'è uno. Come con il riquadro di [Copertura](editor-cover.md), nel file salvato non resta niente di ciò che nasconde.
+- ![Incolla](icon://clipboard-paste) **Incolla** (**Ctrl + V**): rimette la zona come oggetto nuovo, un po' spostata rispetto a dov'era; se dopo la zona hai copiato un oggetto con **Ctrl + C**, incolla l'oggetto (vedi [Modificare un'immagine](editor.md)). È selezionata, con lo strumento Seleziona scelto, così la trascini al suo posto, la ridimensioni e la ruoti: vedi sotto.
 
 ## Incollare da un altro programma
 
@@ -47,6 +47,6 @@ Con una zona scelta, il menu ![Filtri](icon://wand-sparkles) **Filtri** applica 
 
 ## Da sapere
 
-- Senza una zona scelta, **Ctrl + C** copia tutto il risultato e **Ctrl + X** non fa niente.
+- Senza una zona scelta, **Ctrl + C** copia l'oggetto selezionato o, senza un oggetto selezionato, tutto il risultato (vedi [Modificare un'immagine](editor.md)); **Ctrl + X** non fa niente.
 - La zona copiata è un'immagine: gli oggetti che contiene non si cambiano più uno per uno.
 - Su Linux con GNOME o X11 gli altri programmi ricevono al massimo 16 MB di una copia (un'immagine PNG), circa 12 megapixel di una foto. Una copia più grande si incolla solo nella finestra da cui viene, e lo dice la barra di stato.

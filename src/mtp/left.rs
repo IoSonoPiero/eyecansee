@@ -184,7 +184,8 @@ fn write(file: &Path, all: &[Left]) {
         return;
     }
     let (Some(dir), Ok(text)) = (file.parent(), serde_json::to_string_pretty(all)) else { return };
-    let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));
+    // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
+    let tmp = file.with_extension(format!("json.{}.tmp", crate::other_windows::id()));
     let written = std::fs::create_dir_all(dir).and_then(|()| {
         let mut f = std::fs::File::create(&tmp)?;
         std::io::Write::write_all(&mut f, text.as_bytes())?;

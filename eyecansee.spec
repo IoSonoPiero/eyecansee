@@ -27,7 +27,10 @@ Recommends:     libheif-freeworld
 # Videos: libmpv, opened at run time (src/mpv.rs). HEVC videos need RPM Fusion's ffmpeg too.
 Recommends:     mpv-libs
 
-# The release profile strips the executable: there is no debug information to package.
+# No debuginfo subpackage. Under rpmbuild the release profile's `strip = true` does not apply:
+# Fedora's RUSTFLAGS (%%{build_rustflags}) carry -Cstrip=none, and brp-strip only removes the
+# debug sections (strip -g), so the symbol table (.symtab, .strtab: ~14 MB) would stay in the
+# package. `install -s` in %%install strips it from the installed copy; the code is unchanged.
 %global debug_package %{nil}
 # Fedora's LTO flags reach the C libraries built by cargo (libjpeg-turbo): on Fedora 43 GCC 15.3
 # crashed linking them ("lto1: internal compiler error"). Rust code is not affected.
@@ -51,7 +54,7 @@ cargo build --release --locked --features rpm
 tools/third-party-licenses.sh THIRD-PARTY-LICENSES.txt --locked
 
 %install
-install -Dm755 target/release/eyecansee %{buildroot}%{_bindir}/eyecansee
+install -Dm755 -s target/release/eyecansee %{buildroot}%{_bindir}/eyecansee
 install -Dm644 assets/eyecansee.desktop %{buildroot}%{_datadir}/applications/eyecansee.desktop
 install -Dm644 assets/eyecansee.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/eyecansee.svg
 install -Dm644 assets/io.github.IoSonoPiero.EyeCanSee.metainfo.xml %{buildroot}%{_metainfodir}/io.github.IoSonoPiero.EyeCanSee.metainfo.xml

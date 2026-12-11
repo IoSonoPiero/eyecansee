@@ -2,9 +2,10 @@
 //! (the window `Unlock`), and set, changed or removed at the top of File > Server manager, with a
 //! strength meter and the password typed twice.
 
-use eframe::egui::{self, Color32, Key};
+use eframe::egui::{self, Color32};
 
 use crate::address::AddressForm;
+use crate::password_form::{Field, Said, Texts};
 use crate::{App, servers};
 
 /// What waits for the master password.
@@ -13,7 +14,9 @@ pub(crate) enum Then {
     Open(String),
     /// File > Open location's "Save and open": the server to save, then the address to open.
     SaveOpen(servers::Saved, String),
-    Manager,
+    /// The server manager, on this server (Edit… in the panel), found by what it is: by its place it
+    /// could be another one in the file read after the unlock (audit 8/12 T8.5).
+    Manager(Option<servers::Saved>),
     /// The left panel's list of servers.
     Panel,
 }
@@ -24,12 +27,15 @@ pub(crate) struct Unlock {
     password: String,
     wrong: Option<String>,
     then: Then,
-    first: bool,
+    /// The field takes the keyboard (`password_form`).
+    focus: bool,
+    /// The eye: the password typed shown.
+    shown: bool,
 }
 
 impl Unlock {
     pub(crate) fn new(then: Then) -> Self {
-        Unlock { password: String::new(), wrong: None, then, first: true }
+        Unlock { password: String::new(), wrong: None, then, focus: true, shown: false }
     }
 }
 
@@ -68,58 +74,58 @@ impl App {
 
     pub(crate) fn unlock_window(&mut self, ctx: &egui::Context) {
         let Some(mut u) = self.unlock.clone() else { return };
+        // The master password removed in another window meanwhile (#130): nothing to unlock, what
+        // waited goes on; it said "The file of the servers cannot be read" (audit 8/12 T8.2).
+        if !servers::encrypted() {
+            log!("servers: no master password any more, nothing to unlock");
+            self.unlock = None;
+            self.saved_servers = servers::load();
+            self.after_unlock(ctx, u.then);
+            return;
+        }
         let t = |id| self.i18n.t(id);
-        let id = "unlock";
-        let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
-        let mut answer = ctx.input(|i| if i.key_pressed(Key::Escape) || keys == Some(false) { Some(false) } else { None });
-        egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-            ui.set_width(420.0);
-            crate::theme::title(ui, t("vault-unlock-title"));
-            ui.label(t("vault-unlock-text"));
-            ui.add_space(6.0);
-            let field = ui.add(egui::TextEdit::singleline(&mut u.password).password(true).desired_width(f32::INFINITY));
-            if std::mem::take(&mut u.first) {
-                field.request_focus();
-            }
-            if let Some(e) = &u.wrong {
-                crate::error_bar::inline(ui, e);
-            }
-            ui.add_space(8.0);
-            let enter = keys == Some(true) || ui.input(|i| i.key_pressed(Key::Enter));
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!u.password.is_empty(), egui::Button::new(t("vault-unlock"))).clicked() || (enter && !u.password.is_empty()) {
-                    answer = Some(true);
-                }
-                if ui.button(t("delete-no")).clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
+        let keys = crate::confirm::answer(ctx, &mut self.key_answer, "unlock");
+        let texts = Texts {
+            title: t("vault-unlock-title"),
+            name: None,
+            text: t("vault-unlock-text"),
+            note: t("password-note"),
+            wrong: u.wrong.clone(),
+            open: t("vault-unlock"),
+            cancel: t("delete-no"),
+        };
+        let field = Field { typed: &mut u.password, shown: &mut u.shown, focus: &mut u.focus, busy: false };
+        let answer = crate::password_form::draw(ctx, "unlock", &texts, field, keys).map(|s| s == Said::Open);
         match answer {
             Some(true) => match servers::unlock(&u.password) {
                 Ok(()) => {
                     log!("servers unlocked");
                     self.unlock = None;
                     self.saved_servers = servers::load();
-                    match u.then {
-                        Then::Open(address) => self.open_source(ctx, &address),
-                        Then::SaveOpen(s, address) => match self.keep_server(s) {
-                            Ok(()) => self.open_source(ctx, &address),
-                            Err(e) => self.error = Some(self.i18n.t_args("srv-save-failed", &[("detail", &self.i18n.told(&e))])),
-                        },
-                        Then::Manager => self.server_manager = Some(AddressForm::manager()),
-                        Then::Panel => {}
-                    }
+                    self.after_unlock(ctx, u.then);
                 }
                 Err(e) => {
-                    u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.t_args("vault-unreadable", &[("detail", &self.i18n.told(&e))])));
+                    u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.told_in("vault-unreadable", &e)));
                     u.password.clear();
-                    u.first = true;
+                    u.focus = true;
                     self.unlock = Some(u);
                 }
             },
             Some(false) => self.unlock = None,
             None => self.unlock = Some(u),
+        }
+    }
+
+    /// What waited for the master password.
+    fn after_unlock(&mut self, ctx: &egui::Context, then: Then) {
+        match then {
+            Then::Open(address) => self.open_source(ctx, &address),
+            Then::SaveOpen(s, address) => match self.keep_server(s) {
+                Ok(()) => self.open_source(ctx, &address),
+                Err(e) => self.error = Some(self.i18n.told_under("srv-save-failed", &e)),
+            },
+            Then::Manager(on) => self.server_manager = Some(AddressForm::manager_on(on.as_ref())),
+            Then::Panel => {}
         }
     }
 
@@ -145,8 +151,9 @@ impl App {
                 Change::None => {
                     ui.label(t(if encrypted { "vault-on-hint" } else { "vault-off-hint" }));
                     ui.horizontal(|ui| {
+                        // One question at a time: "Delete this server?" goes (audit 8/12 T8.5).
                         if ui.button(t(if encrypted { "vault-change" } else { "vault-set" })).clicked() {
-                            f.master = Change::New { first: String::new(), again: String::new() };
+                            (f.master, f.deleting) = (Change::New { first: String::new(), again: String::new() }, false);
                         }
                         if encrypted && ui.button(t("vault-remove")).clicked() {
                             (f.master, f.deleting) = (Change::Remove, false);
@@ -199,6 +206,7 @@ impl App {
         ui.horizontal(|ui| {
             if ui.add_enabled(same && score >= STRONG, egui::Button::new(t("vault-save"))).clicked() {
                 f.error = servers::set_password(&first).err().map(|e| e.to_string());
+                f.master_set = f.error.is_none();
                 log!("master password set: {:?}", f.error);
                 f.master = Change::None;
                 return;
@@ -214,6 +222,93 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::Then;
+    use crate::audit_family_1::own_folder;
+
+    /// Audit 8/12 T8.2: the master password changed in another window while this one still has the
+    /// old key. A saved server opened from the panel, or "Save and open", asks for the new master
+    /// password first; they tried the server without its password and key (a login refused, one
+    /// more failed attempt in the server's log), or said the servers are locked.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_saved_server_after_a_master_password_changed_elsewhere() {
+        if own_folder("vault_page::tests::a_saved_server_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("vault-open-elsewhere");
+        let (ctx, base) = (h.ctx.clone(), h.app.base.clone());
+        h.app.open_back(&ctx, "ftp://nas.invalid/");
+        assert!(matches!(h.app.unlock.as_ref().map(|u| &u.then), Some(Then::Open(_))), "the server opened without the master password");
+        assert_eq!(h.app.base, base, "a source opened");
+        h.app.unlock = None;
+        let nas = crate::servers::Saved { scheme: "ftp".into(), host: "nas.invalid".into(), password: "new".into(), ..Default::default() };
+        h.app.address_answered(&ctx, crate::address::AddressForm::default(), Some(nas), "ftp://nas.invalid/".into());
+        assert!(matches!(h.app.unlock.as_ref().map(|u| &u.then), Some(Then::SaveOpen(..))), "Save and open without the master password");
+        assert!(h.app.open_address.is_none() && h.app.base == base, "the error said, or a source opened");
+    }
+
+    /// Audit 8/12 T8.2: the master password asked, then removed in another window: nothing to
+    /// unlock, what waited goes on (here the server manager, on the servers now in plain text); it
+    /// said "The file of the servers cannot be read" at every try.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_master_password_removed_while_asked() {
+        if own_folder("vault_page::tests::the_master_password_removed_while_asked") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("vault-removed", &["a.jpg"]));
+        let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
+        crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        h.app.ask_master(Then::Manager(None));
+        h.frame(Vec::new());
+        crate::servers::remove_password().unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.unlock.is_none(), "still asking for a master password that is not there");
+        assert_eq!(h.app.server_manager.as_ref().map(|f| f.servers.clone()), Some(vec![nas.clone()]), "the server manager not open on the servers");
+        assert_eq!(h.app.saved_servers, vec![nas]);
+    }
+
+    /// Audit 8/12 T8.5 (a): Edit… of the second saved server after another window changed the
+    /// master password: once the new one is typed, the server manager opens on that server; it
+    /// opened on the first one.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn edit_waits_for_the_master_password_on_its_server() {
+        if own_folder("vault_page::tests::edit_waits_for_the_master_password_on_its_server") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("vault-edit-on");
+        crate::servers::unlock("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        let second = crate::servers::Saved { name: "Second".into(), scheme: "sftp".into(), host: "second.invalid".into(), ..Default::default() };
+        let mut both = crate::servers::load();
+        both.push(second.clone());
+        crate::servers::save(&both).unwrap();
+        crate::servers::changed_in_another_window("Una-terza-frase-lunga-per-il-NAS-2026");
+        h.app.saved_servers = both;
+        assert!(!h.app.open_server_manager(Some(second.clone()), |_| {}), "opened without the new master password");
+        let then = h.app.unlock.take().expect("the master password not asked").then;
+        crate::servers::unlock("Una-terza-frase-lunga-per-il-NAS-2026").unwrap();
+        let ctx = h.ctx.clone();
+        h.app.after_unlock(&ctx, then);
+        let f = h.app.server_manager.as_ref().expect("the server manager not open");
+        assert_eq!(f.chosen.and_then(|i| f.servers.get(i)).map(|s| s.name.as_str()), Some("Second"), "another server chosen");
+    }
+
+    /// Audit 8/12 T8.2, with T8.4: a plain file of the servers that cannot be read asks for no
+    /// master password (there is none).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_master_password_for_an_unreadable_plain_file() {
+        if own_folder("vault_page::tests::no_master_password_for_an_unreadable_plain_file") {
+            return;
+        }
+        let file = crate::settings::config_path("servers.json").unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"[{\"host\": \"Citt\xe0\"}]").unwrap();
+        assert!(!crate::servers::needs_master());
+    }
+
     #[test]
     fn server_addresses() {
         for a in ["sftp://nas/", "ftp://me@nas.lan/Foto/", " FTPS://nas:21/"] {

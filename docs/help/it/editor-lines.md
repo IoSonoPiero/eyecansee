@@ -14,6 +14,7 @@ Una linea o una freccia selezionata ha tre maniglie: i due capi e il punto di me
 
 - Trascina un capo per spostarlo. Una linea curva mantiene la sua forma.
 - Trascina la maniglia di mezzo per curvare la linea. Rimettila a metà tra i due capi e la linea torna dritta.
+- Trascina la maniglia tonda accanto al punto di mezzo per ruotare la linea intorno al suo centro, curva compresa; tieni premuto **Maiusc** per girarla a scatti di 15°. L'angolo è anche in **Rotazione** nella barra delle proprietà.
 - Per spostare tutta la linea usa ![Seleziona](icon://mouse-pointer-2) **Seleziona** e trascinala.
 
 ## Opzioni nella barra delle proprietà

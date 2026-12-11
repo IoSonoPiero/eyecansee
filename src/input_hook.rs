@@ -14,6 +14,9 @@ impl App {
         // Before the keys are read: the keyboard an arrow took under a window, back to it.
         crate::app_dialogs::ring_back(ctx);
         self.drag_input(ctx, raw_input);
+        // The window left: an image on the clipboard may be newer than an object copied in the
+        // editor (`edit::dup`).
+        self.note_window_left(&raw_input.events);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
@@ -22,15 +25,15 @@ impl App {
         crate::system_theme::fill(ctx, raw_input);
         #[cfg(feature = "shots")]
         self.shots_input(raw_input);
-        // Asked for in a frame before: it comes as a paste some frames later (on Windows not in the
-        // next one: "Paste into this folder" went into the folder open, 2026-11-08), or never
-        // (nothing on the clipboard): forgotten after a second, so a later Ctrl+V goes where it is.
-        if self.paste_to.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(1)) {
-            self.paste_to = None;
-        }
         // The clipboard read to write it again after taking items out of the copy: no paste (#384).
         self.clipboard_read_for_take_out(ctx, raw_input);
-        let paste_to = if raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) { self.paste_to.take().map(|(dir, _)| dir) } else { None };
+        // A paste of text, or of the image copied in the viewer (#430: the files copied still paste).
+        // "Paste into this folder" asked for it in a frame before: it comes some frames later (on
+        // Windows not in the next one: it went into the folder open, 2026-11-08), or never
+        // (nothing on the clipboard: forgotten after a second, `paste_target`).
+        let own = self.copy_image.own;
+        let pasting = raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_)) || crate::clip_edit::own_image(own, e));
+        let paste_to = crate::clip_edit::paste_target(&mut self.paste_to, pasting, std::time::Instant::now());
         // The clipboard just read holds something else: the copy and its marks go (#384), wherever
         // the paste goes.
         self.forget_stale_clip(&raw_input.events);
@@ -45,6 +48,13 @@ impl App {
         crate::address_complete::keys(ctx, raw_input, &mut self.address);
         self.first_start_keys(ctx, raw_input);
         self.viewer_bar_keys(ctx, raw_input);
+        // A PDF in the viewer (#425): Esc and Enter of Ctrl+F's box, which egui would take from it
+        // (Esc drops its focus, Enter too even with Shift); Ctrl+C of the text selected, not the file.
+        #[cfg(feature = "pdf")]
+        {
+            self.pdf_find_input(ctx, raw_input);
+            self.pdf_select_input(ctx, raw_input);
+        }
         // Save as, Find duplicates and the slideshow cover the grid: Tab, copy and paste are not its (#311).
         let page = self.convert.is_some() || self.dup_page_shown() || self.show.is_some();
         if page || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || self.rename.is_some() || self.new_folder.is_some() {
@@ -54,8 +64,9 @@ impl App {
         // for egui: here it is the deletion for good, as everywhere else in EyeCanSee.
         let mods = ctx.input(|i| i.modifiers);
         let shift_del = cfg!(windows) && mods.shift && !mods.command;
-        // In the editor Ctrl+C copies the result (with Selection, that part), Ctrl+X cuts the part,
-        // Ctrl+V pastes it, or an image copied in another program; no files are cut or pasted there.
+        // In the editor Ctrl+C copies the object selected, or the result (with Selection, that part),
+        // Ctrl+X cuts the part, Ctrl+V pastes the object or the part, or an image copied in another
+        // program; no files are cut or pasted there.
         // Not with Save in another format open over it: its name field takes them.
         if self.editor.is_some() && self.convert.is_none() {
             if let Some(a) = self.edit_clip_events(&mut raw_input.events) {
@@ -66,16 +77,24 @@ impl App {
         // Text selected with the mouse (a message in the error bar), or Measure's results: Ctrl+C
         // copies them, not the files. egui drops the selection at a click elsewhere.
         let selected = self.measure_copies() || ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        // A PDF in the viewer (Piero, 9/12): Ctrl+C copies its text selected (`pdf_select_input`),
+        // never the file; without a selection it does nothing. Ctrl+X still cuts the file.
+        let pdf = self.viewing_pdf();
+        // Elsewhere in the viewer Ctrl + C copies the image, for another program (#430).
+        let copy = self.copy_key_act();
         let act = &mut self.act;
         let copied = self.clip.as_ref().map(|c| c.text.as_str());
         let viewing = self.viewing.is_some();
         raw_input.events.retain(|e| {
             *act = match e {
                 egui::Event::Copy if selected => return true,
-                egui::Event::Copy => Some(Act::Copy(None)),
+                egui::Event::Copy if pdf => return false,
+                egui::Event::Copy => Some(copy.clone()),
                 egui::Event::Cut if shift_del => Some(Act::Delete(None, true)),
                 egui::Event::Cut => Some(Act::Cut(None)),
                 egui::Event::Paste(text) if transfer::pastes_items(viewing, copied, text) => Some(Act::PasteNow(paste_to.clone())),
+                // The image copied in the viewer on the clipboard: the files copied before it.
+                e @ egui::Event::PasteImage(_) if !viewing && copied.is_some() && crate::clip_edit::own_image(own, e) => Some(Act::PasteNow(paste_to.clone())),
                 // In the viewer (Edit > Paste is greyed out there), or something copied in another
                 // program since: not the old files.
                 egui::Event::Paste(_) => return false,
@@ -98,5 +117,30 @@ impl App {
             }
             _ => true,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::Event;
+
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// In the viewer on an image Ctrl+C copies the image, not the file (#430, Piero's choice 1 of
+    /// 9/12: `copy_image_app` tests it), and Ctrl+X marks the file shown for a move.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_c_on_an_image_in_the_viewer_copies_no_file() {
+        if own_folder("input_hook::tests::ctrl_c_on_an_image_in_the_viewer_copies_no_file") {
+            return;
+        }
+        let mut h = Harness::new(&folder("viewer-ctrl-c", &["a.png", "b.png"]));
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == Some(1), "b.png shown");
+        let b = h.app.files()[1].path.clone();
+        h.frame(vec![Event::Copy]);
+        assert!(h.app.clip.is_none() && h.copied.is_none(), "Ctrl+C copied the file: {:?}, the clipboard {:?}", h.app.clip.as_ref().map(|c| &c.paths), h.copied);
+        h.frame(vec![Event::Cut]);
+        assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && c.cut), "Ctrl+X did not cut b.png");
     }
 }

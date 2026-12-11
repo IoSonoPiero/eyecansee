@@ -36,12 +36,15 @@ fn items_taken_out_of_a_copy() {
 }
 
 /// "Take this file out" only on an item with the mark; "Take the N selected out" with more than
-/// one of the selected in the copy, and not when they are the whole copy.
+/// one of the selected in the copy, also when they are the whole copy (Piero, 9/12): the two items
+/// always one under the other.
 #[test]
 fn right_click_items_by_the_marks() {
     let c = clip(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"], false);
     let menu = |clicked: &str, chosen: &[&str]| menu_counts(Some(&c), "/", clicked, &s(chosen));
-    assert_eq!(menu("b.jpg", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]), (true, None), "the whole copy selected");
+    assert_eq!(menu("b.jpg", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]), (true, Some(4)), "the whole copy selected");
+    let two = clip(&["a.jpg", "b.jpg"], true);
+    assert_eq!(menu_counts(Some(&two), "/", "a.jpg", &s(&["a.jpg", "b.jpg"])), (true, Some(2)), "two copied, the same two selected");
     assert_eq!(menu("b.jpg", &["b.jpg"]), (true, None));
     assert_eq!(menu("b.jpg", &["b.jpg", "c.jpg"]), (true, Some(2)));
     assert_eq!(menu("b.jpg", &["b.jpg", "c.jpg", "x.jpg"]), (true, Some(2)), "only those with the mark counted");
@@ -79,13 +82,17 @@ fn greyed_with_why() {
 #[test]
 fn clipboard_of_another_program() {
     let c = clip(&["a.jpg", "b.jpg"], false);
-    assert!(!stale(&c.text, &[]));
-    assert!(!stale(&c.text, &[Event::Paste(c.text.clone())]));
-    assert!(!stale(&c.text, &[Event::Paste(format!("{}\n", c.text))]));
-    assert!(stale(&c.text, &[Event::Paste("some text copied elsewhere".into())]));
+    assert!(!stale(&c.text, &[], None));
+    assert!(!stale(&c.text, &[Event::Paste(c.text.clone())], None));
+    assert!(!stale(&c.text, &[Event::Paste(format!("{}\n", c.text))], None));
+    assert!(stale(&c.text, &[Event::Paste("some text copied elsewhere".into())], None));
     let img = egui::ColorImage::filled([2, 2], egui::Color32::RED);
-    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img))]));
-    assert!(!stale(&c.text, &[Event::Copy, Event::Text("x".into())]));
+    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img.clone()))], None));
+    // The image copied in the viewer (#430) is ours: the copy of files stays; another is not.
+    let own = crate::copy_image::fingerprint_pasted(&img);
+    assert!(!stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(img.clone()))], Some(own)));
+    assert!(stale(&c.text, &[Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([3, 1], egui::Color32::BLUE)))], Some(own)));
+    assert!(!stale(&c.text, &[Event::Copy, Event::Text("x".into())], None));
 }
 
 /// The app with a.png… e.png, the cursor on a.png in the grid.
@@ -118,7 +125,7 @@ fn run(h: &mut Harness, act: Act) {
 
 /// #384, the case of the issue: five copied with Ctrl+A and Ctrl+C, all still selected. The right
 /// click on one takes out only that one; the clipboard gets the four left and Ctrl+V still pastes
-/// them. Two of the selected: the second item with their number. Cut files back to full colour.
+/// them. The second item with the number of the selected, also when they are the whole copy. Cut files back to full colour.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn one_file_out_with_the_others_still_selected() {
@@ -132,7 +139,8 @@ fn one_file_out_with_the_others_still_selected() {
     let five = h.app.clip.as_ref().unwrap().text.clone();
     let menu = menu_acts(&h, 1);
     let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "no")]);
-    assert!(matches!(&menu[..], [(l, Act::TakeOut(p))] if *l == want && *p == path(&h, 1)), "the whole copy selected: only Take this file out: {menu:?}");
+    let all = h.app.i18n.t_args("menu-take-out-n", &[("cut", "no"), ("n", "5")]);
+    assert!(matches!(&menu[..], [(l, Act::TakeOut(p)), (m, Act::TakeOutChosen(_))] if *l == want && *p == path(&h, 1) && *m == all), "the whole copy selected: both items: {menu:?}");
     run(&mut h, menu[0].1.clone());
     let b = path(&h, 1);
     assert_eq!(copied(&h).len(), 4);
@@ -156,23 +164,38 @@ fn one_file_out_with_the_others_still_selected() {
     assert!(matches!(&menu[..], [(_, Act::TakeOut(_)), (l, Act::TakeOutChosen(_))] if *l == n), "{menu:?}");
     run(&mut h, menu[1].1.clone());
     assert_eq!(copied(&h), [path(&h, 0), path(&h, 4)]);
+    // Two copied, the same two selected: a right click on one, still both items.
+    let before = std::mem::take(&mut h.app.marked);
+    for i in [0, 4] {
+        let p = path(&h, i);
+        h.app.marked.insert(p);
+    }
+    let menu = menu_acts(&h, 0);
+    assert!(matches!(&menu[..], [(_, Act::TakeOut(p)), (l, Act::TakeOutChosen(_))] if *p == path(&h, 0) && *l == n), "the whole copy of two selected: {menu:?}");
+    h.app.marked = before;
     h.frame(vec![Event::Paste(text)]);
     // Ctrl+V with what the clipboard now holds pastes.
     let text = h.copied.clone().unwrap();
     h.frame(vec![Event::Paste(text)]);
-    assert!(h.app.paste_ask.is_some(), "Ctrl+V after taking out did not paste");
+    assert!(h.app.paste_ask.is_some() || h.app.transfer.is_some(), "Ctrl+V after taking out did not paste");
     // While the paste asks or runs nothing is taken out.
     assert!(h.app.take_out_all_off().is_some());
-    h.app.paste_ask = None;
+    // The paste goes to its end: the loader's answer (no name taken) may already have come in the
+    // frame of Ctrl+V, when egui runs it in two passes, and the copy started there (TSC). Then the
+    // same state either way: a.png and e.png pasted beside themselves, seven files listed.
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 7, "the two pasted listed with the five");
+    let a = h.app.files().iter().position(|f| f.path.ends_with("/a.png")).expect("a.png listed");
     // A cut: the item says so, and the file taken out loses the mark (back to full colour).
     h.app.marked.clear();
+    h.app.selected = a;
     h.frame(vec![Event::Cut]);
-    let menu = menu_acts(&h, 0);
+    assert_eq!(copied(&h), [path(&h, a)], "Ctrl+X on a.png");
+    let menu = menu_acts(&h, a);
     let want = h.app.i18n.t_args("menu-take-out-file", &[("cut", "yes")]);
     assert!(matches!(&menu[..], [(l, Act::TakeOut(_))] if *l == want), "{menu:?}");
     run(&mut h, menu[0].1.clone());
     assert!(h.app.clip.is_none(), "the last file out: no copy left");
-    assert!(!h.app.clip_holds(&path(&h, 0)));
+    assert!(!h.app.clip_holds(&path(&h, a)));
 }
 
 /// Esc in the grid: the box of the letters first, then the filter, then everything out of the
@@ -497,4 +520,23 @@ fn ctrl_shift_c_takes_the_selected_out() {
     h.until(|a| a.zoom_of == Some(0), "a.png shown");
     h.key_with(Key::C, ctrl_shift);
     assert_eq!(copied(&h).len(), 5, "Ctrl + Shift + C in the viewer");
+}
+
+/// #430, C1: "Paste into this folder" asked, and the clipboard read late (a large image read back
+/// by eframe on the window's thread, seconds): the paste goes into that folder all the same. With
+/// nothing read, the folder is forgotten after a second, so a later Ctrl+V goes where it is.
+#[test]
+fn paste_into_a_folder_waits_for_a_late_read() {
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    let late = t0 + Duration::from_secs(3);
+    let mut to = Some(("/mnt/nas-prova/foto/".to_string(), t0));
+    assert_eq!(paste_target(&mut to, true, late).as_deref(), Some("/mnt/nas-prova/foto/"), "the late paste lost its folder");
+    assert!(to.is_none(), "the folder kept after its paste");
+    let mut to = Some(("/mnt/nas-prova/foto/".to_string(), t0));
+    assert_eq!(paste_target(&mut to, false, t0 + Duration::from_millis(500)), None);
+    assert!(to.is_some(), "forgotten before a second");
+    assert_eq!(paste_target(&mut to, false, late), None);
+    assert!(to.is_none(), "kept with nothing read");
+    assert_eq!(paste_target(&mut to, true, late), None, "a Ctrl+V after: into the folder open");
 }

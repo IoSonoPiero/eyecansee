@@ -1,16 +1,16 @@
 # Bookmarks
 
-Bookmarks take you back with one click to the places you use most: a folder on this computer, a disk, a folder on a phone or a server, or a single picture. They are handy for copying and pasting between a phone, a disk and a server.
+Bookmarks take you back with one click to the places you use most: a folder on this computer, a disk, a folder on a phone or a server, or a single photo. They are handy for copying and pasting between a phone, a disk and a server.
 
 ## Adding a bookmark
 
-Click the ![Add this folder to the bookmarks](icon://star) **star** next to the address bar: the open folder (in the viewer, the picture shown) becomes a bookmark. The status bar says so for a few seconds.
+Click the ![Add this folder to the bookmarks](icon://star) **star** next to the address bar: the open folder (in the viewer, the photo shown) becomes a bookmark. The status bar says so for a few seconds.
 
 You can also use **Bookmarks > + Add current folder** in the menu bar (in the viewer **+ Add this image**).
 
 To bookmark a folder without opening it, right-click it in the grid or in the folder tree on the left, and choose **Add this folder to the bookmarks**. It works on one folder at a time: with several items selected the entry is greyed out.
 
-A new bookmark takes the name of the folder or the picture; for the top of a disk or a phone, the name of the device. A place that is already a bookmark is not added twice: the star is lit, and the menu item is greyed out.
+A new bookmark takes the name of the folder or the photo; for the top of a disk or a phone, the name of the device. A place that is already a bookmark is not added twice: the star is lit, and the menu item is greyed out.
 
 ## Opening a bookmark
 
@@ -18,10 +18,10 @@ A new bookmark takes the name of the folder or the picture; for the top of a dis
 
 - Click ![Bookmarks](icon://bookmark) **Bookmarks**, the drop-down just after the star, and choose a bookmark. Pointing at a bookmark shows its address.
 - Or use the **Bookmarks** menu in the menu bar.
-- Or click it in the **Bookmarks** block at the top of the panel on the left (see [Folders and the side panel](folders.md)). The block is there as soon as you have a bookmark. Each bookmark has an icon for where it is: a folder ![Folder](icon://color-folder), a picture ![Picture](icon://color-picture), a disk or USB stick ![Disk](icon://color-disk), a phone ![Phone](icon://color-phone) or a server ![Server](icon://color-server). The bookmark of the place open is highlighted. **Tab** reaches the block from the last item of the grid; **↓** and **↑** move between the bookmarks and **Enter** opens the one highlighted.
+- Or click it in the **Bookmarks** block at the top of the panel on the left (see [Folders and the side panel](folders.md)). The block is there as soon as you have a bookmark. Each bookmark has an icon for where it is: a folder ![Folder](icon://color-folder), a photo ![Photo](icon://color-picture), a disk or USB stick ![Disk](icon://color-disk), a phone ![Phone](icon://color-phone) or a server ![Server](icon://color-server). The bookmark of the place open is highlighted. **Tab** reaches the block from the last item of the grid; **↓** and **↑** move between the bookmarks and **Enter** opens the one highlighted.
 - Or press **Ctrl + Shift + D**: the drop-down opens; the **Down** arrow enters the list and **Enter** opens the chosen bookmark.
 
-A bookmark opens exactly as if you typed its address in the address bar: a server asks for its password or the master password as usual, and if you rotated a picture and did not save it, EyeCanSee first asks what to do.
+A bookmark opens exactly as if you typed its address in the address bar: a server asks for its password or the master password as usual, and if you rotated a photo and did not save it, EyeCanSee first asks what to do.
 
 ## Removing a bookmark
 

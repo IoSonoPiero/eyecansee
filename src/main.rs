@@ -22,13 +22,16 @@ mod audio_convert;
 mod audio_job;
 mod app_dialogs;
 mod app_new;
+mod app_start;
 mod argument;
+mod balanced;
 mod batch;
 mod batch_files;
 mod batch_page;
 mod batch_summary;
 mod batch_video;
 mod binary;
+mod bar_field;
 mod bar_rows;
 mod bookmark_panel;
 mod bookmarks;
@@ -56,10 +59,13 @@ mod cad_text;
 mod cad_units;
 mod cad_view;
 mod component;
+mod download_fault;
 mod downloads;
 mod ask_look;
 mod confirm;
 mod convert;
+mod copy_image;
+mod copy_image_app;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
@@ -143,6 +149,7 @@ mod meta_strip;
 mod meta_write;
 mod mwg;
 mod pixel_limit;
+mod portal_request;
 mod reduce;
 mod view_memory;
 mod raw_meta;
@@ -191,10 +198,15 @@ mod navigation;
 mod occt;
 mod other_windows;
 mod open_copy;
+mod opening;
+mod share_seen;
+mod share_wait;
 mod options_tabs;
 mod new_folder;
 mod new_image;
 mod new_window;
+mod network;
+mod network_panel;
 mod greyed;
 mod held;
 mod paint;
@@ -202,13 +214,58 @@ mod phone_copy_window;
 mod phone_left;
 mod pano;
 mod pano_view;
+mod password_form;
 #[cfg(feature = "pdf")]
 mod pdf;
 #[cfg(feature = "pdf")]
+mod pdf_column;
+#[cfg(feature = "pdf")]
+mod pdf_column_view;
+#[cfg(feature = "pdf")]
 mod pdf_engine;
 #[cfg(feature = "pdf")]
+mod pdf_find;
+#[cfg(feature = "pdf")]
+mod pdf_find_list;
+#[cfg(feature = "pdf")]
+mod pdf_find_list_view;
+#[cfg(feature = "pdf")]
+mod pdf_find_view;
+#[cfg(feature = "pdf")]
+mod pdf_layers;
+#[cfg(feature = "pdf")]
+mod pdf_layers_view;
+#[cfg(feature = "pdf")]
+mod pdf_options;
+#[cfg(feature = "pdf")]
+mod pdf_page;
+#[cfg(feature = "pdf")]
+mod pdf_password;
+#[cfg(feature = "pdf")]
+mod pdf_password_view;
+#[cfg(feature = "pdf")]
+mod pdf_select;
+#[cfg(feature = "pdf")]
+mod pdf_select_view;
+#[cfg(feature = "pdf")]
+mod pdf_strip;
+#[cfg(feature = "pdf")]
+mod pdf_strip_view;
+#[cfg(feature = "pdf")]
+mod pdf_text;
+#[cfg(feature = "pdf")]
 mod pdf_view;
+mod place_watch;
 mod presets;
+#[cfg(feature = "print")]
+mod print;
+#[cfg(feature = "print")]
+mod print_layout;
+#[cfg(all(feature = "print", windows))]
+mod print_win;
+#[cfg(all(feature = "print", any(windows, test)))]
+mod print_win_page;
+mod proc_lock;
 mod process_end;
 mod psd;
 mod quit_convert;
@@ -222,6 +279,7 @@ mod rotate;
 mod edit_page;
 mod save_back;
 mod save_dialogs;
+mod save_lock;
 mod section_view;
 mod selection;
 mod server_manager;
@@ -249,11 +307,15 @@ mod temp_file;
 #[cfg(test)]
 mod test_alloc;
 #[cfg(test)]
+mod test_folders;
+#[cfg(test)]
 mod test_skip;
 #[cfg(test)]
 mod test_wait;
 #[cfg(test)]
 mod read_live;
+#[cfg(all(test, unix))]
+mod still_reads;
 mod thumbcache;
 mod ticked;
 mod tips;
@@ -304,6 +366,7 @@ mod audit_family_1;
 mod audit_servers;
 #[cfg(test)]
 mod window_keys;
+mod win_root;
 #[cfg(test)]
 mod viewer_keys_tests;
 
@@ -375,6 +438,8 @@ struct App {
     /// onwards those of "This computer", before them those of the devices.
     tree_rows: Vec<(egui::Id, String)>,
     tree_split: usize,
+    /// The "This computer" tree scrolling by itself to the folder open, on whole rows.
+    tree_scroll: tree::TreeScroll,
     /// Folder just opened: the grid starts again from the first preview (unless `remember_scroll`).
     scroll_top: bool,
     /// Metadata of the selected image (index among the images), last request made, and since
@@ -540,6 +605,8 @@ struct App {
     frame_without_subtitles: bool,
     /// Rotate and crop, a page of its own.
     editor: Option<edit_page::Window>,
+    /// An object copied in the editor: Ctrl + V pastes it, also in another image (`edit::dup`).
+    edit_held: Option<edit::dup::Held>,
     /// Images found animated or with several pages, by the viewer or from their start (`edit_page::Animated`): the editor is off for them.
     animated: crate::edit_page::Animated,
     /// Frames of animated images and pages of TIFFs, played and turned in the viewer.
@@ -547,6 +614,11 @@ struct App {
     /// PDFs read for the viewer, with the page shown of each (#396).
     #[cfg(feature = "pdf")]
     pdf: pdf_view::State,
+    /// File > Print… (#385): the question before many images, the print under way.
+    #[cfg(feature = "print")]
+    print: print::State,
+    /// The viewer's image copied to the clipboard (#430): the copy under way, the last one put.
+    copy_image: copy_image_app::State,
     /// Videos of Motion Photos, played in the viewer.
     motion: motion_view::State,
     /// 360° panoramas, shown as a sphere in the viewer (#188).
@@ -571,6 +643,14 @@ struct App {
     about_icon: Option<TextureHandle>,
     settings: Settings,
     devices: Vec<devices::Device>,
+    /// The shares of the network this computer reaches now (`network`, #429).
+    network: Vec<network::Share>,
+    /// The row of the Network block with the keyboard was changed from the keyboard: scrolled into
+    /// view, as `scroll_to_device`.
+    scroll_to_share: bool,
+    /// The share of the address the user opened last by its own address (`choose_share`): a
+    /// share removed from the Network block comes back only that way (R4 of 9/12).
+    network_chosen: Option<String>,
     /// The tree must open down to the current folder (after every folder change).
     reveal: bool,
     /// Options window open, and its tab.
@@ -639,6 +719,14 @@ struct App {
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
     watched: Option<std::path::PathBuf>,
+    /// The open folder of a share of the network, watched on a thread of its own (`watch::ShareWatch`).
+    share_watch: watch::ShareWatch,
+    /// An address of this computer still opening (`opening`): a share that does not answer.
+    opening: Option<opening::Pending>,
+    /// The open folder on a share of the network: read again in its time (`watch::reread_network`).
+    network_reread: Option<watch::NetworkReread>,
+    /// The readings of folders of a share of the network asked with F5 (`watch::NetworkFolders`).
+    network_folders: watch::NetworkFolders,
     /// Folder changed on disk: when to read it again (egui time), so a burst of events
     /// (a big file being copied) gives one listing every 0.3 s.
     changed_at: Option<f64>,
@@ -696,91 +784,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    new_window::from_env();
-    // Before the first line of the log: where it goes (Options > Diagnostics, #189).
-    logging::start(settings::log_switch());
-    mpv_load::search_safely();
-    logging::install_panic_hook();
-    // Audit 6/12 C.8: a zip copy updated from 0.78.0 still has its ImageMagick beside the exe
-    // (only the zip copy on Windows: elsewhere nothing).
-    old_magick::at_start();
-    // Each start marked, also in a log file shared with an earlier instance.
-    log!("EyeCanSee {} started, process {}", version(), std::process::id());
-    let arg = std::env::args_os().nth(1).map(|a| argument::argument(&a.to_string_lossy()));
-    #[cfg(feature = "shots")]
-    shots::virtual_phone();
-    // Flatpak points XDG_DATA_HOME into the sandbox: files would go to a trash no file manager sees.
-    let flatpak_id = std::env::var("FLATPAK_ID").ok();
-    if let (Some(_), Some(home)) = (&flatpak_id, std::env::var_os("HOME")) {
-        // SAFETY: no other thread is running yet (the listening of `single::start` comes next).
-        unsafe { std::env::set_var("XDG_DATA_HOME", std::path::Path::new(&home).join(".local/share")) };
-    }
-    // The screenshot of a test run must not end up in the user's window.
-    let start = if std::env::var_os("EYECANSEE_SCREENSHOT").is_some() { single::Start::Alone } else { single::start(arg.as_deref().unwrap_or("")) };
-    // Not next to a copy that holds the name, nor with other windows open (#130): they may be
-    // playing their video copies.
-    if !matches!(start, single::Start::HandedOver) {
-        other_windows::hold();
-    }
-    if matches!(start, single::Start::Listening(_) | single::Start::Alone) && other_windows::alone() {
-        temp_file::remove_old_copies();
-    }
-    // The log of Options gets its file only now: a start that hands its address over makes none.
-    if !matches!(start, single::Start::HandedOver) {
-        logging::keep();
-    }
-    let inbox = match start {
-        single::Start::HandedOver => return Ok(()),
-        single::Start::Listening(inbox) => Some(inbox),
-        single::Start::Alone | single::Start::NextTo => None,
-    };
-    // Read while the window is made, so the first frame already has the desktop's colours.
-    #[cfg(any(target_os = "linux", windows))]
-    system_theme::start();
-    let mut settings = Settings::load();
-    let backends = gpu_start::before_window(&mut settings);
-    engine::set_choice(settings.video_engine);
-    // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
-    let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let viewport = window_options::started(window_options::viewport(app_id), &settings);
-    // Not maximized: on Windows moved inside the screen's free area once made (#109).
-    #[cfg(windows)]
-    let fit_window = window_options::fits(&settings);
-    let mut options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
-    window_options::gpu(&mut options, settings.graphics, backends);
-    let language = settings.language.clone();
-    let result = eframe::run_native(
-        "EyeCanSee",
-        options,
-        Box::new(move |cc| {
-            #[cfg(target_os = "linux")]
-            window_front::remember(cc);
-            #[cfg(windows)]
-            system_theme::caption::remember(cc, match settings.theme {
-                settings::ThemeChoice::Dark => Some(true),
-                settings::ThemeChoice::Light => Some(false),
-                settings::ThemeChoice::System => system_theme::read_dark(),
-            });
-            #[cfg(windows)]
-            if fit_window {
-                window_place::place(cc);
-            }
-            Ok(Box::new(App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_single(&cc.egui_ctx, inbox)))
-        }),
-    );
-    if let Err(e) = &result {
-        gpu_start::no_window(language.as_deref(), e);
-    }
-    // EyeCanSee has finished (`at_exit`, then `Drop for App`): threads left inside libheif must
-    // not meet its objects destroyed by `exit`.
-    #[cfg(unix)]
-    if result.is_ok() {
-        process_end::now(0);
-    }
-    result
+    app_start::run()
 }
 
 #[cfg(test)]

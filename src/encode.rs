@@ -385,6 +385,12 @@ impl Original {
         Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone() }
     }
 
+    /// The pixel density of the file (`density::read`): the size of an image on paper (#385).
+    #[cfg(feature = "print")]
+    pub fn density(&self) -> Option<density::Density> {
+        self.density
+    }
+
     /// The pixels were turned by `turn` after this was made (the editor, Convert and resize):
     /// a quarter turn exchanges the density across and down.
     pub fn turned(mut self, turn: Turn) -> Original {

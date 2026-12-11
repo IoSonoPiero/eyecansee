@@ -8,7 +8,7 @@ use opendal::{Operator, services};
 use percent_encoding::percent_decode_str;
 use url::Url;
 
-use super::{ADDRESS_MISSING, BAD_NAME, Error, Source, Store};
+use super::{ADDRESS_MISSING, BAD_NAME, Error, NETWORK_UNREACHED, Source, Store};
 use crate::decode::is_media;
 
 /// Is `path` (of a store at `root`) under a gvfs mount: `/run/user/<uid>/gvfs/`, or
@@ -163,31 +163,95 @@ pub fn open(arg: &str) -> Result<Source, Error> {
 
 fn local(path: &Path) -> Result<Source, Error> {
     let lossy = path.to_string_lossy();
-    let path = path.canonicalize().map_err(|e| match e.kind() == std::io::ErrorKind::NotFound {
+    let real = path.canonicalize().map_err(|e| match e.kind() == std::io::ErrorKind::NotFound {
         true if lossy.contains(char::REPLACEMENT_CHARACTER) => (BAD_NAME, lossy.to_string()), // an argument whose name is not valid UTF-8 (`bad_name`)
         // An address typed, given on the command line or chosen that is not there: said with the
-        // address, not as a file gone meanwhile (NT, 5/12).
-        true => (ADDRESS_MISSING, lossy.to_string()),
+        // address, not as a file gone meanwhile (NT, 5/12); a network one as out of reach (P87).
+        true => (missing(cfg!(windows), &lossy), lossy.to_string()),
         false => ("error-path", format!("{}: {e}", path.display())),
     })?;
-    // "/" on Linux, "\\?\C:\" on Windows.
-    let root = path.ancestors().last().unwrap_or(&path);
-    let rel = path.strip_prefix(root).unwrap_or(&path);
-    let rel: Vec<_> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let given = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let drive_root = |letter: char| Path::new(&format!(r"{letter}:\")).canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
+    let (root, base, rel) = match on_letter(&given.to_string_lossy(), &real.to_string_lossy(), drive_root) {
+        Some(place) => place,
+        None => {
+            // "/" on Linux, "\\?\C:\" on Windows.
+            let root = real.ancestors().last().unwrap_or(&real);
+            let rel = real.strip_prefix(root).unwrap_or(&real);
+            let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            let (root, base) = whole_root(&root.to_string_lossy());
+            (root, base, rel)
+        }
+    };
     // A folder is a folder, also with the name of an image: the disk says.
-    let slash = if path.is_dir() { "/" } else { "" };
+    let slash = if real.is_dir() { "/" } else { "" };
     let (dir, start) = split(&format!("{}{slash}", rel.join("/")));
-    let op = Operator::new(services::Fs::default().root(&root.to_string_lossy()))
-        .map_err(|e| ("error-source", e.to_string()))?;
-    // ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
-    let base = shown_path(&root.to_string_lossy()).to_string();
+    let op = Operator::new(services::Fs::default().root(&root)).map_err(|e| ("error-source", e.to_string()))?;
     Ok(Source { op: Store::Dal(op), base, dir, start, home: false })
 }
 
-/// A path as it is shown: without the "\\?\" Windows puts before a path made canonical (the
-/// operations keep it: it lets them reach paths over 260 characters).
-pub fn shown_path(path: &str) -> &str {
-    path.trim_start_matches(r"\\?\")
+/// The error of an address of this computer that is not there: on Windows (`windows`) a network
+/// address, `\\server\share\…` (also `\\?\UNC\…`, or typed as `//server/share`), is out of reach
+/// (`NETWORK_UNREACHED`): with the network off Windows answers "not found" at once, and "check the
+/// address" was said of a right one (P87, 9/12); its sentence names the address too, for a
+/// folder mistyped on a share that is on. Any other address, `ADDRESS_MISSING`. On Linux
+/// "//server/share" is a folder of this computer.
+fn missing(windows: bool, address: &str) -> &'static str {
+    match windows && crate::devices::unc_root(&address.replace('/', "\\")) {
+        true => NETWORK_UNREACHED,
+        false => ADDRESS_MISSING,
+    }
+}
+
+/// A path given on a drive letter (`given`, made absolute) that Windows made canonical as a path
+/// of a network share (`canonical`): a network drive. `Z:\foto` comes back as its share's
+/// `\\?\UNC\nas\photos\foto`, and its folders were shown, titled and put in the tree as
+/// `\\nas\photos\foto\` (winvm, 9/12). Kept on its letter: the root of the source is the drive's
+/// own root made canonical (`drive_root` of the letter: `\\?\UNC\nas\photos\`, or a folder of the
+/// share when the drive leads there), the base shown "Z:\", and the items of the path under it.
+/// `None` for anything else, and when the path does not lead under its drive (a link out of it):
+/// then shown as its share, as before.
+fn on_letter(given: &str, canonical: &str, drive_root: impl FnOnce(char) -> Option<String>) -> Option<(String, String, Vec<String>)> {
+    let starts = |s: &str, prefix: &str| s.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix));
+    let given = given.strip_prefix(r"\\?\").unwrap_or(given);
+    let letter = match given.as_bytes() {
+        [l, b':', ..] if l.is_ascii_alphabetic() => l.to_ascii_uppercase() as char,
+        _ => return None,
+    };
+    if !starts(canonical, r"\\?\UNC\") {
+        return None;
+    }
+    let root = drive_root(letter).filter(|root| starts(root, r"\\?\UNC\"))?;
+    let prefix = root.trim_end_matches('\\');
+    let rest = canonical.get(prefix.len()..).filter(|rest| starts(canonical, prefix) && (rest.is_empty() || rest.starts_with('\\')))?;
+    let items = rest.split('\\').filter(|s| !s.is_empty()).map(String::from).collect();
+    Some((root, format!(r"{letter}:\"), items))
+}
+
+/// The root of a folder of this computer (`root`: the first item of its path made canonical,
+/// "/" on Linux, "\\?\C:\" on Windows) and the base shown for it (`shown_path`). A network
+/// share opened at its root comes as `\\?\UNC\nas\photos`, without the "\" at the end that a
+/// share opened at one of its folders has: it gets it, so the same share has one base and its
+/// folders are not shown `\\nas\photosFilm\` (winvm, 9/12).
+// ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
+fn whole_root(root: &str) -> (String, String) {
+    let root = match crate::devices::unc_root(root) && !root.ends_with('\\') {
+        true => format!("{root}\\"),
+        false => root.to_string(),
+    };
+    let base = shown_path(&root).into_owned();
+    (root, base)
+}
+
+/// A path as it is shown, as Windows programs write it: without the "\\?\" Windows puts before a
+/// path made canonical, a network share's "\\?\UNC\server\share\" as "\\server\share\" (the
+/// operations keep the long form: it lets them reach paths over 260 characters). Shown as
+/// "UNC\server\share\", a share's folders had that title and were not watched (9/12).
+pub fn shown_path(path: &str) -> std::borrow::Cow<'_, str> {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => path.trim_start_matches(r"\\?\").into(),
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +278,94 @@ mod tests {
         let server = open("ftp://server.invalid/photos/").unwrap().op;
         assert!(windows_folder(true, &here));
         assert!(!windows_folder(false, &here) && !windows_folder(true, &server));
+    }
+
+    /// P87 (9/12): with the network off, a network address typed on Windows said "does not exist:
+    /// check the address"; it is out of reach. Anything else, and every path on Linux, does not exist.
+    #[test]
+    fn a_network_address_not_there_is_out_of_reach() {
+        for unc in [r"\\nas-prova\foto\Film", r"\\nas-prova\foto", r"\\?\UNC\nas-prova\foto\Film", r"\\?\unc\nas-prova\foto", "//nas-prova/foto/Film"] {
+            assert_eq!(missing(true, unc), NETWORK_UNREACHED, "{unc}");
+            assert_eq!(missing(false, unc), ADDRESS_MISSING, "{unc} on Linux");
+        }
+        for here in [r"C:\foto", r"\\?\C:\foto", r"\\.\X:\", "foto", "/home/anna/foto"] {
+            assert_eq!(missing(true, here), ADDRESS_MISSING, "{here}");
+            assert_eq!(missing(false, here), ADDRESS_MISSING, "{here} on Linux");
+        }
+    }
+
+    /// A network drive (winvm, 9/12: "Z:\foto" shown and titled as "\\localhost\GiroProva\foto\"):
+    /// the folder opened on its letter stays there in the address bar and the title, also typed
+    /// in small letters, as "\\?\Z:\", with the final "\" of the bar, or as a file; the source
+    /// reads the drive's own root, also when the drive leads to a folder of the share.
+    #[test]
+    fn a_network_drive_keeps_its_letter() {
+        let share = |l: char| (l == 'Z').then(|| r"\\?\UNC\nas\GiroProva\".to_string());
+        let place = |given: &str, canonical: &str| on_letter(given, canonical, share).map(|(root, base, items)| (root, base, items.join("/")));
+        let on_z = |items: &str| Some((r"\\?\UNC\nas\GiroProva\".to_string(), r"Z:\".to_string(), items.to_string()));
+        assert_eq!(place(r"Z:\foto", r"\\?\UNC\nas\GiroProva\foto"), on_z("foto"));
+        for given in [r"z:\foto", r"\\?\Z:\foto", r"Z:\foto\", "Z:/foto"] {
+            assert_eq!(place(given, r"\\?\UNC\nas\GiroProva\foto"), on_z("foto"), "{given}");
+        }
+        assert_eq!(place(r"Z:\foto\a.jpg", r"\\?\UNC\nas\GiroProva\foto\a.jpg"), on_z("foto/a.jpg"));
+        assert_eq!(place(r"Z:\", r"\\?\UNC\nas\GiroProva\"), on_z(""));
+        assert_eq!(place(r"Z:\", r"\\?\UNC\nas\GiroProva"), on_z(""));
+        // Server and share in other capitals: Windows does not tell them apart.
+        assert_eq!(place(r"Z:\foto", r"\\?\UNC\NAS\giroprova\foto"), on_z("foto"));
+        // A drive that leads to a folder of the share, its root written with or without "\".
+        for root in [r"\\?\UNC\nas\GiroProva\Anni\2026", r"\\?\UNC\nas\GiroProva\Anni\2026\"] {
+            let deep = on_letter(r"Y:\mare\a.png", r"\\?\UNC\nas\GiroProva\Anni\2026\mare\a.png", |_| Some(root.to_string()));
+            assert_eq!(deep, Some((root.to_string(), r"Y:\".to_string(), vec!["mare".to_string(), "a.png".to_string()])));
+        }
+        // What the bar and the title show of it.
+        let (_, base, _) = on_letter(r"Z:\foto", r"\\?\UNC\nas\GiroProva\foto", share).unwrap();
+        let folder = crate::navigation::shown(&base, "foto/");
+        assert_eq!(crate::navigation::window_title(None, None, &folder), r"Z:\foto\ - EyeCanSee");
+    }
+
+    /// A network share opened at its root (`\\nas-prova\foto`, by its row, typed with "\" or "/",
+    /// with or without the "\" at the end): Windows makes it canonical without the final "\"
+    /// (`\\?\UNC\nas-prova\foto`), and its folder `Film` was shown and titled
+    /// `\\nas-prova\fotoFilm\` (winvm, 9/12). Its root and base end with "\", as when the share is
+    /// opened at one of its folders; a disk and Linux as before.
+    #[test]
+    fn a_share_opened_at_its_root() {
+        let whole = (r"\\?\UNC\nas-prova\foto\".to_string(), r"\\nas-prova\foto\".to_string());
+        for root in [r"\\?\UNC\nas-prova\foto", r"\\?\UNC\nas-prova\foto\"] {
+            assert_eq!(whole_root(root), whole, "{root}");
+        }
+        let (_, base) = whole_root(r"\\?\UNC\nas-prova\foto");
+        let at = |dir: &str| crate::navigation::window_title(None, None, &crate::navigation::shown(&base, dir));
+        assert_eq!(at("Film/"), r"\\nas-prova\foto\Film\ - EyeCanSee");
+        assert_eq!(at("Film/Vecchi/"), r"\\nas-prova\foto\Film\Vecchi\ - EyeCanSee");
+        assert_eq!(at(""), r"\\nas-prova\foto\ - EyeCanSee", "back up at the root");
+        assert_eq!(whole_root(r"\\?\C:\"), (r"\\?\C:\".to_string(), r"C:\".to_string()));
+        assert_eq!(whole_root("/"), ("/".to_string(), "/".to_string()));
+    }
+
+    /// What is not a folder of a network drive stays as it was: a share opened by its path
+    /// (`\\nas\share`), a disk of this computer (`C:\`, made canonical as `\\?\C:\`), a path of
+    /// Linux; and a path of a network drive that leads out of it (a link to another share), or
+    /// whose drive cannot be read, is shown as its share.
+    #[test]
+    fn not_a_network_drive_stays_as_it_was() {
+        let never = |_: char| -> Option<String> { panic!("no drive to ask") };
+        assert_eq!(on_letter(r"\\nas\GiroProva\foto", r"\\?\UNC\nas\GiroProva\foto", never), None);
+        assert_eq!(on_letter(r"\\?\UNC\nas\GiroProva\foto", r"\\?\UNC\nas\GiroProva\foto", never), None);
+        assert_eq!(on_letter(r"C:\Users\me", r"\\?\C:\Users\me", never), None);
+        assert_eq!(on_letter(r"\\?\C:\Users\me", r"\\?\C:\Users\me", never), None);
+        assert_eq!(on_letter("/home/me/Z:/foto", "/home/me/Z:/foto", never), None);
+        let share = |_| Some(r"\\?\UNC\nas\GiroProva\".to_string());
+        assert_eq!(on_letter(r"Z:\out", r"\\?\UNC\other\Media\foto", share), None);
+        assert_eq!(on_letter(r"Z:\out", r"\\?\UNC\nas\GiroProvaVecchia\foto", share), None);
+        assert_eq!(on_letter(r"Z:\foto", r"\\?\UNC\nas\GiroProva\foto", |_| None), None);
+        assert_eq!(on_letter(r"Z:\foto", r"\\?\UNC\nas\GiroProva\foto", |_| Some(String::new())), None);
+        // The disk of this computer opened as before: "\\?\" hidden, the share's form for UNC.
+        assert_eq!(shown_path(r"\\?\C:\"), r"C:\");
+        assert_eq!(shown_path(r"\\?\UNC\nas\GiroProva\"), r"\\nas\GiroProva\");
+        let here = open(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let letter = matches!(here.base.as_bytes(), [l, b':', b'\\'] if l.is_ascii_uppercase());
+        assert!(if cfg!(windows) { letter } else { here.base == "/" }, "{}", here.base);
     }
 
     #[test]

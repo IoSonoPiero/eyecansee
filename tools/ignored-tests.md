@@ -3,7 +3,7 @@
 Each test marked `#[ignore]` says why in its reason; here, which of them to run before each
 release and what they need. The others are measures, or need files of one's own, and run by
 hand when their part of the program changes. `cargo test` checks that every ignored test of
-`src/` is named here (`src/ignored_list.rs`): a new one goes in a group.
+`src/` and `pdf-engine/src/` is named here (`src/ignored_list.rs`): a new one goes in a group.
 
 Run one: `cargo test --release <name> -- --ignored --nocapture` (`--no-default-features --features heif,magick` on Windows).
 
@@ -36,6 +36,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `chapters_live` (src/mpv_player.rs): needs libmpv, and FFmpeg or EYECANSEE_CHAPTERS
 - `text_live` (src/model_text.rs): needs the system's fonts
 - `a_start_in_another_pid_namespace_hands_over` (src/single.rs): needs unshare and user namespaces open to users: cargo test a_start_in_another_pid_namespace -- --ignored
+- `a_million_pages_in_less_than_a_frame` (src/pdf_column/tests.rs): a time, with the feature pdf: cargo test --release --features heif,magick,pdf a_million_pages -- --ignored --nocapture
 
 ## Every release, with the test phone or the test server
 
@@ -49,6 +50,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `dt_pasted_on_a_phone_live` (src/transfer/dated_phone.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mt42_cancel_to_phone_live` (src/transfer/mt42_live.rs): needs the phone, EYECANSEE_MTP=<serial> MT42_SIZE=<bytes>
 - `closing_a_phone_read_live` (src/video_read.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_big_file_across_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `mtp_cancel_while_reading_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
@@ -71,6 +73,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `mtp_wpd_copy_probe_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `mtp_wpd_copy_inside_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `magick_component_live` (src/component.rs): downloads the real component
+- `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 
 ## By hand, when their part changes
 
@@ -104,16 +107,19 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `draco_without_a_panic_live` (src/model_gltf_unpack.rs): models of your own: EYECANSEE_DRACO
 - `drag_server_live` (src/drag.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `export_big_live` (src/model_export.rs): a measure: EYECANSEE_BIG_KIND, in --release
+- `far_film_thumbnail` (src/still_reads.rs): a film of your own on a network, without an index: libmpv and EYECANSEE_FAR_FILM, with LD_PRELOAD=<the shim> also from the file
 - `fbx_memory_live` (src/model_fbx.rs): models of your own: EYECANSEE_FBX_FILES
 - `ffmpeg_live` (src/ffmpeg.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
 - `formats_for_191` (src/model_ply.rs): writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT
 - `formats_outcome_live` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
 - `frame_live` (src/video_frame.rs): needs libmpv and a video: EYECANSEE_FRAME_VIDEO
+- `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
 - `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES
 - `heic_files_live` (src/heic_write/live.rs): needs FFmpeg and files: EYECANSEE_HEIC_FILES
 - `in_another_pid_namespace` (src/single.rs): run by a_start_in_another_pid_namespace_hands_over
 - `info_tags_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
+- `listing_time_live` (src/source/local.rs): a measure: a folder to read again, EYECANSEE_LIST_DIR (on Windows one of the NAS)
 - `layouts_live` (src/cad_layout.rs): a drawing of the private collection: EYECANSEE_LAYOUT
 - `make_ico` (src/decode.rs): rewrites assets/eyecansee.ico: by name, when the SVG changes
 - `meta_files_live` (src/batch.rs): files of your own and exiftool: EYECANSEE_META_IN, EYECANSEE_META_OUT
@@ -129,10 +135,15 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mtp_long_name_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_ten_deletes_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_two_storages_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
+- `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
+- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
+- `pdf_engine_text_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
+- `pdf_find_live` (src/pdf_find_view_tests.rs): needs the PDF engine 1.2 and the test files (#425): Ctrl+F through the whole app on long-600p.pdf and a scan, and the times on us-budget-1224p.pdf when there: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `peak_live_191` (src/model_ply.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
 - `peak_live_d1` (src/model_limit.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
 - `phone_move_of_300_files_timed` (src/audit_family_1.rs): measure (#194): needs the phone, EYECANSEE_MTP=<serial>
@@ -158,11 +169,14 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `save_live_trash_leftover` (src/loader.rs): uses the real system trash
 - `save_live_trash` (src/loader.rs): uses the real system trash
 - `save_live` (src/edit/save/tests.rs): files of your own: EYECANSEE_SAMPLES
+- `select_and_copy_with_the_engine_live` (src/pdf_select_view_tests.rs): needs the PDF engine 1.2 and the private collection (#425), to select and copy the text in the whole app, a word broken by a hyphen, copying forbidden and a character past the basic plane: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `sftp_key_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
 - `sftp_key_refused_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR
 - `shx_live` (src/cad_text.rs): SHX fonts of your own: EYECANSEE_SHX
 - `shx_pen_steps_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
+- `start_points` (src/still_reads.rs): a measure: libmpv, EYECANSEE_STILL_FILES and LD_PRELOAD=<the shim>
 - `stall_then_answer_live` (src/mpv_player.rs): lasts more than 20 s
+- `still_reads` (src/still_reads.rs): a measure: libmpv, EYECANSEE_STILL_FILES and LD_PRELOAD=<the shim>
 - `stuck_stream_live` (src/mpv_player.rs): lasts more than 30 s and only prints
 - `thumb_peak_live` (src/thumb_memory.rs): a measure: one file a process, EYECANSEE_PEAK_FILE, in --release
 - `thumb_timing` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
@@ -176,3 +190,20 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `vault_switch_live` (src/servers.rs): writes the configuration: only with a temporary XDG_CONFIG_HOME
 - `video_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
 - `volume_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
+
+## The PDF engine (pdf-engine/), when it changes
+
+Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build-pdf-engine-windows.ps1), with the PDFium it ships. Run one: `cargo test --manifest-path pdf-engine/Cargo.toml <name> -- --ignored --nocapture`.
+
+- `a_page_of_too_many_characters_has_no_text` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_password_to_open_is_said` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `aes_256_with_only_the_owners_password` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `boxes_are_in_the_page_as_drawn` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `characters_past_the_basic_plane` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `copy_forbidden_by_the_owner` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `pdfium_draws_the_pages` (pdf-engine/src/tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `text_and_search_through_pdfium` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `pdfium_draws_the_layers_chosen` (pdf-engine/src/layers_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `printing_and_copying_as_the_owner_says` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `pdfium_opens_a_locked_file_with_its_password` (pdf-engine/src/password_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_collection_s_locked_files_open_with_their_password` (pdf-engine/src/password_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES

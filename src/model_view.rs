@@ -640,7 +640,7 @@ mod tests {
         let said = s.done(None, None).expect("nothing said of the losses");
         assert_eq!((said.pictures.clone(), said.surfaces.clone()), (vec!["avocado.glb".to_string()], vec!["avocado.glb".to_string(), "helmet.glb".to_string()]));
         let text = crate::save_dialogs::plain(&export_notice(&en, &said, None).unwrap().text);
-        assert!(text.starts_with("1 model exported without its pictures:\nIts new format cannot hold pictures"), "{text}");
+        assert!(text.starts_with("1 model exported without its images:\nIts new format cannot hold images"), "{text}");
         assert!(text.contains("\n\n2 models exported without all of their materials:\n") && !text.contains("plain.stl"), "{text}");
         // The materials said as Fable proposed and Piero chose (24/11, #340), in both languages.
         for (lang, line) in [("en", "Their new format cannot hold everything about their materials (how smooth or metallic they are, bumps, shadows in the creases, their own light). glTF (GLB) keeps it all."), ("it", "Il loro nuovo formato non sa contenere tutto dei loro materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.")] {
@@ -652,7 +652,7 @@ mod tests {
         s.start(1);
         s.lost("d/big.glb", &[crate::model_export::LOST_SMALLER]);
         let said = s.done(None, None).unwrap();
-        for (lang, line) in [("en", "1 model exported with smaller pictures:\nEyeCanSee reads pictures larger than 2048 pixels at 2048"), ("it", "1 modello esportato con immagini più piccole:\nEyeCanSee legge le immagini più grandi di 2048 pixel")] {
+        for (lang, line) in [("en", "1 model exported with smaller images:\nEyeCanSee reduces larger images to 2048 pixels"), ("it", "1 modello esportato con immagini più piccole:\nEyeCanSee riduce a 2048 pixel le immagini più grandi")] {
             let text = crate::save_dialogs::plain(&export_notice(&I18n::new(lang), &said, None).unwrap().text);
             assert!(text.starts_with(line) && text.ends_with("- big.glb"), "{lang}: {text}");
         }
@@ -696,7 +696,7 @@ mod tests {
         let one = export_notice(&it, &again(&["nodo_doppio.gltf".to_string()]), None).unwrap();
         assert!(one.warning);
         assert_eq!(one.title, "Esportazione finita");
-        let why = "Metteva una sua parte più volte nella gerarchia, cosa che glTF non permette: nel file nuovo c'è una volta sola.";
+        let why = "Ripeteva una sua parte in un modo che glTF non permette: nel file nuovo c'è una volta sola.";
         assert_eq!(one.text, format!("**1 modello esportato con una modifica{}**\n{why}\n- {}", md(":"), crate::notice_list::item("nodo_doppio.gltf")));
         assert_eq!(one.copy.as_deref(), Some(format!("1 modello esportato con una modifica:\n{why}\n- nodo_doppio.gltf").as_str()));
         assert_eq!(export_notice(&en, &again(&["a.gltf".to_string()]), None).unwrap().title, "Export finished");
@@ -708,7 +708,7 @@ mod tests {
             let copy = many.copy.unwrap();
             assert!(copy.starts_with(heading) && copy.ends_with("- m10.gltf\n- m11.gltf\n- m12.gltf") && !copy.contains(more), "{copy}");
         }
-        assert!(export_notice(&en, &again(&names), None).unwrap().text.contains("\nThey placed one of their parts more than once in their hierarchy, which glTF does not allow: the new files have it only once.\n"));
+        assert!(export_notice(&en, &again(&names), None).unwrap().text.contains("\nThey repeated one of their parts in a way glTF does not allow: the new files have it only once.\n"));
         assert_eq!(export_notice(&en, &Said::default(), None).map(|n| n.title), None);
     }
 
@@ -769,7 +769,7 @@ mod tests {
         let many: Vec<(String, String)> = (1..=12).map(|i| (format!("m{i}.glb"), "cut".to_string())).collect();
         let both = export_notice(&en, &Said { failed: many, again: vec!["a.gltf".into()], ..Default::default() }, None).unwrap();
         assert_eq!(both.title, "Export finished");
-        assert!(plain(&both.text).contains("\n- m10.glb\n- and 2 more\n\n1 model exported with a change:\nIt placed one of its parts") && !both.text.contains("m11"), "{}", both.text);
+        assert!(plain(&both.text).contains("\n- m10.glb\n- and 2 more\n\n1 model exported with a change:\nIt repeated one of its parts") && !both.text.contains("m11"), "{}", both.text);
         let copy = both.copy.unwrap();
         assert!(copy.contains("\n- Cannot open m12.glb (cut)\n\n1 model exported with a change:\n") && copy.ends_with("\n- a.gltf"), "{copy}");
     }

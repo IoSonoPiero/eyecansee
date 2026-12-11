@@ -7,13 +7,13 @@
 ## Creare un'immagine nuova
 
 1. Nella griglia scegli **File > Nuova immagine…** o premi **Ctrl + N**.
-2. Scegli una **Misura**, o scrivi la tua.
+2. Scegli una **Dimensione**, o scrivi la tua.
 3. Scegli lo **Sfondo**.
 4. Fai clic su **Crea** (o premi Invio).
 
 Nel visore **Nuova immagine…** è grigia e **Ctrl + N** non fa niente: prima torna alla griglia (Esc).
 
-## Misura
+## Dimensione
 
 - Misure pronte: A3, A4, A5, Lettera, Legale (fogli), Full HD, 4K UHD, HD (schermi), **Quadrata** (1080 × 1080) e **Verticale per le storie** (1080 × 1920).
 - **Larghezza × Altezza**: i tuoi numeri, in px, mm, cm o in (pollici). Cambiando un numero o l'unità la misura diventa **Personalizzata**.

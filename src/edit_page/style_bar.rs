@@ -39,9 +39,9 @@ fn filter_bar(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     }
     if filter.hides() {
         ui.label(crate::theme::alert(i18n.t("edit-filter-not-cover")));
-        ui.separator();
-        angle(ui, w, i, i18n);
     }
+    ui.separator();
+    angle(ui, w, i, i18n);
     ui.separator();
     if bar_button(ui, icons::button(ui, Line::Delete), format!("{} ({})", i18n.t("edit-delete"), i18n.t("key-delete")), None) {
         w.doc.objects.remove(i);
@@ -392,11 +392,16 @@ fn text_curve(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     };
 }
 
-/// The angle on the screen of the selected object `i`, if it turns (`edit::turn::turn_box`), with
-/// the hint of its handle: the same for every kind, a pasted piece's too (issue #137).
+/// The angle on the screen of the selected object `i` (`edit::turn::turn_box`), with the hint of
+/// its handle: the same for every kind, a pasted piece's too (issue #137); not for a stroke by
+/// hand, which has no angle of its own.
 pub(super) fn angle(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     let angle = w.doc.angle;
     let Some(shape) = w.doc.objects.get_mut(i).map(|o| &mut o.shape) else { return };
+    // A stroke by hand has no angle to show: it turns by its handle alone (decided on 2026-12-10).
+    if matches!(shape, Shape::Pen(_)) {
+        return;
+    }
     let Some(b) = turn::turn_box(shape) else { return };
     let mut shown = turn::shown(b.rot, angle);
     // The slider rounds the angle the handle left (61.37°) each time it is drawn and calls that a

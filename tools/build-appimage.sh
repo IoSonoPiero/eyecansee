@@ -6,9 +6,9 @@
 # built from source too, with its coders inside the library; the format libraries it uses come from Ubuntu.
 # LICENSE and THIRD-PARTY-LICENSES.txt go in usr/share/doc/eyecansee/ inside the AppImage.
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
-#        tools/build-appimage.sh --check   (clippy, also with the shots, rpm and pdf features, and the tests
+#        tools/build-appimage.sh --check   (clippy, also with the shots, rpm, pdf and print features, and the tests
 #                                           with the same libraries plus libmpv and FFmpeg for the video
-#                                           tests, no AppImage; used by check.yml)
+#                                           tests, no AppImage; used by ci.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
 #                                           uses every core; releases always use `dist`)
 # The cache (rustup, cargo, decoders, ImageMagick) is the podman volume eyecansee-appimage-cache, or the
@@ -25,8 +25,17 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup
 export CARGO_TARGET_DIR=/src/target/appimage PATH=/cache/cargo/bin:$PATH
-apt-get update -qq
-apt-get install -y -qq build-essential cmake nasm curl file jq pkg-config meson ninja-build \
+# Ubuntu's archive is sometimes in the middle of a sync (index of the wrong size, packages that
+# give 404): the CI fell twice on 9/12/2026. Up to three tries, a minute apart, each with a fresh
+# index.
+apt_try() {
+    for try in 1 2 3; do
+        apt-get update -qq && apt-get "$@" && return 0
+        [ "$try" = 3 ] || { echo "apt-get failed (try $try of 3): again in 60 s" >&2; sleep 60; }
+    done
+    return 1
+}
+apt_try install -y -qq build-essential cmake nasm curl file jq pkg-config meson ninja-build \
     libglib2.0-0 libclang-dev libpng-dev libjpeg-turbo8-dev libtiff-dev libwebp-dev libopenjp2-7-dev \
     liblcms2-dev libfreetype-dev libbz2-dev liblzma-dev zlib1g-dev libxkbcommon-x11-0 >/dev/null
 source tools/fetch.sh
@@ -105,15 +114,21 @@ if [[ "${2:-}" == "--check" ]]; then
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
-    # The PDF pages (#396), off in the packages until they are finished: only the test copy, which
-    # the CI never builds, has them on.
+    # The PDF pages (#396) and printing (#385), off in the packages until they are finished: each
+    # alone, as either can be turned on alone, and together, as the test copy has them (the CI never
+    # builds that).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf -- -D warnings
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features print -- -D warnings
+    cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf,print -- -D warnings
+    # The PDF engine (pdf-engine/), a program of its own with its own Cargo.lock, shipped as an
+    # add-on: no other build of the CI compiled it (audit 8/12 G.1).
+    cargo clippy --locked --all-targets --manifest-path pdf-engine/Cargo.toml -- -D warnings
     # The video player's tests need libmpv and FFmpeg (audit P.2): Ubuntu's, here only, not in the
     # AppImage's build. libmpv 0.34 is the oldest EyeCanSee takes (src/mpv_load.rs, MIN_API), and
     # has H.264 and HEVC, so it is the one the tests load (not the downloaded video engine); it
     # brings libasound, libpulse and libfontconfig. With them a test that skips itself because a
     # tool is missing fails (src/test_skip.rs).
-    apt-get install -y -qq --no-install-recommends libmpv1 ffmpeg pulseaudio >/dev/null
+    apt_try install -y -qq --no-install-recommends libmpv1 ffmpeg pulseaudio >/dev/null
     # A sound output, which a container lacks: without one mpv drops a file with sound only, and
     # the tests of a video with sound never see it play. PulseAudio with no card makes a null
     # output that takes the sound at the pace it plays; ALSA's null device takes it all at once
@@ -130,6 +145,12 @@ if [[ "${2:-}" == "--check" ]]; then
     rm -f "$EYECANSEE_SKIPPED"
     r=0
     cargo test --locked "${FEATURES[@]}" || r=$?
+    # All the tests again with the features of the test copy, pdf and print (audit 8/12 G.1): they
+    # also change what other tests see (the menus, the keys); only EyeCanSee is built again. Those
+    # that need the PDF engine are #[ignore].
+    cargo test --locked "${FEATURES[@]}" --features pdf,print || r=$?
+    # The PDF engine's tests; those that need PDFium are #[ignore].
+    cargo test --locked --manifest-path pdf-engine/Cargo.toml || r=$?
     if [[ -s $EYECANSEE_SKIPPED ]]; then
         echo "::warning::$(wc -l <"$EYECANSEE_SKIPPED") tests skipped, a tool missing: listed below"
         sort "$EYECANSEE_SKIPPED"

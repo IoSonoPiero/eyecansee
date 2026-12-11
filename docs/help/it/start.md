@@ -33,7 +33,7 @@ Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella
 - EyeCanSee ricorda la cartella e la dimensione dell'ultima finestra chiusa.
 - Con una password principale per i server, ogni finestra la chiede la prima volta che serve (vedi [Password salvate](passwords.md)).
 - Un aggiornamento si installa solo quando le altre finestre di EyeCanSee sono chiuse: fino ad allora il suo pulsante chiede di chiuderle prima.
-- Un telefono può essere usato da una finestra alla volta.
+- Un telefono può essere usato da una finestra alla volta: **File > Nuova finestra** da un telefono apre la cartella home.
 - Ogni finestra usa la sua memoria.
 
 ## Guardare una foto

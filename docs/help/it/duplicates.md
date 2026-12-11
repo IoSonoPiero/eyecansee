@@ -1,6 +1,6 @@
 # Trovare i duplicati
 
-Trova i file identici in una cartella e nelle sue sottocartelle, così puoi eliminare le copie in più e liberare spazio. Identici vuol dire lo stesso file byte per byte, anche con un altro nome o in un'altra cartella. Le foto ridimensionate, convertite o salvate di nuovo non sono identiche, e non vengono trovate. Funziona su tutte le sorgenti: computer, dischi esterni, telefoni e server.
+Trova i file identici in una cartella e nelle sue sottocartelle, così puoi eliminare le copie in più e liberare spazio. Identici vuol dire lo stesso contenuto, anche con un altro nome o in un'altra cartella. Le foto ridimensionate, convertite o salvate di nuovo non sono identiche, e non vengono trovate. Funziona su tutte le sorgenti: computer, dischi esterni, telefoni e server.
 
 ## Cercare
 
@@ -36,7 +36,7 @@ All'inizio ogni gruppo tiene la prima copia e segna le altre. **Ordine** decide 
 
 ## Eliminare
 
-La riga in fondo dice quanti gruppi ci sono, quante copie verranno eliminate e quanto spazio si libera. **Elimina le copie segnate…** chiede conferma e le elimina come fa **Canc**: nel cestino, nel cestino della cartella o per sempre, come scelto nelle opzioni (vedi [Eliminare e cestino](delete.md)). **Chiudi** o **Esc** chiudono i risultati; **Tasti**, lì accanto, elenca i tasti della pagina.
+La riga in fondo dice quanti gruppi ci sono, quante copie verranno eliminate e quanto spazio si libera. **Elimina le copie segnate…** chiede conferma e le elimina come fa **Canc**: nel cestino, nel cestino della cartella o per sempre, come scelto nelle opzioni (vedi [Eliminare e cestino](delete.md)). **Chiudi** o **Esc** chiudono i risultati; **Tasti**, lì accanto, elenca i tasti della pagina, in due gruppi (**Copie** e **Altro**).
 
 ## Tasti
 

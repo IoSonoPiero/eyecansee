@@ -12,8 +12,9 @@ use crate::settings::{AfterSave, Graphics, RemoteDelete, Settings, SmoothFilter,
 const PAGE: f32 = 572.0;
 const GAP: f32 = 14.0;
 /// Its height, the column of the tabs' (taller than the longest tab, General, since Diagnostics
-/// came, #189), the same for every tab: changing tab does not resize the window.
-pub(crate) const OPTIONS_HEIGHT: f32 = 357.0;
+/// came, #189), the same for every tab: changing tab does not resize the window. 357 points, a row
+/// more with the PDFs' tab.
+pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + if cfg!(feature = "pdf") { crate::options_tabs::ONE_MORE } else { 0.0 };
 
 impl App {
     /// Every change is saved immediately.
@@ -51,6 +52,8 @@ impl App {
                         OptTab::General => make_default = general_tab(ui, s, i18n, languages),
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
+                        #[cfg(feature = "pdf")]
+                        OptTab::Pdf => crate::pdf_options::tab(ui, s, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -521,23 +524,55 @@ struct Ring {
     ids: Vec<egui::Id>,
 }
 
-/// Where `in_ring` keeps the pass in which an arrow came to a window's control, and that control.
-/// The pass, not the frame: a frame egui runs in two passes (`request_discard`) has one number,
-/// and its second pass, which gets no keys, forgot the arrow of the first (#360).
+/// Where `in_ring` keeps the `Arrowed` of the last arrow on a window's control.
 const ARROWED: &str = "focus-ring-arrow";
 
+/// An arrow on a control of a window of `in_ring`: the pass, the control, the window's layer and
+/// the arrow's way. The pass, not the frame: a frame egui runs in two passes (`request_discard`)
+/// has one number, and its second pass, which gets no keys, forgot the arrow of the first (#360).
+#[derive(Clone, Copy)]
+struct Arrowed {
+    pass: u64,
+    was: egui::Id,
+    layer: egui::LayerId,
+    toward: egui::Vec2,
+}
+
 /// After an arrow on a control of a window of `in_ring`: egui moves the keyboard at the end of the
-/// pass, to the nearest control that way, also to one under the window. Back to the window's
-/// control at the start of the next pass (`App::ui`) and before the keys of the next frame
+/// pass, to the nearest control that way, also to one under the window (`outside`). Back in the
+/// window at the start of the next pass (`App::ui`) and before the keys of the next frame
 /// (`App::raw_input`), before anything under the window is drawn or reads them: the viewer's zoom
 /// slider, drawn before the guide, let go of a keyboard Tab had not given it, and nothing had the
 /// keyboard any more (an arrow in the guide over the viewer, the page scrolled so that the slider
-/// was the nearest control on the right; WK, 6/12).
+/// was the nearest control on the right; WK, 6/12). To the window's nearest control that way
+/// (`nearest`), on the control of before only when there is none: from the first page of the
+/// guide's list over the editor the arrow down went to a button of the tools under it, and
+/// coming back to the same page it moved nothing (#423).
 pub(crate) fn ring_back(ctx: &egui::Context) {
-    let Some((pass, was)) = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(egui::Id::unique(ARROWED))) else { return };
-    if pass + 1 == ctx.cumulative_pass_nr() && ctx.memory(|m| m.focused()).is_some_and(|n| under(ctx, n)) {
-        ctx.memory_mut(|m| m.request_focus(was));
+    let Some(a) = ctx.data(|d| d.get_temp::<Arrowed>(egui::Id::unique(ARROWED))) else { return };
+    if a.pass + 1 != ctx.cumulative_pass_nr() || !ctx.memory(|m| m.focused()).is_some_and(|n| outside(ctx, a.layer, n)) {
+        return;
     }
+    let ids = ctx.data(|d| d.get_temp::<Ring>(a.layer.id.with("focus-ring"))).map(|r| r.ids).unwrap_or_default();
+    let rect = |id| ctx.read_response(id).map(|r| r.rect);
+    let others = ids.into_iter().filter(|id| *id != a.was).filter_map(|id| Some((id, rect(id)?)));
+    let to = rect(a.was).and_then(|from| nearest(from, a.toward, others)).unwrap_or(a.was);
+    ctx.memory_mut(|m| m.request_focus(to));
+}
+
+/// Of the `controls`, the nearest to `from` the way `toward` (a unit vector), as egui chooses it
+/// for an arrow (`Memory::find_widget_in_direction`, egui 0.37): the distance between the centres,
+/// along an axis 0 where the two overlap by half of the shorter, inside 45° of `toward`, divided
+/// by the square of the cosine; on a tie the first.
+fn nearest(from: egui::Rect, toward: egui::Vec2, controls: impl IntoIterator<Item = (egui::Id, egui::Rect)>) -> Option<egui::Id> {
+    let apart = |a: egui::Rangef, b: egui::Rangef| if a.intersection(b).span() >= 0.5 * b.span().min(a.span()) { 0.0 } else { a.center() - b.center() };
+    let score = |r: egui::Rect| {
+        let to = egui::vec2(apart(r.x_range(), from.x_range()), apart(r.y_range(), from.y_range()));
+        let cos = to.normalized().dot(toward);
+        (0.5_f32.sqrt() <= cos).then(|| to.length() / (cos * cos))
+    };
+    let scored = controls.into_iter().filter_map(|(id, r)| Some((score(r)?, id)));
+    scored.fold(None, |best: Option<(f32, egui::Id)>, (s, id)| if best.is_some_and(|(b, _)| b <= s) { best } else { Some((s, id)) }).map(|(_, id)| id)
 }
 
 /// A window that is not modal (New image, Options), drawn by `show` on `layer`: Tab past its last
@@ -551,7 +586,8 @@ pub(crate) fn in_ring<R>(ctx: &egui::Context, layer: egui::LayerId, show: impl F
     // From the events: the harness of the tests gives Shift with the key only.
     let tab = |back: bool| ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Tab, pressed: true, modifiers, .. } if modifiers.shift == back)));
     let (next, back) = (tab(false), tab(true));
-    let arrow = ctx.input(|i| [ArrowDown, ArrowLeft, ArrowRight, ArrowUp].iter().any(|k| i.key_pressed(*k)));
+    let ways = [(ArrowDown, egui::Vec2::DOWN), (ArrowLeft, egui::Vec2::LEFT), (ArrowRight, egui::Vec2::RIGHT), (ArrowUp, egui::Vec2::UP)];
+    let toward = ctx.input(|i| ways.into_iter().find(|(k, _)| i.key_pressed(*k))).map(|(_, way)| way);
     let now = ctx.memory(|m| m.focused());
     // Shift+Tab on the first control goes to the last, as if it were drawn just before it.
     if back && now.is_some() && now == ring.ids.first().copied() && let Some(&last) = ring.ids.last() {
@@ -571,10 +607,10 @@ pub(crate) fn in_ring<R>(ctx: &egui::Context, layer: egui::LayerId, show: impl F
         }
     }
     let now = ctx.memory(|m| m.focused());
-    if let Some(n) = now.filter(|n| arrow && ids.contains(n)) {
+    if let (Some(was), Some(toward)) = (now.filter(|n| ids.contains(n)), toward) {
         // egui moves it at the end of the pass: the next one, right away, brings it back (`ring_back`).
         ctx.request_repaint();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ARROWED), (pass, n)));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ARROWED), Arrowed { pass, was, layer, toward }));
     }
     ctx.data_mut(|d| d.insert_temp(key, Ring { pass, was: now, ids }));
     shown
@@ -585,6 +621,13 @@ fn under(ctx: &egui::Context, id: egui::Id) -> bool {
     ctx.read_response(id).is_some_and(|r| r.layer_id.order == egui::Order::Background)
 }
 
+/// The widget `id` is outside the window on `ring` and not over it: on the page (`under`), but
+/// also on another window or panel of the same order or lower, as the editor's detached tools
+/// under the guide (#423). Not a list opened from the window, which is over it.
+fn outside(ctx: &egui::Context, ring: egui::LayerId, id: egui::Id) -> bool {
+    ctx.read_response(id).is_some_and(|r| r.layer_id != ring && r.layer_id.order <= ring.order)
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::Key;
@@ -592,6 +635,30 @@ mod tests {
     use crate::OptTab;
     use crate::audit_family_1::{Harness, folder, keys_stay_in_window, own_folder};
     use eframe::egui;
+
+    /// #423: the arrow on a control of a window goes to its nearest control that way, as egui
+    /// would without what is under the window: pages in a column (a heading between the first and
+    /// the second), beside them a page of links, the buttons of the tools left over elsewhere.
+    #[test]
+    fn nearest_goes_to_the_next_entry_of_the_window() {
+        use egui::{Id, Rect, Vec2, pos2, vec2};
+        let entry = |y: f32| Rect::from_min_size(pos2(24.0, y), vec2(240.0, 22.0));
+        let entries = [(Id::unique("e0"), entry(120.0)), (Id::unique("e1"), entry(167.0)), (Id::unique("e2"), entry(189.0)), (Id::unique("e3"), entry(211.0))];
+        let link = (Id::unique("e9"), Rect::from_min_size(pos2(320.0, 600.0), vec2(80.0, 18.0)));
+        let ring = |from: usize| entries.iter().copied().filter(move |(id, _)| *id != entries[from].0).chain([link]);
+        let way = |from: usize, toward: Vec2| super::nearest(entries[from].1, toward, ring(from));
+        assert_eq!(way(0, Vec2::DOWN), Some(Id::unique("e1")), "down from the first, over the heading");
+        assert_eq!(way(1, Vec2::DOWN), Some(Id::unique("e2")));
+        assert_eq!(way(2, Vec2::UP), Some(Id::unique("e1")));
+        assert_eq!(way(1, Vec2::UP), Some(Id::unique("e0")));
+        assert_eq!(way(0, Vec2::UP), None, "nothing over the first");
+        assert_eq!(way(3, Vec2::DOWN), Some(Id::unique("e9")), "after the last, the link far down on the right, as egui");
+        assert_eq!(super::nearest(entries[3].1, Vec2::DOWN, entries.iter().copied().filter(|(id, _)| *id != Id::unique("e3"))), None, "nothing under the last");
+        assert_eq!(way(1, Vec2::RIGHT), None, "the link is too far down to be on the right");
+        // Two at the same distance: the first, in the order of the window.
+        let (a, b) = ((Id::unique("e5"), entry(300.0).translate(vec2(-100.0, 0.0))), (Id::unique("e6"), entry(300.0).translate(vec2(100.0, 0.0))));
+        assert_eq!(super::nearest(entry(250.0), Vec2::DOWN, [b, a]), Some(Id::unique("e6")));
+    }
 
     /// Options open on the folder `name`, with nothing focused (a click on its body).
     fn options(name: &str) -> Harness {
@@ -602,7 +669,7 @@ mod tests {
     }
 
     /// #357: the Thumbnails tab, with the copies of the files from phones and servers under the
-    /// thumbnail cache, fits the window (357 points high, for every tab) in both languages, with
+    /// thumbnail cache, and the PDF tab (PST) fit the window (357 points high, for every tab) in both languages, with
     /// either Empty asking: its controls are inside, and the window as large as with General.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -636,6 +703,18 @@ mod tests {
                 assert!(low <= rect.bottom(), "{lang} {asking:?}: a control at {low}, under the window's bottom {}", rect.bottom());
                 assert!(right <= rect.right(), "{lang} {asking:?}: a control up to {right}, past the window's right edge {}", rect.right());
             }
+            // The PDF tab, with its rules (PST).
+            #[cfg(feature = "pdf")]
+            {
+                h.app.purge_confirm = None;
+                h.app.options_tab = OptTab::Pdf;
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                }
+                let (rect, (low, right)) = (window(&h), edges(&h));
+                assert!(rect.height() <= general.height() + 0.5 && rect.width() <= general.width() + 0.5, "{lang} PDF: the window grew to {rect:?}");
+                assert!(low <= rect.bottom() && right <= rect.right(), "{lang} PDF: a control at {low}, {right}, out of {rect:?}");
+            }
         }
     }
 
@@ -655,8 +734,8 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = addons_with(Some(MAGICK_WINDOWS));
-        // And a fifth, the PDF engine, in the test copy on Linux (#396).
-        assert_eq!(addons.len(), if cfg!(all(feature = "pdf", not(windows))) { 5 } else { 4 }, "the four add-ons of Windows");
+        // And a fifth, the PDF engine, in the test copy (#396).
+        assert_eq!(addons.len(), if cfg!(feature = "pdf") { 5 } else { 4 }, "the four add-ons of Windows");
         let last = *addons.last().unwrap();
         for lang in ["en", "it"] {
             h.app.i18n = crate::i18n::I18n::new(lang);
@@ -702,7 +781,7 @@ mod tests {
             return;
         }
         let mut h = Harness::new(&folder("about-warranty", &["a.png"]));
-        for (lang, line, link) in [("en", "It comes with no warranty", "Licenses of the libraries"), ("it", "È distribuito senza alcuna garanzia", "Licenze delle librerie")] {
+        for (lang, line, link) in [("en", "It comes with no warranty", "Licences of the libraries"), ("it", "È distribuito senza alcuna garanzia", "Licenze delle librerie")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             assert!(h.app.i18n.t("about-warranty").starts_with(line), "{lang}");
             assert_eq!(h.app.i18n.t("about-third-party-link"), link, "{lang}");
@@ -749,7 +828,11 @@ mod tests {
         }
         let mut h = options("opt-round");
         // Every page: its first and last controls differ (lists, fields, buttons greyed out).
-        for tab in [OptTab::General, OptTab::Look, OptTab::Viewer, OptTab::Slideshow, OptTab::Video, OptTab::Editor, OptTab::Resize, OptTab::Deleting, OptTab::Thumbnails, OptTab::Diagnostics, OptTab::Addons] {
+        #[allow(unused_mut)]
+        let mut tabs = vec![OptTab::General, OptTab::Look, OptTab::Viewer, OptTab::Slideshow, OptTab::Video, OptTab::Editor, OptTab::Resize, OptTab::Deleting, OptTab::Thumbnails, OptTab::Diagnostics, OptTab::Addons];
+        #[cfg(feature = "pdf")]
+        tabs.push(OptTab::Pdf);
+        for tab in tabs {
             h.app.options_tab = tab;
             h.blur();
             crate::audit_family_1::focus_stays_in_window(&mut h);
@@ -800,7 +883,7 @@ mod tests {
             return;
         }
         let mut h = Harness::new(&folder("srv-tab", &["a.png"]));
-        h.app.server_manager = Some(crate::address::AddressForm::manager());
+        h.app.server_manager = Some(crate::address::AddressForm::manager_on(None));
         h.frame(Vec::new());
         h.blur();
         h.frame(Vec::new());
@@ -985,6 +1068,7 @@ mod tests {
     #[test]
     fn empty_questions_say_gb() {
         for (lang, size) in [("en", "2.0 GB"), ("it", "2,0 GB")] {
+            let size = size.replace(' ', &crate::human::NBSP.to_string());
             let i18n = crate::i18n::I18n::new(lang);
             let said = crate::human::size(&i18n, 2 << 30);
             assert_eq!(said, size);

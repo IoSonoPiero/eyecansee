@@ -71,7 +71,7 @@ fn now() -> i64 {
 fn as_kept(file: &Path) -> PathBuf {
     let (Some(dir), Some(own)) = (file.parent(), file.file_name()) else { return file.to_path_buf() };
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    PathBuf::from(crate::source::shown_path(&dir.to_string_lossy())).join(own)
+    PathBuf::from(&*crate::source::shown_path(&dir.to_string_lossy())).join(own)
 }
 
 /// The file (or link) `file` sent `how`: to the system trash, or to the `.EyeCanSee-trash` of its
@@ -119,7 +119,7 @@ impl Trash {
             let (was, place) = (i.original_path(), place.to_string_lossy());
             let was = was.to_string_lossy();
             let was = crate::source::shown_path(&was);
-            if cfg!(windows) { was.to_lowercase() == place.to_lowercase() } else { Path::new(was) == Path::new(&*place) }
+            if cfg!(windows) { was.to_lowercase() == place.to_lowercase() } else { Path::new(&*was) == Path::new(&*place) }
         };
         // A size the trash cannot tell does not count against it.
         let same_size = |i: &::trash::TrashItem| !matches!(::trash::os_limited::metadata(i).map(|m| m.size), Ok(::trash::TrashItemSize::Bytes(s)) if s != *size);

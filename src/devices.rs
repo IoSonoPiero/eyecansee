@@ -144,10 +144,21 @@ pub fn mount(block: String, tx: Sender<Msg>, ctx: Context) {
         };
         // Mounted meanwhile by the desktop (a disk just plugged in, clicked while still dimmed):
         // it is open all the same (2026-10-27).
-        let r = r.or_else(|e| already_mounted(&e).ok_or(e));
+        let r = r.or_else(|e| already_mounted(&e).ok_or(e)).map_err(not_allowed);
         let _ = tx.send(Msg::Mounted(r));
         ctx.request_repaint();
     });
+}
+
+/// UDisks2's refusal for want of the password ("NotAuthorizedDismissed": the system's dialog
+/// closed) said in the user's language (`fault::said`), its raw text to the log; any other error
+/// as it is.
+fn not_allowed(error: String) -> String {
+    if !error.contains("org.freedesktop.UDisks2.Error.NotAuthorized") {
+        return error;
+    }
+    log!("mount refused: {error}");
+    crate::fault::said("mount-not-allowed", "")
 }
 
 /// The mount point in UDisks2's "already mounted" error.
@@ -226,16 +237,22 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
 /// Does the drive of this path have a Recycle Bin? On Windows only fixed disks do: on USB sticks,
 /// cards and network drives "to the Recycle Bin" deletes for good, without a word (the `trash`
 /// crate asks with `FOF_NO_UI`, which also hides Windows' warning; NTFS stick, 2026-10-25).
+/// Through a link or a junction on a disk of this computer, where the path really is
+/// (`win_root::real_root_here`): `C:\NAS`, a link to a share, has none (Dischi 2 of 9/12).
 #[cfg(windows)]
 pub fn has_recycle_bin(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    const DRIVE_FIXED: u32 = 3;
     // "D:\" for D:\Photos\a.jpg, "\\server\share\" for a network path.
-    let Some(root) = path.ancestors().last() else { return false };
-    let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated wide string that outlives the call.
-    unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_FIXED }
+    let kind = match crate::win_root::real_root_here(path) {
+        // A share never has one: not asked, it may not answer.
+        Some((root, _, _)) if unc_root(&root) => return false,
+        Some((root, _, kind)) => kind.unwrap_or_else(|| crate::win_root::drive_kind(root.encode_utf16().collect())),
+        None => match path.ancestors().last() {
+            Some(root) => crate::win_root::drive_kind(root.as_os_str().encode_wide().collect()),
+            None => return false,
+        },
+    };
+    kind == crate::win_root::DRIVE_FIXED
 }
 
 #[cfg(not(windows))]
@@ -275,36 +292,172 @@ fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
 /// Through links, where it really is (a folder `~/NAS` that leads to `/mnt/nas`).
 #[cfg(not(windows))]
 pub fn on_network(path: &Path) -> bool {
-    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_in(&m, &real.to_string_lossy()))
+    // Not even looked up: through gvfs every step on a phone can take seconds (FATTI).
+    if gvfs_device(&path.to_string_lossy()) {
+        return false;
+    }
+    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
+}
+
+/// `on_network` asked from the window: on Linux the same (it reads only the mount table and the
+/// links of this computer, never the share).
+#[cfg(not(windows))]
+pub fn on_network_now(path: &Path) -> bool {
+    on_network(path)
+}
+
+/// Whether `path` leads to a share of the network, by the mount table `mounts` (`lead`).
+/// `canonicalize` walked the share too, and on one that did not answer failed (the folder lost
+/// its timed reading) or waited, the window still (D6 of 9/12).
+#[cfg_attr(windows, allow(dead_code))]
+fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> bool {
+    let full = lead(mounts, path, read_link);
+    let full = full.to_string_lossy();
+    !gvfs_device(&full) && mount_kind(mounts, &full).is_some_and(network_kind)
+}
+
+/// The folder `path` of this computer where it really is (`~/NAS/Films` → `/mnt/nas-prova/Films`),
+/// as `lead` finds it in the mount table of now. For a drag (#429): a link to a share is the share.
+pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    lead(&mounts, path, |p| std::fs::read_link(p).ok())
+}
+
+/// Where `path` leads: its items followed one at a time, a link read (`read_link`) only on a file
+/// system of this computer, by the mount table `mounts`; from the first item on a share of the
+/// network (gvfs too), or an automount, the rest as written, without touching it: a share that does not answer
+/// would wait, and through gvfs every step on a phone can take seconds (FATTI).
+fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let mut todo: Vec<PathBuf> = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().rev().map(|c| PathBuf::from(c.as_os_str())).collect();
+    let mut real = PathBuf::from("/");
+    // As the kernel, which gives up after 40 links.
+    let mut links = 0;
+    while let Some(item) = todo.pop() {
+        match item.components().next() {
+            Some(Component::RootDir) => real = PathBuf::from("/"),
+            Some(Component::ParentDir) => _ = real.pop(),
+            Some(Component::Normal(name)) => {
+                let next = real.join(name);
+                // An automount not mounted yet (autofs) neither: looking inside mounts it.
+                if mount_kind(mounts, &next.to_string_lossy()).is_some_and(|k| network_kind(k) || k == "autofs") {
+                    return todo.iter().rev().fold(next, |p, rest| p.join(rest));
+                }
+                match read_link(&next).filter(|_| links < 40) {
+                    Some(target) => {
+                        links += 1;
+                        todo.extend(target.components().rev().map(|c| PathBuf::from(c.as_os_str())));
+                    }
+                    None => real = next,
+                }
+            }
+            _ => {}
+        }
+    }
+    real
 }
 
 /// Windows: a network drive, mapped to a letter or a path `\\server\share` (`GetDriveTypeW`, as
-/// `has_recycle_bin`).
+/// `has_recycle_bin`), also one switched off (`remote_root`).
+/// Through a link or a junction on a disk of this computer, where the path really is
+/// (`win_root::real_root_here`, as Linux does with `canonicalize`): `C:\NAS\Film`, with `C:\NAS` a link to
+/// `\\nas\foto`, is on the network (Dischi 2 of 9/12).
 #[cfg(windows)]
 pub fn on_network(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    const DRIVE_REMOTE: u32 = 4;
-    let Some(root) = path.ancestors().last() else { return false };
-    let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated wide string that outlives the call.
-    unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_REMOTE }
+    let (root, kind) = match crate::win_root::real_root_here(path) {
+        // Reached through a link: a share, not asked (it may not answer).
+        Some((root, true, _)) if unc_root(&root) => return true,
+        Some((root, _, kind)) => (root, kind),
+        None => match path.ancestors().last() {
+            Some(root) => (root.to_string_lossy().into_owned(), None),
+            None => return false,
+        },
+    };
+    let kind = kind.unwrap_or_else(|| crate::win_root::drive_kind(root.encode_utf16().collect()));
+    let mut known = NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let remote = remote_root(&root, kind, &mut known);
+    if remote && kind == DRIVE_NO_ROOT_DIR {
+        log!("{root:?} not reached: still a share of the network");
+    }
+    remote
 }
 
-// On Windows only its test uses it.
-#[cfg_attr(windows, allow(dead_code))]
+/// `on_network` asked from the window, without asking Windows: `GetDriveTypeW` opens the root, and
+/// on a share that does not answer waits as long as it (audit of 9/12, item 1). A root
+/// `\\server\share\` is of the network; a drive letter as `on_network` last found it, asked when
+/// its place was opened (`opening::start`). Through the links on a disk of this computer found
+/// then, where the path really is (`win_root::network_here_now`): a folder entered from the grid
+/// through `C:\NAS`, a link to a share, is on the network (Dischi 2 of 9/12).
+#[cfg(windows)]
+pub fn on_network_now(path: &Path) -> bool {
+    let known = |root: &str| NETWORK_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&root.to_ascii_lowercase());
+    crate::win_root::network_here_now(path, known).unwrap_or_else(|| {
+        let Some(root) = path.ancestors().last() else { return false };
+        let root = root.to_string_lossy();
+        unc_root(&root) || known(&root)
+    })
+}
+
+/// The roots of paths (`Z:\`, `\\server\share\`) found on the network in this run (`remote_root`).
+#[cfg(windows)]
+static NETWORK_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// `GetDriveTypeW`: a root that is not there, a drive of the network.
+#[cfg_attr(not(windows), allow(dead_code))]
+const DRIVE_NO_ROOT_DIR: u32 = 1;
+#[cfg_attr(not(windows), allow(dead_code))]
+const DRIVE_REMOTE: u32 = 4;
+
+/// Whether the root `root` of a path (`Z:\`, `\\server\share\`) is on the network, `GetDriveTypeW`
+/// giving `kind`; `known`: the roots found on the network before, in this run. A share switched
+/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (winvm, 9/12): a root
+/// `\\server\share\` is of the network all the same, a letter if it was before, so that its
+/// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
+/// given to another disk is forgotten.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn remote_root(root: &str, kind: u32, known: &mut std::collections::BTreeSet<String>) -> bool {
+    let key = root.to_ascii_lowercase();
+    match kind {
+        DRIVE_REMOTE => {
+            known.insert(key);
+            true
+        }
+        DRIVE_NO_ROOT_DIR => unc_root(root) || known.contains(&key),
+        _ => {
+            known.remove(&key);
+            false
+        }
+    }
+}
+
+/// A root `\\server\share\` (also `\\?\UNC\server\share\`), not a disk's `\\?\C:\` nor a device's `\\.\`;
+/// also a whole path under it (`source::paths::missing`).
+pub(crate) fn unc_root(root: &str) -> bool {
+    let verbatim_unc = root.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(r"\\?\UNC\"));
+    verbatim_unc || (root.starts_with(r"\\") && !root.starts_with(r"\\?\") && !root.starts_with(r"\\.\"))
+}
+
+// Its test only: a path already real (`network_through` follows the links).
+#[cfg(test)]
 fn network_in(mounts: &str, path: &str) -> bool {
-    let network = |kind: &str| {
-        matches!(kind, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "ncpfs" | "afs" | "ceph" | "glusterfs" | "9p" | "davfs")
-            || kind.strip_prefix("fuse.").is_some_and(|f| matches!(f, "sshfs" | "rclone" | "s3fs" | "curlftpfs" | "glusterfs" | "davfs2" | "gvfsd-fuse"))
-    };
-    let device = path.contains("/gvfs/mtp:") || path.contains("/gvfs/gphoto2:");
-    !device && mount_kind(mounts, path).is_some_and(network)
+    !gvfs_device(path) && mount_kind(mounts, path).is_some_and(network_kind)
+}
+
+/// A phone or a camera through gvfs: only this computer writes there.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn gvfs_device(path: &str) -> bool {
+    // All of them, iPhones (afc) too: one was taken for a share of the network (D8 of 9/12).
+    PHONE_SCHEMES.iter().any(|scheme| path.contains(&format!("/gvfs/{scheme}:")))
+}
+
+/// A file system of the network, as /proc/self/mounts names it (also gvfs' own, `fuse.gvfsd-fuse`).
+pub(crate) fn network_kind(kind: &str) -> bool {
+    matches!(kind, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "ncpfs" | "afs" | "ceph" | "glusterfs" | "9p" | "davfs")
+        || kind.strip_prefix("fuse.").is_some_and(|f| matches!(f, "sshfs" | "rclone" | "s3fs" | "curlftpfs" | "glusterfs" | "davfs2" | "gvfsd-fuse"))
 }
 
 /// /proc/self/mounts writes spaces and the like in octal: "Sea\040photos" → "Sea photos".
-fn unescape_mount(s: &str) -> String {
+pub(crate) fn unescape_mount(s: &str) -> String {
     let mut out = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;
@@ -608,6 +761,25 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 mod tests {
     use super::*;
 
+    /// Winvm, 9/12: with the share switched off, or the network drive Z: disconnected,
+    /// `GetDriveTypeW` gives DRIVE_NO_ROOT_DIR (1), not DRIVE_REMOTE (4): its folder, opened or
+    /// read again with F5 then, was not taken for one of the network, had no timed reading and
+    /// never came back by itself. A root `\\server\share\` is of the network all the same, a
+    /// letter if it was before in this run; a letter given to another disk forgets it.
+    #[test]
+    fn a_share_switched_off_stays_on_the_network() {
+        let mut known = std::collections::BTreeSet::new();
+        let mut remote = |root: &str, kind: u32| remote_root(root, kind, &mut known);
+        assert!(remote(r"\\nas\Media\", DRIVE_REMOTE) && remote(r"Z:\", DRIVE_REMOTE), "a share, a network drive");
+        assert!(remote(r"\\nas\Media\", DRIVE_NO_ROOT_DIR), "a share switched off");
+        assert!(remote(r"\\?\UNC\other\Photos\", DRIVE_NO_ROOT_DIR), "a share switched off, never seen before");
+        assert!(remote(r"z:\", DRIVE_NO_ROOT_DIR), "the network drive disconnected");
+        assert!(!remote(r"Y:\", DRIVE_NO_ROOT_DIR), "a letter never seen on the network");
+        assert!(!remote(r"\\?\C:\", DRIVE_NO_ROOT_DIR) && !remote(r"\\.\X:\", DRIVE_NO_ROOT_DIR), "a disk, a device");
+        assert!(!remote(r"C:\", 3) && !remote(r"Z:\", 3), "a disk of this computer, also on a letter once of the network");
+        assert!(!remote(r"Z:\", DRIVE_NO_ROOT_DIR), "the letter given to a disk still taken for the network");
+    }
+
     /// #303 (d): every mmcblk was an external disk, also the eMMC inside a laptop, so its system
     /// partitions showed among the disks to unplug. Only a card is external; the kind comes from
     /// the driver (`device/type`), here in a folder made as /sys/class/block.
@@ -727,6 +899,17 @@ mod tests {
         assert_eq!(already_mounted("Error mounting /dev/sdb1: not authorized"), None);
     }
 
+    /// The password dialog of the system closed: said in the user's language (Fable, 7/12), not
+    /// UDisks2's English; another error as it is.
+    #[test]
+    fn mount_not_allowed_said() {
+        let e = "Error mounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedDismissed: Not authorized to perform operation";
+        assert_eq!(not_allowed(e.into()), crate::fault::said("mount-not-allowed", ""));
+        assert_eq!(not_allowed("Error mounting /dev/sdb1: wrong fs type".into()), "Error mounting /dev/sdb1: wrong fs type");
+        let it = crate::i18n::I18n::new("it");
+        assert_eq!(it.told_in("error-mount", &not_allowed(e.into())), "Impossibile aprire il disco.\n(il sistema non ha dato il permesso)");
+    }
+
     #[test]
     fn names() {
         let name = |e| gvfs_name(e, &[]).map(|(n, s)| (n, s.unwrap_or_default()));
@@ -745,11 +928,44 @@ mod tests {
         for path in ["/mnt/nas/a.jpg", "/mnt/nfs/b/c.jpg", "/home/u/box/a.jpg", "/run/user/1000/gvfs/smb-share:server=nas,share=photos/a.jpg"] {
             assert!(network_in(mounts, path), "{path}");
         }
-        for path in ["/home/u/a.jpg", "/mnt/nas/usb/a.jpg", "/mnt/nasty/a.jpg", "/run/user/1000/gvfs/mtp:host=Phone_X/DCIM/a.jpg"] {
+        // An iPhone through gvfs (afc) is a phone too, never a share (D8 of 9/12).
+        for path in ["/home/u/a.jpg", "/mnt/nas/usb/a.jpg", "/mnt/nasty/a.jpg", "/run/user/1000/gvfs/mtp:host=Phone_X/DCIM/a.jpg", "/run/user/1000/gvfs/afc:host=00008030-001/DCIM/a.jpg"] {
             assert!(!network_in(mounts, path), "{path}");
         }
         assert_eq!(unescape_mount("/mnt/Linux"), "/mnt/Linux");
         assert_eq!(unescape_udev("MY\\x20DISK\\x2020\\x2f07"), "MY DISK 20/07");
+    }
+
+    /// D6 (9/12): a share reached through a link of this computer (`~/NAS` → `/mnt/nas-prova`)
+    /// is of the network also when the share does not answer: `canonicalize` failed there (or
+    /// waited, the window still), and the folder lost its timed reading. The link is read on this
+    /// computer; the share itself is never touched (here it is not even there).
+    #[test]
+    #[cfg(not(windows))]
+    fn a_share_through_a_link_without_touching_it() {
+        let dir = std::env::temp_dir().join(format!("ecs-d6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let share = dir.join("mnt/nas-prova");
+        std::os::unix::fs::symlink(&share, dir.join("home/NAS")).unwrap();
+        std::os::unix::fs::symlink("../mnt/nas-prova/foto", dir.join("home/Foto")).unwrap();
+        // An automount of the share not mounted yet: not looked inside (that would mount it).
+        let auto = dir.join("auto/nas-prova");
+        std::os::unix::fs::symlink(&auto, dir.join("home/Auto")).unwrap();
+        let mounts = format!("/dev/nvme0n1p3 / btrfs rw 0 0\n//nas-prova/foto {} cifs rw 0 0\nsystemd-1 {} autofs rw 0 0\n", share.display(), auto.display());
+        let touched = std::cell::RefCell::new(Vec::new());
+        let read_link = |p: &Path| {
+            touched.borrow_mut().push(p.to_path_buf());
+            std::fs::read_link(p).ok()
+        };
+        for p in ["home/NAS/", "home/NAS/2026/a.jpg", "home/Foto", "home/./x/../NAS/2026", "mnt/nas-prova"] {
+            assert!(network_through(&mounts, &dir.join(p), read_link), "{p}");
+        }
+        assert!(!network_through(&mounts, &dir.join("home"), read_link));
+        assert!(!network_through(&mounts, &dir.join("mnt/nas-prova-2/a.jpg"), read_link));
+        assert!(!network_through(&mounts, &dir.join("home/Auto/2026"), read_link), "an automount not mounted yet");
+        assert!(touched.borrow().iter().all(|p| !p.starts_with(&share) && !p.starts_with(&auto)), "the share touched: {:?}", touched.borrow());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

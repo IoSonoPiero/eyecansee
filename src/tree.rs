@@ -10,6 +10,7 @@ use crate::browser::{context_menu, focus_frame, selection_fill};
 use crate::devices::Device;
 use crate::drag::To;
 use crate::icons::{self, Icon};
+use crate::network::Share;
 use crate::App;
 use crate::source;
 
@@ -21,6 +22,8 @@ pub(crate) enum Focus {
     Bookmarks(usize),
     /// Device highlighted in the Devices block (Enter opens it).
     Devices(usize),
+    /// Row highlighted in the Network block (Enter opens it, #429; `network_panel`).
+    Network(usize),
     Tree,
 }
 
@@ -70,7 +73,8 @@ impl App {
     /// External devices (if any) above the source's tree. The titles of the two blocks stay
     /// still: each block has its own scroll area.
     pub(crate) fn tree(&mut self, ui: &mut Ui) {
-        // A click on a bookmark or a device then corrects it to `Focus::Bookmarks` or `Focus::Devices`.
+        // A click on a bookmark, a device or a network folder then corrects it to `Focus::Bookmarks`,
+        // `Focus::Devices` or `Focus::Network`.
         if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
             self.focus = Focus::Tree;
         }
@@ -84,6 +88,7 @@ impl App {
             Focus::Tree => self.tree_keys(ui.ctx()),
             Focus::Bookmarks(i) => self.bookmark_panel_keys(ui.ctx(), i),
             Focus::Devices(i) => self.devices_keys(ui.ctx(), i),
+            Focus::Network(i) => self.network_keys(ui.ctx(), i),
             Focus::Grid => {}
         }
     }
@@ -247,7 +252,7 @@ impl App {
                     close = Some((here, s.clone()));
                 }
                 if ui.button(self.i18n.t("srv-edit")).clicked() {
-                    edit = Some(i);
+                    edit = Some(s.clone());
                 }
             });
         }
@@ -272,10 +277,9 @@ impl App {
                 self.rt.spawn(crate::sftp::disconnect(s.host, s.port, s.user));
             }
         }
-        if let Some(i) = edit {
-            let mut f = crate::address::AddressForm::manager();
-            f.choose(Some(i));
-            self.server_manager = Some(f);
+        // The server itself, not its place: another window may have changed the file (audit 8/12 T8.5).
+        if let Some(s) = edit {
+            self.open_server_manager(Some(s), |_| {});
         }
         tree
     }
@@ -298,7 +302,7 @@ impl App {
     }
 
     /// `folder_line`, where a drag can drop too (#362). Returns whether it was clicked.
-    fn drop_line(&mut self, ui: &mut Ui, shown: &str, address: &str) -> bool {
+    pub(crate) fn drop_line(&mut self, ui: &mut Ui, shown: &str, address: &str) -> bool {
         let r = folder_line(ui, shown, address);
         self.drop_zone(ui, r.rect, To::Address(address.to_string()), shown);
         r.clicked()
@@ -320,7 +324,7 @@ impl App {
         self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
         let mut go = r.clicked().then_some(home.clone());
         // The folders of this computer last open, to go back there.
-        for d in computer_folders(&self.last_dirs, &self.devices, &home) {
+        for d in computer_folders(&self.last_dirs, &self.devices, &self.network, &home) {
             if self.drop_leaf(ui, Icon::Folder, &shown(&d), &d) {
                 go = Some(d);
             }
@@ -360,6 +364,7 @@ impl App {
             });
             ui.separator();
         }
+        self.network_block(ui);
         // The arrows go through the folders of the open server too (under its name), and Tab into
         // the tree finds the open one among them (`tab_to_tree`).
         self.tree_split = self.tree_rows.len();
@@ -380,14 +385,21 @@ impl App {
             ui.separator();
         }
         // The current folder is shown open in one block only: if it is inside a device,
-        // the main tree does not open all the way to /run/user/…
+        // the main tree does not open all the way to /run/user/…, nor into a share of the
+        // Network block, whose row shows it open (ALBT).
         let in_device = local
-            && self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')));
+            && (self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')))
+                || crate::network::mount_holding(&self.network, &self.dir).is_some());
         let base = self.base.clone();
         if !base.contains("://") {
             block_title(ui, &self.i18n.t("this-computer"));
         }
-        ScrollArea::both().id_salt("tree").auto_shrink(false).show(ui, |ui| {
+        self.tree_scroll.tops.clear();
+        let out = ScrollArea::both().id_salt("tree").auto_shrink(false).show(ui, |ui| {
+            let origin = ui.max_rect().min;
+            if let Some(at) = self.tree_scroll.next.take() {
+                ui.scroll_to_rect(Rect::from_min_size(origin + at, egui::Vec2::splat(1.0)), Some(egui::Align::Min));
+            }
             self.drag_scroll(ui);
             // Tree of the open source; the other internal drives open with a click.
             if !internal.iter().any(|d| d.path == base) {
@@ -402,7 +414,24 @@ impl App {
                     self.open_source(&ctx, &d.path);
                 }
             }
+            origin
         });
+        self.tree_scroll_to_open(ui.ctx(), &out);
+    }
+
+    /// The folder open drawn in the "This computer" tree to be shown (`tree_node`): the tree
+    /// scrolls in the next frame to have it in the middle, as far as it can, and stops on the top
+    /// of a row, so that the first row shown is whole (Piero, 9/12). `out`: the tree's area, its
+    /// rows starting at `out.inner`.
+    fn tree_scroll_to_open(&mut self, ctx: &egui::Context, out: &egui::scroll_area::ScrollAreaOutput<egui::Pos2>) {
+        let Some(row) = self.tree_scroll.reveal.take() else { return };
+        let (origin, view) = (out.inner, out.inner_rect.size());
+        let max = out.content_size - view;
+        let tops: Vec<f32> = self.tree_scroll.tops.iter().map(|t| t - origin.y).collect();
+        let x = (row.center().x - origin.x - view.x / 2.0).clamp(0.0, max.x.max(0.0));
+        let y = whole_rows(row.center().y - origin.y - view.y / 2.0, &tops, max.y);
+        self.tree_scroll.next = Some(egui::vec2(x, y));
+        ctx.request_repaint();
     }
 
     /// One device of the Devices block: a tree node when it is open or, with this computer
@@ -494,6 +523,9 @@ impl App {
         }
         let mut clicked = false;
         let mut rect = Rect::NOTHING;
+        if salt == "tree" {
+            self.tree_scroll.tops.push(ui.cursor().top());
+        }
         let header = state.show_header(ui, |ui| {
             // In the part receiving the keyboard: solid blue with white text; elsewhere faint.
             if self.focus == Focus::Tree {
@@ -507,7 +539,12 @@ impl App {
             #[cfg(test)]
             DRAWN.with(|d| d.borrow_mut().push((dir.clone(), rect, response.id)));
             if reveal && selected {
-                response.scroll_to_me(Some(egui::Align::Center));
+                // "This computer" on whole rows (`tree_scroll_to_open`); the other blocks as egui does.
+                if salt == "tree" {
+                    self.tree_scroll.reveal = Some(rect);
+                } else {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
                 self.reveal = false;
             }
             if response.clicked() {
@@ -539,7 +576,8 @@ impl App {
         match self.listings.get(dir) {
             Some(Ok(listing)) => {
                 let mut size = None;
-                for child in rows_under(&listing.dirs, dir, &self.dir) {
+                let by_date = self.settings.sort_by == crate::settings::SortBy::Date;
+                for child in rows_under(&listing.dirs, dir, &self.dir, by_date) {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
                     if self.base == "/" && crate::shots::tree_hides(dir, &child) {
@@ -552,6 +590,9 @@ impl App {
                         && closed
                         && !near_view(ui, pitch)
                     {
+                        if salt == "tree" {
+                            self.tree_scroll.tops.push(ui.cursor().top());
+                        }
                         self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
                         continue;
                     }
@@ -629,6 +670,25 @@ fn inside(dir: &str, root: &str) -> bool {
     }
 }
 
+/// The "This computer" tree scrolling by itself to the folder open (`tree_scroll_to_open`).
+#[derive(Default)]
+pub(crate) struct TreeScroll {
+    /// The tops of its rows drawn in this frame, on the screen.
+    tops: Vec<f32>,
+    /// The row of the folder open, drawn in this frame, to be shown.
+    reveal: Option<Rect>,
+    /// Where to scroll it in the next frame, from the top left of its rows.
+    next: Option<egui::Vec2>,
+}
+
+/// How far the tree scrolls down by itself to show a row (`wanted`, from the top of its rows): up
+/// to the top of the row there (one of `tops`, from the top of the rows), so that the first row
+/// shown is whole (Piero, 9/12); never beyond `max`, the most it can scroll.
+fn whole_rows(wanted: f32, tops: &[f32], max: f32) -> f32 {
+    let wanted = wanted.clamp(0.0, max.max(0.0));
+    tops.iter().copied().filter(|t| *t <= wanted + 0.5).fold(0.0, f32::max)
+}
+
 /// Whether the folder `dir` of this computer is on one of the external disks among `devices` (a
 /// USB stick): it is shown under the disk, not under "This computer" (#314), also on Windows
 /// (WD: "E:\prova-377/" was under both).
@@ -638,9 +698,13 @@ fn on_external_disk(devices: &[Device], dir: &str) -> bool {
 
 /// The folders of this computer last open (`last_dirs`), for "This computer" to go back there,
 /// in natural order: not those of a phone or a server, nor those on an external disk among
-/// `devices`, nor the `home` folder again.
-fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], home: &str) -> Vec<String> {
-    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
+/// `devices`, nor those of a share of the network (one of `shares`, or `\\server\share\`: under
+/// its row of the Network block, Piero 9/12), nor the `home` folder again.
+fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], shares: &[Share], home: &str) -> Vec<String> {
+    // Also a folder of a share kept as the computer's: opened before the shares were known (at
+    // the start, in a share).
+    let network = |base: &str, d: &str| shares.iter().any(|s| s.path == base) || crate::network::share_of(base).is_some() || crate::network::mount_holding(shares, d).is_some();
+    let mut last: Vec<&String> = last_dirs.iter().filter(|(base, d)| !base.contains("://") && !network(base, d) && !on_external_disk(devices, d)).map(|(_, d)| d).collect();
     last.sort_by(|a, b| source::natural(a, b));
     last.into_iter().filter(|d| !shown(d).eq_ignore_ascii_case(&shown(home))).cloned().collect()
 }
@@ -668,8 +732,14 @@ fn next_on_path(dir: &str, open: &str) -> String {
 /// ".cache/": the way down to the folder in use shows as through any other, AN). Not a folder
 /// listed in other capitals (an address typed on Windows). The trash of a folder, which the listing
 /// leaves out too, is a row only while it is open (Q59), named as the trash (`tree_body`).
-fn rows_under(dirs: &[String], dir: &str, open: &str) -> Vec<String> {
+/// `by_date`: `dirs` in the grid's order by date, put back by name here.
+fn rows_under(dirs: &[String], dir: &str, open: &str, by_date: bool) -> Vec<String> {
     let mut rows = dirs.to_vec();
+    // The tree keeps its folders by name, also while the grid has them by date (Piero, 7/12:
+    // the sorting is the grid's).
+    if by_date {
+        rows.sort_by(|a, b| source::natural(a, b));
+    }
     let inside = open.len() > dir.len() && open.starts_with(dir);
     // Name against name: whole paths would go through the folder they share at every one listed.
     let listed = |name: &str| dirs.iter().any(|d| d.strip_prefix(dir).is_some_and(|n| source::same_name(n, name)));
@@ -688,6 +758,53 @@ mod tests {
 
     use super::{DRAWN, Focus};
     use crate::devices::Device;
+    use crate::network::Share;
+
+    /// #130: Edit… of a saved server in the panel, after another window changed the master
+    /// password: the password asked first, not the server manager on an empty list.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn edit_after_a_master_password_changed_elsewhere() {
+        use crate::audit_family_1::own_folder;
+        if own_folder("tree::tests::edit_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = crate::server_manager::changed_elsewhere("tree-elsewhere");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &crate::audit_family_1::Harness, text: &str| h.painted.iter().find(|(s, _)| s == text).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{text:?} not painted"));
+        let row = at(&h, "Home NAS");
+        h.click_with(row, egui::PointerButton::Secondary);
+        let edit = at(&h, &h.app.i18n.t("srv-edit"));
+        h.click(edit);
+        crate::server_manager::password_asked(&h);
+    }
+
+    /// Audit 8/12 T8.5 (b): another window added a server at the top of the file, this panel still
+    /// shows the old list: Edit… of a row opens the server manager on that server, not on the one
+    /// now in its place in the file.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn edit_opens_its_own_server() {
+        use crate::audit_family_1::own_folder;
+        if own_folder("tree::tests::edit_opens_its_own_server") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("tree-edit-own", &["a.jpg"]));
+        let server = |name: &str| crate::servers::Saved { name: name.into(), scheme: "ftp".into(), host: format!("{}.invalid", name.to_lowercase()), ..Default::default() };
+        let (first, second, added) = (server("First"), server("Second"), server("Added"));
+        h.app.saved_servers = vec![first.clone(), second.clone()];
+        crate::servers::save(&[added, first, second]).unwrap();
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &crate::audit_family_1::Harness, text: &str| h.painted.iter().find(|(s, _)| s == text).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{text:?} not painted"));
+        let row = at(&h, "Second");
+        h.click_with(row, egui::PointerButton::Secondary);
+        let edit = at(&h, &h.app.i18n.t("srv-edit"));
+        h.click(edit);
+        let f = h.app.server_manager.as_ref().expect("the server manager not open");
+        assert_eq!(f.chosen.and_then(|i| f.servers.get(i)).map(|s| s.name.as_str()), Some("Second"), "another server chosen");
+    }
 
     fn disk(path: &str, internal: bool) -> Device {
         Device { name: "Stick".into(), path: path.into(), phone: false, serial: None, block: None, internal }
@@ -701,16 +818,115 @@ mod tests {
         // As stored on Windows: the source's base ("E:\") and the folder ("prova-377/").
         let last = HashMap::from([at("E:\\", "E:\\prova-377/"), at("C:\\", "C:\\prova-377/Foto/")]);
         let devices = [disk("E:\\", false), disk("C:\\", true)];
-        assert_eq!(super::computer_folders(&last, &devices, "C:\\Users\\me"), ["C:\\prova-377/Foto/"]);
+        assert_eq!(super::computer_folders(&last, &devices, &[], "C:\\Users\\me"), ["C:\\prova-377/Foto/"]);
         // Linux: the stick's mount point.
         let last = HashMap::from([at("/run/media/me/STICK/", "/run/media/me/STICK/DCIM/"), at("/", "/home/me/Pictures/")]);
         let devices = [disk("/run/media/me/STICK/", false)];
-        assert_eq!(super::computer_folders(&last, &devices, "/home/me"), ["/home/me/Pictures/"]);
+        assert_eq!(super::computer_folders(&last, &devices, &[], "/home/me"), ["/home/me/Pictures/"]);
         // Unplugged, or never a device: under "This computer".
-        assert_eq!(super::computer_folders(&last, &[], "/home/me").len(), 2);
+        assert_eq!(super::computer_folders(&last, &[], &[], "/home/me").len(), 2);
         // An unmounted partition has no path: it holds nothing.
         let unmounted = Device { block: Some("/dev/sdb1".into()), ..disk("", false) };
-        assert_eq!(super::computer_folders(&last, &[unmounted], "/home/me").len(), 2);
+        assert_eq!(super::computer_folders(&last, &[unmounted], &[], "/home/me").len(), 2);
+    }
+
+    /// The offset of the tree scrolled by itself: up to the top of a row, within what it can scroll.
+    #[test]
+    fn whole_rows_only() {
+        let tops = [0.0, 23.0, 46.0, 69.0, 92.0];
+        assert_eq!(super::whole_rows(30.5, &tops, 200.0), 23.0);
+        assert_eq!(super::whole_rows(46.2, &tops, 200.0), 46.0);
+        assert_eq!(super::whole_rows(-12.0, &tops, 200.0), 0.0, "above the first row");
+        assert_eq!(super::whole_rows(80.0, &tops, 50.0), 46.0, "beyond what it can scroll");
+        assert_eq!(super::whole_rows(80.0, &tops, -10.0), 0.0, "the tree all in sight");
+    }
+
+    /// Piero, 9/12: the tree scrolled by itself to the folder open stops on whole rows, its first
+    /// row shown never cut at the top (the side panel's picture had "/" half shown). Several
+    /// heights of the window, as the room of the tree changes with the blocks above it; the user's
+    /// own scrolling is not changed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_tree_scrolls_by_itself_to_whole_rows() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::the_tree_scrolls_by_itself_to_whole_rows") {
+            return;
+        }
+        const N: usize = 40;
+        let root = folder("tree-whole", &["a.png"]);
+        for i in 0..N {
+            std::fs::create_dir(root.join(format!("d{i:02}"))).unwrap();
+        }
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > N, "the subfolders rows of the tree");
+        for (k, height) in [600.0, 609.0, 618.0, 627.0, 636.0, 645.0].into_iter().enumerate() {
+            h.size = egui::vec2(1280.0, height);
+            let name = format!("d{:02}", 20 + k);
+            h.app.set_dir(format!("{here}{name}/"));
+            h.until(|app| !app.reveal, "the folder open shown in the tree");
+            // The scrolling may glide (egui's animation): its end.
+            for _ in 0..90 {
+                h.frame(Vec::new());
+            }
+            h.keep_painted = true;
+            h.frame(Vec::new());
+            let painted: Vec<(&String, &Rect, &Rect)> = h.painted.iter().zip(&h.painted_clip).map(|((t, r), c)| (t, r, c)).collect();
+            let (_, open, clip) = painted.iter().find(|(t, _, c)| **t == name && c.left() < 400.0).copied().unwrap_or_else(|| panic!("{height}: {name} not painted"));
+            assert!(clip.contains_rect(*open), "{height}: the folder open not in sight");
+            let cut: Vec<&String> = painted.iter().filter(|(_, r, c)| *c == clip && r.top() < clip.top() - 0.5 && r.bottom() > clip.top() + 0.5).map(|(t, _, _)| *t).collect();
+            assert!(cut.is_empty(), "{height}: {cut:?} cut at the top of the tree");
+            h.keep_painted = false;
+        }
+    }
+
+    /// Piero, 9/12: a folder of a share of the network goes under its row of the Network block,
+    /// not under "This computer" too: a share mounted on Linux, a drive mapped to it or the share
+    /// by its address on Windows.
+    #[test]
+    fn a_share_folder_only_under_its_row() {
+        let at = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let last = HashMap::from([
+            at("/", "/home/me/Pictures/"),
+            at("/mnt/nas-prova/", "/mnt/nas-prova/2024/"),
+            at("Z:\\", "Z:\\Film/"),
+            at("\\\\nas-prova\\foto\\", "\\\\nas-prova\\foto\\2023/"),
+            at("C:\\", "C:\\Foto/"),
+        ]);
+        let share = |path: &str| Share { name: "nas-prova".into(), path: path.into(), unc: None };
+        let shares = [share("/mnt/nas-prova/"), share("Z:\\")];
+        let mut got = super::computer_folders(&last, &[], &shares, "/home/me");
+        got.sort();
+        assert_eq!(got, ["/home/me/Pictures/", "C:\\Foto/"]);
+        // Opened in a share before the shares were known: kept as the computer's, shown under its row.
+        let last = HashMap::from([at("/", "/mnt/nas-prova/vecchia/")]);
+        assert!(super::computer_folders(&last, &[], &shares, "/home/me").is_empty());
+    }
+
+    /// ALBT (Piero, 10/12): a share of the Network block open, "This computer" does not open by
+    /// itself down to it (all of /run/user/… on Linux): its row of the Network block shows it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_share_open_not_revealed_in_the_tree() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::a_share_open_not_revealed_in_the_tree") {
+            return;
+        }
+        let root = folder("tree-share", &["a.png"]);
+        std::fs::create_dir_all(root.join("gvfs/media/2024")).unwrap();
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        let gvfs = format!("{here}gvfs/");
+        h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == gvfs), "the test folder open in the tree");
+        // The shares of this computer, sent once at the start by `network::watch`, taken in first.
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        h.app.network = vec![Share { name: "media (nas)".into(), path: format!("/{gvfs}media/"), unc: None }];
+        h.app.set_dir(format!("{gvfs}media/2024/"));
+        settle(&mut h);
+        assert_eq!(h.app.network.len(), 1, "the shares of this computer in place of the test one");
+        let opened: Vec<String> = h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&gvfs)).collect();
+        assert_eq!(opened, [gvfs], "the tree opened by itself into the share");
     }
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
@@ -870,7 +1086,7 @@ mod tests {
     #[test]
     fn a_folder_left_out_on_the_way_is_a_row() {
         let dirs = ["home/me/b/".to_string(), "home/me/Z/".to_string()];
-        let rows = |open: &str| super::rows_under(&dirs, "home/me/", open);
+        let rows = |open: &str| super::rows_under(&dirs, "home/me/", open, false);
         assert_eq!(rows("home/me/.cache/x/"), ["home/me/.cache/", "home/me/b/", "home/me/Z/"]);
         assert_eq!(rows("home/me/.cache/"), ["home/me/.cache/", "home/me/b/", "home/me/Z/"]);
         // Not listed for another reason (made a moment ago): between its neighbours, or last.
@@ -887,8 +1103,11 @@ mod tests {
         assert_eq!(rows(&trash), [trash.as_str(), "home/me/b/", "home/me/Z/"]);
         assert_eq!(rows(&format!("{trash}old/")), [trash.as_str(), "home/me/b/", "home/me/Z/"]);
         // The root of the source ("").
-        assert_eq!(super::rows_under(&["home/".to_string()], "", ".hidden/x/"), [".hidden/", "home/"]);
-        assert_eq!(super::rows_under(&[], "", "srv/"), ["srv/"]);
+        assert_eq!(super::rows_under(&["home/".to_string()], "", ".hidden/x/", false), [".hidden/", "home/"]);
+        assert_eq!(super::rows_under(&[], "", "srv/", false), ["srv/"]);
+        // The grid sorted by date: the tree by name all the same, the way in its place.
+        let by_date = ["home/me/Z/".to_string(), "home/me/b/".to_string()];
+        assert_eq!(super::rows_under(&by_date, "home/me/", "home/me/c 2/", true), ["home/me/b/", "home/me/c 2/", "home/me/Z/"]);
     }
 
     #[test]

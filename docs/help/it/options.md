@@ -15,7 +15,7 @@ Su Windows **Strumenti > Crea icona sul desktop**, appena sopra **Opzioni…**, 
 ## Generale
 
 - **Riapri l'ultima cartella all'avvio** (accesa): quando EyeCanSee parte senza una cartella, per esempio dal menu delle applicazioni, apre la cartella che stavi guardando alla chiusura. Se quella cartella non esiste più, o il suo disco o telefono non è collegato, apre la tua cartella home. Un server salvato si apre con la sua password salvata; un server FTP con un utente non salvato apre **File > Apri indirizzo…** con tutto compilato tranne la password.
-- **Ricorda la posizione di scorrimento di ogni cartella** (spenta): tornando in una cartella già vista, la griglia riparte da dove l'avevi lasciata. Vale finché EyeCanSee resta aperto.
+- **Ricorda fin dove eri arrivato in ogni cartella** (spenta): tornando in una cartella già vista, la griglia riparte da dove l'avevi lasciata. Vale finché EyeCanSee resta aperto.
 - **Mostra un suggerimento all'avvio** (accesa): una volta al giorno, all'avvio di EyeCanSee, una finestra mostra una cosa che sa fare (vedi [Per cominciare](start.md)). Si spegne anche da **Non mostrare più all'avvio** in quella finestra.
 - **Finestra all'avvio**: **Dimensione normale**, **Massimizzata** (riempie lo schermo lasciando visibili le barre del sistema) o **Dimensione che aveva alla chiusura** (il valore predefinito; se era massimizzata, si riapre massimizzata; al primo avvio una dimensione non c'è ancora, e la finestra si apre alla dimensione normale). Su Windows la finestra non massimizzata si apre al centro dell'area libera del suo schermo, sopra la barra delle applicazioni, e più piccola se non ci sta.
 - **Lingua**: **Come il sistema** (inglese se la lingua del sistema non c'è) o una delle lingue elencate, ognuna scritta nella sua lingua. La modifica vale subito, anche per questa guida.
@@ -27,16 +27,16 @@ La copia dell'installer aggiunge anche **Apri con EyeCanSee** al menu del clic d
 ## Aspetto
 
 - **Colori**: **Come il sistema** (chiari o scuri come il sistema, e lo seguono quando cambia), **Chiari** o **Scuri**. La modifica vale subito.
-- **Ammorbidisci le immagini mostrate sotto il 100%** (accesa): un'immagine mostrata più piccola dei suoi pixel viene filtrata, così i bordi restano lisci e i dettagli fini (erba, capelli, righe sottili) non diventano grana o strisce; nel visore, nel carosello, nell'editor e nelle miniature. Spenta, le immagini si vedono come fino alla versione 0.76, un po' più nitide ma con scalini e grana. Sopra il 100% non cambia nulla. La modifica vale subito. Sotto, il filtro: **Preciso: dall'immagine intera** (predefinito), quasi senza falsi disegni sui dettagli più fini; **Veloce: dalle copie dimezzate**, più leggero per la scheda video, ma qualche debole falso disegno può restare; **Morbido: Mitchell dall'immagine intera**, con meno aloni intorno ai bordi e un po' meno nitido.
+- **Ammorbidisci le immagini mostrate sotto il 100%** (accesa): un'immagine mostrata più piccola dei suoi pixel viene filtrata, così i bordi restano lisci e i dettagli fini (erba, capelli, righe sottili) non diventano grana o strisce; nel visore, nel carosello, nell'editor e nelle miniature. Spenta, le immagini si vedono come fino alla versione 0.76, un po' più nitide ma con scalini e grana. Sopra il 100% non cambia nulla. La modifica vale subito. Sotto, il filtro: **Preciso** (predefinito), quasi senza disegni falsi sui dettagli più fini, ma con più lavoro per la scheda video; **Veloce**, il più leggero per la scheda video, ma su motivi molto fitti possono restare deboli disegni che nell'immagine non ci sono; **Morbido**, come Preciso, ma con meno aloni intorno ai bordi e un po' meno nitido.
 - **Grafica: disegna con** (solo su Windows): **DirectX 12** (predefinito) o **Vulkan**, i due modi in cui EyeCanSee può disegnare sulla scheda video. Con DirectX 12 la schermata non lampeggia entrando a schermo intero (F11, carosello). Vulkan è quello usato da EyeCanSee fino alla versione 0.76: da scegliere se con DirectX 12 immagini o video non si vedono bene. La modifica vale dal prossimo avvio di EyeCanSee. Se un avvio con Vulkan si interrompe prima di mostrare la finestra (un driver della scheda video che chiude EyeCanSee), l'avvio successivo torna da solo a DirectX 12, lo rimette qui e lo dice. Se la scheda video non sa disegnare nemmeno con DirectX 12, EyeCanSee disegna senza la scheda, più lentamente, e all'avvio che se ne accorge dice di aggiornare il driver; scegliendo Vulkan qui si riprova la scheda (vedi [Limiti noti](limits.md)).
 
 ## Visore
 
-- **Dopo l'ultima immagine ricomincia dalla prima** (spenta): e dalla prima immagine, tornando indietro, mostra l'ultima. Spenta, il visore si ferma alla prima e all'ultima immagine.
+- **Dopo l'ultima immagine ricomincia dalla prima** (spenta): andando indietro dalla prima immagine, mostra l'ultima. Spenta: il visore si ferma alla prima e all'ultima immagine.
 - **La ✕ della finestra torna alla griglia** (accesa): la ✕ in alto a destra fa come Esc, un passo alla volta: prima chiude l'editor, poi il visore, poi EyeCanSee. Spenta, la ✕ chiude EyeCanSee anche dal visore e dall'editor, e lo stesso fa **Esc** nel visore (dalla versione 0.78; a schermo intero il primo Esc esce dallo schermo intero, e tenere premuto Esc non chiude EyeCanSee); con modifiche non salvate chiede una volta sola se salvarle. Esc nell'editor chiude comunque solo l'editor, e **Invio** nel visore torna sempre alla griglia.
 - **Rotellina del mouse nel visore**: **Ingrandisce e rimpicciolisce** (predefinita) oppure **Mostra l'immagine successiva o precedente**. Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
 - **Doppio clic nel visore**: **Torna alla griglia** (predefinita) oppure **Va a schermo intero**: allora a schermo intero un altro doppio clic torna alla finestra, come Esc. Mentre misuri, il doppio clic resta della misura.
-- **Ingrandimento massimo nel visore** (2000% come valore predefinito): fin dove la rotellina e **+** possono ingrandire un'immagine, in percentuale dei suoi pixel (per un disegno SVG più piccolo di 2048 pixel, dei 2048 pixel a cui viene disegnato).
+- **Ingrandimento massimo nel visore** (2000% come valore predefinito): fin dove la rotellina e **+** possono ingrandire un'immagine. A 100% un pixel dell'immagine occupa un pixel dello schermo (per un disegno SVG più piccolo di 2048 pixel, uno dei 2048 pixel a cui viene disegnato).
 
 ## Carosello
 
@@ -48,9 +48,9 @@ Vedi [Carosello](slideshow.md).
 
 ## Video
 
-**Motore video (libmpv) e FFmpeg da usare**: libmpv riproduce i video, FFmpeg li converte.
+**Motore video (libmpv) e FFmpeg da usare**: libmpv riproduce i video, FFmpeg li converte. Quelli del sistema sono, su Linux, i pacchetti della distribuzione, meglio integrati con la scheda video; su Windows, una copia accanto al programma.
 
-- **Automatica: la migliore per questo computer** (predefinita): quelli del sistema quando sono abbastanza recenti e sanno riprodurre H.264 e HEVC, i formati in cui registrano i telefoni, altrimenti quelli scaricati; per FFmpeg anche quello scaricato quando fa fare più lavoro alla scheda video.
+- **Automatica: il migliore per questo computer** (predefinita): quelli del sistema quando sono abbastanza recenti e sanno riprodurre H.264 e HEVC, i formati in cui registrano i telefoni, altrimenti quelli scaricati; per FFmpeg anche quello scaricato quando fa fare più lavoro alla scheda video.
 - **Sempre di sistema, qualunque versione sia**: non si scarica niente.
 - **Sempre quello scaricato**.
 
@@ -58,7 +58,7 @@ La scheda mostra anche quali sono in uso adesso, con le loro versioni. Una modif
 
 ## Editor
 
-- **Pulsante principale di salvataggio (anche Ctrl + S)**: **Salva copia** (predefinito) o **Sovrascrivi l'originale**. L'altro resta nel menu della freccia accanto; anche **Salva…** nella domanda alla chiusura segue la stessa scelta. Dove l'originale non si può sovrascrivere (HEIC, RAW…) il pulsante principale è Salva copia.
+- **Pulsante principale di salvataggio (anche Ctrl + S)**: **Salva copia** (predefinito) o **Sovrascrivi l'originale**. L'altro resta nel menu della freccia accanto; anche **Salva** nella domanda alla chiusura segue la stessa scelta. Dove l'originale non si può sovrascrivere (HEIC, RAW…) il pulsante principale è Salva copia.
 - **Dopo il salvataggio**: cosa succede dopo **Salva copia**, **Aggiorna copia** o **Sovrascrivi l'originale…**. **Resta nell'editor** (predefinito): l'editor resta aperto per continuare a modificare. **Torna da dove eri (miniature o visore)**: l'editor si chiude appena il file è scritto; se l'avevi aperto dalla griglia, la griglia seleziona l'immagine salvata; se l'avevi aperto dal visore, il visore la mostra. **Torna alle miniature**: l'editor si chiude e torni sempre alle miniature con l'immagine salvata selezionata, anche se l'avevi aperto dal visore.
 
 Vedi [Salvare un'immagine modificata](editor-save.md).
@@ -71,18 +71,18 @@ Ogni riga è una misura: il suo **Nome** (può restare vuoto: il menu mostra all
 
 ## Eliminazione
 
-- **Elimina i file del computer definitivamente, senza cestino (pericoloso)** (spenta): i file eliminati non si possono recuperare.
-- **Eliminare su telefoni e server (non hanno un cestino)**: **Sposta nella cartella nascosta .EyeCanSee-trash accanto all'immagine** (predefinita) oppure **Elimina definitivamente**.
+- **Elimina definitivamente i file di questo computer, senza cestino (pericoloso)** (spenta): i file eliminati non si possono recuperare.
+- **Eliminare su telefoni e server (non hanno un cestino)**: **Sposta nella cartella nascosta .EyeCanSee-trash accanto al file** (predefinita) oppure **Elimina definitivamente**.
 
 Vedi [Eliminare e cestino](delete.md).
 
 ## Miniature
 
-- **Sotto le miniature**: cosa viene scritto sotto ogni miniatura. **Nome**, **Dimensioni in pixel**, **Peso**, **Data**, **Durata** e **Numero e revisione del disegno**, tutte spuntate in modo predefinito. Dimensioni e peso stanno su una riga ("1920 × 1080 · 350 KB"; per un disegno DWG o DXF prima il suo numero e la revisione, "A-101 rev. C · 350 KB", dal cartiglio o altrimenti dal titolo e dal numero di revisione del disegno), la data e la durata di video e audio sulla riga sotto; con le miniature piccole resta solo il nome. La data è quella dello scatto, se il file la dice, altrimenti quella di modifica del file: passandoci sopra col mouse, un suggerimento dice quale delle due ("Scattata il…" o "Modificata il…"). Dimensioni e data di scatto vengono lette da ogni foto e conservate insieme alla sua miniatura, così la volta dopo arrivano subito, anche da telefoni e server. Le dimensioni, la data di registrazione e la durata di un video o di un file audio vengono lette una volta, come le legge il riquadro File, e conservate allo stesso modo; il suggerimento sulla sua data dice "Registrato il…".
-- **Pulizia della cache miniature** (spenta): una volta per sessione, per ogni posto che apri, toglie le miniature delle immagini eliminate e rifà quelle delle immagini cambiate; poi toglie le miniature usate meno di recente finché la cache sta entro il **Limite della cache** (1024 MB come valore predefinito). Le cartelle che non si trovano o non si raggiungono vengono saltate, così un disco scollegato o un NAS spento non perdono le loro miniature.
-- **Svuota la cache miniature…**: elimina tutte le miniature salvate, dopo una conferma che dice quante sono e quanto spazio si libera. Le tue immagini non vengono toccate: le miniature della cartella aperta vengono rifatte subito, le altre quando apri la loro cartella.
+- **Sotto le miniature**: cosa viene scritto sotto ogni miniatura. **Nome**, **Dimensioni in pixel**, **Peso**, **Data**, **Durata** e **Numero e revisione del disegno**, tutte spuntate in modo predefinito. Dimensioni e peso stanno su una riga ("1920 × 1080 · 350 KB"; per un disegno DWG o DXF prima il suo numero e la revisione, "A-101 rev. C · 350 KB", dal cartiglio o altrimenti dal titolo e dal numero di revisione del disegno), la data e la durata di video e audio sulla riga sotto; con le miniature piccole resta solo il nome. La data è quella dello scatto, se il file la dice, altrimenti quella di modifica del file: passandoci sopra col mouse, un suggerimento dice quale delle due ("Scattata il…" o "Ultima modifica: …"). Dimensioni e data di scatto vengono lette da ogni foto e conservate insieme alla sua miniatura, così la volta dopo arrivano subito, anche da telefoni e server. Le dimensioni, la data di registrazione e la durata di un video o di un file audio vengono lette una volta, come le legge il riquadro File, e conservate allo stesso modo; il suggerimento sulla sua data dice "Registrato il…".
+- **Pulizia della cache delle miniature** (spenta): una volta a ogni avvio, per ogni indirizzo che apri, toglie le miniature delle immagini eliminate e rifà quelle delle immagini cambiate; poi toglie le miniature usate meno di recente finché la cache sta entro il **Limite della cache** (1024 MB come valore predefinito). Le cartelle che non si trovano o non si raggiungono vengono saltate, così un disco scollegato o un NAS spento non perdono le loro miniature.
+- **Svuota la cache delle miniature…**: elimina tutte le miniature salvate, dopo una conferma che dice quante sono e quanto spazio si libera. Le tue immagini non vengono toccate: le miniature della cartella aperta vengono rifatte subito, le altre quando apri la loro cartella.
 - **Spazio per le copie dei file aperti da telefoni e server** (2 GB come valore predefinito), in **MB** o **GB**: un'immagine, un modello 3D o un disegno aperto da un telefono o da un server viene tenuto su questo computer, e riaperto da lì finché non è cambiato (vedi [Dischi e chiavette](devices.md)). Quando le copie riempiono lo spazio, si eliminano quelle aperte meno di recente; quelle delle immagini aperte in quel momento restano fino alla chiusura di EyeCanSee, anche oltre lo spazio. Con 0 nessuna copia resta dopo la chiusura di EyeCanSee. Cambiare l'unità tiene lo spazio (2 GB diventano 2048 MB).
-- **Svuota le copie…**: elimina tutte le copie, dopo una conferma che dice quante sono e quanto spazio si libera. I file sui telefoni e sui server non vengono toccati: si scaricano di nuovo la volta dopo che li apri.
+- **Elimina le copie…**: elimina tutte le copie, dopo una conferma che dice quante sono e quanto spazio si libera. I file sui telefoni e sui server non vengono toccati: si scaricano di nuovo la volta dopo che li apri.
 
 ## Diagnosi
 
@@ -95,4 +95,4 @@ Altre due variabili d'ambiente aiutano quando la scheda video disegna male, dal 
 
 ## Componenti aggiuntivi
 
-Le parti di EyeCanSee che si scaricano solo se le vuoi (il motore video, FFmpeg, il motore CAD e, su Windows, i formati aggiuntivi), una scheda ciascuna, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione precedente scaricata, che non viene usata finché non la aggiorni, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).
+I componenti di EyeCanSee che si scaricano solo se li vuoi (il motore video, FFmpeg, il motore CAD e, su Windows, i formati aggiuntivi), una scheda ciascuno, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione vecchia scaricata, che non viene usata finché non la aggiorni, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).

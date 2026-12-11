@@ -1,19 +1,18 @@
 //! How long a folder of a phone stays "read whole" (`Phone::complete`), so that a paste checks there
 //! whether a name is still free without listing the folder for every file (#90). The memory holds
 //! only while the phone tells what changes on it (`events.rs`): after a silence of its events
-//! (`Quiet`) a folder is read again, and on a phone that tells nothing a folder read whole stays so
-//! only for a short while (#422).
+//! (`Quiet`) a folder is read again (#422). And a folder read whole stays so only for a short
+//! while, events or not: a change made on the phone while a file is written to it may tell
+//! nothing (Redmi Note 9 Pro, 7/12; 212C).
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use super::Phone;
 
-/// How long at least a folder read whole stays so on a phone that tells no changes.
+/// How long at least a folder read whole stays so.
 const UNTOLD_WHOLE: Duration = Duration::from_secs(10);
 
-/// Whether a folder of a phone that tells no changes, read whole `age` ago by a listing that took
-/// `took`, still counts as read whole: for 10 s, and for at least ten times its listing, so that
+/// Whether a folder read whole `age` ago by a listing that took `took` still counts as read whole: for 10 s, and for at least ten times its listing, so that
 /// reading it again takes at most a tenth of a paste.
 fn still_whole(age: Duration, took: Duration) -> bool {
     age < UNTOLD_WHOLE.max(took.saturating_mul(10))
@@ -27,16 +26,15 @@ impl Phone {
     }
 
     /// Whether `dir` is read whole, once the objects added meanwhile are told from ours (`settle`):
-    /// while the phone tells its changes, until one says otherwise; on a phone that tells none,
-    /// only shortly after its listing (`still_whole`).
+    /// until a change told says otherwise, and only shortly after its listing (`still_whole`), also
+    /// while the phone tells its changes (212C).
     pub(super) fn whole(&self, dir: &str) -> bool {
         self.settle();
         let mut complete = self.complete.lock().unwrap();
         if !complete.contains(dir) {
             return false;
         }
-        let untold = self.untold.load(Ordering::Relaxed);
-        let fresh = !untold || self.read_at.lock().unwrap().get(dir).is_some_and(|(at, took)| still_whole(at.elapsed(), *took));
+        let fresh = self.read_at.lock().unwrap().get(dir).is_some_and(|(at, took)| still_whole(at.elapsed(), *took));
         if !fresh {
             complete.remove(dir);
         }
@@ -81,8 +79,9 @@ mod tests {
         }
     }
 
-    /// #422: on a phone that tells no changes (no events, or their task ended) a folder read whole
-    /// stays so for 10 s, or ten times its listing if that is longer; then it is read again.
+    /// #422: on a phone that tells no changes (no events, or their task ended), and since 212C on
+    /// one that tells them too, a folder read whole stays so for 10 s, or ten times its listing if
+    /// that is longer; then it is read again.
     #[test]
     fn i422_without_events_a_folder_holds_for_a_short_while() {
         let s = Duration::from_secs;
@@ -94,9 +93,7 @@ mod tests {
         let ago = |secs| (Instant::now().checked_sub(s(secs)).expect("a clock that old"), Duration::from_millis(70));
         phone.complete.lock().unwrap().extend(["S/old/", "S/new/"].map(String::from));
         phone.read_at.lock().unwrap().extend([("S/old/".to_string(), ago(11)), ("S/new/".to_string(), ago(1))]);
-        assert!(phone.whole("S/old/") && phone.whole("S/new/"), "events on: both hold");
-        phone.untold.store(true, Ordering::Relaxed);
-        assert_eq!((phone.whole("S/old/"), phone.whole("S/new/")), (false, true), "events off: (old, new)");
+        assert_eq!((phone.whole("S/old/"), phone.whole("S/new/")), (false, true), "(old, new)");
         assert!(!phone.complete.lock().unwrap().contains("S/old/"), "the old one is read again at its next use");
     }
 
@@ -157,6 +154,36 @@ mod tests {
         drop((phone, rt));
         assert_eq!(found.0, (Err(("error-exists", "x.jpg".to_string())), Ok(())), "(born in the silence, free)");
         assert_eq!((found.1, found.2, found.3), (1, Ok(()), 1), "(read again once, then from memory; 11 s later, read again)");
+    }
+
+    /// 212C (P2 of 7/12, Redmi Note 9 Pro, then measured on it the same day): a file made on the
+    /// phone while a file is being written to it sends no event that comes (4 uploads of 21 MB,
+    /// `VIDEO-39.WEBM` made by adb during the second: no event, then or 3 s later; one made after
+    /// them: told at once), though a listing shows it. A folder the paste made stayed read whole
+    /// for the whole paste, and `video-39.webm` was written over that file (Android takes them for
+    /// one). With the events on too, a folder read whole holds for a short while only
+    /// (`still_whole`), then it is read again: once, not once a file.
+    #[test]
+    fn i212c_with_events_on_a_folder_holds_for_a_short_while() {
+        let _one = TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let phone_dir = Virtual::new("i212c", &[("phone/Download/a.txt", "a")]);
+        let phone = Phone::new(&phone_dir.serial);
+        let made = "Internal storage/Download/prova-212/";
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (soon, later, reads) = rt.block_on(async {
+            // As the paste: the folder made, read whole and empty; the events are on.
+            phone.create_dir(made).await.unwrap();
+            reads_of(made);
+            std::fs::write(phone_dir.root.join("phone/Download/prova-212/VIDEO-39.WEBM"), "x").unwrap();
+            let soon = (phone.still_free(&format!("{made}video-38.webm")).await, reads_of(made));
+            phone.read_at.lock().unwrap().get_mut(made).unwrap().0 = Instant::now().checked_sub(Duration::from_secs(11)).expect("a clock that old");
+            let later = phone.still_free(&format!("{made}video-39.webm")).await;
+            (soon, later, (reads_of(made), phone.still_free(&format!("{made}video-40.webm")).await, reads_of(made)))
+        });
+        drop((phone, rt));
+        assert_eq!(soon, (Ok(()), 0), "just made: from memory");
+        assert_eq!(later, Err(("error-exists", "video-39.webm".to_string())), "11 s later: read again");
+        assert_eq!(reads, (1, Ok(()), 0), "(read once, then from memory again)");
     }
 
     /// #422, the cost: a paste of 20 files from this computer into a phone folder that tells its

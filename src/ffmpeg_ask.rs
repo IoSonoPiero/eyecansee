@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn size_said_as_in_the_options() {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
-        for (lang, size) in [("en", "(64.2 MB)"), ("it", "(64,2 MB)")] {
+        for (lang, size) in [("en", "(64.2\u{a0}MB)"), ("it", "(64,2\u{a0}MB)")] {
             let i18n = crate::i18n::I18n::new(lang);
             for id in ["heic-need-ffmpeg", "turn-video-need-ffmpeg", "turn-video-old-ffmpeg"] {
                 let text = message(&i18n, id, Some(c));
@@ -413,7 +413,7 @@ mod tests {
         h.key(egui::Key::Escape);
         assert!(h.app.ffmpeg_ask.is_none(), "Esc did not drop the wait of Save");
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < std::time::Duration::from_secs(4), "the turn waited {:?}", start.elapsed());
+        assert!(start.elapsed() < crate::test_wait::limit(4), "the turn waited {:?}", start.elapsed());
     }
 
     /// FQ1: once the system's FFmpeg is known (a fake one, taken as recent and complete, that

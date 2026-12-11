@@ -1,0 +1,246 @@
+use std::sync::Arc;
+
+use eframe::egui::{self, ColorImage, Event, Key};
+
+use crate::actions::Act;
+use crate::audit_family_1::{Harness, folder, own_folder};
+
+/// The images of `folder`: 8 × 6, black, as a paste of the one copied gives them back.
+fn black() -> Event {
+    Event::PasteImage(Arc::new(ColorImage::filled([8, 6], egui::Color32::BLACK)))
+}
+
+/// The app on `names` in a folder of its own, the cursor on the first in the grid.
+fn grid(name: &str, names: &[&str]) -> Harness {
+    let mut h = Harness::new(&folder(name, names));
+    h.until(|a| a.files().len() == names.len(), "the files listed");
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+    h.frame(Vec::new());
+    h
+}
+
+fn index(h: &Harness, name: &str) -> usize {
+    h.app.files().iter().position(|f| f.path.trim_end_matches('/').ends_with(name)).unwrap_or_else(|| panic!("{name} listed"))
+}
+
+/// The file `name` open in the viewer.
+fn view(h: &mut Harness, name: &str) {
+    let i = index(h, name);
+    h.app.activate(i);
+    h.until(|a| a.zoom_of == Some(i), "the picture shown");
+}
+
+/// Ctrl + C in the viewer, until the status bar says the image is copied.
+fn copy_image(h: &mut Harness) {
+    h.frame(vec![Event::Copy]);
+    let copied = h.app.i18n.t("status-image-copied");
+    h.until(|a| a.status_note.as_deref() == Some(copied.as_str()), "the image copied");
+}
+
+fn back_to_grid(h: &mut Harness) {
+    h.key(Key::Escape);
+    h.until(|a| a.viewing.is_none(), "back to the grid");
+}
+
+fn copied(h: &Harness) -> Vec<String> {
+    h.app.clip.as_ref().map(|c| c.paths.clone()).unwrap_or_default()
+}
+
+/// #430 (Piero, 9/12): in the viewer Ctrl + C copies the image, not the file: no file is marked
+/// for a copy, no path goes on the clipboard as text. The fingerprint of the image is kept.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_c_in_the_viewer_copies_the_image() {
+    if own_folder("copy_image_app::tests::ctrl_c_in_the_viewer_copies_the_image") {
+        return;
+    }
+    let mut h = grid("copy-image-viewer", &["a.png", "b.png"]);
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    assert!(h.app.clip.is_none(), "the file marked for a copy");
+    assert!(h.copied.is_none(), "text on the clipboard: {:?}", h.copied);
+    assert!(h.app.copy_image.own.is_some());
+    // Edit > Copy file: the file, as Ctrl + C in the grid.
+    h.app.act = Some(Act::Copy(None));
+    h.frame(Vec::new());
+    assert_eq!(copied(&h).len(), 1, "Copy file did not copy the file shown");
+}
+
+/// Piero, 9/12, (a): files copied in the grid, then an image copied in the viewer and pasted in
+/// another program: back in the grid, Ctrl + V (which gives back the image) pastes the files.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_copied_survive_the_image() {
+    if own_folder("copy_image_app::tests::files_copied_survive_the_image") {
+        return;
+    }
+    let mut h = grid("copy-image-files", &["a.png", "b.png"]);
+    h.frame(vec![Event::Copy]);
+    let a = h.app.files()[0].path.clone();
+    assert_eq!(copied(&h), std::slice::from_ref(&a));
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    back_to_grid(&mut h);
+    assert_eq!(copied(&h), [a], "the copy of files ended");
+    h.frame(vec![black()]);
+    assert!(h.app.paste_ask.is_some() || h.app.transfer.is_some(), "Ctrl+V did not paste the files");
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "a.png pasted beside itself");
+}
+
+/// Piero, 9/12, (b): the same with a cut, pasted with Paste into another folder: moved, not copied.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_cut_survive_the_image() {
+    if own_folder("copy_image_app::tests::files_cut_survive_the_image") {
+        return;
+    }
+    let dir = folder("copy-image-cut", &["a.png", "b.png"]);
+    let to = folder("copy-image-cut-to", &[]);
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 2, "the files listed");
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, index(&h, "a.png"), crate::Focus::Grid);
+    h.frame(vec![Event::Cut]);
+    assert!(h.app.clip.as_ref().is_some_and(|c| c.cut), "Ctrl+X did not cut");
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    back_to_grid(&mut h);
+    // The folder beside, by its address in the source, as Paste into this folder gives it.
+    let sub = h.app.dir.replace("copy-image-cut/", "copy-image-cut-to/");
+    let ctx = h.ctx.clone();
+    h.app.ask_paste(&ctx, Some(sub));
+    h.frame(vec![black()]);
+    assert!(h.app.paste_ask.is_some() || h.app.transfer.is_some(), "Paste did not move the files");
+    h.until(|_| to.join("a.png").exists() && !dir.join("a.png").exists(), "a.png moved beside");
+    assert!(h.app.clip.is_none(), "the cut is over once moved");
+}
+
+/// #430, C1: Paste into this folder after the viewer's Ctrl + C of a large photo, with the clipboard
+/// read back by eframe on the window's thread for two seconds before the paste arrives: the files
+/// go into that folder, not into the folder open (doubles "a (2).png" there before).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn paste_into_a_folder_after_a_slow_read() {
+    if own_folder("copy_image_app::tests::paste_into_a_folder_after_a_slow_read") {
+        return;
+    }
+    let dir = folder("copy-image-slow", &["a.png", "b.png"]);
+    let to = folder("copy-image-slow-to", &[]);
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 2, "the files listed");
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, index(&h, "a.png"), crate::Focus::Grid);
+    h.frame(vec![Event::Copy]);
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    back_to_grid(&mut h);
+    let sub = h.app.dir.replace("copy-image-slow/", "copy-image-slow-to/");
+    let ctx = h.ctx.clone();
+    h.app.ask_paste(&ctx, Some(sub));
+    // The read back took two seconds.
+    let slow = std::time::Duration::from_secs(2);
+    if let Some((_, at)) = &mut h.app.paste_to {
+        *at = at.checked_sub(slow).expect("an instant two seconds ago");
+    }
+    h.frame(vec![black()]);
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && to.join("a.png").exists(), "a.png pasted into the folder asked");
+    assert!(!dir.join("a (2).png").exists(), "pasted into the folder open too");
+}
+
+/// #430, C2-C3: the viewer's image still on the clipboard, known without reading it: Edit > Paste
+/// pastes the files copied without asking for the clipboard, so no image is read back and decoded
+/// on the window's thread (the window stopped; on Linux over ~134 MP arboard gave nothing and the
+/// paste did nothing). Taking a file out of the copy does not read it either. Once another copy
+/// has taken its place, the clipboard is read as before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_pasted_without_reading_the_image_back() {
+    if own_folder("copy_image_app::tests::files_pasted_without_reading_the_image_back") {
+        return;
+    }
+    let mut h = grid("copy-image-held", &["a.png", "b.png"]);
+    let asked = |h: &Harness| h.commands.contains(&egui::ViewportCommand::RequestPaste);
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    let a = h.app.files()[index(&h, "a.png")].path.clone();
+    view(&mut h, "b.png");
+    copy_image(&mut h);
+    back_to_grid(&mut h);
+    h.app.copy_image.still = || true;
+    h.app.act = Some(Act::TakeOut(a));
+    h.frame(Vec::new());
+    assert!(!asked(&h), "the clipboard read to take a file out");
+    assert_eq!(copied(&h).len(), 1, "a.png still in the copy");
+    // Another copy on the clipboard: read, as before (it gives nothing here: nothing pasted).
+    h.app.copy_image.still = || false;
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(asked(&h), "the clipboard not read with another copy there");
+    h.app.copy_image.still = || true;
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(!asked(&h), "the clipboard read to paste");
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "b.png pasted beside itself");
+}
+
+/// Piero, 9/12, (c): something copied in another program since (text, or an image not ours): the
+/// copy of files ends as before, marks and all, and Ctrl + V pastes nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn another_programs_copy_still_ends_the_files() {
+    if own_folder("copy_image_app::tests::another_programs_copy_still_ends_the_files") {
+        return;
+    }
+    let mut h = grid("copy-image-other", &["a.png", "b.png"]);
+    let other = Event::PasteImage(Arc::new(ColorImage::filled([8, 6], egui::Color32::RED)));
+    for from_other in [other, Event::Paste("text from another program".into())] {
+        h.frame(vec![Event::Copy]);
+        assert_eq!(copied(&h).len(), 1);
+        view(&mut h, "b.png");
+        copy_image(&mut h);
+        back_to_grid(&mut h);
+        h.frame(vec![from_other.clone()]);
+        assert!(h.app.clip.is_none(), "the copy of files stayed after {from_other:?}");
+        assert!(h.app.paste_ask.is_none() && h.app.transfer.is_none(), "pasted after {from_other:?}");
+        h.app.selected = 0;
+    }
+}
+
+/// On a sound Ctrl + C does nothing and the entry is greyed out, with why (Piero, 9/12, question 2).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn nothing_copied_of_a_sound() {
+    if own_folder("copy_image_app::tests::nothing_copied_of_a_sound") {
+        return;
+    }
+    let mut h = grid("copy-image-sound", &["a.png", "s.mp3"]);
+    let i = index(&h, "s.mp3");
+    h.app.activate(i);
+    h.until(|a| a.viewing == Some(i), "the sound open");
+    assert_eq!(h.app.copy_image_off(), Some(h.app.i18n.t("off-copy-image-audio")));
+    assert_eq!(h.app.copy_image_label(), h.app.i18n.t("menu-copy-image"));
+    h.frame(vec![Event::Copy]);
+    h.frame(Vec::new());
+    assert!(h.app.clip.is_none() && !h.app.copy_image.busy, "Ctrl+C did something on a sound");
+    // In the grid the entry is off: only in the viewer.
+    back_to_grid(&mut h);
+    assert_eq!(h.app.copy_image_off(), Some(h.app.i18n.t("off-not-viewer")));
+}
+
+/// The entries of Edit: in the viewer Copy image with Ctrl + C and Copy file without a key; in the
+/// grid Copy with Ctrl + C, as before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn edit_entries_in_the_viewer_and_the_grid() {
+    if own_folder("copy_image_app::tests::edit_entries_in_the_viewer_and_the_grid") {
+        return;
+    }
+    let mut h = grid("copy-image-menu", &["a.png", "b.png"]);
+    let t = |h: &Harness, id: &str| h.app.i18n.t(id);
+    let entries = |h: &Harness| h.app.copy_entries().into_iter().map(|(label, key, _, act)| (label, key, format!("{act:?}"))).collect::<Vec<_>>();
+    assert_eq!(entries(&h), [(t(&h, "menu-copy"), t(&h, "key-copy"), "Copy(None)".to_string())]);
+    view(&mut h, "b.png");
+    assert_eq!(entries(&h), [(t(&h, "menu-copy-image"), t(&h, "key-copy"), "CopyImage".to_string()), (t(&h, "menu-copy-file"), String::new(), "Copy(None)".to_string())]);
+    // The right-click menu of the viewer has the same two.
+    let menu: Vec<(String, String)> = h.app.viewer_menu(false).into_iter().flatten().map(|(l, k, _)| (l, k)).collect();
+    assert!(menu.contains(&(t(&h, "menu-copy-image"), t(&h, "key-copy"))) && menu.contains(&(t(&h, "menu-copy-file"), String::new())), "{menu:?}");
+    assert!(!menu.contains(&(t(&h, "menu-copy"), t(&h, "key-copy"))), "the old Copy still there: {menu:?}");
+}

@@ -1,6 +1,6 @@
 # New image
 
-**File > New image…** (**Ctrl + N**) makes an empty image and opens it in the editor, to draw a diagram, a sign or a picture for social media.
+**File > New image…** (**Ctrl + N**) makes an empty image and opens it in the editor, to draw a diagram, a sign or an image for social media.
 
 ![New image](../img/new-image.webp)
 
@@ -28,11 +28,11 @@ No side can be longer than 20,000 pixels, and an image can have at most 200 mega
 
 ## From the clipboard
 
-**File > Open from clipboard** opens in the editor, as a new image, a picture copied in another program: a screenshot, a picture copied from a web page or from another editor. It is named `Pasted image` and is saved as a new image (see below). **Ctrl + V** in the grid still pastes files.
+**File > Open from clipboard** opens in the editor, as a new image, an image copied in another program: a screenshot, an image copied from a web page or from another editor. It is named `Pasted image` and is saved as a new image (see below). **Ctrl + V** in the grid still pastes files.
 
 When the clipboard has no image, a message says so. Like **New image…**, the item is greyed out in the viewer and when no folder is open.
 
-To paste a copied picture onto an image you are already editing, use **Ctrl + V** in the editor: see [Selecting an area](editor-marquee.md).
+To paste a copied image onto an image you are already editing, use **Ctrl + V** in the editor: see [Selecting an area](editor-marquee.md).
 
 ## Saving it
 

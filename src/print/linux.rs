@@ -1,0 +1,269 @@
+//! Printing on Linux (#385): the desktop's print portal (`org.freedesktop.portal.Print`), which
+//! also works from the Flatpak. `PreparePrint` shows the desktop's print window and gives the
+//! printer's settings, the paper and a token; EyeCanSee makes a PDF of the pages chosen there
+//! (`pdf`), then `Print` with the token hands it over without showing the window again.
+//!
+//! What the window chooses and the portal does not do (verified on 8/12 with GNOME's portal 51 and
+//! GTK 4.24 and in KDE's source, `rapporti/stampa-studio-2026-12-08.md`, 6): the file is passed on
+//! as it is, so the pages not chosen are left out here (the window gives them counted from 0) and
+//! each sheet is turned here, like its image; copies, odd or even pages and pages per sheet are
+//! CUPS's, on the file as it is. The paper and its margins come in millimetres, of the paper upright
+//! whatever the orientation chosen (GTK's `gtk_page_setup_get_page_width` takes the top and bottom
+//! margins off the width of a landscape page): `print_layout` turns the sheet with them.
+
+use std::collections::HashMap;
+
+use zbus::zvariant::{Fd, OwnedValue, Value};
+
+use super::pdf::Pdf;
+use super::{Outcome, Picture};
+use crate::portal_request;
+use crate::print_layout::{Sheet, mm};
+
+const PRINT: &str = "org.freedesktop.portal.Print";
+
+/// The paper when the portal does not say: A4.
+const A4: (f64, f64) = (210.0, 297.0);
+/// A margin the portal does not give, in millimetres: as wide as most printers need.
+const MARGIN: f64 = 5.0;
+
+/// What the print window chose.
+struct Chosen {
+    settings: HashMap<String, OwnedValue>,
+    page_setup: HashMap<String, OwnedValue>,
+    token: u32,
+}
+
+/// The print window of the desktop for `count` images, then the chosen ones printed, one a sheet:
+/// `chosen` with how many, then `load(i)` for each (`i` counted from 0 among the `count`), `None`
+/// for an image that cannot be read. Blocking: called on a thread of its own, inside the
+/// runtime's (`spawn_blocking`).
+pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usize), mut load: impl FnMut(usize) -> Option<Picture>) -> Outcome {
+    let own;
+    let rt = match tokio::runtime::Handle::try_current() {
+        Ok(h) => h,
+        Err(_) => match tokio::runtime::Builder::new_current_thread().build() {
+            Ok(r) => {
+                own = r;
+                own.handle().clone()
+            }
+            Err(e) => return Outcome::Failed(e.to_string()),
+        },
+    };
+    let conn = match rt.block_on(zbus::Connection::session()) {
+        Ok(c) => c,
+        Err(e) => return said(&e),
+    };
+    let window = match rt.block_on(prepare(&conn, doc_name)) {
+        Ok(Some(w)) => w,
+        Ok(None) => return Outcome::Cancelled,
+        Err(o) => return o,
+    };
+    let pages = chosen_pages(text(&window.settings, "print-pages"), text(&window.settings, "page-ranges"), count);
+    log!("print: {} of {count} chosen, settings {:?}, paper {:?}", pages.len(), window.settings, window.page_setup);
+    chosen(pages.len());
+    let paper = paper(&window.page_setup);
+    let mut pdf = Pdf::new();
+    let mut unreadable = 0;
+    for i in pages {
+        let Some(picture) = load(i) else {
+            unreadable += 1;
+            continue;
+        };
+        if let Err(e) = pdf.add(picture, &paper) {
+            log!("print: image {i} left out: {e}");
+            unreadable += 1;
+        }
+    }
+    let pages = pdf.pages();
+    if pages == 0 {
+        return Outcome::Printed { pages, unreadable };
+    }
+    let file = match pdf.finish().and_then(|bytes| unnamed(&bytes)) {
+        Ok(f) => f,
+        Err(e) => return Outcome::Failed(e),
+    };
+    match rt.block_on(print(&conn, doc_name, &file, window.token)) {
+        Ok(true) => Outcome::Printed { pages, unreadable },
+        Ok(false) => Outcome::Cancelled,
+        Err(o) => o,
+    }
+}
+
+/// `PreparePrint`: the desktop's print window. `None` when cancelled there.
+async fn prepare(conn: &zbus::Connection, title: &str) -> Result<Option<Chosen>, Outcome> {
+    let token = portal_request::token();
+    let empty: HashMap<&str, Value> = HashMap::new();
+    // "Print to file" offers a PDF: the file handed over is copied as it is.
+    let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str())), ("modal", Value::from(true)), ("supported_output_file_formats", Value::from(vec!["pdf"]))]);
+    let body = ("", title, empty.clone(), empty, options);
+    let Some((code, mut results)) = portal_request::ask(conn, PRINT, "PreparePrint", &token, &body).await.map_err(|e| said(&e))? else {
+        return Err(Outcome::Failed("the print window gave no answer".into()));
+    };
+    if !window_answer(code)? {
+        return Ok(None);
+    }
+    let dict = |v: Option<OwnedValue>| v.and_then(|v| HashMap::<String, OwnedValue>::try_from(v).ok()).unwrap_or_default();
+    let token = results.get("token").and_then(|v| u32::try_from(v).ok()).ok_or_else(|| Outcome::Failed("the print window gave no token".into()))?;
+    Ok(Some(Chosen { settings: dict(results.remove("settings")), page_setup: dict(results.remove("page-setup")), token }))
+}
+
+/// The answer `code` of the print window: true to print, false when closed without printing.
+/// 1 is Cancel; 2 is the window closed with Esc, its X or Alt + F4 on GNOME
+/// (`xdg-desktop-portal-gnome`, `GTK_RESPONSE_DELETE_EVENT`), cancelled too, without a message.
+fn window_answer(code: u32) -> Result<bool, Outcome> {
+    match code {
+        0 => Ok(true),
+        1 => Ok(false),
+        2 => {
+            log!("print: the print window closed (2)");
+            Ok(false)
+        }
+        _ => Err(Outcome::Failed(format!("the print window ended ({code})"))),
+    }
+}
+
+/// `Print` with the token of the window: `file` to the printer. `false` when cancelled.
+async fn print(conn: &zbus::Connection, title: &str, file: &std::fs::File, chosen: u32) -> Result<bool, Outcome> {
+    let token = portal_request::token();
+    let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str())), ("token", Value::from(chosen))]);
+    let body = ("", title, Fd::from(file), options);
+    match portal_request::ask(conn, PRINT, "Print", &token, &body).await.map_err(|e| said(&e))? {
+        Some((0, _)) => Ok(true),
+        Some((1, _)) => Ok(false),
+        Some((code, _)) => Err(Outcome::Failed(format!("the print ended ({code})"))),
+        None => Err(Outcome::Failed("the print gave no answer".into())),
+    }
+}
+
+/// An error of D-Bus as the outcome: no portal, or the error itself (the raw text to the log).
+fn said(e: &zbus::Error) -> Outcome {
+    let text = e.to_string();
+    log!("print: D-Bus {text}");
+    if portal_request::missing(&text) { Outcome::NoPortal } else { Outcome::Failed(text) }
+}
+
+/// `bytes` in a file with no name: written, opened to be read, its name taken away. The portal
+/// reads it through the descriptor; it goes when the last one is closed.
+fn unnamed(bytes: &[u8]) -> Result<std::fs::File, String> {
+    let path = std::env::temp_dir().join(format!("eyecansee-print-{}.pdf", portal_request::token()));
+    let read = std::fs::write(&path, bytes).and_then(|()| std::fs::File::open(&path));
+    let _ = std::fs::remove_file(&path);
+    read.map_err(|e| e.to_string())
+}
+
+fn text<'a>(map: &'a HashMap<String, OwnedValue>, key: &str) -> Option<&'a str> {
+    map.get(key).and_then(|v| <&str>::try_from(v).ok())
+}
+
+/// The paper of the window's page setup, upright, with the printer's margins (`MARGIN` where it
+/// gives none, A4 where it gives no size).
+fn paper(setup: &HashMap<String, OwnedValue>) -> Sheet {
+    let number = |key: &str| setup.get(key).and_then(|v| f64::try_from(v).ok());
+    let margins = ["MarginTop", "MarginRight", "MarginBottom", "MarginLeft"].map(number);
+    paper_of(number("Width"), number("Height"), margins)
+}
+
+/// `paper` from its numbers, in millimetres.
+fn paper_of(width: Option<f64>, height: Option<f64>, margins: [Option<f64>; 4]) -> Sheet {
+    let fine = |v: &f64| v.is_finite() && *v > 0.0;
+    let (w, h) = match (width.filter(fine), height.filter(fine)) {
+        (Some(w), Some(h)) => (w, h),
+        _ => A4,
+    };
+    let [top, right, bottom, left] = margins.map(|m| m.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(MARGIN));
+    Sheet::with_margins(mm(w), mm(h), mm(top), mm(right), mm(bottom), mm(left))
+}
+
+/// The images printed, among `count`, as the window chose them: all, or the ranges written there
+/// (`print-pages` "ranges", `page-ranges` such as "0-1,3", counted from 0, though the window shows
+/// them from 1), in their order, each once, those past the last left out. The current page and the
+/// selection are not offered (GNOME's window does not show them anyway): all.
+pub(super) fn chosen_pages(print_pages: Option<&str>, ranges: Option<&str>, count: usize) -> Vec<usize> {
+    let (Some("ranges"), Some(ranges)) = (print_pages, ranges) else { return (0..count).collect() };
+    let mut on = vec![false; count];
+    for part in ranges.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let number = |s: &str| s.trim().parse::<usize>().ok();
+        let (from, to) = match part.split_once('-') {
+            Some((a, b)) => (if a.trim().is_empty() { Some(0) } else { number(a) }, if b.trim().is_empty() { count.checked_sub(1) } else { number(b) }),
+            None => (number(part), number(part)),
+        };
+        if let (Some(from), Some(to)) = (from, to) {
+            for page in on.iter_mut().take(to.saturating_add(1)).skip(from) {
+                *page = true;
+            }
+        }
+    }
+    (0..count).filter(|&i| on[i]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The print window closed with Esc, its X or Alt + F4 (2 on GNOME) is cancelled, as its
+    /// Cancel: it said "the print window ended (2)" (Piero, 9/12).
+    #[test]
+    fn print_window_closed_is_cancelled() {
+        assert_eq!(window_answer(0), Ok(true));
+        assert_eq!(window_answer(1), Ok(false));
+        assert_eq!(window_answer(2), Ok(false), "closed: cancelled");
+        assert_eq!(window_answer(3), Err(Outcome::Failed("the print window ended (3)".into())));
+    }
+
+    /// The pages written in the window come counted from 0: "1-2" are the second and the third.
+    #[test]
+    fn pages_chosen_counted_from_0() {
+        assert_eq!(chosen_pages(Some("ranges"), Some("1-2"), 5), [1, 2]);
+        assert_eq!(chosen_pages(Some("ranges"), Some("0,3"), 5), [0, 3]);
+        assert_eq!(chosen_pages(Some("ranges"), Some("3,0-1"), 5), [0, 1, 3], "in their order");
+        assert_eq!(chosen_pages(Some("ranges"), Some("1-3,2-4"), 5), [1, 2, 3, 4], "each once");
+        assert_eq!(chosen_pages(Some("ranges"), Some("3-9"), 5), [3, 4], "past the last");
+        assert_eq!(chosen_pages(Some("ranges"), Some("7"), 5), Vec::<usize>::new());
+        assert_eq!(chosen_pages(Some("ranges"), Some("2-"), 5), [2, 3, 4]);
+        assert_eq!(chosen_pages(Some("ranges"), Some(" 0 - 1 , x, 4"), 5), [0, 1, 4]);
+    }
+
+    #[test]
+    fn all_pages_unless_ranges() {
+        assert_eq!(chosen_pages(Some("all"), Some("1-2"), 3), [0, 1, 2]);
+        assert_eq!(chosen_pages(None, None, 2), [0, 1]);
+        assert_eq!(chosen_pages(Some("current"), None, 2), [0, 1]);
+        assert_eq!(chosen_pages(Some("ranges"), None, 2), [0, 1]);
+        assert_eq!(chosen_pages(None, None, 0), Vec::<usize>::new());
+    }
+
+    /// The paper of the window (A4 and the margins GNOME gave on 8/12), upright; A4 and 5 mm where
+    /// it says nothing.
+    #[test]
+    fn the_paper() {
+        let s = paper_of(Some(210.0), Some(297.0), [Some(6.35), Some(6.35), Some(14.224), Some(6.35)]);
+        assert!((s.width - mm(210.0)).abs() < 1e-9 && (s.height - mm(297.0)).abs() < 1e-9);
+        assert!((s.printable.x - mm(6.35)).abs() < 1e-9 && (s.printable.y - mm(6.35)).abs() < 1e-9);
+        assert!((s.height - s.printable.y - s.printable.height - mm(14.224)).abs() < 1e-9);
+        let none = paper_of(None, Some(f64::NAN), [None, Some(-1.0), None, None]);
+        assert!((none.width - mm(210.0)).abs() < 1e-9 && (none.printable.x - mm(5.0)).abs() < 1e-9);
+    }
+
+    /// The window's answer as it came on 8/12: the settings and the paper read from it.
+    #[test]
+    fn the_window_answer() {
+        let ov = |v: Value| OwnedValue::try_from(v).unwrap();
+        let settings = HashMap::from([("print-pages".to_string(), ov(Value::from("ranges"))), ("page-ranges".to_string(), ov(Value::from("1-2")))]);
+        assert_eq!(chosen_pages(text(&settings, "print-pages"), text(&settings, "page-ranges"), 5), [1, 2]);
+        let setup = HashMap::from([("Width".to_string(), ov(Value::from(210.0))), ("Height".to_string(), ov(Value::from(297.0))), ("MarginBottom".to_string(), ov(Value::from(14.224))), ("Orientation".to_string(), ov(Value::from("landscape")))]);
+        let s = paper(&setup);
+        assert!(s.width < s.height, "upright whatever the orientation");
+        assert!((s.height - s.printable.y - s.printable.height - mm(14.224)).abs() < 1e-9);
+    }
+
+    /// A file with no name still reads through its descriptor.
+    #[test]
+    fn unnamed_file() {
+        use std::io::Read;
+        let mut f = unnamed(b"%PDF-1.7 test").unwrap();
+        let mut s = String::new();
+        f.read_to_string(&mut s).unwrap();
+        assert_eq!(s, "%PDF-1.7 test");
+    }
+}

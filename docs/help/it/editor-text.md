@@ -1,6 +1,6 @@
 # Testo, fumetti e passi
 
-![Testo](icon://type) **Testo** (T) scrive parole sull'immagine, ![Fumetto](icon://message-circle) **Fumetto** (U) le mette in una nuvoletta come nei fumetti, e ![Numeri di passaggio](icon://list-ordered) **Numeri di passaggio** (N) numera i passi di una guida.
+![Testo](icon://type) **Testo** (T) scrive parole sull'immagine, ![Fumetto](icon://message-circle) **Fumetto** (U) le mette in una nuvoletta come nei fumetti, e ![Passaggi numerati](icon://list-ordered) **Passaggi numerati** (N) numera i passi di una guida.
 
 ## Scrivere un testo
 
@@ -43,15 +43,15 @@ Opzioni:
 - **Bordo:** il suo colore e lo **Spessore**. **Riempimento:** un colore, o nessuno. **Opacità**, per tutto il fumetto.
 - **Lettere:** colore e dimensione. Con il fumetto selezionato, anche il font.
 
-## Numeri di passaggio
+## Passaggi numerati
 
-1. Scegli ![Numeri di passaggio](icon://list-ordered) **Numeri di passaggio**.
+1. Scegli ![Passaggi numerati](icon://list-ordered) **Passaggi numerati**.
 2. Fai clic sull'immagine: compare un dischetto col numero seguente, cioè il più alto già presente più uno.
 3. Fai clic di nuovo per il passo successivo.
 
-Il dischetto prende il colore scelto; il numero è nero o bianco, quello che si legge meglio. Con un numero selezionato la barra ha il campo **Numero** per cambiarlo. La dimensione si cambia nella barra o trascinando un angolo (il dischetto resta rotondo).
+Il dischetto prende il colore scelto; il numero è nero o bianco, quello che si legge meglio. Con un numero selezionato la barra ha il campo **Numero** per cambiarlo. La dimensione si cambia nella barra o trascinando un angolo (il dischetto resta rotondo). Il numero nasce dritto; se poi ruoti l'immagine di un angolo con [Ruota e ritaglia](editor-crop.md), resta inclinato con lei, e si raddrizza con la maniglia tonda sopra il numero o con **Rotazione** nella barra (Maiusc: a scatti di 15°).
 
-Un clic su un numero già messo lo seleziona. Un clic altrove sull'immagine, anche dentro un rettangolo, ne mette uno nuovo; un clic fuori dall'immagine non ne mette nessuno. Per spostare un numero usa Seleziona e trascinalo; con Numeri di passaggio, trascinare sposta la vista.
+Un clic su un numero già messo lo seleziona. Un clic altrove sull'immagine, anche dentro un rettangolo, ne mette uno nuovo; un clic fuori dall'immagine non ne mette nessuno. Per spostare un numero usa Seleziona e trascinalo; con Passaggi numerati, trascinare sposta la vista.
 
 ## Tasti
 

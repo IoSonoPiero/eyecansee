@@ -1,6 +1,6 @@
 # Scorciatoie da tastiera
 
-Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo, e, in cima sotto **Adesso**, quelli di una finestra aperta sopra finché è aperta (gli altri allora stanno sotto un titolo loro, come **Immagine** o **Editor**); questa pagina li ha tutti.
+Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo, e, in cima sotto **Adesso**, quelli di una finestra aperta sopra finché è aperta, quelli della Misura con la Misura accesa e, nell'editor, quelli dello strumento in uso (gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**); questa pagina li ha tutti.
 
 ## Ovunque
 
@@ -24,7 +24,7 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | Una lettera | In un menu aperto: sceglie la voce con quella lettera sottolineata |
 | Esc | Un passo indietro: chiude il sottomenu, poi il menu; un secondo Esc esce dalla barra dei menu |
 
-Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altro: Esc non toglie i file dalla copia, le frecce non muovono la griglia. Alt tenuto premuto con un clic, la rotellina del mouse o un altro tasto mantiene il suo uso (il contagocce dell'editor, la sezione di un modello 3D, **Ctrl + Alt + I**). Con una finestra che chiede, le Opzioni, Nuova immagine o questa guida aperte, Alt e F10 non fanno niente; l'editor e lo schermo intero non hanno la barra dei menu. I segnalibri che hai aggiunto non hanno una lettera.
+Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altro: Esc non annulla la copia dei file, le frecce non muovono la griglia. Alt tenuto premuto con un clic, la rotellina del mouse o un altro tasto mantiene il suo uso (il contagocce dell'editor, la sezione di un modello 3D, **Ctrl + Alt + I**). Con una finestra che chiede, le Opzioni, Nuova immagine o questa guida aperte, Alt e F10 non fanno niente; l'editor e lo schermo intero non hanno la barra dei menu. I segnalibri che hai aggiunto non hanno una lettera.
 
 ## Nella griglia e nel visore
 
@@ -65,8 +65,8 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
-| **Ctrl + Maiusc + C** | Togli i file selezionati dalla copia o dal taglio (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
-| Esc | Chiude la casella delle lettere, poi il filtro, poi toglie tutto dalla copia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
+| **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
+| Esc | Chiude la casella delle lettere, poi il filtro, poi non copia più niente (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
 | **Ctrl + Maiusc + N** | Nuova cartella |
@@ -80,7 +80,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 
 Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, trascinando dallo spazio vuoto della griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione), e trascinando miniature su una cartella le si sposta sullo stesso dispositivo e le si copia su un altro (premuti quando si lascia, **Ctrl** copia e **Maiusc** sposta; **Esc** annulla). Vedi [Selezionare i file](selection.md) e [Copiare e spostare](copy-move.md).
 
-## Nell'albero delle cartelle, nei segnalibri e nei dispositivi
+## Nell'albero delle cartelle, nei segnalibri, nei dispositivi e nelle cartelle di rete
 
 | Tasto | Azione |
 |---|---|
@@ -89,11 +89,13 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
 | Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
-| **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza né l'uno né l'altro, all'ultimo elemento della griglia) |
+| **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |
 
-Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
+Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle di rete; senza né gli uni né le altre, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
 
-Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle del computer, **Maiusc + Tab** al precedente e dal primo all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia.
+Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositivo aperto entra nella sua prima cartella), → e ← lo aprono e lo chiudono, **Invio** lo apre a destra, **Tab** passa al successivo e dall'ultimo alle cartelle di rete (senza, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia.
+
+Nel blocco **Rete**: ↓ e ↑ cambiano cartella, **Invio** la apre, **Tab** passa alla successiva e dall'ultima alle cartelle del computer, **Maiusc + Tab** alla precedente e dalla prima all'ultimo dispositivo (senza dispositivi, all'ultimo segnalibro, o senza segnalibri all'ultimo elemento della griglia).
 
 ## Nel visore: immagini
 
@@ -116,12 +118,13 @@ Nel blocco **Dispositivi**: ↓ e ↑ cambiano dispositivo (↓ su un dispositiv
 | **Ctrl + S** | Salva l'immagine ruotata sopra l'originale |
 | **Ctrl + Maiusc + S** | Salva come (vedi [Salva come](save-as.md)) |
 | **Ctrl + E** | Modifica immagine |
-| **Ctrl + C**, **Ctrl + X** | Copia o taglia l'immagine mostrata, per incollarla in una cartella dalla griglia (nel visore **Ctrl + V** non fa niente) |
+| **Ctrl + C** | Copia l'immagine negli appunti, per incollarla in un altro programma (un editor, una chat, un documento); su un video il fotogramma. Il file si copia da **Modifica > Copia il file** |
+| **Ctrl + X** | Taglia il file mostrato, per incollarlo in una cartella dalla griglia (nel visore **Ctrl + V** non fa niente) |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 
 La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della finestra; Ctrl con la rotellina ingrandisce sempre, anche quando la rotellina è impostata per cambiare immagine (vedi [Opzioni](options.md)).
 
-**Tab**, il doppio clic, **Ctrl + C**, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, modelli 3D e disegni.
+**Tab**, il doppio clic, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, modelli 3D e disegni.
 
 ## Nel visore: video e audio
 
@@ -199,13 +202,13 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 |---|---|
 | Tab, **Maiusc + Tab** | Passano tra i pulsanti delle barre, degli strumenti e l'immagine; sul cursore dello zoom ← e → cambiano lo zoom |
 | V | Seleziona |
-| M | Selezione (una parte dell'immagine) |
+| M | Zona (una parte dell'immagine) |
 | A, L, P | Freccia, Linea, Mano libera |
 | R, E | Rettangolo, Ellisse |
 | H, S | Evidenziatore, Riflettore |
-| T, U, N | Testo, Fumetto, Numeri di passaggio |
+| T, U, N | Testo, Fumetto, Passaggi numerati |
 | K, Z, B | Timbri, Lente, Copertura |
-| C | Ritaglia e ruota |
+| C | Ruota e ritaglia |
 | I | Contagocce sull'immagine |
 | **Maiusc + I** | Contagocce in qualsiasi punto dello schermo |
 | **Alt + clic** | Prende un colore e tiene lo strumento di disegno |
@@ -213,16 +216,17 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Canc | Elimina l'oggetto selezionato |
 | **Ctrl + Z** | Annulla |
 | **Ctrl + Y**, **Ctrl + Maiusc + Z** | Ripeti |
-| **Ctrl + C** | Copia il risultato (con Selezione, la parte scelta) |
-| **Ctrl + X** | Con Selezione: taglia la parte |
-| **Ctrl + V** | Incolla come oggetto la parte tagliata o copiata con Selezione, o un'immagine copiata in un altro programma |
+| **Ctrl + C** | Copia l'oggetto selezionato; senza un oggetto selezionato, il risultato (con Zona, la zona scelta) |
+| **Ctrl + X** | Con Zona: taglia la zona |
+| **Ctrl + V** | Incolla l'oggetto copiato, un po' più in là; oppure come oggetto la zona tagliata o copiata con Zona, o un'immagine copiata in un altro programma |
+| **Ctrl + D** | Duplica l'oggetto selezionato |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota a destra, a sinistra |
 | **Ctrl + Alt + I** | Ridimensiona l'immagine (vedi [Modificare un'immagine](editor.md)) |
-| **Maiusc + rotellina** | Con Ritaglia e ruota: ruota di 0,1° |
-| Invio | Con Ritaglia e ruota: applica il ritaglio |
+| **Maiusc + rotellina** | Con Ruota e ritaglia: ruota di 0,1° |
+| Invio | Con Ruota e ritaglia: applica il ritaglio |
 | + e − (o la rotellina del mouse), 0 | Ingrandisce e rimpicciolisce; 0: tutto in vista |
-| Trascinare col tasto destro o centrale | Sposta la vista (con Ritaglia e ruota: trascinare fuori dal ritaglio, con qualunque tasto) |
-| Doppio clic | Con Ritaglia e ruota: tutto in vista |
+| Trascinare col tasto destro o centrale | Sposta la vista (con Ruota e ritaglia: trascinare fuori dal ritaglio, con qualunque tasto) |
+| Doppio clic | Con Ruota e ritaglia: tutto in vista |
 | **Ctrl + S** | Salva copia, o Sovrascrivi l'originale se scelto nelle Opzioni (vedi [Salvare un'immagine modificata](editor-save.md)) |
 | **Ctrl + Maiusc + S** | Salva come |
 | Esc | Un passo alla volta: ferma ciò che è in corso, chiude il testo, toglie la selezione; poi chiude l'editor |

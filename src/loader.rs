@@ -25,6 +25,8 @@ mod trash_folders;
 
 #[cfg(feature = "pdf")]
 pub(crate) use pdf_load::thumbnail as pdf_thumbnail;
+#[cfg(all(feature = "pdf", feature = "print"))]
+pub(crate) use pdf_load::on_disk as pdf_on_disk;
 
 pub(crate) use msg::replaced;
 pub use msg::Msg;
@@ -35,9 +37,10 @@ pub const SKIPPED: &str = "save-skipped";
 /// Side of the decoded thumbnails; the grid shows them at this size or smaller.
 pub const THUMB_SIDE: u32 = 256;
 
-/// A source error sent as the `String` of `Msg::Loaded`, with its Fluent id ("id\u{1}detail"):
-/// `on_loaded` translates it. Only the viewer's `load_full` sends it; a busy phone showed the raw
-/// "device busy" (Windows Photos importing, 2026-11-08).
+/// A source error sent as the `String` of `Msg::Loaded` or `Msg::Meta`, with its Fluent id
+/// ("id\u{1}detail"): `on_loaded` and `on_meta` translate it. Of `Msg::Loaded`, only the viewer's
+/// `load_full` sends it; a busy phone showed the raw "device busy" (Windows Photos importing,
+/// 2026-11-08).
 fn with_id((id, detail): crate::source::Error) -> String {
     format!("{id}\u{1}{detail}")
 }
@@ -65,7 +68,11 @@ pub struct Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
-        self.queue.lock().unwrap().closed = true;
+        // The slow videos still waiting are not made for a folder left (audit of 9/12).
+        let mut q = self.queue.lock().unwrap();
+        q.closed = true;
+        q.slow.clear();
+        drop(q);
         self.wake.notify_waiters();
     }
 }
@@ -187,6 +194,11 @@ impl Loader {
 
     pub fn store(&self) -> Store {
         self.op.clone()
+    }
+
+    /// Runs `task` on the loader's runtime (`place_watch`: a check of a place).
+    pub fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        self.rt.spawn(task);
     }
 
     /// Names already in the folder of `to` (its server's home asked first, when it is that), for
@@ -519,8 +531,17 @@ impl Loader {
         let current = self.generation.clone();
         let permits = self.full.clone();
         self.rt.spawn(async move {
-            // From the cache first, without waiting for a place: what was read once comes at once.
-            // A video's key counts the files beside it too (`video_read::meta_key`).
+            // A place that is not this computer's disk: nothing of the file, not even what was read
+            // before, until it answers now (Piero, 10/12 evening).
+            if op.place(&file.path).is_some()
+                && let Err(e) = op.size(&file.path).await
+            {
+                let _ = tx.send(Msg::Meta { generation, index, meta: Err(with_id(e)) });
+                ctx.request_repaint();
+                return;
+            }
+            // From the cache first: what was read once comes at once. A video's key counts the
+            // files beside it too (`video_read::meta_key`).
             let key = crate::video_read::meta_key(&op, &file).await;
             let saved = {
                 let (base, key) = (base.clone(), key.clone());
@@ -546,7 +567,8 @@ impl Loader {
                 let sidecar = crate::sidecar::read(&op, &path).await;
                 match crate::meta_read::read(&op, &path, file.size).await {
                     Ok(bytes) => tokio::task::spawn_blocking(move || crate::meta::read_file_with(&bytes, &path, sidecar.as_ref())).await.map_err(|e| e.to_string()),
-                    Err((_, detail)) => Err(detail),
+                    // With its Fluent id, said in the panel in the user's words (`on_meta`).
+                    Err(e) => Err(with_id(e)),
                 }
             };
             if let Ok(Some(m)) = &meta {
@@ -562,6 +584,8 @@ impl Loader {
     /// (`view_memory::opens`): the viewer shows a card with Open anyway. `listed`: from the listing.
     pub fn load_full(&self, generation: u64, index: usize, path: String, listed: Option<File>, wanted: crate::view_memory::Wanted) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::opens(&self.base, &path, wanted));
+        #[cfg(feature = "pdf")]
+        let base = self.base.clone();
         let current = self.generation.clone();
         let permits = self.full.clone();
         self.rt.spawn(async move {
@@ -580,7 +604,7 @@ impl Loader {
                 }
                 // A PDF is drawn by the engine, from its file (#396).
                 #[cfg(feature = "pdf")]
-                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &path, &tx, &ctx).await,
+                _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &base, &path, listed.as_ref(), &tx, &ctx).await,
                 _ => {
                     let (tx, ctx) = (tx.clone(), ctx.clone());
                     let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
@@ -1503,5 +1527,78 @@ mod tests {
         for d in [a, b] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// Audit of 9/12 (Windows log): a slow video waiting for a SLOW place held by someone else
+    /// (another loader, the viewer) was made only when the grid rewrote the queue: no worker was
+    /// woken when the place was given back, and the video waited forever. Here both places are
+    /// held while the video arrives, then given back: its thumbnail comes (made or not, with or
+    /// without libmpv).
+    #[test]
+    fn a_slow_video_is_made_when_a_place_frees() {
+        let _one = crate::video_read::SLOW_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        rt.block_on(dal.write("a.mp4", vec![0u8; 4096])).unwrap();
+        let op = Store::Dal(dal);
+        let held = rt.block_on(SLOW.acquire_many(2)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
+        let generation = loader.next_generation();
+        loader.set_thumb_queue(generation, vec![0], || vec![File { path: "a.mp4".into(), size: 4096, modified: String::new() }]);
+        let start = std::time::Instant::now();
+        while loader.queue.lock().unwrap().slow.is_empty() {
+            assert!(start.elapsed().as_secs() < 30, "the video never waited for its turn");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+        let given = std::time::Instant::now();
+        let mut loaded = None;
+        while loaded.is_none() && given.elapsed().as_secs() < 40 {
+            if let Ok(Msg::Loaded { index: 0, thumb: true, image, .. }) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                loaded = Some(image.map(|_| "made"));
+            }
+        }
+        assert!(loaded.is_some(), "no thumbnail 40 s after the places were given back");
+        println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
+    }
+
+    /// The viewer asks for a SLOW place while a folder's slow videos wait for one: it is not put
+    /// behind all of them. One worker of the folder waits for a place, the others for a new
+    /// queue; the viewer gets the next place but one.
+    #[test]
+    fn the_viewer_is_not_behind_every_slow_video() {
+        let _one = crate::video_read::SLOW_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let videos: Vec<File> = (0..8).map(|i| File { path: format!("{i}.mp4"), size: 4096, modified: String::new() }).collect();
+        for v in &videos {
+            rt.block_on(dal.write(&v.path, vec![0u8; 4096])).unwrap();
+        }
+        let held = rt.block_on(SLOW.acquire_many(2)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), Store::Dal(dal), "memory-viewer-place/".into(), tx, egui::Context::default());
+        let generation = loader.next_generation();
+        loader.set_thumb_queue(generation, (0..8).collect(), || videos.clone());
+        let start = std::time::Instant::now();
+        while loader.queue.lock().unwrap().slow.len() < 8 {
+            assert!(start.elapsed().as_secs() < 30, "the videos never waited for their turn");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // The viewer's request polled here, not by a task of the runtime: in SLOW's line before the
+        // held places come back, and given one, or not, at that moment. With a task, the count was
+        // read after it woke up, and in the whole suite on Windows (no video engine in the tests:
+        // each video fails at once) the worker's one place had made all 8 by then (winvm, 9/12).
+        let mut viewer = std::pin::pin!(SLOW.acquire());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(viewer.as_mut().poll(&mut cx).is_pending(), "a SLOW place free while both were held");
+        drop(held);
+        let std::task::Poll::Ready(place) = viewer.as_mut().poll(&mut cx) else {
+            let made = rx.try_iter().filter(|m| matches!(m, Msg::Loaded { thumb: true, .. })).count();
+            panic!("no place for the viewer when the two held came back ({made} of 8 slow videos made)");
+        };
+        drop(place.unwrap());
     }
 }

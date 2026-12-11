@@ -7,27 +7,27 @@ The editor is a page of its own where you draw on one image, cover private detai
 ## Opening the editor
 
 - **Image > Edit image…** (**Ctrl + E**), the ![Edit image](icon://square-pen) button on the toolbar, or **Edit image…** in the right-click menu.
-- **Image > Rotate and crop…** opens the same page with the crop tool already chosen. See [Crop and rotate](editor-crop.md).
+- **Image > Rotate and crop…** opens the same page with the crop tool already chosen. See [Rotate and crop](editor-crop.md).
 - **File > New image…** (**Ctrl + N**) opens an empty image in the editor. See [New image](new-image.md).
 - **File > Open from clipboard** opens an image copied in another program in the editor. See [New image](new-image.md).
 
-The editor works on one image at a time. With several images selected, these items are off; to rotate several images at once use [Rotating and flipping](rotate.md) or [Converting and resizing images](convert.md). They are also off for an animated image or one with several pages, in the grid as in the viewer, because only the first picture would be saved.
+The editor works on one image at a time. With several images selected, these items are off; to rotate several images at once use [Rotating and flipping](rotate.md) or [Converting and resizing images](convert.md). They are also off for an animated image or one with several pages, in the grid as in the viewer, because only the first image would be saved.
 
-A picture that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is not opened at once: a window says how much memory it needs and offers **Open anyway**. If you open it anyway, the computer may become very slow, or the system may close EyeCanSee. The choice holds for that file until EyeCanSee is closed (see [Viewing images](viewer.md)). **Cancel** is the default (also with **Enter** and **Esc**) and closes the editor.
+An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is not opened at once: a window says how much memory it needs and offers **Open anyway**. If you open it anyway, the computer may become very slow, or the system may close EyeCanSee. The choice holds for that file until EyeCanSee is closed (see [Viewing images](viewer.md)). **Cancel** is the default (also with **Enter** and **Esc**) and closes the editor.
 
 ## The page
 
 - **Tools** (the column on the left): one button per tool, two a row, then ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square), ![Resize](icon://scaling) and ![Filters](icon://wand-sparkles). The tool in use is highlighted. Point at a button to see its name and key; on a button that is off you also see why. In a window too low for the column, it scrolls with the mouse wheel.
-- The column can be detached: drag it by the dots at its top, or click the button beside them, and it becomes a small panel over the picture, which you move by its dots wherever it is handy; it always stays inside the editor. Drag it back to the left edge, or click the button beside its dots, to attach it again. The next time, the editor opens with the column where you left it.
+- The column can be detached: drag it by the dots at its top, or click the button beside them, and it becomes a small panel over the image, which you move by its dots wherever it is handy; it always stays inside the editor. In an editor too low for the panel, it is shown as the column on the left until there is room again, then it goes back where it was. In a window too low for the tools column, the button beside the dots is grey: make the window bigger to detach the column. Drag it back to the left edge, or click the button beside its dots, to attach it again. The next time, the editor opens with the column where you left it.
 - **Properties bar** (top): ![Undo](icon://undo-2) and ![Redo](icon://redo-2), then the style of the selected object, or of the next one the tool will draw; with the crop tool, the crop controls. See [Colours, lines and the eyedropper](editor-colors.md). On the right: ![Copy](icon://copy), ![Close](icon://x) and **Save copy** (or **Overwrite…**, short for Overwrite the original…, if chosen in the [Options](options.md)) with its arrow ![More ways to save](icon://chevron-down).
-- **Status bar** (bottom): the file name, the size of the result in pixels, a short hint for the tool, the zoom with its slider, and the **Keys** button. While the editor works on something in the background (resizing the image, copying the chosen part, preparing a pasted image or a save), the status bar says which, in yellow.
+- **Status bar** (bottom): the file name, the size of the result in pixels, a short hint for the tool, the zoom with its slider, and the **Keys** button. While the editor works on something in the background (resizing the image, copying the chosen area, preparing a pasted image or a save), the status bar says which, in yellow.
 
 ## The tools
 
 | Tool | Key | Page |
 |---|---|---|
 | ![Select](icon://mouse-pointer-2) Select | V | this page |
-| ![Selection](icon://square-dashed) Selection | M | [Selecting an area](editor-marquee.md) |
+| ![Area](icon://square-dashed) Area | M | [Selecting an area](editor-marquee.md) |
 | ![Arrow](icon://move-up-right) Arrow | A | [Lines and arrows](editor-lines.md) |
 | ![Line](icon://slash) Line | L | [Lines and arrows](editor-lines.md) |
 | ![Freehand](icon://pencil) Freehand | P | [Pen, highlighter and shapes](editor-draw.md) |
@@ -41,7 +41,7 @@ A picture that would need more than half of the computer's memory once read whol
 | ![Stamps](icon://stamp) Stamps | K | [Stamps](editor-stamps.md) |
 | ![Magnifier](icon://search) Magnifier | Z | [Magnifier and spotlight](editor-lens.md) |
 | ![Cover](icon://eye-off) Cover | B | [Covering parts of an image](editor-cover.md) |
-| ![Crop and rotate](icon://crop) Crop and rotate | C | [Crop and rotate](editor-crop.md) |
+| ![Rotate and crop](icon://crop) Rotate and crop | C | [Rotate and crop](editor-crop.md) |
 
 The tool keys are single letters, without Ctrl. They do nothing while you are typing in a field.
 
@@ -52,7 +52,7 @@ Everything you draw stays a separate object until you save: you can move it, cha
 1. Choose ![Select](icon://mouse-pointer-2) **Select** (V).
 2. Click an object to select it. The properties bar shows its style; change it there.
 3. Drag the object to move it. Drag a corner or an end to resize it; hold Shift to keep the proportions of a box. A pasted piece keeps its proportions without Shift, and Shift frees them (see [Selecting an area](editor-marquee.md)).
-4. Drag the round handle above the selected object to rotate it around its centre; hold **Shift** to turn it 15° at a time. Its angle is also in the properties bar, from -180° to 180°, to type or drag. Rectangles, ellipses, highlights, cover boxes, magnifiers, spotlights, speech bubbles (with their tail), texts, stamps, pasted pieces and the Blur and Pixelate filters rotate; lines and arrows are turned by their ends, and step numbers stay upright.
+4. Drag the round handle above the selected object to rotate it around its centre; hold **Shift** to turn it 15° at a time. Its angle is also in the properties bar, from -180° to 180°, to type or drag. Every object rotates: lines and arrows round their middle point (curved ones too), speech bubbles with their tail, step numbers (a number left crooked after rotating the image is straightened this way) and every filter. A freehand stroke has no angle in the properties bar: it turns only by its handle, and with Shift 15° at a time from where it was.
 5. Press **Del**, or click ![Delete](icon://trash) in the properties bar, to remove it.
 
 Good to know:
@@ -64,6 +64,15 @@ Good to know:
 - Filters, highlighters and spotlights lie under the other objects: a click picks them only where no other object is.
 - Objects are stacked in the order you draw them. With an object selected, ![Bring to front](icon://to-front) **Bring to front** and ![Send to back](icon://to-back) **Send to back** in the properties bar put it over all the others or under them; each is one step of Undo. Filters, highlighters and spotlights always lie under the other objects, so they do not have these buttons.
 - Changing tools deselects the object (except when you choose Select).
+
+## Copying and duplicating an object
+
+- With an object selected, **Ctrl + C** copies the object, not the whole image, and **Ctrl + V** pastes it a little lower and to the right; each time you paste again, the copy goes a little further. The object copied also pastes into another image opened later in the editor: in the same place if all of it fits, otherwise in the middle, at the same size in pixels.
+- **Ctrl + D** duplicates the selected object, a little lower and to the right.
+- The copy stays selected, with the Select tool chosen, so you can drag it where you want at once. Each copy is a step of Undo. A step number copied takes the next number.
+- Just after you draw an object it is selected, so **Ctrl + C** copies that object. To copy the whole image, use the ![Copy](icon://copy) **Copy** button, or press Esc to deselect the object and then **Ctrl + C**.
+- The object copied does not go on the clipboard: it pastes only in EyeCanSee. A copy of the whole image or of an area made afterwards, also in the viewer, takes its place: **Ctrl + V** pastes the last thing copied. If after copying the object you switch to another program and there is an image copied in another program on the clipboard when you come back, **Ctrl + V** pastes that image, even if you copied it before the object.
+- While you type a text, **Ctrl + C** and **Ctrl + V** copy and paste the letters, and **Ctrl + D** does nothing.
 
 ## Undo and redo
 
@@ -82,14 +91,14 @@ What you drew follows the image: arrows, boxes, texts and the widths of the line
 
 Good to know:
 
-- **Undo** (**Ctrl + Z**) takes the image back to the size it had, in one step. Resizing again always starts from the original, so the picture never loses quality twice.
-- With the image turned by an angle (see [Crop and rotate](editor-crop.md)) the proportions stay as they are: with other proportions it would come out slanted.
+- **Undo** (**Ctrl + Z**) takes the image back to the size it had, in one step. Resizing again always starts from the original, so the image never loses quality twice.
+- With the image rotated by an angle (see [Rotate and crop](editor-crop.md)) the proportions stay as they are: changing them would distort it.
 - The new size goes into the saved file's metadata; the rest of the metadata is kept. An Ultra HDR photo stays HDR.
 - At most 20000 pixels a side. To resize many images at once use [Converting and resizing images](convert.md).
 
 ## Moving around the image
 
-- Mouse wheel (or **Ctrl + wheel**, or a pinch): zoom around the pointer.
+- Mouse wheel (or **Ctrl + wheel**): zoom around the pointer.
 - **+** and **−**: zoom around the middle. **0** or a double click: everything in view.
 - In the status bar, click the percentage and type another (for example **37** and **Enter**; **Esc** leaves it as it was), or drag the slider beside it, with marks on round zooms (10%, 25%, 50%, 100%, 200%…), as in the [viewer](viewer.md).
 - Drag with the right or middle button to move the view. With Select, dragging on an empty spot moves the view too.
@@ -97,9 +106,10 @@ Good to know:
 
 ## Keys
 
-The **Keys** button in the status bar lists the keys and mouse moves of the tool in use. Point at it to see the list, or click it to keep the list open.
+The **Keys** button in the status bar lists the keys and mouse moves of the editor in groups with a title, in two columns: under **Now** those of the tool in use, then those of every tool (**Tools**, **View**, **Edits**, **File**). Point at it to see the list, or click it to keep the list open.
 
-- **Ctrl + C** (or ![Copy](icon://copy) **Copy**) puts the whole result, at full size, on the clipboard, to paste in another program. With Selection it copies only the chosen part.
+- ![Copy](icon://copy) **Copy** (or **Ctrl + C** with no object selected) puts the whole result, at full size, on the clipboard, to paste in another program. With Area it copies only the chosen area. With an object selected, **Ctrl + C** copies the object (see above).
+- **Ctrl + D** duplicates the selected object.
 - **Ctrl + R** and **Ctrl + Shift + R** turn the image a quarter turn to the right or left.
 - **Ctrl + Alt + I** opens Resize.
 - **Esc** does one thing at a time: it stops the eyedropper or a drag (what the drag did goes back: the object where it was, the view as it was; what was done before it stays), ends the text being typed, deselects the area or the object. When there is nothing left to stop, it closes the page.

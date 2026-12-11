@@ -19,13 +19,16 @@ magick = ["dep:magick_rust"]
 # With mtp-rs's virtual phone, made of folders of this computer, for the scenes of a phone.
 shots = ["mtp-rs/virtual-device"]
 # The private test copy: red icon, its own folders, no updates (src/test_copy.rs). Never in a
-# public package: build.rs refuses it on GitHub Actions.
-test-copy = ["pdf"]
+# public package: build.rs refuses it on GitHub Actions. It has the PDF pages and printing on.
+test-copy = ["pdf", "print"]
 # The Fedora package (eyecansee.spec): updated by the system, so the app neither checks for
 # updates nor shows that option, and says how dnf or rpm-ostree updates it (src/update.rs).
 rpm = []
 # PDF pages (#396): the PDF engine add-on, its thumbnails and pages. Off in the public packages until it is finished.
 pdf = []
+# Printing images (#385): the layout on the sheet (src/print_layout.rs); on Linux the PDF handed to
+# the print portal (krilla). Off in the public packages until it is finished.
+print = ["dep:krilla"]
 
 [dependencies]
 # File > Open from clipboard (clip_open.rs): the image another program copied, read when the menu
@@ -56,7 +59,7 @@ libheif-rs = { version = "3.0.0", optional = true }
 # The version libheif-rs already builds.
 libheif-sys = { version = "5.3.2", optional = true }
 magick_rust = { version = "2.1.1", optional = true }
-mtp-rs = "0.41"
+mtp-rs = "0.42"
 opendal = { version = "0.59.5", default-features = false, features = ["services-fs"] }
 percent-encoding = "2.3.2"
 rawler = "0.8.0"
@@ -147,17 +150,23 @@ earcutr = "0.5.0"
 # A store that is not on this computer, like a phone or a server, in the tests (ffmpeg_files.rs).
 opendal = { version = "0.59.5", default-features = false, features = ["services-memory"] }
 # A phone made of folders of this computer (mtp-rs's virtual device), to count what a copy asks the phone.
-mtp-rs = { version = "0.41", features = ["virtual-device"] }
+mtp-rs = { version = "0.42", features = ["virtual-device"] }
 
 [target."cfg(windows)".dependencies]
 # Drives (C:, D:, …): type, label and bus (USB/SD = external) for "This computer" and Devices.
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+# The network drives of the left panel (#429, network.rs): the share behind a letter (Win32_NetworkManagement_WNet).
+# Printing (#385, print_win.rs): the print window (Win32_UI_Controls_Dialogs), the print job
+# (Win32_Storage_Xps) and the printer's settings in global memory (Win32_System_Memory).
+# The image copied in the viewer still on the clipboard (#430, copy_image.rs): the clipboard's number
+# (Win32_System_DataExchange).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 # The single instance (single.rs, S.6): the user SID of a process (Win32_System_Threading), as text
 # (Win32_Security_Authorization), in the rights of the pipe; interprocess takes them as UTF-16 text.
 widestring = "1.2.1"
 # The Microsoft Store copy asks the Store for a newer version (StoreContext); already built by eframe's accesskit.
 # The desktop icon (#210) reads and writes shortcuts through the shell (Win32_UI_Shell, Win32_System_Com).
-windows = { version = "0.62.2", features = ["ApplicationModel", "Foundation_Collections", "Services_Store", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# Files dragged to other programs (#382, drag_out/ole.rs): OLE, CF_HDROP in global memory, the thumbnail.
+windows = { version = "0.62.2", features = ["ApplicationModel", "Foundation_Collections", "Services_Store", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [target."cfg(windows)".build-dependencies]
 # Icon and version data inside eyecansee.exe (`build.rs`), with rc.exe from the Build Tools.
@@ -178,8 +187,12 @@ wl-clipboard-rs = "0.9.4"
 raw-window-handle = "0.6.2"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# Printing (#385, feature `print`): the PDF of the pages handed to the desktop's print portal
+# (src/print/linux.rs), one image a page as a JPEG kept as it is. MIT OR Apache-2.0. Without its
+# text and fonts (`simple-text`): only images go in.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"], optional = true }
 
-# Functions longer than the limit in clippy.toml fail the check (check.yml runs clippy with -D warnings).
+# Functions longer than the limit in clippy.toml fail the check (ci.yml runs clippy with -D warnings).
 [lints.clippy]
 too_many_lines = "warn"
 undocumented_unsafe_blocks = "warn"

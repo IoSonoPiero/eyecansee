@@ -665,7 +665,10 @@ mod tests {
         h.frame(vec![egui::Event::Copy]);
         let text = h.app.clip.as_ref().map(|c| c.text.clone()).expect("Ctrl+C in the grid did not copy");
         h.frame(vec![egui::Event::Paste(text)]);
-        assert!(h.app.paste_ask.is_some(), "Ctrl+V in the grid did not paste");
+        // The paste asks the loader for the names taken; in a frame egui runs in two passes the
+        // answer (none taken) can come in the second one, and the copy starts at once: the
+        // question is gone by then (TSL, under load).
+        assert!(h.app.paste_ask.is_some() || h.app.transfer.is_some(), "Ctrl+V in the grid did not paste");
     }
 
     /// A picture is never shown larger than its pixels; the still of a video fills the screen as

@@ -30,6 +30,14 @@ pub struct Settings {
     pub wheel_zoom: bool,
     /// A double click in the viewer goes to full screen and back (#349); otherwise back to the grid.
     pub double_click_full: bool,
+    /// A PDF's strip of page thumbnails at the left of its pages is shown (PDF36, F9). Also without
+    /// the `pdf` feature, so that a copy without it keeps the choice when it saves the settings.
+    pub pdf_strip: bool,
+    /// A PDF whose owner forbids printing is not printed (Options > PDF): on at first. Also without
+    /// the `pdf` feature, as `pdf_strip`.
+    pub pdf_print_rule: bool,
+    /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
+    pub pdf_copy_rule: bool,
     /// Largest zoom in the viewer, in percent of the image's pixels.
     pub max_zoom: u32,
     /// Pictures shown smaller than 100% are filtered (`mipmap`, `smooth_gpu`, #151); off: the
@@ -102,6 +110,13 @@ pub struct Settings {
     pub edit_tools: ToolsPlace,
     /// Bookmarks > places to go back to (`bookmarks.rs`), in the menu's order.
     pub bookmarks: Vec<crate::bookmarks::Bookmark>,
+    /// The shares of the network opened by their address (`\\nas\Media`), the latest first, for
+    /// the Network block of the left panel (`network`, #429).
+    pub network_recent: Vec<String>,
+    /// The shares taken out of `network_recent` with "Remove from the list": put back only by an
+    /// open from their own address (address bar, Open location, a bookmark, the panel), not at
+    /// the start nor through a drive letter (R4 of 9/12, Piero's choice A).
+    pub network_removed: Vec<String>,
     /// The sizes of Resize (`presets`); `None`: the first ones, named in the language shown.
     pub resize_presets: Option<Vec<crate::presets::Preset>>,
     /// A tip at the first start of the day (`tips`, issue #113); off from its box or Options.
@@ -206,7 +221,8 @@ pub enum ThemeChoice {
     Dark,
 }
 
-/// Sort order of the images in the grid (folders stay sorted by name).
+/// Sort order of the grid. Folders always come before the files: by date with `Date` (those
+/// without a date after the others, among them by name), by name with the others (Piero, 7/12).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SortBy {
@@ -303,6 +319,10 @@ impl Default for Settings {
             thumb_details: Default::default(),
             wheel_zoom: true,
             double_click_full: false,
+            // Shown, as in GNOME's Document Viewer; F9 hides it.
+            pdf_strip: true,
+            pdf_print_rule: true,
+            pdf_copy_rule: true,
             // As GNOME's image viewer (Loupe).
             max_zoom: 2000,
             smooth: true,
@@ -345,6 +365,8 @@ impl Default for Settings {
             edit_main_overwrite: false,
             edit_tools: ToolsPlace::Attached,
             bookmarks: Vec::new(),
+            network_recent: Vec::new(),
+            network_removed: Vec::new(),
             resize_presets: None,
             // On at the very first start, and for who updates (the key missing): issue #113.
             tips: true,
@@ -385,6 +407,9 @@ pub(crate) fn config_path(name: &str) -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::home_dir().map(|h| h.join(".config")))
     };
+    // The tests: a folder of their own, never the user's settings (`test_folders`).
+    #[cfg(test)]
+    let base = crate::test_folders::own("config").or(base);
     Some(base?.join(crate::test_copy::NAME).join(name))
 }
 
@@ -487,27 +512,48 @@ impl Settings {
         }
     }
 
-    /// "Servers saved in plain text" is said once, for all the windows (#130): true when it is to
-    /// be said now, and then it is taken as said and saved. Another window may have said it after
-    /// this one read the settings: the file says so.
+    /// "Servers saved in plain text" is said once, for all the windows (#130), and once again after
+    /// a master password is set (`plain_warning_again`): true when it is to be said now, and then
+    /// it is taken as said and saved. Another window may have said it, or set a master password,
+    /// after this one read the settings: the file says so.
     pub(crate) fn plain_warning_due(&mut self) -> bool {
         self.plain_warning_due_at(path().as_deref())
     }
 
     /// `plain_warning_due` with the settings in `path` (`None`: not saved).
     pub(crate) fn plain_warning_due_at(&mut self, path: Option<&Path>) -> bool {
-        if !self.servers_plain_warned && path.and_then(|p| crate::settings_merge::now(p, "servers_plain_warned")) == Some(serde_json::Value::Bool(true)) {
-            log!("settings: servers in plain text already said in another window");
-            self.servers_plain_warned = true;
+        // Said, or due again, in another window since this one read the settings (audit 8/12 SVA).
+        if let Some(serde_json::Value::Bool(said)) = path.and_then(|p| crate::settings_merge::now(p, "servers_plain_warned"))
+            && said != self.servers_plain_warned
+        {
+            log!("settings: servers in plain text said {said} in another window");
+            self.servers_plain_warned = said;
         }
         if self.servers_plain_warned {
             return false;
         }
-        self.servers_plain_warned = true;
-        if let Some(path) = path {
-            self.save_to(path);
-        }
+        self.plain_warned_at(path, true);
         true
+    }
+
+    /// A master password set (audit 8/12 SVA, Piero, 8/12): "Servers saved in plain text" is due
+    /// again, for all the windows, the first time servers are written in plain text again.
+    pub(crate) fn plain_warning_again(&mut self) {
+        self.plain_warning_again_at(path().as_deref());
+    }
+
+    /// `plain_warning_again` with the settings in `path` (`None`: not saved).
+    pub(crate) fn plain_warning_again_at(&mut self, path: Option<&Path>) {
+        self.plain_warned_at(path, false);
+    }
+
+    /// `servers_plain_warned` set and saved, written also when this window's value is the one it
+    /// read: another window may have changed it since.
+    fn plain_warned_at(&mut self, path: Option<&Path>, said: bool) {
+        self.servers_plain_warned = said;
+        if let Some(path) = path {
+            self.save_in_turn(path, next_turn(), &["servers_plain_warned"]);
+        }
     }
 
     /// Written to a temporary file, flushed to the disk and renamed: never a half-written file.
@@ -527,28 +573,31 @@ impl Settings {
     }
 
     pub(crate) fn save_at_exit_to(&self, path: &Path) {
-        crate::settings_merge::as_changed(path, &["last_location", "window_size", "window_maximized"]);
-        self.save_to(path);
+        self.save_in_turn(path, next_turn(), &["last_location", "window_size", "window_maximized"]);
     }
 
     /// `save` to a given file.
     pub(crate) fn save_to(&self, path: &Path) {
-        self.save_in_turn(path, next_turn());
+        self.save_in_turn(path, next_turn(), &[]);
     }
 
     /// `save_to` for the saves on their own (`save_when_moved`): it does not wait for the disk.
     pub(crate) fn save_soon_to(&self, path: &Path) -> std::thread::JoinHandle<()> {
         let (copy, path, turn) = (self.clone(), path.to_path_buf(), next_turn());
-        crate::logging::spawn_named("settings-save", move || copy.save_in_turn(&path, turn))
+        crate::logging::spawn_named("settings-save", move || copy.save_in_turn(&path, turn, &[]))
     }
 
     /// `save_to` with the turn taken when the settings were copied: one at a time, and one taken
-    /// before the last written to `path` is not written over it.
-    fn save_in_turn(&self, path: &Path, turn: u64) {
+    /// before the last written to `path` is not written over it. `written`: keys written also
+    /// when this window never changed them (`settings_merge::text_for`), decided in its turn: a
+    /// save it waited for does not undo them (audit 8/12 A8.4).
+    fn save_in_turn(&self, path: &Path, turn: u64, written: &[&str]) {
         if self.not_read {
             log!("settings: not saved, {path:?} could not be read at the start");
             return;
         }
+        #[cfg(test)]
+        tests::waiting_for_the_turn(path);
         let mut saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match saving.iter_mut().find(|(p, _)| p == path) {
             Some((_, last)) if *last > turn => {
@@ -563,7 +612,7 @@ impl Settings {
         // One window at a time reads, merges and writes (#130).
         let _lock = crate::settings_merge::lock(path);
         let Ok(mine) = serde_json::to_value(self) else { return };
-        let Some(text) = crate::settings_merge::text_for(path, &mine) else { return };
+        let Some(text) = crate::settings_merge::text_for(path, &mine, written) else { return };
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         // On the disk before it replaces the old file: after a power cut the renamed file could
         // otherwise be empty on some file systems.
@@ -703,13 +752,24 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
         assert!(!s.edit_main_overwrite, "the main save: Save copy unless chosen");
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    /// The rules of PDFs' owners (Options > PDF): kept at first, also in a settings.json written
+    /// before them; turned off, saved off.
+    #[test]
+    fn the_pdf_rules_kept_at_first() {
+        let old: Settings = serde_json::from_str(r#"{"pdf_strip": false}"#).unwrap();
+        assert!(old.pdf_print_rule && old.pdf_copy_rule);
+        let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.pdf_print_rule && !back.pdf_copy_rule);
     }
 
     /// "Size it had when closed" is the default (#221), but a settings.json that holds a choice
@@ -844,8 +904,8 @@ mod tests {
         let dir = test_dir("turns");
         let path = dir.join("settings.json");
         let (older, newer) = (next_turn(), next_turn());
-        Settings { video_volume: 2, ..Settings::default() }.save_in_turn(&path, newer);
-        Settings { video_volume: 1, ..Settings::default() }.save_in_turn(&path, older);
+        Settings { video_volume: 2, ..Settings::default() }.save_in_turn(&path, newer, &[]);
+        Settings { video_volume: 1, ..Settings::default() }.save_in_turn(&path, older, &[]);
         let saved = Settings::load_from(&path).video_volume;
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(saved, 2);
@@ -979,6 +1039,79 @@ mod tests {
         assert_eq!(now.video_volume, this.video_volume, "this window's change not written");
     }
 
+    /// Audit 8/12 A8.1: window 1 adds a bookmark and saves, then window 2, which read the
+    /// settings before, adds another: both stay. Then window 2 removes one of its own: the other
+    /// window's stays.
+    #[test]
+    fn bookmarks_added_in_two_windows_both_stay() {
+        use crate::bookmarks::Bookmark;
+        let dir = test_dir("two-windows-bookmarks");
+        let path = dir.join("eyecansee").join("settings.json");
+        let first = Bookmark { name: String::new(), address: "/first/".into() };
+        Settings { bookmarks: vec![first.clone()], ..Settings::default() }.save_to(&path);
+        let mut two = Settings::load_from(&path);
+        // Window 1, another process, adds a bookmark and writes the file.
+        let mut one: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        one["bookmarks"].as_array_mut().unwrap().push(serde_json::json!({"name": "", "address": "/one/"}));
+        std::fs::write(&path, serde_json::to_vec(&one).unwrap()).unwrap();
+        let of_two = Bookmark { name: String::new(), address: "/two/".into() };
+        two.bookmarks.push(of_two.clone());
+        two.save_to(&path);
+        // Read without `load_from`, which would take this process for a window that just started.
+        let after_add = serde_json::from_slice::<Settings>(&std::fs::read(&path).unwrap()).unwrap().bookmarks;
+        two.bookmarks.retain(|b| *b != first);
+        two.save_to(&path);
+        let after_remove = Settings::load_from(&path).bookmarks;
+        std::fs::remove_dir_all(&dir).unwrap();
+        let of_one = Bookmark { name: String::new(), address: "/one/".into() };
+        assert_eq!(after_add, [first, of_two.clone(), of_one.clone()], "window 1's bookmark lost");
+        assert_eq!(after_remove, [of_two, of_one], "window 1's bookmark lost at a removal");
+    }
+
+    /// The saves of the tests waiting for their turn (`save_in_turn`), for each file: told when
+    /// they are about to wait.
+    static WAITING: std::sync::Mutex<Vec<(PathBuf, std::sync::mpsc::Sender<()>)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn waiting_for_the_turn(path: &Path) {
+        let waiting = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (_, tx) in waiting.iter().filter(|(p, _)| p == path) {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Audit 8/12 A8.4: the window closes while a save on its own (a folder just opened) is still
+    /// writing. The closing save waits for it; that save, ending, takes the file to hold what it
+    /// wrote. The folder and the size of the window closing are written all the same, not the
+    /// other window's.
+    #[test]
+    fn the_last_window_closed_is_remembered_after_a_save_on_its_own() {
+        let dir = test_dir("last-closed-busy");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings { window_size: Some([800.0, 600.0]), last_location: Some("/one/".into()), ..Settings::default() }.save_to(&path);
+        let one = Settings::load_from(&path);
+        let mut other: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        other["window_size"] = serde_json::json!([1000.0, 700.0]);
+        other["last_location"] = serde_json::json!("/two/");
+        std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((path.clone(), tx));
+        // The save on its own, still writing.
+        let busy = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let closing = {
+            let (one, path) = (one.clone(), path.clone());
+            std::thread::spawn(move || one.save_at_exit_to(&path))
+        };
+        rx.recv().unwrap();
+        // It ends: the file holds what it wrote, this window's folder and size.
+        crate::settings_merge::remember(&path, serde_json::to_value(&one).unwrap());
+        drop(busy);
+        closing.join().unwrap();
+        let now = Settings::load_from(&path);
+        WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _)| *p != path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((now.window_size, now.last_location.as_deref()), (Some([800.0, 600.0]), Some("/one/")));
+    }
+
     /// "Servers saved in plain text" is said the first time only, and remembered at the next start.
     #[test]
     fn plain_servers_warned_once() {
@@ -1007,6 +1140,49 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!said_again, "said again in this window");
         assert!(this.servers_plain_warned && now.servers_plain_warned);
+    }
+
+    /// Two windows in one test process share what each took the file to hold: this window's
+    /// back in place after the other one read or wrote.
+    fn this_window_again(this: &Settings, path: &Path) {
+        crate::settings_merge::remember(path, serde_json::to_value(this).unwrap());
+    }
+
+    /// Audit 8/12 SVA (Piero, 8/12): a master password set in another window makes "Servers saved
+    /// in plain text" due again in this one, which had already said it; a save of this window's
+    /// other settings does not undo that; said here, it is not due again at the next start.
+    #[test]
+    fn plain_servers_warned_again_after_a_master_password_set_elsewhere() {
+        let dir = test_dir("plain-again-other");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings::default().save_to(&path);
+        let mut this = Settings::load_from(&path);
+        assert!(this.plain_warning_due_at(Some(&path)), "not said the first time");
+        Settings::load_from(&path).plain_warning_again_at(Some(&path));
+        this_window_again(&this, &path);
+        this.wrap_around = true;
+        this.save_to(&path);
+        let due_here = this.plain_warning_due_at(Some(&path));
+        let due_at_restart = Settings::load_from(&path).plain_warning_due_at(Some(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(due_here, "not said again after a master password set in another window");
+        assert!(!due_at_restart, "said again at the next start");
+    }
+
+    /// Audit 8/12 SVA: the master password set in a window that never said "Servers saved in plain
+    /// text", after another window said it: due again, in every window.
+    #[test]
+    fn plain_servers_warned_again_after_a_master_password_set_here() {
+        let dir = test_dir("plain-again-here");
+        let path = dir.join("eyecansee").join("settings.json");
+        Settings::default().save_to(&path);
+        let mut this = Settings::load_from(&path);
+        assert!(Settings::load_from(&path).plain_warning_due_at(Some(&path)), "not said in the other window");
+        this_window_again(&this, &path);
+        this.plain_warning_again_at(Some(&path));
+        let due = Settings::load_from(&path).plain_warning_due_at(Some(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(due, "not said again after a master password set here");
     }
 
     /// Audit 1.16 (ED): a highlighter chosen at 40% on a first start (no settings.json), or after

@@ -18,8 +18,8 @@ EyeCanSee può tenersi aggiornato da solo. Come, dipende da come l'hai installat
 
 ## Controllare a mano
 
-**Aiuto > Verifica aggiornamenti** (![Verifica aggiornamenti](icon://download)) fa lo stesso controllo quando vuoi e dice com'è andata: che hai l'ultima versione, che una nuova è pronta (allora fai clic sul pulsante rosso), oppure perché questa copia non viene aggiornata da EyeCanSee (Flatpak, pacchetto Fedora o una versione di sviluppo). Nella copia del Microsoft Store chiede allo Store. Se il controllo non riesce, dice perché.
+**Aiuto > Controlla gli aggiornamenti** (![Controlla gli aggiornamenti](icon://download)) fa lo stesso controllo quando vuoi e dice com'è andata: che hai l'ultima versione, che una nuova è pronta (allora fai clic sul pulsante rosso), oppure perché questa copia non viene aggiornata da EyeCanSee (Flatpak, pacchetto Fedora o una versione di sviluppo). Nella copia del Microsoft Store chiede allo Store. Se il controllo non riesce, dice perché.
 
 ## Spegnere il controllo
 
-Togli la spunta a **Controlla gli aggiornamenti all'avvio** in **Strumenti > Opzioni… > Generale**. EyeCanSee contatta allora GitHub (o, nella copia del Microsoft Store, lo Store) solo quando scegli **Verifica aggiornamenti**. Viene inviata solo la richiesta dell'ultima versione, con ciò che porta ogni scaricamento (il tuo indirizzo IP, nome e versione dell'app): niente sulle tue immagini.
+Togli la spunta a **Controlla gli aggiornamenti all'avvio** in **Strumenti > Opzioni… > Generale**. EyeCanSee contatta allora GitHub (o, nella copia del Microsoft Store, lo Store) solo quando scegli **Controlla gli aggiornamenti**. Viene inviata solo la richiesta dell'ultima versione, con ciò che porta ogni scaricamento (il tuo indirizzo IP, nome e versione dell'app): niente sulle tue immagini.

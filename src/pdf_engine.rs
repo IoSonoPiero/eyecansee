@@ -13,6 +13,7 @@
 //! are `(Fluent id, detail)`.
 #![allow(dead_code, reason = "called by the grid and the viewer, still to come (#396)")]
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -20,16 +21,43 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::pdf_text::{FoundBlock, PageText, TextBlock};
+
+mod text;
+
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
 /// The engine did not start, ended halfway or answered nonsense.
 const FAILED: &str = "pdf-engine-failed";
 /// The first line of the engine (`protocol::HELLO`): the version of what they say to each other.
+/// It stays the same when requests are added (`sizes`, engine 1.1): an older EyeCanSee checks it
+/// word for word.
 const HELLO: &str = "eyecansee-pdf-engine 1";
+/// How an engine answers a request it has not got (`error request unknown request …`): an engine
+/// older than the request, which goes on working.
+const UNKNOWN_REQUEST: &str = "unknown request";
+/// How an engine without PDFium (its library missing or not loading) answers a request about the
+/// text: as an engine without text, which needs updating or downloading again (PM.1, audit 8/12).
+const NO_PDFIUM: &str = "pdfium";
+/// The longest request's last part (path, or query and path) an engine reads (its
+/// `protocol::MAX_PATH`): past it an older engine would take the rest for requests.
+const MAX_PATH: usize = 64 * 1024;
 /// The longest side of a page the engine draws (its `pages::MAX_SIDE`): a larger answer is wrong.
 const MAX_SIDE: u32 = 8192;
+/// The largest file the engine opens (its `pages::MAX_FILE`): it reads it whole.
+pub(crate) const MAX_FILE: u64 = 1 << 30;
+/// The most pages of a PDF: past it a count is wrong (the largest PDF of the collection has 1 224;
+/// the engine keeps the text of the first 2^20 pages only, `text::Kept`). A count past it asked the
+/// memory for the sizes of every page at once (`pdf::page_sizes`), and a page past it for a sum
+/// past the largest number (the next block of a search).
+const MAX_PAGES: u32 = 1 << 20;
+/// A PDF that asks a password to be opened.
+const PASSWORD: &str = "pdf-error-password";
 /// The errors about the file itself: the engine is fine and stays open.
-const FILE_ERRORS: [&str; 4] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page"];
+const FILE_ERRORS: [&str; 5] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size"];
+
+/// The longest password the engine takes (its `protocol::MAX_PASSWORD`).
+const MAX_PASSWORD: usize = 1024;
 
 /// How long a request may take: the engine gives up on a page after 20 s, this is the margin.
 const WAIT: Duration = Duration::from_secs(30);
@@ -62,10 +90,184 @@ fn missing() -> (String, String) {
     (MISSING.to_string(), String::new())
 }
 
+/// The viewer's requests waiting for the engine or being answered: the thumbnails wait for them
+/// (`after_viewer`), so that the pages on screen come first (PDF35). A count, not a queue: one
+/// thumbnail may slip in between two pages of the viewer.
+pub(crate) struct Ahead {
+    viewer: Mutex<u32>,
+    done: std::sync::Condvar,
+}
+
+/// The longest a thumbnail waits for the viewer: a page of the viewer takes 20 s at most.
+const BEHIND: Duration = Duration::from_secs(25);
+
+impl Ahead {
+    pub(crate) const fn new() -> Self {
+        Ahead { viewer: Mutex::new(0), done: std::sync::Condvar::new() }
+    }
+
+    /// `ask` for the viewer: the thumbnails wait until it has its answer.
+    pub(crate) fn first<T>(&self, ask: impl FnOnce() -> T) -> T {
+        *self.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        // Counted down also when `ask` panics: a thumbnail never waits for a request gone.
+        struct Done<'a>(&'a Ahead);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                let mut n = self.0.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                *n = n.saturating_sub(1);
+                self.0.done.notify_all();
+            }
+        }
+        let _done = Done(self);
+        ask()
+    }
+
+    /// Waits while the viewer has requests (at most `wait`).
+    pub(crate) fn after(&self, wait: Duration) {
+        let n = self.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = self.done.wait_timeout_while(n, wait, |n| *n > 0);
+    }
+}
+
+static AHEAD: Ahead = Ahead::new();
+
+/// `ask` for the viewer, ahead of the thumbnails.
+pub(crate) fn for_viewer<T>(ask: impl FnOnce() -> T) -> T {
+    AHEAD.first(ask)
+}
+
+/// Before a thumbnail: the viewer's requests first.
+pub(crate) fn after_viewer() {
+    AHEAD.after(BEHIND);
+}
+
 /// How many pages the PDF at `path` has.
 pub(crate) fn page_count(path: &Path) -> Result<u32, (String, String)> {
     let program = program().ok_or_else(missing)?;
     engine().count(&program, path)
+}
+
+/// The size of a page in points, as `render` draws it (turned by the page's /Rotate); 0 × 0 for a
+/// page the engine could not measure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PageSize {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+/// The size of every page of the PDF at `path`, without drawing them (for the pages one under the
+/// other, PDF35). `Ok(None)`: an engine older than 1.1 (add-on 8193-1), which does not know the
+/// request; it stays open and draws as before.
+pub(crate) fn page_sizes(path: &Path) -> Result<Option<Vec<PageSize>>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().sizes(&program, path)
+}
+
+/// The characters of page `page` of the PDF at `path`, with their boxes (#425). `Ok(None)`: an
+/// engine older than 1.2 (add-on 8193-2 or before), which has no text; it stays open.
+pub(crate) fn page_chars(path: &Path, page: u32) -> Result<Option<PageText>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().chars(&program, path, page)
+}
+
+/// The text to copy from character `from.1` of page `from.0` to character `to.1` (not included)
+/// of page `to.0`: fewer pages than asked when the engine stopped, ask again from the next.
+/// `Ok(None)`: an engine older than 1.2.
+pub(crate) fn page_text(path: &Path, from: (u32, u32), to: (u32, u32)) -> Result<Option<TextBlock>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().text(&program, path, from, to)
+}
+
+/// `query` in `count` pages from `first`, case, accents and broken words as Piero chose them
+/// (`pdf_text::FIND_FLAGS`): fewer pages than asked when the engine stopped, ask again from the
+/// next. `Ok(None)`: an engine older than 1.2.
+pub(crate) fn find(path: &Path, first: u32, count: u32, query: &str) -> Result<Option<FoundBlock>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().find(&program, path, first, count, crate::pdf_text::FIND_FLAGS, crate::pdf_text::query(query))
+}
+
+/// The password of a PDF that asks one to be opened (PDFPW, #425): in memory only. Never written
+/// nor logged: `{:?}` hides it, and it goes to the engine on its input only, never on its
+/// command line.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Password(String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(…)")
+    }
+}
+
+impl Password {
+    pub(crate) fn new(typed: &str) -> Self {
+        Password(typed.to_string())
+    }
+
+    /// What was typed, for the stand-in engine of the tests (`pdf::fake`).
+    #[cfg(test)]
+    pub(crate) fn typed_for_tests(&self) -> &str {
+        &self.0
+    }
+
+    /// One the engine reads: within its limit, without a NUL (the engine refuses it).
+    fn sendable(&self) -> bool {
+        self.0.len() <= MAX_PASSWORD && !self.0.contains('\0')
+    }
+}
+
+/// What a password did to a PDF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlocked {
+    /// It opens the PDF (or the PDF asks none): the engine keeps it for that file.
+    Open,
+    Wrong,
+    /// An engine older than 1.4 (add-on 8193-5), which takes no password.
+    OldEngine,
+}
+
+/// Opens the PDF at `path` with `password` (PDFPW): kept for it while EyeCanSee stays open.
+pub(crate) fn unlock(path: &Path, password: &Password) -> Result<Unlocked, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().unlock(&program, path, password)
+}
+
+/// Whether a password opened the PDF at `path` (`unlock`): of it nothing goes on disk.
+pub(crate) fn unlocked(path: &Path) -> bool {
+    engine().has_password(path)
+}
+
+/// The password of the PDF at `path` forgotten: a copy of a phone's or a server's, deleted.
+pub(crate) fn forget(path: &Path) {
+    engine().passwords().remove(path);
+}
+
+/// The layers of the PDF at `path` (PDF38). `Ok(None)`: an engine older than 1.3.
+pub(crate) fn layers(path: &Path) -> Result<Option<crate::pdf_layers::Layers>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    engine().layers(&program, path)
+}
+
+/// Whether the owner of the PDF at `path` allows printing it (PST, engine 1.4: bit 3 of /P).
+/// `Ok(None)`: an engine older than 1.4, which does not say.
+pub(crate) fn print_allowed(path: &Path) -> Result<Option<bool>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    match engine().ask(&program, "permissions", path)? {
+        Answer::Permissions { print } => Ok(Some(print)),
+        Answer::Unknown => Ok(None),
+        _ => Err(failed("not the permissions")),
+    }
+}
+
+/// `render` with the layers `hidden` off and the others on (PDF38). `Ok(None)`: an engine older
+/// than 1.3.
+pub(crate) fn render_hiding(path: &Path, page: u32, max_side: u32, hidden: &[u32]) -> Result<Option<image::RgbaImage>, (String, String)> {
+    let program = program().ok_or_else(missing)?;
+    let hidden: Vec<String> = hidden.iter().map(u32::to_string).collect();
+    match engine().ask(&program, format!("render {page} {max_side} hide {}", hidden.join(" ")).trim_end(), path)? {
+        Answer::Image(i) => Ok(Some(i)),
+        Answer::Unknown => Ok(None),
+        _ => Err(failed("not an image")),
+    }
 }
 
 /// Page `page` (from 0) of the PDF at `path`, at most `max_side` pixels on its longer side.
@@ -91,6 +293,17 @@ enum Said {
 enum Answer {
     Pages(u32),
     Image(image::RgbaImage),
+    Sizes(Vec<PageSize>),
+    /// From engine 1.2 (`text`).
+    Chars(PageText),
+    Text(TextBlock),
+    Found(FoundBlock),
+    /// From engine 1.3 (PDF38).
+    Layers(crate::pdf_layers::Layers),
+    /// From engine 1.4 (PST): whether the owner allows printing (copying comes with the text).
+    Permissions { print: bool },
+    /// The engine does not know the request (`UNKNOWN_REQUEST`).
+    Unknown,
 }
 
 /// The engine while it runs.
@@ -114,6 +327,9 @@ impl Drop for Running {
 
 pub(crate) struct Engine {
     running: Mutex<Option<Running>>,
+    /// The passwords that opened PDFs (`unlock`), by path: given again to an engine started since
+    /// (it ended idle, or on a file), at the first `error password` about that path.
+    passwords: Mutex<HashMap<PathBuf, Password>>,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
     idle: Duration,
@@ -121,20 +337,99 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+    }
+
+    fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
+        self.passwords.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn has_password(&self, path: &Path) -> bool {
+        self.passwords().contains_key(path)
+    }
+
+    /// `password` for the PDF at `path`: kept before it is sent, so that what the engine draws
+    /// with it is known as such (`unlocked`) from the start, and dropped when it does not open it.
+    fn unlock(&'static self, program: &Path, path: &Path, password: &Password) -> Result<Unlocked, (String, String)> {
+        if !password.sendable() || password.0.len() + path_bytes(path)?.len() > MAX_PATH {
+            return Ok(Unlocked::Wrong);
+        }
+        let before = self.passwords().insert(path.to_path_buf(), password.clone());
+        let said = self.ask_once(program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path);
+        let unlocked = match said {
+            Ok(Answer::Pages(_)) => Ok(Unlocked::Open),
+            Ok(Answer::Unknown) => Ok(Unlocked::OldEngine),
+            Err((id, _)) if id == PASSWORD => Ok(Unlocked::Wrong),
+            Ok(_) => Err(failed("not a count")),
+            Err(e) => Err(e),
+        };
+        if unlocked != Ok(Unlocked::Open) {
+            let mut kept = self.passwords();
+            match before {
+                Some(b) => kept.insert(path.to_path_buf(), b),
+                None => kept.remove(path),
+            };
+        }
+        unlocked
     }
 
     fn count(&'static self, program: &Path, path: &Path) -> Result<u32, (String, String)> {
         match self.ask(program, "pages", path)? {
             Answer::Pages(n) => Ok(n),
-            Answer::Image(_) => Err(failed("an image instead of a count")),
+            _ => Err(failed("not a count")),
         }
     }
 
     fn draw(&'static self, program: &Path, path: &Path, page: u32, max_side: u32) -> Result<image::RgbaImage, (String, String)> {
         match self.ask(program, &format!("render {page} {max_side}"), path)? {
             Answer::Image(i) => Ok(i),
-            Answer::Pages(_) => Err(failed("a count instead of an image")),
+            _ => Err(failed("not an image")),
+        }
+    }
+
+    fn sizes(&'static self, program: &Path, path: &Path) -> Result<Option<Vec<PageSize>>, (String, String)> {
+        match self.ask(program, "sizes", path)? {
+            Answer::Sizes(s) => Ok(Some(s)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the sizes of the pages")),
+        }
+    }
+
+    fn layers(&'static self, program: &Path, path: &Path) -> Result<Option<crate::pdf_layers::Layers>, (String, String)> {
+        match self.ask(program, "layers", path)? {
+            Answer::Layers(l) => Ok(Some(l)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the layers")),
+        }
+    }
+
+    fn chars(&'static self, program: &Path, path: &Path, page: u32) -> Result<Option<PageText>, (String, String)> {
+        match self.ask(program, &format!("chars {page}"), path)? {
+            Answer::Chars(c) => Ok(Some(c)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the characters of a page")),
+        }
+    }
+
+    fn text(&'static self, program: &Path, path: &Path, from: (u32, u32), to: (u32, u32)) -> Result<Option<TextBlock>, (String, String)> {
+        match self.ask(program, &format!("text {} {} {} {}", from.0, from.1, to.0, to.1), path)? {
+            Answer::Text(t) => Ok(Some(t)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not the text of pages")),
+        }
+    }
+
+    /// `query` (at most `pdf_text::MAX_QUERY` bytes) in `count` pages from `first`, with `flags`.
+    /// Query and path together within `MAX_PATH`, which an older engine reads past: refused
+    /// before they are sent.
+    fn find(&'static self, program: &Path, path: &Path, first: u32, count: u32, flags: u32, query: &str) -> Result<Option<FoundBlock>, (String, String)> {
+        if query.len() > crate::pdf_text::MAX_QUERY || query.len() + path_bytes(path)?.len() > MAX_PATH {
+            return Err(("pdf-error-read".to_string(), "query or path too long".to_string()));
+        }
+        match self.ask_with(program, &format!("find {first} {count} {flags} {}", query.len()), query.as_bytes(), path)? {
+            Answer::Found(f) => Ok(Some(f)),
+            Answer::Unknown => Ok(None),
+            _ => Err(failed("not what was found")),
         }
     }
 
@@ -143,7 +438,27 @@ impl Engine {
     /// that ends on this request is not (the same file would end it again): the next request
     /// starts it.
     fn ask(&'static self, program: &Path, words: &str, path: &Path) -> Result<Answer, (String, String)> {
-        let raw = path_bytes(path)?;
+        self.ask_with(program, words, b"", path)
+    }
+
+    /// `ask` with `before` sent ahead of the path, counted in the length (`find`'s query). A PDF
+    /// opened with a password (`unlock`) that the engine does not know any more (one started
+    /// since) gets it again, and the request is asked again.
+    fn ask_with(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+        let answer = self.ask_once(program, words, before, path);
+        if !matches!(&answer, Err((id, _)) if id == PASSWORD) {
+            return answer;
+        }
+        let Some(password) = self.passwords().get(path).cloned() else { return answer };
+        match self.ask_once(program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path) {
+            Ok(Answer::Pages(_)) => self.ask_once(program, words, before, path),
+            _ => answer,
+        }
+    }
+
+    /// `ask_with`, once.
+    fn ask_once(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+        let raw = [before, &path_bytes(path)?].concat();
         let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another program (the add-on was updated) or an engine that has ended: a new one.
         if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
@@ -169,6 +484,12 @@ impl Engine {
         r.last = Instant::now();
         let result = match said {
             Ok(Said::Answer(a)) => return Ok(a),
+            // An older engine: it read the whole request and goes on.
+            Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => return Ok(Answer::Unknown),
+            Ok(Said::Error(code, detail)) if code == NO_PDFIUM => {
+                log!("pdf engine: no text: {detail}");
+                return Ok(Answer::Unknown);
+            }
             Ok(Said::Error(code, detail)) => Err(error_id(&code, detail)),
             Ok(Said::Ready) => Err(failed("said hello twice")),
             Ok(Said::Gone(why)) => Err(failed(why)),
@@ -232,19 +553,29 @@ impl Engine {
     }
 }
 
-/// The Fluent id of the engine's error `code`.
+/// The Fluent id of the engine's error `code`. The engine's words go to the log: a PDF that
+/// does not open is said without them (PDFE, Piero 7/12: "PdfiumLibraryInternalError(FormatError)").
 fn error_id(code: &str, detail: String) -> (String, String) {
+    log!("pdf engine: error {code}: {detail}");
     let id = match code {
         "read" => "pdf-error-read",
         "password" => "pdf-error-password",
         "page" => "pdf-error-page",
+        // Past the engine's largest file (1 GB), said apart: not "damaged" (PM.4, audit 8/12).
+        "size" => "pdf-error-size",
         "timeout" => "pdf-error-timeout",
         // The engine did not understand: what follows may be out of step, a new engine next time.
         "request" => return failed(format!("request: {detail}")),
-        // open, size, panic and what a newer engine may say.
+        // open, panic and what a newer engine may say.
         _ => return ("pdf-error-open".to_string(), if detail.is_empty() { code.to_string() } else { format!("{code}: {detail}") }),
     };
     (id.to_string(), detail)
+}
+
+/// Whether the engine opens a file of `len` bytes; otherwise its error, as the engine says it
+/// (`error size <len> bytes`): a PDF of a phone or a server is not read nor copied for it (PV.1).
+pub(crate) fn fits(len: u64) -> Result<(), (String, String)> {
+    if len > MAX_FILE { Err(error_id("size", format!("{len} bytes"))) } else { Ok(()) }
 }
 
 #[cfg(unix)]
@@ -296,8 +627,8 @@ fn next(output: &mut impl BufRead) -> Said {
     let mut num = || words.next().and_then(|w| w.parse::<u32>().ok());
     match kind {
         "pages" => match num() {
-            Some(n) => Said::Answer(Answer::Pages(n)),
-            None => Said::Gone(format!("bad answer {line:?}")),
+            Some(n @ 0..=MAX_PAGES) => Said::Answer(Answer::Pages(n)),
+            _ => Said::Gone(format!("bad answer {line:?}")),
         },
         "image" => match (num(), num()) {
             (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
@@ -309,12 +640,44 @@ fn next(output: &mut impl BufRead) -> Said {
             }
             _ => Said::Gone(format!("bad image size {line:?}")),
         },
+        "sizes" => match num() {
+            Some(n) => sizes(output, n),
+            None => Said::Gone(format!("bad answer {line:?}")),
+        },
+        "chars" | "text" | "found" => text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
+        "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
+        "permissions" => match (num(), num()) {
+            (Some(p @ 0..=1), Some(0..=1)) => Said::Answer(Answer::Permissions { print: p == 1 }),
+            _ => Said::Gone(format!("bad answer {line:?}")),
+        },
         "error" => {
             let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
             Said::Error(code.to_string(), detail.to_string())
         }
         _ => Said::Gone(format!("bad answer {line:?}")),
     }
+}
+
+/// The `n` lines `<width> <height>` after `sizes <n>`.
+fn sizes(output: &mut impl BufRead, n: u32) -> Said {
+    // Not `n` at once: a wrong `n` ends with the input, not with the memory.
+    let mut sizes = Vec::with_capacity(n.min(4096) as usize);
+    let mut line = String::new();
+    for _ in 0..n {
+        line.clear();
+        match output.read_line(&mut line) {
+            Ok(0) => return Said::Gone("sizes cut short".into()),
+            Err(e) => return Said::Gone(e.to_string()),
+            Ok(_) => {}
+        }
+        let size = |v: Option<&str>| v.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
+        let mut words = line.trim_end_matches('\n').split(' ');
+        match (size(words.next()), size(words.next()), words.next()) {
+            (Some(width), Some(height), None) => sizes.push(PageSize { width, height }),
+            _ => return Said::Gone(format!("bad page size {line:?}")),
+        }
+    }
+    Said::Answer(Answer::Sizes(sizes))
 }
 
 #[cfg(test)]

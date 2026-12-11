@@ -8,7 +8,46 @@ use crate::vault_page::Change;
 use crate::App;
 use crate::confirm::FollowArea;
 
+/// Save and Save and connect: `Ok` when they can be pressed; `Err` greyed out, with the id of the
+/// text shown on them, when there is one. Greyed out with a text while the fields of a new master
+/// password are open (Piero, 7/12, from P26: Save of the servers pressed in place of "Save the
+/// master password", and the new one lost at the close without a word); without one while the
+/// fields do not make a server.
+pub(crate) fn can_save(f: &AddressForm) -> Result<(), Option<&'static str>> {
+    if matches!(f.master, Change::New { .. }) {
+        return Err(Some("srv-master-first"));
+    }
+    f.saved().map(|_| ()).ok_or(None)
+}
+
+/// Delete, as `can_save`: greyed out with the same text while the fields of a new master password
+/// are open (Piero, 7/12), without one while no server is chosen.
+pub(crate) fn can_delete(f: &AddressForm) -> Result<(), Option<&'static str>> {
+    if matches!(f.master, Change::New { .. }) {
+        return Err(Some("srv-master-first"));
+    }
+    f.chosen.map(|_| ()).ok_or(None)
+}
+
 impl App {
+    /// The server manager (File > Server manager, Edit… of a saved server in the panel, a saved
+    /// key that does not open), `prepare`d (a server chosen, the key's problem); first the master
+    /// password when the saved servers cannot be read: locked, or the master password changed in
+    /// another window, whose old key this window still has (it opened on an empty list, #130).
+    /// `on`: the saved server to show (Edit… in the panel), kept for after the password.
+    /// `false`: the password asked, the manager not open.
+    pub(crate) fn open_server_manager(&mut self, on: Option<crate::servers::Saved>, prepare: impl FnOnce(&mut AddressForm)) -> bool {
+        // A plain file that cannot be read asks for no master password (audit 8/12 T8.4).
+        if crate::servers::needs_master() {
+            self.ask_master(crate::vault_page::Then::Manager(on));
+            return false;
+        }
+        let mut f = AddressForm::manager_on(on.as_ref());
+        prepare(&mut f);
+        self.server_manager = Some(f);
+        true
+    }
+
     pub(crate) fn server_manager_window(&mut self, ctx: &egui::Context) {
         let Some(mut f) = self.server_manager.clone() else { return };
         // In a field Esc reaches the window; elsewhere it arrives as `answer`.
@@ -45,7 +84,7 @@ impl App {
                 crate::error_bar::hint(ui, &self.i18n.t("addr-bad-port"));
             }
             if let Some(e) = &f.error {
-                crate::error_bar::inline(ui, &self.i18n.told_in("srv-save-failed", e));
+                crate::error_bar::inline(ui, &self.i18n.told_under("srv-save-failed", e));
             }
             ui.add_space(8.0);
             if f.deleting {
@@ -54,6 +93,9 @@ impl App {
                 (close, connect) = self.server_buttons(ui, &mut f, close);
             }
         });
+        if std::mem::take(&mut f.master_set) {
+            self.settings.plain_warning_again();
+        }
         if f.servers != before {
             self.plain_servers_notice();
         }
@@ -73,6 +115,17 @@ impl App {
         }
         let (title, text) = (self.i18n.t("vault-plain-title"), self.i18n.t("vault-plain-warning"));
         self.notice = Some(crate::save_dialogs::Notice { warning: true, ..crate::save_dialogs::Notice::new(title, text) });
+    }
+
+    /// `servers.vault` gone while this window had the master password, written again from the
+    /// servers it remembered (audit 8/12 SVR): "Servers file written again", said once each time,
+    /// as "Servers saved in plain text" is said; behind a message already open.
+    pub(crate) fn rewritten_servers_notice(&mut self) {
+        if !crate::servers::take_rewritten() {
+            return;
+        }
+        let (title, text) = (self.i18n.t("vault-rewritten-title"), self.i18n.t("vault-rewritten-text"));
+        self.tell_notice(crate::save_dialogs::Notice { warning: true, ..crate::save_dialogs::Notice::new(title, text) });
     }
 
     /// The saved servers, the chosen one highlighted, and "New server" below.
@@ -103,18 +156,25 @@ impl App {
     fn server_buttons(&self, ui: &mut egui::Ui, f: &mut AddressForm, mut close: bool) -> (bool, Option<String>) {
         let t = |id| self.i18n.t(id);
         let mut connect = None;
-        let can_save = f.saved().is_some();
+        let (save, delete) = (can_save(f), can_delete(f));
+        let button = |ui: &mut egui::Ui, label: String, can: Result<(), Option<&'static str>>| {
+            let r = ui.add_enabled(can.is_ok(), egui::Button::new(label));
+            match can {
+                Err(Some(why)) => r.on_disabled_hover_text(t(why)),
+                _ => r,
+            }
+        };
         ui.horizontal(|ui| {
-            if ui.add_enabled(can_save, egui::Button::new(t("srv-connect"))).clicked() {
+            if button(ui, t("srv-connect"), save).clicked() {
                 log!("server manager: save and connect");
                 f.store();
                 connect = f.chosen.and_then(|i| f.servers.get(i)).and_then(|s| s.address()).filter(|_| f.error.is_none());
             }
-            if ui.add_enabled(can_save, egui::Button::new(t("srv-save"))).clicked() {
+            if button(ui, t("srv-save"), save).clicked() {
                 log!("server manager: save");
                 f.store();
             }
-            if ui.add_enabled(f.chosen.is_some(), egui::Button::new(t("srv-delete"))).clicked() {
+            if button(ui, t("srv-delete"), delete).clicked() {
                 // One question at a time: they share the keys of the window.
                 f.deleting = true;
                 if f.master == Change::Remove {
@@ -142,9 +202,33 @@ impl App {
     }
 }
 
+/// Tests: the app on a folder, one saved server ("Home NAS") encrypted and unlocked here, in the
+/// panel, then the master password changed in another window: this window's key no longer opens
+/// the file (#130).
+#[cfg(test)]
+pub(crate) fn changed_elsewhere(name: &str) -> crate::audit_family_1::Harness {
+    let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["a.jpg"]));
+    let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
+    crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+    crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+    h.app.saved_servers = crate::servers::load();
+    crate::servers::changed_in_another_window("Un-altra-frase-lunga-per-il-NAS-2026");
+    for _ in 0..10 {
+        h.frame(Vec::new());
+    }
+    h
+}
+
+/// Tests: the master password asked, the server manager not open (on an empty list).
+#[cfg(test)]
+pub(crate) fn password_asked(h: &crate::audit_family_1::Harness) {
+    let servers = h.app.server_manager.as_ref().map(|f| f.servers.len());
+    assert!(h.app.unlock.is_some() && servers.is_none(), "opened with {servers:?} servers, not asking the new master password");
+}
+
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Key;
+    use eframe::egui::{self, Key};
 
     use crate::address::AddressForm;
     use crate::audit_family_1::{Harness, folder, own_folder};
@@ -153,7 +237,7 @@ mod tests {
     /// The server manager open on one saved server.
     fn manager(name: &str) -> Harness {
         let mut h = Harness::new(&folder(name, &["a.jpg"]));
-        let mut f = AddressForm::manager();
+        let mut f = AddressForm::manager_on(None);
         f.servers = vec![crate::servers::Saved { name: "nas".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() }];
         f.choose(Some(0));
         h.app.server_manager = Some(f);
@@ -170,6 +254,87 @@ mod tests {
         h.focus_somewhere();
         question(h.app.server_manager.as_mut().unwrap());
         h.frame(Vec::new());
+    }
+
+    /// The middle of the button `label` painted in the last frame (`keep_painted`).
+    fn button_at(h: &Harness, label: &str) -> egui::Pos2 {
+        h.painted.iter().find(|(s, _)| s == label).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{label:?} not painted"))
+    }
+
+    /// Save and Save and connect, from the fields of the server and of a new master password;
+    /// Delete, from the server chosen and the fields of a new master password.
+    #[test]
+    fn save_greyed_out_while_a_new_master_password_is_typed() {
+        let server = AddressForm { host: "nas.invalid".into(), ..Default::default() };
+        let typing = Change::New { first: "violet-harbor-lantern-93".into(), again: String::new() };
+        let cases = [
+            (Change::None, true, Ok(())),
+            (Change::None, false, Err(None)),
+            (Change::Remove, true, Ok(())),
+            (Change::Remove, false, Err(None)),
+            (typing.clone(), true, Err(Some("srv-master-first"))),
+            (typing, false, Err(Some("srv-master-first"))),
+        ];
+        for (master, filled, want) in cases {
+            let f = if filled { AddressForm { master: master.clone(), ..server.clone() } } else { AddressForm { master: master.clone(), ..Default::default() } };
+            assert_eq!(super::can_save(&f), want, "server filled in {filled}");
+        }
+        let chosen = AddressForm { chosen: Some(0), ..Default::default() };
+        let typing = Change::New { first: String::new(), again: String::new() };
+        for (master, chosen, want) in [(Change::None, &chosen, Ok(())), (Change::Remove, &chosen, Ok(())), (Change::None, &AddressForm::default(), Err(None)), (typing.clone(), &chosen, Err(Some("srv-master-first"))), (typing, &AddressForm::default(), Err(Some("srv-master-first")))] {
+            let f = AddressForm { master, ..chosen.clone() };
+            assert_eq!(super::can_delete(&f), want, "chosen {:?}", f.chosen);
+        }
+    }
+
+    /// Piero, 7/12 (P26): the fields of a new master password open, Save, Save and connect and
+    /// Delete of the servers are greyed out, say why under the pointer, and save or delete nothing;
+    /// the new password stays typed. Cancelled, Save saves again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn server_buttons_wait_for_the_new_master_password() {
+        if own_folder("server_manager::tests::server_buttons_wait_for_the_new_master_password") {
+            return;
+        }
+        let mut h = manager("srv-grey");
+        let typed = Change::New { first: "violet-harbor-lantern-93".into(), again: "violet-harbor-lantern-93".into() };
+        {
+            let f = h.app.server_manager.as_mut().unwrap();
+            f.name = "changed".into();
+            f.master = typed.clone();
+        }
+        h.keep_painted = true;
+        // Until the window has faded in.
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let t = |h: &Harness, id: &str| h.app.i18n.t(id);
+        let (save, connect, delete, why) = (t(&h, "srv-save"), t(&h, "srv-connect"), t(&h, "srv-delete"), t(&h, "srv-master-first"));
+        for label in [&save, &connect, &delete] {
+            let at = button_at(&h, label);
+            // The pointer away first: the tooltip of the button before could cover this one.
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            h.frame(Vec::new());
+            h.click(at);
+            assert!(h.app.server_manager.is_some(), "{label}: the window closed");
+            assert!(form(&h).master == typed, "{label}: the new master password went");
+            assert_eq!(form(&h).servers[0].name, "nas", "{label}: the server was saved");
+            assert!(!form(&h).deleting && form(&h).servers.len() == 1, "{label}: Delete asked, or the server deleted");
+            // egui shows no tooltip right after a click: the pointer out and back, then still.
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            h.frame(vec![egui::Event::PointerMoved(at)]);
+            for _ in 0..60 {
+                h.frame(Vec::new());
+            }
+            assert!(h.visible(&why), "{label}: no {why:?} under the pointer");
+        }
+        // The pointer away first: the tooltip would cover Save.
+        h.app.server_manager.as_mut().unwrap().master = Change::None;
+        h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        h.frame(Vec::new());
+        let at = button_at(&h, &save);
+        h.click(at);
+        assert_eq!(form(&h).servers[0].name, "changed", "Save, the new master password cancelled: not saved");
     }
 
     /// #311: "Delete this server?" opens on Cancel: Enter keeps the server; Tab goes to Delete,
@@ -193,6 +358,29 @@ mod tests {
         assert!(form(&h).servers.is_empty() && h.app.saved_servers.is_empty(), "Tab and Enter did not delete the server");
     }
 
+    /// Audit 8/12 T8.5 (c): with "Delete this server?" open, Set master password closes the
+    /// question, as Remove does: its Delete stayed, and deleted the server while the new master
+    /// password was typed (Piero, 7/12: Delete greyed out then).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_new_master_password_closes_the_delete_question() {
+        if own_folder("server_manager::tests::a_new_master_password_closes_the_delete_question") {
+            return;
+        }
+        let mut h = manager("srv-delete-master");
+        h.app.server_manager.as_mut().unwrap().deleting = true;
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let set = h.app.i18n.t("vault-set");
+        let at = button_at(&h, &set);
+        h.click(at);
+        let f = form(&h);
+        assert!(matches!(f.master, Change::New { .. }), "the fields of a new master password not open");
+        assert!(!f.deleting, "\"Delete this server?\" still open");
+    }
+
     /// #311: "Remove the master password?" opens on Cancel: Enter keeps it; Esc cancels the
     /// question and leaves the window open; Tab goes to Remove, Enter removes it.
     #[test]
@@ -213,5 +401,93 @@ mod tests {
         h.key(Key::Tab);
         h.key(Key::Enter);
         assert!(!crate::servers::encrypted(), "Tab and Enter did not remove the master password");
+    }
+
+    /// Audit 8/12 SVA (Piero, 8/12): "Servers saved in plain text" already said, a master password
+    /// set in the server manager makes it due again (also at the next start: the settings file
+    /// says so); the master password removed, the next save of a server in plain text says it,
+    /// once. It was said once in the life of the settings.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn plain_servers_said_again_after_a_master_password() {
+        if own_folder("server_manager::tests::plain_servers_said_again_after_a_master_password") {
+            return;
+        }
+        let mut h = manager("srv-plain-again");
+        assert!(h.app.settings.servers_plain_warned, "the warning not taken as said at the start");
+        let password = "Tramonto-viola-sul-Gran-Sasso-1976".to_string();
+        h.app.server_manager.as_mut().unwrap().master = Change::New { first: password.clone(), again: password };
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let at = button_at(&h, &h.app.i18n.t("vault-save"));
+        h.click(at);
+        assert!(crate::servers::encrypted() && form(&h).error.is_none(), "the master password not set: {:?}", form(&h).error);
+        let file = crate::settings_merge::now(&crate::settings::config_path("settings.json").unwrap(), "servers_plain_warned");
+        assert_eq!(file, Some(serde_json::Value::Bool(false)), "the settings file does not say the warning is due again");
+        crate::servers::remove_password().unwrap();
+        let save = |h: &mut Harness, name: &str| {
+            h.app.notice = None;
+            h.app.server_manager.as_mut().unwrap().name = name.into();
+            h.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            h.frame(Vec::new());
+            let at = button_at(h, &h.app.i18n.t("srv-save"));
+            h.click(at);
+            assert_eq!(form(h).servers[0].name, name, "not saved");
+            h.app.notice.as_ref().map(|n| n.title.clone())
+        };
+        let title = h.app.i18n.t("vault-plain-title");
+        assert_eq!(save(&mut h, "changed"), Some(title), "not said after the master password");
+        assert_eq!(save(&mut h, "changed again"), None, "said twice");
+    }
+
+    /// #130: the master password changed in another window while this one still has the old key,
+    /// nothing saved here in between: File > Server manager asks for the password, as when the
+    /// servers are locked, and does not open on an empty list.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn server_manager_after_a_master_password_changed_elsewhere() {
+        if own_folder("server_manager::tests::server_manager_after_a_master_password_changed_elsewhere") {
+            return;
+        }
+        let mut h = super::changed_elsewhere("srv-elsewhere");
+        let ctx = h.ctx.clone();
+        h.app.run(&ctx, crate::actions::Act::Servers);
+        super::password_asked(&h);
+    }
+
+    /// Audit 8/12 SVR: the master password open in this window, then `servers.vault` gone (removed
+    /// by hand, a sync tool) and no `servers.json`: File > Server manager opens on the servers this
+    /// window remembered with the master password on (the file written again, encrypted) and says
+    /// "Servers file written again" once. It opened on an empty list with "No master password",
+    /// and the next save wrote the plain file. With `servers.json` there (the master password
+    /// removed in another window) nothing is written again and nothing said.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_servers_file_written_again_when_gone() {
+        if own_folder("server_manager::tests::the_servers_file_written_again_when_gone") {
+            return;
+        }
+        let mut h = Harness::new(&folder("srv-gone", &["a.jpg"]));
+        let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), password: "segreta".into(), ..Default::default() };
+        crate::servers::save(std::slice::from_ref(&nas)).unwrap();
+        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        let (vault, plain) = (crate::settings::config_path("servers.vault").unwrap(), crate::settings::config_path("servers.json").unwrap());
+        let ctx = h.ctx.clone();
+        let open = |h: &mut Harness| {
+            (h.app.server_manager, h.app.notice) = (None, None);
+            h.app.run(&ctx, crate::actions::Act::Servers);
+            h.frame(Vec::new());
+            let servers = h.app.server_manager.as_ref().map(|f| f.servers.clone());
+            (servers, crate::servers::encrypted(), plain.exists(), h.app.notice.as_ref().map(|n| n.title.clone()))
+        };
+        std::fs::remove_file(&vault).unwrap();
+        let title = h.app.i18n.t("vault-rewritten-title");
+        assert_eq!(open(&mut h), (Some(vec![nas.clone()]), true, false, Some(title)), "(servers, encrypted, plain file, message)");
+        assert_eq!(open(&mut h), (Some(vec![nas.clone()]), true, false, None), "said twice");
+        std::fs::write(&plain, serde_json::to_vec(std::slice::from_ref(&nas)).unwrap()).unwrap();
+        std::fs::remove_file(&vault).unwrap();
+        assert_eq!(open(&mut h), (Some(vec![nas]), false, true, None), "the master password removed elsewhere");
     }
 }

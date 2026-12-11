@@ -20,7 +20,7 @@ Il riquadro copre ciò che hai disegnato prima. Ciò che disegni dopo gli resta 
 
 ## Copertura, sfocatura o pixel grossi?
 
-I [Filtri](editor-filters.md) Sfoca e Pixel grossi sembrano nascondere, ma non bastano per testi o numeri sensibili: con poca intensità si leggono ancora, o si possono ricostruire. Per quelli usa sempre Copertura.
+I [Filtri](editor-filters.md) Sfoca e Pixel grossi sembrano nascondere, ma non bastano per testi o numeri riservati: con poca intensità si leggono ancora, o si possono ricostruire. Per quelli usa sempre Copertura.
 
 Una zona tagliata con **Ctrl + X** in [Selezionare un'area](editor-marquee.md) viene coperta allo stesso modo.
 

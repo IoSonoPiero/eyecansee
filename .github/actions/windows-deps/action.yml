@@ -1,4 +1,4 @@
-# The C libraries of the Windows build, the same for release.yml and check.yml: libheif with its
+# The C libraries of the Windows build, the same for release.yml and ci.yml: libheif with its
 # decoders from vcpkg (static, like the C runtime in .cargo/config.toml) and the official
 # ImageMagick for the rare formats. vcpkg is pinned to a commit; the libraries it installed are
 # cached as they are (key without commas: GitHub refuses them). Its binary cache was restored but

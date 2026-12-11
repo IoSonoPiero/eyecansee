@@ -27,20 +27,31 @@ const PAD: f32 = 8.0;
 
 /// The tabs in their order, each with the id of its name and its icon. General first, upkeep
 /// (the thumbnail cache) last; between them the order of a visit: look, watch, edit, delete
-/// (Microsoft's guidelines for options windows). Then the add-ons.
-const TABS: [(OptTab, &str, Line); 11] = [
-    (OptTab::General, "opt-tab-general", Line::Settings),
-    (OptTab::Look, "opt-tab-look", Line::Palette),
-    (OptTab::Viewer, "opt-tab-viewer", Line::Image),
-    (OptTab::Slideshow, "opt-tab-slideshow", Line::Slideshow),
-    (OptTab::Video, "opt-tab-video", Line::Play),
-    (OptTab::Editor, "opt-tab-editor", Line::Edit),
-    (OptTab::Resize, "opt-tab-resize", Line::Batch),
-    (OptTab::Deleting, "opt-tab-deleting", Line::Delete),
-    (OptTab::Thumbnails, "opt-tab-thumbnails", Line::Grid),
-    (OptTab::Diagnostics, "opt-tab-diagnostics", Line::Info),
-    (OptTab::Addons, "opt-tab-addons", Line::Puzzle),
-];
+/// (Microsoft's guidelines for options windows). Then the add-ons. With the PDFs, their tab after
+/// Video (Piero, 7/12: all that is of the PDFs goes there).
+fn tabs() -> Vec<(OptTab, &'static str, Line)> {
+    let mut tabs = vec![
+        (OptTab::General, "opt-tab-general", Line::Settings),
+        (OptTab::Look, "opt-tab-look", Line::Palette),
+        (OptTab::Viewer, "opt-tab-viewer", Line::Image),
+        (OptTab::Slideshow, "opt-tab-slideshow", Line::Slideshow),
+        (OptTab::Video, "opt-tab-video", Line::Play),
+    ];
+    #[cfg(feature = "pdf")]
+    tabs.push((OptTab::Pdf, "opt-tab-pdf", Line::Manual));
+    tabs.extend([
+        (OptTab::Editor, "opt-tab-editor", Line::Edit),
+        (OptTab::Resize, "opt-tab-resize", Line::Batch),
+        (OptTab::Deleting, "opt-tab-deleting", Line::Delete),
+        (OptTab::Thumbnails, "opt-tab-thumbnails", Line::Grid),
+        (OptTab::Diagnostics, "opt-tab-diagnostics", Line::Info),
+        (OptTab::Addons, "opt-tab-addons", Line::Puzzle),
+    ]);
+    tabs
+}
+
+/// The height a row more takes in the column (the PDFs' tab).
+pub(crate) const ONE_MORE: f32 = ROW + GAP;
 
 /// The column, as tall as the window (`height`): a click on a row opens its tab.
 pub(crate) fn column(ui: &mut egui::Ui, open: &mut OptTab, i18n: &I18n, height: f32) {
@@ -51,7 +62,7 @@ pub(crate) fn column(ui: &mut egui::Ui, open: &mut OptTab, i18n: &I18n, height: 
             ui.set_width(WIDTH - EDGE);
             ui.set_min_height(height - EDGE);
             ui.spacing_mut().item_spacing.y = GAP;
-            for (tab, id, icon) in TABS {
+            for (tab, id, icon) in tabs() {
                 if tab == OptTab::Addons {
                     rule(ui);
                 }
@@ -107,6 +118,9 @@ pub(crate) enum OptTab {
     Viewer,
     Slideshow,
     Video,
+    /// All that is of the PDFs (#396): today the wheel on their pages.
+    #[cfg(feature = "pdf")]
+    Pdf,
     Editor,
     Resize,
     Deleting,
@@ -123,21 +137,30 @@ mod tests {
     use crate::addons_ui::tests::{click, frame, headless};
     use crate::app_dialogs::OPTIONS_HEIGHT as HEIGHT;
 
-    /// The middle of row `i` of the column drawn at `area`, names on one line; the add-ons (10)
-    /// are under the line.
-    fn middle(area: egui::Rect, i: usize) -> egui::Pos2 {
-        let line = if i == 10 { RULE + GAP } else { 0.0 };
-        area.min + egui::vec2(WIDTH / 2.0, EDGE / 2.0 + i as f32 * (ROW + GAP) + line + ROW / 2.0)
+    /// The row of `tab` in the column.
+    fn at(tab: OptTab) -> usize {
+        tabs().iter().position(|t| t.0 == tab).unwrap()
     }
 
-    /// Every tab has its row, once, General first and the add-ons last.
+    /// The middle of the row of `tab` in the column drawn at `area`, names on one line; the add-ons
+    /// are under the line.
+    fn middle(area: egui::Rect, tab: OptTab) -> egui::Pos2 {
+        let line = if tab == OptTab::Addons { RULE + GAP } else { 0.0 };
+        area.min + egui::vec2(WIDTH / 2.0, EDGE / 2.0 + at(tab) as f32 * (ROW + GAP) + line + ROW / 2.0)
+    }
+
+    /// Every tab has its row, once, General first and the add-ons last; with the PDFs their tab
+    /// after Video.
     #[test]
     fn a_row_for_every_tab() {
-        let tabs: Vec<_> = TABS.iter().map(|t| t.0).collect();
+        let tabs: Vec<_> = tabs().iter().map(|t| t.0).collect();
         for (i, tab) in tabs.iter().enumerate() {
             assert!(!tabs[..i].contains(tab), "{tab:?} twice");
         }
-        assert_eq!((tabs[0], tabs[10]), (OptTab::General, OptTab::Addons));
+        assert_eq!((tabs[0], tabs[tabs.len() - 1]), (OptTab::General, OptTab::Addons));
+        #[cfg(feature = "pdf")]
+        assert_eq!(at(OptTab::Pdf), at(OptTab::Video) + 1);
+        assert_eq!(tabs.len(), if cfg!(feature = "pdf") { 12 } else { 11 });
     }
 
     /// In every language the column is as wide and as tall as it is meant to be: no name is cut,
@@ -160,11 +183,17 @@ mod tests {
         let (ctx, area) = headless();
         let i18n = I18n::new("en");
         let mut open = OptTab::General;
-        for (i, wanted) in [(2, OptTab::Viewer), (10, OptTab::Addons), (9, OptTab::Diagnostics), (6, OptTab::Resize), (0, OptTab::General)] {
-            click(&ctx, middle(area, i), |ui| column(ui, &mut open, &i18n, HEIGHT));
+        for wanted in [OptTab::Viewer, OptTab::Addons, OptTab::Diagnostics, OptTab::Resize, OptTab::General] {
+            click(&ctx, middle(area, wanted), |ui| column(ui, &mut open, &i18n, HEIGHT));
             assert_eq!(open, wanted);
         }
-        click(&ctx, middle(area, 10) - egui::vec2(0.0, (ROW + RULE) / 2.0), |ui| column(ui, &mut open, &i18n, HEIGHT));
+        #[cfg(feature = "pdf")]
+        {
+            click(&ctx, middle(area, OptTab::Pdf), |ui| column(ui, &mut open, &i18n, HEIGHT));
+            assert_eq!(open, OptTab::Pdf);
+            open = OptTab::General;
+        }
+        click(&ctx, middle(area, OptTab::Addons) - egui::vec2(0.0, (ROW + RULE) / 2.0), |ui| column(ui, &mut open, &i18n, HEIGHT));
         assert_eq!(open, OptTab::General, "a click on the line");
     }
 

@@ -48,6 +48,8 @@ pub(crate) struct AddressForm {
     pub(crate) key_pick: Arc<Mutex<Option<PathBuf>>>,
     /// Server manager: setting, changing or removing the master password.
     pub(crate) master: crate::vault_page::Change,
+    /// Server manager: a new master password just saved (audit 8/12 SVA).
+    pub(crate) master_set: bool,
     /// Just opened: the address field takes the focus.
     pub(crate) first: bool,
     /// Opened to ask for the password (`asking_password`): the password field takes the focus.
@@ -60,10 +62,13 @@ impl AddressForm {
         Self { first: true, ..Default::default() }
     }
 
-    /// File > Server manager: the saved servers, the first one chosen.
-    pub(crate) fn manager() -> Self {
+    /// File > Server manager: the saved servers, `on` chosen, found by what it is (Edit… in the
+    /// panel: the row's place may be another server in the file, changed by another window, audit
+    /// 8/12 T8.5); not there, or none: the first one.
+    pub(crate) fn manager_on(on: Option<&Saved>) -> Self {
         let mut f = Self { servers: servers::load(), ..Default::default() };
-        f.choose((!f.servers.is_empty()).then_some(0));
+        let at = on.and_then(|on| f.servers.iter().position(|s| s == on));
+        f.choose(at.or((!f.servers.is_empty()).then_some(0)));
         f
     }
 
@@ -168,11 +173,14 @@ impl AddressForm {
     }
 
     /// Save: the chosen server changed, or a new one added; then the file written and the fields
-    /// shown as saved (trimmed).
+    /// shown as saved (trimmed). Not saved: the fields stay as typed, with the reason (audit 8/12
+    /// T8.1: they went empty, or back to the old values).
     pub(crate) fn store(&mut self) {
         let Some(s) = self.saved() else { return };
         let error = self.change(Some(s)).err().map(|e| e.to_string());
-        self.choose(self.chosen);
+        if error.is_none() {
+            self.choose(self.chosen);
+        }
         (self.error, self.key_problem) = (error, None);
     }
 
@@ -190,8 +198,9 @@ impl AddressForm {
     /// them (#130); then written. Not readable (locked, or the master password changed in another
     /// window): nothing changed, the error said.
     fn change(&mut self, now: Option<Saved>) -> std::io::Result<()> {
+        let _lock = servers::hold();
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
-        let (list, chosen) = servers::changed(servers::load_now()?, was.as_ref(), now);
+        let (list, chosen) = servers::changed(servers::load_now()?, &self.servers, was.as_ref(), now);
         servers::save(&list)?;
         (self.servers, self.chosen) = (list, chosen);
         Ok(())
@@ -243,7 +252,7 @@ impl App {
             }
             ui.add_space(8.0);
             if let Some(e) = &f.error {
-                crate::error_bar::inline(ui, &self.i18n.told_in("srv-save-failed", e));
+                crate::error_bar::inline(ui, &self.i18n.told_under("srv-save-failed", e));
             }
             // Enter: Open, without saving.
             let enter = keys == Some(true) || ui.input(|i| i.key_pressed(Key::Enter));
@@ -273,10 +282,10 @@ impl App {
     /// Open location answered: the server saved first ("Save and open", after the master
     /// password when the saved servers are locked), then the address opened. Not saved: the
     /// window stays, with the reason.
-    fn address_answered(&mut self, ctx: &egui::Context, mut f: AddressForm, save: Option<Saved>, address: String) {
+    pub(crate) fn address_answered(&mut self, ctx: &egui::Context, mut f: AddressForm, save: Option<Saved>, address: String) {
         self.open_address = None;
         match save {
-            Some(s) if servers::locked() => self.ask_master(crate::vault_page::Then::SaveOpen(s, address)),
+            Some(s) if servers::needs_master() => self.ask_master(crate::vault_page::Then::SaveOpen(s, address)),
             Some(s) => match self.keep_server(s) {
                 Ok(()) => self.open_source(ctx, &address),
                 Err(e) => {
@@ -284,7 +293,10 @@ impl App {
                     self.open_address = Some(f);
                 }
             },
-            None => self.open_source(ctx, &address),
+            None => {
+                self.choose_share(&address);
+                self.open_source(ctx, &address);
+            }
         }
     }
 
@@ -292,7 +304,10 @@ impl App {
     /// added; the file written (encrypted when there is a master password: never in plain text
     /// then, `servers::save` refuses while locked), the panel updated.
     pub(crate) fn keep_server(&mut self, s: Saved) -> Result<(), String> {
-        let mut list = servers::load();
+        // From the reading to the writing, no other window changes them (audit 8/12 T8.3); as the
+        // file has it now, or nothing written (audit 8/12 T8.4).
+        let _lock = servers::hold();
+        let mut list = servers::load_now().map_err(|e| e.to_string())?;
         let kept = servers::keep(&mut list, s);
         log!("open location: saved server {kept:?}");
         if kept == servers::Kept::Same {
@@ -374,6 +389,21 @@ pub(crate) fn without_password(address: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The window has the name of the menu item that opens it, without the "…", in every
+    /// language, and so have the guide's page and its section (audit 8/12 G8.2).
+    #[test]
+    fn titled_as_the_menu_item() {
+        for (code, _) in crate::i18n::languages() {
+            let i18n = crate::i18n::I18n::new(code);
+            let title = i18n.t("addr-title");
+            assert_eq!(title, i18n.t("menu-open-location").trim_end_matches('…'), "{code}");
+            let page = crate::help::PAGES.iter().find(|p| p.0 == code && p.1 == "address").map(|p| p.2).unwrap_or_default();
+            let first = page.lines().next().unwrap_or_default();
+            assert!(first.ends_with(&format!(" {title}")), "{code}: the guide's page is titled {first:?}");
+            assert!(page.lines().any(|l| l == format!("## {title}")), "{code}: no section \"## {title}\" in the guide");
+        }
+    }
+
     #[test]
     fn open_location_address() {
         let f = |host: &str, port: &str, user: &str, password: &str, folder: &str| {
@@ -467,6 +497,72 @@ mod tests {
         for a in ["/home/me/Foto/", "C:\\Foto", "mtp://X/", "~/beach.jpg"] {
             assert_eq!(whole(a), None, "{a}");
         }
+    }
+
+    /// Audit 8/12 T8.3: a Save of the server manager waits while another window holds the lock of
+    /// the servers (its change between reading and writing), then saves on what that one wrote.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_waits_for_another_window() {
+        if crate::audit_family_1::own_folder("address::tests::a_save_waits_for_another_window") {
+            return;
+        }
+        let other = crate::servers::Saved { name: "other".into(), scheme: "ftp".into(), host: "other.invalid".into(), ..Default::default() };
+        crate::servers::save(&[]).unwrap();
+        let held = crate::servers::hold().expect("the lock");
+        let save = std::thread::spawn(|| {
+            let mut f = super::AddressForm { host: "new.invalid".into(), ..Default::default() };
+            f.store();
+            f.error
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let early = save.is_finished();
+        // What the other window writes before it lets go.
+        crate::servers::save(std::slice::from_ref(&other)).unwrap();
+        drop(held);
+        let error = save.join().unwrap();
+        let hosts: Vec<_> = crate::servers::load().into_iter().map(|s| s.host).collect();
+        assert!(!early, "saved while another window held the lock");
+        assert_eq!(error, None);
+        assert_eq!(hosts, ["other.invalid", "new.invalid"], "a server lost");
+    }
+
+    /// Audit 8/12 T8.1: a Save that fails (here the master password changed in another window,
+    /// #130) leaves the fields as typed, as in 0.78.0; they went empty, or back to the old values.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_failed_save_keeps_the_fields() {
+        if crate::audit_family_1::own_folder("address::tests::a_failed_save_keeps_the_fields") {
+            return;
+        }
+        let _h = crate::server_manager::changed_elsewhere("addr-failed-save");
+        let mut f = super::AddressForm { host: "new.invalid".into(), user: "me".into(), password: "typed pw".into(), ..Default::default() };
+        f.store();
+        assert!(f.error.is_some(), "saved with the old key");
+        assert_eq!((f.host.as_str(), f.user.as_str(), f.password.as_str()), ("new.invalid", "me", "typed pw"), "the fields typed are lost");
+    }
+
+    /// Audit 8/12 T8.4: the plain file of the servers there but unreadable (not UTF-8): Save in the
+    /// server manager and "Save and open" say why and write nothing; they wrote a list of the one
+    /// server over all the others.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_unreadable_servers_file_is_not_written_over() {
+        if crate::audit_family_1::own_folder("address::tests::an_unreadable_servers_file_is_not_written_over") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("addr-unreadable", &["a.jpg"]));
+        let file = crate::settings::config_path("servers.json").unwrap();
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &ansi).unwrap();
+        let mut f = super::AddressForm { host: "new.invalid".into(), ..Default::default() };
+        f.store();
+        assert_eq!(f.error.as_deref(), Some("srv-unreadable\u{1}"), "Save");
+        let kept = h.app.keep_server(crate::servers::Saved { scheme: "ftp".into(), host: "other.invalid".into(), ..Default::default() });
+        assert_eq!(kept, Err("srv-unreadable\u{1}".to_string()), "Save and open");
+        assert_eq!(std::fs::read(&file).unwrap(), ansi, "the file was written over");
+        h.frame(Vec::new());
     }
 
     #[test]

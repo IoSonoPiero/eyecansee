@@ -41,6 +41,15 @@ const QUIET: Duration = Duration::from_secs(5 * 60);
 /// when this process first saw them so.
 static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
+/// Originals of a move this process may have left under their hidden name (`moving_name`,
+/// `transfer::originals`), by server and path (`Store::aside_key`), each with the key of its
+/// folder: theirs is no other computer's move on its way, so `Store::quiet` answers at once for
+/// them, and the next listing of their folder gives the name back instead of one 5 minutes later
+/// (`QUIET`). Each is forgotten as soon as a listing of its folder does not show it (its name
+/// given back, or the rename never made): remembered for ever, the original of another
+/// computer's move with that name would have been given its name back at once, halfway through.
+static LEFT_ASIDE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
 /// Whether `file` (`key`: its server and path) was seen with the same size and date at least
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
 /// since, is remembered from `now`. Its date is never compared with this computer's clock: it is
@@ -76,6 +85,14 @@ pub fn aside_name(path: &str) -> String {
 /// The hidden path the original `path` of a move steps aside under for a moment (`MOVING`).
 pub fn moving_name(path: &str) -> String {
     format!("{}{}", parent(path), hidden(name(path), MOVING))
+}
+
+/// Whether the hidden name an original `name` of a move steps aside under (`moving_name`) holds
+/// the whole of it: at most 237 bytes. Over that it is cut, and a listing gives such an original
+/// its name back only by the names there (`owner`), never while it is aside: a move does not put
+/// it aside (`transfer::originals`, Piero, 7/12).
+pub fn moving_name_whole(name: &str) -> bool {
+    1 + name.len() + MOVING.len() <= NAME_MAX
 }
 
 /// Whether a folder's name is that of a folder a move put aside (`moving_name`): the only hidden
@@ -298,6 +315,11 @@ impl Store {
             if SAVING.lock().unwrap().contains(&format!("{dir}{original}")) {
                 continue;
             }
+            // Another window's save (#130, audit 8/12 F.1).
+            if self.local_file(&format!("{dir}{original}")).is_some_and(|f| crate::save_lock::being_saved(&f)) {
+                log!("recover {path:?}: its image is being saved in another window: left");
+                continue;
+            }
             // A file a paste put aside is the newer original: it takes the name before a save's.
             let aside = names.contains(&hidden(original, ASIDE));
             let waiting = aside || names.contains(&hidden(original, OLD));
@@ -320,11 +342,47 @@ impl Store {
         touched
     }
 
+    /// The original of a move this process put aside at `path` (`moving_name`) and could not give
+    /// its name back: remembered for `quiet` (`LEFT_ASIDE`).
+    pub(crate) fn left_aside(&self, path: &str) {
+        if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
+            log!("move: {path:?} may be left aside, its name given back at the next listing");
+            LEFT_ASIDE.lock().unwrap().insert(key, folder);
+        }
+    }
+
+    /// Whether the original at `path` is remembered as `left_aside` (for the tests).
+    #[cfg(test)]
+    pub(crate) fn left_aside_remembered(&self, path: &str) -> bool {
+        self.aside_key(path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k))
+    }
+
+    /// A listing of `dir` read, with its hidden files `leftovers`: the originals `left_aside` in
+    /// it that it does not show are not hidden there (any longer), and are forgotten.
+    pub(crate) fn seen_aside(&self, dir: &str, leftovers: &[File]) {
+        if LEFT_ASIDE.lock().unwrap().is_empty() {
+            return;
+        }
+        let Some(folder) = self.aside_key(dir) else { return };
+        let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
+        LEFT_ASIDE.lock().unwrap().retain(|key, f| *f != folder || shown.contains(key));
+    }
+
+    /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its
+    /// last "/".
+    fn aside_key(&self, path: &str) -> Option<String> {
+        let file = File { path: path.trim_end_matches('/').to_string(), size: 0, modified: String::new() };
+        self.shared_key(&file, crate::devices::on_network)
+    }
+
     /// Whether a save's new file `file` may be touched: at once where only this computer writes
     /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
-    /// (`settled`).
+    /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
     fn quiet(&self, file: &File, now: Instant) -> bool {
         let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
+        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
+            return true;
+        }
         let mut seen = SEEN_NEW.lock().unwrap();
         let quiet = settled(&mut seen, &key, file, now);
         if quiet {

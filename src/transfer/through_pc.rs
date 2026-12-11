@@ -102,18 +102,25 @@ fn folder() -> Option<PathBuf> {
 /// next start).
 pub(crate) fn remove_left(own: bool) {
     if let Some(dir) = crate::thumbcache::cache_dir() {
-        remove_left_in(&dir.join("phone-copy"), own.then(std::process::id));
+        remove_left_in(&dir.join("phone-copy"), own);
     }
 }
 
-fn remove_left_in(dir: &Path, only: Option<u32>) {
+fn remove_left_in(dir: &Path, own: bool) {
+    let mine = format!("{}-", owner());
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if only.is_none_or(|pid| name.starts_with(&format!("{pid}-"))) {
+        if !own || name.starts_with(&mine) {
             log!("phone copy left on this computer: {name} removed");
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// What the names of this window's files start with: its name among the others, not its process
+/// number, which in the Flatpak two windows almost always share (audit 8/12 A.2).
+fn owner() -> &'static str {
+    crate::other_windows::id()
 }
 
 /// The file on this computer, removed when dropped: after the copy, at an error, at Cancel.
@@ -137,11 +144,11 @@ impl Staged {
     }
 }
 
-/// `{process}-{random}` in `dir`, a name nobody can work out beforehand, made empty and private.
+/// `{window}-{random}` in `dir`, a name nobody can work out beforehand, made empty and private.
 fn new_file(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::hash::{BuildHasher, Hasher};
     let n = std::hash::RandomState::new().build_hasher().finish();
-    let file = dir.join(format!("{}-{n:016x}", std::process::id()));
+    let file = dir.join(format!("{}-{n:016x}", owner()));
     crate::temp_file::new_private(&file).map(|f| (file, f))
 }
 
@@ -345,14 +352,29 @@ mod tests {
         let (mine, _) = new_file(&dir).unwrap();
         let other = dir.join("1-0123456789abcdef");
         std::fs::write(&other, b"").unwrap();
-        remove_left_in(&dir, Some(std::process::id()));
+        remove_left_in(&dir, true);
         assert!(!mine.exists() && other.exists(), "at exit only this copy's");
-        remove_left_in(&dir, None);
+        remove_left_in(&dir, false);
         assert!(!other.exists(), "at start all of them");
         // Not enough room: said before anything is read or made.
         assert_eq!(Staged::new(&dir, (2 << 30, Some((2 << 30) + 100)), "a.mp4").err(), Some(("error-pc-space", "a.mp4".to_string())));
         assert_eq!(files_in(&dir), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 8/12 A.2: in the Flatpak every window has its own numbers for its processes, and two
+    /// windows almost always have the same one. A window closing removes only its own files, not
+    /// the one of a copy under way in another window with the same process number.
+    #[test]
+    fn audit_8_12_a2_another_window_with_the_same_pid_keeps_its_file() {
+        let dir = own_dir("same-pid");
+        let (mine, _) = new_file(&dir).unwrap();
+        let other = dir.join(format!("{}-0123456789abcdef", std::process::id()));
+        std::fs::write(&other, b"").unwrap();
+        remove_left_in(&dir, true);
+        let left = (mine.exists(), other.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, (false, true), "the other window's copy removed");
     }
 
     /// The two halves on two folders of this computer (no phone: the same way, `Store::Dal`):

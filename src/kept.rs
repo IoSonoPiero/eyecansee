@@ -171,7 +171,7 @@ fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
     let place = if k.store.is_none() { "kept-failed-phone" } else { "kept-failed-server" };
     let (id, detail) = &k.error;
     let folder = k.file.parent().unwrap_or(&k.file).display().to_string();
-    let text = i18n.t_args(place, &[("name", &crate::save_dialogs::md(source::name(&k.path))), ("error", &i18n.error_md(id, detail)), ("folder", &format!("**{}**", crate::save_dialogs::md(&folder)))]);
+    let text = i18n.t_args(place, &[("name", &crate::save_dialogs::md(source::name(&k.path))), ("error", &i18n.error_md_apart(id, detail)), ("folder", &format!("**{}**", crate::save_dialogs::md(&folder)))]);
     (text, folder)
 }
 
@@ -309,9 +309,9 @@ pub(crate) mod tests {
         let k = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()) };
         let (text, folder) = kept_text(&it, &k);
         assert_eq!(folder, "/home/p/.local/share/eyecansee/edits/a_b.jpg-1f");
-        assert!(text.starts_with(&format!("**{}** non è stato salvato sul telefono: ", crate::save_dialogs::md("a*b.jpg"))), "{text}");
+        assert!(text.starts_with(&format!("**{}** non è stato salvato sul telefono.\n\n(timeout)\n\n", crate::save_dialogs::md("a*b.jpg"))), "{text}");
         let copy = crate::save_dialogs::plain(&text);
-        assert!(copy.starts_with("a*b.jpg non è stato salvato sul telefono: ") && copy.contains("timeout") && copy.ends_with(&folder), "{copy}");
+        assert!(copy.starts_with("a*b.jpg non è stato salvato sul telefono.") && copy.contains("(timeout)") && copy.ends_with(&folder), "{copy}");
         assert!(copy.contains("L'originale sul telefono è intatto."), "{copy}");
     }
 

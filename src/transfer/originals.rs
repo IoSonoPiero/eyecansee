@@ -3,23 +3,34 @@
 //! a folder was deleted whole at the end, and a photo taken in it while it moved went with it.
 //! What stays is named in `Progress::left`, for the message at the end of the copy.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
-use super::{Clip, Planned, Progress};
+use super::{Clip, List, Planned, Progress};
 use crate::source::{Deletion, Error, NOT_FOUND, Store, name, parent};
 
-/// Before a move writes over an item there or into a folder there (`paste`, once everything to
-/// copy is known, before anything is written), for each such item of `copies` (with its `lists`):
-/// whether it would write into itself, reached in another way (#195). Where the real places can
-/// be compared, by them (`within`); between two sources, and on an FTP server (`places_unknown`),
-/// also as `not_the_same` tells. Not an item that stays anyway, with something below it left out
-/// for its name.
-pub(super) async fn not_onto_itself(clip: &Clip, (to, to_base, same): (&Store, &str, bool), copies: &[Planned], lists: &[Vec<(String, String, u64)>], p: &Progress) -> Result<(), Error> {
+/// Before a move writes over an item there or into a folder there (`super::checked`, before
+/// anything is renamed, deleted or made: MNT, #424), for each such item of `plan`: whether it
+/// would write into itself, reached in another way (#195). An item copied (`copied`: what of it is
+/// copied, by source): where the real places can be compared, by them (`within`); between two
+/// sources, and on an FTP server (`places_unknown`), also as `not_the_same` tells. A file a rename
+/// moves (not in `copied`): on FTP as `not_the_same` tells, once per folder of origin (whether its
+/// folder is reached through a link does not change from one file to the next); elsewhere a
+/// rename onto itself is right, and one that fails (another disk) is checked after it
+/// (`super::lists_after`). Not an item that stays anyway, with something below it left out for
+/// its name.
+pub(super) async fn not_onto_itself(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &[Planned], copied: &HashMap<String, List>, p: &Progress) -> Result<(), Error> {
     if !clip.cut {
         return Ok(());
     }
-    for (item, list) in copies.iter().zip(lists).filter(|(c, _)| c.2 && !c.0.is_empty() && !super::left_below(&c.0, p)) {
+    let mut told = HashSet::new();
+    for item in plan.iter().filter(|c| c.2 && !c.0.is_empty() && !super::left_below(&c.0, p)) {
+        let Some(list) = copied.get(&item.0) else {
+            if places_unknown(to) && told.insert(parent(&item.0)) {
+                not_the_same(&clip.op, &item.0, to, &item.1).await?;
+            }
+            continue;
+        };
         if !same || places_unknown(to) {
             not_the_same(&clip.op, &item.0, to, &item.1).await?;
         }
@@ -43,7 +54,7 @@ pub(super) fn places_unknown(to: &Store) -> bool {
 /// through the link, then deleted as the original. By the real places where they can be compared
 /// (`dest_place`); below the item, files only on this computer, where it costs no request (not
 /// under gvfs, where each look is slow): on a server a folder each.
-async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+pub(super) async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
     let mut top = None;
     for (i, (from, dest, _)) in list.iter().enumerate() {
         let cheap = to.local_file(dest).is_some() && !to.gvfs(dest);
@@ -75,31 +86,88 @@ async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(
 /// (the grid reads it again) would give it its name back halfway (`Store::recover`, which puts
 /// back one left by a move stopped there, audit F.7 of 27/11), and it would be told as not the same.
 pub(super) async fn not_the_same(from: &Store, src: &str, to: &Store, dest: &str) -> Result<(), Error> {
-    let held = src.trim_end_matches('/').to_string();
-    crate::source::SAVING.lock().unwrap().insert(held.clone());
-    let r = aside_and_back(from, src, to, dest).await;
-    crate::source::SAVING.lock().unwrap().remove(&held);
-    r
+    let _held = crate::save_lock::saving(from, vec![src.trim_end_matches('/').to_string()]);
+    aside_and_back(from, src, to, dest).await
 }
 
-/// `not_the_same`, the original held.
+/// `not_the_same`, the original held. Each rename checked on the names of its folder (`renamed`):
+/// one made whose answer was lost goes on; an original that may be left under its hidden name is
+/// remembered, for the next listing of its folder to give its name back (`Store::left_aside`).
+/// One whose name is too long for its hidden name whole is not put aside: the move stops.
 async fn aside_and_back(from: &Store, src: &str, to: &Store, dest: &str) -> Result<(), Error> {
     let own = name(src);
-    let aside = from.rename(src, name(&crate::trash::moving_name(src))).await.map_err(|e| {
-        log!("move: {src:?} not put aside to tell it from {dest:?}: {e:?}");
-        ("error-move-not-told", own.to_string())
-    })?;
+    if !crate::trash::moving_name_whole(own) {
+        log!("move: {src:?} not put aside to tell it from {dest:?}: its name too long for a hidden name whole");
+        return Err(("error-move-not-told", own.to_string()));
+    }
+    let hidden = crate::trash::moving_name(src);
+    let aside = match renamed(from, src, name(&hidden)).await {
+        Ok(aside) => aside,
+        Err(not) => {
+            log!("move: {src:?} not put aside to tell it from {dest:?}: {:?}", not.error);
+            if !not.read {
+                from.left_aside(&hidden);
+            }
+            return Err(not_told(own, not));
+        }
+    };
     let still = to.names(&parent(dest)).await.map(|n| n.contains(name(dest)));
     let shut = matches!(still, Ok(true)) && dest.ends_with('/') && !to.is_dir(dest).await;
-    let back = from.rename(&aside, own).await;
-    log!("move: {src:?} aside, {dest:?} still there: {still:?}, not to be entered: {shut}; back: {back:?}");
-    back?;
+    let back = renamed(from, &aside, own).await;
+    log!("move: {src:?} aside, {dest:?} still there: {still:?}, not to be entered: {shut}; back: {:?}", back.as_ref().map_err(|n| &n.error));
+    if let Err(not) = back {
+        from.left_aside(&aside);
+        return Err(not.error);
+    }
     match still {
         Ok(true) if shut && to.is_dir(dest).await => Err(("error-move-same-item", own.to_string())),
         Ok(true) => Ok(()),
         Ok(false) => Err(("error-move-same-item", own.to_string())),
         Err(e) => Err(e),
     }
+}
+
+/// A rename that answered an error and was not made, as far as the names of its folder tell
+/// (`renamed`).
+struct NotRenamed {
+    error: Error,
+    /// Whether the folder could be read: if not, where the item is cannot be told.
+    read: bool,
+}
+
+/// `path` renamed `new_name` in its folder (`Store::rename`): the new path. An error is checked on
+/// the names of the folder, read anew: a server or a phone that renamed and lost its answer (a
+/// connection closed before it; on a server tried again on a new connection, which then found
+/// nothing to rename) said an error for a rename made. The new name there and the old one gone:
+/// made.
+async fn renamed(from: &Store, path: &str, new_name: &str) -> Result<String, NotRenamed> {
+    let error = match from.rename(path, new_name).await {
+        Ok(to) => return Ok(to),
+        Err(e) => e,
+    };
+    let dir = parent(path);
+    match from.names(&dir).await {
+        Ok(names) if names.contains(new_name) && !names.contains(name(path)) => {
+            log!("move: {path:?} renamed {new_name:?}, its answer lost: {error:?}");
+            Ok(format!("{dir}{new_name}{}", if path.ends_with('/') { "/" } else { "" }))
+        }
+        Ok(_) => Err(NotRenamed { error, read: true }),
+        Err(e) => {
+            log!("move: {path:?} not renamed {new_name:?} ({error:?}), and its folder not read: {e:?}");
+            Err(NotRenamed { error, read: false })
+        }
+    }
+}
+
+/// What a move says when its original `own` could not be put aside to tell it from the item there
+/// (`aside_and_back`): it stops before anything is copied, and the original stayed where it was.
+/// Where its folder could not be read (the connection gone), where it is cannot be told: the
+/// error of the connection (Piero, 7/12).
+fn not_told(own: &str, not: NotRenamed) -> Error {
+    if !not.read {
+        return not.error;
+    }
+    ("error-move-not-told", own.to_string())
 }
 
 /// Deletes the original `src` of an item moved between devices. `copied`: what of it was copied
@@ -288,5 +356,24 @@ mod tests {
         }
         assert_eq!(p.removing.load(Ordering::Relaxed), 0, "no longer removing");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 8/12 R2.3: the original of a move put aside for a moment, to tell it from the item it
+    /// would replace (`not_the_same`), takes the lock of a save, so a listing in another window
+    /// does not give it its name back halfway (`save_lock`, F8.1).
+    #[test]
+    fn audit_8_12_r2_3_put_aside_takes_the_lock() {
+        let (dir, op) = folder("r2-3-aside");
+        let (other, to) = folder("r2-3-aside-to");
+        let a = op.local_file("m/a.jpg").unwrap();
+        let before = crate::save_lock::taken_once(&a);
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(not_the_same(&op, "m/a.jpg", &to, "m/a.jpg"));
+        let after = crate::save_lock::taken_once(&a);
+        let back = dir.join("m/a.jpg").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&other).unwrap();
+        assert!(r.is_ok(), "{r:?}");
+        assert!(back, "the original back under its name");
+        assert_eq!((before, after), (false, true), "lock taken");
     }
 }

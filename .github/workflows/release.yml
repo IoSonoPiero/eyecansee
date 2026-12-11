@@ -34,10 +34,10 @@ on:
 
 # Each job gets only what it needs: just the release job can write to the repository (the draft), and
 # nothing here signs the files (tools/sign-release.sh does it on the developer's PC).
-# Actions are pinned to a commit (the tag in a comment), here and in check.yml and .github/actions: a moved
+# Actions are pinned to a commit (the tag in a comment), here and in ci.yml and .github/actions: a moved
 # tag cannot change what builds the releases. New SHA: gh api repos/<owner>/<action>/commits/<tag> --jq .sha
 # Runners by version (ubuntu-24.04), not ubuntu-latest: GitHub moves that label to a new Ubuntu by itself.
-# EyeCanSee and its crates are always compiled from scratch here (no rust-cache: that is only in check.yml);
+# EyeCanSee and its crates are always compiled from scratch here (no rust-cache: that is only in ci.yml);
 # the only caches are the C libraries at pinned versions (libheif from vcpkg, decoders and ImageMagick of the AppImage).
 jobs:
   version:
@@ -70,7 +70,7 @@ jobs:
       VER: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # Rust, NASM, libheif and ImageMagick: the same as check.yml.
+      # Rust, NASM, libheif and ImageMagick: the same as ci.yml.
       - uses: ./.github/actions/windows-deps
       - name: Build
         run: cargo build --profile dist --locked --no-default-features --features heif,magick
@@ -210,6 +210,15 @@ jobs:
           $own = "C:\EyeCanSeeIN1"
           Install $own ALLUSERS; Install $own ALLUSERS
           Locked $own $true; Locked "$own\eyecansee.exe" $false; Locked "$own\unins000.dat" $false
+          Uninstall $own
+
+          # An empty folder made beforehand (by hand, or with "Make New Folder" in the installer) is its own
+          # too: all of it gets the rights, and administrators own it.
+          $own = "C:\EyeCanSeeEmptyIN1"
+          New-Item -ItemType Directory $own | Out-Null
+          Install $own ALLUSERS
+          Locked $own $true; Locked "$own\eyecansee.exe" $false
+          if ((Get-Acl -LiteralPath $own).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne "S-1-5-32-544") { "::error::$own not owned by the administrators"; icacls $own; exit 1 }
           Uninstall $own
 
           # An update of 0.78.0 in a folder of its own: ImageMagick goes, the folder gets the rights.

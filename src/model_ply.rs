@@ -684,13 +684,13 @@ mod tests {
         assert!(binary(&bytes, false).is_none() && !in_text(&bytes));
         let limit = parsed_limit(&bytes);
         let (en, it) = (crate::i18n::I18n::new("en"), crate::i18n::I18n::new("it"));
-        assert_eq!(en.load_error(&limit.error()).lines().nth(1), Some("EyeCanSee does not open binary PLY files with more than 50 million triangles."));
-        assert_eq!(it.load_error(&limit.error()).lines().nth(1), Some("EyeCanSee non apre i file PLY binari con più di 50 milioni di triangoli."));
+        assert_eq!(en.load_error(&limit.error()).lines().nth(1), Some("EyeCanSee opens binary PLY files with up to 50 million triangles."));
+        assert_eq!(it.load_error(&limit.error()).lines().nth(1), Some("EyeCanSee apre i file PLY binari fino a 50 milioni di triangoli."));
         let points = limit.check_points(usize::MAX).unwrap_err();
-        assert_eq!(en.load_error(&points).lines().nth(1), Some("EyeCanSee does not open binary PLY files with more than 12.5 million points."));
-        assert_eq!(it.load_error(&points).lines().nth(1), Some("EyeCanSee non apre i file PLY binari con più di 12,5 milioni di punti."));
+        assert_eq!(en.load_error(&points).lines().nth(1), Some("EyeCanSee opens binary PLY files with up to 12.5 million points."));
+        assert_eq!(it.load_error(&points).lines().nth(1), Some("EyeCanSee apre i file PLY binari fino a 12,5 milioni di punti."));
         // EyeCanSee's own reader counts before it reads: the why stays.
-        assert_eq!(en.load_error(&PLY_BINARY.error()).lines().nth(1), Some("EyeCanSee does not open binary PLY files with more than 50 million triangles, so that reading them does not fill the computer's memory."));
+        assert_eq!(en.load_error(&PLY_BINARY.error()).lines().nth(1), Some("EyeCanSee opens binary PLY files with up to 50 million triangles, so as not to fill the computer's memory."));
     }
 
     /// #191: the reader of the binary files gives what the parser gave, on every kind the files

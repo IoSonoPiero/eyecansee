@@ -64,6 +64,11 @@ ffmpeg -loglevel error -y -i "$P/Bees on flowers.webm" -i "$WORK/bees.it.srt" -i
     -map 0:v -map 3:a -map 4:a -map 1 -map 2 -c:v copy -c:a aac -c:s srt -shortest \
     -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=ita -metadata:s:s:1 language=eng \
     -disposition:s:0 0 -disposition:s:1 0 "$D/Documents/Film/Bees, with subtitles.mkv"
+# A PDF that asks a password to be opened (#425): the locked file of the PDF engine's tests (ours,
+# two blank pages), with a long name, alone in a folder no other scene opens.
+mkdir -p "$D/Documents/Contracts"
+cp "$(dirname "$0")/../../pdf-engine/src/fixtures/locked-r6.pdf" \
+    "$D/Documents/Contracts/Tenancy agreement for the flat in Quebec City, signed by both parties.pdf"
 # The folder of the FTP server of the scenes with `ftp-server` (tools/shots.sh): the 13 photos.
 mkdir -p "$WORK/ftp/Photos"
 cp "$P"/*.jpg "$WORK/ftp/Photos/"

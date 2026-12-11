@@ -29,6 +29,12 @@ pub(crate) fn paste_id(viewing: bool, copied: bool, can_paste: bool) -> Option<&
     }
 }
 
+/// The keys shown next to Copy (Fluent id): none on a PDF in the viewer, where Ctrl + C copies
+/// only the text selected, never the file; the entry stays and copies the file (Piero, 9/12).
+pub(crate) fn copy_key_id(viewing_pdf: bool) -> Option<&'static str> {
+    (!viewing_pdf).then_some("key-copy")
+}
+
 /// Why Rename is off (Fluent id): one item at a time, and one that can be changed.
 pub(crate) fn rename_id(chosen: usize, can_change: bool) -> Option<&'static str> {
     match () {
@@ -213,6 +219,16 @@ impl App {
         self.off(trash.or_else(|| nothing_id(self.chosen_now().len())))
     }
 
+    /// A PDF is open in the viewer (false without the `pdf` feature: `decode::is_pdf`).
+    pub(crate) fn viewing_pdf(&self) -> bool {
+        self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| crate::decode::is_pdf(&f.path))
+    }
+
+    /// The keys next to Copy in the Edit menu and the right-click menus (`copy_key_id`).
+    pub(crate) fn copy_key(&self) -> String {
+        copy_key_id(self.viewing_pdf()).map(|id| self.i18n.t(id)).unwrap_or_default()
+    }
+
     pub(crate) fn paste_off(&self) -> Option<String> {
         self.off(paste_id(self.viewing.is_some(), self.clip.is_some(), self.can_paste(&self.dir)))
     }
@@ -270,6 +286,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Piero, 9/12: no "Ctrl + C" next to Copy on a PDF in the viewer, where it copies no file.
+    #[test]
+    fn copy_shows_its_key_but_on_a_pdf() {
+        assert_eq!(copy_key_id(false), Some("key-copy"));
+        assert_eq!(copy_key_id(true), None);
+    }
 
     #[test]
     fn every_greyed_entry_says_why() {

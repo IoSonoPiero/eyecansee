@@ -2,7 +2,7 @@
 //! `windows.lock` in the cache folder while it runs. A window that can take the lock for itself
 //! alone is the only one open: only then are the files that a window closed by force left
 //! removed at the start (copies of videos, of a copy through this computer, a download stopped
-//! halfway; another window may be using them), and only then is an update installed (it replaces
+//! halfway, the lock files of the saves; another window may be using them), and only then is an update installed (it replaces
 //! the files the other windows run from). Without the interface.
 
 use std::fs::File;
@@ -71,6 +71,10 @@ mod tests {
         let other = super::shared(&path).unwrap();
         assert!(!super::alone_with(&this), "alone with another window open");
         assert!(!super::alone_with(&other));
+        // Unlocked, not only closed: a process another test starts may have a copy of the file
+        // for a moment, and with it the lock (audit 8/12 R2.1); a window that closes takes its
+        // copies with it.
+        other.unlock().unwrap();
         drop(other);
         assert!(super::alone_with(&this), "not alone once the other closed");
         let third = std::fs::OpenOptions::new().write(true).open(&path).unwrap();

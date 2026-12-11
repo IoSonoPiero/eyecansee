@@ -39,6 +39,8 @@ enum Step {
     /// What EyeCanSee did with a copy left to the phone (`phone_left`), said as after a real one:
     /// removed (`true`) or cut short, at this path of the phone.
     PhoneLeft(bool, String),
+    /// The saved servers encrypted with this master password and locked (`servers::locked_with`).
+    Master(String),
     /// Picture name and the part taken, in points (`None` = the whole window).
     Shot(String, Option<Rect>, Option<u32>),
     End,
@@ -117,7 +119,7 @@ fn parse(text: &str, name: &str) -> Vec<(f64, Step)> {
 /// One line: `key <name>` (egui's names: `Escape`, `Plus`, `E`, `F1`…), `key <mods> <name>`
 /// (`ctrl`, `shift`, `ctrl+shift`), `type <text>`, `move <x> <y> [seconds]`, `down`, `up`,
 /// `click <x> <y>`, `dclick <x> <y>`, `rclick <x> <y>` (the right button), `drag <x> <y> <x2> <y2> [seconds]`, `mods <mods>`,
-/// `wheel <points>`, `select|open|mark <end of a name>`, `act <action>` (`action`),
+/// `wheel <points>`, `select|open|mark <end of a name>`, `act <action>` (`action`), `master <password>`,
 /// `phone-left removed|cut <path of the phone>`, `shot [name] [x y w h]`, `end`.
 fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name: &str, width: Option<u32>) {
     let arg = rest.split_once(char::is_whitespace).map_or("", |(_, r)| r.trim()).to_string();
@@ -152,6 +154,7 @@ fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name
         "open" => push(0.0, Step::Open(arg)),
         "mark" => push(0.0, Step::Mark(arg)),
         "act" => push(0.0, Step::Act(arg)),
+        "master" => push(0.0, Step::Master(arg)),
         "date" => push(0.0, Step::Date(arg)),
         "phone-left" => {
             let (kind, path) = arg.split_once(char::is_whitespace).unwrap_or_else(|| panic!("shots: phone-left removed|cut <path>: {arg:?}"));
@@ -184,6 +187,9 @@ fn act(name: &str) -> Act {
         "address" => Act::Address,
         "new-image" => Act::NewImage,
         "open-clipboard" => Act::OpenClipboard,
+        "copy-image" => Act::CopyImage,
+        "copy" => Act::Copy(None),
+        "paste" => Act::Paste(None),
         "rotate-crop" => Act::RotateCrop(None),
         "drawings" => Act::ExportDrawings(None),
         "compare" => Act::Compare,
@@ -286,6 +292,7 @@ impl crate::App {
                 let t = if removed { crate::mtp::Tidied::Removed(path) } else { crate::mtp::Tidied::CutShort(path) };
                 let _ = self.tx.send(crate::loader::Msg::PhoneLeft(vec![t]));
             }
+            Step::Master(password) => crate::servers::locked_with(&password),
             Step::Shot(name, part, width) => shot(ctx, run, name, part, width),
             Step::End => run.end = true,
         }
@@ -365,6 +372,34 @@ pub(crate) fn phone_folders(dirs: &mut Vec<String>) {
     }
 }
 
+/// The made-up shares of the network a scene shows in the Network block (#429), from its line
+/// `network <share>[/<folder>]…`; none without it. The shares of the computer taking the pictures
+/// never show (`network::scan`).
+pub(crate) fn network() -> Vec<String> {
+    scene_network().into_iter().map(|(share, _)| share).collect()
+}
+
+/// The folder a scene gives as last open in a made-up share (`network photos/2024`), put under
+/// the share's row of the Network block as after a visit (Piero, 9/12); the share is never read.
+pub(crate) fn network_last(shares: &[crate::network::Share], last: &mut std::collections::HashMap<String, String>) {
+    for (share, folder) in scene_network().into_iter().filter_map(|(s, f)| Some((s, f?))) {
+        let end = format!("share={share}/");
+        if let Some(s) = shares.iter().find(|s| s.path.ends_with(&end)) {
+            last.insert(s.path.clone(), format!("{}{folder}/", s.path));
+        }
+    }
+}
+
+fn scene_network() -> Vec<(String, Option<String>)> {
+    network_line(&std::env::var_os("EYECANSEE_SHOTS_SCENE").and_then(|s| std::fs::read_to_string(s).ok()).unwrap_or_default())
+}
+
+/// The shares of the line `network` of a scene, each with the folder last open in it, if given.
+fn network_line(text: &str) -> Vec<(String, Option<String>)> {
+    let share = |w: &str| w.split_once('/').map_or((w.to_string(), None), |(s, f)| (s.to_string(), Some(f.to_string())));
+    text.lines().find_map(|l| l.strip_prefix("network ")).map(|l| l.split_whitespace().map(share).collect()).unwrap_or_default()
+}
+
 /// A phone's address as the address bar shows it in the pictures: its serial number made up
 /// (`ABCD1234EFGH`), so that no picture shows the real one.
 pub(crate) fn made_up_serial(address: String) -> String {
@@ -411,6 +446,14 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert!(matches!(&steps[0].1, Step::PhoneLeft(true, p) if p == "Internal shared storage/DCIM/a b.mp4"));
         assert!(matches!(&steps[1].1, Step::PhoneLeft(false, p) if p == "X/c.mp4"));
+    }
+
+    /// The line `network` of a scene: the shares, and the folder last open in one of them.
+    #[test]
+    fn scene_network_line() {
+        let got = network_line("open /home/demo\nnetwork media photos/2024\n5 shot");
+        assert_eq!(got, [("media".to_string(), None), ("photos".to_string(), Some("2024".to_string()))]);
+        assert!(network_line("open /home/demo").is_empty());
     }
 
     #[test]

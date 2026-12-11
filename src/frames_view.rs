@@ -142,8 +142,8 @@ impl App {
                                     let on = button(ui, Line::Forward, "frames-page-next", at + 1 < p.len());
                                     if back { Some(Click::Page(at - 1)) } else { on.then_some(Click::Page(at + 1)) }
                                 }
-                                Sequence::TooLarge => {
-                                    ui.label(egui::RichText::new(i18n.t("frames-too-large")).color(light));
+                                Sequence::TooLarge | Sequence::PagesTooLarge => {
+                                    ui.label(egui::RichText::new(i18n.t(seq.too_large_note().unwrap_or("frames-too-large"))).color(light));
                                     None
                                 }
                             }
@@ -158,6 +158,13 @@ impl App {
         }
     }
 
+    /// The frame or page the viewer shows of `path`, when it has more than one: what File >
+    /// Print… prints of it (#385) and Ctrl + C copies (#430).
+    pub(crate) fn frame_shown(&self, path: &str) -> Option<Arc<eframe::egui::ColorImage>> {
+        let shown = self.frames.shown.as_ref().filter(|s| s.path == path)?;
+        self.frames.read.get(path)?.image(shown.at)
+    }
+
     /// "Page 2 / 5" or "Frame 3 / 20" for the status bar, when `path` is the open image.
     /// For the status bar: the text ("frames-frame" or "frames-page"), the frame or page shown
     /// (from 1) and how many there are, to draw with `counter`.
@@ -167,7 +174,7 @@ impl App {
         let id = match &*seq {
             Sequence::Animation(_) => "frames-frame",
             Sequence::Pages(_) => "frames-page",
-            Sequence::TooLarge => return None,
+            Sequence::TooLarge | Sequence::PagesTooLarge => return None,
         };
         Some((id, (shown.at + 1, seq.len())))
     }

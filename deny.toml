@@ -1,4 +1,4 @@
-# cargo deny (check.yml, at every push and once a week): known vulnerabilities, licences, banned
+# cargo deny (ci.yml, at every push and once a week): known vulnerabilities, licences, banned
 # crates and sources of the crates, on the two systems EyeCanSee is built for.
 # `cargo deny check advisories licenses bans sources` locally.
 
