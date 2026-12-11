@@ -34,6 +34,14 @@ struct Place {
     doubt: bool,
     /// The check after a doubt failed too.
     lost: bool,
+    /// A phone's session opened anew after the one before broke (`renewed`, #40).
+    renewed: bool,
+}
+
+impl Place {
+    fn new(now: Instant) -> Self {
+        Place { waiting: HashMap::new(), answered: now, doubt: false, lost: false, renewed: false }
+    }
 }
 
 static PLACES: Mutex<Option<HashMap<String, Place>>> = Mutex::new(None);
@@ -61,7 +69,7 @@ pub(crate) fn start(place: Option<String>) -> Option<Ticket> {
     let place = place?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let now = Instant::now();
-    with(|p| p.entry(place.clone()).or_insert_with(|| Place { waiting: HashMap::new(), answered: now, doubt: false, lost: false }).waiting.insert(id, now));
+    with(|p| p.entry(place.clone()).or_insert_with(|| Place::new(now)).waiting.insert(id, now));
     Some(Ticket { place, id })
 }
 
@@ -79,12 +87,15 @@ impl Ticket {
     /// no answer, and makes it doubted (`State::Check`); any other is the place answering. One of
     /// a place left and entered again (`forget`), ended late, tells nothing of it now.
     pub(crate) fn end(self, error: Option<&Error>) {
-        let unreached = error.is_some_and(|(id, detail)| *id == crate::source::NETWORK_UNREACHED || crate::fault::unreached(cfg!(windows), detail));
+        // A phone's session that broke is no answer either; its place is left only once a new
+        // session failed too (`App::phone_lost`, #40).
+        let unreached = error.is_some_and(|(id, detail)| matches!(*id, crate::source::NETWORK_UNREACHED | crate::mtp::DISCONNECTED) || crate::fault::unreached(cfg!(windows), detail));
+        let no_phone = error.is_some_and(|(id, _)| NO_PHONE.contains(id));
         with(|p| {
             if let Some(place) = p.get_mut(&self.place)
                 && place.waiting.remove(&self.id).is_some()
             {
-                if unreached {
+                if unreached || no_phone && place.renewed {
                     place.doubt = true;
                 } else {
                     (place.answered, place.doubt, place.lost) = (Instant::now(), false, false);
@@ -213,6 +224,16 @@ fn describe(place: &str, now: Instant) -> String {
     })
 }
 
+/// The place `place` is a phone's session opened anew after the one before broke (#40): from now
+/// on "no device" and "not ready" say the phone is not there (Piero, 11/12: switched off, or its
+/// connection off on Windows), not that it is reconnecting after "File transfer".
+pub(crate) fn renewed(place: String) {
+    with(|p| p.entry(place).or_insert_with(|| Place::new(Instant::now())).renewed = true);
+}
+
+/// The errors that say a phone is not there, once its session was opened anew (`renewed`).
+const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
+
 /// The place `place` left (`App::leave_place`): forgotten, as if never asked; its requests still
 /// waiting end on their own, as no answer.
 pub(crate) fn forget(place: &str) {
@@ -279,6 +300,8 @@ pub(crate) enum Held {
     Silent,
     /// An error at once, as gvfs after its 40 s.
     Failing,
+    /// A phone's session that broke: "disconnected" at once, as Windows (WPD) says it (#40).
+    Disconnected,
 }
 
 #[cfg(test)]
@@ -306,6 +329,9 @@ async fn held(place: Option<&str>) -> Option<Error> {
     let place = place?;
     if how(place) == Some(Held::Failing) {
         return Some(("error-detail", "Input/output error (os error 5)".into()));
+    }
+    if how(place) == Some(Held::Disconnected) {
+        return Some((crate::mtp::DISCONNECTED, "HRESULT 0x802a0002: shut down".into()));
     }
     if how(place) == Some(Held::Silent) {
         let _ticket = start(Some(place.to_string()));
@@ -359,7 +385,9 @@ impl App {
             State::Lost => {
                 log!("place {place:?}: left, {}", describe(&place, Instant::now()));
                 forget(&place);
-                self.leave_place(ctx);
+                if !self.phone_lost() {
+                    self.leave_place(ctx);
+                }
             }
             State::Check if !ctx.input(|i| i.focused) => {}
             State::Check => {
@@ -428,7 +456,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn place(name: &str) -> String {
@@ -495,6 +523,29 @@ mod tests {
         forget(&p);
     }
 
+    /// #40 (Piero, 11/12): once a phone's session was changed after it broke (`renewed`), "no
+    /// device" or "not ready" says the phone is not there: no answer, checked, and a failed check
+    /// loses it, the "try again every 2 s" no longer keeping it. Before, as the phone reconnecting
+    /// after "File transfer": an answer.
+    #[test]
+    fn no_device_is_no_answer_for_a_phone_opened_anew() {
+        let (plain, anew) = (place("phone-plain"), place("phone-anew"));
+        renewed(anew.clone());
+        for id in ["error-no-device", "error-not-ready"] {
+            let none: Error = (id, "no device found".into());
+            start(Some(plain.clone())).unwrap().end(Some(&none));
+            assert!(matches!(state(&plain, Instant::now()), State::Fine(_)), "{id}: a phone reconnecting doubted");
+            start(Some(anew.clone())).unwrap().end(Some(&none));
+            assert_eq!(state(&anew, Instant::now()), State::Check, "{id}: the phone opened anew not doubted");
+            start(Some(anew.clone())).unwrap().end_check(Some(&none));
+            assert_eq!(state(&anew, Instant::now()), State::Lost, "{id}");
+            forget(&anew);
+            renewed(anew.clone());
+        }
+        forget(&plain);
+        forget(&anew);
+    }
+
     #[test]
     fn an_error_the_place_answers_keeps_it() {
         let p = place("answers");
@@ -523,13 +574,13 @@ mod tests {
         (h, dir)
     }
 
-    fn at_home(a: &crate::App) -> bool {
+    pub(crate) fn at_home(a: &crate::App) -> bool {
         let home = crate::navigation::home_or("/");
         format!("{}{}", a.base, a.dir).trim_end_matches('/') == home.trim_end_matches('/') && !a.opening()
     }
 
     /// The bar says the place out of reach, and the home folder open (`go_home_lost`).
-    fn said_unreached(a: &crate::App) -> bool {
+    pub(crate) fn said_unreached(a: &crate::App) -> bool {
         let text = a.i18n.t_plain("place-unreached-home", &[("place", "\u{1}")]);
         let tail = text.rsplit('\u{1}').next().unwrap_or_default().to_string();
         a.error.as_deref().is_some_and(|e| e.ends_with(&tail) && !e.contains("**"))

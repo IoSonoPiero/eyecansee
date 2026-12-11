@@ -15,6 +15,8 @@ use crate::{App, Focus};
 pub(crate) struct Names {
     pub(crate) jump: Option<Jump>,
     pub(crate) filter: Option<Filter>,
+    /// Whether each folder tells capitals apart, for the names typed in it (#434).
+    pub(crate) folds: crate::name_case::Folds,
 }
 
 /// The filter on: its text, the folder it filters and that folder's listing whole.
@@ -625,5 +627,41 @@ mod tests {
         h.app.ask_new_folder(None);
         let proposed = h.app.new_folder.as_ref().map(|(name, _, _)| name.clone());
         assert_eq!(proposed, Some(format!("{new_folder} (2)")), "New folder proposed the name of a folder hidden by the filter");
+    }
+
+    /// #434: Rename to the name of another item with other capitals ("B.JPG" where "b.jpg" is)
+    /// said nothing; where capitals do not count (Windows, FAT, a phone, a server of Windows) the
+    /// other file could be lost. Such a name is taken, for New folder too, until the place says
+    /// it tells capitals apart; then (a temporary folder of Linux) both names stay possible
+    /// (Piero, 11/12). The capitals of the item itself always change.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn names_with_other_capitals_are_taken() {
+        if own_folder("name_find::tests::names_with_other_capitals_are_taken") {
+            return;
+        }
+        let mut h = grid_on("capitals-taken", &["a.jpg", "b.jpg"], &["Album"]);
+        let (dir, taken) = (h.app.dir.clone(), Some(h.app.i18n.t("rename-taken")));
+        assert_eq!(h.app.name_problem(&dir, "B.JPG", Some("a.jpg")), taken, "Rename: another file's name with other capitals, not known yet");
+        assert_eq!(h.app.name_problem(&dir, "album", Some("a.jpg")), taken, "Rename: a folder's name with other capitals, not known yet");
+        assert_eq!(h.app.name_problem(&dir, "ALBUM", None), taken, "New folder: a folder's name with other capitals, not known yet");
+        assert_eq!(h.app.name_problem(&dir, "A.JPG", Some("a.jpg")), None, "the capitals of the item itself");
+        assert_eq!(h.app.name_problem(&dir, "a.jpg", Some("a.jpg")), None, "the same name");
+        h.app.ask_folds(&h.ctx.clone(), &dir, false);
+        h.until(|a| a.names.folds.known(&a.base, &a.dir), "the disk asked");
+        let other = taken.clone().filter(|_| cfg!(windows));
+        assert_eq!(h.app.name_problem(&dir, "B.JPG", Some("a.jpg")), other, "Rename, the disk asked");
+        assert_eq!(h.app.name_problem(&dir, "ALBUM", None), other, "New folder, the disk asked");
+        assert_eq!(h.app.name_problem(&dir, "b.jpg", Some("a.jpg")), taken, "the very name");
+        assert_eq!(h.app.name_problem(&dir, "A.JPG", Some("a.jpg")), None, "the capitals of the item itself");
+        // An answer of before (here "one name", given for the folder when it was empty, say) is
+        // asked again when Rename opens.
+        let base = h.app.base.clone();
+        h.app.names.folds.set(&base, &dir, true);
+        h.app.ask_rename(Some(format!("{dir}a.jpg")));
+        h.frame(Vec::new());
+        h.until(|a| a.names.folds.known(&a.base, &a.dir), "the disk asked again");
+        assert_eq!(h.app.name_problem(&dir, "B.JPG", Some("a.jpg")), None, "an answer of before kept");
+        h.app.rename = None;
     }
 }

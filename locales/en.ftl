@@ -114,6 +114,7 @@ error-host-changed = The key of **{ $detail }** has changed: it is not the one r
 error-server-silent = The server **{ $detail }** does not answer: check that it is on and reachable, then try again.
 error-server-cut = The server stopped sending **"{ $name }"** before the end.
 error-server-cut-brief = the server stopped sending it before the end
+error-rename-left = The rename did not finish: the file is intact and is now called "{ $name }", in the same folder (it is a hidden name).
 error-transfer-lost = The connection to the server was lost while transferring **"{ $name }"**: try again.
 error-longer-than-said = **"{ $name }"** is larger than the server said ({ $size }): EyeCanSee stopped reading it.
 error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
@@ -909,6 +910,15 @@ delete-confirm-many-permanent = Delete **{ $n } items for good**?
 
     Files: { $size }.{ $folders }
     { "**" }It cannot be undone.**
+delete-confirm-many-mixed = Move **{ $n } items to the trash**? Those on a disk without a Recycle Bin (USB stick, memory card, network drive) go to **the Trash of their folder** (the hidden folder .EyeCanSee-trash).
+
+    Files: { $size }.{ $folders }
+delete-confirm-many-some-permanent = Delete **{ $n } items**? **{ $k } of them are deleted for good**; the others go to the trash.
+
+    Files: { $size }.{ $folders }
+    { "**" }It cannot be undone.**
+delete-bin-off-disk = The Recycle Bin is turned off for this disk.
+delete-bin-off-computer = The Recycle Bin is turned off on this computer.
 delete-many-folders = The folders are deleted with everything they contain.
 delete-unseen-found = { $n ->
     [one] This folder contains
@@ -1922,7 +1932,7 @@ edit-overwrite-trash = **{ $name }** is replaced by the edited image.
     The original goes **to the trash**.
 edit-overwrite-folder = **{ $name }** is replaced by the edited image.
 
-    The original goes to **this folder's Trash**, where **Open the trash** restores it.
+    The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
 edit-over-loss-lossy = The new file is **compressed again** and may lose a little quality.
 edit-over-loss-8bit = The new file has **8 bits per colour**, the original more.
 edit-over-loss-hdr = The new file has 16 bits per colour: what is **brighter than white** in the original is cut.
@@ -1964,7 +1974,7 @@ save-confirm-trash = Save the changes over **{ $name }**?
     The original goes **to the trash**.
 save-confirm-folder = Save the changes over **{ $name }**?
 
-    The original goes to **this folder's Trash**, where **Open the trash** restores it.
+    The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
 save-confirm-permanent = Save the changes over **{ $name }**?
 
     The original is deleted **for good**.
@@ -2085,7 +2095,7 @@ batch-turn-confirm = { $what ->
     }
 }
 batch-originals-trash = The originals go **to the trash**.
-batch-originals-folder = The originals go to **this folder's Trash**, where **Open the trash** restores them.
+batch-originals-folder = The originals go to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores them.
 batch-originals-permanent = The originals are deleted **for good**.
 batch-lossy = JPEG files whose sides are multiples of 16 pixels are rotated without losing quality.
     The other JPEG files, WebP, AVIF and GIF are compressed again and may lose a little quality.

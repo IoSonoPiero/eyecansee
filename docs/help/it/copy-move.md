@@ -57,12 +57,12 @@ Su Windows e su Linux con Wayland puoi trascinare file e cartelle anche fuori da
 
 Se nella destinazione c'è già un elemento con lo stesso nome, EyeCanSee chiede che cosa fare:
 
-- **Sostituisci**: il file che c'è viene sostituito. Sui dischi di questo computer va nel cestino, come quando lo elimini (vedi [Eliminare e cestino](delete.md)), e annullando l'incolla torna; telefoni e server non hanno un cestino, quindi lì viene eliminato. Per una cartella il pulsante è **Unisci**: il suo contenuto va nella cartella che c'è già, e i file con lo stesso nome vengono sostituiti allo stesso modo.
+- **Sostituisci**: il file che c'è viene sostituito. Sui dischi di questo computer va nel cestino (su Windows con il Cestino spento, la cartella nascosta `.EyeCanSee-trash` accanto al file; vedi [Eliminare e cestino](delete.md)), e annullando l'incolla torna; telefoni e server non hanno un cestino, quindi lì viene eliminato. Per una cartella il pulsante è **Unisci**: il suo contenuto va nella cartella che c'è già, e i file con lo stesso nome vengono sostituiti allo stesso modo.
 - **Salta**: questo elemento non viene copiato.
 - **Tieni entrambi**: quello nuovo diventa "nome (2)".
 - **Annulla**: non viene incollato niente.
 
-Su Windows, sui dischi FAT ed exFAT, sui telefoni e su un server SFTP che non distingue le maiuscole, un nome che differisce solo per le maiuscole ("IMG_001.JPG" e "img_001.jpg") è lo stesso nome, ed EyeCanSee chiede; **Sostituisci** tiene il nome che c'è già. Altrove i due sono nomi diversi, ma **Tieni entrambi** non dà mai un nome che differisce solo per le maiuscole da uno che c'è già.
+Su Windows, sui dischi FAT ed exFAT, sui telefoni, su un server SFTP che non distingue le maiuscole e su un server FTP che non le distingue o non sa dirlo, un nome che differisce solo per le maiuscole ("IMG_001.JPG" e "img_001.jpg") è lo stesso nome, ed EyeCanSee chiede; **Sostituisci** tiene il nome che c'è già. Altrove i due sono nomi diversi, ma **Tieni entrambi** non dà mai un nome che differisce solo per le maiuscole da uno che c'è già.
 
 Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri nomi già presenti** per rispondere una volta sola.
 

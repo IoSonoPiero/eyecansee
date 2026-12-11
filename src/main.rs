@@ -70,6 +70,7 @@ mod copy_image_app;
 mod debug_shot;
 mod decode;
 mod default_app;
+mod delete_plan;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
@@ -192,6 +193,7 @@ mod mpv_start;
 mod mpv_stream;
 mod mpv_tracks;
 mod mtp;
+mod name_case;
 mod name_find;
 mod name_match;
 mod navigation;
@@ -212,6 +214,7 @@ mod held;
 mod paint;
 mod phone_copy_window;
 mod phone_left;
+mod phone_session;
 mod pano;
 mod pano_view;
 mod password_form;
@@ -274,6 +277,7 @@ mod render3d;
 mod render_gpu;
 mod render_shine;
 mod replace;
+mod recycle_bin;
 mod replaced;
 mod rotate;
 mod edit_page;
@@ -449,6 +453,8 @@ struct App {
     meta_wait: meta_wait::Wait,
     /// Phone without storage in the open folder: when to read it again (egui time).
     retry_at: Option<f64>,
+    /// The folder read again by itself with a new session of the phone (`phone_session`, #40).
+    phone_reread: Option<String>,
     /// The framed device was changed from the keyboard: it must be scrolled into view.
     scroll_to_device: bool,
     /// Drag of the grid's scroll bar in progress.
@@ -664,7 +670,7 @@ struct App {
     maintained: HashSet<String>,
     /// Item waiting for the user to confirm its deletion: path, size (images only), what deleting
     /// it does, on an NTFS disk (warning: Nautilus does not restore from there).
-    delete_confirm: Option<(Vec<String>, Option<u64>, source::Deletion, bool)>,
+    delete_confirm: Option<crate::delete_plan::DeleteAsk>,
     /// Check of the folders about to be deleted for what the grid does not show (its button).
     delete_check: Option<file_dialogs::DeleteCheck>,
     /// Items to put back from the trash, one at a time; one is on its way (`restore_busy`), or its

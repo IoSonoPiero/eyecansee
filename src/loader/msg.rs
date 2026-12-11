@@ -120,6 +120,9 @@ pub enum Msg {
     Replaced(String, Result<(), source::Error>),
     /// An image that could not be saved on a phone or server, kept on the computer (`kept.rs`).
     NotReplaced(Box<crate::kept::Kept>),
+    /// "Try again" of a kept image sent it through the phone opened anew (`kept::retried`): the
+    /// place's address and the new session, for the open folder of that phone (#40).
+    Renewed(String, source::Store),
     /// A kept image saved elsewhere ("Save as…" of its window): where, or an error.
     KeptSaved(Result<String, source::Error>),
     /// Thumbnails gone from the disk cache (`thumbcache::forget`): their paths.

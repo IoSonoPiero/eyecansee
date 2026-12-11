@@ -321,7 +321,7 @@ impl App {
         let (Some(Ready(p)), Some(place)) = (&w.ready, &w.place) else { return };
         // The grid still shows the place of the image (`Place`): what it saves is selected there.
         let (p, here) = (p.clone(), place.base == self.base);
-        let how = place.store.deletion(&w.path, false, crate::settings::RemoteDelete::TrashFolder);
+        let how = place.store.deletion(&w.path, false, crate::settings::RemoteDelete::TrashFolder, crate::recycle_bin::Check::Keep);
         let md = crate::save_dialogs::md;
         let (text, yes) = match (p.over, p.send) {
             (true, Send::Again) => (self.i18n.t_args("edit-overwrite-again", &[("name", &md(source::name(&w.path)))]), self.i18n.t("edit-overwrite-yes")),

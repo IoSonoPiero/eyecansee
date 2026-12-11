@@ -507,7 +507,7 @@ mod tests {
         FOLDERS_READ.with(|c| c.set(0));
         LISTINGS.with(|c| c.set(0));
         let (ctx, run) = (egui::Context::default(), Run::default());
-        let work = super::super::delete_items(op, "test://", paths.to_vec(), Deletion::Permanent, &tx, &ctx, &run);
+        let work = super::super::delete_items(op, "test://", paths.iter().map(|p| (p.clone(), Deletion::Permanent)).collect(), &tx, &ctx, &run);
         tokio::runtime::Runtime::new().unwrap().block_on(work);
         let reads = FOLDERS_READ.with(|c| c.get()) + LISTINGS.with(|c| c.get());
         (reads, rx.try_iter().map(told).collect())
@@ -610,7 +610,7 @@ mod tests {
         let held = rt.block_on(run.clone().lock_owned());
         let work = rt.spawn({
             let (op, run, paths) = (op.clone(), run.clone(), vec![format!("{t}a.jpg"), format!("{t}b.jpg")]);
-            async move { super::super::delete_items(&op, "test://", paths, Deletion::Permanent, &tx, &egui::Context::default(), &run).await }
+            async move { super::super::delete_items(&op, "test://", paths.into_iter().map(|p| (p, Deletion::Permanent)).collect(), &tx, &egui::Context::default(), &run).await }
         });
         rt.block_on(async {
             for _ in 0..10 {

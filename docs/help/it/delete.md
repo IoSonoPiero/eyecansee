@@ -19,6 +19,9 @@ Una cartella viene eliminata con tutto quello che contiene. Quando tra gli eleme
 
 - **I file del computer e dei dischi esterni** vanno nel cestino di sistema, da cui si ripristinano con il file manager.
 - **Su Windows, chiavette USB, schede di memoria e unità di rete** non hanno il Cestino: lì il file va nella cartella nascosta `.EyeCanSee-trash` accanto al file, come sui telefoni, e la finestra lo dice.
+- **Su Windows, con il Cestino spento** per il disco (nelle proprietà del Cestino, o per tutti i dischi da un criterio), Windows eliminerebbe il file per sempre: la finestra chiede come per l'eliminazione definitiva, con **Elimina** in rosso, e dice che il Cestino è spento. Ciò che EyeCanSee stesso mette da parte su quel disco (l'originale di **Salva**, delle rotazioni e di **Sovrascrivi l'originale…** nell'editor, un file sostituito da un incolla, le copie di un incolla annullato) va invece nella cartella nascosta `.EyeCanSee-trash` accanto al file, e le domande di Salva, delle rotazioni e dell'editor lo dicono.
+- **Su Windows, un file troppo grande per il Cestino**: è Windows stesso a chiedere se eliminarlo definitivamente. Con **No** il file resta dov'è, e gli altri elementi scelti vengono eliminati lo stesso.
+- **Elementi su dischi diversi** (per esempio da **Trova duplicati…**): ognuno va per la sua strada, nel cestino, nella cartella `.EyeCanSee-trash` accanto al file o per sempre, e la finestra lo dice. Appena uno verrebbe eliminato per sempre, la finestra è quella rossa dell'eliminazione definitiva, con quanti sono.
 - **Telefoni e server**: in modo predefinito il file va in una cartella nascosta `.EyeCanSee-trash` dentro la sua cartella. In **Strumenti > Opzioni… > Eliminazione** puoi scegliere invece **Elimina definitivamente** (vedi [Opzioni](options.md)).
 - Con l'opzione **Elimina definitivamente i file di questo computer, senza cestino (pericoloso)**, i file del computer vengono eliminati per sempre.
 
@@ -40,7 +43,7 @@ Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su 
 
 ![Eliminare e cestino](../img/trash-strip.webp)
 
-Se il nome di un elemento da ripristinare è già preso, EyeCanSee chiede: per un file **Sostituisci** o **Tieni entrambi** (quello ripristinato diventa per esempio `foto (2).jpg`); per una cartella **Unisci** o **Tieni entrambi**. **Annulla** ferma anche il resto di un Ripristina tutto.
+Se il nome di un elemento da ripristinare è già preso, EyeCanSee chiede: per un file **Sostituisci** o **Tieni entrambi** (quello ripristinato diventa per esempio `foto (2).jpg`); per una cartella **Unisci** o **Tieni entrambi**. Se l'elemento là ha il nome con altre maiuscole ("A.JPG" per "a.jpg"), la domanda lo nomina com'è là, e **Sostituisci** e **Unisci** tengono quel nome. **Annulla** ferma anche il resto di un Ripristina tutto.
 
 ## Il cestino di Android
 

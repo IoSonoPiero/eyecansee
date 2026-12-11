@@ -423,17 +423,31 @@ impl Store {
     }
 
     /// What deleting `path` does: local files go to the system trash unless `local_permanent`;
-    /// phones and servers (also when mounted by gvfs, which has no trash) follow `remote`.
-    pub fn deletion(&self, path: &str, local_permanent: bool, remote: RemoteDelete) -> Deletion {
+    /// with Windows' Recycle Bin switched off, for good for Delete and into our trash folder for
+    /// the others (`check`, #432); phones and servers (also when mounted by gvfs, which has no
+    /// trash) follow `remote`.
+    pub fn deletion(&self, path: &str, local_permanent: bool, remote: RemoteDelete, check: crate::recycle_bin::Check) -> Deletion {
         match self {
-            Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => match () {
-                _ if local_permanent => Deletion::Permanent,
-                _ if crate::devices::has_recycle_bin(&local_path(op, path)) => Deletion::SystemTrash,
-                // Windows USB stick, card or network drive: no Recycle Bin, our own trash folder.
-                _ => Deletion::TrashFolder,
-            },
+            // By the disk's Recycle Bin (`recycle_bin::deletion`), not read when the Options say
+            // "for good": on a Windows USB stick, card or network drive our own trash folder.
+            Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => {
+                let bin = if local_permanent { crate::recycle_bin::Bin::On } else { crate::recycle_bin::of(&local_path(op, path)) };
+                crate::recycle_bin::deletion(local_permanent, bin, check)
+            }
             _ if remote == RemoteDelete::Permanent => Deletion::Permanent,
             _ => Deletion::TrashFolder,
+        }
+    }
+
+    /// Why Windows' Recycle Bin of the disk of `path`, a file of this computer, is switched off;
+    /// `None` when it is not, or for anything else (#432 d).
+    pub fn bin_off(&self, path: &str) -> Option<crate::recycle_bin::Off> {
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => match crate::recycle_bin::of(&local_path(op, path)) {
+                crate::recycle_bin::Bin::Off(off) => Some(off),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -519,20 +533,22 @@ impl Store {
         if !is_taken(&taken, own) {
             return self.put_back(path, &dest, own).await;
         }
+        // The item the question names, as it is there: Replace and Merge go onto it, under its
+        // name, as a paste does (#434, #433); "a.jpg" was deleted where "A.JPG" is.
+        let there = taken_as(&taken, own).unwrap_or(own).to_string();
         match conflict {
-            Conflict::Ask => Err(("error-exists", taken_as(&taken, own).unwrap_or(own).to_string())),
+            Conflict::Ask => Err(("error-exists", there)),
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));
                 self.put_back(path, &dest, &free_name(&all, own)).await
             }
             Conflict::Replace => {
-                let target = format!("{dest}{own}");
-                self.delete(&target, Deletion::Permanent).await?;
-                self.put_back(path, &dest, own).await
+                self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;
+                self.put_back(path, &dest, &there).await
             }
             Conflict::Merge => {
-                let target = format!("{dest}{own}/");
+                let target = format!("{dest}{there}/");
                 Box::pin(self.merge(path, &target)).await?;
                 Ok(target)
             }

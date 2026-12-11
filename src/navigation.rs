@@ -292,7 +292,7 @@ impl App {
         self.scroll_top = true;
         self.meta = None;
         self.meta_asked = None;
-        self.retry_at = None;
+        (self.retry_at, self.phone_reread) = (None, None);
         self.viewing = None;
         // The viewer's turns and zoom belong to the image of the folder left: by position, they
         // went to the image opened next at the same place (audit 1.5, #198).

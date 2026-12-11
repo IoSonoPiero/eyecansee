@@ -196,6 +196,11 @@ impl Loader {
         self.op.clone()
     }
 
+    /// The same place through `op`: a phone opened anew (#40, `phone_session`).
+    pub fn with_store(&self, op: Store) -> Self {
+        Self::new(self.rt.clone(), op, self.base.clone(), self.tx.clone(), self.ctx.clone())
+    }
+
     /// Runs `task` on the loader's runtime (`place_watch`: a check of a place).
     pub fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
         self.rt.spawn(task);
@@ -235,8 +240,13 @@ impl Loader {
         });
     }
 
-    pub fn deletion(&self, path: &str, local_permanent: bool, remote: crate::settings::RemoteDelete) -> source::Deletion {
-        self.op.deletion(path, local_permanent, remote)
+    pub fn deletion(&self, path: &str, local_permanent: bool, remote: crate::settings::RemoteDelete, check: crate::recycle_bin::Check) -> source::Deletion {
+        self.op.deletion(path, local_permanent, remote, check)
+    }
+
+    /// `Store::bin_off` of `path`.
+    pub fn bin_off(&self, path: &str) -> Option<crate::recycle_bin::Off> {
+        self.op.bin_off(path)
     }
 
     /// Reads the first level of each folder of `dirs`, about to be deleted, for something the grid
@@ -251,11 +261,18 @@ impl Loader {
         });
     }
 
-    /// Deletes in the background, one item after the other (on a phone they share the trash folder
-    /// being created), stopping at the first error; the thumbnails go too.
+    /// `delete_each`, all the items one way (the tests).
+    #[cfg(test)]
     pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
+        self.delete_each(paths.into_iter().map(|p| (p, how)).collect());
+    }
+
+    /// Deletes in the background, one item after the other, each its own way (items on different
+    /// disks, #432 c; on a phone they share the trash folder being created), stopping at the
+    /// first error but a No in Windows' own question (`goes_on`); the thumbnails go too.
+    pub fn delete_each(&self, items: Vec<(String, source::Deletion)>) {
         let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
-        self.rt.spawn(async move { delete_items(&op, &base, paths, how, &tx, &ctx, &run).await });
+        self.rt.spawn(async move { delete_items(&op, &base, items, &tx, &ctx, &run).await });
     }
 
     pub fn rename(&self, path: String, new_name: String) {
@@ -462,23 +479,18 @@ impl Loader {
     pub fn replace_kept(&self, k: crate::kept::Kept) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let store = match &k.store {
-                Some(store) => Ok(store.clone()),
-                None => {
-                    if k.error.0 == "error-phone-disconnected"
-                        && let Some(serial) = k.base.strip_prefix("mtp://").and_then(|s| s.strip_suffix('/'))
-                    {
-                        crate::mtp::Phone::forget(serial);
-                    }
-                    source::open(&k.base).map(|s| s.op)
-                }
-            };
+            let store = crate::kept::retry_store(&k);
+            // The phone opened here: the open folder of that phone may still hold the session that
+            // broke (#40).
+            let renewed = store.as_ref().ok().filter(|_| k.store.is_none()).cloned();
             let r = match (store, tokio::fs::read(&k.file).await) {
                 (Ok(store), Ok(data)) => crate::kept::send(&store, &k.base, &k.path, data, k.how, k.send).await,
                 (Err(e), _) => Err((e, Some(Box::new(k.clone())))),
                 (_, Err(e)) => Err((("error-detail", e.to_string()), Some(Box::new(k.clone())))),
             };
-            let _ = tx.send(replaced(k.path, r));
+            for msg in crate::kept::retried(&k.base, k.path, renewed, r) {
+                let _ = tx.send(msg);
+            }
             ctx.request_repaint();
         });
     }
@@ -680,10 +692,10 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
 
 /// The work of `Loader::delete`, item after item. A trash left empty goes; asked once when its
 /// items end, not after each, which was a listing of the trash for each (audit 28/11, R9).
-async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::Deletion, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
+async fn delete_items(op: &Store, base: &str, items: Vec<(String, source::Deletion)>, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
     let mut folders = crate::sidecar_follow::Folders::new();
     let mut left = None;
-    'all: for path in paths {
+    'all: for (path, how) in items {
         // Emptying a trash: the folder (if it is there at all), then Android's trashed
         // files of its folder. The view leaves the trash at the folder's message.
         let (missing, items) = if source::is_trash(&path) {
@@ -706,7 +718,7 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
             let r = if i == 0 && missing { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
             restoring.clear();
             drop(restoring);
-            let failed = r.is_err();
+            let (failed, stop) = (r.is_err(), !goes_on(&r));
             if failed {
                 // Before the error, as when it was asked after each item.
                 drop_left_trash(op, base, &mut left, tx).await;
@@ -718,13 +730,19 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
                 left = Some(trash);
             }
             ctx.request_repaint();
-            if failed {
+            if stop {
                 break 'all;
             }
         }
     }
     drop_left_trash(op, base, &mut left, tx).await;
     ctx.request_repaint();
+}
+
+/// Whether a deletion goes on after an item's result `r`: done, or cancelled in Windows' own
+/// question (No on a file too big for the Recycle Bin, #432 b: that item stays, the others go).
+fn goes_on(r: &Result<(), source::Error>) -> bool {
+    r.as_ref().map_or_else(|(_, detail)| crate::fault::cancelled(detail), |_| true)
 }
 
 /// `m`, about paths of the source `base` (`Msg::At`).
@@ -752,6 +770,16 @@ mod tests {
     use super::*;
     use crate::replace::{replace, undo};
     use crate::source::{Deletion, TRASH_DIR};
+
+    /// #432 (b): the deletion goes on after an item done, or cancelled in Windows' own question
+    /// (No on a file too big for the Recycle Bin); any other error stops it.
+    #[test]
+    fn deletion_goes_on_after_a_cancel() {
+        let cancelled = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\a.png: the operation was cancelled (0x80270000)" }"#;
+        assert!(goes_on(&Ok(())));
+        assert!(goes_on(&Err(("error-detail", cancelled.to_string()))));
+        assert!(!goes_on(&Err(("error-detail", "Permission denied (os error 13)".to_string()))));
+    }
 
     /// Issue #47: a temporary copy made by Windows (a phone photo opened from File Explorer) is
     /// never saved over: the change would not reach the phone. Save as… is offered instead.

@@ -50,6 +50,7 @@ impl App {
             meta_asked: None,
             meta_wait: Default::default(),
             retry_at: None,
+            phone_reread: None,
             scroll_to_device: false,
             bar_drag: None,
             drag: Default::default(),
