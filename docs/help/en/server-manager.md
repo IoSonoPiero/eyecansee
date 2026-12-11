@@ -1,6 +1,6 @@
 # Managing servers
 
-The server manager keeps the servers you use, with their password or key, so they open with one click from the panel on the left, like a disk. It works like the site manager of FileZilla or WinSCP.
+The server manager keeps the servers you use, with their password or key, so they open with one click from the panel on the left, like a disk.
 
 ## Opening it
 

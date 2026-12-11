@@ -2213,7 +2213,7 @@ batch-done = { $what ->
     }
 }
 save-psd-flatten = **Questo PSD verrà appiattito**: livelli, testi, effetti e maschere si perdono, resta solo l'immagine come si vede.
-    Per non perderli usa **Salva come…**, che lascia il PSD com'è, o modificalo con Photoshop.
+    Per non perderli usa **Salva come…**, che lascia il PSD com'è.
 batch-psd-flatten = I PSD con più livelli, testi o effetti vengono **appiattiti**: resta solo l'immagine come si vede.
 save-format = Le modifiche non si possono salvare sopra **{ $name }**.
     Salva non riscrive i file in questo formato (HEIC, RAW…).

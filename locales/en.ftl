@@ -2200,7 +2200,7 @@ batch-done = { $what ->
     }
 }
 save-psd-flatten = **This PSD will be flattened**: layers, text, effects and masks are lost, only the image as it looks remains.
-    To keep them use **Save as…**, which leaves the PSD as it is, or edit it in Photoshop.
+    To keep them use **Save as…**, which leaves the PSD as it is.
 batch-psd-flatten = PSD files with several layers, text or effects are **flattened**: only the image as it looks remains.
 save-format = The changes cannot be saved over **{ $name }**.
     Save does not write over files in this format (HEIC, RAW…).
