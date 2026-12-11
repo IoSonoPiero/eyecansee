@@ -19,7 +19,7 @@ It is under active development. This page lists only what works now: new feature
 - Photo and video conversion, on the graphics card when it can.
 - An image editor to annotate images and cover private data, also on phones and servers.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
-- Signed releases that update themselves.
+- Signed releases that update themselves. Before each scheduled release, AI agents audit the code.
 
 <img src="docs/screenshots/browse.gif" width="100%" alt="EyeCanSee in use: a folder of photos in the grid, a photo opened and zoomed in, the editor adding an arrow, a text and a box that covers a part, three photos converted, and a 3D model turned with the mouse">
 
@@ -60,11 +60,12 @@ Bug reports and suggestions are welcome in the [issues](https://github.com/IoSon
 
 ### Use of AI
 
-Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claude.com/claude-code), Anthropic's coding agent, writes the code, the automated tests and the documentation, guide included, on my instructions, and almost every commit says so in its `Co-Authored-By` line. I decide what the program does and how it behaves, and nothing is released without my go-ahead. I do not read the code line by line: what I check is what the program does.
+Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claude.com/claude-code), Anthropic's coding agent, writes the code, the automated tests and the documentation, guide included, on my instructions, and almost every commit says so in its `Co-Authored-By` line. I decide what the program does and how it behaves, and nothing is released without my go-ahead. I do not read the code line by line: I check what the program does, and the code is checked by the tests and the audits described below.
 
 - **By hand**: I try every new feature on Fedora and on Windows, on my own computers, disks, servers and phones, before the release that brings it. The [phones](#phones) and [servers](#servers) it was tried with are listed below.
-- **Automated tests**: more than 1,300 on Linux and about 1,200 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences): see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
-- **Releases**: built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
+- **Automated tests**: more than 2,500 on Linux and about 2,000 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences), which also runs every Monday: see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
+- **Code audits**: since version 0.77.0, before each scheduled release separate AI agents, in sessions of their own, read the code area by area (ten areas today, one of them security) and report what they find, without changing anything. Every finding is written down and followed until it is closed, and a defect is fixed together with its test. A security defect found by an audit is fixed before the release goes out. Each version's release notes say what was fixed, under **Security**; the whole method is in [SECURITY.md](SECURITY.md).
+- **Releases**: a stable version every second Monday; the code is frozen on the Thursday before, and from then on only corrections go in. Each one is built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
 - **Known limits**: the guide says what is known not to work ([Known limits](docs/help/en/limits.md)), and so does the [roadmap](ROADMAP.md#known-limitations).
 
 ## Why another image and video manager?
