@@ -146,6 +146,8 @@ jobs:
         run: |
           $env:Path = "$env:IMAGE_MAGICK_DIR;$env:FFMPEG_DIR;$env:Path"
           $env:APPDATA = "$env:RUNNER_TEMP\roaming"; $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
+          # These folders are temporary already, with libmpv and FFmpeg in them: the tests use them (src/test_folders.rs).
+          $env:EYECANSEE_TEST_FOLDERS_FROM_ENV = "1"
           # The tests skipped because a tool is missing (libmpv, FFmpeg), listed at the end (audit P.2).
           $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
           cargo test --locked --no-default-features --features heif,magick
