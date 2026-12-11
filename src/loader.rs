@@ -196,6 +196,11 @@ impl Loader {
         self.op.clone()
     }
 
+    /// The same place through `op`: a phone opened anew (#40, `phone_session`).
+    pub fn with_store(&self, op: Store) -> Self {
+        Self::new(self.rt.clone(), op, self.base.clone(), self.tx.clone(), self.ctx.clone())
+    }
+
     /// Runs `task` on the loader's runtime (`place_watch`: a check of a place).
     pub fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
         self.rt.spawn(task);
@@ -474,23 +479,18 @@ impl Loader {
     pub fn replace_kept(&self, k: crate::kept::Kept) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let store = match &k.store {
-                Some(store) => Ok(store.clone()),
-                None => {
-                    if k.error.0 == "error-phone-disconnected"
-                        && let Some(serial) = k.base.strip_prefix("mtp://").and_then(|s| s.strip_suffix('/'))
-                    {
-                        crate::mtp::Phone::forget(serial);
-                    }
-                    source::open(&k.base).map(|s| s.op)
-                }
-            };
+            let store = crate::kept::retry_store(&k);
+            // The phone opened here: the open folder of that phone may still hold the session that
+            // broke (#40).
+            let renewed = store.as_ref().ok().filter(|_| k.store.is_none()).cloned();
             let r = match (store, tokio::fs::read(&k.file).await) {
                 (Ok(store), Ok(data)) => crate::kept::send(&store, &k.base, &k.path, data, k.how, k.send).await,
                 (Err(e), _) => Err((e, Some(Box::new(k.clone())))),
                 (_, Err(e)) => Err((("error-detail", e.to_string()), Some(Box::new(k.clone())))),
             };
-            let _ = tx.send(replaced(k.path, r));
+            for msg in crate::kept::retried(&k.base, k.path, renewed, r) {
+                let _ = tx.send(msg);
+            }
             ctx.request_repaint();
         });
     }

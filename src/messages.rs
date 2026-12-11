@@ -131,6 +131,7 @@ impl App {
                 Msg::Prepared(path, turn, r) => self.on_prepared(path, turn, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
+                Msg::Renewed(base, store) => self.on_renewed(base, store),
                 Msg::KeptSaved(r) => self.on_kept_saved(r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
@@ -244,6 +245,8 @@ impl App {
         if self.relist_again.remove(&dir) {
             self.relist(dir.clone());
         }
+        // A phone that said it was disconnected: a new session, the folder read again once (#40).
+        self.phone_listed(&dir, &r);
         if self.moved_to_failed(ctx, &dir, &r) {
             return;
         }

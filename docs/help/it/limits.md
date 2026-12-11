@@ -29,7 +29,6 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 ## Telefoni
 
 - Su Windows, subito dopo che sul telefono si scatta una foto o si elimina un file, il driver di Windows può smettere di parlare con il telefono per circa sei minuti. Staccare il cavo e ricollegarlo lo sblocca subito. Di più in [Windows smette di parlare con il telefono](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.it.md).
-- Su Windows, se la connessione al telefono si interrompe mentre Windows vede ancora il telefono, dopo **Riprova** la cartella aperta continua a dire che il telefono è stato scollegato finché EyeCanSee non viene riavviato. Il file viene salvato comunque.
 - A volte un telefono non risponde a una richiesta per molto tempo (visto su Windows, eliminando file appena creati). La barra di stato lo dice, con i secondi e il file, ed EyeCanSee riprende da solo appena il telefono risponde.
 - Un telefono aperto tramite il collegamento del file manager è più lento di quello diretto: nelle cartelle con centinaia di file circa una miniatura al secondo.
 - Le foto eliminate dalla Galleria Xiaomi vanno nel cestino privato della Galleria, che EyeCanSee non vede.

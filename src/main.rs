@@ -213,6 +213,7 @@ mod held;
 mod paint;
 mod phone_copy_window;
 mod phone_left;
+mod phone_session;
 mod pano;
 mod pano_view;
 mod password_form;
@@ -451,6 +452,8 @@ struct App {
     meta_wait: meta_wait::Wait,
     /// Phone without storage in the open folder: when to read it again (egui time).
     retry_at: Option<f64>,
+    /// The folder read again by itself with a new session of the phone (`phone_session`, #40).
+    phone_reread: Option<String>,
     /// The framed device was changed from the keyboard: it must be scrolled into view.
     scroll_to_device: bool,
     /// Drag of the grid's scroll bar in progress.

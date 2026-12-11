@@ -79,7 +79,9 @@ impl Ticket {
     /// no answer, and makes it doubted (`State::Check`); any other is the place answering. One of
     /// a place left and entered again (`forget`), ended late, tells nothing of it now.
     pub(crate) fn end(self, error: Option<&Error>) {
-        let unreached = error.is_some_and(|(id, detail)| *id == crate::source::NETWORK_UNREACHED || crate::fault::unreached(cfg!(windows), detail));
+        // A phone's session that broke is no answer either; its place is left only once a new
+        // session failed too (`App::phone_lost`, #40).
+        let unreached = error.is_some_and(|(id, detail)| matches!(*id, crate::source::NETWORK_UNREACHED | crate::mtp::DISCONNECTED) || crate::fault::unreached(cfg!(windows), detail));
         with(|p| {
             if let Some(place) = p.get_mut(&self.place)
                 && place.waiting.remove(&self.id).is_some()
@@ -279,6 +281,8 @@ pub(crate) enum Held {
     Silent,
     /// An error at once, as gvfs after its 40 s.
     Failing,
+    /// A phone's session that broke: "disconnected" at once, as Windows (WPD) says it (#40).
+    Disconnected,
 }
 
 #[cfg(test)]
@@ -306,6 +310,9 @@ async fn held(place: Option<&str>) -> Option<Error> {
     let place = place?;
     if how(place) == Some(Held::Failing) {
         return Some(("error-detail", "Input/output error (os error 5)".into()));
+    }
+    if how(place) == Some(Held::Disconnected) {
+        return Some((crate::mtp::DISCONNECTED, "HRESULT 0x802a0002: shut down".into()));
     }
     if how(place) == Some(Held::Silent) {
         let _ticket = start(Some(place.to_string()));
@@ -359,7 +366,9 @@ impl App {
             State::Lost => {
                 log!("place {place:?}: left, {}", describe(&place, Instant::now()));
                 forget(&place);
-                self.leave_place(ctx);
+                if !self.phone_lost() {
+                    self.leave_place(ctx);
+                }
             }
             State::Check if !ctx.input(|i| i.focused) => {}
             State::Check => {
@@ -428,7 +437,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn place(name: &str) -> String {
@@ -523,13 +532,13 @@ mod tests {
         (h, dir)
     }
 
-    fn at_home(a: &crate::App) -> bool {
+    pub(crate) fn at_home(a: &crate::App) -> bool {
         let home = crate::navigation::home_or("/");
         format!("{}{}", a.base, a.dir).trim_end_matches('/') == home.trim_end_matches('/') && !a.opening()
     }
 
     /// The bar says the place out of reach, and the home folder open (`go_home_lost`).
-    fn said_unreached(a: &crate::App) -> bool {
+    pub(crate) fn said_unreached(a: &crate::App) -> bool {
         let text = a.i18n.t_plain("place-unreached-home", &[("place", "\u{1}")]);
         let tail = text.rsplit('\u{1}').next().unwrap_or_default().to_string();
         a.error.as_deref().is_some_and(|e| e.ends_with(&tail) && !e.contains("**"))

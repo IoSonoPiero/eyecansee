@@ -29,7 +29,6 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of kno
 ## Phones
 
 - On Windows, right after you take a photo or delete a file on the phone, Windows' own driver can stop talking to the phone for about six minutes. Unplugging the cable and plugging it in again frees it at once. More in [Windows stops talking to the phone](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md).
-- On Windows, if the connection to the phone breaks while Windows still sees the phone, after **Try again** the open folder keeps saying the phone was disconnected until EyeCanSee is started again. The file is saved anyway.
 - Sometimes a phone does not answer a request for a long time (seen on Windows, deleting files just created). The status bar says so, with the seconds and the file, and EyeCanSee carries on by itself as soon as the phone answers.
 - A phone opened through the file manager's connection is slower than the direct one: in folders with hundreds of files about one thumbnail per second.
 - Photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see.
