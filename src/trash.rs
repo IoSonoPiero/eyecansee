@@ -428,7 +428,7 @@ impl Store {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => match () {
                 _ if local_permanent => Deletion::Permanent,
-                _ if crate::devices::has_recycle_bin(&local_path(op, path)) => Deletion::SystemTrash,
+                _ if crate::recycle_bin::has_recycle_bin(&local_path(op, path)) => Deletion::SystemTrash,
                 // Windows USB stick, card or network drive: no Recycle Bin, our own trash folder.
                 _ => Deletion::TrashFolder,
             },

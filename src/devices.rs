@@ -234,32 +234,6 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
     old.iter().find(went).map(|d| d.name.clone())
 }
 
-/// Does the drive of this path have a Recycle Bin? On Windows only fixed disks do: on USB sticks,
-/// cards and network drives "to the Recycle Bin" deletes for good, without a word (the `trash`
-/// crate asks with `FOF_NO_UI`, which also hides Windows' warning; NTFS stick, 2026-10-25).
-/// Through a link or a junction on a disk of this computer, where the path really is
-/// (`win_root::real_root_here`): `C:\NAS`, a link to a share, has none (Dischi 2 of 9/12).
-#[cfg(windows)]
-pub fn has_recycle_bin(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    // "D:\" for D:\Photos\a.jpg, "\\server\share\" for a network path.
-    let kind = match crate::win_root::real_root_here(path) {
-        // A share never has one: not asked, it may not answer.
-        Some((root, _, _)) if unc_root(&root) => return false,
-        Some((root, _, kind)) => kind.unwrap_or_else(|| crate::win_root::drive_kind(root.encode_utf16().collect())),
-        None => match path.ancestors().last() {
-            Some(root) => crate::win_root::drive_kind(root.as_os_str().encode_wide().collect()),
-            None => return false,
-        },
-    };
-    kind == crate::win_root::DRIVE_FIXED
-}
-
-#[cfg(not(windows))]
-pub fn has_recycle_bin(_: &Path) -> bool {
-    true
-}
-
 /// Is this absolute path on an NTFS disk? (Linux: `ntfs3`, or `fuseblk`, which is ntfs-3g on the
 /// usual desktops [Inference: exFAT through FUSE would also match].) There Nautilus does not
 /// restore from the trash, not even what GNOME itself put there (2026-10-22): the confirmation says so.
@@ -358,7 +332,7 @@ fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path
 }
 
 /// Windows: a network drive, mapped to a letter or a path `\\server\share` (`GetDriveTypeW`, as
-/// `has_recycle_bin`), also one switched off (`remote_root`).
+/// `recycle_bin::has_recycle_bin`), also one switched off (`remote_root`).
 /// Through a link or a junction on a disk of this computer, where the path really is
 /// (`win_root::real_root_here`, as Linux does with `canonicalize`): `C:\NAS\Film`, with `C:\NAS` a link to
 /// `\\nas\foto`, is on the network (Dischi 2 of 9/12).

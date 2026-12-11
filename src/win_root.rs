@@ -1,5 +1,5 @@
 //! Where a path of Windows really is, for `GetDriveTypeW` (`devices::on_network`,
-//! `devices::has_recycle_bin`): the root of the place a path leads to, through the links and the
+//! `recycle_bin::has_recycle_bin`): the root of the place a path leads to, through the links and the
 //! junctions on its way that are on a disk of this computer, as Linux makes a path canonical. A
 //! folder `C:\NAS` that leads to `\\nas\foto` is on the network; a stick mounted in a folder is a
 //! stick (Dischi 2 of 9/12). Nothing is read on a share: one that does not answer cannot hold the
