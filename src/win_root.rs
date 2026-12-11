@@ -61,7 +61,7 @@ static LOCAL_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::
 
 /// A root as `LOCAL_ROOTS` keeps it: `C:\` and `\\?\C:\` the same, capitals or not.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn root_key(root: &str) -> String {
+pub(crate) fn root_key(root: &str) -> String {
     root.strip_prefix(r"\\?\").filter(|r| r.as_bytes().get(1) == Some(&b':')).unwrap_or(root).to_ascii_lowercase()
 }
 

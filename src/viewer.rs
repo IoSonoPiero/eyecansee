@@ -891,7 +891,7 @@ mod tests {
         h.app.act = Some(crate::actions::Act::Save);
         h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
         let path = h.app.save_ready.as_ref().map(|s| s.0.clone()).unwrap();
-        if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete) == crate::source::Deletion::Permanent {
+        if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete, crate::recycle_bin::Check::Drive) == crate::source::Deletion::Permanent {
             h.key(egui::Key::Tab);
         }
         h.key(crate::audit_family_1::enter());

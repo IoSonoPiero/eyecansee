@@ -235,8 +235,8 @@ impl Loader {
         });
     }
 
-    pub fn deletion(&self, path: &str, local_permanent: bool, remote: crate::settings::RemoteDelete) -> source::Deletion {
-        self.op.deletion(path, local_permanent, remote)
+    pub fn deletion(&self, path: &str, local_permanent: bool, remote: crate::settings::RemoteDelete, check: crate::recycle_bin::Check) -> source::Deletion {
+        self.op.deletion(path, local_permanent, remote, check)
     }
 
     /// Reads the first level of each folder of `dirs`, about to be deleted, for something the grid

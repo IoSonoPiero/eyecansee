@@ -351,10 +351,12 @@ impl App {
     pub(crate) fn ask_delete_paths(&mut self, paths: Vec<String>, permanent: bool, size: Option<u64>) {
         let Some(path) = paths.first().cloned() else { return };
         let Some(loader) = &self.loader else { return };
+        // The Recycle Bins read again: one switched off meanwhile in Windows counts (#432).
+        crate::recycle_bin::forget();
         // In the trash everything goes for good: there is no trash of the trash.
         let how = match permanent || source::is_trash(&path) || source::in_trash(&path) {
             true => source::Deletion::Permanent,
-            false => loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete),
+            false => loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Switch),
         };
         log!("delete? {paths:?} {how:?}");
         let size = size.or_else(|| match paths.len() {

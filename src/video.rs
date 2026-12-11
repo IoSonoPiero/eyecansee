@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(wide(&h), [false], "the video not drawn turned");
         h.app.act = Some(crate::actions::Act::Save);
         h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
-        if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete) == crate::source::Deletion::Permanent {
+        if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete, crate::recycle_bin::Check::Drive) == crate::source::Deletion::Permanent {
             h.key(egui::Key::Tab);
         }
         h.key(enter());

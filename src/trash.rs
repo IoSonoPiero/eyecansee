@@ -422,16 +422,18 @@ impl Store {
         tokio::task::spawn_blocking(move || crate::replace::copy_in_place(&from, &to)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
     }
 
-    /// What deleting `path` does: local files go to the system trash unless `local_permanent`;
-    /// phones and servers (also when mounted by gvfs, which has no trash) follow `remote`.
-    pub fn deletion(&self, path: &str, local_permanent: bool, remote: RemoteDelete) -> Deletion {
+    /// What deleting `path` does: local files go to the system trash unless `local_permanent`,
+    /// or for good when Windows would delete them for good, its Recycle Bin switched off and
+    /// `check` looking at it (#432); phones and servers (also when mounted by gvfs, which has no
+    /// trash) follow `remote`.
+    pub fn deletion(&self, path: &str, local_permanent: bool, remote: RemoteDelete, check: crate::recycle_bin::Check) -> Deletion {
         match self {
-            Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => match () {
-                _ if local_permanent => Deletion::Permanent,
-                _ if crate::recycle_bin::has_recycle_bin(&local_path(op, path)) => Deletion::SystemTrash,
-                // Windows USB stick, card or network drive: no Recycle Bin, our own trash folder.
-                _ => Deletion::TrashFolder,
-            },
+            // By the disk's Recycle Bin (`recycle_bin::deletion`), not read when the Options say
+            // "for good": on a Windows USB stick, card or network drive our own trash folder.
+            Store::Dal(op) if op.info().scheme() == "fs" && !in_gvfs(&op.info().root(), path) => {
+                let bin = if local_permanent { crate::recycle_bin::Bin::On } else { crate::recycle_bin::of(&local_path(op, path), check) };
+                crate::recycle_bin::deletion(local_permanent, bin, check)
+            }
             _ if remote == RemoteDelete::Permanent => Deletion::Permanent,
             _ => Deletion::TrashFolder,
         }

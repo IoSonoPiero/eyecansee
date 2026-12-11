@@ -19,6 +19,8 @@ A folder is deleted with everything inside it. When a folder is among the items,
 
 - **Files on this computer and external disks** go to the system trash, where they can be restored with your file manager.
 - **On Windows, USB sticks, memory cards and network drives** have no Recycle Bin: there the file goes into the hidden `.EyeCanSee-trash` folder next to it, as on phones, and the window says so.
+- **On Windows, when the Recycle Bin is turned off** for the disk (in the Recycle Bin's properties, or for every disk by a policy), Windows would delete the file for good: the window asks as for deleting for good, with **Delete** in red.
+- **On Windows, a file too big for the Recycle Bin**: Windows itself asks whether to delete it for good. With **No** the file stays where it is.
 - **Phones and servers**: by default the file goes into a hidden `.EyeCanSee-trash` folder inside its own folder. In **Tools > Options… > Deleting** you can choose **Delete for good** instead (see [Options](options.md)).
 - With the option **Delete the files on this computer for good, without the trash (dangerous)**, files on this computer are deleted forever.
 
