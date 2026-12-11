@@ -88,6 +88,18 @@ async fn ignores_case(to: &Store, dir: &str, names: &HashSet<String>) -> bool {
     }
 }
 
+/// `ignores_case` for a name typed in `dir` (#434: Rename, New folder), with the names of `dir`,
+/// read when not given; a folder that cannot be read: yes, as where it cannot be known.
+pub(crate) async fn folds(to: &Store, dir: &str, names: Option<&HashSet<String>>) -> bool {
+    match names {
+        Some(names) => ignores_case(to, dir, names).await,
+        None => match to.names(dir).await {
+            Ok(names) => ignores_case(to, dir, &names).await,
+            Err(_) => true,
+        },
+    }
+}
+
 /// `ignores_case` on FTP (#433), whose `exists` reads the names only as listed: the first name of
 /// `dir` (in order) with other capitals not among its names is asked to the server itself, as a
 /// file (SIZE) or, where it is not one, as a folder (CWD), first as it is listed, then with the

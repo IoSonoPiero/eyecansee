@@ -40,7 +40,10 @@
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
 //!   capitals too, as Windows finds it (`CAPS`); so in `/caps-odd/` (`gone`, a link to nothing,
-//!   and `img_002.jpg`); `/caps-from/IMG_001.JPG`, to move into `/caps/`;
+//!   and `img_002.jpg`); `/caps-from/IMG_001.JPG`, to move into `/caps/`; `/caps-ren/` (`a.jpg`,
+//!   `b.jpg`), for Rename (#434): RNTO onto a name found with other capitals replaces that file;
+//!   in `/caps-stuck/` (`a.jpg`) RNTO from a name of a rename's step (`.eyecansee-rename-`) to any
+//!   other name than `a.jpg` is refused, as a second step that fails;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -209,12 +212,17 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("caps-odd", "img_002.jpg", Kind::File(PHOTO)),
     ("", "caps-from", Kind::Dir),
     ("caps-from", "IMG_001.JPG", Kind::File(ELSE)),
+    ("", "caps-ren", Kind::Dir),
+    ("caps-ren", "a.jpg", Kind::File(PHOTO)),
+    ("caps-ren", "b.jpg", Kind::File(ELSE)),
+    ("", "caps-stuck", Kind::Dir),
+    ("caps-stuck", "a.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
 
 /// The folders whose names are found with other capitals too (#433).
-const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd"];
+const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd", "caps-ren", "caps-stuck"];
 
 /// What the rename of an original put aside meets in the folders of MNT (`fault`).
 enum Fault {
@@ -294,14 +302,19 @@ impl Seen {
         Some((kind, original))
     }
 
-    /// `name` as the real folder `dir` has it: in `CAPS` the name there with other capitals.
+    /// `name` as the real folder `dir` has it: in `CAPS` the name there with other capitals. The
+    /// name itself first, and a name renamed in comes before one of `ITEMS` renamed away (#434:
+    /// "a.jpg" renamed "A.JPG" is there as "A.JPG").
     fn as_there(&self, dir: &str, name: &str) -> String {
         if !CAPS.contains(&dir) {
             return name.to_string();
         }
-        let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
-        let mut there = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(moved);
-        there.find(|n| n.eq_ignore_ascii_case(name)).unwrap_or_else(|| name.to_string())
+        let moved = self.moved.lock().unwrap();
+        let away = |n: &str| moved.values().any(|o| o.0 == dir && o.1 == n) && !moved.contains_key(&(dir.to_string(), n.to_string()));
+        let keys = moved.keys().filter(|k| k.0 == dir).map(|k| k.1.clone());
+        let there: Vec<String> = keys.chain(ITEMS.iter().filter(|(d, n, _)| *d == dir && !away(n)).map(|(_, n, _)| n.to_string())).collect();
+        let found = there.iter().find(|n| *n == name).or_else(|| there.iter().find(|n| n.eq_ignore_ascii_case(name)));
+        found.cloned().unwrap_or_else(|| name.to_string())
     }
 
     /// The item `name` of the real folder `dir`, unless deleted or renamed away.
@@ -314,7 +327,8 @@ impl Seen {
         let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
         let mut seen = HashSet::new();
         let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(moved);
-        names.filter(|n| seen.insert(n.clone())).filter_map(|n| self.item(dir, &n).map(|k| (n, k))).collect()
+        // A name of `ITEMS` that is there with other capitals (renamed) is listed as it is there.
+        names.filter(|n| seen.insert(n.clone()) && self.as_there(dir, n) == *n).filter_map(|n| self.item(dir, &n).map(|k| (n, k))).collect()
     }
 
     /// An item listed with a name that holds a path (audit 2.3), at the path the client makes
@@ -463,6 +477,9 @@ impl Seen {
     fn fault(&self, from: &str, to: &str) -> Option<Fault> {
         let aside = |p: &str| p.ends_with(".eyecansee-moving");
         let folder = |p: &str| p.trim_start_matches('/').split('/').next().unwrap_or("").to_string();
+        if folder(to) == "caps-stuck" && from.contains(".eyecansee-rename-") && !to.ends_with("/a.jpg") {
+            return Some(Fault::Refused);
+        }
         let (always, once) = match folder(to).as_str() {
             "refuse" if aside(to) => (true, Fault::Refused),
             "hush" if aside(to) => (false, Fault::HungUp),

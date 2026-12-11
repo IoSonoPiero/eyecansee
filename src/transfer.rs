@@ -22,6 +22,7 @@ mod move_told;
 #[cfg(test)]
 mod mt42_live;
 mod names;
+pub(crate) use names::folds;
 mod originals;
 mod progress;
 mod renames;

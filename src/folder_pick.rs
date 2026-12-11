@@ -46,6 +46,8 @@ pub struct Picker {
     /// The folder made (gone into once it answers), or why not.
     made: Arc<Mutex<Option<Result<String, source::Error>>>>,
     made_error: Option<source::Error>,
+    /// Whether each folder tells capitals apart, for New folder (#434).
+    folds: crate::name_case::Folds,
 }
 
 /// Where the chooser can jump to: home, the computer, each device, each saved server.
@@ -60,7 +62,7 @@ impl Picker {
     /// at the home folder (`settle`). An error is shown in place of the folders only for a place
     /// chosen in the window, or if the home folder fails too.
     pub fn open(address: &str, rt: &Handle, ctx: &egui::Context) -> Picker {
-        let mut p = Picker { base: String::new(), store: None, dir: String::new(), dirs: Arc::default(), first: None, found: Arc::default(), naming: None, made: Arc::default(), made_error: None };
+        let mut p = Picker { base: String::new(), store: None, dir: String::new(), dirs: Arc::default(), first: None, found: Arc::default(), naming: None, made: Arc::default(), made_error: None, folds: Default::default() };
         p.place(address, rt, ctx);
         p.first = Some(p.address());
         p
@@ -123,9 +125,21 @@ impl Picker {
     /// What is wrong with `name` for a new folder here, as for New folder in the grid (the files
     /// of the folder are not listed here: the server says so if one has that name).
     fn name_problem(&self, name: &str, i18n: &I18n) -> Option<String> {
-        let taken = self.dirs.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|d| d.iter().any(|p| source::name(p) == name));
+        let folds = self.folds.of(&self.base, &self.dir);
+        let dirs = self.dirs.lock().unwrap();
+        let taken = dirs.as_ref().and_then(|r| r.as_ref().ok()).and_then(|d| crate::name_case::taken(d.iter().map(|p| source::name(p)), name, None, folds));
         let windows = self.store.as_ref().is_some_and(|s| source::windows_folder(cfg!(windows), s));
-        crate::file_dialogs::name_problem_id(windows, name, taken).map(|id| i18n.t(id))
+        crate::file_dialogs::name_problem_id(windows, name, taken.is_some()).map(|id| i18n.t(id))
+    }
+
+    /// Asks the place whether the folder here tells capitals apart, once per window
+    /// (`name_case::Folds`; `fresh`: its first frame).
+    fn ask_folds(&self, rt: &Handle, ctx: &egui::Context, fresh: bool) {
+        let Some(store) = self.store.clone() else { return };
+        let names = || self.dirs.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).map(|d| d.iter().map(|p| source::name(p).to_string()).collect());
+        if let Some(task) = self.folds.ask(ctx, (&self.base, store), (&self.dir, fresh), names) {
+            rt.spawn(task);
+        }
     }
 
     /// The folder `name` made in the folder looked at, in the background (`settle` goes into it).
@@ -360,6 +374,7 @@ fn subfolders_ui(ui: &mut egui::Ui, dirs: &[String]) -> Option<String> {
 /// Cancel leaves it; what is wrong with the name under it.
 fn naming_window(ctx: &egui::Context, p: &mut Picker, i18n: &I18n, rt: &Handle, key: &mut Option<bool>) {
     let Some((mut name, first)) = p.naming.clone() else { return };
+    p.ask_folds(rt, ctx, first);
     let problem = p.name_problem(name.trim(), i18n);
     let texts = (i18n.t("new-folder-title"), i18n.t("new-folder-ok"), i18n.t("delete-no"));
     let select = first.then(|| name.chars().count());
@@ -401,6 +416,14 @@ mod tests {
         let i18n = I18n::new("en");
         assert!(p.name_problem("a", &i18n).is_some() && p.name_problem("..", &i18n).is_some() && p.name_problem("x/y", &i18n).is_some());
         assert!(p.name_problem("c", &i18n).is_none());
+        // #434: a folder's name with other capitals is taken until the disk says it tells
+        // capitals apart (a temporary folder of Linux); on Windows it stays taken.
+        assert!(p.name_problem("A", &i18n).is_some(), "a folder's name with other capitals");
+        p.ask_folds(rt.handle(), &ctx, true);
+        while !p.folds.known(&p.base, &p.dir) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(p.name_problem("A", &i18n).is_some(), cfg!(windows), "a folder's name with other capitals, the disk asked");
         p.make("c", rt.handle(), &ctx);
         while p.made.lock().unwrap().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(10));

@@ -143,13 +143,15 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
     let target = match free_pair(|n| is_taken(&taken, n), own, &side_names) {
         free if free == own => own.to_string(),
         _ if conflict == Conflict::Ask => return Err(("error-exists", there(&taken, own, &side_names))),
+        // Each item in the way goes by its name as it is there, and the photo takes its name
+        // ("R.CR2" for "r.CR2"), as a paste does (#434).
         _ if conflict == Conflict::Replace => {
             for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {
-                if taken.contains(&n) {
-                    op.delete(&format!("{dest}{n}"), Deletion::Permanent).await?;
+                if let Some(t) = taken_as(&taken, &n) {
+                    op.delete(&format!("{dest}{t}"), Deletion::Permanent).await?;
                 }
             }
-            own.to_string()
+            taken_as(&taken, own).unwrap_or(own).to_string()
         }
         _ => {
             let mut all = taken;
@@ -227,19 +229,27 @@ fn moved(run: &mut Folders, done: &[(String, String)]) {
     }
 }
 
-/// Renames `path` to `new_name`, its sidecars with it. A sidecar's new name taken by another file
-/// stops it before anything is renamed; a sidecar that cannot be renamed puts back what was.
+/// Renames `path` to `new_name`, its sidecars with it. A new name taken by another item stops it
+/// before anything is renamed, also with other capitals where the folder takes them for one name
+/// or where that cannot be known (#434, `name_case::taken`); a sidecar's, with other capitals
+/// anywhere. A sidecar that cannot be renamed puts back what was.
 pub async fn rename(op: &Store, path: &str, new_name: &str) -> Result<String, Error> {
-    let (sides, mut names) = of(op, path, &mut Folders::new()).await;
-    if sides.is_empty() {
-        return op.rename(path, new_name).await;
-    }
+    let (sides, names) = of(op, path, &mut Folders::new()).await;
     let (dir, own) = (parent(path), name(path));
+    let mut names = if names.is_empty() { op.names(&dir).await? } else { names };
     let side_names = names_of(&sides);
-    let targets: Vec<String> = side_names.iter().map(|s| renamed(own, s, new_name)).collect();
     // A name with other capitals is taken, but not by the photo's own sidecars (a rename of the
     // capitals only).
     names.retain(|n| !side_names.contains(n));
+    // The message names the item in the way as it is there ("b.jpg" for "B.JPG").
+    let folds = crate::transfer::folds(op, &dir, Some(&names)).await;
+    if let Some(t) = crate::name_case::taken(names.iter().map(String::as_str), new_name, Some(own), folds) {
+        return Err(("error-exists", format!("{dir}{t}")));
+    }
+    if sides.is_empty() {
+        return op.rename(path, new_name).await;
+    }
+    let targets: Vec<String> = side_names.iter().map(|s| renamed(own, s, new_name)).collect();
     // The message names the file in the way as it is there ("SKY.ARW.xmp" for "sky.ARW.xmp").
     if let Some(t) = targets.iter().find_map(|t| taken_as(&names, t)) {
         return Err(("error-exists", format!("{dir}{t}")));
@@ -472,6 +482,10 @@ mod tests {
             assert_eq!(names(dir.clone()).await, ["a.CR2", "a.CR2.xmp", "a.xmp", "b.jpg", "b.jpg.xmp"]);
             rename(op, &format!("{dir}a.CR2"), "sea.CR2").await.unwrap();
             assert_eq!(names(dir.clone()).await, ["b.jpg", "b.jpg.xmp", "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
+            // #434: the capitals only, with its sidecars, through a free name on the server.
+            rename(op, &format!("{dir}sea.CR2"), "SEA.CR2").await.unwrap();
+            assert_eq!(names(dir.clone()).await, ["SEA.CR2", "SEA.CR2.xmp", "SEA.xmp", "b.jpg", "b.jpg.xmp"]);
+            rename(op, &format!("{dir}SEA.CR2"), "sea.CR2").await.unwrap();
             delete(op, &format!("{dir}sea.CR2"), Deletion::TrashFolder, &mut Folders::new()).await.unwrap();
             let trash = format!("{dir}{TRASH_DIR}/");
             assert_eq!(names(trash.clone()).await, ["sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
@@ -486,6 +500,117 @@ mod tests {
             op.delete(&dir, Deletion::Permanent).await.unwrap();
             println!("server: all as expected");
         });
+    }
+
+    /// #434 on this computer: onto the name of another item with other capitals ("B.JPG" where
+    /// "b.jpg" is), refused where the disk takes them for one name (Windows), naming the item as
+    /// it is there; where it surely tells them apart (a temporary folder of Linux) both names stay
+    /// possible, as before (Piero, 11/12). The capitals of the item itself change everywhere.
+    #[test]
+    fn renamed_onto_a_name_with_other_capitals() {
+        let f = Folder::new("rename-capitals");
+        f.put("d/a.jpg", "a");
+        f.put("d/b.jpg", "b");
+        f.put("d/Album/x.jpg", "x");
+        let r = |from: &str, to: &str| f.rt.block_on(rename(&f.op, from, to));
+        assert_eq!(r("d/a.jpg", "A.JPG"), Ok("d/A.JPG".to_string()));
+        assert_eq!(r("d/Album/", "ALBUM"), Ok("d/ALBUM/".to_string()));
+        assert_eq!((f.files("d"), f.files("d/ALBUM")), (s(&[("A.JPG", "a"), ("b.jpg", "b")]), s(&[("x.jpg", "x")])));
+        if cfg!(windows) {
+            assert_eq!(r("d/A.JPG", "B.JPG"), Err(("error-exists", "d/b.jpg".to_string())));
+            assert_eq!(r("d/A.JPG", "album"), Err(("error-exists", "d/ALBUM".to_string())));
+        } else {
+            assert_eq!(r("d/A.JPG", "B.JPG"), Ok("d/B.JPG".to_string()));
+            assert_eq!(f.files("d"), s(&[("B.JPG", "a"), ("b.jpg", "b")]));
+        }
+    }
+
+    /// #434 on an FTP server that does not tell capitals apart (`ftp::tests::fake`, `caps-ren`,
+    /// whose RNTO replaces the file found with other capitals): "a.jpg" renamed "B.JPG" took the
+    /// place of "b.jpg"; "a.jpg" renamed "A.JPG" found itself there and was lost. Now the first is
+    /// refused and the second goes through a free name.
+    #[test]
+    fn renamed_on_an_ftp_server_that_ignores_capitals() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let names = || {
+            let mut n = seen.names("caps-ren");
+            n.sort();
+            n
+        };
+        assert_eq!(rt.block_on(rename(&op, "caps-ren/a.jpg", "B.JPG")), Err(("error-exists", "caps-ren/b.jpg".to_string())));
+        assert!(!seen.deleted("caps-ren", "b.jpg"), "b.jpg replaced");
+        assert_eq!(rt.block_on(rename(&op, "caps-ren/a.jpg", "A.JPG")), Ok("caps-ren/A.JPG".to_string()));
+        assert_eq!(names(), ["A.JPG", "b.jpg"]);
+    }
+
+    /// #434 (Piero, 11/12): a rename of the capitals only whose second step fails (`caps-stuck`,
+    /// whose server refuses it) gives the item its name back: it never stays under the hidden name
+    /// of the step.
+    #[test]
+    fn a_rename_of_the_capitals_that_fails_gives_the_name_back() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(rename(&op, "caps-stuck/a.jpg", "A.JPG"));
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(seen.names("caps-stuck"), ["a.jpg"]);
+    }
+
+    /// #434 on a phone (mtp-rs's virtual phone, made of folders of this computer): "a.jpg"
+    /// renamed "B.JPG" beside "b.jpg" went on (Android's storage takes them for one name
+    /// [Inference]); now refused, and the capitals of the file itself still change.
+    #[test]
+    fn renamed_on_a_phone_onto_a_name_with_other_capitals() {
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let f = Folder::new("rename-capitals-phone");
+        f.put("d/a.jpg", "a");
+        f.put("d/b.jpg", "b");
+        let serial = format!("eyecansee-test-rename-caps-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: f.root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (taken, own) = rt.block_on(async {
+            let taken = rename(&op, "Internal storage/d/a.jpg", "B.JPG").await;
+            (taken, rename(&op, "Internal storage/d/a.jpg", "A.JPG").await)
+        });
+        drop(op);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        assert_eq!(taken, Err(("error-exists", "Internal storage/d/b.jpg".to_string())));
+        assert_eq!(own, Ok("Internal storage/d/A.JPG".to_string()));
+        assert_eq!(f.files("d"), s(&[("A.JPG", "a"), ("b.jpg", "b")]));
+    }
+
+    /// #434: Replace, where the item there has the name with other capitals ("A.JPG" for "a.jpg"
+    /// coming back), deleted "a.jpg", a name not there: where capitals count, both stayed (or the
+    /// deletion failed). Now the item the question names goes, and the one back takes its name
+    /// as it is there, as a paste does (#433); a photo with its sidecars too. Merge goes into the
+    /// folder there, not a second one.
+    #[test]
+    fn replaced_onto_the_name_there() {
+        let f = Folder::new("restore-replace-capitals");
+        let t = format!("d/{TRASH_DIR}/");
+        f.put("d/A.JPG", "there");
+        f.put(&format!("{t}a.jpg"), "back");
+        f.put("d/R.CR2", "old raw");
+        f.put("d/R.CR2.XMP", "old dt");
+        f.put(&format!("{t}r.CR2"), "raw");
+        f.put(&format!("{t}r.CR2.xmp"), "dt");
+        f.put("d/F/x.jpg", "x");
+        f.put(&format!("{t}f/y.jpg"), "y");
+        let back = |n: &str, c| f.rt.block_on(restore(&f.op, &format!("{t}{n}"), c, &mut Folders::new()));
+        assert_eq!(back("a.jpg", Conflict::Ask), Err(("error-exists", "A.JPG".to_string())));
+        assert_eq!(back("a.jpg", Conflict::Replace), Ok("d/A.JPG".to_string()));
+        assert_eq!(back("r.CR2", Conflict::Replace), Ok("d/R.CR2".to_string()));
+        assert_eq!(f.files("d"), s(&[("A.JPG", "back"), ("R.CR2", "raw"), ("R.CR2.xmp", "dt")]));
+        assert_eq!(back("f/", Conflict::Merge), Ok("d/F/".to_string()));
+        assert_eq!(f.files("d/F"), s(&[("x.jpg", "x"), ("y.jpg", "y")]));
+        assert!(!f.root.join("d/f").exists() || cfg!(windows), "a second folder");
+        assert!(f.files(&format!("d/{TRASH_DIR}")).is_empty());
     }
 
     #[test]

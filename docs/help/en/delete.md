@@ -43,7 +43,7 @@ Every folder where you deleted something on a phone or a server (and on a USB st
 
 ![Deleting and the trash](../img/trash-strip.webp)
 
-If the name of an item being restored is already taken, EyeCanSee asks: for a file **Replace** or **Keep both** (the restored one becomes for example `photo (2).jpg`); for a folder **Merge** or **Keep both**. **Cancel** also stops the rest of a Restore all.
+If the name of an item being restored is already taken, EyeCanSee asks: for a file **Replace** or **Keep both** (the restored one becomes for example `photo (2).jpg`); for a folder **Merge** or **Keep both**. If the item there has the name with other capitals ("A.JPG" for "a.jpg"), the question names it as it is there, and **Replace** and **Merge** keep that name. **Cancel** also stops the rest of a Restore all.
 
 ## Android's own trash
 

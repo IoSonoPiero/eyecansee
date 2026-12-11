@@ -530,6 +530,7 @@ impl App {
         let Some((mut name, path, first)) = self.rename.clone() else { return };
         let old = source::name(&path).to_string();
         let trimmed = name.trim().to_string();
+        self.ask_folds(ctx, &source::parent(&path), first);
         let problem = self.name_problem(&source::parent(&path), &trimmed, Some(&old));
         // The name selected without the extension, as file managers do.
         let end = if path.ends_with('/') { old.chars().count() } else { old.rfind('.').map_or(old.chars().count(), |i| old[..i].chars().count()) };

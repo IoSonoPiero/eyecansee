@@ -308,8 +308,13 @@ impl Store {
 
     /// Renames an image or a folder (path ending in "/") in its folder; returns the new path.
     /// Never over an existing item; on a local disk that does not tell case apart, a new name that
-    /// differs only in case is the item itself (`local::rename_new`).
+    /// differs only in case is the item itself (`local::rename_new`); on a phone or a server it
+    /// goes through a free name (`rename_capitals`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<String, Error> {
+        let own = name(path);
+        if own != new_name && same_name(own, new_name) && !matches!(self, Store::Dal(_)) {
+            return self.rename_capitals(path, new_name).await;
+        }
         crate::place_watch::watched(self.place(path), async {
             crate::open_copy::forget(self, path);
             crate::open_copy::forget(self, &format!("{}{new_name}", parent(path)));
@@ -348,6 +353,27 @@ impl Store {
             Ok(to)
         })
         .await
+    }
+
+    /// `rename` of the capitals only (`a.jpg` to `A.JPG`) on a phone or a server (#434), as
+    /// `local::rename_new` on this computer: through a hidden free name, since where capitals do
+    /// not count (a Windows server, Android's storage) the new name finds the item itself, and a
+    /// rename straight to it is refused as "already exists" (SFTP) or may do nothing
+    /// [Inference: Linux, asked to rename onto the same file, does nothing]. Where they count and
+    /// another item has the new name, the second step refuses it. A second step that fails gives
+    /// the item its name back (Piero, 11/12); if that fails too, it stays under the hidden name,
+    /// said in the log.
+    async fn rename_capitals(&self, path: &str, new_name: &str) -> Result<String, Error> {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let step = Box::pin(self.rename(path, &format!(".eyecansee-rename-{}-{nanos}", std::process::id()))).await?;
+        match Box::pin(self.rename(&step, new_name)).await {
+            Ok(to) => Ok(to),
+            Err(e) => {
+                let back = Box::pin(self.rename(&step, name(path))).await;
+                log!("rename {path:?} to {new_name:?}: {e:?}; its name back: {back:?}");
+                Err(e)
+            }
+        }
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {

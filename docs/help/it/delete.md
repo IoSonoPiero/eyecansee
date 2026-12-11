@@ -43,7 +43,7 @@ Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su 
 
 ![Eliminare e cestino](../img/trash-strip.webp)
 
-Se il nome di un elemento da ripristinare è già preso, EyeCanSee chiede: per un file **Sostituisci** o **Tieni entrambi** (quello ripristinato diventa per esempio `foto (2).jpg`); per una cartella **Unisci** o **Tieni entrambi**. **Annulla** ferma anche il resto di un Ripristina tutto.
+Se il nome di un elemento da ripristinare è già preso, EyeCanSee chiede: per un file **Sostituisci** o **Tieni entrambi** (quello ripristinato diventa per esempio `foto (2).jpg`); per una cartella **Unisci** o **Tieni entrambi**. Se l'elemento là ha il nome con altre maiuscole ("A.JPG" per "a.jpg"), la domanda lo nomina com'è là, e **Sostituisci** e **Unisci** tengono quel nome. **Annulla** ferma anche il resto di un Ripristina tutto.
 
 ## Il cestino di Android
 

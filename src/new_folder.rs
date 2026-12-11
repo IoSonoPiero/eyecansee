@@ -35,6 +35,7 @@ impl App {
     pub(crate) fn new_folder_window(&mut self, ctx: &egui::Context) {
         let Some((mut name, dir, first)) = self.new_folder.clone() else { return };
         let trimmed = name.trim().to_string();
+        self.ask_folds(ctx, &dir, first);
         let problem = self.name_problem(&dir, &trimmed, None);
         let texts = (self.i18n.t("new-folder-title"), self.i18n.t("new-folder-ok"), self.i18n.t("delete-no"));
         let select = first.then(|| name.chars().count());

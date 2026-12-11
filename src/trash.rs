@@ -533,20 +533,22 @@ impl Store {
         if !is_taken(&taken, own) {
             return self.put_back(path, &dest, own).await;
         }
+        // The item the question names, as it is there: Replace and Merge go onto it, under its
+        // name, as a paste does (#434, #433); "a.jpg" was deleted where "A.JPG" is.
+        let there = taken_as(&taken, own).unwrap_or(own).to_string();
         match conflict {
-            Conflict::Ask => Err(("error-exists", taken_as(&taken, own).unwrap_or(own).to_string())),
+            Conflict::Ask => Err(("error-exists", there)),
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));
                 self.put_back(path, &dest, &free_name(&all, own)).await
             }
             Conflict::Replace => {
-                let target = format!("{dest}{own}");
-                self.delete(&target, Deletion::Permanent).await?;
-                self.put_back(path, &dest, own).await
+                self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;
+                self.put_back(path, &dest, &there).await
             }
             Conflict::Merge => {
-                let target = format!("{dest}{own}/");
+                let target = format!("{dest}{there}/");
                 Box::pin(self.merge(path, &target)).await?;
                 Ok(target)
             }
