@@ -1,6 +1,6 @@
 # Gestire i server
 
-La gestione server tiene i server che usi, con la loro password o chiave, così si aprono con un clic dal pannello a sinistra, come un disco. Funziona come il gestore dei siti di FileZilla o WinSCP.
+La gestione server tiene i server che usi, con la loro password o chiave, così si aprono con un clic dal pannello a sinistra, come un disco.
 
 ## Aprirla
 
