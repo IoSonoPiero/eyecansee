@@ -281,7 +281,7 @@ async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), 
     if !unchanged(e) {
         return Err(Some(Why::Changed));
     }
-    let how = how.unwrap_or_else(|| to.deletion(&e.to_path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Drive));
+    let how = how.unwrap_or_else(|| to.deletion(&e.to_path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Keep));
     to.delete(&e.to_path, how).await.map_err(|(id, detail)| Some(Why::Failed(if detail.is_empty() { id.to_string() } else { detail })))
 }
 

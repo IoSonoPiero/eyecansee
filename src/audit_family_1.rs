@@ -134,7 +134,7 @@ fn save_turned(h: &mut Harness, file: &Path) {
     h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
     // With the original deleted for good the window opens on Cancel (#311): Tab to Save first.
     let path = h.app.save_ready.as_ref().map(|s| s.0.clone()).unwrap();
-    let how = h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete, crate::recycle_bin::Check::Drive);
+    let how = h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete, crate::recycle_bin::Check::Keep);
     if how == crate::source::Deletion::Permanent {
         h.key(egui::Key::Tab);
     }

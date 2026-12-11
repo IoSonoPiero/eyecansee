@@ -120,7 +120,7 @@ impl App {
             self.batch_turn_none(ctx, (&skipped, &busy), refused, op);
             return;
         }
-        let how = ok.first().map_or(source::Deletion::Permanent, |p| loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Drive));
+        let how = ok.first().map_or(source::Deletion::Permanent, |p| loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep));
         let label = self.op_label(op);
         let n = ok.len().to_string();
         let where_id = match how {
@@ -269,7 +269,7 @@ impl App {
             return;
         }
         let Some(loader) = &self.loader else { return };
-        let how = loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Drive);
+        let how = loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep);
         let text = self.save_confirm_text(&path, how, lossy);
         let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
         // Enter and Esc arrive as `answer` (`raw_input_hook`).
@@ -760,7 +760,7 @@ pub(crate) mod tests {
             h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
             let path = h.app.save_ready.as_ref().map(|s| s.0.clone()).unwrap();
             // With the original deleted for good the window opens on Cancel (#311): Tab to Save first.
-            if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete, crate::recycle_bin::Check::Drive) == crate::source::Deletion::Permanent {
+            if h.app.loader.as_ref().unwrap().deletion(&path, h.app.settings.local_permanent, h.app.settings.remote_delete, crate::recycle_bin::Check::Keep) == crate::source::Deletion::Permanent {
                 h.key(eframe::egui::Key::Tab);
             }
             h.key(enter());

@@ -31,26 +31,25 @@ pub enum Off {
     Policy,
 }
 
-/// What a deletion looks at: Delete also at a Recycle Bin switched off (#432); Save, the
-/// rotations, a paste that replaces and the editor's Overwrite only at whether the disk has one,
-/// as before, until it is decided what they do there.
+/// Who deletes, for what a Recycle Bin switched off does (#432, Piero 11/12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {
-    /// A Recycle Bin switched off is a deletion for good.
-    Switch,
-    /// Only whether the disk has a Recycle Bin.
-    Drive,
+    /// Delete: a deletion for good, asked as such (the red confirmation).
+    Delete,
+    /// The original of Save, the rotations, the editor's Overwrite, a file replaced by a paste,
+    /// a paste undone: into the `.EyeCanSee-trash` of its folder, as on a USB stick.
+    Keep,
 }
 
 /// How a file of this computer goes: for good with the Options' `local_permanent`, else by its
-/// disk's Recycle Bin (`bin`): there, to it; switched off, for good when `check` looks at it
-/// (Windows would delete it for good anyway); none, our trash folder.
+/// disk's Recycle Bin (`bin`): there, to it; none, our trash folder; switched off (Windows would
+/// delete it for good), for good for Delete, our trash folder for the others (`check`).
 pub fn deletion(local_permanent: bool, bin: Bin, check: Check) -> Deletion {
     match bin {
         _ if local_permanent => Deletion::Permanent,
-        Bin::Off(_) if check == Check::Switch => Deletion::Permanent,
-        Bin::On | Bin::Off(_) => Deletion::SystemTrash,
-        Bin::Missing => Deletion::TrashFolder,
+        Bin::On => Deletion::SystemTrash,
+        Bin::Off(_) if check == Check::Delete => Deletion::Permanent,
+        Bin::Off(_) | Bin::Missing => Deletion::TrashFolder,
     }
 }
 
@@ -84,15 +83,27 @@ fn mount_point(root: &str) -> String {
     if root.ends_with('\\') { root.to_string() } else { format!("{root}\\") }
 }
 
-/// What the Recycle Bins of the volumes said, by their root (`win_root::root_key`).
+/// What the Recycle Bins of the volumes said, by their root (`win_root::root_key`), and when.
 #[cfg_attr(not(windows), allow(dead_code))]
-static KEPT: std::sync::Mutex<std::collections::BTreeMap<String, Bin>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+static KEPT: std::sync::Mutex<std::collections::BTreeMap<String, (std::time::Instant, Bin)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// The Recycle Bin of the volume `key` as said before, or `read` now and kept.
+/// How long what a volume said holds: the windows of Save and of the editor ask at each frame.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn kept(key: &str, read: impl FnOnce() -> Bin) -> Bin {
+const FRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The Recycle Bin of the volume `key` as said less than `FRESH` before `now`, or `read` now
+/// and kept.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn kept(key: &str, now: std::time::Instant, read: impl FnOnce() -> Bin) -> Bin {
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *kept.entry(key.to_string()).or_insert_with(read)
+    match kept.get(key) {
+        Some((at, bin)) if now.saturating_duration_since(*at) < FRESH => *bin,
+        _ => {
+            let bin = read();
+            kept.insert(key.to_string(), (now, bin));
+            bin
+        }
+    }
 }
 
 /// The Recycle Bins read again at the next question: each new confirmation of a deletion, so
@@ -101,12 +112,12 @@ pub fn forget() {
     KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
 }
 
-/// The Recycle Bin of the disk of `path`, as `check` looks at it. Only a fixed disk of this
+/// The Recycle Bin of the disk of `path`. Only a fixed disk of this
 /// computer has one; a share is never asked, it may not answer. Through a link or a junction on
 /// a disk of this computer, where the path really is (`win_root::real_root_here`): `C:\NAS`, a
 /// link to a share, has none (Dischi 2 of 9/12). The registry only for a fixed disk.
 #[cfg(windows)]
-pub fn of(path: &std::path::Path, check: Check) -> Bin {
+pub fn of(path: &std::path::Path) -> Bin {
     use std::os::windows::ffi::OsStrExt;
     // "D:\" for D:\Photos\a.jpg, "\\server\share\" for a network path.
     let (root, kind) = match crate::win_root::real_root_here(path) {
@@ -120,22 +131,20 @@ pub fn of(path: &std::path::Path, check: Check) -> Bin {
             None => return Bin::Missing,
         },
     };
-    match () {
-        _ if kind != crate::win_root::DRIVE_FIXED => Bin::Missing,
-        _ if check == Check::Drive => Bin::On,
-        _ => kept(&crate::win_root::root_key(&root), || registry::read(&root)),
+    match kind == crate::win_root::DRIVE_FIXED {
+        true => kept(&crate::win_root::root_key(&root), std::time::Instant::now(), || registry::read(&root)),
+        false => Bin::Missing,
     }
 }
 
 /// Off Windows a disk's trash is always there (the trash of freedesktop, or the error of the
 /// `trash` crate); the tests set what Windows would say (`test_bin`).
 #[cfg(not(windows))]
-pub fn of(_: &std::path::Path, check: Check) -> Bin {
+pub fn of(_: &std::path::Path) -> Bin {
     #[cfg(test)]
     if let Some(bin) = TEST_BIN.with(std::cell::Cell::get) {
-        return if check == Check::Drive && matches!(bin, Bin::Off(_)) { Bin::On } else { bin };
+        return bin;
     }
-    let _ = check;
     Bin::On
 }
 
@@ -209,15 +218,15 @@ mod tests {
     use super::*;
 
     /// #432: a Recycle Bin switched off (for the disk, or by the policy) is a deletion for good
-    /// for Delete; Save and the others still as before; the Options' "for good" first; no
+    /// for Delete, our trash folder for Save and the others; the Options' "for good" first; no
     /// Recycle Bin, our trash folder.
     #[test]
     fn deletion_by_the_recycle_bin() {
         for off in [Off::Disk, Off::Policy] {
-            assert_eq!(deletion(false, Bin::Off(off), Check::Switch), Deletion::Permanent, "{off:?}");
-            assert_eq!(deletion(false, Bin::Off(off), Check::Drive), Deletion::SystemTrash, "{off:?}");
+            assert_eq!(deletion(false, Bin::Off(off), Check::Delete), Deletion::Permanent, "{off:?}");
+            assert_eq!(deletion(false, Bin::Off(off), Check::Keep), Deletion::TrashFolder, "{off:?}");
         }
-        for check in [Check::Switch, Check::Drive] {
+        for check in [Check::Delete, Check::Keep] {
             assert_eq!(deletion(false, Bin::On, check), Deletion::SystemTrash);
             assert_eq!(deletion(false, Bin::Missing, check), Deletion::TrashFolder);
             for bin in [Bin::On, Bin::Off(Off::Disk), Bin::Missing] {
@@ -252,8 +261,8 @@ mod tests {
     }
 
     /// #432: Delete with the Recycle Bin of the disk switched off (as Windows would say it):
-    /// the red confirmation for good, not "Move to trash"; Save still as before (Piero to
-    /// decide). Off Windows only, where the tests set the Recycle Bin.
+    /// the red confirmation for good, not "Move to trash"; Save's original into the folder's
+    /// `.EyeCanSee-trash`. Off Windows only, where the tests set the Recycle Bin.
     #[test]
     #[cfg(not(windows))]
     fn delete_asks_for_good_with_the_recycle_bin_off() {
@@ -274,7 +283,7 @@ mod tests {
             assert_eq!(how, Some(Deletion::Permanent), "{off:?}: Move to trash, and Windows deletes for good");
             h.app.delete_confirm = None;
             let loader = h.app.loader.as_ref().unwrap();
-            assert_eq!(loader.deletion(&a, false, crate::settings::RemoteDelete::default(), Check::Drive), Deletion::SystemTrash, "Save changed");
+            assert_eq!(loader.deletion(&a, false, crate::settings::RemoteDelete::default(), Check::Keep), Deletion::TrashFolder, "Save's original");
         }
         test_bin(Some(Bin::On));
         h.app.ask_delete_paths(vec![a.clone()], false, None);
@@ -283,7 +292,8 @@ mod tests {
         test_bin(None);
     }
 
-    /// What a volume said is kept, not read at each frame; `forget` has it read again.
+    /// What a volume said is kept, not read at each frame; read again after `FRESH`, or
+    /// after `forget`.
     #[test]
     fn kept_until_forgotten() {
         let key = "recycle_bin::tests::kept_until_forgotten";
@@ -292,11 +302,14 @@ mod tests {
             reads.set(reads.get() + 1);
             bin
         };
-        assert_eq!(kept(key, || read(Bin::On)), Bin::On);
-        assert_eq!(kept(key, || read(Bin::Off(Off::Disk))), Bin::On, "read again");
+        let now = std::time::Instant::now();
+        assert_eq!(kept(key, now, || read(Bin::On)), Bin::On);
+        assert_eq!(kept(key, now + FRESH / 2, || read(Bin::Off(Off::Disk))), Bin::On, "read again");
         assert_eq!(reads.get(), 1);
-        forget();
-        assert_eq!(kept(key, || read(Bin::Off(Off::Disk))), Bin::Off(Off::Disk));
+        assert_eq!(kept(key, now + FRESH, || read(Bin::Off(Off::Disk))), Bin::Off(Off::Disk), "kept too long");
         assert_eq!(reads.get(), 2);
+        forget();
+        assert_eq!(kept(key, now + FRESH, || read(Bin::On)), Bin::On);
+        assert_eq!(reads.get(), 3);
     }
 }

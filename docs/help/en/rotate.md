@@ -34,7 +34,7 @@ A video is turned as a photo is, in the viewer or in the grid, and saved over th
 
 ## Saving over the original
 
-- The original goes where a deletion would send it, usually the trash, so you can get it back. See [Deleting and the trash](delete.md).
+- The original goes where a deletion would send it, usually the trash, so you can get it back (on Windows with the Recycle Bin turned off, the hidden `.EyeCanSee-trash` folder next to it). See [Deleting and the trash](delete.md).
 - A JPEG is turned without losing quality when its width and height are multiples of 16 pixels; otherwise it is saved again at the quality it had. WebP, AVIF and GIF are saved again too, and may lose a little quality. The confirmation says so.
 - The metadata (date, camera, place) stays in the file.
 - Phone photos with Ultra HDR keep their HDR, and motion photos keep their video, shown turned like the photo (the video is not encoded again).

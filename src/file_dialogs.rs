@@ -356,7 +356,7 @@ impl App {
         // In the trash everything goes for good: there is no trash of the trash.
         let how = match permanent || source::is_trash(&path) || source::in_trash(&path) {
             true => source::Deletion::Permanent,
-            false => loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Switch),
+            false => loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete),
         };
         log!("delete? {paths:?} {how:?}");
         let size = size.or_else(|| match paths.len() {
