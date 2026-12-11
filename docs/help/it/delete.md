@@ -20,7 +20,7 @@ Una cartella viene eliminata con tutto quello che contiene. Quando tra gli eleme
 - **I file del computer e dei dischi esterni** vanno nel cestino di sistema, da cui si ripristinano con il file manager.
 - **Su Windows, chiavette USB, schede di memoria e unità di rete** non hanno il Cestino: lì il file va nella cartella nascosta `.EyeCanSee-trash` accanto al file, come sui telefoni, e la finestra lo dice.
 - **Su Windows, con il Cestino spento** per il disco (nelle proprietà del Cestino, o per tutti i dischi da un criterio), Windows eliminerebbe il file per sempre: la finestra chiede come per l'eliminazione definitiva, con **Elimina** in rosso. Ciò che EyeCanSee stesso mette da parte su quel disco (l'originale di **Salva**, delle rotazioni e di **Sovrascrivi l'originale…** nell'editor, un file sostituito da un incolla, le copie di un incolla annullato) va invece nella cartella nascosta `.EyeCanSee-trash` accanto al file, e le domande di Salva, delle rotazioni e dell'editor lo dicono.
-- **Su Windows, un file troppo grande per il Cestino**: è Windows stesso a chiedere se eliminarlo definitivamente. Con **No** il file resta dov'è.
+- **Su Windows, un file troppo grande per il Cestino**: è Windows stesso a chiedere se eliminarlo definitivamente. Con **No** il file resta dov'è, e gli altri elementi scelti vengono eliminati lo stesso.
 - **Telefoni e server**: in modo predefinito il file va in una cartella nascosta `.EyeCanSee-trash` dentro la sua cartella. In **Strumenti > Opzioni… > Eliminazione** puoi scegliere invece **Elimina definitivamente** (vedi [Opzioni](options.md)).
 - Con l'opzione **Elimina definitivamente i file di questo computer, senza cestino (pericoloso)**, i file del computer vengono eliminati per sempre.
 

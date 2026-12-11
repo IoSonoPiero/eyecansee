@@ -252,7 +252,8 @@ impl Loader {
     }
 
     /// Deletes in the background, one item after the other (on a phone they share the trash folder
-    /// being created), stopping at the first error; the thumbnails go too.
+    /// being created), stopping at the first error but a No in Windows' own question
+    /// (`goes_on`); the thumbnails go too.
     pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
         let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
         self.rt.spawn(async move { delete_items(&op, &base, paths, how, &tx, &ctx, &run).await });
@@ -706,7 +707,7 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
             let r = if i == 0 && missing { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
             restoring.clear();
             drop(restoring);
-            let failed = r.is_err();
+            let (failed, stop) = (r.is_err(), !goes_on(&r));
             if failed {
                 // Before the error, as when it was asked after each item.
                 drop_left_trash(op, base, &mut left, tx).await;
@@ -718,13 +719,19 @@ async fn delete_items(op: &Store, base: &str, paths: Vec<String>, how: source::D
                 left = Some(trash);
             }
             ctx.request_repaint();
-            if failed {
+            if stop {
                 break 'all;
             }
         }
     }
     drop_left_trash(op, base, &mut left, tx).await;
     ctx.request_repaint();
+}
+
+/// Whether a deletion goes on after an item's result `r`: done, or cancelled in Windows' own
+/// question (No on a file too big for the Recycle Bin, #432 b: that item stays, the others go).
+fn goes_on(r: &Result<(), source::Error>) -> bool {
+    r.as_ref().map_or_else(|(_, detail)| crate::fault::cancelled(detail), |_| true)
 }
 
 /// `m`, about paths of the source `base` (`Msg::At`).
@@ -752,6 +759,16 @@ mod tests {
     use super::*;
     use crate::replace::{replace, undo};
     use crate::source::{Deletion, TRASH_DIR};
+
+    /// #432 (b): the deletion goes on after an item done, or cancelled in Windows' own question
+    /// (No on a file too big for the Recycle Bin); any other error stops it.
+    #[test]
+    fn deletion_goes_on_after_a_cancel() {
+        let cancelled = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\a.png: the operation was cancelled (0x80270000)" }"#;
+        assert!(goes_on(&Ok(())));
+        assert!(goes_on(&Err(("error-detail", cancelled.to_string()))));
+        assert!(!goes_on(&Err(("error-detail", "Permission denied (os error 13)".to_string()))));
+    }
 
     /// Issue #47: a temporary copy made by Windows (a phone photo opened from File Explorer) is
     /// never saved over: the change would not reach the phone. Save as… is offered instead.

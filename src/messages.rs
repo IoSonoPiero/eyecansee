@@ -364,16 +364,17 @@ impl App {
             (path, how, Ok(())) => self.on_deleted_ok(vec![(path, how)]),
             (path, _, Err((id, detail))) => {
                 log!("delete {path:?}: ERROR {id} {detail}");
-                // The loader stops at the first error: the others will not come. That of a
-                // deletion given up (`share_wait`) is not of the one under way.
+                // The loader stops at the first error: the others will not come; after No to
+                // Windows' question on a file too big for its Recycle Bin it goes on (#432 b), and
+                // that file only stays where it is, nothing said. That of a deletion given up
+                // (`share_wait`) is not of the one under way.
+                let cancelled = crate::fault::cancelled(&detail);
                 if !self.came_late(&path, false) {
-                    self.deleting.left = 0;
+                    self.deleting.left = if cancelled { self.deleting.left.saturating_sub(1) } else { 0 };
                     self.deletion_answered();
                     self.relist_deleted();
                 }
-                // No to Windows' question on a file too big for its Recycle Bin (#432): only
-                // cancelled, the file stays where it is.
-                if crate::fault::cancelled(&detail) {
+                if cancelled {
                     return;
                 }
                 // A share of the network out of reach (on Windows "not found"): not the file gone.
@@ -968,6 +969,27 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!(h.app.error, None, "the raw error of a deletion cancelled in Windows' own question");
         assert!(h.app.files().iter().any(|f| f.path == a), "the file left in the grid");
+    }
+
+    /// #432 (b), Piero 11/12: with more items, No to Windows' question on one leaves the others
+    /// going on: one less under way, not the end of the deletion.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn trash_cancelled_lets_the_others_go_on() {
+        if own_folder("messages::tests::trash_cancelled_lets_the_others_go_on") {
+            return;
+        }
+        let dir = folder("trash-cancelled-many", &["a.png", "b.png", "c.png"]);
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 3, "the folder listed");
+        let a = format!("{}a.png", h.app.dir);
+        h.app.deleting.left = 3;
+        let raw = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\a.png: the operation was cancelled (0x80270000)" }"#;
+        h.app.tx.send(Msg::Deleted(a, crate::source::Deletion::SystemTrash, Err(("error-detail", raw.into())))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.deleting.left, 2, "the deletion taken for ended");
+        assert_eq!(h.app.error, None);
+        h.app.deleting.left = 0;
     }
 
     /// #207 (choice D7): a folder deleted by another program, then sent to the trash from the
