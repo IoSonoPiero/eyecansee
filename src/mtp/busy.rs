@@ -58,6 +58,13 @@ pub(crate) fn copying_for_tests(path: &str, secs: u64) -> impl Drop {
     Waiting::start_at("test", "copy", path, std::time::Instant::now().checked_sub(std::time::Duration::from_secs(secs)).expect("a clock that old"))
 }
 
+/// For the tests of the app without a screen: the call `what` of the phone `serial` on `path`
+/// unanswered since `secs` seconds, until the guard is dropped (the phone answers).
+#[cfg(test)]
+pub(crate) fn unanswered_for_tests(serial: &str, what: &str, path: &str, secs: u64) -> impl Drop + use<> {
+    Waiting::start_at(serial, what, path, std::time::Instant::now().checked_sub(std::time::Duration::from_secs(secs)).expect("a clock that old"))
+}
+
 /// The phone has been copying or moving one file by itself for long enough to be waited for
 /// (`LONG_WORK` seconds): what the user is then offered is a way out of the wait (#354). A file
 /// of a few megabytes is done before that, and Cancel or the ✕ stop at its end as always.

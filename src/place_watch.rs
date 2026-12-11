@@ -887,6 +887,52 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// P102W (Piero, 11/12): WPD's stall found by the check of the phone left alone, nothing done
+    /// by the user: past 15 s the message that Windows does not talk to the phone, and the bar
+    /// says the phone does not answer; once the phone answers, both go by themselves.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_stall_found_by_the_check_goes_when_the_phone_answers() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_stall_found_by_the_check_goes_when_the_phone_answers") {
+            return;
+        }
+        use crate::loader::Loader;
+        use crate::mtp::{STALL_SECS, waiting};
+        use crate::source::Store;
+        let mut h = Harness::new(&crate::audit_family_1::folder("phone-stall", &["a.png"]));
+        let (serial, location, root) = crate::mtp::virtual_phone("stall");
+        let base = format!("mtp://{serial}/");
+        h.app.base = base.clone();
+        h.app.loader = Some(Loader::new(h.app.rt.handle().clone(), Store::Mtp(crate::mtp::Phone::shared(&serial)), base, h.app.tx.clone(), h.ctx.clone()));
+        h.keep_painted = true;
+        let text = h.app.i18n.t_plain("status-phone-waiting", &[("s", "\u{1}"), ("name", "x")]);
+        let head = text.split('\u{1}').next().unwrap_or_default().to_string();
+        let bar_says = |h: &Harness| h.painted.iter().any(|(t, _)| t.contains(&head));
+        let stalled = h.app.i18n.t("phone-stalled");
+        // `App::phone_stall` runs on Windows only: here as it does there, every frame.
+        let frame = |h: &mut Harness| {
+            h.frame(Vec::new());
+            h.app.phone_stall_on(waiting(STALL_SECS));
+        };
+        // The check of the phone under way (no other starts meanwhile), its call unanswered.
+        let (dir, place) = (h.app.dir.clone(), h.app.place_of(&h.app.dir).expect("not a place"));
+        let check = start(Some(place.clone())).unwrap();
+        let call = crate::mtp::unanswered_for_tests(&serial, "storages", &dir, STALL_SECS + 1);
+        frame(&mut h);
+        frame(&mut h);
+        assert_eq!(h.app.notice.as_ref().map(|n| n.text.clone()), Some(stalled), "no message of the stall");
+        assert!(bar_says(&h), "the bar does not say the phone is not answering");
+        drop(call);
+        check.end(None);
+        frame(&mut h);
+        frame(&mut h);
+        assert!(h.app.notice.is_none() && h.app.stall_notice.is_none(), "the message stays once the phone answers");
+        assert!(!bar_says(&h), "the bar still says the phone is not answering");
+        assert!(matches!(state(&place, Instant::now()), State::Fine(_)), "the phone that answered doubted");
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// P96W (10/12 evening): a folder of a share of Windows (`\\server\share\`), opened as the
     /// window opens it, is a place: its requests are watched. Live: it needs the computer's own
     /// administrative share (`\\localhost\C$`), as winvm has it.
