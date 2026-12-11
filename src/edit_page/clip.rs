@@ -126,12 +126,13 @@ impl App {
 
     /// The editor's copy, cut and paste among the window's events (Ctrl+C, X, V and the system's
     /// keys), taken out of them. A Ctrl+V that brought nothing is a paste too, so it says why: with
-    /// an empty clipboard, or one that could not be read, egui sends no paste, only the key let go.
+    /// an empty clipboard, or one that could not be read, egui sends no paste, only V let go,
+    /// without Ctrl when it went up first (`clip_event`).
     pub(crate) fn edit_clip_events(&mut self, events: &mut Vec<egui::Event>) -> Option<Act> {
         let w = self.editor.as_mut()?;
         let mut act = None;
         events.retain(|e| {
-            let (a, keep) = clip_event(e, &mut w.pasted);
+            let (a, keep) = clip_event(e, &mut w.ctrl_v);
             act = a.or(act.take());
             keep
         });
@@ -248,21 +249,40 @@ fn watch_size(w: &mut super::Window) -> Option<std::sync::mpsc::Sender<usize>> {
     Some(tx)
 }
 
-/// What one event of the window does in the editor, and whether it stays for the others. `pasted`:
-/// the clipboard gave something since the last Ctrl+V let go.
-fn clip_event(e: &egui::Event, pasted: &mut bool) -> (Option<Act>, bool) {
+/// Where the V key is for the editor's Ctrl+V (`clip_event`).
+#[derive(Default)]
+pub(super) struct CtrlV {
+    /// A press of V reached the editor and V is not let go yet. egui-winit sends no press for
+    /// Ctrl+V (it is a paste for it: `Paste`, `PasteImage` or nothing), so V let go without one
+    /// was a Ctrl+V, also when Ctrl went up first (P101W, Piero: Ctrl and V pressed quickly).
+    down: bool,
+    /// The clipboard gave something since V was last let go.
+    pasted: bool,
+}
+
+/// What one event of the window does in the editor, and whether it stays for the others. A
+/// Ctrl+V pastes once: at its `Paste` or `PasteImage`, else (nothing on the clipboard, or nothing
+/// read) when V is let go, with Ctrl still down or without its press seen.
+fn clip_event(e: &egui::Event, v: &mut CtrlV) -> (Option<Act>, bool) {
     match e {
         egui::Event::Copy => (Some(Act::EditCopyKey), false),
         egui::Event::Cut => (Some(Act::EditCut), false),
         egui::Event::Paste(_) => {
-            *pasted = true;
+            v.pasted = true;
             (Some(Act::EditPaste(None)), false)
         }
         egui::Event::PasteImage(img) => {
-            *pasted = true;
+            v.pasted = true;
             (Some(Act::EditPaste(Some(img.clone()))), false)
         }
-        egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. } if modifiers.command => (if std::mem::take(pasted) { None } else { Some(Act::EditPaste(None)) }, true),
+        egui::Event::Key { key: egui::Key::V, pressed: true, .. } => {
+            v.down = true;
+            (None, true)
+        }
+        egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. } => {
+            let (seen, pasted) = (std::mem::take(&mut v.down), std::mem::take(&mut v.pasted));
+            (((modifiers.command || !seen) && !pasted).then_some(Act::EditPaste(None)), true)
+        }
         _ => (None, true),
     }
 }
@@ -277,19 +297,95 @@ mod tests {
         Event::Key { key: Key::V, physical_key: None, pressed: false, repeat: false, modifiers }
     }
 
-    /// Ctrl+V with an image pastes it once; with nothing on the clipboard (no paste event, only the
-    /// key let go) it is a paste of nothing, which says so; V alone is not.
+    fn v_down(modifiers: Modifiers) -> Event {
+        Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    /// Ctrl+V with an image pastes it once, the image with it; with nothing on the clipboard (no
+    /// paste event, only V let go) it is a paste of nothing, which says so, with Ctrl let go
+    /// before V or after; V alone is not. egui-winit sends no press of V for Ctrl+V.
     #[test]
     fn paste_of_nothing_is_seen() {
-        let img = std::sync::Arc::new(ColorImage::filled([1, 1], egui::Color32::RED));
-        let mut pasted = false;
-        let (a, keep) = clip_event(&Event::PasteImage(img), &mut pasted);
-        assert!(matches!(a, Some(Act::EditPaste(Some(_)))) && !keep);
-        assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut pasted), (None, true)));
-        assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut pasted), (Some(Act::EditPaste(None)), true)));
-        assert!(matches!(clip_event(&v_up(Modifiers::NONE), &mut pasted), (None, true)));
-        assert!(matches!(clip_event(&Event::Paste("text".into()), &mut pasted), (Some(Act::EditPaste(None)), false)));
-        assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut pasted), (None, true)));
+        let img = std::sync::Arc::new(ColorImage::filled([2, 1], egui::Color32::RED));
+        let mut v = CtrlV::default();
+        let (a, keep) = clip_event(&Event::PasteImage(img), &mut v);
+        assert!(matches!(&a, Some(Act::EditPaste(Some(i))) if i.size == [2, 1]) && !keep, "the image with the paste");
+        assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut v), (None, true)));
+        // Nothing on the clipboard: Ctrl let go after V, then before it (P101W).
+        assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut v), (Some(Act::EditPaste(None)), true)));
+        assert!(matches!(clip_event(&v_up(Modifiers::NONE), &mut v), (Some(Act::EditPaste(None)), true)));
+        // V alone.
+        assert!(matches!(clip_event(&v_down(Modifiers::NONE), &mut v), (None, true)));
+        assert!(matches!(clip_event(&v_up(Modifiers::NONE), &mut v), (None, true)));
+        // Text, Ctrl let go before V and after: once.
+        for up in [Modifiers::NONE, Modifiers::COMMAND] {
+            assert!(matches!(clip_event(&Event::Paste("text".into()), &mut v), (Some(Act::EditPaste(None)), false)));
+            assert!(matches!(clip_event(&v_up(up), &mut v), (None, true)), "pasted twice, {up:?}");
+        }
+    }
+
+    /// V held down alone (the presses the keyboard repeats) and let go: no paste. Then two quick
+    /// Ctrl+V with nothing on the clipboard: two pastes.
+    #[test]
+    fn v_held_alone_pastes_nothing() {
+        let mut v = CtrlV::default();
+        let held = Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE };
+        for e in [v_down(Modifiers::NONE), held.clone(), held] {
+            assert!(matches!(clip_event(&e, &mut v), (None, true)));
+        }
+        assert!(matches!(clip_event(&v_up(Modifiers::NONE), &mut v), (None, true)));
+        let quick = (0..2).filter(|_| matches!(clip_event(&v_up(Modifiers::NONE), &mut v), (Some(Act::EditPaste(None)), true))).count();
+        assert_eq!(quick, 2);
+    }
+
+    /// P101W (Piero, Windows): an object copied, then Ctrl and V pressed almost together with
+    /// nothing on the clipboard of the system. egui-winit takes the press of Ctrl + V for a paste and
+    /// sends nothing then; Ctrl was up before V, so V came let go without Ctrl: it pasted nothing.
+    /// It pastes once, as Ctrl let go after V. V alone (the Select tool) pastes nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_quick_ctrl_v_pastes_the_object() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::a_quick_ctrl_v_pastes_the_object") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("ctrl-v-quick"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        let w = h.app.editor.as_mut().unwrap();
+        let area = crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 30.0, rot: 0.0 };
+        w.doc.objects.push(Obj { shape: Shape::Rect(area), style: Style::default() });
+        w.selected = Some(0);
+        h.frame(vec![Event::Copy]);
+        let objects = |h: &Harness| h.app.editor.as_ref().unwrap().doc.objects.len();
+        // V alone, pressed and let go: the Select tool, no paste.
+        h.frame(vec![v_down(Modifiers::NONE)]);
+        h.frame(vec![v_up(Modifiers::NONE)]);
+        h.frame(Vec::new());
+        assert_eq!(objects(&h), 1, "V alone pasted");
+        // Quick: the press taken by egui-winit, V let go after Ctrl.
+        h.frame(vec![v_up(Modifiers::NONE)]);
+        h.frame(Vec::new());
+        assert_eq!(objects(&h), 2, "the quick Ctrl + V pasted nothing");
+        // Slow: V let go with Ctrl still down.
+        h.frame(vec![v_up(Modifiers::COMMAND)]);
+        h.frame(Vec::new());
+        assert_eq!(objects(&h), 3, "the slow Ctrl + V");
+        // The keys of the bar of the menus (#322) take the press of V: its release is no paste.
+        let alt = |down: bool| {
+            let mods = if down { Modifiers::ALT } else { Modifiers::NONE };
+            vec![Event::ModifiersChanged(mods), Event::Key { key: Key::AltLeft, physical_key: Some(Key::AltLeft), pressed: down, repeat: false, modifiers: mods }]
+        };
+        h.frame(alt(true));
+        h.frame(vec![v_down(Modifiers::ALT), Event::Text("v".into()), v_up(Modifiers::ALT)]);
+        h.frame(alt(false));
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        h.key(Key::F10);
+        h.frame(vec![v_down(Modifiers::NONE)]);
+        h.frame(vec![v_up(Modifiers::NONE)]);
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert_eq!(objects(&h), 3, "Alt + V, or V with the bar lit, pasted");
     }
 
     /// Audit 5.14 (#295): Copy of the part chosen with Selection made it at full size (up to
