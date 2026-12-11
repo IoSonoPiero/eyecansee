@@ -25,6 +25,7 @@ const NOT_MADE: &str = "error-copy-not-made";
 pub(crate) const LONG_COPY: u64 = 32 << 20;
 
 mod across;
+mod alive;
 mod aside;
 mod busy;
 mod cache;
@@ -44,6 +45,8 @@ mod wait;
 mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
+#[cfg(test)]
+pub(crate) use alive::{ASKED, virtual_phone};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
