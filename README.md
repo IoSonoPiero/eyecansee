@@ -18,6 +18,7 @@ It is under active development. This page lists only what works now: new feature
 - Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
 - Photo and video conversion, on the graphics card when it can.
 - An image editor to annotate images and cover private data, also on phones and servers.
+- By default, Delete goes to a trash on every device, and a copy or a save that fails is made to leave nothing half-written.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
 - Signed releases that update themselves. Before each scheduled release, AI agents audit the code.
 
@@ -60,7 +61,7 @@ Bug reports and suggestions are welcome in the [issues](https://github.com/IoSon
 
 ### Use of AI
 
-Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claude.com/claude-code), Anthropic's coding agent, writes the code, the automated tests and the documentation, guide included, on my instructions, and almost every commit says so in its `Co-Authored-By` line. I decide what the program does and how it behaves, and nothing is released without my go-ahead. I do not read the code line by line: I check what the program does, and the code is checked by the tests and the audits described below.
+Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claude.com/claude-code), Anthropic's coding agent, writes the code, the automated tests and the documentation, guide included, on my instructions, and almost every commit says so in its `Co-Authored-By` line. I decide what the program does and how it behaves, and nothing is released without my go-ahead. I check what the program does, and the code is checked by the tests and the audits described below.
 
 - **By hand**: I try every new feature on Fedora and on Windows, on my own computers, disks, servers and phones, before the release that brings it. The [phones](#phones) and [servers](#servers) it was tried with are listed below.
 - **Automated tests**: more than 2,500 on Linux and about 2,000 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences), which also runs every Monday: see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
@@ -68,9 +69,20 @@ Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claud
 - **Releases**: a stable version every second Monday; the code is frozen on the Thursday before, and from then on only corrections go in. Each one is built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
 - **Known limits**: the guide says what is known not to work ([Known limits](docs/help/en/limits.md)), and so does the [roadmap](ROADMAP.md#known-limitations).
 
+## How EyeCanSee handles your files
+
+- **By default, Delete goes to a trash.** On the computer it is the system trash. On phones and servers, on Windows also on USB sticks, memory cards and network drives, and on Linux on network folders opened through the file manager, it is a `.EyeCanSee-trash` folder next to the files, and EyeCanSee restores from it. The confirmation button says what happens: **Move to trash**, or **Delete** when it is for good.
+- **A copy or a move does not replace a file without asking.** When the name is already there, EyeCanSee asks what to do: replace (merge, for a folder), skip or keep both.
+- **A copy or a save that fails is made to leave nothing half-written.** The file being written is removed, and a file it was replacing stays until the new one is whole. A device unplugged, or EyeCanSee closed by force, in the middle of a file can leave part of it behind.
+- **A move takes away only what was copied.** A file that could not be copied stays where it was.
+- **The editor does not change the original unless you ask.** **Save copy** writes a new file next to it, and conversions write new files too.
+- **In the duplicates, at least one copy of every group always stays.**
+
+Each of these rules has its automated tests. The details are in the guide: [Deleting and the trash](docs/help/en/delete.md), [Copying and moving](docs/help/en/copy-move.md), [Saving an edited image](docs/help/en/editor-save.md), [Converting and resizing images](docs/help/en/convert.md), [Finding duplicates](docs/help/en/duplicates.md).
+
 ## Why another image and video manager?
 
-EyeCanSee does not do heavy photo retouching or catalogues: for that, mature programs like XnView, IrfanView or digiKam remain the better choice. What it does is browse, view, convert, annotate and clean up photos and videos on whatever device they are on, the computer, an external disk, a server or a phone, without a database to build first: you open a folder and the photos are there. It works the same way on Linux and Windows, and it is open source. On Linux it talks to the phone directly over USB, so a folder with hundreds of photos that took minutes through the file manager opens in seconds.
+EyeCanSee does not do heavy photo retouching or catalogues. What it does is browse, view, convert, annotate and clean up photos and videos on whatever device they are on, the computer, an external disk, a server or a phone, without a database to build first: you open a folder and the photos are there. It works the same way on Linux and Windows, and it is open source. On Linux it talks to the phone directly over USB, so a folder with hundreds of photos that took minutes through the file manager opens in seconds.
 
 ## What it does today
 
@@ -286,7 +298,7 @@ The interface is available in English and Italian. To add a language, see [CONTR
 
 ## Privacy
 
-EyeCanSee collects no data. It connects only to GitHub (optional components and, outside the Microsoft Store, the update check), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
+EyeCanSee collects no data. It connects only to GitHub (optional components and, in the copies installed from GitHub, the update check), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
 
 ## Elsewhere
 
