@@ -1944,7 +1944,7 @@ edit-overwrite-trash = **{ $name }** viene sostituito dall'immagine modificata.
     L'originale va **nel cestino**.
 edit-overwrite-folder = **{ $name }** viene sostituito dall'immagine modificata.
 
-    L'originale va nel **Cestino di questa cartella**, da cui si ripristina con **Apri il cestino**.
+    L'originale va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
 edit-over-loss-lossy = Il file nuovo viene **compresso di nuovo** e può perdere un po' di qualità.
 edit-over-loss-8bit = Il file nuovo ha **8 bit per colore**, l'originale di più.
 edit-over-loss-hdr = Il file nuovo ha 16 bit per colore: ciò che nell'originale è **più luminoso del bianco** viene tagliato.
@@ -1986,7 +1986,7 @@ save-confirm-trash = Salvare le modifiche sopra **{ $name }**?
     L'originale va **nel cestino**.
 save-confirm-folder = Salvare le modifiche sopra **{ $name }**?
 
-    L'originale va nel **Cestino di questa cartella**, da cui si ripristina con **Apri il cestino**.
+    L'originale va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
 save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 
     L'originale viene eliminato **definitivamente**.
@@ -2107,7 +2107,7 @@ batch-turn-confirm = { $what ->
     }
 }
 batch-originals-trash = Gli originali vanno **nel cestino**.
-batch-originals-folder = Gli originali vanno nel **Cestino di questa cartella**, da cui si ripristinano con **Apri il cestino**.
+batch-originals-folder = Gli originali vanno nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristinano con **Apri il cestino**.
 batch-originals-permanent = Gli originali vengono eliminati **definitivamente**.
 batch-lossy = I JPEG con i lati multipli di 16 pixel vengono ruotati senza perdere qualità.
     Gli altri JPEG, i WebP, gli AVIF e i GIF vengono compressi di nuovo e possono perdere un po' di qualità.

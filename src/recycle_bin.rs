@@ -341,6 +341,20 @@ mod tests {
         assert_eq!(crate::delete_plan::many_id(&ask.hows).0, "delete-confirm-many-mixed");
     }
 
+    /// #432 (Piero, 11/12): where Save, the editor's Overwrite and the rotations send the
+    /// original with the Recycle Bin turned off (as on a USB stick), the question names the
+    /// hidden folder.
+    #[test]
+    fn originals_kept_say_the_hidden_folder() {
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for id in ["save-confirm-folder", "edit-overwrite-folder", "batch-originals-folder"] {
+                let text = i18n.t_args(id, &[("name", "a.jpg")]);
+                assert!(text.contains("(") && text.contains(".EyeCanSee-trash)"), "{lang} {id}: {text}");
+            }
+        }
+    }
+
     /// What a volume said is kept, not read at each frame; read again after `FRESH`, or
     /// after `forget`.
     #[test]

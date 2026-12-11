@@ -1931,7 +1931,7 @@ edit-overwrite-trash = **{ $name }** is replaced by the edited image.
     The original goes **to the trash**.
 edit-overwrite-folder = **{ $name }** is replaced by the edited image.
 
-    The original goes to **this folder's Trash**, where **Open the trash** restores it.
+    The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
 edit-over-loss-lossy = The new file is **compressed again** and may lose a little quality.
 edit-over-loss-8bit = The new file has **8 bits per colour**, the original more.
 edit-over-loss-hdr = The new file has 16 bits per colour: what is **brighter than white** in the original is cut.
@@ -1973,7 +1973,7 @@ save-confirm-trash = Save the changes over **{ $name }**?
     The original goes **to the trash**.
 save-confirm-folder = Save the changes over **{ $name }**?
 
-    The original goes to **this folder's Trash**, where **Open the trash** restores it.
+    The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
 save-confirm-permanent = Save the changes over **{ $name }**?
 
     The original is deleted **for good**.
@@ -2094,7 +2094,7 @@ batch-turn-confirm = { $what ->
     }
 }
 batch-originals-trash = The originals go **to the trash**.
-batch-originals-folder = The originals go to **this folder's Trash**, where **Open the trash** restores them.
+batch-originals-folder = The originals go to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores them.
 batch-originals-permanent = The originals are deleted **for good**.
 batch-lossy = JPEG files whose sides are multiples of 16 pixels are rotated without losing quality.
     The other JPEG files, WebP, AVIF and GIF are compressed again and may lose a little quality.
