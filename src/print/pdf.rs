@@ -87,7 +87,7 @@ mod tests {
     }
 
     fn picture(w: u32, h: u32) -> Picture {
-        Picture { pixels: RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255])), density: None }
+        Picture { pixels: RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255])), density: None, scaling: crate::settings::PrintScaling::Shrink }
     }
 
     /// One page an image, in their order, each sheet turned like its image: landscape A4 for a

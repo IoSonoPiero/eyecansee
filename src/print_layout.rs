@@ -2,7 +2,8 @@
 //! interface and without the system's print calls, which come with the print windows of Linux
 //! (the print portal) and of Windows. The "simple print": one image a sheet, the sheet turned like
 //! the image, the whole image inside the area the printer can print on, never cut and never
-//! enlarged past its natural size, centred.
+//! enlarged past its natural size, centred. A PDF's pages are scaled as Options > PDF says
+//! (`place_scaled`): at their true size at first, on the paper rather than in that area.
 //!
 //! Lengths in points, 1/72 of an inch, the unit of PDF; the origin is the top left corner of the
 //! sheet, y downwards. On Windows a printer draws from the corner of its printable area instead:
@@ -17,6 +18,7 @@
 #![cfg_attr(windows, allow(dead_code))]
 
 use crate::encode::density::{Density, Unit};
+use crate::settings::PrintScaling;
 
 pub const POINTS_PER_INCH: f64 = 72.0;
 const MM_PER_INCH: f64 = 25.4;
@@ -150,16 +152,36 @@ impl Sheet {
 /// the sheet, then moved just as far as it takes to be inside the printable area, so that with
 /// a wider margin on one side a small image still sits in the middle of the paper. `None` for an
 /// image with no pixels, a density that is not a number above zero or a sheet with no printable
-/// area.
+/// area. A PDF's page goes through `place_scaled`, as Options > PDF says. The program calls
+/// `place_scaled` with `Shrink` for images; this one, and `pages`, keep the tests of the images'
+/// place as they were.
+#[cfg(test)]
 pub fn place(width: u32, height: u32, dpi: f64, sheet: &Sheet) -> Option<Rect> {
+    place_scaled(width, height, dpi, sheet, PrintScaling::Shrink)
+}
+
+/// As `place`, with `scaling` (Options > PDF, Print scaling, as Papers; Piero, 11/12): `Shrink`
+/// is `place`; `Fit` makes it larger too, to the printable area; `None` keeps its natural size,
+/// measured against the paper rather than the printable area (only one larger than the paper is
+/// made smaller, to the paper), centred on the paper even where that crosses the printer's
+/// margins: what falls on them may not come out.
+pub fn place_scaled(width: u32, height: u32, dpi: f64, sheet: &Sheet, scaling: PrintScaling) -> Option<Rect> {
     let area = sheet.area()?;
     if width == 0 || height == 0 || !dpi.is_finite() || dpi <= 0.0 {
         return None;
     }
     let natural = |px: u32| px as f64 / dpi * POINTS_PER_INCH;
     let (w, h) = (natural(width), natural(height));
-    let scale = (area.width / w).min(area.height / h).min(1.0);
+    let fit = |across: f64, down: f64| (across / w).min(down / h);
+    let scale = match scaling {
+        PrintScaling::None => fit(sheet.width, sheet.height).min(1.0),
+        PrintScaling::Shrink => fit(area.width, area.height).min(1.0),
+        PrintScaling::Fit => fit(area.width, area.height),
+    };
     let (w, h) = (w * scale, h * scale);
+    if scaling == PrintScaling::None {
+        return Some(Rect { x: (sheet.width - w) / 2.0, y: (sheet.height - h) / 2.0, width: w, height: h });
+    }
     // The rounding of the scale can leave the image a hair larger than the area: the clamp
     // takes the area's edge first.
     let centre = |sheet_len: f64, len: f64, start: f64, end: f64| {
@@ -190,18 +212,19 @@ pub struct Page {
 
 /// The sheets for `items`, one an image, in their order: each sheet turned like its image (a
 /// square image takes `sheet` as it is). `None` if one of them cannot be placed (see `place`).
+#[cfg(test)]
 pub fn pages(items: &[Item], sheet: &Sheet) -> Option<Vec<Page>> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(i, it)| {
-            let want = orientation(it.width, it.height);
-            let turn = want.is_some() && sheet.orientation().is_some() && want != sheet.orientation();
-            let sheet = if turn { sheet.turned() } else { *sheet };
-            let image = place(it.width, it.height, natural_dpi(it.density.as_ref()), &sheet)?;
-            Some(Page { item: i, sheet, image })
-        })
-        .collect()
+    items.iter().enumerate().map(|(i, it)| page(i, it, sheet, PrintScaling::Shrink)).collect()
+}
+
+/// The sheet of `it`, the `item`-th, turned like it, and its place there with `scaling` (see
+/// `place_scaled`): images always `Shrink`, a PDF's pages as chosen in Options > PDF.
+pub fn page(item: usize, it: &Item, sheet: &Sheet, scaling: PrintScaling) -> Option<Page> {
+    let want = orientation(it.width, it.height);
+    let turn = want.is_some() && sheet.orientation().is_some() && want != sheet.orientation();
+    let sheet = if turn { sheet.turned() } else { *sheet };
+    let image = place_scaled(it.width, it.height, natural_dpi(it.density.as_ref()), &sheet, scaling)?;
+    Some(Page { item, sheet, image })
 }
 
 #[cfg(test)]
@@ -446,5 +469,97 @@ mod tests {
         // One image that cannot be placed: no pages.
         let items = [Item { width: 10, height: 10, density: None }, Item { width: 0, height: 10, density: None }];
         assert_eq!(pages(&items, &s), None);
+    }
+
+    /// A PDF page of `w` × `h` millimetres drawn at 300 dpi, as `print::pdf_pages` gives it.
+    fn pdf_page(w: f64, h: f64) -> (u32, u32, f64) {
+        let px = |v: f64| (v / MM_PER_INCH * 300.0).round() as u32;
+        let (pw, ph) = (px(w), px(h));
+        // The density of the pixels over the page's own size, as `pdf_pages::density`.
+        let dpi = f64::from(pw.max(ph)) / (w.max(h) / MM_PER_INCH);
+        (pw, ph, dpi)
+    }
+
+    /// Scaling the place of `page` on `sheet` takes, from the page's natural size.
+    fn scale_of(page: (u32, u32, f64), sheet: &Sheet, scaling: PrintScaling) -> f64 {
+        let (w, _, dpi) = page;
+        let r = place_scaled(page.0, page.1, dpi, sheet, scaling).unwrap();
+        r.width / (f64::from(w) / dpi * POINTS_PER_INCH)
+    }
+
+    /// An A4 form on A4 paper with 5 mm margins (Piero, 11/12: it came out at 94 %): None prints
+    /// it at its true size, on the whole paper, past the printable area; Shrink as an image, to the
+    /// printable area (200 / 210, about 95 %); Fit the same, to the printable area.
+    #[test]
+    fn an_a4_page_on_a4_paper() {
+        let s = a4();
+        let page = pdf_page(210.0, 297.0);
+        let r = place_scaled(page.0, page.1, page.2, &s, PrintScaling::None).unwrap();
+        assert!((r.width - s.width).abs() < 0.5 && (r.height - s.height).abs() < 0.5, "{r:?}");
+        assert!(r.x.abs() < 0.5 && r.y.abs() < 0.5, "on the paper's corner: {r:?}");
+        assert!(!inside(&r, &s), "past the printer's margins");
+        assert!((scale_of(page, &s, PrintScaling::None) - 1.0).abs() < 1e-3);
+        let shrunk = place_scaled(page.0, page.1, page.2, &s, PrintScaling::Shrink).unwrap();
+        assert!((shrunk.width - s.printable.width).abs() < 1e-6 && inside(&shrunk, &s), "{shrunk:?}");
+        assert!((scale_of(page, &s, PrintScaling::Shrink) - 200.0 / 210.0).abs() < 1e-3);
+        assert_eq!(shrunk, place(page.0, page.1, page.2, &s).unwrap(), "Shrink is the place of an image");
+        let fit = place_scaled(page.0, page.1, page.2, &s, PrintScaling::Fit).unwrap();
+        assert!((fit.width - s.printable.width).abs() < 1e-6 && inside(&fit, &s), "{fit:?}");
+    }
+
+    /// An A5 page on A4 paper: its true size, centred on the paper, with None and Shrink; Fit
+    /// makes it larger, to the printable area.
+    #[test]
+    fn an_a5_page_on_a4_paper() {
+        let s = a4();
+        let page = pdf_page(148.0, 210.0);
+        for scaling in [PrintScaling::None, PrintScaling::Shrink] {
+            let r = place_scaled(page.0, page.1, page.2, &s, scaling).unwrap();
+            assert!((r.width - mm(148.0)).abs() < 0.5 && (r.height - mm(210.0)).abs() < 0.5, "{scaling:?}: {r:?}");
+            assert!((r.x + r.width / 2.0 - s.width / 2.0).abs() < 1e-6);
+            assert!((r.y + r.height / 2.0 - s.height / 2.0).abs() < 1e-6);
+            assert!(inside(&r, &s));
+        }
+        let fit = place_scaled(page.0, page.1, page.2, &s, PrintScaling::Fit).unwrap();
+        assert!(scale_of(page, &s, PrintScaling::Fit) > 1.3, "{fit:?}");
+        assert!((fit.width - s.printable.width).abs() < 1e-6, "as wide as the printable area: {fit:?}");
+        assert!((fit.x + fit.width / 2.0 - s.width / 2.0).abs() < 1e-6);
+        assert!(inside(&fit, &s));
+    }
+
+    /// An A3 page on A4 paper: None makes it smaller, to the paper (about 71 %), centred on it;
+    /// Shrink and Fit to the printable area. On the sheet turned like it, as `page` does.
+    #[test]
+    fn an_a3_page_on_a4_paper() {
+        let s = a4();
+        let page = pdf_page(297.0, 420.0);
+        let r = place_scaled(page.0, page.1, page.2, &s, PrintScaling::None).unwrap();
+        assert!((r.width - s.width).abs() < 0.5, "as wide as the paper: {r:?}");
+        assert!(r.height <= s.height + 1e-6);
+        assert!((r.y + r.height / 2.0 - s.height / 2.0).abs() < 1e-6);
+        for scaling in [PrintScaling::Shrink, PrintScaling::Fit] {
+            let r = place_scaled(page.0, page.1, page.2, &s, scaling).unwrap();
+            assert!((r.width - s.printable.width).abs() < 1e-6 && inside(&r, &s), "{scaling:?}: {r:?}");
+        }
+        // Landscape A3 on the A4 sheet turned like it: as wide as the turned paper.
+        let it = Item { width: page.1, height: page.0, density: Some(Density { unit: Unit::Inch, x: (300, 1), y: (300, 1) }) };
+        let p = page_of(&it, &s, PrintScaling::None);
+        assert_eq!(p.sheet.orientation(), Some(Orientation::Landscape));
+        assert!((p.image.width - p.sheet.width).abs() < 0.5, "{p:?}");
+    }
+
+    fn page_of(it: &Item, s: &Sheet, scaling: PrintScaling) -> Page {
+        page(0, it, s, scaling).unwrap()
+    }
+
+    /// Whatever the scaling, a place cannot be made of what `place` refuses.
+    #[test]
+    fn what_cannot_be_placed_scaled() {
+        let none = Sheet::with_margins(100.0, 100.0, 60.0, 0.0, 60.0, 0.0);
+        for scaling in [PrintScaling::None, PrintScaling::Shrink, PrintScaling::Fit] {
+            assert_eq!(place_scaled(0, 100, 96.0, &a4(), scaling), None);
+            assert_eq!(place_scaled(100, 100, f64::NAN, &a4(), scaling), None);
+            assert_eq!(place_scaled(10, 10, 96.0, &none, scaling), None);
+        }
     }
 }

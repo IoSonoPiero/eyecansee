@@ -11,6 +11,7 @@ use super::sheets::{Counted, Part};
 use super::{Outcome, Picture, text};
 use crate::App;
 use crate::loader::Msg;
+use crate::settings::PrintScaling;
 use crate::source::{File, Store};
 use crate::transform::Turn;
 
@@ -36,6 +37,9 @@ pub(crate) struct Job {
     /// A PDF whose owner forbids printing stays out (Options > PDF, on at first).
     #[cfg(feature = "pdf")]
     respect: bool,
+    /// How the PDFs' pages are scaled on the sheet (Options > PDF, Print scaling).
+    #[cfg(feature = "pdf")]
+    scaling: PrintScaling,
     /// PDFs left out because their owners forbid printing, once counted.
     denied: usize,
     /// The sheets, in their order, once counted.
@@ -47,7 +51,7 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, left_out, no_engine, docs, hidden: None, respect: true, denied: 0, parts: Vec::new() };
+        return Job { paths, turn, frame, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
         Job { paths, turn, frame, left_out, no_engine, denied: 0, parts: Vec::new() }
     }
@@ -120,7 +124,7 @@ impl App {
         let mut job = Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine);
         #[cfg(feature = "pdf")]
         {
-            job.respect = self.settings.pdf_print_rule;
+            (job.respect, job.scaling) = (self.settings.pdf_print_rule, self.settings.pdf_print_scaling);
         }
         Ok(job)
     }
@@ -141,7 +145,7 @@ impl App {
         }
         let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
         let mut job = Job::new(vec![path], Turn::default(), None, 0, 0);
-        (job.docs[0], job.hidden, job.respect) = (doc, hidden, self.settings.pdf_print_rule);
+        (job.docs[0], job.hidden, job.respect, job.scaling) = (doc, hidden, self.settings.pdf_print_rule, self.settings.pdf_print_scaling);
         Ok(job)
     }
 
@@ -342,7 +346,7 @@ fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option
         Part::Image(f) => picture(rt, store, job, listed.get(f).cloned().flatten(), f),
         #[cfg(feature = "pdf")]
         Part::Page(f, page) => match job.docs.get(f)? {
-            Some(Ok(doc)) => super::pdf_pages::page(doc, page, job.hidden.as_deref()),
+            Some(Ok(doc)) => super::pdf_pages::page(doc, page, job.hidden.as_deref(), job.scaling),
             _ => None,
         },
         #[cfg(not(feature = "pdf"))]
@@ -381,7 +385,7 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
     let density = original.density();
     let mut image = original.image;
     job.turn.apply(&mut image);
-    Some(Picture { pixels: image.into_rgba8(), density })
+    Some(Picture { pixels: image.into_rgba8(), density, scaling: PrintScaling::Shrink })
 }
 
 #[cfg(test)]
@@ -396,6 +400,7 @@ mod tests {
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_pdf_prints_its_pages_from_the_viewer_and_the_grid() {
         use super::super::sheets::Part;
+        use crate::settings::PrintScaling;
         use crate::audit_family_1::{Harness, folder, own_folder_with};
         use crate::pdf::fake;
         if own_folder_with("print::app::tests::a_pdf_prints_its_pages_from_the_viewer_and_the_grid", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
@@ -425,6 +430,11 @@ mod tests {
         let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
         let first = super::sheet(&rt, &store, &job, &[None], 0).unwrap();
         assert_eq!(first.pixels.get_pixel(0, 0).0[1], 70, "the hidden layers printed");
+        // Print scaling (Options > PDF): the true size at first, then as chosen.
+        assert_eq!(first.scaling, PrintScaling::None);
+        h.app.settings.pdf_print_scaling = PrintScaling::Fit;
+        let job = h.app.print_job().unwrap().counted();
+        assert_eq!(super::sheet(&rt, &store, &job, &[None], 0).unwrap().scaling, PrintScaling::Fit);
 
         h.app.close_viewer();
         h.frame(Vec::new());
@@ -444,6 +454,8 @@ mod tests {
         let drawn: Vec<bool> = (0..job.parts.len()).map(|i| sheet(i).is_some()).collect();
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
+        // The PDF's pages as chosen in Options > PDF; the images as always.
+        assert_eq!((sheet(0).unwrap().scaling, sheet(1).unwrap().scaling), (PrintScaling::Shrink, PrintScaling::Fit));
     }
 
     /// While the pages of the PDFs chosen are counted (a PDF of a phone or a server is copied
