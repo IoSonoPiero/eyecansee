@@ -9,7 +9,7 @@ Con questo strumento si vede tutta l'immagine, con sopra la cornice del ritaglio
 ## Ruotare
 
 - **Rotazione**: usa il cursore, o scrivi i gradi nel campo accanto, da -180° a 180° a decimi di grado, con una tacca ogni 45°. Vanno bene sia il punto sia la virgola.
-- Trascina la maniglia tonda sopra la cornice (dentro la cornice, se sopra non c'è posto), oppure porta il puntatore appena fuori da un angolo della cornice: diventa una freccia curva, e trascinando l'immagine ruota, come in Photoshop e Lightroom. Il cursore e i gradi seguono mentre trascini; tieni premuto **Maiusc** per girarla a scatti di 15°.
+- Trascina la maniglia tonda sopra la cornice (dentro la cornice, se sopra non c'è posto), oppure porta il puntatore appena fuori da un angolo della cornice: diventa una freccia curva, e trascinando l'immagine ruota. Il cursore e i gradi seguono mentre trascini; tieni premuto **Maiusc** per girarla a scatti di 15°.
 - Tieni premuto Maiusc e gira la rotellina sopra l'immagine: 0,1° per scatto. Comodo per allineare l'orizzonte alle linee dei terzi.
 - **Torna a 0°** rimette l'angolo a zero.
 - ![Ruota di 90° in senso antiorario](icon://rotate-ccw-square) e ![Ruota di 90° in senso orario](icon://rotate-cw-square) nella colonna degli strumenti (**Ctrl + Maiusc + R**, **Ctrl + R**) ruotano l'immagine di un quarto di giro, insieme a ciò che ci è disegnato sopra e al ritaglio.
