@@ -108,7 +108,8 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: &str, r: 
     }
     let links = transfer::links_to_say(r, p).unwrap_or_default();
     let (names, left, failed) = (p.refused.lock().unwrap(), p.left.lock().unwrap(), p.failed.lock().unwrap());
-    let kept = p.not_replaced.lock().unwrap();
+    // A No in Windows' own question (a file too big for the Recycle Bin, #432): only cancelled.
+    let kept: Vec<_> = p.not_replaced.lock().unwrap().iter().filter(|(_, _, (_, detail))| !crate::fault::cancelled(detail)).cloned().collect();
     if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() {
         return None;
     }
@@ -263,6 +264,21 @@ mod tests {
             assert!(n.warning && text.contains(heading) && text.contains("- b/x.jpg: Permission denied"), "{text}");
             assert!(n.copy.unwrap().contains("b/x.jpg: \"x.jpg\""), "the whole sentence in Copy");
         }
+    }
+
+    /// #432: a file there that the paste did not replace because the user said No to Windows'
+    /// question (too big for the Recycle Bin): only cancelled, not said with the raw error of the
+    /// `trash` crate; with nothing else to say, no message.
+    #[test]
+    fn file_kept_by_a_no_in_windows_unsaid() {
+        let raw = format!("x.jpg\u{1}{}", r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\b\\x.jpg: the operation was cancelled (0x80270000)" }"#);
+        let p = crate::transfer::Progress::default();
+        p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, raw)));
+        assert!(super::transfer_notice(&crate::i18n::I18n::new("en"), false, "/b/", &Ok(()), &p).is_none());
+        // With another file not replaced, only that one is said.
+        p.not_replaced.lock().unwrap().push(("a/y.jpg".into(), "b/y.jpg".into(), (crate::fault::REPLACED_TRASH, "y.jpg\u{1}Permission denied".into())));
+        let text = plain(&super::transfer_notice(&crate::i18n::I18n::new("en"), false, "/b/", &Ok(()), &p).unwrap().text);
+        assert!(text.contains("1 file not replaced:") && text.contains("b/y.jpg") && !text.contains("x.jpg"), "{text}");
     }
 
     /// The end of a copy that left links to folders out (#183; L17 of 2026-11-21: it was the copy

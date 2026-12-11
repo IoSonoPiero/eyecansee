@@ -198,6 +198,9 @@ pub enum Why {
     InTrash,
     /// A file replaced, no longer in the trash as it went there (removed, or put back).
     Gone,
+    /// The copy's deletion cancelled in Windows' own question (No on a file too big for the
+    /// Recycle Bin, #432): the copy stays, nothing said.
+    Cancelled,
 }
 
 /// How an undo went: items done, those left as they were (the path shown and why), and, when
@@ -248,10 +251,7 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
                     report.left.push((a.place().to_path_buf(), why));
                 }
             }
-            Err(Some(why)) => {
-                report.left.push((if why == Why::Taken { e.from.clone() } else { e.to.clone() }, why));
-                report.left.extend(e.replaced.as_ref().map(|a| (a.place().to_path_buf(), Why::InTrash)));
-            }
+            Err(Some(why)) => left(&mut report, &e, why),
             // Cancel in the middle of a file copied back: the item stays where it was put.
             Err(None) => {
                 report.rest = std::iter::once(e).chain(items).chain(dirs).collect();
@@ -271,6 +271,25 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
     report
 }
 
+/// The item `e` left as it was, and the file it replaced left in the trash, said in the report
+/// with `why`; nothing when only cancelled (#432).
+fn left(report: &mut Report, e: &Entry, why: Why) {
+    if why == Why::Cancelled {
+        return;
+    }
+    report.left.push((if why == Why::Taken { e.from.clone() } else { e.to.clone() }, why));
+    report.left.extend(e.replaced.as_ref().map(|a| (a.place().to_path_buf(), Why::InTrash)));
+}
+
+/// Why a copy could not go to the trash: the error of the disk, or only cancelled in Windows'
+/// own question (No on a file too big for the Recycle Bin, #432).
+fn trash_failed((id, detail): crate::source::Error) -> Why {
+    match crate::fault::cancelled(&detail) {
+        true => Why::Cancelled,
+        false => Why::Failed(if detail.is_empty() { id.to_string() } else { detail }),
+    }
+}
+
 /// The item as stamped: still there, not changed.
 fn unchanged(e: &Entry) -> bool {
     e.stamp.is_some() && stamp(&e.to) == e.stamp
@@ -282,7 +301,7 @@ async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), 
         return Err(Some(Why::Changed));
     }
     let how = how.unwrap_or_else(|| to.deletion(&e.to_path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Keep));
-    to.delete(&e.to_path, how).await.map_err(|(id, detail)| Some(Why::Failed(if detail.is_empty() { id.to_string() } else { detail })))
+    to.delete(&e.to_path, how).await.map_err(|e| Some(trash_failed(e)))
 }
 
 /// A moved item back to its place, under its own name, never over another item: a rename, or on
@@ -387,6 +406,20 @@ mod tests {
     use crate::replaced::Replaced;
     use crate::source::TRASH_DIR;
     use std::collections::HashMap;
+
+    /// #432: undoing a copy whose deletion Windows asked about (a file too big for the Recycle
+    /// Bin) and the user said No: only cancelled, the copy stays, nothing in the report (it said
+    /// the raw error of the `trash` crate); another error as before.
+    #[test]
+    fn copy_kept_by_a_no_in_windows_unsaid() {
+        let raw = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\b\\x.jpg: the operation was cancelled (0x80270000)" }"#;
+        let e = Entry { from: "/a/x.jpg".into(), to: "/b/x.jpg".into(), to_path: "b/x.jpg".into(), from_path: "a/x.jpg".into(), stamp: None, replaced: None };
+        let mut report = Report::default();
+        left(&mut report, &e, trash_failed(("error-detail", raw.to_string())));
+        assert!(report.left.is_empty(), "{:?}", report.left);
+        left(&mut report, &e, trash_failed(("error-detail", "Permission denied".to_string())));
+        assert_eq!(report.left, [(PathBuf::from("/b/x.jpg"), Why::Failed("Permission denied".into()))]);
+    }
 
     fn store(dir: &Path) -> Store {
         Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap())
