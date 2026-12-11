@@ -407,6 +407,9 @@ pub(crate) fn config_path(name: &str) -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::home_dir().map(|h| h.join(".config")))
     };
+    // The tests: a folder of their own, never the user's settings (`test_folders`).
+    #[cfg(test)]
+    let base = crate::test_folders::own("config").or(base);
     Some(base?.join(crate::test_copy::NAME).join(name))
 }
 

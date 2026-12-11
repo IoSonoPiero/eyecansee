@@ -202,6 +202,9 @@ pub fn dir() -> Option<PathBuf> {
         Some(id) => std::env::home_dir().map(|h| h.join(".var/app").join(id).join("data")),
         None => std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::home_dir().map(|h| h.join(".local/share"))),
     };
+    // The tests: a folder of their own, never the user's add-ons (`test_folders`).
+    #[cfg(test)]
+    let base = crate::test_folders::own("data").or(base);
     Some(base?.join(crate::test_copy::NAME).join(folder_name(cfg!(windows) && crate::update::packaged())))
 }
 

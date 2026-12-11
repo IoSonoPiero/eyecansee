@@ -483,7 +483,7 @@ mod tests {
         let run = |how: &str, var: Option<&Path>| {
             let mut c = std::process::Command::new(std::env::current_exe().unwrap());
             c.args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"]).env(SWITCH_CHILD, how);
-            c.env("XDG_CONFIG_HOME", &config).env("XDG_DATA_HOME", &data).env("APPDATA", &config).env("LOCALAPPDATA", &data).env_remove("FLATPAK_ID");
+            c.env("XDG_CONFIG_HOME", &config).env("XDG_DATA_HOME", &data).env("APPDATA", &config).env("LOCALAPPDATA", &data).env(crate::test_folders::FROM_ENV, "1").env_remove("FLATPAK_ID");
             match var {
                 Some(v) => c.env("EYECANSEE_LOG", v),
                 None => c.env_remove("EYECANSEE_LOG"),
