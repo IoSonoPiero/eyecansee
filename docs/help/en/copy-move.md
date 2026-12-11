@@ -62,7 +62,7 @@ If an item with the same name is already in the destination, EyeCanSee asks what
 - **Keep both**: the new one becomes "name (2)".
 - **Cancel**: nothing is pasted.
 
-On Windows, on FAT and exFAT disks, on phones and on an SFTP server that ignores capitals, a name that differs only in capitals ("IMG_001.JPG" and "img_001.jpg") is the same name, and EyeCanSee asks; **Replace** keeps the name already there. Elsewhere the two are different names, but **Keep both** never gives a name that differs only in capitals from one already there.
+On Windows, on FAT and exFAT disks, on phones, on an SFTP server that ignores capitals and on an FTP server that ignores them or cannot say, a name that differs only in capitals ("IMG_001.JPG" and "img_001.jpg") is the same name, and EyeCanSee asks; **Replace** keeps the name already there. Elsewhere the two are different names, but **Keep both** never gives a name that differs only in capitals from one already there.
 
 With several such items, tick **Do the same for all the other names already there** to answer once.
 

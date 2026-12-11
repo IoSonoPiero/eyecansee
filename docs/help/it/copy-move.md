@@ -62,7 +62,7 @@ Se nella destinazione c'è già un elemento con lo stesso nome, EyeCanSee chiede
 - **Tieni entrambi**: quello nuovo diventa "nome (2)".
 - **Annulla**: non viene incollato niente.
 
-Su Windows, sui dischi FAT ed exFAT, sui telefoni e su un server SFTP che non distingue le maiuscole, un nome che differisce solo per le maiuscole ("IMG_001.JPG" e "img_001.jpg") è lo stesso nome, ed EyeCanSee chiede; **Sostituisci** tiene il nome che c'è già. Altrove i due sono nomi diversi, ma **Tieni entrambi** non dà mai un nome che differisce solo per le maiuscole da uno che c'è già.
+Su Windows, sui dischi FAT ed exFAT, sui telefoni, su un server SFTP che non distingue le maiuscole e su un server FTP che non le distingue o non sa dirlo, un nome che differisce solo per le maiuscole ("IMG_001.JPG" e "img_001.jpg") è lo stesso nome, ed EyeCanSee chiede; **Sostituisci** tiene il nome che c'è già. Altrove i due sono nomi diversi, ma **Tieni entrambi** non dà mai un nome che differisce solo per le maiuscole da uno che c'è già.
 
 Con più elementi in questa situazione, spunta **Fai lo stesso per tutti gli altri nomi già presenti** per rispondere una volta sola.
 

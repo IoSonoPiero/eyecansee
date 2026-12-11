@@ -37,8 +37,11 @@
 //!   the server answers no new one any more, as a server gone. `/refuse-to/`, `/hush-to/`,
 //!   `/stuck-to/` and `/down-to/` hold other files with those names (`ELSE`).
 //!
+//! - `/caps/` (`img_001.jpg` and the folder `Album`) and `/caps-dirs/` (the folder `Album` only),
+//!   as a server that does not tell capitals apart (#433): a name there is found with other
+//!   capitals too, as Windows finds it (`CAPS`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
-//!   implemented";
+//!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
@@ -195,7 +198,17 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("down", "a.jpg", Kind::File(PHOTO)),
     ("", "down-to", Kind::Dir),
     ("down-to", "a.jpg", Kind::File(ELSE)),
+    ("", "caps", Kind::Dir),
+    ("caps", "img_001.jpg", Kind::File(PHOTO)),
+    ("caps", "Album", Kind::Dir),
+    ("", "caps-dirs", Kind::Dir),
+    ("caps-dirs", "Album", Kind::Dir),
+    ("", "nosize", Kind::Dir),
+    ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
+
+/// The folders whose names are found with other capitals too (#433).
+const CAPS: &[&str] = &["caps", "caps-dirs"];
 
 /// What the rename of an original put aside meets in the folders of MNT (`fault`).
 enum Fault {
@@ -241,6 +254,8 @@ pub struct Seen {
     /// RETR of the files of `disk`, and their bytes sent.
     pub retrs: AtomicUsize,
     pub sent: std::sync::atomic::AtomicU64,
+    /// Every SIZE and CWD, with its path, in order.
+    pub asked: Mutex<Vec<String>>,
 }
 
 impl Seen {
@@ -257,7 +272,7 @@ impl Seen {
     /// What is at `name` of the real folder `dir`, unless deleted or renamed away: its kind and
     /// which item of `ITEMS` it is.
     fn found(&self, dir: &str, name: &str) -> Option<(&'static Kind, Key)> {
-        let key = (dir.to_string(), name.to_string());
+        let key = (dir.to_string(), self.as_there(dir, name));
         let original = {
             let moved = self.moved.lock().unwrap();
             match moved.get(&key) {
@@ -271,6 +286,16 @@ impl Seen {
         }
         let kind = ITEMS.iter().find(|(d, n, _)| *d == original.0 && *n == original.1).map(|(_, _, k)| k)?;
         Some((kind, original))
+    }
+
+    /// `name` as the real folder `dir` has it: in `CAPS` the name there with other capitals.
+    fn as_there(&self, dir: &str, name: &str) -> String {
+        if !CAPS.contains(&dir) {
+            return name.to_string();
+        }
+        let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
+        let mut there = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(moved);
+        there.find(|n| n.eq_ignore_ascii_case(name)).unwrap_or_else(|| name.to_string())
     }
 
     /// The item `name` of the real folder `dir`, unless deleted or renamed away.
@@ -648,6 +673,9 @@ fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     for line in BufReader::new(control).lines() {
         let line = line?;
         let (command, path) = line.split_once(' ').unwrap_or((&line, ""));
+        if ["SIZE", "CWD"].contains(&command.to_ascii_uppercase().as_str()) {
+            seen.asked.lock().unwrap().push(format!("{} {path}", command.to_ascii_uppercase()));
+        }
         if paced(command, path, &mut rest, &mut data, &mut say, seen)? {
             continue;
         }
