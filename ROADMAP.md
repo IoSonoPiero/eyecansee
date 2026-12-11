@@ -47,6 +47,8 @@ Decided, not started yet. The order of the list means nothing.
 - Viewer: of an AVIF sequence only the first frame is shown; animated GIF, WebP and APNG images play ([#131](https://github.com/IoSonoPiero/eyecansee/issues/131)).
 - Camera RAW: Sigma X3F files do not open, Sony SRF files open with a cyan cast, Phase One P40+ files show only their preview outside the Fedora package ([#7](https://github.com/IoSonoPiero/eyecansee/issues/7)).
 - A photo saved from a 10-bit or HDR HEIC (such as an iPhone HDR photo) becomes an 8-bit photo without HDR and loses the auxiliary images, such as the HDR gain map and the depth map ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
+- Trash folders (phones, servers, and USB sticks and network drives on Windows): a file deleted in the few seconds while an emptied trash folder is being removed can go with it. Corrected on main, for the next release ([#391](https://github.com/IoSonoPiero/eyecansee/issues/391)).
+- FTP: on servers that list a link to a folder as a real folder, deleting a folder for good (emptying a trash, deleting without the trash, the end of a move) can also delete the files the link leads to, if the server refuses a second listing. Corrected on main, for the next release ([#392](https://github.com/IoSonoPiero/eyecansee/issues/392)).
 
 ## Not planned
 
