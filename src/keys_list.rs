@@ -268,7 +268,7 @@ fn group_title(id: &str) -> Option<&'static str> {
         "hint-edit-tools" => "keys-group-tools",
         "hint-edit-view" => "keys-group-view",
         "hint-edit-changes" => "keys-group-changes",
-        "hint-edit-file" => "keys-group-files",
+        "hint-edit-file" => "keys-group-file",
         "hint-dup-copies" => "keys-group-copies",
         "hint-dup-other" => "keys-group-other",
         _ if id.starts_with("hint-edit-") => "keys-group-now",

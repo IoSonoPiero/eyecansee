@@ -106,7 +106,7 @@ Good to know:
 
 ## Keys
 
-The **Keys** button in the status bar lists the keys and mouse moves of the editor in groups with a title, in two columns: under **Now** those of the tool in use, then those of every tool (**Tools**, **View**, **Edits**, **Files**). Point at it to see the list, or click it to keep the list open.
+The **Keys** button in the status bar lists the keys and mouse moves of the editor in groups with a title, in two columns: under **Now** those of the tool in use, then those of every tool (**Tools**, **View**, **Edits**, **File**). Point at it to see the list, or click it to keep the list open.
 
 - ![Copy](icon://copy) **Copy** (or **Ctrl + C** with no object selected) puts the whole result, at full size, on the clipboard, to paste in another program. With Area it copies only the chosen area. With an object selected, **Ctrl + C** copies the object (see above).
 - **Ctrl + D** duplicates the selected object.
