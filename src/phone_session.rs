@@ -76,7 +76,11 @@ impl App {
         phone.forget_session();
         let new = crate::mtp::Phone::shared(phone.serial());
         log!("phone {}: disconnected, the open folder read again with a new session", phone.serial());
-        self.loader = Some(loader.with_store(Store::Mtp(new)));
+        let new = Store::Mtp(new);
+        if let Some(place) = new.place(&dir) {
+            crate::place_watch::renewed(place);
+        }
+        self.loader = Some(loader.with_store(new));
         // A reading of the old session still on its way would hold the new one back.
         self.listing_pending.remove(&dir);
         self.refresh();
@@ -287,5 +291,27 @@ mod tests {
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
         assert_eq!(h.app.viewing, None, "the viewer still open");
         assert!(!h.app.listings.contains_key(&dir) && !h.app.files().iter().any(|f| f.path.starts_with(&dir)), "the phone's folder still held");
+    }
+
+    /// #40 (Piero, 11/12): the new session finds no phone (WPD with the phone's interface off, or
+    /// the phone switched off): "no device" counts as no answer once the session was changed, so
+    /// the home folder opens with the message of the rule of 10/12 and the viewer closes; the
+    /// reading again every 2 s ("the device was not found") no longer keeps the folder.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_new_session_that_finds_no_phone_goes_home() {
+        use crate::place_watch::tests::{at_home, said_unreached};
+        use crate::place_watch::{GIVE_UP, Held, hold};
+        if own_folder("phone_session::tests::a_new_session_that_finds_no_phone_goes_home") {
+            return;
+        }
+        // The new session is not held: its phone (a serial no device has) is not found.
+        let (mut h, _, dir, _new, [old, _]) = broken_phone("phone-none", "TESTPHONE0047");
+        let _old = hold(std::path::Path::new(&old), Held::Disconnected);
+        (h.app.viewing, h.app.selected) = (Some(1), 1);
+        h.until_within(GIVE_UP.as_secs() + 5, at_home, "back home");
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert_eq!(h.app.viewing, None, "the viewer still open");
+        assert!(!h.app.listings.contains_key(&dir), "the phone's folder still held");
     }
 }
