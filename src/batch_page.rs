@@ -245,8 +245,9 @@ impl Form {
     }
 
     /// Why Convert cannot start yet (Fluent id), if it cannot; `windows`: the folder open, where a
-    /// subfolder goes, is a folder of Windows (`source::windows_folder`).
-    fn why_not(&self, windows: bool) -> Option<&'static str> {
+    /// subfolder goes, is a folder of Windows (`source::windows_folder`); `folds`: it takes a name
+    /// with other capitals for the same item (`name_case::Folds`), for the name of the trash.
+    fn why_not(&self, (windows, folds): (bool, bool)) -> Option<&'static str> {
         let name = self.sub_name.trim();
         let media = match self.audio {
             // Not known yet (#398): looked for in the background, the button waits.
@@ -260,8 +261,9 @@ impl Form {
             media
         } else if self.place == Place::Sub && (name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\'])) {
             Some("batch-bad-folder")
-        } else if self.place == Place::Sub && !source::typed_name_fits(windows, name) {
-            // A name only Windows refuses: the sentence above would say it has a "/" or a "\".
+        } else if self.place == Place::Sub && crate::file_dialogs::name_problem_id(windows, folds, name, false).is_some() {
+            // A name only Windows refuses, or the trash's (#435): the sentence above would say it
+            // has a "/" or a "\".
             Some("rename-bad")
         } else if self.place == Place::Other && self.other.trim().is_empty() {
             Some("batch-no-dest")
@@ -496,6 +498,9 @@ impl App {
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
         let (places, rt) = (self.pick_places(), self.rt.handle().clone());
         let windows = self.loader.as_ref().is_some_and(|l| source::windows_folder(cfg!(windows), &l.store()));
+        // The subfolder goes into the images' folder: whether it tells capitals apart (#435).
+        self.ask_folds(ctx, &w.dir, false);
+        let names = (windows, self.names.folds.of(&self.base, &w.dir));
         let (mut answer, mut picked) = (None, None);
         let shown = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(680.0);
@@ -506,7 +511,7 @@ impl App {
             crate::theme::title(ui, title);
             ui.add_space(6.0);
             notice_text(ui, &intro);
-            answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n, windows);
+            answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n, names);
         });
         if self.heic_needs_ffmpeg(before, form.format) {
             form.format = before;
@@ -525,7 +530,7 @@ impl App {
             let start = if form.other.trim().is_empty() { self.display(&w.dir) } else { form.other.trim().to_string() };
             form.picker = Some(Picker::open(&start, &rt, ctx));
         }
-        let ready = form.why_not(windows).is_none();
+        let ready = form.why_not(names).is_none();
         // With a control focused Esc reaches the window, not `keys` (#311).
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)).then_some(false);
         let answer = answer.or(keys).or(esc).filter(|&yes| !yes || ready);
@@ -692,6 +697,46 @@ pub(crate) fn running(dir: &str, paths: Vec<String>) -> (Window, Arc<Progress>) 
 mod tests {
     use super::*;
 
+    /// Piero 11/12 (#435): the subfolder typed may not be `.EyeCanSee-trash`, the name of
+    /// EyeCanSee's trash folder: the files converted went into the folder's trash, and emptying it
+    /// lost them. Not a valid name, Convert off and Enter does nothing; with other capitals where
+    /// the folder takes them for the same name, not where it tells them apart.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_trash_name_is_not_a_subfolder() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::trash::TRASH_DIR;
+        if own_folder("batch_page::tests::the_trash_name_is_not_a_subfolder") {
+            return;
+        }
+        let dir = folder("batch-trash-name", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        let (base, here, a) = (h.app.base.clone(), h.app.dir.clone(), h.app.files()[0].path.clone());
+        // The answer of the place given before the window asks it.
+        h.app.names.folds.set(&base, &here, true);
+        h.app.open_batch(Some(a));
+        h.frame(Vec::new());
+        let bad = h.app.i18n.t("rename-bad");
+        let said = |h: &mut Harness, name: &str| {
+            h.app.batch_form.as_mut().unwrap().sub_name = name.into();
+            h.frame(Vec::new());
+            h.visible(&bad)
+        };
+        for name in [TRASH_DIR, ".eyecansee-trash", ".EYECANSEE-TRASH"] {
+            assert!(said(&mut h, name), "{name:?}, capitals for one name");
+        }
+        h.app.names.folds.set(&base, &here, false);
+        assert!(said(&mut h, TRASH_DIR), "the very name, capitals told apart");
+        assert!(!said(&mut h, ".eyecansee-trash"), "other capitals, told apart");
+        assert!(!said(&mut h, "converted"), "a name that goes");
+        said(&mut h, TRASH_DIR);
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert!(h.app.batch.as_ref().is_some_and(|w| w.progress.is_none()) && h.app.batch_form.is_some(), "Enter started Convert");
+        assert!(!dir.join(TRASH_DIR).exists(), "the trash folder made");
+    }
+
     /// Q9 (audit 27/11, DS6): the subfolder typed, in a folder of Windows, is also a name Windows
     /// can write, refused with the sentence of a name that is not valid; elsewhere as before.
     #[test]
@@ -699,44 +744,51 @@ mod tests {
         let mut f = Form::new("converted".into());
         for bad in ["a:b", "NUL", "name.", "x|y"] {
             f.sub_name = bad.into();
-            assert_eq!(f.why_not(true), Some("rename-bad"), "{bad:?}");
-            assert_eq!(f.why_not(false), None, "{bad:?}");
+            assert_eq!(f.why_not((true, true)), Some("rename-bad"), "{bad:?}");
+            assert_eq!(f.why_not((false, true)), None, "{bad:?}");
         }
         f.sub_name = "a/b".into();
-        assert_eq!(f.why_not(true), Some("batch-bad-folder"));
+        assert_eq!(f.why_not((true, true)), Some("batch-bad-folder"));
         f.sub_name = "Beach 12.30".into();
-        assert_eq!(f.why_not(true), None);
+        assert_eq!(f.why_not((true, true)), None);
+        // #435: the trash's name, with other capitals only where they count for one name.
+        for windows in [true, false] {
+            f.sub_name = crate::trash::TRASH_DIR.into();
+            assert_eq!((f.why_not((windows, true)), f.why_not((windows, false))), (Some("rename-bad"), Some("rename-bad")));
+            f.sub_name = ".eyecansee-trash".into();
+            assert_eq!((f.why_not((windows, true)), f.why_not((windows, false))), (Some("rename-bad"), None));
+        }
         // Only the subfolder is a name typed here.
         (f.sub_name, f.place) = ("a:b".into(), Place::Next);
-        assert_eq!(f.why_not(true), None);
+        assert_eq!(f.why_not((true, true)), None);
     }
 
     #[test]
     fn form_checks() {
         let mut f = Form::new("converted".into());
-        assert_eq!(f.why_not(false), None);
+        assert_eq!(f.why_not((false, true)), None);
         f.format = None;
-        assert_eq!(f.why_not(false), Some("batch-nothing"));
+        assert_eq!(f.why_not((false, true)), Some("batch-nothing"));
         f.size = 1;
-        assert_eq!(f.why_not(false), None);
+        assert_eq!(f.why_not((false, true)), None);
         assert_eq!(f.job().size, Size::Percent(50));
         f.size = 7;
         assert_eq!(f.job().size, Size::Crop(1920, 1080));
         for bad in ["", "  ", "a/b", "..", "a\\b"] {
             f.sub_name = bad.into();
-            assert_eq!(f.why_not(false), Some("batch-bad-folder"), "{bad:?}");
+            assert_eq!(f.why_not((false, true)), Some("batch-bad-folder"), "{bad:?}");
         }
         f.place = Place::Next;
-        assert_eq!(f.why_not(false), None);
+        assert_eq!(f.why_not((false, true)), None);
         f.place = Place::Other;
-        assert_eq!(f.why_not(false), Some("batch-no-dest"));
+        assert_eq!(f.why_not((false, true)), Some("batch-no-dest"));
         f.other = "/tmp".into();
-        assert_eq!(f.why_not(false), None);
+        assert_eq!(f.why_not((false, true)), None);
         // Only turned: something to do. Flips first, then the turn.
         f.size = 0;
         f.quarter = 1;
         f.flip_h = true;
-        assert_eq!(f.why_not(false), None);
+        assert_eq!(f.why_not((false, true)), None);
         assert_eq!(f.job().turn, Turn::default().then(Op::FlipH).then(Op::Cw));
     }
 
@@ -798,9 +850,9 @@ mod tests {
         f.files(&["/a/song.flac".into(), "/a/p.jpg".into()], false);
         assert!(f.audios && f.images && !f.videos);
         f.open_on(Part::Convert);
-        assert_eq!((f.job().sound, f.why_not(false)), (None, Some("batch-sound-not-ready")));
+        assert_eq!((f.job().sound, f.why_not((false, true))), (None, Some("batch-sound-not-ready")));
         f.sound.ready = true;
-        assert_eq!((f.job().sound, f.why_not(false)), (Some(Sound { format: 0, quality: Quality::Medium }), None));
+        assert_eq!((f.job().sound, f.why_not((false, true))), (Some(Sound { format: 0, quality: Quality::Medium }), None));
         f.files(&["/a/song.flac".into()], false);
         assert!(!f.images && !f.videos && f.videos_only());
         // Exported drawings are never audio files.
@@ -849,9 +901,9 @@ mod tests {
         assert!(!f.images && f.videos_only() && f.place == Place::Sub);
         f.files(&["/a/Sunset.jpg".into()], false);
         f.open_on(Part::Convert);
-        assert_eq!((f.format, f.job().size, f.why_not(false)), (Some(Format::Png), Size::Same, None));
+        assert_eq!((f.format, f.job().size, f.why_not((false, true))), (Some(Format::Png), Size::Same, None));
         f.format = None;
-        assert_eq!(f.why_not(false), Some("batch-nothing"));
+        assert_eq!(f.why_not((false, true)), Some("batch-nothing"));
         f.format = Some(Format::Webp);
         // The sound of the videos: next to them; Convert… still in its own place after.
         f.open_on(Part::Audio);

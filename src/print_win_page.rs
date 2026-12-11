@@ -5,6 +5,7 @@
 //! Linux too, for its tests.
 
 use crate::print_layout::{POINTS_PER_INCH, Rect, Sheet};
+use crate::settings::PrintScaling;
 
 /// What the printer's device context says of the sheet (`GetDeviceCaps`), in the printer's
 /// pixels: the paper, the corner of the area it prints on, that area, the pixels per inch across
@@ -55,6 +56,25 @@ pub fn target(r: &Rect, c: &Caps) -> Target {
     };
     let (x, width) = span(r.x, r.width, c.dpi_x, c.offset_x, c.printable_width);
     let (y, height) = span(r.y, r.height, c.dpi_y, c.offset_y, c.printable_height);
+    Target { x, y, width, height }
+}
+
+/// `r` with `scaling` (`print_layout::place_scaled`): a page at its true size (`None`) can cross
+/// the printable area, and is drawn where it is, from before the area's corner and past its far
+/// edge (the printer leaves out what falls on its margins), rather than squeezed into it as
+/// `target` would; the others stay inside, as with `target`.
+pub fn target_scaled(r: &Rect, c: &Caps, scaling: PrintScaling) -> Target {
+    if scaling != PrintScaling::None {
+        return target(r, c);
+    }
+    let span = |start: f64, len: f64, dpi: i32, offset: i32| {
+        let px = |pt: f64| (pt * dpi as f64 / POINTS_PER_INCH).round() as i64 - offset as i64;
+        let a = px(start).clamp(i32::MIN as i64, i32::MAX as i64);
+        let len = (px(start + len) - a).clamp(1, i32::MAX as i64);
+        (a as i32, len as i32)
+    };
+    let (x, width) = span(r.x, r.width, c.dpi_x, c.offset_x);
+    let (y, height) = span(r.y, r.height, c.dpi_y, c.offset_y);
     Target { x, y, width, height }
 }
 
@@ -171,6 +191,27 @@ mod tests {
         let tiny = Rect { x: 100.0, y: 100.0, width: 0.01, height: 0.01 };
         let t = target(&tiny, &c);
         assert_eq!((t.width, t.height), (1, 1));
+    }
+
+    /// An A4 PDF page at its true size (Print scaling None) on A4 paper: drawn on the whole paper,
+    /// from before the corner of the printable area, as large as the paper; the printer leaves out
+    /// what falls on its margins. With Shrink and Fit it stays inside, as an image.
+    #[test]
+    fn print_win_target_of_a_page_at_its_true_size() {
+        use crate::print_layout::place_scaled;
+        let c = a4_600();
+        let s = sheet(&c).unwrap();
+        // 2480 × 3508 pixels at 300 dpi: an A4 page drawn by the PDF engine.
+        let r = place_scaled(2480, 3508, 300.0, &s, PrintScaling::None).unwrap();
+        let t = target_scaled(&r, &c, PrintScaling::None);
+        assert!((t.x + 95).abs() <= 1 && (t.y + 95).abs() <= 1, "{t:?}");
+        assert!((t.width - 4960).abs() <= 2 && (t.height - 7016).abs() <= 2, "{t:?}");
+        for scaling in [PrintScaling::Shrink, PrintScaling::Fit] {
+            let r = place_scaled(2480, 3508, 300.0, &s, scaling).unwrap();
+            let t = target_scaled(&r, &c, scaling);
+            assert_eq!(t, target(&r, &c), "{scaling:?}");
+            assert_eq!((t.x, t.width), (0, 4770));
+        }
     }
 
     #[test]

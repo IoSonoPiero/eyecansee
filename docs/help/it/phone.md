@@ -66,7 +66,7 @@ Una copia dentro una memoria del telefono (da una cartella della memoria interna
 
 ## Da sapere
 
-- Se stacchi il telefono mentre sei in una sua cartella, si apre la cartella home e la barra dice che il telefono non si raggiunge (vedi [Dischi e chiavette](devices.md)). Se la connessione al telefono si interrompe mentre resta collegato, EyeCanSee si ricollega e rilegge la cartella da solo; se non riesce nemmeno così, si apre la cartella home allo stesso modo.
+- Se stacchi il telefono mentre sei in una sua cartella, si apre la cartella home e la barra dice che il telefono non si raggiunge (vedi [Dischi e chiavette](devices.md)). Se la connessione al telefono si interrompe mentre resta collegato, EyeCanSee se ne accorge in pochi secondi quando la sua finestra è in primo piano, si ricollega e rilegge la cartella da solo; se non riesce nemmeno così, si apre la cartella home allo stesso modo.
 - Eliminare su un telefono sposta il file in una cartella nascosta `.EyeCanSee-trash` accanto al file, a meno che tu non abbia scelto altro nelle opzioni (vedi [Eliminare e cestino](delete.md)).
 - Un telefono accetta nomi di file lunghi al massimo 254 caratteri (un'emoji conta per due): un nome più lungo viene rifiutato, e non viene copiato niente.
 - Su un telefono i video ricevono la miniatura dopo le foto, perché per farla un video spesso va letto tutto.

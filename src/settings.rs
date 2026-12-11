@@ -38,6 +38,9 @@ pub struct Settings {
     pub pdf_print_rule: bool,
     /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
     pub pdf_copy_rule: bool,
+    /// How a PDF's pages are scaled on the sheet when printed (Options > PDF, Print scaling, as
+    /// Papers): at their true size at first. Images are not concerned (`print_layout::place`).
+    pub pdf_print_scaling: PrintScaling,
     /// Largest zoom in the viewer, in percent of the image's pixels.
     pub max_zoom: u32,
     /// Pictures shown smaller than 100% are filtered (`mipmap`, `smooth_gpu`, #151); off: the
@@ -297,6 +300,21 @@ impl SpaceUnit {
 }
 
 /// How the window opens: one choice at a time.
+/// How a PDF's pages are scaled on the sheet when printed (`Settings::pdf_print_scaling`; Piero,
+/// 11/12, after an A4 form came out at 94 %): the three choices of Papers.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintScaling {
+    /// The page at its true size, on the paper rather than on the printable area: only a page
+    /// larger than the paper is made smaller, to the paper.
+    #[default]
+    None,
+    /// Only a page that goes past the printable area is made smaller, to fit it (as images are).
+    Shrink,
+    /// Every page made larger or smaller to the size of the printable area.
+    Fit,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowStart {
@@ -323,6 +341,7 @@ impl Default for Settings {
             pdf_strip: true,
             pdf_print_rule: true,
             pdf_copy_rule: true,
+            pdf_print_scaling: PrintScaling::None,
             // As GNOME's image viewer (Loupe).
             max_zoom: 2000,
             smooth: true,
@@ -752,7 +771,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
@@ -770,6 +789,22 @@ mod tests {
         let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, ..Settings::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
         assert!(!back.pdf_print_rule && !back.pdf_copy_rule);
+    }
+
+    /// The print scaling of PDFs (Options > PDF): true size at first, also in a settings.json
+    /// written before the choice; a choice saved is kept.
+    #[test]
+    fn pdf_print_scaling_true_size_at_first() {
+        assert_eq!(Settings::default().pdf_print_scaling, PrintScaling::None);
+        let old: Settings = serde_json::from_str(r#"{"pdf_strip": false}"#).unwrap();
+        assert_eq!(old.pdf_print_scaling, PrintScaling::None);
+        for choice in [PrintScaling::Shrink, PrintScaling::Fit, PrintScaling::None] {
+            let s = Settings { pdf_print_scaling: choice, ..Settings::default() };
+            let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+            assert_eq!(back.pdf_print_scaling, choice);
+        }
+        let fit: Settings = serde_json::from_str(r#"{"pdf_print_scaling": "fit"}"#).unwrap();
+        assert_eq!(fit.pdf_print_scaling, PrintScaling::Fit);
     }
 
     /// "Size it had when closed" is the default (#221), but a settings.json that holds a choice
