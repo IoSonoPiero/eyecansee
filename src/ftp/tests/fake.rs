@@ -37,9 +37,10 @@
 //!   the server answers no new one any more, as a server gone. `/refuse-to/`, `/hush-to/`,
 //!   `/stuck-to/` and `/down-to/` hold other files with those names (`ELSE`).
 //!
-//! - `/caps/` (`img_001.jpg` and the folder `Album`) and `/caps-dirs/` (the folder `Album` only),
+//! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
-//!   capitals too, as Windows finds it (`CAPS`);
+//!   capitals too, as Windows finds it (`CAPS`); so in `/caps-odd/` (`gone`, a link to nothing,
+//!   and `img_002.jpg`); `/caps-from/IMG_001.JPG`, to move into `/caps/`;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -200,15 +201,20 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("down-to", "a.jpg", Kind::File(ELSE)),
     ("", "caps", Kind::Dir),
     ("caps", "img_001.jpg", Kind::File(PHOTO)),
-    ("caps", "Album", Kind::Dir),
+    ("caps", "photos", Kind::Dir),
     ("", "caps-dirs", Kind::Dir),
     ("caps-dirs", "Album", Kind::Dir),
+    ("", "caps-odd", Kind::Dir),
+    ("caps-odd", "gone", Kind::Link("nowhere")),
+    ("caps-odd", "img_002.jpg", Kind::File(PHOTO)),
+    ("", "caps-from", Kind::Dir),
+    ("caps-from", "IMG_001.JPG", Kind::File(ELSE)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
 
 /// The folders whose names are found with other capitals too (#433).
-const CAPS: &[&str] = &["caps", "caps-dirs"];
+const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd"];
 
 /// What the rename of an original put aside meets in the folders of MNT (`fault`).
 enum Fault {

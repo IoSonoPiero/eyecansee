@@ -89,19 +89,28 @@ async fn ignores_case(to: &Store, dir: &str, names: &HashSet<String>) -> bool {
 }
 
 /// `ignores_case` on FTP (#433), whose `exists` reads the names only as listed: the first name of
-/// `dir` (in order) with the capitals turned, not among its names, asked to the server itself: as
-/// a file (SIZE), then, where it is not one, as a folder (CWD), as FTP lists names without
-/// asking. Capitals count only where the server says that name is neither ("550"); any other
-/// answer (a server without SIZE, "502", a refusal, no answer), a server that takes any CWD and a
-/// folder with no name to turn count as ignoring them (Piero, 11/12: one question more harms
-/// nothing, a file written over does). Replace then writes onto the item there, by its name as it
-/// is there (`Names::get`): on a server that does tell capitals apart, the item the question
-/// named, and no other.
+/// `dir` (in order) with other capitals not among its names is asked to the server itself, as a
+/// file (SIZE) or, where it is not one, as a folder (CWD), first as it is listed, then with the
+/// capitals turned. Capitals count only where the server answers for the name listed and says
+/// the turned one is not there ("550"); anything else (a server without SIZE, an item it answers
+/// nothing for, a refusal, no answer) and a folder with no name to turn count as ignoring them
+/// (Piero, 11/12: one question more harms nothing, a file written over does). Replace then writes
+/// onto the item there, by its name as it is there (`Names::get`): on a server that does tell
+/// capitals apart, the item the question named, and no other. Two commands for a folder, three
+/// where the name is a folder's.
 async fn ftp_ignores_case(server: &crate::ftp::Server, dir: &str, names: &HashSet<String>) -> bool {
-    let Some(turned) = names.iter().map(|n| turn(n)).filter(|t| !names.contains(t)).min() else { return true };
-    let missing = |r: Result<(), Error>| matches!(r, Err((crate::source::NOT_FOUND, _)));
-    let path = format!("{dir}{turned}");
-    !(missing(server.size(&path).await.map(drop)) && missing(server.check_dir(&format!("{path}/")).await))
+    let Some(listed) = names.iter().filter(|n| !names.contains(&turn(n))).min() else { return true };
+    let missing = |r: &Result<(), Error>| matches!(r, Err((crate::source::NOT_FOUND, _)));
+    let (listed, turned) = (format!("{dir}{listed}"), format!("{dir}{}", turn(listed)));
+    let file = server.size(&listed).await.map(drop);
+    let other = if file.is_ok() {
+        server.size(&turned).await.map(drop)
+    } else if missing(&file) && server.check_dir(&format!("{listed}/")).await.is_ok() {
+        server.check_dir(&format!("{turned}/")).await
+    } else {
+        return true;
+    };
+    !missing(&other)
 }
 
 /// `n` with its capitals turned (ASCII letters); a name without any stays the same.
@@ -172,10 +181,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// #433: an FTP server asked as a disk is, a name there with the capitals turned: as a file
-    /// (SIZE), then as a folder (CWD), one command where it is there, two where it is not. They
-    /// count only where the server says that name is not there ("550"); a server without SIZE
-    /// ("502") cannot tell, and the paste asks.
+    /// #433: an FTP server asked as a disk is, a name there as listed and with the capitals
+    /// turned, as a file (SIZE) or as a folder (CWD). They count only where the server answers
+    /// for the name listed and says the other is not there ("550"); a server without SIZE ("502")
+    /// cannot tell, nor can one that answers nothing for the name listed, and the paste asks.
     #[test]
     fn asked_to_an_ftp_server() {
         let (target, seen) = crate::ftp::tests::fake::start();
@@ -187,14 +196,19 @@ mod tests {
             (names, std::mem::take(&mut *seen.asked.lock().unwrap()))
         };
         let (caps, asked) = read("caps/");
-        assert_eq!((caps.folds, asked), (true, vec!["SIZE /caps/IMG_001.JPG".to_string()]));
-        assert_eq!((caps.get("IMG_001.JPG"), caps.get("album")), (Some("img_001.jpg"), Some("Album")));
+        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!((caps.folds, asked), (true, words(&["SIZE /caps/img_001.jpg", "SIZE /caps/IMG_001.JPG"])));
+        assert_eq!((caps.get("IMG_001.JPG"), caps.get("PHOTOS")), (Some("img_001.jpg"), Some("photos")));
         let (dirs, asked) = read("caps-dirs/");
-        assert_eq!((dirs.folds, asked), (true, vec!["SIZE /caps-dirs/aLBUM".to_string(), "CWD /caps-dirs/aLBUM".to_string()]));
+        assert_eq!((dirs.folds, asked), (true, words(&["SIZE /caps-dirs/Album", "CWD /caps-dirs/Album", "CWD /caps-dirs/aLBUM"])));
         let (exact, asked) = read("loop/");
-        assert_eq!((exact.folds, asked), (false, vec!["SIZE /loop/A.JPG".to_string(), "CWD /loop/A.JPG".to_string()]));
+        assert_eq!((exact.folds, asked), (false, words(&["SIZE /loop/a.jpg", "SIZE /loop/A.JPG"])));
         let (no_size, asked) = read("nosize/");
-        assert_eq!((no_size.folds, asked), (true, vec!["SIZE /nosize/B.JPG".to_string()]));
+        assert_eq!((no_size.folds, asked), (true, words(&["SIZE /nosize/b.jpg"])));
+        // An item the server answers nothing for, as listed (`gone`, a link to nothing: "550" to
+        // SIZE and to CWD): a "550" for it with other capitals says nothing.
+        let (odd, _) = read("caps-odd/");
+        assert!(odd.folds, "a 550 taken for capitals that count");
     }
 
     /// What was asked, the paste, and the files the server received, by their paths.
@@ -242,5 +256,27 @@ mod tests {
         assert_eq!(asked, Ok(vec![("B.JPG".to_string(), "b.jpg".to_string())]), "not asked");
         assert_eq!(r, Ok(()));
         assert_eq!(stored, [("/nosize/b.jpg".to_string(), b"the new photo".to_vec())]);
+    }
+
+    /// #433: `IMG_001.JPG` moved with Replace into a folder of the same FTP server that ignores
+    /// capitals, where `img_001.jpg` is: asked, and renamed onto the item there, by its name
+    /// there; the folder keeps one file, the one moved.
+    #[test]
+    fn moved_on_an_ftp_server_that_ignores_capitals() {
+        use crate::transfer::{Choice, Clip, Progress, conflicts, run};
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let server = Store::Ftp(crate::ftp::Server::shared(target));
+        let paths = vec!["caps-from/IMG_001.JPG".to_string()];
+        let replace = std::collections::HashMap::from([(paths[0].clone(), Choice::Replace)]);
+        let clip = Clip { op: server.clone(), base: "ftp://test-caps/".into(), paths, cut: true, text: String::new() };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let asked = rt.block_on(conflicts(&clip, &server, "ftp://test-caps/", "caps/"));
+        let (gone, r) = rt.block_on(run(&clip, &server, "ftp://test-caps/", "caps/", &replace, &Progress::default()));
+        assert_eq!(asked, Ok(vec![("caps-from/IMG_001.JPG".to_string(), "img_001.jpg".to_string())]), "not asked");
+        assert_eq!((r, gone), (Ok(()), vec!["caps-from/IMG_001.JPG".to_string()]));
+        let mut there = seen.names("caps");
+        there.sort();
+        assert_eq!((there, seen.names("caps-from")), (vec!["img_001.jpg".to_string(), "photos".to_string()], Vec::new()));
+        assert!(seen.deleted("caps", "img_001.jpg"), "the file there not replaced");
     }
 }
