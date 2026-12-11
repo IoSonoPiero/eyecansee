@@ -34,7 +34,7 @@ body:
     attributes:
       label: EyeCanSee version
       description: Shown at the right end of the menu bar, and in Help > About. Say whether it is the AppImage, the Flatpak, the RPM, the Windows installer, the zip or the Microsoft Store app.
-      placeholder: "e.g. 0.64.0, AppImage"
+      placeholder: "e.g. 0.78.0, AppImage"
     validations:
       required: true
   - type: dropdown
@@ -68,7 +68,7 @@ body:
 
         Linux, AppImage (use `eyecansee` instead of the AppImage for the RPM):
         ```
-        EYECANSEE_LOG=1 ./EyeCanSee-0.64.0-x86_64.AppImage 2> ~/eyecansee.log
+        EYECANSEE_LOG=1 ./EyeCanSee-0.78.0-x86_64.AppImage 2> ~/eyecansee.log
         ```
         Windows, in PowerShell (the installer puts the program in `%LOCALAPPDATA%\Programs\EyeCanSee`; for the zip, use the path of `eyecansee.exe`):
         ```

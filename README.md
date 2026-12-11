@@ -286,7 +286,7 @@ The interface is available in English and Italian. To add a language, see [CONTR
 
 ## Privacy
 
-EyeCanSee collects no data. It connects only to GitHub (optional components and, outside the Microsoft Store, the update check), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
+EyeCanSee collects no data. It connects only to GitHub (optional components and, in the copies installed from GitHub, the update check), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
 
 ## Elsewhere
 
