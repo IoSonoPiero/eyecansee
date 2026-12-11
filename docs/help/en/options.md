@@ -60,6 +60,8 @@ The tab also shows which ones are in use now, with their versions. A change appl
 
 On a [PDF document](pdf.md) the mouse wheel always scrolls the pages, whatever the Viewer tab says; **Ctrl** and the wheel zoom.
 
+**Print scaling**: **None** prints PDF pages at their true size. **Shrink to printable area** makes smaller only the pages that go past the printer's margins; **Fit to printable area** brings every page to the size of the printable area. Images do not change.
+
 ## Editor
 
 - **Main save button (also Ctrl + S)**: **Save copy** (the default) or **Overwrite the original**. The other one stays in the menu of the arrow next to it; **Save…** in the question on closing follows the same choice. Where the original cannot be overwritten (HEIC, RAW…) the main button is Save copy.

@@ -60,6 +60,8 @@ La scheda mostra anche quali sono in uso adesso, con le loro versioni. Una modif
 
 Su un [documento PDF](pdf.md) la rotellina scorre sempre le pagine, qualunque cosa dica la scheda Visore; **Ctrl** e la rotellina ingrandiscono.
 
+**Scala di stampa**: **Nessuna** stampa le pagine dei PDF alla loro misura vera. **Riduci alla zona stampabile** rimpicciolisce solo le pagine che escono dai margini della stampante; **Adatta alla zona stampabile** porta ogni pagina alla misura della zona stampabile. Le immagini non cambiano.
+
 ## Editor
 
 - **Pulsante principale di salvataggio (anche Ctrl + S)**: **Salva copia** (predefinito) o **Sovrascrivi l'originale**. L'altro resta nel menu della freccia accanto; anche **Salva…** nella domanda alla chiusura segue la stessa scelta. Dove l'originale non si può sovrascrivere (HEIC, RAW…) il pulsante principale è Salva copia.
