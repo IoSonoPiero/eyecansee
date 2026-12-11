@@ -525,8 +525,9 @@ impl App {
     }
 
     /// New name, in a text field with the old one. Enter confirms, Esc cancels. The name is
-    /// checked here: not empty, no separators, not already in the folder; a file's name the grid
-    /// would not show any more (its extension changed or taken away) is said, and goes.
+    /// checked here: not empty, no separators, not already in the folder; a name the grid would not
+    /// show any more (a file's extension changed or taken away, a hidden file or folder) is said,
+    /// and goes.
     pub(crate) fn rename_window(&mut self, ctx: &egui::Context) {
         let Some((mut name, path, first)) = self.rename.clone() else { return };
         let old = source::name(&path).to_string();
@@ -534,8 +535,7 @@ impl App {
         self.ask_folds(ctx, &source::parent(&path), first);
         let line = match self.name_problem(&source::parent(&path), &trimmed, Some(&old)) {
             Some(problem) => Some(NameLine::Problem(problem)),
-            None if path.ends_with('/') => None,
-            None => crate::name_case::out_of_the_grid(&old, &trimmed).map(|id| NameLine::Warning(self.i18n.t(id))),
+            None => crate::name_case::out_of_the_grid(&old, &trimmed, path.ends_with('/')).map(|id| NameLine::Warning(self.i18n.t(id))),
         };
         // The name selected without the extension, as file managers do.
         let end = if path.ends_with('/') { old.chars().count() } else { old.rfind('.').map_or(old.chars().count(), |i| old[..i].chars().count()) };
@@ -841,6 +841,42 @@ mod tests {
         h.key(Key::Enter);
         h.until(|a| a.rename.is_none(), "Rename answered");
         h.until(|_| dir.join("b.jgp").is_file(), "the file renamed");
+    }
+
+    /// Piero 11/12 (#435): Rename of a folder to a name starting with a dot (".Album") says under
+    /// the field that the folder becomes hidden, and Rename stays on; its extension, other capitals
+    /// and another name say nothing; a file made hidden keeps the file's line.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_out_of_the_grid_is_said() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::a_folder_out_of_the_grid_is_said") {
+            return;
+        }
+        let dir = folder("rename-folder-hidden", &["b.jpg"]);
+        std::fs::create_dir_all(dir.join("Album")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        h.until(|a| a.listing_dirs() == 1 && a.listing_pending.is_empty(), "the folder listed");
+        let texts = ["rename-folder-hidden", "rename-hidden", "rename-unseen"].map(|id| h.app.i18n.t(id));
+        let base = h.app.dir.clone();
+        h.app.ask_rename(Some(format!("{base}Album/")));
+        h.frame(Vec::new());
+        let mut said = |path: &str, name: &str| {
+            h.app.rename = Some((name.into(), format!("{base}{path}"), false));
+            h.frame(Vec::new());
+            texts.clone().map(|t| h.visible(&t))
+        };
+        assert_eq!(said("Album/", ".Album"), [true, false, false], "a hidden folder");
+        for name in ["Album.jgp", "Album.", "ALBUM", "Photos", "Album"] {
+            assert_eq!(said("Album/", name), [false, false, false], "{name:?}");
+        }
+        assert_eq!(said("b.jpg", ".b.jpg"), [false, true, false], "a hidden file");
+        assert_eq!(said("Album/", ".Album"), [true, false, false], "a hidden folder again");
+        h.key(Key::Enter);
+        h.until(|a| a.rename.is_none(), "Rename answered");
+        h.until(|_| dir.join(".Album").is_dir(), "the folder renamed");
     }
 
     /// #311: F5 typed in the field of Rename (and of every window with fields: the field has

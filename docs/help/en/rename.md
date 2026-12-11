@@ -14,7 +14,7 @@ EyeCanSee checks the name while you type: it cannot be empty, contain `/` or `\`
 ## Things to know about renaming
 
 - Rename works on one item at a time: with several selected it is off, and pointing at the button says why.
-- If the new name changes or takes away the extension of a file shown in the grid (for example "b.jpg" to "b.jgp" or "b"), a line under the name says that the file will no longer be recognised and will not show in the grid. A new name starting with a dot (".b.jpg") makes it a hidden file, and a line says that too. They are only warnings: Rename stays on.
+- If the new name changes or takes away the extension of a file shown in the grid (for example "b.jpg" to "b.jgp" or "b"), a line under the name says that the file will no longer be recognised and will not show in the grid. A new name starting with a dot (".b.jpg" for a file, ".Album" for a folder) makes the item hidden, and a line says that too. They are only warnings: Rename stays on.
 - A photo's `.xmp` file (see [Image information](metadata.md)) is renamed with it, following the same pattern: "IMG_0001.CR2.xmp" or "IMG_0001.xmp" become "Sea.CR2.xmp" or "Sea.xmp". If another file already has the name the `.xmp` file would take, nothing is renamed and the message says which file.
 - The top folder of a disk, phone or server, the storage areas of a phone and the items inside a trash cannot be renamed.
 - On a server, the server itself renames the item, even a folder, so it is quick.

@@ -78,14 +78,19 @@ pub(crate) fn taken<'a>(names: impl IntoIterator<Item = &'a str>, name: &str, ol
     others.iter().find(|n| **n == name).or_else(other_capitals).copied()
 }
 
-/// The Fluent id of why a file named `old`, shown in the grid, would not be shown with the name
-/// `new`, with the very tests the grid makes (`Listing::add`): its extension changed or taken away
-/// ("b.jpg" to "b.jgp", "b" or "b.jpg.", `decode::is_media`), or else a name of a hidden file
-/// (".b.jpg"). Another extension the grid shows ("a.png") or other capitals ("a.JPG") keep it
-/// there; a file the grid does not show ("a.xmp") never leaves it.
-pub(crate) fn out_of_the_grid(old: &str, new: &str) -> Option<&'static str> {
+/// The Fluent id of why an item named `old`, shown in the grid, would not be shown with the name
+/// `new`, with the very tests the grid makes (`Listing::add`). A file: its extension changed or
+/// taken away ("b.jpg" to "b.jgp", "b" or "b.jpg.", `decode::is_media`), or else a name of a
+/// hidden file (".b.jpg"); another extension the grid shows ("a.png") or other capitals ("a.JPG")
+/// keep it there; a file the grid does not show ("a.xmp") never leaves it. A folder (`dir`, shown
+/// whatever its extension): a name of a hidden folder (".Album", Piero 11/12).
+pub(crate) fn out_of_the_grid(old: &str, new: &str, dir: bool) -> Option<&'static str> {
     use crate::decode::is_media;
-    if old.starts_with('.') || !is_media(old) {
+    if old.starts_with('.') {
+        None
+    } else if dir {
+        new.starts_with('.').then_some("rename-folder-hidden")
+    } else if !is_media(old) {
         None
     } else if !is_media(new) {
         Some("rename-unseen")
@@ -139,15 +144,28 @@ mod tests {
     #[test]
     fn names_that_leave_the_grid() {
         for (old, new) in [("b.jpg", "b.jpg."), ("b.jpg", "b.jgp"), ("b.jpg", "b"), ("clip.mp4", "clip.mp"), ("IMG_0001.CR2", "IMG_0001.CR2.bak"), ("b.jpg", ".b.jgp")] {
-            assert_eq!(super::out_of_the_grid(old, new), Some("rename-unseen"), "{old:?} to {new:?}");
+            assert_eq!(super::out_of_the_grid(old, new, false), Some("rename-unseen"), "{old:?} to {new:?}");
         }
         for (old, new) in [("b.jpg", ".b.jpg"), ("clip.mp4", ".clip.mp4"), ("b.jpg", ".png")] {
-            assert_eq!(super::out_of_the_grid(old, new), Some("rename-hidden"), "{old:?} to {new:?}");
+            assert_eq!(super::out_of_the_grid(old, new, false), Some("rename-hidden"), "{old:?} to {new:?}");
         }
         let stay = [("a.jpg", "a.JPG"), ("a.jpg", "a.png"), ("a.jpg", "a.mp4"), ("a.jpg", "Sea.jpg"), ("IMG_0001.CR2", "Sea.cr2"), ("b.jpg", "b.jpg")];
         let not_shown = [("a.xmp", "b.xmp"), ("a.xmp", "a"), ("notes.txt", "notes"), (".b.jpg", "b.jgp"), (".b.jpg", ".c.jpg")];
         for (old, new) in stay.into_iter().chain(not_shown) {
-            assert_eq!(super::out_of_the_grid(old, new), None, "{old:?} to {new:?}");
+            assert_eq!(super::out_of_the_grid(old, new, false), None, "{old:?} to {new:?}");
+        }
+    }
+
+    /// Piero 11/12 (#435): a folder renamed with a name starting with a dot ("Album" to ".Album")
+    /// becomes hidden; its extension (folders always show), its capitals and a folder hidden
+    /// already say nothing.
+    #[test]
+    fn folders_that_leave_the_grid() {
+        for (old, new) in [("Album", ".Album"), ("Album", ".Photos"), ("2024.12", ".2024.12")] {
+            assert_eq!(super::out_of_the_grid(old, new, true), Some("rename-folder-hidden"), "{old:?} to {new:?}");
+        }
+        for (old, new) in [("Album", "Album.jgp"), ("Album", "Album."), ("Album", "ALBUM"), ("Album", "Photos"), ("Album", "Album"), ("b.jpg", "b"), (".Album", ".Photos"), (".Album", "Album")] {
+            assert_eq!(super::out_of_the_grid(old, new, true), None, "{old:?} to {new:?}");
         }
     }
 }
