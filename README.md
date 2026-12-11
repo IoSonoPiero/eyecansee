@@ -80,6 +80,8 @@ Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claud
 
 Each of these rules has its automated tests. The details are in the guide: [Deleting and the trash](docs/help/en/delete.md), [Copying and moving](docs/help/en/copy-move.md), [Saving an edited image](docs/help/en/editor-save.md), [Converting and resizing images](docs/help/en/convert.md), [Finding duplicates](docs/help/en/duplicates.md).
 
+The cases where a rule does not hold yet are listed in the [known limitations](ROADMAP.md#known-limitations).
+
 ## Why another image and video manager?
 
 EyeCanSee does not do heavy photo retouching or catalogues. What it does is browse, view, convert, annotate and clean up photos and videos on whatever device they are on, the computer, an external disk, a server or a phone, without a database to build first: you open a folder and the photos are there. It works the same way on Linux and Windows, and it is open source. On Linux it talks to the phone directly over USB, so a folder with hundreds of photos that took minutes through the file manager opens in seconds.
@@ -205,7 +207,7 @@ Download the `.AppImage` file from the [latest release](https://github.com/IoSon
 
 To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. EyeCanSee keeps updating itself there.
 
-Every file of a release has its signature next to it (`.minisig`). To check a file you downloaded by hand (the same works for the Windows installer and zip):
+The installer, the zip, the AppImage and its `.zsync` file of every release have their minisign signature next to them (`.minisig`); the Flatpak is signed in its own repository. To check a file you downloaded by hand (the same works for the Windows installer and zip):
 
 ```bash
 minisign -Vm EyeCanSee-<version>-x86_64.AppImage -P RWRgiMFmEPRN5JASovMqT3NdY1Ui/mhebEzDTdsmKDiXno3K/9B4/biD
