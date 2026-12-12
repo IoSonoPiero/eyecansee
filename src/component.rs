@@ -124,14 +124,14 @@ pub const OCCT: Option<Component> = Some(Component {
 /// PDFium cannot open a file) with PDFium chromium/8193 of bblanchon/pdfium-binaries next to it and
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
-/// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
+/// PDFs may come as an add-on of their own.
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
 /// is engine 1.4 of the protocol (the commits "PDF engine 1.4: …": what the owner allows, printing
 /// and copying, Refs #385, and the password of a PDF, with the layers of 1.3), built from 8bff2c7a
-/// of the branch giorno-pdfpw-motore, the same pdf-engine/ as on main. Shown as 1.0 until the PDF viewer ships (Piero,
-/// 8/12): the update is told by the folder's name, not by this number.
+/// of the branch giorno-pdfpw-motore, the same pdf-engine/ as on main. Shown as 1.0 in the first version with
+/// the PDFs (Piero, 8/12): an update is told by the folder's name, not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
@@ -148,7 +148,7 @@ pub const PDF: Option<Component> = Some(Component {
 /// `tools/build-pdf-engine-windows.ps1`. Today it is engine 1.4 of the protocol, as Linux's 8193-5
 /// (what the owner allows, printing and copying, the password of a PDF, the layers), built in
 /// winvm on 9/12 from main ea0ee7b3, whose pdf-engine/ is that of 2ac7a386; the same number as
-/// Linux's. 8193-1 stays in the release until Piero says otherwise. Shown as 1.0, like Linux's.
+/// Linux's. Shown as 1.0, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
@@ -161,7 +161,7 @@ pub const PDF: Option<Component> = Some(Component {
     shown: "1.0",
 });
 
-/// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.
+/// Without the feature `pdf` there is no PDF engine to offer.
 #[cfg(not(feature = "pdf"))]
 const PDF: Option<Component> = None;
 
@@ -788,7 +788,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The PDF engine with the same number shown ("1.0" until the PDF viewer ships): a copy with
+    /// The PDF engine with the same number shown ("1.0"): a copy with
     /// an engine of before still gets the update, told by the folder's name.
     #[cfg(feature = "pdf")]
     #[test]
