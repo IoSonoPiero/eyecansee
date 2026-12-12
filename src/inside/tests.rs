@@ -10,17 +10,17 @@ fn picture(colour: [u8; 3]) -> DynamicImage {
     DynamicImage::ImageRgb8(image::RgbImage::from_fn(32, 16, |x, _| image::Rgb(if x % 8 < 4 { colour } else { [20, 40, 60] })))
 }
 
-fn still(format: ImageFormat) -> Vec<u8> {
+pub(crate) fn still(format: ImageFormat) -> Vec<u8> {
     let mut v = Vec::new();
     picture([200, 30, 30]).write_to(&mut Cursor::new(&mut v), format).unwrap();
     v
 }
 
-fn pages() -> Vec<u8> {
+pub(crate) fn pages() -> Vec<u8> {
     crate::encode::tests::tiff_pages(&picture([200, 30, 30]))
 }
 
-fn gif() -> Vec<u8> {
+pub(crate) fn gif() -> Vec<u8> {
     let mut v = Vec::new();
     {
         let mut e = image::codecs::gif::GifEncoder::new(&mut v);

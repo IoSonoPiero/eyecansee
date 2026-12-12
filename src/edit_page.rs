@@ -676,7 +676,7 @@ impl App {
             open = false;
         } else {
             open &= self.edit_not_ready(ui, &w);
-            open &= self.big_picture_page(ui.ctx(), &mut w.original, (&w.path, w.asked), true);
+            open &= self.big_picture_page(ui.ctx(), &mut w.original, (&w.path, w.asked, None), true);
         }
         // Closing (Esc, ✕, Close) with changes not saved: asked first.
         if !open && w.changed() && w.ready.is_none() {

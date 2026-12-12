@@ -78,7 +78,7 @@ The choice starts again on **All** each time the page opens.
 
 - JPEG and Radiance HDR have no transparency: transparent parts become white. The page says so.
 - An icon (ICO) holds at most 256 × 256 pixels: a larger image is reduced. The page says so.
-- An animated image (GIF, WebP, APNG, AVIF) or one with several pages (TIFF) is saved as the image shown, its first frame or page: the new file has only that one. The page says so.
+- An animated image (GIF, WebP, APNG, AVIF) or one with several pages (TIFF) is saved as a single image: opened from the viewer, the frame or page shown there, at its full quality; from the grid, the first. Where the viewer shows only the first (see [Known limits](limits.md)), that one is saved. The page says that the new file has only one image.
 - A glTF model that places one of its parts more than once in its hierarchy, which the format does not allow, shows that part once: the new file has it once, and the page says so.
 - An image that would need more than half of the computer's memory once read whole is not opened at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee). The choice holds for that file until EyeCanSee is closed. **Cancel** is the default (also with **Enter** and **Esc**) and closes the page.
 - EyeCanSee cannot write JPEG XL, and writes HEIC only through FFmpeg: see [Supported formats](formats.md).
