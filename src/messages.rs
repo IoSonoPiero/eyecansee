@@ -337,23 +337,24 @@ impl App {
             self.deletion_answered();
         }
         let items: Vec<(String, bool)> = done.iter().map(|(path, how)| (path.clone(), *how == source::Deletion::TrashFolder)).collect();
+        let on_their_way = self.listing_pending.clone();
         self.remove_items(&items);
         for (path, _) in done {
             log!("deleted {path:?}");
             self.dup_deleted(&path);
-            // An emptied trash: a listing of its folder already on its way would show it again.
-            if source::is_trash(&path) {
-                self.relist(source::parent(&path));
-            }
-            // An Android trashed file gone: its folder may have no trash left.
-            if source::android_trashed(source::name(&path)).is_some() {
+            // An emptied trash, or an Android trashed file gone: its folder may have no trash left.
+            if source::is_trash(&path) || source::android_trashed(source::name(&path)).is_some() {
                 self.deleting.relist.insert(source::parent(&path));
             }
         }
+        // Read already by the window leaving the trash (`remove_items`): not twice (#437). One on
+        // its way from before would show the trash again: read once more after it.
+        let pending = &self.listing_pending;
+        self.deleting.relist.retain(|d| on_their_way.contains(d) || !pending.contains(d));
         self.relist_deleted();
     }
 
-    /// The folders of Android's trashed files deleted (`Deleting::relist`), read again once no
+    /// The folders of trashes emptied and Android's files deleted (`Deleting::relist`), read again once no
     /// deletion is left under way: one listing each, from the disk as it is then. They were read
     /// after each file, on a phone a listing per file between the deletions (AD).
     fn relist_deleted(&mut self) {
@@ -1129,8 +1130,8 @@ mod tests {
     }
 
     /// AE (after AD): Empty trash with Android's trashed files in the folder counts one item, the
-    /// trash; the loader tells the trash, then each file. Once the trash was told nothing was left
-    /// under way, and the folder was read again after each file, as before AD.
+    /// trash; the loader tells each file, then the trash (first, until #437). Once the trash was told
+    /// nothing was left under way, and the folder was read again after each file, as before AD.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn emptying_a_trash_with_android_files_reads_their_folder_once() {
@@ -1144,23 +1145,23 @@ mod tests {
         let here = h.app.dir.clone();
         (h.app.watcher, h.app.changed_at) = (None, None);
         let asked = |app: &crate::App| app.listing_pending.contains(&here) || app.relist_again.contains(&here);
-        // As Empty trash: the trash counted, Android's files counted by the loader, then the trash
-        // told (its folder read again at once, as before).
+        // As Empty trash: the trash counted, Android's files counted by the loader and told, then the
+        // trash (#437).
         h.app.deleting.left = 1;
         h.app.tx.send(Msg::Deleting(trashed.len())).unwrap();
-        h.app.tx.send(Msg::Deleted(format!("{here}{}/", crate::source::TRASH_DIR), crate::source::Deletion::Permanent, Ok(()))).unwrap();
-        h.frame(Vec::new());
-        h.until(|app| !asked(app), "the folder of the trash read again");
         for (i, name) in trashed.iter().enumerate() {
             std::fs::remove_file(dir.join(name)).unwrap();
             h.app.tx.send(Msg::Deleted(format!("{here}{name}"), crate::source::Deletion::Permanent, Ok(()))).unwrap();
             h.frame(Vec::new());
-            if i + 1 < trashed.len() {
-                assert!(!asked(&h.app), "the folder read again after {} of {} files deleted", i + 1, trashed.len());
-            }
+            assert!(!asked(&h.app), "the folder read again after {} of {} files deleted", i + 1, trashed.len());
         }
-        assert_eq!(h.app.deleting.left, 0);
-        h.until(|app| !app.files().iter().any(|f| f.path.contains(".trashed-")) && !asked(app), "the folder read again at the end");
+        assert_eq!(h.app.deleting.left, 1);
+        h.app.tx.send(Msg::Deleted(format!("{here}{}/", crate::source::TRASH_DIR), crate::source::Deletion::Permanent, Ok(()))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.deleting.left == 0 && h.app.listing_pending.contains(&here), "the folder not read again at the end");
+        assert!(!h.app.relist_again.contains(&here), "the folder read twice");
+        let strip = |app: &crate::App| app.listings.get(&here).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.trash.is_some() || !l.trashed.is_empty());
+        h.until(|app| !asked(app) && !strip(app), "the folder read again at the end, without its trash");
     }
 
     /// AD: a deletion stopped by an error after Android's trashed files deleted: the others will

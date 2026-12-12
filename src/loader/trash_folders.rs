@@ -94,6 +94,7 @@ async fn android_trashed_files(op: &Store, trash: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::source::TRASH_DIR;
 
     /// Emptying and dropping a trash with Android's trashed files in the folder: the folder may not
@@ -575,24 +576,317 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Audit 28/11, R9: emptying a trash with Android's trashed files of its folder: the folder,
-    /// then each of them, then the trash once more, already gone (a missing folder reads empty
-    /// on this computer).
+    /// Audit 28/11, R9, and #437: emptying a trash with Android's trashed files of its folder. The
+    /// trash is told last, once, also when its folder is not there at all: told first, the window
+    /// left it and read the folder between the deletions.
     #[test]
     fn audit_r9_emptying_a_trash_with_android_files() {
-        let (op, dir) = trash_with("empty", &["a.jpg"]);
+        for own in [true, false] {
+            let (op, dir) = trash_with(&format!("empty-{own}"), &["a.jpg"]);
+            let (p, t) = (dir.join("p"), format!("p/{TRASH_DIR}/"));
+            if !own {
+                std::fs::remove_dir_all(p.join(TRASH_DIR)).unwrap();
+            }
+            for n in [".trashed-1700000000-x.jpg", ".trashed-1700000000-y.jpg"] {
+                std::fs::write(p.join(n), b"x").unwrap();
+            }
+            let (_, mut said) = delete_counted(&op, std::slice::from_ref(&t));
+            let x = |n: &str| (format!("p/.trashed-1700000000-{n}.jpg"), true);
+            // Android's files in the order the folder lists them, which the disk chooses. Counted
+            // first (AE): the app reads their folder once, when all are told.
+            let end = said.len() - 1;
+            said[end - 2..end].sort();
+            assert_eq!(said, [("2 more".to_string(), true), x("x"), x("y"), (t, true)], "its own folder there: {own}");
+            assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0, "all gone");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// A deletion that waits for `run` before each item (fairly, in the order asked), `held` now:
+    /// let go for one item at a time until `there`, then held again.
+    fn step_until(run: &Run, mut held: tokio::sync::OwnedMutexGuard<Folders>, there: impl Fn() -> bool) -> tokio::sync::OwnedMutexGuard<Folders> {
+        use futures_util::FutureExt;
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let wait = crate::test_wait::Wait::new();
+        while !there() {
+            wait.check(|| "the deletion at that point".into());
+            // In the queue before the deletion can ask for its next item.
+            let mut next = Box::pin(run.clone().lock_owned());
+            assert!((&mut next).now_or_never().is_none());
+            drop(held);
+            held = rt.block_on(next);
+        }
+        held
+    }
+
+    /// #437: the folders read while a trash is emptied are read before the first deletion: the names
+    /// for the sidecars of Android's files were read after the trash's own folder was deleted.
+    #[test]
+    fn emptying_a_trash_reads_nothing_between_the_deletions() {
+        use crate::source::{Deletion, FOLDERS_READ, LISTINGS};
+        let (op, dir) = trash_with("between", &["a.jpg"]);
         let (p, t) = (dir.join("p"), format!("p/{TRASH_DIR}/"));
         for n in [".trashed-1700000000-x.jpg", ".trashed-1700000000-y.jpg"] {
             std::fs::write(p.join(n), b"x").unwrap();
         }
-        let (_, mut said) = delete_counted(&op, std::slice::from_ref(&t));
-        let x = |n: &str| (format!("p/.trashed-1700000000-{n}.jpg"), true);
-        // Android's files in the order the folder lists them, which the disk chooses. Counted
-        // first (AE): the app reads their folder once, when all are told.
-        said[2..4].sort();
-        assert_eq!(said, [("2 more".to_string(), true), (t.clone(), true), x("x"), x("y"), (t, true)]);
-        assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0, "all gone");
+        // On this thread, where the folders read are counted: the deletion goes on only in `block_on`.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (tx, run) = (std::sync::mpsc::channel().0, Run::default());
+        let mut held = rt.block_on(run.clone().lock_owned());
+        let work = rt.spawn({
+            let run = run.clone();
+            async move { super::super::delete_items(&op, "test://", vec![(t, Deletion::Permanent)], &tx, &egui::Context::default(), &run).await }
+        });
+        let wait = crate::test_wait::Wait::new();
+        while p.join(TRASH_DIR).exists() {
+            wait.check(|| "the trash's own folder deleted".into());
+            let next = run.clone().lock_owned();
+            drop(held);
+            held = rt.block_on(async {
+                tokio::task::yield_now().await;
+                next.await
+            });
+        }
+        assert_eq!(android_left(&p).len(), 2, "its own folder first");
+        let reads = || FOLDERS_READ.with(|c| c.get()) + LISTINGS.with(|c| c.get());
+        let before = reads();
+        assert!(before > 0, "the folders read not counted");
+        drop(held);
+        rt.block_on(work).unwrap();
+        assert!(android_left(&p).is_empty());
+        assert_eq!(reads(), before, "folders read between the deletions");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Android's trashed files of the folder `dir`, still there.
+    fn android_left(dir: &std::path::Path) -> Vec<String> {
+        let names = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.starts_with(".trashed-")).collect()
+    }
+
+    /// The window on the trash of a folder `name` (a.png), with `own` in its own folder (none: no
+    /// such folder) and `n` of Android's trashed files, its thumbnails done; the folder on the disk
+    /// and its path in the window. Without the watcher: only what the deletion reads is seen.
+    fn window_in_trash(name: &str, own: &[&str], n: usize) -> (Harness, std::path::PathBuf, String) {
+        let android: Vec<String> = (0..n).map(|i| format!(".trashed-1999999999-e{i}.jpg")).collect();
+        let dir = folder(name, &[&["a.png"], &android.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat());
+        if !own.is_empty() {
+            folder(&format!("{name}/{TRASH_DIR}"), own);
+        }
+        let mut h = Harness::new(&dir);
+        let here = h.app.dir.clone();
+        h.app.set_dir(format!("{here}{TRASH_DIR}/"));
+        let all = own.len() + n;
+        h.until(|a| a.files().len() == all && a.listing_pending.is_empty() && a.thumbs.len() == all, "the trash listed, with its thumbnails");
+        (h.app.watcher, h.app.changed_at) = (None, None);
+        (h, dir, here)
+    }
+
+    /// The trash open in `h` emptied, as Empty the trash confirmed: what the loader tells comes to
+    /// the window when `pump` gives it.
+    struct Emptying {
+        real: std::sync::mpsc::Receiver<Msg>,
+        tx: Sender<Msg>,
+        /// The folders whose listing came, in order.
+        listed: Vec<String>,
+    }
+
+    impl Emptying {
+        fn start(h: &mut Harness) -> Self {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let real = std::mem::replace(&mut h.app.rx, rx);
+            let trash = h.app.dir.clone();
+            assert!(source::is_trash(&trash));
+            h.app.start_delete(vec![trash], source::Deletion::Permanent);
+            Emptying { real, tx, listed: Vec::new() }
+        }
+
+        /// The next message of the loader, the watcher's left out.
+        fn next(&mut self, wait: u64) -> Option<Msg> {
+            loop {
+                match self.real.recv_timeout(std::time::Duration::from_millis(wait)).ok()? {
+                    Msg::Changed => {}
+                    m => return Some(m),
+                }
+            }
+        }
+
+        /// What the loader tells until the deletion is over: `n` items done, or an error.
+        fn told(&mut self, n: usize) -> Vec<Msg> {
+            let (mut all, mut done) = (Vec::new(), 0);
+            while done < n {
+                let m = self.next(10_000).expect("the deletion never ended");
+                let deleted = matches!(&m, Msg::At(_, m) if matches!(**m, Msg::Deleted(..)));
+                let failed = matches!(&m, Msg::At(_, m) if matches!(**m, Msg::Deleted(_, _, Err(_))));
+                done += usize::from(deleted);
+                all.push(m);
+                if failed {
+                    break;
+                }
+            }
+            all
+        }
+
+        /// `msgs` to the window, one for each frame or (`together`) all in one, with `seen` after
+        /// each frame (the messages still to come); then what comes after them, until nothing does.
+        fn pump(&mut self, h: &mut Harness, msgs: Vec<Msg>, together: bool, mut seen: impl FnMut(&Harness, usize)) {
+            let n = msgs.len();
+            for (i, m) in msgs.into_iter().enumerate() {
+                self.give(m);
+                if !together || i + 1 == n {
+                    h.frame(Vec::new());
+                    seen(h, n - 1 - i);
+                }
+            }
+            while let Some(m) = self.next(400) {
+                self.give(m);
+                h.frame(Vec::new());
+            }
+            assert!(h.app.listing_pending.is_empty(), "a listing still on its way: {:?}", h.app.listing_pending);
+        }
+
+        fn give(&mut self, m: Msg) {
+            if let Msg::Listed(_, dir, _) = &m {
+                self.listed.push(dir.clone());
+            }
+            self.tx.send(m).unwrap();
+        }
+    }
+
+    /// The trash the listing of the open folder has (its strip), if any.
+    fn strip(h: &Harness) -> Option<String> {
+        h.app.listings.get(&h.app.dir).and_then(|l| l.as_ref().ok()).expect("the folder listed").trash.clone()
+    }
+
+    /// #437 (a phone on Windows, stuck for 306 s): the trash open in the window, with only Android's
+    /// trashed files, emptied. The window left it at the first message and read the folder twice,
+    /// the second time between the deletions. Now one reading, after the last one, whether the
+    /// messages come one for each frame or all in one (a disk, a USB stick).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn emptying_the_trash_open_reads_its_folder_once_at_the_end() {
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_reads_its_folder_once_at_the_end") {
+            return;
+        }
+        for together in [false, true] {
+            let (mut h, dir, here) = window_in_trash(&format!("trash-open-{together}"), &[], 3);
+            let trash = h.app.dir.clone();
+            let mut e = Emptying::start(&mut h);
+            let msgs = e.told(4);
+            assert!(android_left(&dir).is_empty());
+            let mut early = Vec::new();
+            e.pump(&mut h, msgs, together, |h, left| {
+                if left > 0 && (h.app.dir != trash || !h.app.listing_pending.is_empty()) {
+                    early.push(left);
+                }
+            });
+            assert!(early.is_empty(), "left or read with {early:?} messages still to come");
+            assert_eq!(e.listed, std::slice::from_ref(&here), "listings, all in one frame: {together}");
+            assert_eq!((h.app.dir.clone(), h.app.files().len(), strip(&h), h.app.deleting.left), (here, 1, None, 0));
+        }
+    }
+
+    /// #437: a reading of the folder on its way from before the trash was emptied would show it
+    /// again (seen on USB sticks): the folder is still read once more after it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn emptying_the_trash_open_with_a_reading_on_its_way_reads_again() {
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_with_a_reading_on_its_way_reads_again") {
+            return;
+        }
+        for together in [false, true] {
+            let (mut h, _, here) = window_in_trash(&format!("trash-open-late-{together}"), &[], 2);
+            let mut e = Emptying::start(&mut h);
+            h.app.relist(here.clone());
+            let mut msgs = e.told(3);
+            // It comes after the deletions, wherever the loader put it.
+            let late = match msgs.iter().position(|m| matches!(m, Msg::Listed(..))) {
+                Some(i) => msgs.remove(i),
+                None => e.next(10_000).expect("the folder read"),
+            };
+            msgs.push(late);
+            e.pump(&mut h, msgs, together, |_, _| ());
+            assert_eq!(e.listed, [here.clone(), here.clone()], "listings, all in one frame: {together}");
+            assert_eq!((h.app.dir.clone(), strip(&h)), (here, None));
+        }
+    }
+
+    /// #437, with the trash's own folder there too: it is deleted first, so that a file that comes
+    /// into the trash meanwhile stays, and told last.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn emptying_the_trash_open_deletes_its_own_folder_first() {
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_deletes_its_own_folder_first") {
+            return;
+        }
+        let (mut h, dir, here) = window_in_trash("trash-open-own", &["o0.png", "o1.png"], 2);
+        let (trash, own) = (h.app.dir.clone(), dir.join(TRASH_DIR));
+        let run = h.app.loader.as_ref().unwrap().restoring.clone();
+        let held = run.clone().blocking_lock_owned();
+        let mut e = Emptying::start(&mut h);
+        let held = step_until(&run, held, || !own.exists() || android_left(&dir).len() < 2);
+        assert_eq!((own.exists(), android_left(&dir).len()), (false, 2), "its own folder deleted first");
+        folder(&format!("trash-open-own/{TRASH_DIR}"), &["new.png"]);
+        drop(held);
+        let msgs = e.told(3);
+        let mut early = Vec::new();
+        e.pump(&mut h, msgs, false, |h, left| {
+            if left > 0 && (h.app.dir != trash || !h.app.listing_pending.is_empty()) {
+                early.push(left);
+            }
+        });
+        assert!(early.is_empty(), "left or read with {early:?} messages still to come");
+        assert!(own.join("new.png").exists() && android_left(&dir).is_empty(), "the file come meanwhile stays");
+        assert_eq!(e.listed, std::slice::from_ref(&here), "listings");
+        assert_eq!((h.app.dir.clone(), strip(&h), h.app.deleting.left), (here, Some(trash), 0));
+        assert!(h.app.notice.is_none() && h.app.error.is_none());
+    }
+
+    /// #437: an error after the first of Android's files: the folder is read once, and the window
+    /// shows what is left. Without the trash's own folder it stays in the trash, with the files not
+    /// deleted; with it, gone, the folder, which still has its trash.
+    #[cfg(unix)]
+    #[test]
+    fn emptying_the_trash_open_stopped_by_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_stopped_by_an_error") {
+            return;
+        }
+        for own in [&[][..], &["o0.png"][..]] {
+            for together in [false, true] {
+                let (mut h, dir, here) = window_in_trash(&format!("trash-open-error-{}-{together}", own.len()), own, 3);
+                let trash = h.app.dir.clone();
+                let run = h.app.loader.as_ref().unwrap().restoring.clone();
+                let held = run.clone().blocking_lock_owned();
+                let mut e = Emptying::start(&mut h);
+                let held = step_until(&run, held, || android_left(&dir).len() < 3);
+                let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+                mode(0o555);
+                // As root (the CI's container) a read-only folder is written all the same: no error.
+                let root = std::fs::write(dir.join("root.probe"), b"").is_ok();
+                drop(held);
+                if root {
+                    return mode(0o755);
+                }
+                let msgs = e.told(4);
+                mode(0o755);
+                let left = android_left(&dir);
+                assert_eq!(left.len(), 2, "stopped after the first");
+                e.pump(&mut h, msgs, together, |_, _| ());
+                let case = format!("own files {}, all in one frame: {together}", own.len());
+                assert_eq!(e.listed, std::slice::from_ref(&here), "listings, {case}");
+                assert!(h.app.error.is_some() && h.app.deleting.left == 0, "{case}");
+                if own.is_empty() {
+                    let mut shown: Vec<String> = h.app.files().iter().map(|f| source::name(&f.path).to_string()).collect();
+                    shown.sort();
+                    let mut left = left;
+                    left.sort();
+                    assert_eq!((h.app.dir.clone(), shown), (trash, left), "{case}");
+                } else {
+                    assert_eq!((h.app.dir.clone(), strip(&h)), (here, Some(trash)), "{case}");
+                }
+            }
+        }
     }
 
     /// Audit 28/11, R9: a file that comes into the trash while its items are deleted keeps the
