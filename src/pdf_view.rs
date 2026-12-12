@@ -163,10 +163,23 @@ impl App {
         state
     }
 
-    /// From the menu bar at every frame, only while a download is there: its end.
-    pub(crate) fn pdf_engine_arrived(&mut self, ctx: &egui::Context) {
+    /// In the menu bar, as the CAD engine's (Piero, 12/12): the red button while the open folder
+    /// has PDFs and the engine is missing. The end of a download is seen here, at every frame, also
+    /// when nothing on screen asks for the engine any more.
+    pub(crate) fn pdf_engine_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(c) = crate::component::PDF else { return };
         if self.downloads.pdf.is_some() {
-            self.pdf_engine_state(ctx);
+            self.pdf_engine_state(ui.ctx());
+        }
+        let pdfs = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.kinds().pdf);
+        if !pdfs || crate::pdf::engine_there() {
+            return;
+        }
+        let state = self.pdf_engine_state(ui.ctx());
+        let ask = crate::component::button_id(&c, "pdf-engine-ask", "pdf-engine-ask-update");
+        let button = crate::component::button_id(&c, "pdf-engine-button", "pdf-engine-update-button");
+        if self.offer_bar(ui, &c, state, ask, button) {
+            self.downloads.start(c, ui.ctx());
         }
     }
 
@@ -587,6 +600,61 @@ mod tests {
         h.app.close_viewer();
         h.until(|a| a.thumbs.get(&1).is_some_and(|r| !matches!(r, Err(e) if crate::pdf::is_missing(e))), "the thumbnail asked for again");
         assert_eq!(h.app.files().len(), 2);
+    }
+
+    /// #396 (Piero, 12/12): the red button in the menu bar, as the CAD engine's: only while the
+    /// open folder has PDFs and the engine is missing. With a STEP too, both buttons, the CAD
+    /// engine's first.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_button_in_the_menu_bar() {
+        if own_folder("pdf_view::tests::the_button_in_the_menu_bar") {
+            return;
+        }
+        let Some(c) = crate::component::PDF else { return };
+        let both = folder("pdf-bar/both", &["a.png", "c.step"]);
+        std::fs::write(both.join("b.pdf"), fake::file(1, None)).unwrap();
+        folder("pdf-bar/plain", &["a.png", "b.png"]);
+        let mut h = Harness::new(&both);
+        h.app.i18n = crate::i18n::I18n::new("en");
+        h.keep_painted = true;
+        let shown = |h: &mut Harness| -> Vec<String> {
+            h.frame(Vec::new());
+            h.painted.iter().map(|(t, _)| t.clone()).filter(|t| t.starts_with("Download the ")).collect()
+        };
+        h.until(|a| a.files().len() == 3 && a.listing_pending.is_empty(), "the folder listed");
+        let buttons = shown(&mut h);
+        assert!(buttons.len() == 2 && buttons[0].starts_with("Download the CAD engine (") && buttons[1].starts_with("Download the PDF engine ("), "{buttons:?}");
+        let both_dir = h.app.dir.clone();
+        let plain = both_dir.replace("/both/", "/plain/");
+        h.app.set_dir(plain.clone());
+        h.until(|a| a.dir == plain && a.files().len() == 2 && a.listing_pending.is_empty(), "the plain folder listed");
+        assert!(shown(&mut h).is_empty(), "a folder of PNG files");
+        h.app.set_dir(both_dir.clone());
+        h.until(|a| a.dir == both_dir && a.files().len() == 3 && a.listing_pending.is_empty(), "back in the first folder");
+        crate::component::pretend_installed(&c);
+        let buttons = shown(&mut h);
+        assert!(buttons.len() == 1 && buttons[0].starts_with("Download the CAD engine ("), "the PDF engine is there: {buttons:?}");
+    }
+
+    /// #396 (Piero, 12/12): a PDF opened with EyeCanSee from another program ("Open with") without
+    /// the engine shows the card that offers it, as one opened from the grid.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn opened_from_outside_without_the_engine() {
+        if own_folder("pdf_view::tests::opened_from_outside_without_the_engine") {
+            return;
+        }
+        let dir = folder("pdf-outside", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(1, None)).unwrap();
+        let mut h = Harness::new(&folder("pdf-outside-start", &["z.png"]));
+        h.app.i18n = crate::i18n::I18n::new("en");
+        h.keep_painted = true;
+        let ctx = h.ctx.clone();
+        h.app.open_outside(&ctx, &dir.join("b.pdf").to_string_lossy());
+        h.until(|a| a.viewing.is_some_and(|i| matches!(a.full.get(&i), Some(Err(e)) if crate::pdf::is_missing(e))), "the PDF in the viewer, the engine missing");
+        h.frame(Vec::new());
+        assert!(h.painted.iter().any(|(t, _)| t.starts_with("Viewing PDF documents needs the PDF engine")), "no card: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
     }
 
     /// #425: the characters of the pages on screen are read once they are drawn, one request at a

@@ -84,7 +84,7 @@ impl App {
                 self.engine_bar(ui);
                 self.cad_engine_bar(ui);
                 #[cfg(feature = "pdf")]
-                self.pdf_engine_arrived(ui.ctx());
+                self.pdf_engine_bar(ui);
                 self.magick_bar(ui);
                 ((), (ui.min_rect().width() - version_width).max(0.0))
             });
