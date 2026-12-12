@@ -76,6 +76,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Ctrl + E** | Edit image (see [Editing an image](editor.md)) |
 | **Ctrl + B** | Convert… (see [Converting and resizing images](convert.md)) |
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
+| **Ctrl + P** | Print the selected images and PDF documents (see [Printing](print.md)) |
 | **Shift + F5** | Make all the thumbnails in the folder again |
 
 With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** selects from the last item clicked to this one, dragging from the empty space of the grid draws a rectangle that selects what it touches (with Ctrl it adds to the selection), and dragging thumbnails onto a folder moves them on the same device and copies them onto another (held when letting go, **Ctrl** copies and **Shift** moves; **Esc** cancels). See [Selecting files](selection.md) and [Copying and moving](copy-move.md).
@@ -118,6 +119,7 @@ In the **Network** block: ↓ and ↑ change folder, **Enter** opens it, **Tab**
 | **Ctrl + S** | Save the turned image over the original |
 | **Ctrl + Shift + S** | Save as (see [Save as](save-as.md)) |
 | **Ctrl + E** | Edit image |
+| **Ctrl + P** | Print the image (see [Printing](print.md)) |
 | **Ctrl + C** | Copy the image to the clipboard, to paste it into another program (an editor, a chat, a document); on a video the frame. The file is copied from **Edit > Copy file** |
 | **Ctrl + X** | Cut the file shown, to paste it in a folder from the grid (**Ctrl + V** does nothing in the viewer) |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
@@ -186,6 +188,29 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 | Esc | Back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid; while measuring it closes an area, and does nothing when there is none to close |
+
+## In the viewer: PDF documents
+
+| Key | Action |
+|---|---|
+| Mouse wheel, Down, Up | Scroll the pages (Down and Up a little) |
+| Page Down, Page Up | The start of the next, the previous page |
+| Home, End | The first, the last page |
+| **Ctrl** + mouse wheel, + and − | Zoom in and out; drag outside the text to move |
+| 0 | As wide as the window (100% at most) |
+| 1 | 100%, the real size |
+| →, Space | Next file |
+| ←, Backspace | Previous file |
+| **Ctrl + Home**, **Ctrl + End** | First, last file |
+| Drag over the text, double click on a word | Select text |
+| **Ctrl + A** | Select all the text |
+| **Ctrl + C** | Copy the selected text |
+| **Ctrl + F** | Search the document (Enter and **Shift + Enter**: next, previous result; Esc closes the search) |
+| **Ctrl + P** | Print (see [Printing](print.md)) |
+| F9 | Show or hide the page thumbnails (PDF of more than one page) |
+| **Ctrl + L** | Layers panel (PDF with layers) |
+| Esc | Back to the grid, or closes EyeCanSee as above |
+| Enter | Back to the grid |
 
 ## In the slideshow
 

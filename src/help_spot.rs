@@ -141,6 +141,8 @@ fn file_spot(path: &str) -> &'static str {
         "help:model-3d"
     } else if crate::cad::is_cad(path) {
         "help:cad"
+    } else if crate::decode::is_pdf(path) {
+        "help:pdf"
     } else {
         "help:viewer"
     }
@@ -192,6 +194,7 @@ mod tests {
         assert_eq!(file_spot("song.flac"), "help:video");
         assert_eq!(file_spot("parts/gear.stl"), "help:model-3d");
         assert_eq!(file_spot("plans/house.dxf"), "help:cad");
+        assert_eq!(file_spot("papers/form.pdf"), if cfg!(feature = "pdf") { "help:pdf" } else { "help:viewer" });
     }
 
     #[test]
