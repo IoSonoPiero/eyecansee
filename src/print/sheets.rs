@@ -50,6 +50,8 @@ pub(crate) enum Counted {
     /// A PDF the engine cannot open (broken): one sheet that cannot be made, counted among those
     /// not read, as an image that cannot be read.
     Unreadable,
+    /// A PDF, the engine found not to start here (`pdf_engine::UNSAFE`): no sheet, said.
+    NoEngine,
     /// A PDF whose owner forbids printing it, with the rule kept (Options > PDF): no sheet, said.
     Denied,
     /// A PDF that asks a password not given for it: no sheet, said (Piero, 12/12).
@@ -73,7 +75,7 @@ pub(crate) fn parts(counted: &[Counted]) -> Vec<Part> {
             Counted::Image => out.push(Part::Image(file)),
             Counted::Pages(n) | Counted::Cut(n) => out.extend((0..n).map(|page| Part::Page(file, page))),
             Counted::Unreadable => out.push(Part::Unreadable(file)),
-            Counted::Denied | Counted::Locked => {}
+            Counted::NoEngine | Counted::Denied | Counted::Locked => {}
         }
         if let Counted::Cut(_) = c {
             out.push(Part::Unreadable(file));
@@ -120,8 +122,9 @@ mod tests {
         assert_eq!(parts(&[]), []);
         // A TIFF cut short: its pages, then one sheet not read.
         assert_eq!(parts(&[Counted::Cut(2), Counted::Image]), [Part::Page(0, 0), Part::Page(0, 1), Part::Unreadable(0), Part::Image(1)]);
-        // A PDF whose owner forbids printing, or that asks a password, gives no sheet.
-        assert_eq!(parts(&[Counted::Denied, Counted::Image, Counted::Locked]), [Part::Image(1)]);
+        // A PDF whose owner forbids printing, that asks a password, or that the engine does not
+        // start for, gives no sheet.
+        assert_eq!(parts(&[Counted::Denied, Counted::Image, Counted::Locked, Counted::NoEngine]), [Part::Image(1)]);
     }
 
     /// The range written in the print window is of sheets: of an image followed by a PDF of five

@@ -19,6 +19,8 @@ mod sheets;
 mod tiff_pages;
 
 pub(crate) use app::{Job, State, Stop};
+#[cfg(all(test, feature = "pdf"))]
+pub(crate) use app::tests::prints_say_why;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::print_pages;
 #[cfg(windows)]
@@ -43,6 +45,9 @@ pub(crate) mod text {
     pub(crate) const UNREADABLE: &str = "print-unreadable-pdf";
     /// A PDF without the PDF engine: the viewer's own text.
     pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
+    /// A PDF where the PDF engine does not start for want of protection: the viewer's text too.
+    #[cfg(feature = "pdf")]
+    pub(crate) const UNSAFE: &str = crate::pdf_engine::UNSAFE;
     /// A PDF whose owner forbids printing, in the viewer; those left out of the grid's print.
     pub(crate) const DENIED: &str = "print-off-denied";
     pub(crate) const SKIPPED_DENIED: &str = "print-skipped-denied";

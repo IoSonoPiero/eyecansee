@@ -34,7 +34,7 @@ pub(crate) struct Job {
     tiffs: Option<Vec<Option<Pages>>>,
     /// Files chosen in the grid that do not print, said at the end.
     left_out: usize,
-    /// PDFs chosen in the grid left out for want of the PDF engine, said at the end.
+    /// PDFs left out for want of the PDF engine, or of one that starts here, said at the end.
     no_engine: usize,
     /// The PDFs among `paths`, by their place, once read: the one open in the viewer as it is
     /// there, the others when counted (`count`); an error for one the engine cannot open.
@@ -100,6 +100,7 @@ impl Job {
             })
             .collect();
         self.parts = super::sheets::parts(&counted);
+        self.no_engine += counted.iter().filter(|c| **c == Counted::NoEngine).count();
         self.denied = counted.iter().filter(|c| **c == Counted::Denied).count();
         self.locked = counted.iter().filter(|c| **c == Counted::Locked).count();
         self
@@ -130,7 +131,7 @@ impl App {
     /// a PDF in the viewer without the PDF engine, whose owner forbids printing, or whose password
     /// was not given, says so.
     pub(crate) fn print_off(&self) -> Option<String> {
-        self.print_job().err().map(|id| self.i18n.t(if [text::NO_ENGINE, text::DENIED, text::LOCKED].contains(&id) { id } else { text::OFF }))
+        self.print_job().err().map(|id| self.i18n.t(if [no_engine_id(), text::DENIED, text::LOCKED].contains(&id) { id } else { text::OFF }))
     }
 
     /// How File > Print… fits what is chosen: `Some(false)` with files that do not print among
@@ -152,7 +153,7 @@ impl App {
         }
         let chosen = super::sheets::split(&self.grid_items(None), engine_there());
         if chosen.files.is_empty() {
-            return Err(if chosen.no_engine > 0 { text::NO_ENGINE } else { text::NOTHING });
+            return Err(if chosen.no_engine > 0 { no_engine_id() } else { text::NOTHING });
         }
         #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
         let mut job = Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine);
@@ -171,7 +172,7 @@ impl App {
             return Err(text::OFF);
         }
         if !engine_there() {
-            return Err(text::NO_ENGINE);
+            return Err(no_engine_id());
         }
         let error = self.viewing.and_then(|i| self.full.get(&i)).and_then(|r| r.as_ref().err());
         if error.is_some_and(|e| crate::pdf_password::locked(e)) {
@@ -244,18 +245,22 @@ impl App {
     }
 
     /// The question first above `MANY` sheets, then the print; with only PDFs whose owners forbid
-    /// printing or that ask a password, no print window, said.
+    /// printing, that ask a password or that the engine does not start for, no print window, said.
     fn print_counted(&mut self, ctx: &egui::Context, job: Job) {
-        if job.parts.is_empty() && job.denied + job.locked > 0 {
+        if job.parts.is_empty() && job.denied + job.locked + job.no_engine > 0 {
             let denied = || self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &job.denied.to_string())]);
-            // In the viewer not "open it in the viewer".
-            let note = if job.viewer && job.locked > 0 { Some(self.i18n.t(text::LOCKED)) } else { (job.denied > 0).then(denied) };
+            let note = match job.no_engine {
+                // In the viewer not "open it in the viewer".
+                0 if job.viewer && job.locked > 0 => Some(self.i18n.t(text::LOCKED)),
+                0 => (job.denied > 0).then(denied),
+                _ => Some(self.i18n.t(no_engine_id())),
+            };
             if note.is_some() {
                 self.status_note = note;
                 self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             }
             if !job.viewer {
-                self.error = self.not_printed(0, job.locked).or(self.error.take());
+                self.error = self.not_printed(0, job.locked, false).or(self.error.take());
             }
             return;
         }
@@ -332,10 +337,10 @@ impl App {
         self.note_until = None;
     }
 
-    /// What the error bar says of the sheets not read and of the PDFs that ask a password, a line
-    /// each; `None` with neither.
-    fn not_printed(&self, unreadable: usize, locked: usize) -> Option<String> {
-        let said = [(text::UNREADABLE, unreadable), (text::SKIPPED_LOCKED, locked)];
+    /// What the error bar says of the sheets not read, of the PDFs that ask a password and of
+    /// those that the engine does not start for (`no_engine_id`), a line each; `None` with none.
+    fn not_printed(&self, unreadable: usize, locked: usize, not_started: bool) -> Option<String> {
+        let said = [(text::UNREADABLE, unreadable), (text::SKIPPED_LOCKED, locked), (no_engine_id(), usize::from(not_started))];
         let lines: Vec<String> = said.iter().filter(|s| s.1 > 0).map(|(id, n)| self.i18n.t_args(id, &[("n", &n.to_string())])).collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
@@ -360,13 +365,14 @@ impl App {
                 if left_out > 0 {
                     note.push(self.i18n.t_args(text::SKIPPED, &[("n", &n(left_out))]));
                 }
-                if no_engine > 0 {
+                let not_started = no_engine > 0 && no_engine_id() != text::NO_ENGINE;
+                if no_engine > 0 && !not_started {
                     note.push(self.i18n.t_args("print-skipped-no-engine", &[("n", &n(no_engine))]));
                 }
                 if denied > 0 {
                     note.push(self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &n(denied))]));
                 }
-                self.error = self.not_printed(unreadable, locked).or(self.error.take());
+                self.error = self.not_printed(unreadable, locked, not_started).or(self.error.take());
             }
         }
         self.status_note = (!note.is_empty()).then(|| note.join(" "));
@@ -381,6 +387,15 @@ fn engine_there() -> bool {
     return crate::pdf::ready().is_ok();
     #[cfg(not(feature = "pdf"))]
     false
+}
+
+/// Why the PDFs do not print without `engine_there`: the engine missing, or not starting here.
+fn no_engine_id() -> &'static str {
+    #[cfg(feature = "pdf")]
+    if crate::pdf_engine::known_unsafe() {
+        return text::UNSAFE;
+    }
+    text::NO_ENGINE
 }
 
 /// The pages of the files of `job` counted (`listed`: as their folders list them): the TIFFs with
@@ -491,7 +506,56 @@ mod stop_tests;
 mod tiff_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// The PDFs (`b.pdf` shown in the viewer, then those of the grid) where the engine is known not
+    /// to start for want of protection (S8.4): `why` each time, also once an image chosen with them
+    /// is printed, and when a print finds it out while it counts their pages.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn prints_say_why(h: &mut crate::audit_family_1::Harness, why: &str) {
+        use super::super::sheets::Counted;
+        assert_eq!(h.app.print_off().as_deref(), Some(why), "Print… in the viewer");
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        h.app.select_all();
+        let job = h.app.print_job().unwrap();
+        assert_eq!((job.paths.len(), job.no_engine), (1, 3), "the image alone");
+        h.app.print.left_out = (job.left_out, job.no_engine, 0);
+        let ctx = h.ctx.clone();
+        h.app.on_printed(&ctx, crate::print::Outcome::Printed { pages: 1, unreadable: 0 });
+        assert_eq!(h.app.error.take().as_deref(), Some(why), "after the image");
+        h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
+        assert_eq!(h.app.print_off().as_deref(), Some(why), "Print… in the grid");
+        // Found out while counting: the PDF is not a sheet that cannot be read.
+        let mut job = super::Job::new(vec!["x/b.pdf".into()], Default::default(), None, 0, 0);
+        job.docs[0] = Some(Err(crate::pdf::ready().unwrap_err()));
+        assert_eq!(crate::print::pdf_pages::sheets(job.docs[0].as_ref().unwrap(), true), Counted::NoEngine);
+        h.app.status_note = None;
+        h.app.print_counted(&ctx, job.counted());
+        assert_eq!(h.app.status_note.as_deref(), Some(why), "while counting");
+        assert!(!h.app.print.running, "a print started");
+        // With a PDF that asks a password in the same print: both said, each with its words, with
+        // an image that prints and without.
+        let locked = h.app.i18n.t_args(super::text::SKIPPED_LOCKED, &[("n", "1")]);
+        for image in [false, true] {
+            let paths = ["x/b.pdf", "x/l.pdf", "x/a.png"][..2 + usize::from(image)].iter().map(|p| p.to_string()).collect();
+            let mut job = super::Job::new(paths, Default::default(), None, 0, 0);
+            job.docs[0] = Some(Err(crate::pdf::ready().unwrap_err()));
+            job.docs[1] = Some(Err(crate::pdf_password::LOCKED.to_string()));
+            let job = job.counted();
+            assert_eq!((job.parts.len(), job.no_engine, job.locked), (usize::from(image), 1, 1));
+            (h.app.status_note, h.app.error) = (None, None);
+            if image {
+                h.app.keep_left_out(&job);
+                h.app.on_printed(&ctx, crate::print::Outcome::Printed { pages: 1, unreadable: 0 });
+                assert_eq!(h.app.error.take(), Some(format!("{locked}\n{why}")), "both, after the image");
+            } else {
+                h.app.print_counted(&ctx, job);
+                assert_eq!((h.app.status_note.as_deref(), h.app.error.take()), (Some(why), Some(locked.clone())), "both, no sheet");
+                assert!(!h.app.print.running && h.app.print.asking.is_none(), "a print started");
+            }
+        }
+    }
+
     /// PST in the whole app, with the stand-in for the PDF engine: the PDF shown in the viewer
     /// prints its pages, counted already (its `Doc` taken from the viewer, nothing read again);
     /// in the grid the images and the PDFs chosen print, a video is left out, and the PDF is read

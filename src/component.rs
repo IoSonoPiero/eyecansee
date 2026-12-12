@@ -124,31 +124,30 @@ pub const OCCT: Option<Component> = Some(Component {
 /// PDFium cannot open a file) with PDFium chromium/8193 of bblanchon/pdfium-binaries next to it and
 /// LICENSES-PDF.txt, built by `tools/build-pdf-engine-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB
 /// compressed). Kind `pdf-engine`, not `pdf`: `remove_old` goes by the name's start, and fonts for
-/// PDFs may come as an add-on of their own. Only in the test copy until PDFs are finished.
+/// PDFs may come as an add-on of their own.
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is engine 1.4 of the protocol (the commits "PDF engine 1.4: …": what the owner allows, printing
-/// and copying, Refs #385, and the password of a PDF, with the layers of 1.3), built from 8bff2c7a
-/// of the branch giorno-pdfpw-motore, the same pdf-engine/ as on main. Shown as 1.0 until the PDF viewer ships (Piero,
-/// 8/12): the update is told by the folder's name, not by this number.
+/// is 8193-6, engine 1.4 of the protocol as 8193-5 (what the owner allows, the password of a PDF, the
+/// layers), which shuts itself in before it reads a PDF (`pdf-engine/src/fence_linux.rs`): built on
+/// 12/12 from 488eb521, which its LICENSES-PDF.txt names. Shown as 1.0 in the first version with
+/// the PDFs (Piero, 8/12): an update is told by the folder's name, not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-5",
+    version: "8193-6",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-5.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8193-6.tar.gz",
     archive: true,
-    sha256: "1b74a61c1fd2a5d7e6ef5a3ae916797582cdbb143e0af49c151c0cd734e4a2a9",
-    size: 7_133_282,
+    sha256: "995c498c364ae0ea402a98929ea3833677dce364895f374b60556e74bd615454",
+    size: 7_136_299,
     shown: "1.0",
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built in winvm by
 /// `tools/build-pdf-engine-windows.ps1`. Today it is engine 1.4 of the protocol, as Linux's 8193-5
 /// (what the owner allows, printing and copying, the password of a PDF, the layers), built in
-/// winvm on 9/12 from main ea0ee7b3, whose pdf-engine/ is that of 2ac7a386; the same number as
-/// Linux's. 8193-1 stays in the release until Piero says otherwise. Shown as 1.0, like Linux's.
+/// winvm on 9/12 from main ea0ee7b3, whose pdf-engine/ is that of 2ac7a386. Shown as 1.0, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
@@ -161,7 +160,7 @@ pub const PDF: Option<Component> = Some(Component {
     shown: "1.0",
 });
 
-/// Without the feature `pdf` (the public packages, for now) there is no PDF engine to offer.
+/// Without the feature `pdf` there is no PDF engine to offer.
 #[cfg(not(feature = "pdf"))]
 const PDF: Option<Component> = None;
 
@@ -788,7 +787,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The PDF engine with the same number shown ("1.0" until the PDF viewer ships): a copy with
+    /// The PDF engine with the same number shown ("1.0"): a copy with
     /// an engine of before still gets the update, told by the folder's name.
     #[cfg(feature = "pdf")]
     #[test]
@@ -1112,6 +1111,47 @@ mod tests {
             assert_eq!(std::fs::metadata(into.join(c.file)).unwrap().permissions().mode() & 0o111, 0o111);
         }
         std::fs::remove_dir_all(&into).unwrap();
+    }
+
+    /// The PDF engine as published, as the user gets it: downloaded, checked, unpacked, and a PDF
+    /// counted and drawn with it, in the tests' own folder (`dir`). With the folder of an older engine
+    /// in `EYECANSEE_PDF_ENGINE_FOLDER` (`…/pdf-engine-8193-5`), copied there first, as an update: offered
+    /// as one, and the older folder gone after it.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[ignore = "downloads the real component"]
+    fn pdf_component_live() {
+        let Some(c) = PDF else { return };
+        let (dir, done) = (dir().unwrap(), AtomicU64::new(0));
+        if let Some(old) = std::env::var_os("EYECANSEE_PDF_ENGINE_FOLDER").map(PathBuf::from) {
+            let to = dir.join(old.file_name().unwrap());
+            std::fs::create_dir_all(&to).unwrap();
+            for f in std::fs::read_dir(&old).unwrap().map(|f| f.unwrap().path()) {
+                std::fs::copy(&f, to.join(f.file_name().unwrap())).unwrap();
+            }
+        }
+        // Without the lock's file.
+        let folders = || std::fs::read_dir(&dir).into_iter().flatten().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with(c.kind)).collect::<Vec<_>>();
+        let before = folders();
+        assert_eq!(have_in(&dir, &c, None), if before.is_empty() { Have::Missing } else { Have::Older }, "{before:?}");
+        install(&c, &done).unwrap();
+        println!("{} bytes, from {before:?} to {:?}", done.load(Ordering::Relaxed), folders());
+        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
+        assert_eq!(folders(), [folder(&c)], "the older engine left there");
+        let pdf = scratch("pdf-live").join("three.pdf");
+        std::fs::write(&pdf, three_pages()).unwrap();
+        assert_eq!(crate::pdf_engine::page_count(&pdf), Ok(3));
+        assert_eq!(crate::pdf_engine::render(&pdf, 0, 256).unwrap().height(), 256);
+        assert!(!crate::pdf_engine::known_unsafe());
+        std::fs::remove_dir_all(pdf.parent().unwrap()).unwrap();
+    }
+
+    /// Three empty pages (no cross-reference table: the engine finds the objects).
+    #[cfg(feature = "pdf")]
+    fn three_pages() -> String {
+        let pages: String = (3..6).map(|i| format!("{i} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n")).collect();
+        format!("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>\nendobj\n{pages}trailer\n<< /Root 1 0 R >>\n%%EOF\n")
     }
 
     #[cfg(all(windows, feature = "magick"))]

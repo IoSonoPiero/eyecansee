@@ -1,7 +1,7 @@
 //! PDF pages through the PDF engine (#396): a program of ours downloaded as an add-on
 //! (`component::PDF`, `pdf-engine/` in the repository), with PDFium and, for the files PDFium
 //! cannot open, hayro. It runs on its own, so a file that crashes it does not bring EyeCanSee
-//! down. Off in the public packages until it is finished (feature `pdf`).
+//! down. Feature `pdf`, on in every package.
 //!
 //! The engine is started at the first request and kept open while PDFs are asked for: it is
 //! closed after `IDLE` without requests, and started again at the next one if it ended. One
@@ -29,6 +29,11 @@ mod text;
 pub(crate) const MISSING: &str = "pdf-engine-missing";
 /// The engine did not start, ended halfway or answered nonsense.
 const FAILED: &str = "pdf-engine-failed";
+/// The engine will not start here: the system lacks what it shuts itself in with before it reads a
+/// PDF (its `fence`), and it ended with `UNSAFE_CODE`. Said as it is, not as an engine that broke.
+pub(crate) const UNSAFE: &str = "pdf-engine-unsafe";
+/// How such an engine ends, before its hello (its `main.rs`, `UNSAFE`).
+const UNSAFE_CODE: i32 = 20;
 /// The first line of the engine (`protocol::HELLO`): the version of what they say to each other.
 /// It stays the same when requests are added (`sizes`, engine 1.1): an older EyeCanSee checks it
 /// word for word.
@@ -88,6 +93,13 @@ fn engine() -> &'static Engine {
 
 fn missing() -> (String, String) {
     (MISSING.to_string(), String::new())
+}
+
+/// The engine here was found not to start for want of protection (`UNSAFE`): known at the first
+/// PDF asked, until EyeCanSee is closed. Asked at every frame: the disk is looked at only then.
+pub(crate) fn known_unsafe() -> bool {
+    let known = engine().unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
+    known && program().is_some_and(|p| engine().refused(&p))
 }
 
 /// The viewer's requests waiting for the engine or being answered: the thumbnails wait for them
@@ -330,14 +342,32 @@ pub(crate) struct Engine {
     /// The passwords that opened PDFs (`unlock`), by path: given again to an engine started since
     /// (it ended idle, or on a file), at the first `error password` about that path.
     passwords: Mutex<HashMap<PathBuf, Password>>,
+    /// The program that ended for want of protection (`UNSAFE`): not started again, as nothing
+    /// changes while the system runs. Another one (the add-on updated) is tried.
+    unsafe_program: Mutex<Option<PathBuf>>,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
     idle: Duration,
 }
 
+/// Whether an engine that ended so before its hello has no protection here: it says it
+/// (`UNSAFE_CODE`), or the system ended it as it asked for it (SIGSYS, the signal of a sandbox's filter).
+fn without_protection(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGSYS) {
+        log!("pdf engine: ended by signal {} (SIGSYS) before its hello: a sandbox forbids its protection", libc::SIGSYS);
+        return true;
+    }
+    let said = status.code() == Some(UNSAFE_CODE);
+    if said {
+        log!("pdf engine: ended with {UNSAFE_CODE} before its hello: this system lacks the protection it needs");
+    }
+    said
+}
+
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
     }
 
     fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
@@ -503,8 +533,34 @@ impl Engine {
         result
     }
 
+    /// `program` is the one that would not start unprotected (`unsafe_program`).
+    fn refused(&self, program: &Path) -> bool {
+        self.unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_deref() == Some(program)
+    }
+
+    /// Why the engine `r` gave no hello (`why`, as its reader says), from how it ended.
+    fn not_started(&self, r: &mut Running, why: String) -> (String, String) {
+        let end = Instant::now() + Duration::from_secs(1);
+        let unsafe_here = loop {
+            match r.child.try_wait() {
+                // Its output has ended, it is about to.
+                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+                Ok(Some(status)) => break without_protection(status),
+                _ => break false,
+            }
+        };
+        if !unsafe_here {
+            return failed(why);
+        }
+        *self.unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r.program.clone());
+        (UNSAFE.to_string(), String::new())
+    }
+
     /// Starts `program` and waits for its hello; then a thread closes it once idle.
     fn start(&'static self, program: &Path) -> Result<Running, (String, String)> {
+        if self.refused(program) {
+            return Err((UNSAFE.to_string(), String::new()));
+        }
         let mut cmd = Command::new(program);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -520,7 +576,7 @@ impl Engine {
         std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
         match r.said.recv_timeout(START) {
             Ok(Said::Ready) => {}
-            Ok(Said::Gone(why)) => return Err(failed(why)),
+            Ok(Said::Gone(why)) => return Err(self.not_started(&mut r, why)),
             _ => return Err(failed("the engine did not say hello")),
         }
         r.last = Instant::now();
