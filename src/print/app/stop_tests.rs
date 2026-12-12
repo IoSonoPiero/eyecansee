@@ -83,12 +83,19 @@ fn print_esc_gives_up_the_wait_in_the_grid() {
         return;
     }
     let mut h = files(false);
+    // The files copied keep their marks: the Esc of the grid takes them out (#384).
+    (h.app.cursor, h.app.focus) = (true, crate::Focus::Grid);
+    choose(&mut h, ".png");
+    h.frame(Vec::new());
+    h.frame(vec![egui::Event::Copy]);
+    assert!(h.app.clip.is_some(), "nothing copied");
     for (what, end) in [("photos", ".png"), ("a TIFF", ".tif"), ("photos and a TIFF", "")] {
         choose(&mut h, end);
         let chosen = h.app.marked.iter().count();
         given_up(&mut h, what);
         again(&mut h, what);
         assert_eq!(h.app.marked.iter().count(), chosen, "{what}: the files chosen");
+        assert!(h.app.clip.is_some(), "{what}: the files copied");
     }
 }
 
@@ -148,6 +155,9 @@ fn print_esc_with_the_print_window_open_is_as_before() {
     h.frame(Vec::new());
     h.key(Key::Escape);
     assert!(!h.app.options && h.app.print.running, "Esc was not the window's");
+    h.app.drag.now = Some(crate::drag::Drag::new(Vec::new(), String::new()));
+    h.key(Key::Escape);
+    assert!(h.app.drag.now.is_none() && h.app.print.running, "Esc was not the drag's");
     drop(held);
     h.until(|a| a.print.asking.is_some(), "the question");
 }
@@ -202,4 +212,55 @@ fn print_esc_gives_up_the_pages_being_made() {
     let ctx = h.ctx.clone();
     h.app.on_printed(&ctx, Outcome::Printed { pages: 30, unreadable: 0 });
     assert!(h.app.print.waiting.is_none() && !h.app.print.running);
+}
+
+/// The Keys list has Esc under "Now" only while it gives the print up (Piero, 12/12).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_esc_in_the_keys_list_only_while_it_works() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::print_esc_in_the_keys_list_only_while_it_works") {
+        return;
+    }
+    let mut h = files(false);
+    h.keep_painted = true;
+    h.app.i18n = crate::i18n::I18n::new("it");
+    h.app.keys_open = true;
+    let listed = |h: &mut Harness| {
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let group = h.app.shown_groups(&h.app.now_keys(&h.ctx), &[]).into_iter().next();
+        let row = group.is_some_and(|g| g.title.as_deref() == Some("Adesso") && g.rows.contains(&("Esc".into(), "annulla la stampa".into())));
+        assert_eq!(h.painted.iter().any(|(t, _)| t == "annulla la stampa"), row, "what the window shows");
+        row
+    };
+    assert!(!listed(&mut h), "nothing printed");
+    h.app.select_all();
+    let ctx = h.ctx.clone();
+    let held = HOLD.lock().unwrap();
+    h.app.ask_print(&ctx);
+    assert!(listed(&mut h), "the sheets counted");
+    h.app.options = true;
+    assert!(!listed(&mut h), "the Options open");
+    h.app.options = false;
+    h.app.drag.now = Some(crate::drag::Drag::new(Vec::new(), String::new()));
+    assert!(!h.app.now_keys(&ctx).contains(&"hint-print-wait"), "during a drag");
+    h.app.drag.now = None;
+    h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+    assert!(!listed(&mut h), "while typing");
+    h.ctx.memory_mut(|m| m.surrender_focus(crate::menu::address_id()));
+    assert!(listed(&mut h), "typing no more");
+    h.key(Key::Escape);
+    assert!(!listed(&mut h), "given up");
+    drop(held);
+    settle(&mut h);
+
+    // In the viewer: the system's print window, the pages made, the print handed over.
+    h.app.activate(0);
+    let stop = Stop::default();
+    (h.app.print.running, h.app.print.stop) = (true, stop.clone());
+    assert!(!listed(&mut h), "the system's window open");
+    h.app.on_print_preparing(30);
+    assert!(listed(&mut h), "the pages made");
+    assert!(stop.go());
+    assert!(!listed(&mut h), "handed over");
 }

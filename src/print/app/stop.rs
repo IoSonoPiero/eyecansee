@@ -28,6 +28,11 @@ impl Stop {
         self.first(GONE)
     }
 
+    /// Neither given up nor gone: Esc still stops it.
+    fn open(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 0
+    }
+
     pub(crate) fn stopped(&self) -> bool {
         self.0.load(Ordering::Acquire) == GIVEN_UP
     }
@@ -38,19 +43,26 @@ impl Stop {
 }
 
 impl App {
+    /// The print that Esc gives up now, if any: one being prepared, with no page nor window over
+    /// the grid or the viewer, no menu open, no field typed in and no drag (`drag_end`), whose Esc
+    /// it is. The Keys list has its row then (`now_keys`).
+    pub(crate) fn print_to_give_up(&self, ctx: &egui::Context) -> Option<&Stop> {
+        let other = !self.keys_free() || self.drag.now.is_some() || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx);
+        self.print.waiting.as_ref().filter(|stop| stop.open() && !other)
+    }
+
     /// Before the keys of the grid and the viewer: Esc while the sheets are counted ("Preparing to
     /// print…"), or made after the print window ("Preparing 30 pages…"), gives up the print, and
     /// reaches nothing else, not even while it is held down; once the print is the system's, it is
     /// theirs as ever.
-    /// `free`: no page nor window over them, whose Esc it is.
-    pub(crate) fn print_esc(&mut self, ctx: &egui::Context, free: bool) {
+    pub(crate) fn print_esc(&mut self, ctx: &egui::Context) {
         if self.print.esc_held {
             // Its repeats, until it is let go or pressed again.
             let held = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, repeat: true, .. });
             self.print.esc_held = !ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, .. }) && !held(e)));
             ctx.input_mut(|i| i.events.retain(|e| !held(e)));
         }
-        let Some(stop) = self.print.waiting.as_ref().filter(|_| free && !ctx.egui_wants_keyboard_input()) else { return };
+        let Some(stop) = self.print_to_give_up(ctx) else { return };
         if !ctx.input(|i| i.key_pressed(Key::Escape) && i.modifiers.is_none()) || !stop.give_up() {
             return;
         }
