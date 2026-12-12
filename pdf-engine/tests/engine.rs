@@ -90,15 +90,15 @@ fn the_output_may_be_a_file() {
     std::fs::remove_file(&pdf).unwrap();
 }
 
-/// The engine on a system where the system calls from `first` to `last` answer `error`, as on a
-/// kernel without them.
-fn without(first: libc::c_long, last: libc::c_long, error: i32) -> Command {
+/// The engine on a system where the system calls from `first` to `last` get `answer`: an error, as
+/// on a kernel without them, or the end of the thread, as behind Flatpak's filter.
+fn without(first: libc::c_long, last: libc::c_long, answer: u32) -> Command {
     let op = |code: u32, k: u32, jt, jf| libc::sock_filter { code: code as u16, jt, jf, k };
     let filter = [
         op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, 0),
         op(libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K, first as u32, 0, 2),
         op(libc::BPF_JMP | libc::BPF_JGT | libc::BPF_K, last as u32, 1, 0),
-        op(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ERRNO | error as u32, 0, 0),
+        op(libc::BPF_RET | libc::BPF_K, answer, 0, 0),
         op(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ALLOW, 0, 0),
     ];
     let mut command = Command::new(ENGINE);
@@ -117,7 +117,7 @@ fn without(first: libc::c_long, last: libc::c_long, error: i32) -> Command {
 #[test]
 fn it_starts_without_landlock() {
     let pdf = pdf("no-landlock");
-    let (mut child, mut out) = start(&mut without(libc::SYS_landlock_create_ruleset, libc::SYS_landlock_restrict_self, libc::ENOSYS));
+    let (mut child, mut out) = start(&mut without(libc::SYS_landlock_create_ruleset, libc::SYS_landlock_restrict_self, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32));
     assert_eq!(line(&mut out), HELLO);
     answers(&mut child, &mut out, &pdf);
     std::fs::remove_file(&pdf).unwrap();
@@ -127,8 +127,19 @@ fn it_starts_without_landlock() {
 #[test]
 fn it_does_not_start_without_seccomp() {
     for error in [libc::ENOSYS, libc::EINVAL, libc::EPERM] {
-        let (mut child, mut out) = start(&mut without(libc::SYS_seccomp, libc::SYS_seccomp, error));
+        let (mut child, mut out) = start(&mut without(libc::SYS_seccomp, libc::SYS_seccomp, libc::SECCOMP_RET_ERRNO | error as u32));
         assert_eq!(line(&mut out), "", "no hello");
         assert_eq!(child.wait().unwrap().code(), Some(20));
+    }
+}
+
+/// Where the system ends a program that asks for the fence, the engine ends at once with SIGSYS,
+/// which EyeCanSee takes as `UNSAFE` too: it does not stay there without a word.
+#[test]
+fn it_ends_at_once_where_the_fence_is_forbidden() {
+    for call in [libc::SYS_seccomp, libc::SYS_landlock_create_ruleset] {
+        let (mut child, mut out) = start(&mut without(call, call, libc::SECCOMP_RET_KILL_THREAD));
+        assert_eq!(line(&mut out), "", "no hello");
+        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGSYS));
     }
 }

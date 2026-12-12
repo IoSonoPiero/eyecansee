@@ -16,6 +16,8 @@ use crate::{fence, tests::three_pages};
 /// Which part `apart` does, and in which folder; without them it does nothing.
 const PART: &str = "ECS_FENCE_PART";
 const FOLDER: &str = "ECS_FENCE_FOLDER";
+/// What x32 adds to the numbers of x86_64.
+const X32: c_long = 0x4000_0000;
 
 /// What the tries below are done on: `file` (with words in it), `folder` (empty), `three.pdf`.
 struct Folder(PathBuf);
@@ -69,6 +71,17 @@ fn apart() {
         "whole" => whole(&folder),
         "drawing" => drawing(&folder),
         "seccomp" => seccomp_alone(&folder),
+        "i386" => _ = std::thread::spawn(i386_getpid).join().unwrap(),
+        "i386 refused" => {
+            fence::raise().unwrap();
+            assert_eq!(i386_getpid(), i64::from(-libc::EPERM));
+        }
+        "x32" => _ = std::thread::spawn(|| call(X32 + libc::SYS_getpid, [0; 5])).join().unwrap(),
+        "x32 refused" => {
+            fence::raise().unwrap();
+            // 520 is its execve.
+            assert_eq!([libc::SYS_getpid, libc::SYS_socket, 520].map(|nr| call(X32 + nr, [1, 1, 0, 0, 0])), [libc::ENOSYS; 3]);
+        }
         p => landlock_alone(&folder, p.strip_prefix("landlock ").unwrap().parse().unwrap()),
     }
 }
@@ -193,11 +206,8 @@ fn all_refused(folder: &Path, thread: &str) {
     // so that glibc asks the older call.
     assert_eq!(call(libc::SYS_openat2, [0; 5]), libc::ENOSYS, "{thread}: openat2");
     assert_eq!(call(libc::SYS_clone3, [0; 5]), libc::ENOSYS, "{thread}: clone3");
-    // x32: the numbers of x86_64 with bit 30; 41 is socket. And numbers newer than the list.
-    assert_eq!(call(0x4000_0000 + 41, [1, 1, 0, 0, 0]), libc::ENOSYS, "{thread}: x32");
-    assert_eq!(call(0x4000_0000 + 520, [0; 5]), libc::ENOSYS, "{thread}: x32 execve");
+    // Numbers newer than the list.
     assert_eq!(call(472, [0; 5]), libc::ENOSYS, "{thread}: a newer call");
-    assert_eq!(i386_getpid(), i64::from(-libc::EPERM), "{thread}: a call of i386");
     assert!(Command::new("/bin/true").status().is_err(), "{thread}: a program started");
     assert!(std::net::TcpStream::connect("127.0.0.1:9").is_err_and(|e| e.raw_os_error() == Some(libc::EPERM)), "{thread}: TCP");
 }
@@ -309,6 +319,20 @@ fn drawing(folder: &Path) {
 #[test]
 fn nothing_gets_out_of_the_fence() {
     passes("whole").untouched();
+}
+
+/// The calls of i386 and of x32, whose numbers are others. Where the system does not take them at
+/// all there is nothing to refuse: Flatpak's own filter ends the thread that makes one (SIGSYS, tried
+/// with runtime 26.08), and the harsher of two filters wins.
+#[test]
+fn the_calls_of_other_kinds_are_refused() {
+    for kind in ["i386", "x32"] {
+        if in_its_own_process(kind, &Folder::new(kind)).status.success() {
+            passes(&format!("{kind} refused")).untouched();
+        } else {
+            eprintln!("{kind}: its calls end the thread already before the fence");
+        }
+    }
 }
 
 #[test]
