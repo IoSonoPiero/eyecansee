@@ -770,7 +770,7 @@ mod tests {
             ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], &[])),
             ("strip", crate::audio_job::strip_args("in.mp4", "out.mp4", true)),
             ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()])),
-            ("turn", crate::video_turn::args("in.mp4", "out.mp4", 90, true, false)),
+            ("turn", crate::video_turn::args("in.mkv", "out.mkv", 90)),
             ("audio", crate::audio_convert::args(sound, ("in.mp3", "out.mp3"), true)),
         ];
         let described: Vec<String> = describe(Path::new("ffmpeg"), Path::new("in.mp4")).get_args().map(|a| a.to_string_lossy().into_owned()).collect();

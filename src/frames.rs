@@ -1,12 +1,13 @@
 //! The frames of an animated image (GIF, WebP, APNG) and the pages of a multi-page TIFF, read for
 //! the viewer, which plays or turns them (`frames_view.rs`). No egui here but its image type.
 
+use std::borrow::Cow;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::ColorImage;
-use image::AnimationDecoder;
+use image::{AnimationDecoder, ColorType, DynamicImage, ImageDecoder, RgbaImage};
 
 use crate::encode::Format;
 
@@ -66,15 +67,11 @@ impl Sequence {
 /// The frames or pages of an image, when it has more than one; `None` for a single picture or a
 /// format the viewer does not play.
 pub fn read(bytes: &[u8], name: &str) -> Option<Sequence> {
-    let cursor = || Cursor::new(bytes);
-    let read = match Format::of_file(name)? {
-        Format::Gif => image::codecs::gif::GifDecoder::new(cursor()).ok().and_then(sized).map(|d| animation(d.into_frames())),
-        Format::Webp => image::codecs::webp::WebPDecoder::new(cursor()).ok().filter(|d| d.has_animation()).and_then(sized).map(|d| animation(d.into_frames())),
-        Format::Png => image::codecs::png::PngDecoder::new(cursor()).ok().filter(|d| d.is_apng().unwrap_or(false)).and_then(sized).and_then(|d| d.apng().ok()).map(|d| animation(d.into_frames())),
-        Format::Tiff => Some(pages(bytes, name)),
-        _ => None,
+    let read = match opened(bytes, name)? {
+        Opened::Frames(frames, _) => animation(frames),
+        Opened::Pages => pages(bytes, name),
     };
-    match read? {
+    match read {
         Ok(s) if s.too_large_note().is_some() => Some(s),
         Ok(s) if s.len() < 2 => None,
         Ok(s) => Some(s),
@@ -82,6 +79,63 @@ pub fn read(bytes: &[u8], name: &str) -> Option<Sequence> {
             log!("frames of {name:?}: {e}");
             None
         }
+    }
+}
+
+/// An image the viewer plays or turns the pages of.
+enum Opened<'a> {
+    /// The frames of an animation, and the colour of the pixels in its file.
+    Frames(image::Frames<'a>, ColorType),
+    Pages,
+}
+
+/// The decoder of an animation, or a TIFF (of one page too), whatever its name says
+/// (`inside::real_name`).
+fn opened<'a>(bytes: &'a [u8], name: &str) -> Option<Opened<'a>> {
+    use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
+    let cursor = || Cursor::new(bytes);
+    match Format::of_file(&crate::inside::real_name(bytes, name))? {
+        Format::Gif => GifDecoder::new(cursor()).ok().and_then(sized).map(|d| (d.color_type(), d)).map(|(c, d)| Opened::Frames(d.into_frames(), c)),
+        Format::Webp => WebPDecoder::new(cursor()).ok().filter(|d| d.has_animation()).and_then(sized).map(|d| (d.color_type(), d)).map(|(c, d)| Opened::Frames(d.into_frames(), c)),
+        Format::Png => {
+            let d = PngDecoder::new(cursor()).ok().filter(|d| d.is_apng().unwrap_or(false)).and_then(sized)?;
+            let colour = d.color_type();
+            d.apng().ok().map(|d| Opened::Frames(d.into_frames(), colour))
+        }
+        Format::Tiff => Some(Opened::Pages),
+        _ => None,
+    }
+}
+
+/// The frame or page `at` of an image, as the viewer shows it but read from the file `bytes` at
+/// its full quality (the viewer's has 8 bits and no more pixels than a texture): for Save as….
+/// With it the file its metadata are read from: of a page, with the header at that page.
+pub fn picture<'a>(bytes: &'a [u8], name: &str, at: usize) -> Result<(DynamicImage, Cow<'a, [u8]>), String> {
+    let missing = || format!("no frame or page {}", at + 1);
+    match opened(bytes, name).ok_or_else(missing)? {
+        Opened::Frames(mut frames, colour) => {
+            let frame = frames.nth(at).ok_or_else(missing)?.map_err(|e| e.to_string())?;
+            Ok((in_colour(frame.into_buffer(), colour), Cow::Borrowed(bytes)))
+        }
+        Opened::Pages => {
+            let offset = *page_offsets(bytes)?.get(at).ok_or_else(missing)?;
+            let mut page = bytes.to_vec();
+            point_at(&mut page, offset).ok_or("not a TIFF header")?;
+            Ok((crate::decode::decode_full(&page, name)?, Cow::Owned(page)))
+        }
+    }
+}
+
+/// A frame, always given as RGBA, in the colour of its file: without an alpha it does not use,
+/// in greys if the file is.
+fn in_colour(frame: RgbaImage, colour: ColorType) -> DynamicImage {
+    let opaque = !colour.has_alpha() && frame.pixels().all(|p| p[3] == 255);
+    let frame = DynamicImage::ImageRgba8(frame);
+    match (colour.has_color(), opaque) {
+        (true, true) => DynamicImage::ImageRgb8(frame.into_rgb8()),
+        (true, false) => frame,
+        (false, true) => DynamicImage::ImageLuma8(frame.into_luma8()),
+        (false, false) => DynamicImage::ImageLumaA8(frame.into_luma_alpha8()),
     }
 }
 

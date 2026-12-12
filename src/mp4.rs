@@ -1,7 +1,8 @@
 //! The preview some cameras store inside their MP4 files, which gives a thumbnail without opening
 //! the video: `moov/udta/thmb` (a dashcam) or the standard cover
 //! `moov/udta/meta/ilst/covr` (DJI Mini 4 Pro: 1280×720, ~625 KB; music and films too). 2026-10-27.
-//! Also the video of a Motion Photo shown turned with its photo (`turned`, #54).
+//! Also a video shown turned: that of a Motion Photo with its photo (`turned`, #54), and a file by
+//! itself (`turn_file`).
 
 /// Bytes read from the start of a video to look for the preview: the whole `moov` of a
 /// fragmented dashcam video fits (12 KB for 3 minutes).
@@ -187,10 +188,49 @@ fn boxes(b: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
     v
 }
 
+/// A video track of an MP4 or a MOV.
+struct Track {
+    /// Where its display matrix is; its width and height come after it.
+    matrix: usize,
+    /// Played: the first flag of its header. FFmpeg clears it on every other video track it
+    /// writes, a MOV on the pictures of its chapters.
+    enabled: bool,
+    /// Of one picture: a cover or a preview.
+    still: bool,
+}
+
+/// The video tracks of `video`, whole or its `moov` alone. `None` for one whose header is too
+/// short for a matrix.
+fn video_tracks(video: &[u8]) -> Option<Vec<Track>> {
+    let inside = |path: &[&[u8; 4]], from, to| path.iter().try_fold((from, to), |(s, e), kind| boxes(video, s, e).into_iter().find(|b| &b.0 == *kind).map(|b| (b.1, b.2)));
+    let (ms, me) = inside(&[b"moov"], 0, video.len())?;
+    let mut tracks = Vec::new();
+    for (_, ts, te) in boxes(video, ms, me).into_iter().filter(|b| &b.0 == b"trak") {
+        let Some((s, end)) = inside(&[b"tkhd"], ts, te) else { continue };
+        if inside(&[b"mdia", b"hdlr"], ts, te).and_then(|(hs, _)| video.get(hs + 8..hs + 12)) != Some(b"vide") {
+            continue;
+        }
+        // After version 0's 32-bit or version 1's 64-bit times.
+        let matrix = s + if video.get(s)? == &1 { 52 } else { 40 };
+        if matrix + 44 > end {
+            return None;
+        }
+        let pictures = inside(&[b"mdia", b"minf", b"stbl", b"stsz"], ts, te).and_then(|(s, _)| video.get(s + 8..s + 12));
+        tracks.push(Track { matrix, enabled: video[s + 3] & 1 == 1, still: pictures == Some(&[0, 0, 0, 1]) });
+    }
+    Some(tracks)
+}
+
 /// `video` (a whole MP4 or MOV, the video of a Motion Photo) shown turned by `turn` as its
 /// photo is: the display matrix in the `tkhd` of each video track changed, nothing encoded again
 /// (#54). `None` without a video track to change.
 pub fn turned(video: &[u8], turn: crate::transform::Turn) -> Option<Vec<u8>> {
+    turned_tracks(video, turn, &video_tracks(video)?)
+}
+
+/// `turned`, of `tracks` alone. The upper left corner of each stays at the point it was, for four
+/// quarter turns to give the same bytes back.
+fn turned_tracks(video: &[u8], turn: crate::transform::Turn, tracks: &[Track]) -> Option<Vec<u8>> {
     // Display coordinates (y down), a point as a row: p' = p·M. Flip x, then clockwise quarters.
     let (flip, quarter) = turn.parts();
     let mut t: [[i64; 2]; 2] = if flip { [[-1, 0], [0, 1]] } else { [[1, 0], [0, 1]] };
@@ -198,32 +238,53 @@ pub fn turned(video: &[u8], turn: crate::transform::Turn) -> Option<Vec<u8>> {
         t = [[-t[0][1], t[0][0]], [-t[1][1], t[1][0]]];
     }
     let mut out = video.to_vec();
-    let (_, ms, me) = *boxes(video, 0, video.len()).iter().find(|b| &b.0 == b"moov")?;
-    let mut done = false;
-    for (_, ts, te) in boxes(video, ms, me).into_iter().filter(|b| &b.0 == b"trak") {
-        let inside = boxes(video, ts, te);
-        let hdlr = inside.iter().filter(|b| &b.0 == b"mdia").flat_map(|&(_, s, e)| boxes(video, s, e)).find(|b| &b.0 == b"hdlr");
-        let Some(&(_, s, _)) = inside.iter().find(|b| &b.0 == b"tkhd") else { continue };
-        if hdlr.and_then(|(_, hs, _)| video.get(hs + 8..hs + 12)) != Some(b"vide") {
-            continue;
-        }
-        // The matrix after version 0's 32-bit or version 1's 64-bit times; width and height after it.
-        let m = s + if video.get(s)? == &1 { 52 } else { 40 };
+    for m in tracks.iter().map(|t| t.matrix) {
         let get = |i: usize| -> Option<i64> { Some(i32::from_be_bytes(video.get(m + 4 * i..m + 4 * i + 4)?.try_into().ok()?) as i64) };
         let (a, b, c, d) = (get(0)?, get(1)?, get(3)?, get(4)?);
         let (w, h) = (get(9)? as u32 as i64, get(10)? as u32 as i64);
+        let left = least([a, b, c, d], w, h)?;
         let (a, b, c, d) = (a * t[0][0] + b * t[1][0], a * t[0][1] + b * t[1][1], c * t[0][0] + d * t[1][0], c * t[0][1] + d * t[1][1]);
-        // Moved back to start at 0, 0 (16.16, as the sizes). Corners that do not fit 64 bits (a
-        // damaged track): nothing turned.
-        let corner = |x: i64, y: i64| Some((x.checked_mul(a)?.checked_add(y.checked_mul(c)?)? >> 16, x.checked_mul(b)?.checked_add(y.checked_mul(d)?)? >> 16));
-        let corners = [corner(0, 0)?, corner(w, 0)?, corner(0, h)?, corner(w, h)?];
-        let (tx, ty) = (-corners.iter().map(|p| p.0).min()?, -corners.iter().map(|p| p.1).min()?);
+        // Moved back to where it started.
+        let now = least([a, b, c, d], w, h)?;
+        let (tx, ty) = (get(6)?.checked_add(left.0)?.checked_sub(now.0)?, get(7)?.checked_add(left.1)?.checked_sub(now.1)?);
         for (i, v) in [(0, a), (1, b), (3, c), (4, d), (6, tx), (7, ty)] {
             out[m + 4 * i..m + 4 * i + 4].copy_from_slice(&i32::try_from(v).ok()?.to_be_bytes());
         }
-        done = true;
     }
-    done.then_some(out)
+    (!tracks.is_empty()).then_some(out)
+}
+
+/// The least x and y of the corners of a picture of `w` × `h` under a matrix (16.16, as the
+/// sizes). `None` for corners that do not fit 64 bits (a damaged track).
+fn least([a, b, c, d]: [i64; 4], w: i64, h: i64) -> Option<(i64, i64)> {
+    let corner = |x: i64, y: i64| Some((x.checked_mul(a)?.checked_add(y.checked_mul(c)?)? >> 16, x.checked_mul(b)?.checked_add(y.checked_mul(d)?)? >> 16));
+    let corners = [corner(0, 0)?, corner(w, 0)?, corner(0, h)?, corner(w, h)?];
+    Some((corners.iter().map(|p| p.0).min()?, corners.iter().map(|p| p.1).min()?))
+}
+
+/// The MP4 or MOV `f` shown turned by `quarters` clockwise quarter turns: the display matrix of its
+/// video tracks written over, at its place. Every other byte stays, so every track does: FFmpeg
+/// left out of an MP4 the data tracks it does not know, and took their label from those of a MOV.
+/// A cover, a preview and a track that is not played stay as they are, as FFmpeg left them, which
+/// turned the first track alone. Of the file only the headers and the `moov` are read. `false`: no
+/// video track found, nothing written.
+pub fn turn_file(f: &mut (impl std::io::Read + std::io::Write + std::io::Seek), quarters: u8) -> std::io::Result<bool> {
+    use std::io::SeekFrom;
+    let len = f.seek(SeekFrom::End(0))?;
+    let Some((at, size)) = find_in_file(f, len, b"moov")? else { return Ok(false) };
+    let turn = (0..quarters).fold(crate::transform::Turn::default(), |t, _| t.then(crate::transform::Op::Cw));
+    let shown = |moov: Vec<u8>| {
+        let mut tracks = video_tracks(&moov)?;
+        match tracks.iter().any(|t| t.enabled && !t.still) {
+            true => tracks.retain(|t| t.enabled && !t.still),
+            false => tracks.truncate(1),
+        }
+        turned_tracks(&moov, turn, &tracks)
+    };
+    let Some(moov) = read_at(f, at, size)?.and_then(shown) else { return Ok(false) };
+    f.seek(SeekFrom::Start(at))?;
+    f.write_all(&moov)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -239,11 +300,18 @@ pub(crate) mod tests {
 
     /// A track: `tkhd` version 0 with the identity matrix and `w` × `h`, `hdlr` of `handler`.
     fn trak(handler: &[u8; 4], w: u32, h: u32) -> Vec<u8> {
+        track(handler, w, h, true, 30)
+    }
+
+    /// `trak`, played or not, of so many pictures.
+    fn track(handler: &[u8; 4], w: u32, h: u32, enabled: bool, pictures: u32) -> Vec<u8> {
         let one = 1u32 << 16;
         let matrix: Vec<u8> = [one, 0, 0, 0, one, 0, 0, 0, 1 << 30].iter().flat_map(|v| v.to_be_bytes()).collect();
-        let tkhd = [&[0u8; 40][..], &matrix, &(w << 16).to_be_bytes(), &(h << 16).to_be_bytes()].concat();
+        let tkhd = [&[0, 0, 0, u8::from(enabled)][..], &[0u8; 36], &matrix, &(w << 16).to_be_bytes(), &(h << 16).to_be_bytes()].concat();
         let hdlr = [&[0u8; 8][..], handler, &[0; 13]].concat();
-        mp4_box(b"trak", &[mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &mp4_box(b"hdlr", &hdlr))].concat())
+        let stsz = mp4_box(b"stsz", &[&[0u8; 8][..], &pictures.to_be_bytes()].concat());
+        let minf = mp4_box(b"minf", &mp4_box(b"stbl", &stsz));
+        mp4_box(b"trak", &[mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &[mp4_box(b"hdlr", &hdlr), minf].concat())].concat())
     }
 
     /// The matrix (a, b, c, d, x, y, in units) of the `n`th track of a file made by `video`.
@@ -276,6 +344,110 @@ pub(crate) mod tests {
         }
         assert_eq!(back, file);
         assert_eq!(super::turned(&[mp4_box(b"ftyp", b"mp42"), mp4_box(b"moov", &trak(b"soun", 0, 0))].concat(), Turn::default()), None);
+    }
+
+    /// Beside the video, what is not it stays as it was: a track that is not played, before or
+    /// after it, a cover of one picture. Alone, each is turned. With a Motion Photo all turn.
+    #[test]
+    fn covers_not_turned() {
+        use crate::transform::{Op, Turn};
+        let (video, other) = (trak(b"vide", 160, 90), trak(b"vide", 80, 40));
+        let (off, cover, off_cover) = (track(b"vide", 80, 40, false, 30), track(b"vide", 80, 40, true, 1), track(b"vide", 80, 40, false, 1));
+        let cases: [(&str, Vec<u8>, &[bool]); 10] = [
+            ("not played after", [&video[..], &off].concat(), &[true, false]),
+            ("not played before", [&off[..], &video].concat(), &[false, true]),
+            ("cover after", [&video[..], &cover].concat(), &[true, false]),
+            ("cover before", [&cover[..], &video].concat(), &[false, true]),
+            ("cover not played", [&video[..], &off_cover].concat(), &[true, false]),
+            ("two videos and a cover", [&video[..], &other, &cover].concat(), &[true, true, false]),
+            ("cover alone", [&cover[..]].concat(), &[true]),
+            ("not played alone", [&off[..]].concat(), &[true]),
+            ("none played", [&off[..], &off].concat(), &[true, false]),
+            ("a cover and one not played", [&cover[..], &off].concat(), &[true, false]),
+        ];
+        for (what, tracks, turns) in cases {
+            let file = mp4_box(b"moov", &tracks);
+            let mut f = std::io::Cursor::new(file.clone());
+            assert!(super::turn_file(&mut f, 1).unwrap(), "{what}");
+            let got: Vec<bool> = (0..turns.len()).map(|n| matrix(f.get_ref(), n) != matrix(&file, n)).collect();
+            assert_eq!(got, turns, "{what}");
+            let all = super::turned(&file, Turn::default().then(Op::Cw)).unwrap();
+            assert!((0..turns.len()).all(|n| matrix(&all, n) != matrix(&file, n)), "{what}: Motion Photo");
+        }
+    }
+
+    /// A file turned in place: `moov` first or last, after or with a size of 64 bits, with a size
+    /// of 0 (to the end), in pieces (`moof`), two video tracks, already turned, with its picture
+    /// away from the corner. Only bytes of the matrices change, four quarters give the same file
+    /// back, and a quarter is that of `turned`.
+    #[test]
+    fn file_turned() {
+        use crate::transform::{Op, Turn};
+        let large = |kind: &[u8; 4], content: &[u8]| [&1u32.to_be_bytes()[..], kind, &(content.len() as u64 + 16).to_be_bytes(), content].concat();
+        let to_the_end = |content: &[u8]| [&[0; 4], &b"moov"[..], content].concat();
+        let (ftyp, mdat) = (mp4_box(b"ftyp", b"mp42mp42"), mp4_box(b"mdat", &[9; 30]));
+        let data = mp4_box(b"trak", &mp4_box(b"mdia", &[mp4_box(b"hdlr", &[&[0u8; 8][..], b"meta", &[0; 13]].concat()), mp4_box(b"stsd", b"mett")].concat()));
+        let tracks = [mp4_box(b"mvhd", &[0; 20]), trak(b"soun", 0, 0), data.clone(), trak(b"vide", 160, 90)].concat();
+        let moov = mp4_box(b"moov", &tracks);
+        let mut away = video(160, 90);
+        let at = away.windows(4).enumerate().filter(|(_, w)| w == b"tkhd").nth(1).unwrap().0 + 4 + 40;
+        for (i, v) in [(0, 0), (1, 1 << 16), (3, -1 << 16), (4, 0), (6, 0), (7, 5 << 16)] {
+            away[at + 4 * i..at + 4 * i + 4].copy_from_slice(&i32::to_be_bytes(v));
+        }
+        let files = [
+            ("first", [ftyp.clone(), moov.clone(), mdat.clone()].concat(), 1),
+            ("last", [ftyp.clone(), mdat.clone(), moov.clone()].concat(), 1),
+            ("64 bits", [ftyp.clone(), large(b"mdat", &[9; 30]), large(b"moov", &tracks)].concat(), 1),
+            ("to the end", [ftyp.clone(), mdat.clone(), to_the_end(&tracks)].concat(), 1),
+            ("in pieces", [ftyp.clone(), moov.clone(), mp4_box(b"moof", &[1; 40]), mdat.clone(), mp4_box(b"moof", &[2; 40]), mdat.clone()].concat(), 1),
+            ("no ftyp", [moov.clone(), mdat.clone()].concat(), 1),
+            ("two videos", [ftyp.clone(), mp4_box(b"moov", &[trak(b"vide", 160, 90), data, trak(b"vide", 80, 40)].concat()), mdat.clone()].concat(), 2),
+            ("turned, away from the corner", away, 1),
+        ];
+        for (what, file, videos) in files {
+            let mut f = std::io::Cursor::new(file.clone());
+            assert!(super::turn_file(&mut f, 1).unwrap(), "{what}");
+            let changed: Vec<usize> = (0..file.len()).filter(|&i| f.get_ref()[i] != file[i]).collect();
+            assert!(!changed.is_empty() && f.get_ref().len() == file.len(), "{what}");
+            let matrices: Vec<usize> = file.windows(4).enumerate().filter(|(_, w)| w == b"tkhd").map(|(i, _)| i + 44).collect();
+            assert!(changed.iter().all(|i| matrices.iter().any(|m| (*m..m + 36).contains(i))), "{what}: {changed:?}");
+            assert_eq!(matrices.iter().filter(|m| changed.iter().any(|i| (**m..**m + 36).contains(i))).count(), videos, "{what}");
+            assert_eq!(super::turned(&file, Turn::default().then(Op::Cw)).as_ref(), Some(f.get_ref()), "{what}");
+            let mut three = std::io::Cursor::new(file.clone());
+            assert!(super::turn_file(&mut three, 3).unwrap());
+            assert!(super::turn_file(&mut f, 1).unwrap() && super::turn_file(&mut f, 1).unwrap());
+            assert!(f.get_ref() == three.get_ref(), "{what}: three quarters");
+            assert!(super::turn_file(&mut f, 1).unwrap() && *f.get_ref() == file, "{what}: four quarters");
+        }
+    }
+
+    /// What is not understood is not written: no `moov`, one cut off or too large to hold, no video
+    /// track, its header too short for a matrix.
+    #[test]
+    fn file_not_turned() {
+        let (ftyp, mdat) = (mp4_box(b"ftyp", b"mp42mp42"), mp4_box(b"mdat", &[9; 30]));
+        let whole = [ftyp.clone(), mdat.clone(), mp4_box(b"moov", &trak(b"vide", 160, 90))].concat();
+        let short = mp4_box(b"trak", &[mp4_box(b"tkhd", &[0; 60]), mp4_box(b"mdia", &mp4_box(b"hdlr", &[&[0u8; 8][..], b"vide", &[0; 13]].concat()))].concat());
+        let files = [
+            ("no moov", [ftyp.clone(), mdat.clone()].concat()),
+            ("cut", whole[..whole.len() - 10].to_vec()),
+            ("sound alone", [ftyp.clone(), mp4_box(b"moov", &trak(b"soun", 0, 0))].concat()),
+            ("short header", [ftyp.clone(), mp4_box(b"moov", &short)].concat()),
+            ("nothing known", b"not a video at all, just words".to_vec()),
+            ("empty", Vec::new()),
+        ];
+        for (what, file) in files {
+            let mut f = std::io::Cursor::new(file.clone());
+            assert!(!super::turn_file(&mut f, 1).unwrap(), "{what}");
+            assert!(*f.get_ref() == file, "{what} written");
+        }
+        // A `moov` of more than 64 MB: not read (the file is empty but for its headers).
+        let path = std::env::temp_dir().join(format!("eyecansee-mp4-large-{}", std::process::id()));
+        let mut f = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut f, &[&(65u32 << 20).to_be_bytes()[..], b"moov", &trak(b"vide", 160, 90)].concat()).unwrap();
+        f.set_len(65 << 20).unwrap();
+        assert!(!super::turn_file(&mut f, 1).unwrap());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -369,6 +541,7 @@ pub(crate) mod tests {
                 thumbnail(b);
                 super::turned(b, Turn::default().then(Op::Cw));
                 super::turned(b, Turn::default().then(Op::FlipH));
+                let _ = super::turn_file(&mut std::io::Cursor::new(b.to_vec()), 1);
                 let _ = super::find_in_file(&mut std::io::Cursor::new(b), b.len() as u64, b"udta");
             });
         }

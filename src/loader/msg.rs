@@ -75,6 +75,11 @@ pub enum Msg {
     ClipImage(Result<image::RgbaImage, String>),
     /// An image read by the viewer is animated or has several pages: the editor is off for it.
     Animated(String),
+    /// What an image read by the viewer, the editor or Save as… is, its name aside
+    /// (`inside::real_name`, #440).
+    RealName(String, String),
+    /// The same of the files of a turn of the grid, by the number it was asked with (`turn_look`).
+    TurnLooked(u64, Vec<(String, String)>),
     /// The frames or pages of such an image, to play or turn in the viewer (`frames::read`).
     Frames(String, Arc<crate::frames::Sequence>),
     /// A PDF read for the viewer, or one of its pages (#396).

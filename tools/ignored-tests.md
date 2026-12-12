@@ -123,6 +123,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `listing_time_live` (src/source/local.rs): a measure: a folder to read again, EYECANSEE_LIST_DIR (on Windows one of the NAS)
 - `layouts_live` (src/cad_layout.rs): a drawing of the private collection: EYECANSEE_LAYOUT
 - `make_ico` (src/decode.rs): rewrites assets/eyecansee.ico: by name, when the SVG changes
+- `matrix_as_ffmpeg_live` (src/video_turn.rs): needs FFmpeg and videos: EYECANSEE_VIDEOS
 - `meta_files_live` (src/batch.rs): files of your own and exiftool: EYECANSEE_META_IN, EYECANSEE_META_OUT
 - `meta_live` (src/meta_write.rs): files of your own and exiftool: EYECANSEE_META
 - `model_export_live` (src/model_export.rs): models of your own: EYECANSEE_MODELS
@@ -160,6 +161,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `r1_measure_the_frames_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `raw_header` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
 - `raw_issue7_live` (src/decode.rs): RAW files of the private collection: EYECANSEE_RAW
+- `raw_photos_by_content_live` (src/inside/tests.rs): RAW files of the private collection: EYECANSEE_RAW
 - `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
 - `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release

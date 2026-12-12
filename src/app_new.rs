@@ -87,6 +87,7 @@ impl App {
             preparing: None,
             skipped: Vec::new(),
             skipped_large: Vec::new(),
+            not_turned: Vec::new(),
             batch_saved: None,
             held: None,
             after_turn: None,
@@ -109,6 +110,7 @@ impl App {
             stall_notice: None,
             open_address: None,
             batch_turn: None,
+            turn_look: None,
             batch_summary: None,
             jobs_report: None,
             jobs_quiet: Vec::new(),
@@ -161,6 +163,7 @@ impl App {
             editor: None,
             edit_held: None,
             animated: Default::default(),
+            real_names: Default::default(),
             frames: Default::default(),
             #[cfg(feature = "pdf")]
             pdf: Default::default(),

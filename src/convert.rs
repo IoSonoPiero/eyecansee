@@ -63,6 +63,8 @@ pub struct Window {
     /// The frame of a video (#16): its time in seconds. Like a new image, no file of its own to
     /// compare sizes with; the viewer stays on the video once it is saved.
     frame: Option<f64>,
+    /// The frame or page the viewer showed of an image with more than one (#440): the one saved.
+    at: Option<usize>,
     /// The number of the picture this page asked for (`ask`): another is not its own (#200).
     pub(crate) asked: u64,
     /// The frame of a video with its subtitles on (#193): whether they are in it (the box With
@@ -134,6 +136,7 @@ impl Window {
             picker: None,
             from_viewer: false,
             frame: None,
+            at: None,
             asked: ask(),
             subtitles: None,
             grabbing: false,
@@ -178,7 +181,8 @@ impl crate::App {
         // A 3D model in the viewer: its picture as shown.
         if frame.is_none() && !self.convert_model(&path, w.asked) && !self.convert_sheet(&path, w.asked) {
             let Some(loader) = &self.loader else { return };
-            loader.load_original(w.asked, path.clone(), self.listed(&path), false, false);
+            w.at = self.frame_at(&path);
+            loader.load_original(w.asked, path.clone(), self.listed(&path), false, w.at, false);
         }
         if let Some(at) = frame {
             w.frame = Some(at);
@@ -352,10 +356,6 @@ impl crate::App {
             });
             return;
         }
-        // A file of the grid or the viewer, not the editor's result: animated or with pages?
-        if w.place.is_none() {
-            self.probe_animated(ctx, &w.path, true);
-        }
         self.start_encoding(&mut w, ctx);
         let (dir, final_name) = self.convert_dest(&w);
         let mut open = page_header(ui, &self.i18n.t("convert-title"));
@@ -379,7 +379,7 @@ impl crate::App {
             self.convert_save(ctx, &mut w, &dir, &final_name);
         }
         self.convert_pick(ctx, &mut w);
-        open &= self.big_picture_page(ctx, &mut w.original, (&w.path, w.asked), false);
+        open &= self.big_picture_page(ctx, &mut w.original, (&w.path, w.asked, w.at), false);
         // Taken out while drawn (it needs the rest of the app), put back unless closed.
         if open {
             self.convert = Some(w);
@@ -521,6 +521,9 @@ impl crate::App {
         let pixels = size_text(panes::shown_size((image.width(), image.height()), w.options.turn));
         // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
         let saved = size_text(saved_size((image.width(), image.height()), &w.options));
+        // The other frames or pages are not in the new file (as Convert… says, leaving them out):
+        // its size says nothing beside that of the whole original.
+        let one_of_more = w.place.is_none() && self.animated.contains(&w.path);
         let bottom = ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.vertical(|ui| {
@@ -530,7 +533,7 @@ impl crate::App {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.set_width(half);
-                self.result_info(ui, w, &saved, size);
+                self.result_info(ui, w, &saved, size.filter(|_| !one_of_more));
                 ui.add_space(6.0);
                 format_choice(ui, w, i18n);
                 let image = &original.0.image;
@@ -539,8 +542,7 @@ impl crate::App {
                 if let Some(with) = &mut w.subtitles {
                     ui.checkbox(with, t("save-frame-subtitles"));
                 }
-                // The other frames or pages are not in the new file (as Convert… says, leaving them out).
-                if w.place.is_none() && self.animated.contains(&w.path) {
+                if one_of_more {
                     ui.label(crate::theme::alert(t("convert-first-only")));
                 }
                 // A 3D model read otherwise than its file says (#179): the new file has it so.

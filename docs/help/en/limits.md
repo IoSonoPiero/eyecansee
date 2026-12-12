@@ -14,6 +14,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - Ultra HDR photos are shown as normal photos, even on a screen that supports HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
 - EyeCanSee cannot save JPEG XL files, and saves HEIC only through FFmpeg (the system's or the one it downloads once): see [Supported formats](formats.md).
 - Converted Camera RAW photos do not keep the maker note, the camera maker's own data.
+- A TIFF with the name of a RAW photo (for example `.nef` or `.dng`) is treated as a RAW: Save does not write over it, and rotating from the grid skips it.
 - On Windows, JNG files with transparency do not open: a check inside ImageMagick stops them.
 - Sigma X3F files (Foveon sensors) do not open.
 - Phase One P40+ files open at full size only where ImageMagick can read them (the Fedora package); in the AppImage and the Flatpak they show their small preview.

@@ -326,7 +326,7 @@ impl App {
     }
 
     /// A flip or a turn: shown in the viewer until saved, saved straight away in the grid.
-    fn transform(&mut self, op: crate::transform::Op, path: Option<String>) {
+    fn transform(&mut self, ctx: &egui::Context, op: crate::transform::Op, path: Option<String>) {
         if self.viewing.is_some() {
             // Also from the keys: only pictures turn, not in a trash (`turns_fit`).
             if self.turn_fits(op).is_some() {
@@ -343,7 +343,7 @@ impl App {
                 return;
             }
             if !paths.is_empty() {
-                self.batch_turn = Some((paths, op));
+                self.ask_batch_turn(ctx, paths, op);
             }
         }
     }
@@ -377,7 +377,7 @@ impl App {
             Act::Slideshow(path) => self.start_show(ctx, path),
             Act::RedoThumbs(path) => self.redo_thumbs(ctx, self.chosen(path)),
             Act::RedoAllThumbs => self.redo_all_thumbs(ctx),
-            Act::Transform(op, path) => self.transform(op, path),
+            Act::Transform(op, path) => self.transform(ctx, op, path),
             Act::RotateCrop(path) => self.open_editor(path, crate::edit_page::Tool::Crop),
             Act::Edit(path) => self.open_editor(path, crate::edit_page::Tool::Select),
             Act::EditCopy => self.edit_copy(ctx),

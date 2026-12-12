@@ -161,8 +161,14 @@ impl App {
     /// The frame or page the viewer shows of `path`, when it has more than one: what File >
     /// Print… prints of it (#385) and Ctrl + C copies (#430).
     pub(crate) fn frame_shown(&self, path: &str) -> Option<Arc<eframe::egui::ColorImage>> {
-        let shown = self.frames.shown.as_ref().filter(|s| s.path == path)?;
-        self.frames.read.get(path)?.image(shown.at)
+        self.frames.read.get(path)?.image(self.frame_at(path)?)
+    }
+
+    /// Which frame or page (from 0) the viewer shows of `path`, when it has more than one that it
+    /// shows: what Save as… saves (#440). `None` for one too large, of which it shows the first.
+    pub(crate) fn frame_at(&self, path: &str) -> Option<usize> {
+        let at = self.viewing.and(self.frames.shown.as_ref()).filter(|s| s.path == path)?.at;
+        self.frames.read.get(path).filter(|seq| at < seq.len()).map(|_| at)
     }
 
     /// The page (from 0) the viewer shows of `path`, a TIFF with more than one: File > Print…
@@ -208,6 +214,9 @@ fn delay(seq: &Sequence, at: usize) -> f64 {
         _ => 0.0,
     }
 }
+
+#[cfg(test)]
+mod app_tests;
 
 #[cfg(test)]
 mod tests {

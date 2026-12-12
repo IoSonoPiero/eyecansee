@@ -2139,8 +2139,6 @@ status-saving-n = { $n ->
 }
 save-lossy = This image is **compressed again** and may lose a little quality.
     A JPEG is rotated without loss only when its sides are multiples of 16 pixels; lossy WebP, AVIF and GIF are always compressed again.
-save-skipped = The changes cannot be saved over **{ $detail }**.
-    It is animated, has several pages or carries more than one image (the video of a motion photo, a depth map): those parts would be lost.
 save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
 save-pages = The changes cannot be saved over **{ $detail }**.
@@ -2167,6 +2165,7 @@ batch-skipped-why = { $n ->
     [one] It is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.
    *[other] They are animated, have several pages, are motion photos or carry a depth map: Save does not write them again.
 }
+batch-skipped-format = Save does not write over files in this format (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
     [videos] { $n ->
