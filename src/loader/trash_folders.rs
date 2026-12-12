@@ -628,6 +628,7 @@ mod tests {
     #[test]
     fn emptying_a_trash_reads_nothing_between_the_deletions() {
         use crate::source::{Deletion, FOLDERS_READ, LISTINGS};
+        use futures_util::FutureExt;
         let (op, dir) = trash_with("between", &["a.jpg"]);
         let (p, t) = (dir.join("p"), format!("p/{TRASH_DIR}/"));
         for n in [".trashed-1700000000-x.jpg", ".trashed-1700000000-y.jpg"] {
@@ -644,7 +645,9 @@ mod tests {
         let wait = crate::test_wait::Wait::new();
         while p.join(TRASH_DIR).exists() {
             wait.check(|| "the trash's own folder deleted".into());
-            let next = run.clone().lock_owned();
+            // In the queue before the deletion is let go: after it, the deletion could go on alone.
+            let mut next = Box::pin(run.clone().lock_owned());
+            assert!((&mut next).now_or_never().is_none());
             drop(held);
             held = rt.block_on(async {
                 tokio::task::yield_now().await;
