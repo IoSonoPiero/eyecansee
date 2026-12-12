@@ -71,11 +71,11 @@ if [[ ! -d $DEPS ]]; then
     cp "$B/dav1d-$DAV1D/COPYING" $DEPS/COPYING.dav1d
     rm -rf "$B"; B=
 fi
-IM=7.1.2-36
+IM=7.1.2-37
 # The tag's archive, as in the Flatpak manifest (no published hash; same files as the release's
-# ImageMagick-7.1.2-34.tar.xz, whose SHA-256 GitHub shows, plus the repository's own extras).
+# ImageMagick-7.1.2-37.tar.xz, whose SHA-256 GitHub shows, plus the repository's own extras).
 IM_URL=https://github.com/ImageMagick/ImageMagick/archive/refs/tags/$IM.tar.gz
-IM_SHA256=5ba807e38a6bcb7c3c96a166485e270c5017aaa6b166f0440dc4b2badf6e6167
+IM_SHA256=197726f9d5834a74efcf31846edcada92ff9a939045916c1a2b267d5830fadb0
 IMDIR=/cache/imagemagick-$IM
 [[ -f $IMDIR/COPYING.ImageMagick ]] || rm -rf "$IMDIR"
 if [[ ! -d $IMDIR ]]; then
