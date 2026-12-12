@@ -3001,6 +3001,7 @@ tip-copy-image-text =
     - Per copiare il file stesso, da incollare in una cartella: **Modifica > Copia il file**.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
+pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.
 pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
 pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.

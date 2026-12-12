@@ -242,6 +242,47 @@ fn a_wrong_program_is_refused() {
     assert_eq!(e.count(&missing, file).unwrap_err().0, FAILED);
 }
 
+/// An engine that ends before its hello with its number for "no protection here" (`UNSAFE_CODE`):
+/// an error of its own, and it is not started again at every PDF; another program is tried, and
+/// one that ends with any other number is an engine that does not work, tried again.
+#[cfg(unix)]
+#[test]
+fn an_engine_without_protection_is_started_once() {
+    let ends = |name: &str, how: &str| {
+        let program = fake(name, HELLO, GOOD);
+        let count = program.with_file_name("starts");
+        std::fs::write(&program, format!("#!/bin/sh\necho x >> '{}'\n{how}\n", count.display())).unwrap();
+        (program, move || std::fs::read_to_string(&count).map_or(0, |s| s.lines().count()))
+    };
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let file = Path::new("/x/a.pdf");
+    let (program, starts) = ends("unsafe", "exit 20");
+    for _ in 0..3 {
+        assert_eq!(e.count(&program, file), Err((UNSAFE.to_string(), String::new())));
+        assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, UNSAFE);
+    }
+    assert_eq!(starts(), 1, "started again for nothing");
+    assert!(e.refused(&program));
+    let (broken, starts) = ends("ends-at-once", "exit 1");
+    for _ in 0..2 {
+        assert_eq!(e.count(&broken, file).unwrap_err().0, FAILED);
+    }
+    assert_eq!(starts(), 2);
+    // Any other signal is an engine that broke.
+    let (broken, starts) = ends("killed", "kill -KILL $$");
+    for _ in 0..2 {
+        assert_eq!(e.count(&broken, file).unwrap_err().0, FAILED);
+    }
+    assert_eq!(starts(), 2);
+    // Ended by a sandbox as it asked for its protection.
+    let (forbidden, starts) = ends("forbidden", "kill -SYS $$");
+    for _ in 0..2 {
+        assert_eq!(e.count(&forbidden, file).unwrap_err().0, UNSAFE);
+    }
+    assert_eq!(starts(), 1);
+    assert_eq!(e.count(&fake("updated", HELLO, GOOD), file), Ok(3), "the add-on updated");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_wrong_answer_ends_the_engine() {

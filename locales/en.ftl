@@ -2988,6 +2988,7 @@ tip-copy-image-text =
     - To copy the file itself, to paste it into a folder: **Edit > Copy file**.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
+pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
 pdf-error-read = The PDF cannot be read: { $detail }.
 pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.
 pdf-error-password = The PDF is protected by a password.

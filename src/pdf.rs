@@ -215,10 +215,23 @@ pub(crate) fn is_missing(error: &str) -> bool {
     error == missing()
 }
 
+/// An error that is the engine not starting for want of protection (`pdf_engine::UNSAFE`): every PDF
+/// has it here, and the grid says why.
+pub(crate) fn is_unsafe(error: &str) -> bool {
+    error.split_once('\u{1}').is_some_and(|(id, _)| id == crate::pdf_engine::UNSAFE)
+}
+
 /// Without the engine the error the viewer and the grid tell (`missing`), not asked of it, and
-/// before the file is read (from a phone or a server, whole, for nothing).
+/// before the file is read (from a phone or a server, whole, for nothing); alike with an engine
+/// known not to start here (`pdf_engine::known_unsafe`).
 pub(crate) fn ready() -> Result<(), String> {
-    if engine_there() { Ok(()) } else { Err(missing()) }
+    if !engine_there() {
+        Err(missing())
+    } else if crate::pdf_engine::known_unsafe() {
+        Err(said((crate::pdf_engine::UNSAFE.into(), String::new())))
+    } else {
+        Ok(())
+    }
 }
 
 /// The long side of a page whose size nothing says: an A4 page's, in PDF points.
