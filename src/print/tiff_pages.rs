@@ -15,6 +15,7 @@ use tiff::decoder::{Decoder, ifd::Value};
 use tiff::tags::Tag;
 
 use super::Picture;
+use super::app::Stop;
 use super::sheets::Counted;
 use crate::encode::density::{Density, Unit};
 use crate::settings::PrintScaling;
@@ -48,13 +49,14 @@ impl Pages {
 }
 
 /// The pages of each file of `paths` (`listed`: as their folders list them) that is a TIFF with
-/// more than one; `None` for the others, one sheet each. On the print's thread, blocking.
-pub(super) fn find(rt: &tokio::runtime::Handle, store: &Store, paths: &[String], listed: &[Option<File>]) -> Vec<Option<Pages>> {
+/// more than one; `None` for the others, one sheet each, and for those not looked at because of
+/// `stop`. On the print's thread, blocking.
+pub(super) fn find(rt: &tokio::runtime::Handle, store: &Store, paths: &[String], listed: &[Option<File>], stop: &Stop) -> Vec<Option<Pages>> {
     let files = || paths.iter().enumerate().map(|(i, p)| (p.as_str(), listed.get(i).and_then(Option::as_ref)));
-    let tiffs: Vec<bool> = rt.block_on(futures_util::stream::iter(files().map(|(p, l)| starts_as_tiff(store, p, l))).buffered(AT_ONCE).collect());
+    let tiffs: Vec<bool> = rt.block_on(futures_util::stream::iter(files().map(|(p, l)| async move { !stop.stopped() && starts_as_tiff(store, p, l).await })).buffered(AT_ONCE).collect());
     // Then the TIFFs one at a time: one of a phone or a server is read whole (its copy on this
     // computer serves the print too, `open_copy`).
-    files().zip(tiffs).map(|((path, listed), tiff)| if tiff { of_file(rt, store, path, listed) } else { None }).collect()
+    files().zip(tiffs).map(|((path, listed), tiff)| if tiff && !stop.stopped() { of_file(rt, store, path, listed) } else { None }).collect()
 }
 
 /// Whether the file is a TIFF by its first bytes, whatever its name (#440); not a RAW photo, a

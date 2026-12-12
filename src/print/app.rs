@@ -8,6 +8,7 @@ use std::sync::Arc;
 use eframe::egui::{self, ColorImage};
 use image::DynamicImage;
 
+pub(crate) use self::stop::Stop;
 use super::sheets::{Counted, Part};
 use super::tiff_pages::{self, Pages};
 use super::{Outcome, Picture, text};
@@ -19,6 +20,8 @@ use crate::transform::Turn;
 
 /// A print asked for.
 pub(crate) struct Job {
+    /// Esc while it is prepared.
+    stop: Stop,
     paths: Vec<String>,
     /// The viewer's turn, not saved; none in the grid, whose images print upright.
     turn: Turn,
@@ -61,9 +64,9 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, locked: 0, viewer: false, parts: Vec::new() };
+        return Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, locked: 0, viewer: false, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, locked: 0, viewer: false, parts: Vec::new() }
+        Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, locked: 0, viewer: false, parts: Vec::new() }
     }
 
     /// One of the viewer: what it shows alone, no page to look for.
@@ -109,6 +112,10 @@ pub(crate) struct State {
     asking: Option<Job>,
     /// A print under way: Ctrl + P waits for it to end.
     running: bool,
+    /// Its sheets are being counted: Esc gives it up (`print_esc`).
+    waiting: Option<Stop>,
+    /// The Esc that gave up a print is still held down.
+    esc_held: bool,
     /// The files left out of the print under way, the PDFs for want of the engine, and those
     /// whose owners forbid printing.
     left_out: (usize, usize, usize),
@@ -209,7 +216,7 @@ impl App {
         let Some(loader) = &self.loader else { return };
         let store = loader.store();
         let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
-        self.print.running = true;
+        (self.print.running, self.print.waiting) = (true, Some(job.stop.clone()));
         // A PDF of a phone or a server is copied first: said until the print window, where
         // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
         self.status_note = Some(self.i18n.t("status-print-counting"));
@@ -224,7 +231,10 @@ impl App {
 
     /// The pages of the files counted (`count_pages`).
     pub(crate) fn on_print_counted(&mut self, ctx: &egui::Context, job: Job) {
-        self.print.running = false;
+        if job.stop.stopped() {
+            return;
+        }
+        (self.print.running, self.print.waiting) = (false, None);
         if self.status_note.as_deref() == Some(self.i18n.t("status-print-counting").as_str()) {
             self.status_note = None;
         }
@@ -368,14 +378,16 @@ fn engine_there() -> bool {
 
 /// The pages of the files of `job` counted (`listed`: as their folders list them): the TIFFs with
 /// several, and the PDFs not yet read, with the engine: a copy of a phone's or a server's is kept
-/// until the print ends. On a thread of its own, blocking.
+/// until the print ends. Given up (`Stop`), no other file is read. On a thread of its own, blocking.
 fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Option<File>]) -> Job {
+    #[cfg(test)]
+    drop(stop_tests::HOLD.lock());
     if job.tiffs.is_none() {
-        job.tiffs = Some(tiff_pages::find(rt, store, &job.paths, listed));
+        job.tiffs = Some(tiff_pages::find(rt, store, &job.paths, listed, &job.stop));
     }
     #[cfg(feature = "pdf")]
     for (i, path) in job.paths.iter().enumerate() {
-        if job.docs[i].is_some() || !super::sheets::document(path) {
+        if job.stop.stopped() || job.docs[i].is_some() || !super::sheets::document(path) {
             continue;
         }
         let doc = crate::loader::pdf_on_disk(rt, store, path, listed.get(i).and_then(Option::as_ref)).and_then(super::pdf_pages::counted);
@@ -462,8 +474,12 @@ fn turned(picture: Picture, turn: Turn) -> Picture {
     Picture { pixels: image.into_rgba8(), density, ..picture }
 }
 
+mod stop;
+
 #[cfg(all(test, feature = "pdf"))]
 mod locked_tests;
+#[cfg(test)]
+mod stop_tests;
 #[cfg(test)]
 mod tiff_tests;
 

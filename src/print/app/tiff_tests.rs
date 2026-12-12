@@ -41,6 +41,11 @@ fn tiff(pages: &[Page]) -> Vec<u8> {
     out.into_inner()
 }
 
+/// `n` pages of one grey each, for the other tests.
+pub(super) fn grey_pages(n: usize) -> Vec<u8> {
+    tiff(&vec![page(10); n])
+}
+
 /// Where the directories of the TIFF `bytes` are.
 fn directories(bytes: &[u8]) -> Vec<usize> {
     let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes)).unwrap();
