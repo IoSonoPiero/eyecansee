@@ -174,32 +174,26 @@ impl App {
         }
     }
 
-    /// The PDFs of `job` read and their pages counted on a thread of their own, before the print
-    /// window, which offers them all; then `on_print_counted`. Ctrl + P waits for it.
+    /// The files of `job` with pages read and their pages counted on a thread of their own, before
+    /// the print window, which offers them all; then `on_print_counted`. Ctrl + P waits for it.
     fn count_pages(&mut self, ctx: &egui::Context, job: Job) {
-        #[cfg(feature = "pdf")]
-        {
-            let Some(loader) = &self.loader else { return };
-            let store = loader.store();
-            let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
-            self.print.running = true;
-            // A PDF of a phone or a server is copied first: said until the print window, where
-            // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
-            self.status_note = Some(self.i18n.t("status-print-counting"));
-            self.note_until = None;
-            let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
-            self.rt.spawn_blocking(move || {
-                let job = count(&rt, &store, job, &listed);
-                let _ = tx.send(Msg::PrintCounted(Box::new(job)));
-                ctx.request_repaint();
-            });
-        }
-        #[cfg(not(feature = "pdf"))]
-        self.print_counted(ctx, job.counted());
+        let Some(loader) = &self.loader else { return };
+        let store = loader.store();
+        let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
+        self.print.running = true;
+        // A PDF of a phone or a server is copied first: said until the print window, where
+        // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
+        self.status_note = Some(self.i18n.t("status-print-counting"));
+        self.note_until = None;
+        let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
+        self.rt.spawn_blocking(move || {
+            let job = count(&rt, &store, job, &listed);
+            let _ = tx.send(Msg::PrintCounted(Box::new(job)));
+            ctx.request_repaint();
+        });
     }
 
-    /// The pages of the PDFs counted (`count_pages`).
-    #[cfg(feature = "pdf")]
+    /// The pages of the files counted (`count_pages`).
     pub(crate) fn on_print_counted(&mut self, ctx: &egui::Context, job: Job) {
         self.print.running = false;
         if self.status_note.as_deref() == Some(self.i18n.t("status-print-counting").as_str()) {
@@ -324,8 +318,9 @@ fn engine_there() -> bool {
 /// The PDFs of `job` not yet read, read (`listed`: as their folders list them) and counted with
 /// the engine: a copy of a phone's or a server's is kept until the print ends. On a thread of its
 /// own, blocking.
-#[cfg(feature = "pdf")]
+#[cfg_attr(not(feature = "pdf"), allow(unused_mut, unused_variables))]
 fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Option<File>]) -> Job {
+    #[cfg(feature = "pdf")]
     for (i, path) in job.paths.iter().enumerate() {
         if job.docs[i].is_some() || !super::sheets::document(path) {
             continue;

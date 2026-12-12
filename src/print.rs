@@ -15,7 +15,6 @@ mod pdf;
 mod pdf_pages;
 mod sheets;
 
-#[cfg(feature = "pdf")]
 pub(crate) use app::Job;
 pub(crate) use app::State;
 #[cfg(target_os = "linux")]
