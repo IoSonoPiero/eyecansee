@@ -2846,7 +2846,7 @@ tip-slideshow-text =
     { "**" }Space** pauses, the arrows go to the next or the previous one, **Esc** ends the slideshow. The time and the transition between images are in **Tools > Options… > Slideshow**.
 tip-addons-title = Add-ons
 tip-addons-text =
-    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine and, on Windows, the additional formats.
+    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine, the PDF engine and, on Windows, the additional formats.
 
     Each one says what it is for, its size and whether it is already on this computer; **Download** or **Update** gets it.
 pano-flat = Flat photo
@@ -2986,6 +2986,11 @@ tip-copy-image-text =
     In the viewer, **Ctrl + C** puts the image on the clipboard, at its full size and turned as you see it: paste it with **Ctrl + V** into an image editor, a document or a chat.
     - On a video it copies the frame shown; on a 3D model or a drawing, the picture **Save as…** would make.
     - To copy the file itself, to paste it into a folder: **Edit > Copy file**.
+tip-pdf-title = PDF documents
+tip-pdf-text =
+    PDF documents appear in the grid with their first page and open in the viewer with their pages one under the other.
+
+    The **wheel** scrolls the pages, **Page Down** and **Page Up** go to the start of the next and the previous page; **Ctrl** and the wheel zoom. They are shown by the PDF engine, downloaded once from **Tools > Options… > Add-ons**.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
 pdf-error-read = The PDF cannot be read: { $detail }.
