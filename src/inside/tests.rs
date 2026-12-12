@@ -211,6 +211,30 @@ fn right_names_kept() {
     assert_eq!(crate::inside::real_name(&jpeg, "p.q/My.Photo.PNG"), "p.q/My.Photo.jpg");
 }
 
+/// A JPEG called as a RAW photo is a JPEG, but not what may be a RAW that starts as one: that of a
+/// Konica Minolta DiMAGE G600, one with data after the picture that nobody knows, one without an
+/// end. Those are not written over.
+#[test]
+fn raw_that_starts_as_a_jpeg_kept() {
+    let jpeg = still(ImageFormat::Jpeg);
+    let after = |data: &[u8]| [&jpeg[..], data].concat();
+    let ours = [jpeg.clone(), after(&[0; 64]), after(&[&[1; 100][..], b"SEFT"].concat()), motion(), mpf(), jpeg.iter().copied().cycle().take(256).collect()];
+    for (n, bytes) in ours.iter().enumerate() {
+        assert_eq!(crate::inside::real_name(bytes, "a.nef"), "a.jpg", "{n}");
+    }
+    // As rawler reads it: a JPEG up to its EXIF, then the sensor's data, 16 bits each.
+    let exif = crate::meta::write_exif(&[exif::Field { tag: exif::Tag::Model, ifd_num: exif::In::PRIMARY, value: exif::Value::Ascii(vec![b"DiMAGE G600".to_vec()]) }], true).unwrap();
+    let minolta = [&[0xFF, 0xD8, 0xFF, 0xE1][..], &(exif.len() as u16 + 8).to_be_bytes(), b"Exif\0\0", &exif, &[0x12, 0x34].repeat(500)].concat();
+    let cut = jpeg[..jpeg.len() - 2].to_vec();
+    for (what, bytes) in [("the Minolta", minolta), ("data after it", after(&[7; 500])), ("cut", cut)] {
+        for name in ["a.mrw", "a.nef", "a.raw"] {
+            assert_eq!(crate::inside::real_name(&bytes, name), name, "{what}");
+            assert!(turned(&bytes, name).is_err_and(|e| e.contains("save-skipped")), "{what} called {name}");
+            assert!(converted(&bytes, name, None).is_err_and(|e| e.contains("batch-skip-format")), "{what} called {name}");
+        }
+    }
+}
+
 /// #440: a phone photo with a video or other pictures after it, under any name as under its own:
 /// the video turned with it, refused with other pictures, saying why; the editor's confirmation
 /// says what goes; Convert, a new file, takes the picture alone.

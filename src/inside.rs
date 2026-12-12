@@ -22,10 +22,11 @@ pub fn real_name<'a>(bytes: &[u8], name: &'a str) -> Cow<'a, str> {
 }
 
 /// The extension of the format of `bytes`, and the others its files rightly have; `None` if not
-/// known. An MPO or a JPS starts as a JPEG, and a RAW photo is often a TIFF (#215): those stay
-/// what their name says.
+/// known. An MPO or a JPS starts as a JPEG, and a RAW photo is often a TIFF (#215), seldom a JPEG
+/// (`jpeg_raw`): those stay what their name says.
 fn told(bytes: &[u8], name: &str) -> Option<(&'static str, &'static [&'static str])> {
     Some(match bytes {
+        [0xFF, 0xD8, ..] if crate::decode::is_raw(name) && jpeg_raw(bytes) => return None,
         [0xFF, 0xD8, ..] => ("jpg", &["jpeg", "jfif", "jpe", "mpo", "jps"]),
         [0x89, b'P', b'N', b'G', ..] => ("png", &[]),
         [b'G', b'I', b'F', b'8', ..] => ("gif", &[]),
@@ -110,6 +111,20 @@ fn raw_tiff(bytes: &[u8]) -> bool {
 /// written over.
 fn by_its_make(bytes: &[u8]) -> bool {
     std::panic::catch_unwind(|| crate::raw_meta::raw_decoder(&rawler::rawsource::RawSource::new_from_slice(bytes)).is_ok()).unwrap_or(false)
+}
+
+/// Whether the file `bytes` with the name of a RAW photo, which starts as a JPEG, may be one all
+/// the same: it has no end (the Konica Minolta DiMAGE G600 writes the sensor's data right after
+/// the EXIF), or data after the picture that are not a phone's. rawler is not asked, as
+/// `raw_meta::raw_decoder` says. Of the start of a file nothing is known yet: the whole is looked
+/// at before it is written.
+fn jpeg_raw(bytes: &[u8]) -> bool {
+    if bytes.len() as u64 == HEAD {
+        return false;
+    }
+    let video = |tail: &[u8]| tail.get(4..8) == Some(b"ftyp") || crate::motion::video_start(bytes).is_some();
+    let other = |end: usize| bytes[end..].iter().any(|b| *b != 0) && crate::save_back::samsung_tail(bytes).is_none() && !video(&bytes[end..]);
+    crate::save_back::jpeg_end(bytes).is_none_or(|(end, mpf)| !mpf && other(end))
 }
 
 /// The bytes of the start of a file that tell a picture from another: not always a RAW photo

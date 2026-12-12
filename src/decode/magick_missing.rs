@@ -76,6 +76,32 @@ fn fallbacks_say_missing() {
     }
 }
 
+/// A RAW photo rawler does not know offers the additional formats whatever it starts with, a TIFF
+/// or a header of its own, and under the name of another format too (#440).
+#[cfg(feature = "magick")]
+#[test]
+fn unknown_raw_says_missing() {
+    let tiff = b"II*\0\x08\0\0\0\0\0\0\0\0\0 a camera nobody knows";
+    let raws: [(&str, &[u8]); 8] = [
+        ("a.nef", tiff),
+        ("a.dng", tiff),
+        ("a.iiq", b"MM\0*\0\0\0\x08\0\0\0\0\0\0 a camera nobody knows"),
+        ("a.raf", b"FUJIFILMCCD-RAW 0201 a camera nobody knows"),
+        ("a.mrw", b"\0MRM\0\0\0\x10 a camera nobody knows"),
+        ("a.rw2", b"IIU\0\x08\0\0\0\0\0\0\0\0\0 a camera nobody knows"),
+        ("a.raw", b"a header nobody knows, of a camera nobody knows"),
+        ("a.jpg", b"II*\0\x10\0\0\0CR\x02\0\0\0\0\0\0\0\0\0\0\0\0\0 a CR2 nobody knows"),
+    ];
+    for (name, bytes) in raws {
+        assert_ne!(decode_full(bytes, name).unwrap_err(), MISSING, "{name}: with ImageMagick there");
+        let _missing = pretend_missing();
+        for (what, e) in [("full", decode_full(bytes, name).unwrap_err()), ("viewer", decode(bytes, name).unwrap_err()), ("thumbnail", thumbnail(bytes, name, 64).unwrap_err())] {
+            // The thumbnail does not look into a file for its right name.
+            assert!(e == MISSING || (what == "thumbnail" && name == "a.jpg"), "{name} {what}: {e}");
+        }
+    }
+}
+
 /// A picture too large is said so, not handed to the fallback, with ImageMagick missing too.
 #[test]
 fn too_large_not_missing() {
