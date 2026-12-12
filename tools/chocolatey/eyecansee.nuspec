@@ -13,7 +13,7 @@
     <licenseUrl>https://github.com/IoSonoPiero/eyecansee/blob/v0.78.0/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <projectSourceUrl>https://github.com/IoSonoPiero/eyecansee</projectSourceUrl>
-    <docsUrl>https://github.com/IoSonoPiero/eyecansee#readme</docsUrl>
+    <docsUrl>https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/en/index.md</docsUrl>
     <bugTrackerUrl>https://github.com/IoSonoPiero/eyecansee/issues</bugTrackerUrl>
     <tags>eyecansee image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
     <summary>Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor.</summary>
@@ -31,8 +31,8 @@ Almost all of EyeCanSee is written with Claude Code, an AI coding agent, on the 
 ### Package notes
 
 - The package downloads the official installer from the GitHub release, checks its SHA-256 and installs EyeCanSee silently for all users in `C:\Program Files\EyeCanSee`.
-- The installer adds a Start menu entry, a desktop shortcut and "Open with" entries for images and videos; the default programs stay as they are. Without the desktop shortcut: `choco install eyecansee --install-arguments="'/MERGETASKS=!desktopicon'"`
-- The video engine, FFmpeg and the CAD engine are optional components that EyeCanSee downloads from GitHub only when asked. Uninstalling removes them; settings (`%APPDATA%\EyeCanSee`) and thumbnails (`%LOCALAPPDATA%\EyeCanSee`) stay.
+- The installer adds a Start menu entry, a desktop shortcut, and EyeCanSee in Default apps and in "Open with" for every type it opens; the default programs stay as they are. Without the desktop shortcut: `choco install eyecansee --install-arguments="'/MERGETASKS=!desktopicon'"`
+- The video engine, FFmpeg, the CAD engine and the additional formats (less common formats, such as PSB and XCF) are optional components that EyeCanSee downloads from GitHub only when asked. Uninstalling removes them; settings (`%APPDATA%\EyeCanSee`) and thumbnails (`%LOCALAPPDATA%\EyeCanSee`) stay.
 - EyeCanSee can also check for updates by itself (it can be turned off in Options); `choco upgrade eyecansee` keeps the package up to date.
 ]]></description>
     <releaseNotes>https://github.com/IoSonoPiero/eyecansee/releases/tag/v0.78.0</releaseNotes>
