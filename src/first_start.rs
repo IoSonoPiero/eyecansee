@@ -29,7 +29,7 @@ pub(crate) enum Page {
 impl Page {
     /// The add-on (`Component::kind`) whose choice the page is: it is shown only with that add-on
     /// ticked or here (`visible`), whether EyeCanSee starts the first time or was updated.
-    fn addon(self) -> Option<&'static str> {
+    pub(crate) fn addon(self) -> Option<&'static str> {
         (self == Page::PdfDefault).then_some("pdf-engine")
     }
 }

@@ -394,7 +394,7 @@ fn writes_home(info: &str) -> bool {
 /// menu), or in the Flatpak. `None` in a build started from its folder, and on Windows, where only
 /// the user can choose (`default_app.rs`).
 pub(crate) fn here() -> Option<Here> {
-    if cfg!(windows) || crate::component::PDF.is_none() {
+    if cfg!(windows) || engine().is_none() {
         return None;
     }
     // The tests: only in folders made for them, never in the user's.
@@ -416,9 +416,14 @@ pub(crate) fn here() -> Option<Here> {
     Some(Here { id, places })
 }
 
+/// The PDF engine among the add-ons: none in a build without the PDFs.
+fn engine() -> Option<crate::component::Component> {
+    crate::component::addons().into_iter().map(|a| a.component).find(|c| Some(c.kind) == crate::first_start::Page::PdfDefault.addon())
+}
+
 /// The PDF engine is on the disk, looked for now.
 fn engine_here() -> bool {
-    crate::component::PDF.and_then(|c| crate::component::path(&c)).is_some_and(|p| p.is_file())
+    engine().and_then(|c| crate::component::path(&c)).is_some_and(|p| p.is_file())
 }
 
 /// Whether the first-start window has its page: where the choice can be made and is not made yet.
@@ -480,7 +485,7 @@ impl crate::App {
         if !self.first_start_after.pdfs {
             return;
         }
-        let Some(c) = crate::component::PDF else { return };
+        let Some(c) = engine() else { return };
         let slot = self.downloads.get(c.kind);
         let running = slot.is_some() && crate::addons_ui::download(slot) == Download::Running;
         match pdf_choice(engine_here(), running) {
