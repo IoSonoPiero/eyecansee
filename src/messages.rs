@@ -23,7 +23,8 @@ mod read;
 #[derive(Default)]
 pub(crate) struct Deleting {
     pub(crate) left: usize,
-    relist: std::collections::BTreeSet<String>,
+    pub(crate) relist: std::collections::BTreeSet<String>,
+    pub(crate) emptying: crate::emptying::Emptying,
     pub(crate) wait: Option<crate::share_wait::DeletionWait>,
     pub(crate) late: crate::share_wait::Late,
 }
@@ -85,6 +86,7 @@ impl App {
                 Msg::Changed => {}
                 Msg::Deleted(path, how, r) => self.on_deleted(path, how, r),
                 Msg::Deleting(n) => self.deleting.left += n,
+                Msg::Emptied(trash) => self.on_trash_emptied(&trash),
                 Msg::Unseen(p, r) => self.on_unseen(&p, r),
                 Msg::TrashItems(paths) => self.on_trash_items(paths),
                 Msg::Restored(path, r) => self.on_restored(path, r),
@@ -253,7 +255,7 @@ impl App {
             return;
         }
         self.listing_came(&dir);
-        if self.network_listed(&dir, &r) {
+        if self.network_listed(&dir, &r) || self.stopped_trash_listed(&dir, &r) {
             return;
         }
         let mut r = r;
@@ -343,6 +345,7 @@ impl App {
             log!("deleted {path:?}");
             self.dup_deleted(&path);
             // An emptied trash, or an Android trashed file gone: its folder may have no trash left.
+            self.deleting.emptying.trash.take_if(|t| *t == path);
             if source::is_trash(&path) || source::android_trashed(source::name(&path)).is_some() {
                 self.deleting.relist.insert(source::parent(&path));
             }
@@ -375,9 +378,14 @@ impl App {
                 // that file only stays where it is, nothing said. That of a deletion given up
                 // (`share_wait`) is not of the one under way.
                 let cancelled = crate::fault::cancelled(&detail);
+                let (mut emptying, under_way) = (None, self.deleting.left > 0);
                 if !self.came_late(&path, false) {
                     self.deleting.left = if cancelled { self.deleting.left.saturating_sub(1) } else { 0 };
                     self.deletion_answered();
+                    emptying = self.deleting.emptying.trash.take_if(|_| under_way && !cancelled);
+                    if let Some(trash) = &emptying {
+                        self.read_trash_left(trash);
+                    }
                     self.relist_deleted();
                 }
                 if cancelled {
@@ -391,10 +399,15 @@ impl App {
                 }
                 // Gone already (deleted by another program, and the watcher did not tell, #207):
                 // said with its name, and its folder read again, which takes it from the grid.
-                if crate::fault::gone(&detail) {
+                let gone = crate::fault::gone(&detail).then(|| self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(&path))));
+                if let Some(trash) = emptying {
+                    let why = gone.unwrap_or_else(|| self.i18n.error(id, &detail));
+                    return self.say_emptying_stopped(trash, &why);
+                }
+                if gone.is_some() {
                     // Not marked any more: Delete again would ask for it first, and stop there.
                     self.marked.remove(&path);
-                    self.error = Some(self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(&path))));
+                    self.error = gone;
                     self.relist(source::listed_in(&path));
                     return;
                 }

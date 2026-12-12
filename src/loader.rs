@@ -732,13 +732,13 @@ async fn delete_items(op: &Store, base: &str, items: Vec<(String, source::Deleti
             if failed {
                 // Before the error, as when it was asked after each item.
                 drop_left_trash(op, base, &mut left, tx).await;
-                if let Some(m) = last.take() {
-                    let _ = tx.send(m);
-                }
             } else {
                 thumbcache::delete(base, &path);
             }
             let wait = !failed && i + 1 < n && source::is_trash(&path);
+            if wait {
+                let _ = tx.send(at(base, Msg::Emptied(path.clone())));
+            }
             let m = at(base, Msg::Deleted(path, how, r));
             if wait {
                 last = Some(m);

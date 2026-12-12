@@ -156,6 +156,8 @@ sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
 
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: è rimasto intatto.
+# Svuotamento del cestino fermato da un errore (il motivo sulla riga sotto) o dal telefono staccato.
+trash-emptying-stopped = Lo svuotamento del cestino si è fermato: i file non eliminati sono ancora nel cestino.
 error-replaced-trash = **"{ $name }"** c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** ha caratteri che EyeCanSee non sa leggere.

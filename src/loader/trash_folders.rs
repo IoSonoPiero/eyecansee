@@ -521,6 +521,7 @@ mod tests {
             Msg::At(_, m) => match *m {
                 Msg::Deleted(p, _, r) => (p, r.is_ok()),
                 Msg::Deleting(n) => (format!("{n} more"), true),
+                Msg::Emptied(t) => (format!("{t} emptied"), true),
                 _ => panic!("not a deletion"),
             },
             _ => panic!("not a message of its source"),
@@ -594,6 +595,9 @@ mod tests {
             let x = |n: &str| (format!("p/.trashed-1700000000-{n}.jpg"), true);
             // Android's files in the order the folder lists them, which the disk chooses. Counted
             // first (AE): the app reads their folder once, when all are told.
+            if own {
+                assert_eq!(said.remove(1), (format!("{t} emptied"), true), "its own folder first");
+            }
             let end = said.len() - 1;
             said[end - 2..end].sort();
             assert_eq!(said, [("2 more".to_string(), true), x("x"), x("y"), (t, true)], "its own folder there: {own}");
@@ -689,6 +693,8 @@ mod tests {
         tx: Sender<Msg>,
         /// The folders whose listing came, in order.
         listed: Vec<String>,
+        /// Given to the window in place of the listings that come.
+        refused: Option<source::Error>,
     }
 
     impl Emptying {
@@ -698,7 +704,7 @@ mod tests {
             let trash = h.app.dir.clone();
             assert!(source::is_trash(&trash));
             h.app.start_delete(vec![trash], source::Deletion::Permanent);
-            Emptying { real, tx, listed: Vec::new() }
+            Emptying { real, tx, listed: Vec::new(), refused: None }
         }
 
         /// The next message of the loader, the watcher's left out.
@@ -745,9 +751,12 @@ mod tests {
             assert!(h.app.listing_pending.is_empty(), "a listing still on its way: {:?}", h.app.listing_pending);
         }
 
-        fn give(&mut self, m: Msg) {
-            if let Msg::Listed(_, dir, _) = &m {
+        fn give(&mut self, mut m: Msg) {
+            if let Msg::Listed(_, dir, r) = &mut m {
                 self.listed.push(dir.clone());
+                if let Some(e) = &self.refused {
+                    *r = Err(e.clone());
+                }
             }
             self.tx.send(m).unwrap();
         }
@@ -812,7 +821,8 @@ mod tests {
     }
 
     /// #437, with the trash's own folder there too: it is deleted first, so that a file that comes
-    /// into the trash meanwhile stays, and told last.
+    /// into the trash meanwhile stays, and told last. Its files leave the grid at once, without a
+    /// reading: those of Android go one by one.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn emptying_the_trash_open_deletes_its_own_folder_first() {
@@ -830,62 +840,205 @@ mod tests {
         drop(held);
         let msgs = e.told(3);
         let mut early = Vec::new();
+        let mut ghosts = Vec::new();
         e.pump(&mut h, msgs, false, |h, left| {
+            // After the count of Android's files and the folder emptied.
+            if left > 0 && left < 3 && h.app.files().iter().any(|f| f.path.ends_with(".png")) {
+                ghosts.push(left);
+            }
             if left > 0 && (h.app.dir != trash || !h.app.listing_pending.is_empty()) {
                 early.push(left);
             }
         });
         assert!(early.is_empty(), "left or read with {early:?} messages still to come");
+        assert!(ghosts.is_empty(), "files gone still in the grid with {ghosts:?} messages still to come");
         assert!(own.join("new.png").exists() && android_left(&dir).is_empty(), "the file come meanwhile stays");
         assert_eq!(e.listed, std::slice::from_ref(&here), "listings");
         assert_eq!((h.app.dir.clone(), strip(&h), h.app.deleting.left), (here, Some(trash), 0));
         assert!(h.app.notice.is_none() && h.app.error.is_none());
     }
 
-    /// #437: an error after the first of Android's files: the folder is read once, and the window
-    /// shows what is left. Without the trash's own folder it stays in the trash, with the files not
-    /// deleted; with it, gone, the folder, which still has its trash.
+    /// The deletion in `h` goes on, every file of the folder `dir` refused from now on, until its
+    /// error: what the loader told; `None` as root (the CI's container), which nothing refuses.
+    #[cfg(unix)]
+    fn refused(e: &mut Emptying, dir: &std::path::Path, held: tokio::sync::OwnedMutexGuard<Folders>) -> Option<Vec<Msg>> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let root = std::fs::write(dir.join("root.probe"), b"").is_ok();
+        drop(held);
+        let msgs = (!root).then(|| e.told(usize::MAX));
+        mode(0o755);
+        msgs
+    }
+
+    /// The names the grid shows (folders with their "/"), sorted.
+    fn shown(h: &Harness) -> Vec<String> {
+        let l = h.app.listings.get(&h.app.dir).and_then(|l| l.as_ref().ok()).expect("the folder listed");
+        let mut names: Vec<String> = l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| source::name(p).to_string()).collect();
+        names.sort();
+        names
+    }
+
+    /// The bar drawn says the emptying stopped and, on the line under it, why.
+    fn bar_says_stopped(h: &mut Harness) {
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let said = h.app.error.clone().expect("nothing said");
+        let (first, why) = said.split_once('\n').expect("only one line said");
+        assert_eq!(first, h.app.i18n.t("trash-emptying-stopped"));
+        // The bar breaks a long line: its start.
+        for line in [first, why] {
+            let start: String = line.chars().take(40).collect();
+            assert!(h.painted.iter().any(|(t, _)| t.contains(&start)), "{start:?} not in the bar");
+        }
+        assert_eq!(h.app.deleting.left, 0);
+    }
+
+    /// #437 (Piero, 12/12: nothing must look deleted if it is not): an error after the first of
+    /// Android's files. The window stays in the trash, read once, with the files not deleted, also
+    /// when the trash's own folder is gone already; the bar says so.
     #[cfg(unix)]
     #[test]
     fn emptying_the_trash_open_stopped_by_an_error() {
-        use std::os::unix::fs::PermissionsExt;
         if own_folder("loader::trash_folders::tests::emptying_the_trash_open_stopped_by_an_error") {
             return;
         }
         for own in [&[][..], &["o0.png"][..]] {
             for together in [false, true] {
-                let (mut h, dir, here) = window_in_trash(&format!("trash-open-error-{}-{together}", own.len()), own, 3);
+                let (mut h, dir, _) = window_in_trash(&format!("trash-open-error-{}-{together}", own.len()), own, 3);
                 let trash = h.app.dir.clone();
                 let run = h.app.loader.as_ref().unwrap().restoring.clone();
                 let held = run.clone().blocking_lock_owned();
                 let mut e = Emptying::start(&mut h);
                 let held = step_until(&run, held, || android_left(&dir).len() < 3);
-                let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
-                mode(0o555);
-                // As root (the CI's container) a read-only folder is written all the same: no error.
-                let root = std::fs::write(dir.join("root.probe"), b"").is_ok();
-                drop(held);
-                if root {
-                    return mode(0o755);
-                }
-                let msgs = e.told(4);
-                mode(0o755);
-                let left = android_left(&dir);
+                let Some(msgs) = refused(&mut e, &dir, held) else { return };
+                let mut left = android_left(&dir);
+                left.sort();
                 assert_eq!(left.len(), 2, "stopped after the first");
                 e.pump(&mut h, msgs, together, |_, _| ());
                 let case = format!("own files {}, all in one frame: {together}", own.len());
-                assert_eq!(e.listed, std::slice::from_ref(&here), "listings, {case}");
-                assert!(h.app.error.is_some() && h.app.deleting.left == 0, "{case}");
-                if own.is_empty() {
-                    let mut shown: Vec<String> = h.app.files().iter().map(|f| source::name(&f.path).to_string()).collect();
-                    shown.sort();
-                    let mut left = left;
-                    left.sort();
-                    assert_eq!((h.app.dir.clone(), shown), (trash, left), "{case}");
-                } else {
-                    assert_eq!((h.app.dir.clone(), strip(&h)), (here, Some(trash)), "{case}");
+                assert_eq!(e.listed, std::slice::from_ref(&trash), "listings, {case}");
+                assert_eq!((h.app.dir.clone(), shown(&h)), (trash, left), "{case}");
+                bar_says_stopped(&mut h);
+            }
+        }
+    }
+
+    /// #437: the trash's own folder not deleted, one of its files gone and the others not: the grid
+    /// shows what is left of it, read again, and Android's files, not touched; the bar says so.
+    #[cfg(unix)]
+    #[test]
+    fn emptying_the_trash_open_with_its_own_folder_half_deleted() {
+        use std::os::unix::fs::PermissionsExt;
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_with_its_own_folder_half_deleted") {
+            return;
+        }
+        let (mut h, dir, _) = window_in_trash("trash-half", &["o0.png", "o1.png"], 2);
+        let (trash, own) = (h.app.dir.clone(), dir.join(TRASH_DIR));
+        // A folder in it that refuses its file: the deletion stops there.
+        let locked = folder(&format!("trash-half/{TRASH_DIR}/locked"), &["x.png"]);
+        let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        if std::fs::write(locked.join("root.probe"), b"").is_ok() {
+            return mode(0o755);
+        }
+        let mut e = Emptying::start(&mut h);
+        let msgs = e.told(3);
+        mode(0o755);
+        // Whatever the disk deleted first: one gone, one still there.
+        let _ = std::fs::remove_file(own.join("o0.png"));
+        folder(&format!("trash-half/{TRASH_DIR}"), &["o1.png"]);
+        let mut early = Vec::new();
+        e.pump(&mut h, msgs, false, |h, left| {
+            if left > 0 && h.app.files().len() != 4 {
+                early.push(left);
+            }
+        });
+        assert!(early.is_empty(), "files out of the grid before the folder was deleted");
+        assert_eq!(e.listed, std::slice::from_ref(&trash), "listings");
+        let left: Vec<String> = [".trashed-1999999999-e0.jpg", ".trashed-1999999999-e1.jpg", "locked", "o1.png"].map(String::from).to_vec();
+        assert_eq!((h.app.dir.clone(), shown(&h)), (trash, left));
+        bar_says_stopped(&mut h);
+    }
+
+    /// #437: the phone stops answering while Android's files are deleted, then says an error, and
+    /// does not answer the reading of the trash either. Nothing leaves the grid meanwhile, the
+    /// stall is said as at any other time, and the files not confirmed deleted stay in the grid,
+    /// with the bar that says so.
+    #[cfg(unix)]
+    #[test]
+    fn emptying_the_trash_open_of_a_phone_that_stops_answering() {
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_of_a_phone_that_stops_answering") {
+            return;
+        }
+        let (mut h, dir, _) = window_in_trash("trash-stalled", &["o0.png"], 3);
+        let (trash, all) = (h.app.dir.clone(), shown(&h));
+        let run = h.app.loader.as_ref().unwrap().restoring.clone();
+        let held = run.clone().blocking_lock_owned();
+        let mut e = Emptying::start(&mut h);
+        // No answer yet, for nothing: everything in the grid, and the message of the stall.
+        e.pump(&mut h, Vec::new(), false, |_, _| ());
+        h.app.phone_stall_on(Some(("e0.jpg".into(), crate::mtp::STALL_SECS, "delete".into())));
+        h.frame(Vec::new());
+        assert_eq!((h.app.deleting.left, shown(&h)), (4, all), "the grid while the phone does not answer");
+        assert!(h.app.stall_notice.is_some() && h.app.notice.is_some(), "the stall not said during a deletion");
+        h.app.phone_stall_on(None);
+        // Its own folder and one of Android's files go, then the error.
+        let held = step_until(&run, held, || android_left(&dir).len() < 3);
+        let Some(msgs) = refused(&mut e, &dir, held) else { return };
+        let mut left = android_left(&dir);
+        left.sort();
+        e.refused = Some(("error-phone-timeout", "made up for the tests".into()));
+        e.pump(&mut h, msgs, false, |_, _| ());
+        assert_eq!(e.listed, std::slice::from_ref(&trash), "listings");
+        assert_eq!((h.app.dir.clone(), shown(&h)), (trash.clone(), left), "what was not confirmed deleted stays");
+        bar_says_stopped(&mut h);
+        // The phone answers at last, with nothing left there: back to the folder.
+        e.refused = Some((source::NOT_FOUND, "made up for the tests".into()));
+        h.app.relist(trash.clone());
+        while let Some(m) = e.next(400) {
+            e.give(m);
+            e.refused = None;
+            h.frame(Vec::new());
+        }
+        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (source::parent(&trash), None));
+    }
+
+    /// #437: the phone unplugged while its trash is emptied, or after an error with the trash not
+    /// read again: the home folder opens, and the bar says both. After a trash read again, or with
+    /// nothing emptied, only the place out of reach, as always.
+    #[cfg(unix)]
+    #[test]
+    fn emptying_the_trash_open_of_a_phone_unplugged() {
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_of_a_phone_unplugged") {
+            return;
+        }
+        for (case, says) in [("during", true), ("not-read", true), ("read", false), ("emptied", false)] {
+            let (mut h, dir, _) = window_in_trash(&format!("trash-unplugged-{case}"), &[], 2);
+            let run = h.app.loader.as_ref().unwrap().restoring.clone();
+            let held = run.clone().blocking_lock_owned();
+            let mut e = Emptying::start(&mut h);
+            match case {
+                "during" => drop(held),
+                "emptied" => {
+                    drop(held);
+                    let msgs = e.told(3);
+                    e.pump(&mut h, msgs, false, |_, _| ());
+                }
+                _ => {
+                    let Some(msgs) = refused(&mut e, &dir, held) else { return };
+                    e.refused = (case == "not-read").then(|| ("error-phone-timeout", "made up for the tests".into()));
+                    e.pump(&mut h, msgs, false, |_, _| ());
                 }
             }
+            let ctx = h.ctx.clone();
+            h.app.go_home_lost(&ctx, "Made-up phone");
+            let mut said = h.app.i18n.t_plain("place-unreached-home", &[("place", "Made-up phone")]);
+            if says {
+                said = format!("{said}\n{}", h.app.i18n.t("trash-emptying-stopped"));
+            }
+            assert_eq!(h.app.error, Some(said), "{case}");
         }
     }
 

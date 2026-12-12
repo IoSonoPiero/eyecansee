@@ -449,6 +449,7 @@ impl App {
         let Some(loader) = &self.loader else { return };
         log!("delete confirmed: {} items", items.len());
         self.deleting.left += items.len();
+        self.deleting.emptying = crate::emptying::Emptying::of(&items);
         let paths = items.iter().map(|(p, _)| p.clone()).collect();
         loader.delete_each(items);
         self.wait_for_deletion(paths);
