@@ -224,7 +224,7 @@ fn format_and_name() {
         ("a.hdr", true, false, Format::Png),
         ("a.tga", false, true, Format::Png),
     ] {
-        assert_eq!(target(name, float, transparent), format, "{name} {float} {transparent}");
+        assert_eq!(target(Format::of_file(name), float, transparent), format, "{name} {float} {transparent}");
     }
     let taken = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     assert_eq!(copy_name("a.jpg", None, "edited", &taken(&["a.jpg"])), "a (edited).jpg");

@@ -284,6 +284,9 @@ pub struct Window {
     saving_as: bool,
     /// A new image (File > New image…): no file yet, its Save is Save as….
     new: bool,
+    /// What Overwrite writes, `None` where it cannot: from its name until the picture is read,
+    /// then from what the file is (`App::real_name`, #440).
+    pub(crate) format: Option<Format>,
     /// The number of the picture this page asked for (`convert::ask`): another is not its own
     /// (#200).
     pub(crate) asked: u64,
@@ -292,8 +295,10 @@ pub struct Window {
 impl Window {
     fn new(path: String, turn: Turn, tool: Tool) -> Window {
         // JPEG has no transparency: white there, transparent elsewhere.
-        let transparent = Format::of_file(&path) != Some(Format::Jpeg);
+        let format = Format::of_file(&path);
+        let transparent = format != Some(Format::Jpeg);
         Window {
+            format,
             asked: crate::convert::ask(),
             path,
             place: None,

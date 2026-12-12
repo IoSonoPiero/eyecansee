@@ -140,6 +140,11 @@ impl App {
 
     pub(crate) fn editor_original(&mut self, ctx: &egui::Context, r: Result<(Arc<Original>, crate::mipmap::Halved, u64), String>) {
         let Some(w) = &mut self.editor else { return };
+        // Sent before its picture (`Msg::RealName`).
+        let real = self.real_names.get(&w.path).filter(|_| !w.new).map_or(w.format, |real| crate::encode::Format::of_file(real));
+        if real != w.format {
+            (w.format, w.transparent) = (real, real != Some(crate::encode::Format::Jpeg));
+        }
         // Opened before it was known: off from now on.
         if r.as_ref().is_err_and(|e| e == super::ANIMATED) {
             self.animated.insert(w.path.clone());
@@ -176,7 +181,7 @@ async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u
     let short = size.is_none_or(|s| s <= HEAD);
     let head = if short { store.read(path).await } else { store.read_range(path, 0, HEAD).await };
     let Ok(head) = head else { return false };
-    let told = if short { None } else { anim::from_head(&head, path) };
+    let told = if short { None } else { anim::from_head(&head, &crate::inside::real_name(&head, path)) };
     let found = match told {
         Some(found) => found,
         None if short || whole => {

@@ -120,6 +120,7 @@ mod human;
 mod help_icons;
 mod i18n;
 mod input_hook;
+mod inside;
 mod input_log;
 mod jpeg_segments;
 mod jobs_report;
@@ -616,6 +617,8 @@ struct App {
     edit_held: Option<edit::dup::Held>,
     /// Images found animated or with several pages, by the viewer or from their start (`edit_page::Animated`): the editor is off for them.
     animated: crate::edit_page::Animated,
+    /// By path, the right name of the images read since (`inside::real_name`, `App::real_name`).
+    real_names: std::collections::HashMap<String, String>,
     /// Frames of animated images and pages of TIFFs, played and turned in the viewer.
     frames: frames_view::State,
     /// PDFs read for the viewer, with the page shown of each (#396).

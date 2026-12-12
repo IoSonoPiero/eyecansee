@@ -107,6 +107,9 @@ impl App {
                 Msg::Animated(path) => {
                     self.animated.insert(path);
                 }
+                Msg::RealName(path, real) => {
+                    self.real_names.insert(path, real);
+                }
                 Msg::Frames(path, seq) => {
                     self.frames.read.insert(path, seq);
                 }
@@ -597,15 +600,16 @@ impl App {
         // Save chosen on the way out of the image and not possible: the image stays.
         self.after_save = None;
         match e {
-            (loader::SKIPPED, name) => {
-                // Say exactly what would be lost.
-                let id = match encode::Format::of_file(&name) {
+            (loader::SKIPPED, detail) => {
+                // Say exactly what would be lost, from what the file is, not from its name (#440).
+                let (name, real) = detail.split_once('\u{1}').unwrap_or((&detail, &detail));
+                let id = match encode::Format::of_file(real) {
                     Some(encode::Format::Tiff) => "save-pages",
                     Some(encode::Format::Jpeg) => "save-extra",
                     Some(_) => "save-animated",
-                    None => loader::SKIPPED,
+                    None => "save-format",
                 };
-                let text = self.i18n.t_args(id, &[("detail", &md(&name))]);
+                let text = self.i18n.t_args(id, &[("detail", &md(name)), ("name", &md(name))]);
                 self.tell_notice(Notice { save_as, ..Notice::new(self.i18n.t("save-not-possible"), text) });
             }
             (id, detail) => {
@@ -653,7 +657,7 @@ impl App {
                 self.relist(source::parent(&path));
                 self.redo_thumbs(ctx, vec![path]);
             }
-            Err((loader::SKIPPED, name)) => self.skipped.push(name),
+            Err((loader::SKIPPED, detail)) => self.skipped.push(detail),
             Err((crate::replace::TOO_LARGE, _)) => self.skipped_large.push(source::name(&path).to_string()),
             Err((id, detail)) => {
                 log!("save: ERROR {id} {detail}");

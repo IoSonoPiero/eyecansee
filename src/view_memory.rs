@@ -32,6 +32,7 @@ pub enum Use {
 /// whole every picture but a JPEG), and the picture shown or its preview, at most a texture.
 /// What comes after the decoding (the editor's copies, the encoding of a new file) is not counted.
 pub fn estimate(bytes: &[u8], size: u64, name: &str, what: Use) -> Estimate {
+    let name = &*crate::inside::real_name(bytes, name);
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         && let Some((decoding, shown_px)) = jpeg(bytes, what)
     {

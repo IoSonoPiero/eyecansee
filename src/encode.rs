@@ -125,8 +125,9 @@ impl Format {
         if self.holds_density_only() { "convert-keep-density" } else { "convert-keep-meta" }
     }
 
-    /// The format a file can be saved back in after a turn ("Save"), from its name (what is
-    /// inside, animated or not, is looked at by `save_back::can_turn_in_place`). The other names
+    /// The format a file can be saved back in after a turn ("Save"), from its name: that of
+    /// `inside::real_name` where its content is at hand (what is inside, animated or not, is
+    /// looked at by `save_back::can_turn_in_place`). The other names
     /// of a JPEG (`.jpeg`, `.jfif`, `.jpe`) and of a TIFF (`.tiff`) count as theirs.
     pub fn of_file(name: &str) -> Option<Format> {
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -319,9 +320,11 @@ impl Original {
     /// the file's own, as Lightroom reads it, and its position in the EXIF; for another photo
     /// added to the file's own, its values first, as digiKam reads it (`xmp::with_sidecar`).
     pub fn with_meta_beside(image: DynamicImage, bytes: &[u8], name: &str, sidecar: Option<&[u8]>) -> Original {
+        let name = &*crate::inside::real_name(bytes, name);
         // RAW: the EXIF of every maker (`raw_meta`), the profile of the decoded pixels, the XMP,
-        // the IPTC where it is in a TIFF tag. Only for a RAW file by its name, as it is decoded:
-        // rawler also takes for a RAW a TIFF with a camera's make and model (#215).
+        // the IPTC where it is in a TIFF tag. Only for a RAW file as it is decoded, by its name or
+        // what it holds (`inside`): rawler also takes for a RAW a TIFF with a camera's make and
+        // model (#215).
         let place = sidecar.map(crate::xmp_fields::read).and_then(|f| Some((f.gps?, f.altitude)));
         if let Some(raw) = crate::decode::is_raw(name).then(|| crate::raw_meta::read_placed(bytes, place)).flatten() {
             let x = crate::meta_write::read(bytes, None);

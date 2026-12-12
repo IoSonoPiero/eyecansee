@@ -160,6 +160,7 @@ impl App {
             editor: None,
             edit_held: None,
             animated: Default::default(),
+            real_names: Default::default(),
             frames: Default::default(),
             #[cfg(feature = "pdf")]
             pdf: Default::default(),

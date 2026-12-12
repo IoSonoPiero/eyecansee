@@ -123,11 +123,15 @@ pub(crate) fn with_guide(i18n: &I18n, told: Notice, page: &'static str) -> Notic
 
 /// The message at the end of a turn or a flip in the grid (`title`, and `done`: what was saved),
 /// with the pictures it left out: those that cannot be saved over themselves (`skipped`:
-/// animated, with several pages…) and those too large for the memory (`large`, #177).
+/// animated, with several pages…, or in a format not written, as `replace::rewritten` names
+/// them) and those too large for the memory (`large`, #177).
 pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String], large: &[String]) -> Notice {
     // Pictures: "e altre 5" in Italian, not "e altri 5" (Piero, 21/11).
     let pictures = |heading, why, names| Part { more: "list-more-images", ..Part::named(i18n, heading, why, names) };
-    told(i18n, title, done, vec![pictures("batch-skipped-heading", "batch-skipped-why", skipped), pictures("summary-too-large", "", large)])
+    let (inside, format): (Vec<_>, Vec<_>) = skipped.iter().map(|s| s.split_once('\u{1}').unwrap_or((s, s))).partition(|(_, real)| crate::encode::saves_back(real));
+    let names = |files: Vec<(&str, &str)>| files.into_iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>();
+    let (inside, format) = (names(inside), names(format));
+    told(i18n, title, done, vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large)])
 }
 
 #[cfg(test)]

@@ -260,6 +260,7 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
 /// the viewer, 0.37 GB once read reduced (measured on 20/11/2026, with the reduction of
 /// `reduce.rs`); a lossless one, which cannot be reduced while read, is read whole.
 pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, String> {
+    let name = &*crate::inside::real_name(bytes, name);
     let turbo = bytes.starts_with(&[0xFF, 0xD8, 0xFF]).then(|| jpeg_scaled_sized(bytes, MAX_SIDE).or_else(|_| jpeg_scaled_sized(bytes, u32::MAX)).ok()).flatten();
     let (img, own) = match turbo {
         Some((img, own)) => (img, Some(own)),
@@ -328,8 +329,10 @@ pub fn preview(img: &DynamicImage) -> ColorImage {
     }
 }
 
-/// Whole image, at full size and upright: for saving in another format.
+/// Whole image, at full size and upright: for saving in another format. Like `decode`, as a file
+/// of its real format (a RAW called ".jpg" is developed, #440).
 pub fn decode_full(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, String> {
+    let name = &*crate::inside::real_name(bytes, name);
     // A lossless JPEG: only libjpeg-turbo reads it (the viewer uses it first).
     decode_any(bytes, name).or_else(|e| if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { jpeg_scaled(bytes, u32::MAX).map_err(|_| e) } else { Err(e) })
 }

@@ -110,7 +110,7 @@ fn crop_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
 /// Transparent or a colour where the crop goes past the image.
 fn fill_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     ui.label(i18n.t("rc-empty"));
-    let jpeg = Format::of_file(&w.path) == Some(Format::Jpeg);
+    let jpeg = w.format == Some(Format::Jpeg);
     let r = ui.radio_value(&mut w.transparent, true, i18n.t("rc-transparent"));
     if jpeg {
         r.on_hover_text(i18n.t("rc-jpeg-white"));

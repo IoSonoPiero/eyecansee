@@ -302,8 +302,10 @@ impl Loader {
         self.rt.spawn(async move {
             let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
             let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
+            let told = tx.clone();
             let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
+                    let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
                     if edit && crate::edit::save::animated(&bytes, &path) {
                         return Err(crate::edit_page::ANIMATED.to_string());
                     }
@@ -630,6 +632,7 @@ impl Loader {
                                 return Ok(decode::to_color_image(image::DynamicImage::ImageRgba8(image)));
                             }
                             if !crate::model::is_model(&path) {
+                                let _ = tx.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
                                 if crate::edit::save::animated(&bytes, &path) {
                                     let _ = tx.send(Msg::Animated(path.clone()));
                                     frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());

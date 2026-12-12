@@ -46,6 +46,8 @@ pub struct Saved {
 #[derive(Debug)]
 pub struct Plan {
     pub name: String,
+    /// What is written, which the name may not say: a copy keeps the extension of its original.
+    pub format: Format,
     pub lossy: bool,
     pub depth: Depth,
     pub data: Option<Vec<u8>>,
@@ -75,7 +77,7 @@ impl Beyond {
     /// What a JPEG written from the picture alone leaves out of `bytes`; `hdr`: its gain map is
     /// written again (an Ultra HDR photo kept as one), and then only a video goes.
     fn of(bytes: &[u8], name: &str, hdr: bool) -> Beyond {
-        if Format::of_file(name) != Some(Format::Jpeg) {
+        if real_format(bytes, name) != Some(Format::Jpeg) {
             return Beyond::default();
         }
         let video = crate::ultrahdr::has_video(bytes);
@@ -125,23 +127,23 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     if animated(bytes, name) {
         return Err((ANIMATED, format!("{name}\u{1}")));
     }
-    let same = Format::of_file(name);
+    let same = real_format(bytes, name);
     let size = photo_size(doc, original);
-    if keep == Keep::All && same.is_some() && only_turned(doc, size) && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes)) {
+    if let Some(format) = same.filter(|_| keep == Keep::All && only_turned(doc, size) && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes))) {
         let (data, lossy) = crate::save_back::turned_file_beside(bytes, name, doc.turn, original.sidecar.as_deref()).map_err(detail)?;
-        return Ok(Plan { name: copy_name(name, None, word, taken), lossy, depth: Depth::Kept, data: Some(data), hdr_lost: false, beyond: Beyond::default(), meta_left_out: Default::default() });
+        return Ok(Plan { name: copy_name(name, None, word, taken), format, lossy, depth: Depth::Kept, data: Some(data), hdr_lost: false, beyond: Beyond::default(), meta_left_out: Default::default() });
     }
     let hdr = same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes);
     if hdr && keep != Keep::Nothing {
-        return Ok(Plan { name: copy_name(name, None, word, taken), lossy: true, depth: Depth::Kept, data: None, hdr_lost: false, beyond: Beyond::of(bytes, name, true), meta_left_out: Default::default() });
+        return Ok(Plan { name: copy_name(name, None, word, taken), format: Format::Jpeg, lossy: true, depth: Depth::Kept, data: None, hdr_lost: false, beyond: Beyond::of(bytes, name, true), meta_left_out: Default::default() });
     }
     let (float, deep) = (is_float(&original.image), is_deep(&original.image));
-    let format = target(name, float, will_be_transparent(doc, &original.image, size));
+    let format = target(same, float, will_be_transparent(doc, &original.image, size));
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !crate::save_back::lossless_webp(bytes));
     let ext = if same.is_some() { None } else { Some(format.ext()) };
     // The metadata alone, without these pixels: as `save_keeping` writes them (`Original::alone`).
     let meta_left_out = original.with_image(DynamicImage::new_rgb8(1, 1)).alone().left_out(&Options { format, meta: keep, ..Options::default() });
-    Ok(Plan { name: copy_name(name, ext, word, taken), lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
+    Ok(Plan { name: copy_name(name, ext, word, taken), format, lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
 }
 
 #[cfg(test)]
@@ -187,7 +189,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     if animated(bytes, name) {
         return Err((ANIMATED, format!("{name}\u{1}")));
     }
-    let same = Format::of_file(name);
+    let same = real_format(bytes, name);
     let size = photo_size(doc, original);
     // Flips and quarter turns alone: as the viewer's Save, a JPEG without re-encoding when its
     // size allows it, an Ultra HDR photo still HDR, a Motion Photo with its video.
@@ -204,7 +206,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     }
     // As `plan` chose it (the confirmation said it before the file was made): from the photo as
     // given, where `plan` looked; resampled, it can have lost its few pixels not opaque.
-    let format = target(name, float, will_be_transparent(doc, &given.image, size));
+    let format = target(same, float, will_be_transparent(doc, &given.image, size));
     if float {
         o.image = if o.image.color().has_alpha() { DynamicImage::ImageRgba16(o.image.to_rgba16()) } else { DynamicImage::ImageRgb16(o.image.to_rgb16()) };
     }
@@ -216,10 +218,15 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     o.alone().encode(&opts).map(|out| crate::save_back::with_samsung_tail_as(out, bytes, &opts)).map_err(detail)
 }
 
-/// The format of the copy: the original's when EyeCanSee writes it back; otherwise (HEIC, JPEG
+/// The format written back over the file `bytes` called `name`: its real one (#440).
+fn real_format(bytes: &[u8], name: &str) -> Option<Format> {
+    Format::of_file(&crate::inside::real_name(bytes, name))
+}
+
+/// The format of the copy: the original's (`same`) when EyeCanSee writes it back; otherwise (HEIC, JPEG
 /// XL, RAW, PSD, OpenEXR…) PNG with transparency or floating point, JPEG without.
-fn target(name: &str, float: bool, transparent: bool) -> Format {
-    Format::of_file(name).unwrap_or(if float || transparent { Format::Png } else { Format::Jpeg })
+fn target(same: Option<Format>, float: bool, transparent: bool) -> Format {
+    same.unwrap_or(if float || transparent { Format::Png } else { Format::Jpeg })
 }
 
 /// The result, as it would be saved: for the clipboard.
@@ -266,8 +273,9 @@ fn depth(float: bool, deep: bool, format: Format) -> Depth {
 }
 
 /// Animated or with several pages: only the first would be saved (the menu item is off for them).
+/// Told by what the file holds, not by its name (#440).
 pub(crate) fn animated(bytes: &[u8], name: &str) -> bool {
-    matches!(Format::of_file(name), Some(Format::Png | Format::Webp | Format::Tiff | Format::Avif | Format::Gif)) && !crate::save_back::can_turn_in_place(bytes, name)
+    matches!(real_format(bytes, name), Some(Format::Png | Format::Webp | Format::Tiff | Format::Avif | Format::Gif)) && !crate::save_back::can_turn_in_place(bytes, name)
 }
 
 /// Only flips and quarter turns: no angle, no object, the crop all the image, the size the
