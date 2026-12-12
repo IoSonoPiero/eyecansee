@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 use crate::pdf_text::{FoundBlock, PageText, TextBlock};
 
 mod text;
+#[cfg(windows)]
+mod job;
 
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
@@ -322,6 +324,9 @@ enum Answer {
 struct Running {
     program: PathBuf,
     child: Child,
+    /// What holds it in (`job.rs`); it ends with this too.
+    #[cfg(windows)]
+    job: Option<job::Job>,
     input: ChildStdin,
     said: Receiver<Said>,
     last: Instant,
@@ -552,6 +557,11 @@ impl Engine {
         if !unsafe_here {
             return failed(why);
         }
+        self.unprotected(r)
+    }
+
+    /// The engine `r` cannot be shut in here: its error, and it is not started again.
+    fn unprotected(&self, r: &Running) -> (String, String) {
         *self.unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r.program.clone());
         (UNSAFE.to_string(), String::new())
     }
@@ -566,18 +576,38 @@ impl Engine {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            // No console at all: with CREATE_NO_WINDOW Windows starts a program of its own for it
+            // (conhost.exe), in a job made for one.
+            cmd.creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS);
         }
         let mut child = cmd.spawn().map_err(|e| failed(format!("{}: {e}", program.display())))?;
+        // Before it is asked anything.
+        #[cfg(windows)]
+        let job = job::hold(&child);
         let (input, output) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
         let (tx, said) = std::sync::mpsc::channel();
         let start = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let mut r = Running { program: program.to_path_buf(), child, input, said, last: Instant::now(), start };
+        let mut r = Running {
+            program: program.to_path_buf(),
+            child,
+            #[cfg(windows)]
+            job,
+            input,
+            said,
+            last: Instant::now(),
+            start,
+        };
         std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
         match r.said.recv_timeout(START) {
             Ok(Said::Ready) => {}
             Ok(Said::Gone(why)) => return Err(self.not_started(&mut r, why)),
             _ => return Err(failed("the engine did not say hello")),
+        }
+        // In no job nothing would keep it from starting programs but its own block.
+        #[cfg(windows)]
+        if r.job.is_none() && !job::starts_no_programs(&r.child) {
+            log!("pdf engine: closed: in no job, and nothing keeps it from starting other programs");
+            return Err(self.unprotected(&r));
         }
         r.last = Instant::now();
         std::thread::Builder::new().name("pdf-engine-idle".into()).spawn(move || self.close_when_idle(start)).map_err(failed)?;
@@ -738,3 +768,6 @@ fn sizes(output: &mut impl BufRead, n: u32) -> Said {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod job_tests;

@@ -19,6 +19,11 @@ fn make_pdf(pages: &[Page]) -> Vec<u8> {
         let content = format!("{r} {g} {b} rg 0 0 {w} {h} re f");
         objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
     }
+    pdf_of(&objects)
+}
+
+/// A PDF of these objects, numbered from 1, the first its catalog.
+pub(crate) fn pdf_of(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objects.iter().enumerate() {
