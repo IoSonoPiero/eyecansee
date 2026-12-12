@@ -89,6 +89,7 @@ mod fault;
 mod first_start;
 mod first_start_default;
 mod first_start_desktop;
+mod first_start_footer;
 mod first_start_ui;
 mod ffmpeg;
 mod ffmpeg_ask;
@@ -225,6 +226,7 @@ mod pdf;
 mod pdf_column;
 #[cfg(feature = "pdf")]
 mod pdf_column_view;
+mod pdf_default;
 #[cfg(feature = "pdf")]
 mod pdf_engine;
 #[cfg(feature = "pdf")]
@@ -645,6 +647,8 @@ struct App {
     tip: Option<tips::Open>,
     /// The first-start window (#212), while open.
     first_start: Option<first_start_ui::Open>,
+    /// What waits: that window for the grid, the PDFs for their engine (`pdf_default.rs`).
+    first_start_after: first_start::Waits,
     about: bool,
     /// App icon for the About window, made the first time it opens.
     about_icon: Option<TextureHandle>,

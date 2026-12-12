@@ -29,6 +29,9 @@ impl App {
         let (addons, downloads) = (&mut self.addons_tab, &self.downloads);
         let mut download = None;
         let mut make_default = false;
+        // As the system has it now, not remembered: another program may have been chosen meanwhile.
+        let system = if open && *tab == OptTab::General { crate::pdf_default::shown() } else { None };
+        let mut pdf = system;
         // Fixed id: changing language changes the title, and the window must not move.
         // One tab per subject, in a column on the left (eight or more tabs do not fit in a row in
         // every language; `options_tabs.rs`). Fixed size and in the middle, so changing tab does
@@ -49,7 +52,7 @@ impl App {
                     ui.vertical(|ui| match tab {
                         OptTab::Slideshow => crate::slideshow::options_ui(ui, s, i18n),
                         OptTab::Video => crate::engine::options_ui(ui, s, i18n),
-                        OptTab::General => make_default = general_tab(ui, s, i18n, languages),
+                        OptTab::General => make_default = general_tab(ui, s, i18n, languages, &mut pdf),
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
@@ -88,6 +91,9 @@ impl App {
         }
         if make_default {
             self.make_default();
+        }
+        if let Some(on) = pdf.filter(|_| pdf != system) {
+            self.pdf_default_set(on);
         }
         self.options = open;
         self.options_changed(ctx, &before);
@@ -304,7 +310,7 @@ impl App {
 }
 
 /// True when **Make EyeCanSee the default…** was pressed (Windows, #325).
-fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&'static str, String)]) -> bool {
+fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&'static str, String)], pdf: &mut Option<bool>) -> bool {
     let t = |id| i18n.t(id);
     ui.checkbox(&mut s.remember_location, t("opt-remember-location")).on_hover_text(t("opt-remember-location-hint"));
     ui.checkbox(&mut s.remember_scroll, t("opt-remember-scroll")).on_hover_text(t("opt-remember-scroll-hint"));
@@ -322,10 +328,20 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
         ui.add_space(6.0);
         ui.checkbox(&mut s.check_updates, t("opt-check-updates")).on_hover_text(t("opt-check-updates-hint"));
     }
+    pdf_default_row(ui, pdf, i18n);
     // Windows only, in the copies that can have a desktop icon (`default_app::offered`).
     crate::default_app::offered() && {
         ui.add_space(10.0);
         ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
+    }
+}
+
+/// The PDF documents opened with EyeCanSee, on Linux (`pdf_default::shown`): the box as the system
+/// has it, changed by a click; no box where the choice cannot be made.
+fn pdf_default_row(ui: &mut egui::Ui, pdf: &mut Option<bool>, i18n: &I18n) {
+    if let Some(on) = pdf {
+        ui.add_space(6.0);
+        ui.checkbox(on, i18n.t("default-app-pdf"));
     }
 }
 
