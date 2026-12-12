@@ -112,8 +112,10 @@ pub(crate) struct State {
     asking: Option<Job>,
     /// A print under way: Ctrl + P waits for it to end.
     running: bool,
-    /// Its sheets are being counted: Esc gives it up (`print_esc`).
+    /// Its sheets are being counted, or made after the print window: Esc gives it up (`print_esc`).
     waiting: Option<Stop>,
+    /// The print with the system's window open, or past it.
+    stop: Stop,
     /// The Esc that gave up a print is still held down.
     esc_held: bool,
     /// The files left out of the print under way, the PDFs for want of the engine, and those
@@ -296,7 +298,7 @@ impl App {
         let store = loader.store();
         let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
-        self.print.running = true;
+        (self.print.running, self.print.stop) = (true, job.stop.clone());
         self.keep_left_out(&job);
         let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
         self.rt.spawn_blocking(move || {
@@ -306,10 +308,13 @@ impl App {
                 ctx.request_repaint();
             };
             let mut open = None;
-            let outcome = super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i, &mut open));
+            let outcome = super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i, &mut open), &job.stop);
             log!("print: {outcome:?}");
-            let _ = tx.send(Msg::Printed(outcome));
-            ctx.request_repaint();
+            // Given up, it was said at once, and another one can be under way.
+            if job.stop.go() {
+                let _ = tx.send(Msg::Printed(outcome));
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -319,8 +324,10 @@ impl App {
         self.print.locked = job.locked;
     }
 
-    /// The window closed and the pages being made: said until the print ends.
+    /// The window closed and the pages being made: said until the print ends, or Esc. Not Esc on
+    /// Windows, where each sheet goes to the printer as soon as it is made.
     pub(crate) fn on_print_preparing(&mut self, n: usize) {
+        self.print.waiting = (!cfg!(windows)).then(|| self.print.stop.clone());
         self.status_note = Some(self.i18n.t_args("status-preparing-print", &[("n", &n.to_string())]));
         self.note_until = None;
     }
@@ -336,7 +343,7 @@ impl App {
     /// The print ended: how many pages went, the files left out, the images not read; an error
     /// in the error bar.
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
-        self.print.running = false;
+        (self.print.running, self.print.waiting) = (false, None);
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
         let locked = std::mem::take(&mut self.print.locked);
         let n = |v: usize| v.to_string();

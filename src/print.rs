@@ -18,8 +18,7 @@ mod pdf_pages;
 mod sheets;
 mod tiff_pages;
 
-pub(crate) use app::Job;
-pub(crate) use app::State;
+pub(crate) use app::{Job, State, Stop};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::print_pages;
 #[cfg(windows)]

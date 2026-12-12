@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     PDERR_NODEFAULTPRN, PRINTDLGEXW, PRINTPAGERANGE, PrintDlgExW, START_PAGE_GENERAL,
 };
 
-use crate::print::{Outcome, Picture};
+use crate::print::{Outcome, Picture, Stop};
 use crate::print_layout::{Orientation, Rect, natural_dpi, orientation, place_scaled};
 use crate::print_win_page::{Caps, Target, bitmap_rows, chosen, sheet, target_scaled};
 
@@ -36,8 +36,8 @@ const MAX_RANGES: usize = 32;
 /// many, once, right after the window; `load(i)` gives the image `i` (from 0), only for the chosen
 /// ones, one at a time, `None` when it cannot be read (counted in `unreadable`, no sheet for it).
 /// `doc_name` is the name of the job in the printer's queue, and the file name "Microsoft Print to
-/// PDF" suggests.
-pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>) -> Outcome {
+/// PDF" suggests. `_stop` is not looked at: the sheets are on their way one by one.
+pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>, _stop: &Stop) -> Outcome {
     if count == 0 {
         chosen_pages(0);
         return Outcome::Printed { pages: 0, unreadable: 0 };

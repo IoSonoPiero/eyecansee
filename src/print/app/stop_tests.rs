@@ -168,3 +168,38 @@ fn print_given_up_reads_no_more() {
     count(rt.handle(), &Store::Dal(dal), job, &vec![None; 30]);
     assert_eq!(read(), before);
 }
+
+/// Esc after the print window, while the pages are made: given up too, and nothing under it
+/// closes; once the print is the system's, Esc is the viewer's as ever.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_esc_gives_up_the_pages_being_made() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::print_esc_gives_up_the_pages_being_made") {
+        return;
+    }
+    let mut h = files(false);
+    h.app.activate(0);
+    // As `start_print` leaves it, without the system's window.
+    let made = |h: &mut Harness| {
+        let stop = Stop::default();
+        (h.app.print.running, h.app.print.stop) = (true, stop.clone());
+        h.app.on_print_preparing(30);
+        h.frame(Vec::new());
+        assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-preparing-print", &[("n", "30")])));
+        stop
+    };
+    let stop = made(&mut h);
+    h.key(Key::Escape);
+    assert!(stop.stopped() && !stop.go(), "not given up");
+    assert_eq!((h.app.viewing, h.app.print.running), (Some(0), false));
+    assert_eq!(h.app.status_note, Some(h.app.i18n.t("error-cancelled")));
+
+    let stop = made(&mut h);
+    assert!(stop.go());
+    h.key(Key::Escape);
+    assert!(!stop.stopped() && h.app.print.running, "a print handed over given up");
+    assert_eq!(h.app.viewing, None, "Esc is the viewer's");
+    let ctx = h.ctx.clone();
+    h.app.on_printed(&ctx, Outcome::Printed { pages: 30, unreadable: 0 });
+    assert!(h.app.print.waiting.is_none() && !h.app.print.running);
+}
