@@ -58,8 +58,8 @@ fn is_code(word: &str) -> bool {
 }
 
 /// The start of a subtitle file, `head`, is a drone's telemetry, not subtitles: DJI's lines
-/// `FrameCnt: 1, DiffTime: 33ms` and `[latitude: 40.30] [longitude: 18.40]`, or the older
-/// `GPS(18.40,40.30,15) ... HOME(...)`.
+/// `FrameCnt: 1, DiffTime: 33ms` and `[latitude: 12.30] [longitude: 67.80]`, or the older
+/// `GPS(67.80,12.30,15) ... HOME(...)`.
 pub(crate) fn is_telemetry(head: &str) -> bool {
     head.contains("FrameCnt:") || (head.contains("[latitude") && head.contains("[longitude")) || (head.contains("HOME(") && head.contains("GPS("))
 }
@@ -147,11 +147,12 @@ mod tests {
 
     #[test]
     fn a_drones_telemetry_is_not_subtitles() {
-        let mini = "1\n00:00:00,000 --> 00:00:00,033\n<font size=\"28\">FrameCnt: 1, DiffTime: 33ms\n2024-06-01 10:00:00.000\n[iso: 100] [shutter: 1/1000.0] [fnum: 2.8] [ev: 0] [latitude: 40.300000] [longitude: 18.400000] [rel_alt: 1.200 abs_alt: 3.400] </font>\n";
+        // Made-up positions, in the open sea.
+        let mini = "1\n00:00:00,000 --> 00:00:00,033\n<font size=\"28\">FrameCnt: 1, DiffTime: 33ms\n2024-06-01 10:00:00.000\n[iso: 100] [shutter: 1/1000.0] [fnum: 2.8] [ev: 0] [latitude: 12.300000] [longitude: 67.800000] [rel_alt: 1.200 abs_alt: 3.400] </font>\n";
         assert!(is_telemetry(mini));
-        let positions = "1\n00:00:00,000 --> 00:00:01,000\n[latitude: 40.3] [longitude: 18.4]\n";
+        let positions = "1\n00:00:00,000 --> 00:00:01,000\n[latitude: 12.3] [longitude: 67.8]\n";
         assert!(is_telemetry(positions));
-        let old = "1\n00:00:01,000 --> 00:00:02,000\nHOME(18.4000,40.3000) 2017.08.05 14:11:51\nGPS(18.4001,40.3001,16) BAROMETER:64.3\nISO:100 Shutter:120 EV: Fnum:F2.2\n";
+        let old = "1\n00:00:01,000 --> 00:00:02,000\nHOME(67.8000,12.3000) 2017.08.05 14:11:51\nGPS(67.8001,12.3001,16) BAROMETER:64.3\nISO:100 Shutter:120 EV: Fnum:F2.2\n";
         assert!(is_telemetry(old));
         let film = "1\n00:00:01,000 --> 00:00:04,000\nThe drone took off at dawn.\n\n2\n00:00:05,000 --> 00:00:07,000\nFrameCnt is what they call it.\n";
         assert!(!is_telemetry(film), "subtitles that only mention a word");

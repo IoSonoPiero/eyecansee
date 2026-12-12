@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn place_out_of_the_iptc() {
         let ds = |n: u8, v: &str| [&[0x1C, 2, n][..], &(v.len() as u16).to_be_bytes(), v.as_bytes()].concat();
-        let iim = [ds(0, "\0\x04"), ds(80, "Ann"), ds(90, "Lecce"), ds(101, "Italy"), ds(25, "sea"), ds(92, "Porto")].concat();
+        let iim = [ds(0, "\0\x04"), ds(80, "Ann"), ds(90, "Sampletown"), ds(101, "Italy"), ds(25, "sea"), ds(92, "Porto")].concat();
         assert_eq!(iim_without_place(&iim), [ds(0, "\0\x04"), ds(80, "Ann"), ds(25, "sea")].concat());
         assert_eq!(iim_without_place(&iim[..iim.len() - 2]), [ds(0, "\0\x04"), ds(80, "Ann"), ds(25, "sea")].concat(), "cut short");
     }

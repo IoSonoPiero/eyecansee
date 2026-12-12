@@ -1,6 +1,6 @@
 # Known limits
 
-What EyeCanSee does not do yet, or does only in part. The up-to-date list of known problems is in the "Known limitations" section of the [roadmap](https://github.com/IoSonoPiero/eyecansee/blob/main/ROADMAP.md).
+What EyeCanSee does not do yet, or does only in part. The up-to-date list of the known problems that touch your files or come up often is in the "Known limitations" section of the [roadmap](https://github.com/IoSonoPiero/eyecansee/blob/main/ROADMAP.md).
 
 ## Images
 

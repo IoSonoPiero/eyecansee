@@ -80,6 +80,7 @@ mod drag_out;
 mod dup_page;
 mod duplicates;
 mod edit;
+mod emptying;
 mod encode;
 mod eyedropper;
 mod encoders;

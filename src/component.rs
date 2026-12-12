@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(left, ["ffmpeg-8", "libmpv-0.42.0-2", "part-x"]);
     }
 
-    /// MB2: the sizes of the add-ons written in the guide and in the README are the ones the
+    /// MB2: the sizes of the add-ons written in the guide and in the pages of docs/ are the ones the
     /// program shows (`human::size`, the only function that writes a size), for the system the
     /// test runs on: the CI runs both. A component made again changes them here too.
     #[test]
@@ -703,7 +703,7 @@ mod tests {
         // The pages have a plain space where the program keeps number and unit together (CAC).
         let shown = |lang: &str, c: Option<super::Component>| crate::human::size(&i18n(lang), c.unwrap().size).replace(crate::human::NBSP, " ");
         let said = |lang: &str, c: Option<super::Component>, on: &str| format!("{} {on} {os}", shown(lang, c));
-        for (page, text) in [("README.md", include_str!("../README.md")), ("docs/video-formats.md", include_str!("../docs/video-formats.md"))] {
+        for (page, text) in [("docs/features.md", include_str!("../docs/features.md")), ("docs/video-formats.md", include_str!("../docs/video-formats.md"))] {
             assert!(text.contains(&said("en", super::FFMPEG, "on")), "{page}: FFmpeg is {}", said("en", super::FFMPEG, "on"));
         }
         let engine = said("en", super::OCCT, "on");
@@ -711,7 +711,7 @@ mod tests {
         let engine = said("it", super::OCCT, "su");
         assert!(include_str!("../docs/help/it/formats.md").contains(&engine), "it/formats.md: the CAD engine is {engine}");
         #[cfg(not(windows))]
-        assert!(include_str!("../README.md").contains(&format!("its video engine ({})", shown("en", super::VIDEO))));
+        assert!(include_str!("../docs/download.md").contains(&format!("its video engine ({})", shown("en", super::VIDEO))));
     }
 
     /// Piero, 23/11/2026: with an older version downloaded, the buttons say Update, not Download;
@@ -1063,6 +1063,8 @@ mod tests {
         }
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// As `component_live`, for the additional formats (ImageMagick, Windows, #389): downloaded,
     /// checked, loaded from the add-on's folder (run alone, before anything loads ImageMagick from
     /// elsewhere), a PNG turned into a MIFF and read back through its coders, and every file of

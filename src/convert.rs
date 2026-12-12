@@ -945,6 +945,8 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG") && !png.ends_with(b"SEFT"));
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real Ultra HDR photos of the test files (`notes/test-files/online/telefono`, or
     /// `EYECANSEE_PHONE_SAMPLES`) saved as JPEG turned, as from the viewer: each stays Ultra HDR,
     /// photo and gain map turned, nothing after the gain map (#66).

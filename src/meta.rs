@@ -780,6 +780,8 @@ mod tests {
         assert!(fields.iter().any(|f| f.tag == Tag::Make));
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real photo of issue #68 (`notes/test-files/foto-video`, from the private release with
     /// `test-files/scarica.sh`, or the folder `EYECANSEE_TEST_FILES`): its EXIF has an invalid
     /// part, and the panel shows the camera and the GPS position.

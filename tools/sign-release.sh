@@ -10,7 +10,7 @@
 # The key pair is made once:
 #   mkdir -p ~/.minisign && minisign -G -p ~/.minisign/eyecansee.pub -s ~/.minisign/eyecansee.key
 # minisign asks for a password that protects the private key. The second line of eyecansee.pub is
-# the public key that goes in PUBLIC_KEYS and in the README.
+# the public key that goes in PUBLIC_KEYS and in docs/download.md.
 # ⚠️ Keep an encrypted backup of eyecansee.key (and its password) off this PC: without it no update
 # can be signed any more, and users would have to update by hand to a version with a new key.
 set -euo pipefail

@@ -646,6 +646,8 @@ mod tests {
         assert_eq!(turned, unknown);
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real EOS 300D CRW of the test files (`notes/test-files/online/raw`, Rotation 270 in
     /// ImageInfo, no EXIF) comes out upright, in portrait; the same file with the rotation set to
     /// 90 (a copy, here only) is turned the other way, at 0 it stays in landscape (#8). Written
@@ -784,9 +786,10 @@ mod tests {
             Value::Rational(r) => r.iter().map(|r| (r.num, r.denom)).collect::<Vec<_>>(),
             other => panic!("{other:?}"),
         };
+        // Made-up angles, of no place.
         let cases = [
-            (40.351131, [(40, 1), (21, 1), (4072, 1000)]),
-            (-18.175, [(18, 1), (10, 1), (30000, 1000)]),
+            (12.345678, [(12, 1), (20, 1), (44441, 1000)]),
+            (-12.875, [(12, 1), (52, 1), (30000, 1000)]),
             (0.0, [(0, 1), (0, 1), (0, 1000)]),
             (-0.0, [(0, 1), (0, 1), (0, 1000)]),
             (10.99999999, [(11, 1), (0, 1), (0, 1000)]),
@@ -830,12 +833,13 @@ mod tests {
     #[test]
     fn placed_from_the_sidecar() {
         let mut fields = vec![field(Tag::GPSLatitudeRef, ascii("N")), field(Tag::GPSLatitude, Value::Rational(vec![Rational { num: 1, denom: 1 }; 3])), field(Tag::GPSAltitude, Value::Rational(vec![Rational { num: 7, denom: 1 }])), field(Tag::Make, ascii("M"))];
-        placed(&mut fields, ((40.351131, -18.17), None));
+        // Made-up positions, in the open sea.
+        placed(&mut fields, ((12.345678, -45.17), None));
         let exif = exif::Reader::new().read_raw(tiff(&fields)).unwrap();
         let get = |t: Tag| exif.get_field(t, In::PRIMARY).unwrap().display_value().to_string();
         assert_eq!((get(Tag::GPSLatitudeRef), get(Tag::GPSLongitudeRef)), ("N".to_string(), "W".to_string()));
-        assert_eq!(get(Tag::GPSLatitude), "40 deg 21 min 4.072 sec");
-        assert_eq!(get(Tag::GPSLongitude), "18 deg 10 min 12 sec");
+        assert_eq!(get(Tag::GPSLatitude), "12 deg 20 min 44.441 sec");
+        assert_eq!(get(Tag::GPSLongitude), "45 deg 10 min 12 sec");
         // Without an altitude in the sidecar, the camera's stays.
         assert_eq!((get(Tag::GPSAltitude), get(Tag::Make)), ("7".to_string(), "\"M\"".to_string()));
         placed(&mut fields, ((-1.5, 2.0), Some(-12.34)));

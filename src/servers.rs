@@ -654,22 +654,22 @@ mod tests {
         let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
         super::save(std::slice::from_ref(&nas)).unwrap();
         assert!(plain.exists() && !vault.exists());
-        super::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        super::set_password("Made-up-master-password-for-the-tests").unwrap();
         assert!(!plain.exists() && vault.exists() && super::encrypted());
         assert!(!std::fs::read(&vault).unwrap().windows(7).any(|w| w == b"segreta"), "the password is not in clear");
         // As after a restart: locked, nothing to read, nothing written.
         *super::KEY.lock().unwrap() = None;
         assert!(super::locked() && super::load().is_empty() && super::find("ftp://nas.lan/").is_none());
         assert!(super::save(&[]).is_err());
-        assert!(matches!(super::unlock("tramonto-viola-sul-Gran-Sasso-1976"), Err(None)));
-        super::unlock("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        assert!(matches!(super::unlock("made-up-master-password-for-the-tests"), Err(None)));
+        super::unlock("Made-up-master-password-for-the-tests").unwrap();
         assert_eq!(super::load(), vec![nas.clone()]);
         let moved = Saved { port: Some(2121), ..nas.clone() };
         super::save(std::slice::from_ref(&moved)).unwrap();
-        super::set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        super::set_password("Another-made-up-password-for-the-tests").unwrap();
         *super::KEY.lock().unwrap() = None;
-        assert!(matches!(super::unlock("Tramonto-viola-sul-Gran-Sasso-1976"), Err(None)));
-        super::unlock("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        assert!(matches!(super::unlock("Made-up-master-password-for-the-tests"), Err(None)));
+        super::unlock("Another-made-up-password-for-the-tests").unwrap();
         assert_eq!(super::load(), vec![moved.clone()]);
         super::remove_password().unwrap();
         assert!(plain.exists() && !vault.exists() && !super::locked());
@@ -687,13 +687,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let nas = Saved { name: "NAS".into(), scheme: "ftp".into(), host: "nas.lan".into(), ..Default::default() };
-        let sealed = super::vault::seal(&super::vault::new_key("Tramonto-viola-sul-Gran-Sasso-1976").unwrap(), &serde_json::to_vec(&[nas]).unwrap()).unwrap();
+        let sealed = super::vault::seal(&super::vault::new_key("Made-up-master-password-for-the-tests").unwrap(), &serde_json::to_vec(&[nas]).unwrap()).unwrap();
         let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
         std::fs::write(&vault, &sealed).unwrap();
         let key = std::sync::Mutex::new(None);
         let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
         assert!(files.locked());
-        let set = files.set_password("Un-altra-frase-lunga-per-il-NAS-2026");
+        let set = files.set_password("Another-made-up-password-for-the-tests");
         let removed = files.remove_password();
         let (now, plain_made) = (std::fs::read(&vault).ok(), plain.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -718,9 +718,9 @@ mod tests {
         let this = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &this_key };
         let other = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &other_key };
         this.save(std::slice::from_ref(&nas)).unwrap();
-        this.set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        this.set_password("Made-up-master-password-for-the-tests").unwrap();
         *other_key.lock().unwrap() = this_key.lock().unwrap().clone();
-        other.set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        other.set_password("Another-made-up-password-for-the-tests").unwrap();
         let sealed = std::fs::read(&vault).unwrap();
         let read = this.load_now().map_err(|_| ());
         let saved = this.save(&[]);
@@ -752,7 +752,7 @@ mod tests {
         let (first_key, second_key) = (std::sync::Mutex::new(None), std::sync::Mutex::new(None));
         let first = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &first_key };
         let second = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &second_key };
-        let (a, b) = ("Tramonto-viola-sul-Gran-Sasso-1976", "Un-altra-frase-lunga-per-il-NAS-2026");
+        let (a, b) = ("Made-up-master-password-for-the-tests", "Another-made-up-password-for-the-tests");
         let unlock = |files: &super::Files, password: &str| {
             let (key, plain) = super::vault::open(password, &std::fs::read(&vault).unwrap()).unwrap();
             *files.key.lock().unwrap() = Some(super::Unlocked { key, servers: serde_json::from_slice(&plain).unwrap(), rewritten: false });
@@ -809,7 +809,7 @@ mod tests {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::scope(|s| {
                 s.spawn(|| {
-                    let r = if set { files.set_password("Tramonto-viola-sul-Gran-Sasso-1976") } else { files.remove_password() };
+                    let r = if set { files.set_password("Made-up-master-password-for-the-tests") } else { files.remove_password() };
                     tx.send(r.is_ok()).unwrap();
                 });
                 let early = rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
@@ -840,7 +840,7 @@ mod tests {
         let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
         std::fs::write(&plain, &ansi).unwrap();
         let read = files.load_now().map_err(|e| e.to_string());
-        let set = files.set_password("Tramonto-viola-sul-Gran-Sasso-1976").map_err(|e| e.to_string());
+        let set = files.set_password("Made-up-master-password-for-the-tests").map_err(|e| e.to_string());
         let (now, vault_made) = (std::fs::read(&plain).ok(), vault.exists());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(missing, Ok(Vec::new()), "a missing file");
@@ -870,7 +870,7 @@ mod tests {
         (seen, three)
     }
 
-    const MASTER: &str = "Tramonto-viola-sul-Gran-Sasso-1976";
+    const MASTER: &str = "Made-up-master-password-for-the-tests";
 
     /// Every file of `dir` with one of the servers' passwords in plain text.
     fn in_clear(dir: &std::path::Path) -> Vec<String> {

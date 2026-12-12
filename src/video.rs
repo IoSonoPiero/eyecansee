@@ -759,13 +759,21 @@ mod tests {
     /// off, and put back as it was at the end. M meanwhile changed the choice and the player, and
     /// the end put the player back as before: the icon said one thing, the sound did the other.
     /// A clip with sound made with ffmpeg; quiet throughout (volume 0, paused). Skipped without
-    /// libmpv or ffmpeg (the Windows CI).
+    /// libmpv, ffmpeg or a sound output (mpv leaves the sound track off).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn dc9_m_during_the_frames_back_is_kept() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
         if !crate::mpv::available() {
             crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        if !crate::mpv::tests::sound_output() {
+            crate::test_skip::skip("no sound output");
             return;
         }
         if own_folder("video::tests::dc9_m_during_the_frames_back_is_kept") {
@@ -777,10 +785,7 @@ mod tests {
             .arg(dir.join("clip.mkv"))
             .status()
             .is_ok_and(|s| s.success());
-        if !made {
-            crate::test_skip::skip("no ffmpeg");
-            return;
-        }
+        assert!(made, "ffmpeg made no video");
         let mut h = Harness::new(&dir);
         (h.app.settings.video_mute, h.app.settings.video_volume) = (true, 0);
         let path = h.app.files()[0].path.clone();
@@ -802,13 +807,17 @@ mod tests {
 
     /// RF: a video turned in the viewer and saved over itself (Ctrl+S): frame by frame until the
     /// video opened again is drawn, it is never drawn as before its turn (wide). Skipped without
-    /// libmpv (the Windows CI).
+    /// libmpv or ffmpeg, which writes the turn.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn saved_video_never_shows_the_turn_undone() {
         use crate::audit_family_1::{Harness, PLAYER_SECS, enter, folder, own_folder};
         if !crate::mpv::available() {
             crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&[]) {
+            crate::test_skip::skip(&why);
             return;
         }
         if own_folder("video::tests::saved_video_never_shows_the_turn_undone") {

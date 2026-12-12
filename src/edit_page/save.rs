@@ -703,7 +703,8 @@ mod tests {
     #[test]
     fn covered_photo_with_its_place() {
         let (dir, store, bytes) = place("cover-place");
-        let side = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="40,21.5N" exif:GPSLongitude="18,10.2E"/></rdf:RDF></x:xmpmeta>"#;
+        // Made-up position, in the open sea.
+        let side = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E"/></rdf:RDF></x:xmpmeta>"#;
         let image = crate::decode::decode_full(&bytes, "a.jpg").unwrap();
         let with_place = Arc::new(Original::with_meta_beside(image.clone(), &bytes, "a.jpg", Some(side.as_bytes())));
         let without = Arc::new(Original::with_meta_of(image.clone(), &bytes, "a.jpg"));

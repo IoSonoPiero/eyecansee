@@ -304,7 +304,7 @@ mod tests {
         let video = dir.join("film.mp4");
         std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), &video).unwrap();
         let sub = srt(&dir, "film.srt", "BESIDE BESIDE");
-        let drone = srt(&dir, "film.it.srt", "FrameCnt: 1, DiffTime: 33ms\n[latitude: 40.3] [longitude: 18.4]");
+        let drone = srt(&dir, "film.it.srt", "FrameCnt: 1, DiffTime: 33ms\n[latitude: 12.3] [longitude: 67.8]");
         let beside = vec![
             (sub, Beside { name: "film.srt".into(), lang: None, forced: false }),
             (drone, Beside { name: "film.it.srt".into(), lang: Some("it".into()), forced: false }),

@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn strength_grows() {
         assert!(super::strength("password") <= 1);
-        assert!(super::strength("Tramonto-viola-sul-Gran-Sasso-1976") >= 3);
+        assert!(super::strength("Made-up-master-password-for-the-tests") >= 3);
     }
 
 

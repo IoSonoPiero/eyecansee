@@ -33,9 +33,12 @@ pub enum Msg {
     At(String, Box<Msg>),
     /// Outcome of deleting an item (path relative to the source), and how.
     Deleted(String, source::Deletion, Result<(), source::Error>),
-    /// Android's trashed files of a trash being emptied, told one by one after it: how many more
+    /// Android's trashed files of a trash being emptied, told one by one before it: how many more
     /// deletions to wait for (`messages::Deleting`).
     Deleting(usize),
+    /// The trash's own folder deleted, with Android's files still to go: `Deleted` of the trash
+    /// comes after them (#437).
+    Emptied(String),
     /// Something the grid does not show in the folders about to be deleted (`Loader::check_unseen`):
     /// its name and folder, or `None`; the flag tells which check it answers.
     Unseen(Arc<std::sync::atomic::AtomicBool>, Result<Option<(String, String)>, source::Error>),

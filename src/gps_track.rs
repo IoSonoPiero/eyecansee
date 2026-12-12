@@ -3,7 +3,7 @@
 //!   seconds, latitude and longitude in millionths of a degree, altitude in decimetres, a point
 //!   every 3 s);
 //! - DJI drones write a `.SRT` with the same name as the video, a subtitle for every frame with
-//!   `[latitude: 40.30] [longitude: 18.40]` among the camera settings.
+//!   `[latitude: 12.30] [longitude: 67.80]` among the camera settings.
 
 use std::path::Path;
 
@@ -72,7 +72,7 @@ pub fn speeds(points: &[Point]) -> Option<(f64, f64)> {
 }
 
 /// A position as the `location` tag of MP4 and MOV files (ISO 6709, as phones write it):
-/// `+42.516823+014.130600+066.0/`.
+/// `+12.345678+067.890100+066.0/`.
 pub fn location(lat: f64, lon: f64, alt: Option<f64>) -> String {
     let alt = alt.map(|a| format!("{a:+.1}")).unwrap_or_default();
     format!("{lat:+.6}{lon:+011.6}{alt}/")
@@ -107,18 +107,19 @@ mod tests {
 
     #[test]
     fn location_tag() {
-        assert_eq!(location(42.516823, 14.1306, Some(66.0)), "+42.516823+014.130600+66.0/");
+        // Made-up positions, in the open sea.
+        assert_eq!(location(12.345678, 67.8901, Some(66.0)), "+12.345678+067.890100+66.0/");
         assert_eq!(location(-33.9, -151.2, None), "-33.900000-151.200000/");
     }
 
     #[test]
     fn drone_srt() {
-        // Made-up position (Milan), as a DJI Mini 4 Pro writes it.
+        // Made-up position (in the open sea), as a DJI Mini 4 Pro writes it.
         let srt = "1\n00:00:00,000 --> 00:00:00,033\n<font size=\"28\">FrameCnt: 1, DiffTime: 33ms\n2026-01-01 12:00:00.000\n\
-                   [iso: 100] [shutter: 1/1000.0] [fnum: 1.7] [ev: 0] [focal_len: 24.00] [latitude: 45.464100] [longitude: 9.191900] [rel_alt: 14.300 abs_alt: 22.276] [ct: 5671] </font>";
-        assert_eq!(srt_start(srt), Some((45.4641, 9.1919)));
-        assert_eq!(srt_start(&srt.replace("45.464100", "0.000000").replace("9.191900", "0.000000")), None);
-        assert_eq!(srt_start(&srt.replace("45.464100", "123.0")), None);
+                   [iso: 100] [shutter: 1/1000.0] [fnum: 1.7] [ev: 0] [focal_len: 24.00] [latitude: 12.345600] [longitude: 67.890100] [rel_alt: 14.300 abs_alt: 22.276] [ct: 5671] </font>";
+        assert_eq!(srt_start(srt), Some((12.3456, 67.8901)));
+        assert_eq!(srt_start(&srt.replace("12.345600", "0.000000").replace("67.890100", "0.000000")), None);
+        assert_eq!(srt_start(&srt.replace("12.345600", "123.0")), None);
         assert_eq!(srt_start("1\n00:00:00,000 --> 00:00:00,033\nno position"), None);
     }
 
@@ -130,15 +131,15 @@ mod tests {
         let conn = Connection::open(root.join("gps.sqlite")).unwrap();
         conn.execute_batch(
             "CREATE TABLE gps_track (timestamp_s INTEGER PRIMARY KEY,latitude_e6 INTEGER NOT NULL,longitude_e6 INTEGER NOT NULL,altitude_dm INTEGER NOT NULL);
-             INSERT INTO gps_track VALUES (100, 45464100, 9191900, 1220), (103, 45464280, 9191980, 1222), (106, 45464460, 9192100, 1225), (500, 1, 1, 1);",
+             INSERT INTO gps_track VALUES (100, 12345600, 67890100, 1220), (103, 12345780, 67890180, 1222), (106, 12345960, 67890300, 1225), (500, 1, 1, 1);",
         )
         .unwrap();
         drop(conn);
         let p = points(&dir.join("a.mp4"), 100, 110);
         assert_eq!(p.len(), 3);
-        assert_eq!(p[0], (100, 45.4641, 9.1919, 122.0));
+        assert_eq!(p[0], (100, 12.3456, 67.8901, 122.0));
         let (avg, top) = speeds(&p).unwrap();
-        // ~21 m in 3 s each, around the Duomo of Milan (made-up points).
+        // ~21 m in 3 s each, in the open sea (made-up points).
         assert!((20.0..35.0).contains(&avg) && top >= avg, "{avg} {top}");
         assert!(points(&std::env::temp_dir().join("x/y.mp4"), 0, 1).is_empty());
         std::fs::remove_dir_all(root).unwrap();

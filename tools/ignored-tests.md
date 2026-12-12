@@ -77,7 +77,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 
 ## By hand, when their part changes
 
-Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone.
+Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone. The private collection is the developer's (`notes/test-files`): its tests are left out on purpose, and the public zips of the [`test-files` release](https://github.com/IoSonoPiero/eyecansee/releases/tag/test-files) hold other files.
 
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `audit_2_1_phone_move_deletes_a_photo_taken_meanwhile` (src/audit_family_1.rs): audit 2.1 (#194): needs the phone, EYECANSEE_MTP=<serial>
