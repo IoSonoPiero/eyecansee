@@ -22,9 +22,10 @@ pub(crate) struct Job {
     paths: Vec<String>,
     /// The viewer's turn, not saved; none in the grid, whose images print upright.
     turn: Turn,
-    /// The frame or page the viewer shows of an animated image or one with pages; `None`: the
-    /// file's first, as in the grid.
+    /// The frame the viewer shows of an animated image; `None`: the file's first, as in the grid.
     frame: Option<Arc<ColorImage>>,
+    /// The page (from 0) the viewer shows of a TIFF with several.
+    page: Option<usize>,
     /// The pages of the TIFFs among `paths` that have several, by their place, once found; `None`:
     /// not looked for yet. In the viewer none: the page shown alone.
     tiffs: Option<Vec<Option<Pages>>>,
@@ -56,14 +57,14 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, parts: Vec::new() };
+        return Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { paths, turn, frame, tiffs: None, left_out, no_engine, denied: 0, parts: Vec::new() }
+        Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, parts: Vec::new() }
     }
 
     /// One of the viewer: what it shows alone, no page to look for.
-    fn shown(path: String, turn: Turn, frame: Option<Arc<ColorImage>>) -> Job {
-        Job { tiffs: Some(Vec::new()), ..Job::new(vec![path], turn, frame, 0, 0) }
+    fn shown(path: String, turn: Turn, frame: Option<Arc<ColorImage>>, page: Option<usize>) -> Job {
+        Job { page, tiffs: Some(Vec::new()), ..Job::new(vec![path], turn, frame, 0, 0) }
     }
 
     /// The pages of the TIFFs, or of a PDF, still to be counted, on a thread (`count`).
@@ -127,8 +128,8 @@ impl App {
         if let Some(i) = self.viewing {
             let path = self.files().get(i).map(|f| f.path.clone()).ok_or(text::OFF)?;
             if super::printable(&path) {
-                let frame = self.frame_shown(&path);
-                return Ok(Job::shown(path, self.turn, frame));
+                let (frame, page) = (self.frame_shown(&path), self.page_shown(&path));
+                return Ok(Job::shown(path, self.turn, frame, page));
             }
             return self.print_pdf_shown(path);
         }
@@ -160,7 +161,7 @@ impl App {
             return Err(text::DENIED);
         }
         let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
-        let mut job = Job::shown(path, Turn::default(), None);
+        let mut job = Job::shown(path, Turn::default(), None, None);
         (job.docs[0], job.hidden, job.respect, job.scaling) = (doc, hidden, self.settings.pdf_print_rule, self.settings.pdf_print_scaling);
         Ok(job)
     }
@@ -381,18 +382,28 @@ fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option
 }
 
 /// Image `i` of `job` as it is to be printed: read through `store` (`listed`: as its folder's
-/// listing gives it), upright, turned as the viewer shows it; the frame or page shown in the
-/// viewer in place of the file's first. `None` when it cannot be read, or is too large for the
+/// listing gives it), upright, turned as the viewer shows it; the frame shown in the viewer in
+/// place of the file's first, or the page shown of a TIFF, from the file. `None` when it cannot be read, or is too large for the
 /// memory. On the print's thread.
 fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option<File>, i: usize) -> Option<Picture> {
     let path = job.paths.get(i)?;
-    let bytes = match rt.block_on(crate::view_memory::read(store, path, listed.as_ref(), crate::view_memory::Use::Whole, false)) {
+    let mut bytes = match rt.block_on(crate::view_memory::read(store, path, listed.as_ref(), crate::view_memory::Use::Whole, false)) {
         Ok(b) => b,
         Err(e) => {
             log!("print: {path} not read: {}", e.message(|e| format!("{e:?}")));
             return None;
         }
     };
+    if let Some(page) = job.page {
+        let shown = crate::frames::page_offsets(&bytes).and_then(|o| o.get(page).copied().ok_or_else(|| "no such page".into()));
+        return match shown.and_then(|at| tiff_pages::picture(&mut bytes, at)) {
+            Ok(picture) => Some(turned(picture, job.turn)),
+            Err(e) => {
+                log!("print: {path}, page {page}: {e}");
+                None
+            }
+        };
+    }
     let image = match &job.frame {
         Some(frame) => DynamicImage::ImageRgba8(crate::frames::unmultiplied(frame)),
         None => match crate::decode::decode_full(&bytes, path) {
@@ -408,6 +419,14 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
     let mut image = original.image;
     job.turn.apply(&mut image);
     Some(Picture { pixels: image.into_rgba8(), density, scaling: PrintScaling::Shrink })
+}
+
+/// `picture` turned by `turn`, as the viewer shows it.
+fn turned(picture: Picture, turn: Turn) -> Picture {
+    let mut image = DynamicImage::ImageRgba8(picture.pixels);
+    turn.apply(&mut image);
+    let density = if turn.sideways() { picture.density.map(|d| d.swapped()) } else { picture.density };
+    Picture { pixels: image.into_rgba8(), density, ..picture }
 }
 
 #[cfg(test)]

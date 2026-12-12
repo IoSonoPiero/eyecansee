@@ -222,12 +222,44 @@ fn print_from_the_viewer_the_page_shown_alone() {
     let f = Folder::new("viewer", &[("scan.tif", tiff(&[page(10), page(60)]))]);
     let shown = Arc::new(ColorImage::filled([40, 60], egui::Color32::from_gray(60)));
     for (frame, want) in [(Some(shown), 60), (None, 10)] {
-        let job = Job::shown(f.names[0].clone(), Turn::default(), frame);
+        let job = Job::shown(f.names[0].clone(), Turn::default(), frame, None);
         assert!(!job.to_read());
         let job = job.counted();
         assert_eq!(job.parts, [Part::Image(0)]);
         assert_eq!(f.print(&job, grey), [Some(want)]);
     }
+}
+
+/// The page shown in the viewer prints with its own density and its own pixels, turned as shown,
+/// not with the density of the first page (Piero, 12/12).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_the_page_shown_with_its_own_density() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("print::app::tiff_tests::print_the_page_shown_with_its_own_density") {
+        return;
+    }
+    let dir = folder("print-tiff-shown", &[]);
+    let pages = [page(10), Page { dpi: 300, orientation: 6, ..page(60) }];
+    std::fs::write(dir.join("scan.tif"), tiff(&pages)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 1, "the file listed");
+    h.app.activate(0);
+    h.until(|a| a.frame_shown(&a.files()[0].path).is_some(), "the pages read");
+    let shown = |h: &Harness| {
+        let job = h.app.print_job().unwrap();
+        assert!(!job.to_read(), "the pages counted from the viewer");
+        let job = job.counted();
+        assert_eq!(job.parts, [Part::Image(0)]);
+        let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
+        let p = sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
+        (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32)
+    };
+    assert_eq!(shown(&h), (10, (40, 60), 150));
+    h.key(egui::Key::PageDown);
+    assert_eq!(shown(&h), (60, (60, 40), 300));
+    h.app.turn = h.app.turn.then(crate::transform::Op::Cw);
+    assert_eq!(shown(&h), (60, (40, 60), 300), "turned in the viewer");
 }
 
 /// The whole way in the app: TIFFs chosen in the grid are counted before the print window, and

@@ -191,7 +191,7 @@ pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (
 
 /// The page whose directory is at `offset` in the TIFF `bytes`, upright, with its own density: the
 /// header of `bytes` is left pointing at it (`frames::point_at`).
-fn picture(bytes: &mut [u8], offset: u64) -> Result<Picture, String> {
+pub(super) fn picture(bytes: &mut [u8], offset: u64) -> Result<Picture, String> {
     crate::frames::point_at(bytes, offset).ok_or("not a TIFF header")?;
     // The page alone can be larger than the first one, which `view_memory::read` looked at.
     let size = bytes.len() as u64;
