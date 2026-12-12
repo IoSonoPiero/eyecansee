@@ -1,6 +1,7 @@
-//! File > Print… and Ctrl + P (#385, feature `print`): what is printed, the PDFs' pages counted
-//! first (PST, feature `pdf`), the question before many sheets, the print on a thread of its own
-//! (`print::print_pages`, one for each system) and what is said at its end.
+//! File > Print… and Ctrl + P (#385, feature `print`): what is printed, the pages of the TIFFs
+//! (`tiff_pages`) and of the PDFs (PST, feature `pdf`) counted first, the question before many
+//! sheets, the print on a thread of its own (`print::print_pages`, one for each system) and what is
+//! said at its end.
 
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use eframe::egui::{self, ColorImage};
 use image::DynamicImage;
 
 use super::sheets::{Counted, Part};
+use super::tiff_pages::{self, Pages};
 use super::{Outcome, Picture, text};
 use crate::App;
 use crate::loader::Msg;
@@ -23,6 +25,9 @@ pub(crate) struct Job {
     /// The frame or page the viewer shows of an animated image or one with pages; `None`: the
     /// file's first, as in the grid.
     frame: Option<Arc<ColorImage>>,
+    /// The pages of the TIFFs among `paths` that have several, by their place, once found; `None`:
+    /// not looked for yet. In the viewer none: the page shown alone.
+    tiffs: Option<Vec<Option<Pages>>>,
     /// Files chosen in the grid that do not print, said at the end.
     left_out: usize,
     /// PDFs chosen in the grid left out for want of the PDF engine, said at the end.
@@ -51,28 +56,39 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, parts: Vec::new() };
+        return Job { paths, turn, frame, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { paths, turn, frame, left_out, no_engine, denied: 0, parts: Vec::new() }
+        Job { paths, turn, frame, tiffs: None, left_out, no_engine, denied: 0, parts: Vec::new() }
     }
 
-    /// A PDF of the job still to be read and counted, on a thread (`count`).
+    /// One of the viewer: what it shows alone, no page to look for.
+    fn shown(path: String, turn: Turn, frame: Option<Arc<ColorImage>>) -> Job {
+        Job { tiffs: Some(Vec::new()), ..Job::new(vec![path], turn, frame, 0, 0) }
+    }
+
+    /// The pages of the TIFFs, or of a PDF, still to be counted, on a thread (`count`).
     fn to_read(&self) -> bool {
         #[cfg(feature = "pdf")]
-        return self.paths.iter().zip(&self.docs).any(|(p, d)| d.is_none() && super::sheets::document(p));
-        #[cfg(not(feature = "pdf"))]
-        false
+        if self.paths.iter().zip(&self.docs).any(|(p, d)| d.is_none() && super::sheets::document(p)) {
+            return true;
+        }
+        self.tiffs.is_none()
     }
 
-    /// The sheets of the files as counted: an image one, a PDF its pages.
+    /// The pages found of the file at `file`, a TIFF with several.
+    fn tiff(&self, file: usize) -> Option<&Pages> {
+        self.tiffs.as_ref()?.get(file)?.as_ref()
+    }
+
+    /// The sheets of the files as counted: an image one, a TIFF and a PDF their pages.
     fn counted(mut self) -> Job {
         let counted: Vec<Counted> = (0..self.paths.len())
-            .map(|_i| {
+            .map(|i| {
                 #[cfg(feature = "pdf")]
-                if let Some(doc) = &self.docs[_i] {
+                if let Some(doc) = &self.docs[i] {
                     return super::pdf_pages::sheets(doc, self.respect);
                 }
-                Counted::Image
+                self.tiff(i).map_or(Counted::Image, Pages::counted)
             })
             .collect();
         self.parts = super::sheets::parts(&counted);
@@ -112,7 +128,7 @@ impl App {
             let path = self.files().get(i).map(|f| f.path.clone()).ok_or(text::OFF)?;
             if super::printable(&path) {
                 let frame = self.frame_shown(&path);
-                return Ok(Job::new(vec![path], self.turn, frame, 0, 0));
+                return Ok(Job::shown(path, self.turn, frame));
             }
             return self.print_pdf_shown(path);
         }
@@ -144,7 +160,7 @@ impl App {
             return Err(text::DENIED);
         }
         let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
-        let mut job = Job::new(vec![path], Turn::default(), None, 0, 0);
+        let mut job = Job::shown(path, Turn::default(), None);
         (job.docs[0], job.hidden, job.respect, job.scaling) = (doc, hidden, self.settings.pdf_print_rule, self.settings.pdf_print_scaling);
         Ok(job)
     }
@@ -258,7 +274,8 @@ impl App {
                 let _ = tx.send(Msg::PrintPreparing(n));
                 ctx.request_repaint();
             };
-            let outcome = super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i));
+            let mut open = None;
+            let outcome = super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i, &mut open));
             log!("print: {outcome:?}");
             let _ = tx.send(Msg::Printed(outcome));
             ctx.request_repaint();
@@ -315,11 +332,13 @@ fn engine_there() -> bool {
     false
 }
 
-/// The PDFs of `job` not yet read, read (`listed`: as their folders list them) and counted with
-/// the engine: a copy of a phone's or a server's is kept until the print ends. On a thread of its
-/// own, blocking.
-#[cfg_attr(not(feature = "pdf"), allow(unused_mut, unused_variables))]
+/// The pages of the files of `job` counted (`listed`: as their folders list them): the TIFFs with
+/// several, and the PDFs not yet read, with the engine: a copy of a phone's or a server's is kept
+/// until the print ends. On a thread of its own, blocking.
 fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Option<File>]) -> Job {
+    if job.tiffs.is_none() {
+        job.tiffs = Some(tiff_pages::find(rt, store, &job.paths, listed));
+    }
     #[cfg(feature = "pdf")]
     for (i, path) in job.paths.iter().enumerate() {
         if job.docs[i].is_some() || !super::sheets::document(path) {
@@ -334,10 +353,18 @@ fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Opt
     job
 }
 
-/// Sheet `i` of `job` as it is to be printed: an image read, a page of a PDF drawn; `None` when
-/// it cannot be. On the print's thread.
-fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize) -> Option<Picture> {
-    match *job.parts.get(i)? {
+/// Sheet `i` of `job` as it is to be printed: an image or a page of a TIFF read, a page of a PDF
+/// drawn; `None` when it cannot be. `open`: the TIFF of the sheet before, read once for all its
+/// pages. On the print's thread.
+fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize, open: &mut tiff_pages::Open) -> Option<Picture> {
+    let part = *job.parts.get(i)?;
+    if let Part::Page(f, page) = part
+        && let Some(pages) = job.tiff(f)
+    {
+        return tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), open);
+    }
+    *open = None;
+    match part {
         Part::Image(f) => picture(rt, store, job, listed.get(f).cloned().flatten(), f),
         #[cfg(feature = "pdf")]
         Part::Page(f, page) => match job.docs.get(f)? {
@@ -384,6 +411,9 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
 }
 
 #[cfg(test)]
+mod tiff_tests;
+
+#[cfg(test)]
 mod tests {
     /// PST in the whole app, with the stand-in for the PDF engine: the PDF shown in the viewer
     /// prints its pages, counted already (its `Doc` taken from the viewer, nothing read again);
@@ -423,13 +453,13 @@ mod tests {
         let job = h.app.print_job().unwrap().counted();
         assert_eq!(job.hidden, Some(vec![0, 1, 2]));
         let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
-        let first = super::sheet(&rt, &store, &job, &[None], 0).unwrap();
+        let first = super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
         assert_eq!(first.pixels.get_pixel(0, 0).0[1], 70, "the hidden layers printed");
         // Print scaling (Options > PDF): the true size at first, then as chosen.
         assert_eq!(first.scaling, PrintScaling::None);
         h.app.settings.pdf_print_scaling = PrintScaling::Fit;
         let job = h.app.print_job().unwrap().counted();
-        assert_eq!(super::sheet(&rt, &store, &job, &[None], 0).unwrap().scaling, PrintScaling::Fit);
+        assert_eq!(super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap().scaling, PrintScaling::Fit);
 
         h.app.close_viewer();
         h.frame(Vec::new());
@@ -445,7 +475,7 @@ mod tests {
         assert_eq!(job.parts, [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Page(1, 2), Part::Image(2), Part::Unreadable(3)]);
         let store = h.app.loader.as_ref().unwrap().store();
         let rt = h.app.rt.handle().clone();
-        let sheet = |i: usize| super::sheet(&rt, &store, &job, &[None, None, None, None], i);
+        let sheet = |i: usize| super::sheet(&rt, &store, &job, &[None, None, None, None], i, &mut None);
         let drawn: Vec<bool> = (0..job.parts.len()).map(|i| sheet(i).is_some()).collect();
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
@@ -572,7 +602,6 @@ mod tests {
         h.app.select_all();
         let job = h.app.print_job().unwrap();
         assert_eq!((job.paths.len(), job.left_out, job.no_engine), (1, 0, 2));
-        assert!(!job.to_read());
         assert_eq!(h.app.print_fit(), Some(false), "the PDFs left out not said with \"*\"");
         h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
         assert_eq!(h.app.print_job().err(), Some(super::text::NO_ENGINE));

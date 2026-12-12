@@ -2369,8 +2369,8 @@ dup-none = Nessun duplicato in questa cartella.
 menu-batch = Converti…
 menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
 menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
-menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine va su un foglio a parte. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
-menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina di PDF va su un foglio a parte. Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
+menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
+menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
@@ -3066,8 +3066,8 @@ print-skipped-denied = { $n ->
     [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
    *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
 }
-print-many-confirm = Stampare { $n } fogli? Ogni immagine va su un foglio a parte.
-print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina di PDF va su un foglio a parte.
+print-many-confirm = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
+print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
 print-long-confirm = Stampare { $n } fogli? Con tante pagine la preparazione può essere lenta e usare molta memoria.
 status-print-counting = Preparo la stampa…
 status-preparing-print = { $n ->
@@ -3080,10 +3080,10 @@ status-printed = { $n ->
 }
 print-failed = Impossibile stampare: { $detail }
 print-unreadable = { $n ->
-    [one] 1 immagine non si è potuta leggere e non è stata stampata.
-   *[other] { $n } immagini non si sono potute leggere e non sono state stampate.
+    [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
 }
 print-unreadable-pdf = { $n ->
-    [one] 1 immagine o pagina di PDF non si è potuta leggere e non è stata stampata.
-   *[other] { $n } immagini o pagine di PDF non si sono potute leggere e non sono state stampate.
+    [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
 }

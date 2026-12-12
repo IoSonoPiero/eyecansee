@@ -155,7 +155,7 @@ fn page_offsets(bytes: &[u8]) -> Result<Vec<u64>, String> {
 
 /// The TIFF `bytes` with its header pointed at the directory at `offset`: read as a single
 /// picture, it is that page.
-fn point_at(bytes: &mut [u8], offset: u64) -> Option<()> {
+pub(crate) fn point_at(bytes: &mut [u8], offset: u64) -> Option<()> {
     let little = match bytes.get(..2)? {
         b"II" => true,
         b"MM" => false,

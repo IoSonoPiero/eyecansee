@@ -1,0 +1,253 @@
+//! The TIFFs of several pages in a print from the grid (#385): counted, then each page read, with
+//! no window and no app, so also on Windows. The files are made here; their sizes, densities and
+//! colours are made up.
+
+use std::io::Cursor;
+use std::path::PathBuf;
+
+use tiff::encoder::{Rational, TiffEncoder, colortype::RGB8};
+use tiff::tags::{ResolutionUnit, Tag};
+
+use super::super::sheets::Part;
+use super::*;
+use crate::print_layout::natural_dpi;
+
+/// A page of a TIFF made here.
+#[derive(Clone, Copy)]
+struct Page {
+    size: (u32, u32),
+    grey: u8,
+    dpi: u32,
+    /// The Orientation tag: 1 upright, 6 to be turned a quarter to the right.
+    orientation: u16,
+    /// The NewSubfileType tag: 0 a page, 1 a reduced copy, 4 a mask.
+    subfile: u32,
+}
+
+fn page(grey: u8) -> Page {
+    Page { size: (40, 60), grey, dpi: 150, orientation: 1, subfile: 0 }
+}
+
+fn tiff(pages: &[Page]) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    let mut enc = TiffEncoder::new(&mut out).unwrap();
+    for p in pages {
+        let mut image = enc.new_image::<RGB8>(p.size.0, p.size.1).unwrap();
+        image.resolution(ResolutionUnit::Inch, Rational { n: p.dpi, d: 1 });
+        image.encoder().write_tag(Tag::Orientation, p.orientation).unwrap();
+        image.encoder().write_tag(Tag::NewSubfileType, p.subfile).unwrap();
+        image.write_data(&vec![p.grey; (p.size.0 * p.size.1 * 3) as usize]).unwrap();
+    }
+    out.into_inner()
+}
+
+/// Where the directories of the TIFF `bytes` are.
+fn directories(bytes: &[u8]) -> Vec<usize> {
+    let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes)).unwrap();
+    let mut out = vec![d.ifd_pointer().unwrap().0 as usize];
+    while d.more_images() {
+        d.next_image().unwrap();
+        out.push(d.ifd_pointer().unwrap().0 as usize);
+    }
+    out
+}
+
+/// A folder with `files`, gone at the end; the store of the grid on it.
+struct Folder {
+    dir: PathBuf,
+    store: Store,
+    rt: tokio::runtime::Runtime,
+    names: Vec<String>,
+}
+
+impl Folder {
+    fn new(name: &str, files: &[(&str, Vec<u8>)]) -> Folder {
+        let dir = std::env::temp_dir().join(format!("eyecansee-print-tiff-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        Folder { dir, store, rt, names: files.iter().map(|f| f.0.to_string()).collect() }
+    }
+
+    /// The files chosen in the grid, in their order, counted.
+    fn counted(&self) -> Job {
+        let job = Job::new(self.names.clone(), Turn::default(), None, 0, 0);
+        count(self.rt.handle(), &self.store, job, &vec![None; self.names.len()]).counted()
+    }
+
+    /// The sheets of `job`, one after the other, as `each` sees them.
+    fn print<T>(&self, job: &Job, each: impl Fn(Option<Picture>) -> T) -> Vec<T> {
+        let listed = vec![None; self.names.len()];
+        let mut open = None;
+        (0..job.parts.len()).map(|i| each(sheet(self.rt.handle(), &self.store, job, &listed, i, &mut open))).collect()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The grey of a sheet, `None` for one not read.
+fn grey(p: Option<Picture>) -> Option<u8> {
+    p.map(|p| p.pixels.get_pixel(0, 0)[0])
+}
+
+fn jpeg() -> Vec<u8> {
+    let mut v = Vec::new();
+    image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(16, 16, image::Luma([200]))).to_rgb8().write_to(&mut Cursor::new(&mut v), image::ImageFormat::Jpeg).unwrap();
+    v
+}
+
+/// Every page of a TIFF is a sheet, each with its own size, density and orientation.
+#[test]
+fn print_every_page_of_a_tiff_as_it_is() {
+    let pages = [page(10), Page { orientation: 6, ..page(60) }, Page { dpi: 300, ..page(110) }, Page { size: (80, 30), ..page(160) }, page(210)];
+    let f = Folder::new("pages", &[("scan.tif", tiff(&pages))]);
+    let job = f.counted();
+    assert_eq!(job.parts, (0..5).map(|p| Part::Page(0, p)).collect::<Vec<_>>());
+    let got = f.print(&job, |p| p.map(|p| (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32, p.scaling)));
+    let want = [(10, (40, 60), 150), (60, (60, 40), 150), (110, (40, 60), 300), (160, (80, 30), 150), (210, (40, 60), 150)];
+    assert_eq!(got, want.map(|(g, s, d)| Some((g, s, d, PrintScaling::Shrink))));
+}
+
+/// Photos and TIFFs chosen together print in the grid's order; a TIFF of one page is one sheet.
+#[test]
+fn print_photos_and_tiffs_in_the_order_of_the_grid() {
+    let f = Folder::new("order", &[("a.jpg", jpeg()), ("b.tif", tiff(&[page(10), page(60)])), ("c.tiff", tiff(&[page(110)])), ("d.jpg", jpeg()), ("e.tif", tiff(&[page(160), page(210)]))]);
+    let job = f.counted();
+    assert_eq!(job.parts, [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Image(2), Part::Image(3), Part::Page(4, 0), Part::Page(4, 1)]);
+    assert_eq!(f.print(&job, grey), [200, 10, 60, 110, 200, 160, 210].map(Some));
+}
+
+/// A TIFF of several pages under another name prints them all (#440).
+#[test]
+fn print_the_pages_of_a_tiff_called_otherwise() {
+    let pages = tiff(&[page(10), page(60), page(110)]);
+    let f = Folder::new("names", &[("a.jpg", pages.clone()), ("b.png", pages.clone()), ("c.bmp", pages)]);
+    let job = f.counted();
+    assert_eq!(job.parts.len(), 9);
+    assert_eq!(f.print(&job, grey), [10, 60, 110, 10, 60, 110, 10, 60, 110].map(Some));
+}
+
+/// A page that cannot be read leaves the others: its sheet counts among those not read.
+#[test]
+fn print_the_other_pages_of_a_tiff_with_a_broken_one() {
+    let mut bytes = tiff(&[page(10), page(60), page(110)]);
+    // The second page with no width: the tag 256 of its directory under a number of no meaning.
+    let at = directories(&bytes)[1];
+    let entries = usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let width = (0..entries).map(|n| at + 2 + n * 12).find(|e| bytes[*e..*e + 2] == 256u16.to_le_bytes()).unwrap();
+    bytes[width..width + 2].copy_from_slice(&65000u16.to_le_bytes());
+    let f = Folder::new("broken", &[("scan.tif", bytes)]);
+    let job = f.counted();
+    assert_eq!(job.parts.len(), 3);
+    assert_eq!(f.print(&job, grey), [Some(10), None, Some(110)]);
+}
+
+/// A file cut short (a download stopped): the pages that are there print, and one sheet not read
+/// says that something is missing.
+#[test]
+fn print_the_pages_there_of_a_tiff_cut_short() {
+    let mut bytes = tiff(&[page(10), page(60), page(110), page(160)]);
+    bytes.truncate(directories(&bytes)[2]);
+    let f = Folder::new("cut", &[("scan.tif", bytes)]);
+    let job = f.counted();
+    assert_eq!(job.parts, [Part::Page(0, 0), Part::Page(0, 1), Part::Unreadable(0)]);
+    assert_eq!(f.print(&job, grey), [Some(10), Some(60), None]);
+}
+
+/// The small copies and the masks some programs keep in directories of their own are not pages
+/// (NewSubfileType); a RAW photo, a TIFF inside, is one sheet whatever it holds, an animation its
+/// first frame.
+#[test]
+fn print_small_copies_masks_and_raw_photos_make_no_pages() {
+    let reduced = Page { subfile: 1, ..page(60) };
+    let mask = Page { subfile: 4, ..page(110) };
+    let files = [("one.tif", tiff(&[page(10), reduced, mask])), ("two.tif", tiff(&[page(10), reduced, page(160), mask])), ("all.tif", tiff(&[reduced, reduced])), ("raw.dng", tiff(&[page(10), page(60)]))];
+    let f = Folder::new("small", &files);
+    assert_eq!(f.counted().parts, [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Image(2), Part::Image(3)]);
+    let job = f.counted();
+    assert_eq!(f.print(&job, grey)[..4], [10, 10, 160, 60].map(Some));
+}
+
+/// A scan too long for the viewer, which keeps its pages in memory (`frames::MAX_BYTES`), prints
+/// whole: one page at a time.
+#[test]
+fn print_a_tiff_too_large_for_the_viewer() {
+    let big = Page { size: (2480, 3508), dpi: 300, ..page(10) };
+    let bytes = tiff(&[10, 40, 70, 100, 130, 160, 190, 220].map(|grey| Page { grey, ..big }));
+    assert!(matches!(crate::frames::read(&bytes, "scan.tif"), Some(crate::frames::Sequence::PagesTooLarge)));
+    let f = Folder::new("large", &[("scan.tif", bytes)]);
+    let job = f.counted();
+    assert_eq!(job.parts.len(), 8);
+    assert_eq!(f.print(&job, grey), [10, 40, 70, 100, 130, 160, 190, 220].map(Some));
+}
+
+/// On a phone or a server a photo is told by its first bytes, not read; a TIFF is read once, also
+/// under another name, and its pages print as from this computer.
+#[test]
+fn print_the_pages_of_a_tiff_of_a_server() {
+    let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (photo, pages) = (jpeg(), tiff(&[page(10), page(60), page(110)]));
+    let files = [("a.jpg", &photo), ("b.tif", &pages), ("c.jpg", &pages), ("d.jpg", &photo)];
+    for (name, bytes) in files {
+        rt.block_on(dal.write(name, bytes.clone())).unwrap();
+    }
+    let store = Store::Dal(dal);
+    let listed: Vec<_> = files.iter().map(|(name, bytes)| Some(File { path: name.to_string(), size: bytes.len() as u64, modified: "1".into() })).collect();
+    let job = Job::new(files.map(|f| f.0.to_string()).to_vec(), Turn::default(), None, 0, 0);
+    let read = || crate::source::BYTES_READ.with(std::cell::Cell::get) as usize;
+    let before = read();
+    let job = count(rt.handle(), &store, job, &listed).counted();
+    let counting = read() - before;
+    assert_eq!(counting, 4 * 4 + 2 * pages.len(), "more read than the first bytes and the TIFFs");
+    assert_eq!(job.parts.len(), 8);
+    let mut open = None;
+    let got: Vec<_> = (0..8).map(|i| grey(sheet(rt.handle(), &store, &job, &listed, i, &mut open))).collect();
+    assert_eq!(got, [200, 10, 60, 110, 10, 60, 110, 200].map(Some));
+    // The TIFFs from their copies on this computer (`open_copy`).
+    assert_eq!(read() - before - counting, 2 * photo.len(), "a TIFF read again");
+}
+
+/// From the viewer, the page shown alone: nothing counted.
+#[test]
+fn print_from_the_viewer_the_page_shown_alone() {
+    let f = Folder::new("viewer", &[("scan.tif", tiff(&[page(10), page(60)]))]);
+    let shown = Arc::new(ColorImage::filled([40, 60], egui::Color32::from_gray(60)));
+    for (frame, want) in [(Some(shown), 60), (None, 10)] {
+        let job = Job::shown(f.names[0].clone(), Turn::default(), frame);
+        assert!(!job.to_read());
+        let job = job.counted();
+        assert_eq!(job.parts, [Part::Image(0)]);
+        assert_eq!(f.print(&job, grey), [Some(want)]);
+    }
+}
+
+/// The whole way in the app: TIFFs chosen in the grid are counted before the print window, and
+/// their sheets, not the files, bring the question of many.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_many_pages_of_a_tiff_ask_first() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("print::app::tiff_tests::print_many_pages_of_a_tiff_ask_first") {
+        return;
+    }
+    let dir = folder("print-tiff-many", &[]);
+    std::fs::write(dir.join("scan.tif"), tiff(&[page(10); 25])).unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 1, "the file listed");
+    h.app.select_all();
+    // Never the system's print window in a test: only once the sheets are counted.
+    assert!(h.app.print_job().unwrap().to_read(), "the pages not counted");
+    let ctx = h.ctx.clone();
+    h.app.ask_print(&ctx);
+    h.until(|a| a.print.asking.is_some(), "the question");
+    assert_eq!(h.app.print.asking.as_ref().map(|j| j.parts.len()), Some(25));
+}

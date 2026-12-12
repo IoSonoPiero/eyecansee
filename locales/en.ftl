@@ -2356,8 +2356,8 @@ dup-none = No duplicates in this folder.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
-menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
-menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or PDF page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
+menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
+menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -3053,8 +3053,8 @@ print-skipped-denied = { $n ->
     [one] 1 PDF document left out: its author does not allow printing it. To change this: Tools > Options… > PDF.
    *[other] { $n } PDF documents left out: their authors do not allow printing them. To change this: Tools > Options… > PDF.
 }
-print-many-confirm = Print { $n } sheets? Each image goes on a sheet of its own.
-print-many-confirm-pdf = Print { $n } sheets? Each image or PDF page goes on a sheet of its own.
+print-many-confirm = Print { $n } sheets? Each image or page goes on a sheet of its own.
+print-many-confirm-pdf = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.
 status-print-counting = Preparing to print…
 status-preparing-print = { $n ->
@@ -3067,10 +3067,10 @@ status-printed = { $n ->
 }
 print-failed = Cannot print: { $detail }
 print-unreadable = { $n ->
-    [one] 1 image could not be read and was not printed.
-   *[other] { $n } images could not be read and were not printed.
+    [one] 1 image or page could not be read and was not printed.
+   *[other] { $n } images or pages could not be read and were not printed.
 }
 print-unreadable-pdf = { $n ->
-    [one] 1 image or PDF page could not be read and was not printed.
-   *[other] { $n } images or PDF pages could not be read and were not printed.
+    [one] 1 image or page could not be read and was not printed.
+   *[other] { $n } images or pages could not be read and were not printed.
 }
