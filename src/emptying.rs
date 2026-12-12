@@ -36,6 +36,22 @@ impl App {
         self.remove_items(&gone);
     }
 
+    /// Whether the open folder is the trash being emptied, or in it: no thumbnail is asked for
+    /// there, those queued dropped. A file deleted before its thumbnail's turn made a phone list its
+    /// folders between the deletions (`Phone::read_with`).
+    pub(crate) fn no_thumbs_emptying(&mut self) -> bool {
+        let d = &self.deleting;
+        let here = d.left > 0 && d.emptying.trash.as_ref().is_some_and(|t| self.dir.starts_with(t.as_str()));
+        // The queue made again once it is over; a new generation has an empty one already.
+        if here
+            && self.thumb_queue_key.take().is_some()
+            && let (Some(loader), Some(Ok(l))) = (&self.loader, self.listings.get(&self.dir))
+        {
+            loader.set_thumb_queue(self.generation, Vec::new(), || l.files.clone());
+        }
+        here
+    }
+
     /// An error stopped the emptying of `trash`: with the window on it, it is read again in place
     /// of its folder, to show what is left.
     pub(crate) fn read_trash_left(&mut self, trash: &str) {

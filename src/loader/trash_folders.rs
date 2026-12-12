@@ -1005,6 +1005,32 @@ mod tests {
         assert_eq!((h.app.dir.clone(), h.app.error.clone()), (source::parent(&trash), None));
     }
 
+    /// #437: while the trash open is emptied no thumbnail is asked for: one whose file went
+    /// meanwhile made a phone list its folders between the deletions. Stopped, those of the files
+    /// left come.
+    #[cfg(unix)]
+    #[test]
+    fn emptying_the_trash_open_asks_no_thumbnails() {
+        if own_folder("loader::trash_folders::tests::emptying_the_trash_open_asks_no_thumbnails") {
+            return;
+        }
+        let (mut h, dir, _) = window_in_trash("trash-thumbs", &[], 3);
+        let run = h.app.loader.as_ref().unwrap().restoring.clone();
+        let held = run.clone().blocking_lock_owned();
+        let mut e = Emptying::start(&mut h);
+        // As if they had not come yet.
+        h.app.drop_images();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        e.pump(&mut h, Vec::new(), false, |_, _| ());
+        assert!(h.app.deleting.left > 0 && h.app.thumbs.is_empty(), "{} thumbnails made during the deletion", h.app.thumbs.len());
+        let held = step_until(&run, held, || android_left(&dir).len() < 3);
+        let Some(msgs) = refused(&mut e, &dir, held) else { return };
+        e.pump(&mut h, msgs, false, |_, _| ());
+        assert_eq!((h.app.files().len(), h.app.thumbs.len()), (2, 2), "the thumbnails of the files left");
+    }
+
     /// #437: the phone unplugged while its trash is emptied, or after an error with the trash not
     /// read again: the home folder opens, and the bar says both. After a trash read again, or with
     /// nothing emptied, only the place out of reach, as always.
