@@ -53,7 +53,7 @@ pub(crate) struct Open {
     /// Esc, and leaving from another page, leave the PDFs as they are.
     pdf_done: bool,
     /// The page whose main button was given the keyboard (#311): a page shown anew gives it again.
-    pub(crate) shown: Option<usize>,
+    pub(crate) shown: Option<(usize, Press)>,
     /// Next was pressed on a page waiting for its answer: the page says to give one (D9).
     reminded: bool,
     /// Download, or Download and close, was pressed: the button that closes is Done from then on
@@ -136,7 +136,7 @@ impl App {
     /// At the start, before the tip of the day: true when the window opens (then no tip today).
     /// With an address the window of who updates waits for the grid (`first_start_later`).
     pub(crate) fn first_start_at_start(&mut self, opened_with_address: bool) -> bool {
-        self.first_start_wait = if opened_with_address { crate::first_start::Later::at_start(&self.settings) } else { Default::default() };
+        self.first_start_after.grid = if opened_with_address { crate::first_start::Later::at_start(&self.settings) } else { Default::default() };
         let addons = crate::component::addons();
         let kinds: Vec<_> = addons.iter().map(|a| a.component.kind).collect();
         let updates = crate::component::updates(&addons);
@@ -157,13 +157,13 @@ impl App {
     /// the first time the grid is in front with nothing over it (`first_start::Later`), as at a
     /// normal start. The grid seen while the file to open is on its way does not count.
     pub(crate) fn first_start_later(&mut self, ctx: &egui::Context) {
-        if self.first_start_wait == crate::first_start::Later::No {
+        if self.first_start_after.grid == crate::first_start::Later::No {
             return;
         }
         let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.dup_page_shown();
         let grid = !covered && !self.opening() && self.start.is_none();
         let busy = self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some();
-        if !self.first_start_wait.due(grid, !busy && !egui::Popup::is_any_open(ctx)) {
+        if !self.first_start_after.grid.due(grid, !busy && !egui::Popup::is_any_open(ctx)) {
             return;
         }
         log!("first start: the grid after a start with an address");

@@ -88,14 +88,14 @@ fn esc_and_skip_leave_the_pdfs() {
     tick_the_box(&mut h);
     h.key(egui::Key::Escape);
     h.frame(Vec::new());
-    assert!(h.app.first_start.is_none() && !list.exists() && !h.app.pdf_default_later, "Esc");
+    assert!(h.app.first_start.is_none() && !list.exists() && !h.app.first_start_after.pdfs, "Esc");
     at_the_box(&mut h, Have::Downloaded);
     tick_the_box(&mut h);
     // On the page before, Skip: the way out is not Done.
     h.app.first_start_turn(-1);
     h.app.first_start_leave(How::Other);
     h.frame(Vec::new());
-    assert!(h.app.first_start.is_none() && !list.exists() && !h.app.pdf_default_later, "Skip");
+    assert!(h.app.first_start.is_none() && !list.exists() && !h.app.first_start_after.pdfs, "Skip");
 }
 
 /// Done with the engine downloading: nothing is written until it is here, then EyeCanSee opens
@@ -115,12 +115,12 @@ fn the_engine_arrives_after_the_window_is_closed() {
     for _ in 0..3 {
         h.frame(Vec::new());
     }
-    assert!(!list.exists() && h.app.pdf_default_later, "waits for the engine");
+    assert!(!list.exists() && h.app.first_start_after.pdfs, "waits for the engine");
     assert!(!serde_json::to_string(&h.app.settings).unwrap().contains("pdf_default"), "in memory only: closing EyeCanSee halfway leaves it undone");
     crate::component::pretend_installed(&crate::component::PDF.unwrap());
     *download.result.lock().unwrap() = Some(Ok(()));
     h.frame(Vec::new());
-    assert!(is_default() && !h.app.pdf_default_later);
+    assert!(is_default() && !h.app.first_start_after.pdfs);
 }
 
 /// Done with the engine downloading, which then fails (or is cancelled): the PDFs stay as they
@@ -138,7 +138,7 @@ fn a_failed_download_changes_nothing() {
     done(&mut h);
     *download.result.lock().unwrap() = Some(Err("made up".into()));
     h.frame(Vec::new());
-    assert!(!list.exists() && !h.app.pdf_default_later, "failed: dropped");
+    assert!(!list.exists() && !h.app.first_start_after.pdfs, "failed: dropped");
     crate::component::pretend_installed(&crate::component::PDF.unwrap());
     h.app.downloads = Downloads::default();
     h.frame(Vec::new());
@@ -167,7 +167,7 @@ fn the_question_from_the_page_of_the_box() {
     h.key_with(egui::Key::Tab, egui::Modifiers::SHIFT);
     h.key(egui::Key::Enter);
     h.frame(Vec::new());
-    assert!(h.app.first_start.is_none() && !list.exists() && !h.app.pdf_default_later, "Close without downloading");
+    assert!(h.app.first_start.is_none() && !list.exists() && !h.app.first_start_after.pdfs, "Close without downloading");
     ask(&mut h);
     // As Download and close answers, without the network: the download is the test's.
     let download = std::sync::Arc::new(crate::component::Download::default());
@@ -294,7 +294,7 @@ fn started_with_a_photo_the_window_waits_for_the_grid() {
     // The photo of a slow place, still on its way: the grid meanwhile does not count.
     h.app.viewing = None;
     h.app.start = Some("made up".into());
-    h.app.first_start_wait = crate::first_start::Later::Waiting { away: true };
+    h.app.first_start_after.grid = crate::first_start::Later::Waiting { away: true };
     quiet(&mut h, "the photo on its way");
     h.app.start = None;
     h.app.viewing = Some(0);
@@ -341,4 +341,41 @@ fn closed_from_the_photo_it_comes_the_next_time() {
         first.frame(Vec::new());
     }
     assert!(first.app.viewing.is_none() && first.app.first_start.is_none() && !first.app.settings.welcome_seen);
+}
+
+/// A card ticked with the mouse puts one more button in the row, Next: the keyboard goes to
+/// Download, the main one, not to the button now in the place of the one that had it (Back). A
+/// card ticked with the keys keeps it.
+#[test]
+fn a_tick_gives_the_keyboard_to_download() {
+    if own_folder("first_start_ui::pdf_tests::a_tick_gives_the_keyboard_to_download") {
+        return;
+    }
+    let mut h = Harness::new(&folder("pdf-tick", &["a.png"]));
+    h.app.i18n = crate::i18n::I18n::new("en");
+    h.keep_painted = true;
+    h.frame(Vec::new());
+    let rows: Vec<_> = crate::component::addons().into_iter().filter(|a| a.component.kind == KIND).map(|a| (a, Have::Missing, false)).collect();
+    h.app.first_start = Some(at_page(pages(&[Page::Welcome, Page::Addons, Page::PdfDefault], &rows), 1, rows));
+    // The window opens centred on the size it had the frame before.
+    let settle = |h: &mut Harness| (0..3).for_each(|_| h.frame(Vec::new()));
+    let at = |h: &Harness, text: &str| h.painted.iter().find(|p| p.0.starts_with(text)).unwrap_or_else(|| panic!("{text} not shown")).1.center();
+    let with_the_keyboard = |h: &Harness| h.ctx.memory(egui::Memory::focused).and_then(|id| h.ctx.read_response(id)).expect("something has the keyboard").rect;
+    let ticked = |h: &Harness| h.app.first_start.as_ref().unwrap().rows[0].2;
+    settle(&mut h);
+    assert!(with_the_keyboard(&h).contains(at(&h, "Skip")));
+    for (on, button) in [(true, "Download"), (false, "Skip")] {
+        let card = at(&h, "Shows the pages");
+        h.click(card);
+        settle(&mut h);
+        assert_eq!(ticked(&h), on);
+        assert!(with_the_keyboard(&h).contains(at(&h, button)), "{button}, ticked: {on}");
+    }
+    h.key(egui::Key::Tab);
+    settle(&mut h);
+    let card = with_the_keyboard(&h);
+    assert!(card.contains(at(&h, "Shows the pages")), "Tab from the last button goes round to the card");
+    h.key(egui::Key::Space);
+    settle(&mut h);
+    assert!(ticked(&h) && with_the_keyboard(&h) == card, "ticked with the keys: the card keeps the keyboard");
 }

@@ -453,7 +453,7 @@ impl crate::App {
     /// The box of Options, or the choice of the first-start window once it counts: written at
     /// once, a failure in a message.
     pub(crate) fn pdf_default_set(&mut self, on: bool) {
-        self.pdf_default_later = false;
+        self.first_start_after.pdfs = false;
         let done = here().map_or_else(|| Err("no desktop file starts this copy".to_string()), |h| h.set(on));
         forget();
         log!("pdf default: {on}: {done:?}");
@@ -469,7 +469,7 @@ impl crate::App {
     /// the engine here; with its download under way it waits for it, in memory only, so that
     /// closing EyeCanSee halfway leaves it undone.
     pub(crate) fn pdf_default_chosen(&mut self) {
-        self.pdf_default_later = true;
+        self.first_start_after.pdfs = true;
         self.pdf_default_waiting();
     }
 
@@ -477,7 +477,7 @@ impl crate::App {
     /// its download failed.
     pub(crate) fn pdf_default_waiting(&mut self) {
         use crate::first_start::{Download, PdfChoice, pdf_choice};
-        if !self.pdf_default_later {
+        if !self.first_start_after.pdfs {
             return;
         }
         let Some(c) = crate::component::PDF else { return };
@@ -488,7 +488,7 @@ impl crate::App {
             PdfChoice::Wait => {}
             PdfChoice::Drop => {
                 log!("pdf default: the engine did not arrive, nothing changed");
-                self.pdf_default_later = false;
+                self.first_start_after.pdfs = false;
             }
         }
     }

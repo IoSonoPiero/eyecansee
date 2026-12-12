@@ -647,10 +647,8 @@ struct App {
     tip: Option<tips::Open>,
     /// The first-start window (#212), while open.
     first_start: Option<first_start_ui::Open>,
-    /// Started with an address: the window of who updates waits for the grid.
-    first_start_wait: first_start::Later,
-    /// The PDFs to open with EyeCanSee once the engine under way is here (`pdf_default.rs`).
-    pdf_default_later: bool,
+    /// What waits: that window for the grid, the PDFs for their engine (`pdf_default.rs`).
+    first_start_after: first_start::Waits,
     about: bool,
     /// App icon for the About window, made the first time it opens.
     about_icon: Option<TextureHandle>,

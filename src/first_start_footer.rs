@@ -93,15 +93,18 @@ pub(crate) fn footer(ui: &mut egui::Ui, open: &mut Open, (pages, ready): (&[Page
         let seen: Vec<egui::Rect> = drawn.iter().map(|b| probe.add(make(&probe, b)).rect).collect();
         let width = seen.last().zip(seen.first()).map_or(0.0, |(last, first)| last.right() - first.left());
         ui.add_space((ui.available_width() - width).max(0.0));
-        let rows: Vec<egui::Response> = drawn.iter().map(|b| ui.add_enabled(b.enabled, make(ui, b))).collect();
-        // A page shown anew: the button of the page before had the keyboard, its main one takes it.
-        if open.shown != Some(open.page) {
-            open.shown = Some(open.page);
-            if let Some(focused) = ui.memory(egui::Memory::focused) {
+        let rows: Vec<egui::Response> = drawn.iter().map(|b| ui.push_id(b.text, |ui| ui.add_enabled(b.enabled, make(ui, b))).inner).collect();
+        let main = drawn.iter().position(|b| b.main).unwrap_or(0);
+        // A page shown anew: the button of the page before had the keyboard, its main one takes
+        // it; so does a main button that changed (a card ticked), but not from the card itself.
+        let now = (open.page, drawn[main].press);
+        if open.shown != Some(now) {
+            let anew = open.shown.is_none_or(|(page, _)| page != open.page);
+            open.shown = Some(now);
+            if let Some(focused) = ui.memory(egui::Memory::focused).filter(|f| anew || rows.iter().any(|r| r.id == *f)) {
                 ui.memory_mut(|m| m.surrender_focus(focused));
             }
         }
-        let main = drawn.iter().position(|b| b.main).unwrap_or(0);
         press = crate::confirm::keys(ui, PAGES_ID, &rows, main).map(|i| drawn[i].press);
     });
     press

@@ -224,6 +224,15 @@ impl Later {
     }
 }
 
+/// What waits in the app (`App::first_start_after`).
+#[derive(Default)]
+pub(crate) struct Waits {
+    /// Started with an address: the window of who updates waits for the grid.
+    pub grid: Later,
+    /// The PDFs to open with EyeCanSee once the engine under way is here.
+    pub pdfs: bool,
+}
+
 /// What follows the box "Open PDF documents with EyeCanSee" ticked and confirmed with Done
 /// (`pdf_default::pdf_default_waiting`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
