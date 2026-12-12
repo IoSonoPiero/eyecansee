@@ -25,6 +25,7 @@ I video li converte FFmpeg.
 - **Codificatore**: prima quelli della scheda video, in verde (NVIDIA, Intel Quick Sync, AMD, VA-API su Linux), poi quello di Windows e quelli del processore. La scheda video è molto più veloce e lascia libero il computer; il processore fa file un po' più piccoli a parità di qualità. Una riga dice a che cosa serve il codificatore scelto.
 - **Qualità**: **Alta**, **Media** (quella predefinita) o **File piccolo**.
 - **Mantieni l'audio** e **Mantieni i metadati (data, posizione, fotocamera)**, tutte e due accese in modo predefinito.
+- Nel file nuovo passano l'immagine e la prima traccia audio. I sottotitoli, le altre tracce audio e le tracce di dati scritte da alcune fotocamere non passano, nemmeno con **Uguale all'originale**. L'originale resta com'è.
 
 Con un codificatore NVIDIA, Intel Quick Sync o VA-API la scheda video, dove può, anche legge, ruota e ridimensiona il video. Se la scheda non sa leggere un video, il video viene riconvertito da solo con il processore.
 
@@ -48,7 +49,7 @@ Serve solo per i video: una foto ha già i suoi metadati dentro il file, quindi 
 
 **Strumenti > Copia senza audio…** e **Strumenti > Salva l'audio in un file…** (anche nel clic destro) aprono una finestra breve sui video scelti. Scegli solo la destinazione, che all'inizio è accanto agli originali, poi fai clic su **Copia** (o **Salva** per l'audio).
 
-- **Copia senza audio** crea un video nuovo, uguale all'originale ma senza audio. L'immagine e le altre tracce (sottotitoli, capitoli) vengono copiate così come sono, con i metadati. Il file nuovo prende un nome non ancora usato, per esempio `video (2).mp4`. Anche l'anteprima che la videocamera salva dentro il video (come fa una dashcam) va nel file nuovo. Se non si riesce a scriverla (per esempio perché il disco è pieno), la copia viene rifatta senza, e il riepilogo alla fine nomina quella copia.
+- **Copia senza audio** crea un video nuovo, uguale all'originale ma senza audio. L'immagine e le altre tracce (sottotitoli, capitoli) vengono copiate così come sono, con i metadati. Il file nuovo prende un nome non ancora usato, per esempio `video (2).mp4`. Anche l'anteprima che la videocamera salva dentro il video (come fa una dashcam) va nel file nuovo. Se non si riesce a scriverla (per esempio perché il disco è pieno), la copia viene rifatta senza, e il riepilogo alla fine nomina quella copia. Alcune fotocamere scrivono nei video MP4 e MOV anche dati loro, in tracce a parte: quelle che FFmpeg non conosce non passano nella copia, o lì non si possono più leggere. L'originale resta com'è.
 - **Salva l'audio in un file** scrive ogni traccia audio in un file suo, copiata così com'è: AAC come `.m4a`, Opus come `.opus`, MP3 come `.mp3`, FLAC come `.flac`, Vorbis come `.ogg`, AC-3 come `.ac3`, E-AC-3 come `.eac3`, AMR come `.amr`, l'audio non compresso per lo più come `.wav`, i formati più rari come `.mka`. Un video con due tracce dà `video.m4a` e `video-2.m4a`. Per un altro formato (per esempio MP3 da AAC) usa Converti… sul file nuovo (vedi sotto).
 
 Un video senza audio resta fuori e alla fine viene elencato.

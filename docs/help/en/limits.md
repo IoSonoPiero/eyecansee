@@ -20,6 +20,10 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - Sony DSC-F828 files (SRF) open with a strong cyan cast: the camera has a four-colour sensor.
 - **Copying an image to the clipboard**: in an X11 session an image larger than about 16 MB (as PNG) cannot go on the clipboard, and EyeCanSee says so; save it with **Save as…** and open the file in the other program. On Wayland and on Windows there is no such limit. On Linux the image stays on the clipboard after EyeCanSee is closed only if the desktop keeps a copy of it (GNOME does). On Wayland the image goes on the clipboard only while the EyeCanSee window is in front. Wait for **Image copied** in the status bar before switching to the other program: if you switch earlier, you paste there what was already on the clipboard, and the image arrives only when you come back to EyeCanSee, in place of anything you copied in the meantime.
 
+## Videos
+
+- **Copy without audio** and **Convert…** do not bring every track of the video into the new file: what is left out is written in [Converting videos](convert-video.md).
+
 ## Browsing
 
 - Hidden files and folders (whose name starts with a dot, or on Windows with the "hidden" attribute) are not shown. A hidden folder you open yourself (from the address bar, for example) appears in the folder tree while you are inside it.

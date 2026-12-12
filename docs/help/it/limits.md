@@ -20,6 +20,10 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - I file della Sony DSC-F828 (SRF) si aprono con una forte dominante ciano: la fotocamera ha un sensore a quattro colori.
 - **Copiare un'immagine negli appunti**: in una sessione X11 un'immagine più grande di circa 16 MB (come PNG) non può andare negli appunti, ed EyeCanSee lo dice; salvala con **Salva come…** e apri il file nell'altro programma. Su Wayland e su Windows questo limite non c'è. Su Linux l'immagine resta negli appunti dopo la chiusura di EyeCanSee solo se il desktop se ne tiene una copia (GNOME sì). Su Wayland l'immagine va negli appunti solo mentre la finestra di EyeCanSee è in primo piano. Aspetta **Immagine copiata** nella barra di stato prima di passare all'altro programma: se passi prima, lì incolli quello che c'era già negli appunti, e l'immagine arriva solo quando torni su EyeCanSee, al posto di ciò che hai copiato nel frattempo.
 
+## Video
+
+- **Copia senza audio** e **Converti…** non portano nel file nuovo tutte le tracce del video: che cosa resta fuori è scritto in [Convertire i video](convert-video.md).
+
 ## Navigare
 
 - I file e le cartelle nascosti (il cui nome inizia con un punto, o su Windows con l'attributo "nascosto") non vengono mostrati. Una cartella nascosta che apri tu (per esempio dalla barra degli indirizzi) compare nell'albero delle cartelle finché ci sei dentro.
