@@ -630,16 +630,16 @@ status-phone-working = The phone is { $what ->
 status-phone-deaf = The phone is writing **{ $name }**: its folders will open when it is done.
 status-phone-waiting = The phone has not answered for { $s } s ({ $name }): waiting…
 status-phone-waiting-open = The phone has not answered for { $s } s: waiting…
-status-phone-stalled = Windows has not talked to the phone for { $s } s: unplug the cable and plug it in again, or wait
+status-phone-stalled = Windows has not talked to the phone for { $s } s: it usually recovers in 5-6 minutes, or unplug the cable and plug it in again
 phone-stalled =
     { "**" }Windows has lost the connection with the phone.**
 
-    Unplug the cable and plug it in again (then "File transfer"), or wait a few minutes: it recovers by itself.
+    It usually recovers by itself in 5-6 minutes. If you would rather not wait, unplug the cable and plug it in again (then "File transfer").
     The phone and its files are fine.
 phone-stalled-upload =
     { "**" }Windows has lost the connection with the phone.**
 
-    Unplug the cable and plug it in again (then "File transfer"), or wait a few minutes: it recovers by itself.
+    It usually recovers by itself in 5-6 minutes. If you would rather not wait, unplug the cable and plug it in again (then "File transfer").
     The phone and its files are fine.
 
     { "**" }{ $name }** will need copying again.

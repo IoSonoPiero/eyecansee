@@ -628,16 +628,16 @@ status-phone-working = Il telefono sta { $what ->
 status-phone-deaf = Il telefono sta scrivendo **{ $name }**: le sue cartelle si aprono quando ha finito.
 status-phone-waiting = Il telefono non risponde da { $s } s ({ $name }): aspetto…
 status-phone-waiting-open = Il telefono non risponde da { $s } s: aspetto…
-status-phone-stalled = Windows non comunica col telefono da { $s } s: scollega e ricollega il cavo, oppure aspetta
+status-phone-stalled = Windows non comunica col telefono da { $s } s: di solito si riprende in 5-6 minuti, oppure scollega e ricollega il cavo
 phone-stalled =
     { "**" }Windows ha perso il collegamento con il telefono.**
 
-    Scollega e ricollega il cavo (poi "Trasferimento file"), oppure aspetta qualche minuto: si sblocca da solo.
+    Di solito si riprende da solo in 5-6 minuti. Se non vuoi aspettare, scollega e ricollega il cavo (poi "Trasferimento file").
     Telefono e file sono a posto.
 phone-stalled-upload =
     { "**" }Windows ha perso il collegamento con il telefono.**
 
-    Scollega e ricollega il cavo (poi "Trasferimento file"), oppure aspetta qualche minuto: si sblocca da solo.
+    Di solito si riprende da solo in 5-6 minuti. Se non vuoi aspettare, scollega e ricollega il cavo (poi "Trasferimento file").
     Telefono e file sono a posto.
 
     { "**" }{ $name }** andrà ricopiato.
