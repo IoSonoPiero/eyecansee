@@ -678,7 +678,7 @@ opt-wheel = Rotellina del mouse nel visore:
 opt-wheel-zoom = Ingrandisce e rimpicciolisce
 opt-wheel-next = Mostra l'immagine successiva o precedente
 opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
-# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9): bozza per Piero.
+# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9).
 opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
@@ -1439,7 +1439,7 @@ addon-cad = Motore CAD
 addon-cad-about = Apre i modelli 3D dei programmi CAD (STEP, IGES, BREP).
 addon-magick = Formati aggiuntivi
 addon-magick-about = Apre formati meno comuni, come PSB (Photoshop) e XCF (GIMP).
-# PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
+# PDF engine (#396, feature `pdf`).
 addon-pdf = Motore PDF
 addon-pdf-about = Mostra le pagine dei documenti PDF.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
@@ -2859,7 +2859,7 @@ tip-slideshow-text =
     { "**" }Spazio** mette in pausa, le frecce passano alla foto successiva o alla precedente, **Esc** chiude il carosello. Il tempo e il passaggio tra le immagini si scelgono in **Strumenti > Opzioni… > Carosello**.
 tip-addons-title = Componenti aggiuntivi
 tip-addons-text =
-    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD e, su Windows, i formati aggiuntivi.
+    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD, il motore PDF e, su Windows, i formati aggiuntivi.
 
     Ognuna dice a cosa serve, quanto pesa e se è già su questo computer; **Scarica** o **Aggiorna** la prende.
 pano-flat = Foto piatta
@@ -2999,7 +2999,12 @@ tip-copy-image-text =
     Nel visore **Ctrl + C** mette l'immagine negli appunti, alla sua dimensione piena e ruotata come la vedi: incollala con **Ctrl + V** in un programma di grafica, in un documento o in una chat.
     - Su un video copia il fotogramma mostrato; su un modello 3D o un disegno, l'immagine che farebbe **Salva come…**.
     - Per copiare il file stesso, da incollare in una cartella: **Modifica > Copia il file**.
-# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
+tip-pdf-title = Documenti PDF
+tip-pdf-text =
+    I documenti PDF compaiono nella griglia con la loro prima pagina e si aprono nel visore con le pagine una sotto l'altra.
+
+    La **rotellina** scorre le pagine, **Pag↓** e **Pag↑** vanno all'inizio della pagina successiva e della precedente; **Ctrl** e la rotellina ingrandiscono. Li mostra il motore PDF, da scaricare una volta sola da **Strumenti > Opzioni… > Componenti aggiuntivi**.
+# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
 pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
 pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.

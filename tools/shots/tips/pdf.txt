@@ -1,0 +1,10 @@
+# Tip "PDF documents": the brochure in the viewer, its pages one under the other with the strip of
+# the thumbnails; only the pages, no words. Needs the PDF engine (see tools/shots.sh).
+open /home/demo/Documents
+width 640
+2 open Brochure.pdf
+3.5 key Minus
+4 key Minus
+5 key PageDown
+7 shot pdf 0 62 1200 675
+7.5 end

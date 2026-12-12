@@ -1,6 +1,6 @@
 # Per cominciare
 
-EyeCanSee mostra le foto, i video, i modelli 3D e i disegni CAD di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo sulle cartelle di questo computer, sui dischi e sulle chiavette, sui telefoni Android e sui server (FTP e SFTP).
+EyeCanSee mostra le foto, i video, i modelli 3D, i disegni CAD e i documenti PDF di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo sulle cartelle di questo computer, sui dischi e sulle chiavette, sui telefoni Android e sui server (FTP e SFTP).
 
 ## La finestra
 

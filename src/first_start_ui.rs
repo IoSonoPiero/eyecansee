@@ -931,7 +931,7 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = crate::component::addons_with(Some(crate::component::MAGICK_WINDOWS));
-        // And a fifth, the PDF engine, in the test copy (#396).
+        // And a fifth, the PDF engine (#396).
         assert_eq!(addons.len(), if cfg!(feature = "pdf") { 5 } else { 4 }, "the four add-ons of Windows");
         let (first, last) = (addons[0], addons[addons.len() - 1]);
         let wheel = |dy: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
@@ -947,7 +947,7 @@ mod tests {
             let i18n = &h.app.i18n;
             let (name, line) = (format!("{} {}", i18n.t(first.name), first.component.shown), i18n.t(last.about));
             // Where the list is: the clip of its cards' texts. Any card's: with five cards (the PDF
-            // engine of the test copy, #396) the list keeps the scroll of the language before,
+            // engine, #396) the list keeps the scroll of the language before,
             // which leaves the first card out.
             let names: Vec<String> = addons.iter().map(|a| format!("{} {}", i18n.t(a.name), a.component.shown)).collect();
             let list = h.painted.iter().zip(&h.painted_clip).find(|((t, _), _)| names.contains(t)).map(|(_, c)| *c).expect("no card is drawn");

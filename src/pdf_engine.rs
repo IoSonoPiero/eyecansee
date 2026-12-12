@@ -1,7 +1,7 @@
 //! PDF pages through the PDF engine (#396): a program of ours downloaded as an add-on
 //! (`component::PDF`, `pdf-engine/` in the repository), with PDFium and, for the files PDFium
 //! cannot open, hayro. It runs on its own, so a file that crashes it does not bring EyeCanSee
-//! down. Off in the public packages until it is finished (feature `pdf`).
+//! down. Feature `pdf`, on in every package.
 //!
 //! The engine is started at the first request and kept open while PDFs are asked for: it is
 //! closed after `IDLE` without requests, and started again at the next one if it ended. One

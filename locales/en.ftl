@@ -680,7 +680,7 @@ opt-wheel = Mouse wheel in the viewer:
 opt-wheel-zoom = Zooms in and out
 opt-wheel-next = Shows the next or previous image
 opt-wheel-hint = Holding Ctrl, the wheel always zooms.
-# Under the two choices, with the PDF pages only (PDF35, choice 9): a draft for Piero.
+# Under the two choices, with the PDF pages only (PDF35, choice 9).
 opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
 opt-pdf-print-rule = Respect the PDF's restriction on printing
 opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
@@ -1426,7 +1426,7 @@ addon-cad = CAD engine
 addon-cad-about = Opens 3D models from CAD programs (STEP, IGES, BREP).
 addon-magick = Additional formats
 addon-magick-about = Opens less common formats, such as PSB (Photoshop) and XCF (GIMP).
-# PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
+# PDF engine (#396, feature `pdf`).
 addon-pdf = PDF engine
 addon-pdf-about = Shows the pages of PDF documents.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
@@ -2846,7 +2846,7 @@ tip-slideshow-text =
     { "**" }Space** pauses, the arrows go to the next or the previous one, **Esc** ends the slideshow. The time and the transition between images are in **Tools > Options… > Slideshow**.
 tip-addons-title = Add-ons
 tip-addons-text =
-    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine and, on Windows, the additional formats.
+    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine, the PDF engine and, on Windows, the additional formats.
 
     Each one says what it is for, its size and whether it is already on this computer; **Download** or **Update** gets it.
 pano-flat = Flat photo
@@ -2986,7 +2986,12 @@ tip-copy-image-text =
     In the viewer, **Ctrl + C** puts the image on the clipboard, at its full size and turned as you see it: paste it with **Ctrl + V** into an image editor, a document or a chat.
     - On a video it copies the frame shown; on a 3D model or a drawing, the picture **Save as…** would make.
     - To copy the file itself, to paste it into a folder: **Edit > Copy file**.
-# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
+tip-pdf-title = PDF documents
+tip-pdf-text =
+    PDF documents appear in the grid with their first page and open in the viewer with their pages one under the other.
+
+    The **wheel** scrolls the pages, **Page Down** and **Page Up** go to the start of the next and the previous page; **Ctrl** and the wheel zoom. They are shown by the PDF engine, downloaded once from **Tools > Options… > Add-ons**.
+# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
 pdf-error-read = The PDF cannot be read: { $detail }.
 pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.

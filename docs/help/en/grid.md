@@ -9,6 +9,7 @@ The grid shows what is in the open folder: first the ![..](icon://color-up) **..
 - **Videos**, with a frame of the video and the ![Video](icon://color-video) sign in the corner. See [Playing videos](video.md).
 - **Audio files**, with their cover and the ![Audio](icon://color-audio) sign, or a musical note when they have no cover.
 - **3D models** and **CAD drawings**, with an image of the model or the drawing. See [3D models](model-3d.md) and [CAD drawings](cad.md).
+- **PDF documents**, with their first page, or a padlock when they need a password. See [PDF documents](pdf.md).
 
 Rest the mouse on a file to see its details, in two columns: the full name with its extension (the name under the thumbnail may be cut short), the size, the file date and, once its metadata have been read, the size in pixels. On a folder you see its name.
 
@@ -36,7 +37,7 @@ Folders always come first. They are sorted by name, or by date when you choose *
 **View > Show** (also in the right-click menu on an empty space in the grid) chooses what the grid shows:
 
 - **Images, videos and audio** (the default): everything.
-- **Images only**: photos, 3D models and CAD drawings, without videos and audio.
+- **Images only**: photos, 3D models, CAD drawings and PDF documents, without videos and audio.
 - **Videos only** or **Audio only**.
 
 The choice stays for every folder until you change it. The status bar counts images, videos and audio files separately.

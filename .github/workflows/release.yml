@@ -73,7 +73,7 @@ jobs:
       # Rust, NASM, libheif and ImageMagick: the same as ci.yml.
       - uses: ./.github/actions/windows-deps
       - name: Build
-        run: cargo build --profile dist --locked --no-default-features --features heif,magick
+        run: cargo build --profile dist --locked --no-default-features --features heif,magick,pdf,print
       - name: Zip
         run: |
           New-Item -ItemType Directory pkg | Out-Null

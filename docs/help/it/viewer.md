@@ -87,5 +87,6 @@ Un video a schermo intero riempie lo schermo: la sua barra compare sopra la part
 - Ruotare e riflettere la foto: vedi [Ruotare e riflettere](rotate.md).
 - Disegnarci sopra, ritagliarla, nasconderne delle parti: vedi [Modificare un'immagine](editor.md) (**Ctrl + E**).
 - Salvarne una copia in un altro formato: vedi [Salva come](save-as.md) (**Ctrl + Maiusc + S**).
+- Stamparla: vedi [Stampare](print.md) (**Ctrl + P**).
 - **F2** rinomina la foto e **Canc** la elimina, come nella griglia; dopo l'eliminazione compare la foto successiva.
 - Il clic destro sulla foto apre un menu con queste azioni e altre.

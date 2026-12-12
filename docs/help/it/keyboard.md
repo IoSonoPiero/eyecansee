@@ -76,6 +76,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)) |
 | **Ctrl + B** | Converti… (vedi [Convertire e ridimensionare le immagini](convert.md)) |
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
+| **Ctrl + P** | Stampa le immagini e i documenti PDF selezionati (vedi [Stampare](print.md)) |
 | **Maiusc + F5** | Rifà tutte le miniature della cartella |
 
 Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** seleziona dall'ultimo elemento cliccato fino a questo, trascinando dallo spazio vuoto della griglia si disegna un rettangolo che seleziona ciò che tocca (con Ctrl si aggiunge alla selezione), e trascinando miniature su una cartella le si sposta sullo stesso dispositivo e le si copia su un altro (premuti quando si lascia, **Ctrl** copia e **Maiusc** sposta; **Esc** annulla). Vedi [Selezionare i file](selection.md) e [Copiare e spostare](copy-move.md).
@@ -118,6 +119,7 @@ Nel blocco **Rete**: ↓ e ↑ cambiano cartella, **Invio** la apre, **Tab** pas
 | **Ctrl + S** | Salva l'immagine ruotata sopra l'originale |
 | **Ctrl + Maiusc + S** | Salva come (vedi [Salva come](save-as.md)) |
 | **Ctrl + E** | Modifica immagine |
+| **Ctrl + P** | Stampa l'immagine (vedi [Stampare](print.md)) |
 | **Ctrl + C** | Copia l'immagine negli appunti, per incollarla in un altro programma (un editor, una chat, un documento); su un video il fotogramma. Il file si copia da **Modifica > Copia il file** |
 | **Ctrl + X** | Taglia il file mostrato, per incollarlo in una cartella dalla griglia (nel visore **Ctrl + V** non fa niente) |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
@@ -186,6 +188,29 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 | Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia; mentre misuri chiude un'area, e non fa niente quando non ce n'è una da chiudere |
+
+## Nel visore: documenti PDF
+
+| Tasto | Azione |
+|---|---|
+| Rotellina, Giù, Su | Scorrono le pagine (Giù e Su di poco) |
+| Pag↓, Pag↑ | L'inizio della pagina successiva, della precedente |
+| Inizio, Fine | La prima, l'ultima pagina |
+| **Ctrl** + rotellina, + e − | Ingrandire e rimpicciolire; trascina fuori dal testo per spostare |
+| 0 | Larga come la finestra (al massimo 100%) |
+| 1 | 100%, la misura vera |
+| →, Spazio | File successivo |
+| ←, Backspace | File precedente |
+| **Ctrl + Inizio**, **Ctrl + Fine** | Primo, ultimo file |
+| Trascinare sul testo, doppio clic su una parola | Seleziona il testo |
+| **Ctrl + A** | Seleziona tutto il testo |
+| **Ctrl + C** | Copia il testo selezionato |
+| **Ctrl + F** | Cerca nel documento (Invio e **Maiusc + Invio**: risultato successivo, precedente; Esc chiude la ricerca) |
+| **Ctrl + P** | Stampa (vedi [Stampare](print.md)) |
+| F9 | Mostra o nasconde le miniature delle pagine (PDF di più pagine) |
+| **Ctrl + L** | Riquadro dei livelli (PDF con livelli) |
+| Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
+| Invio | Torna alla griglia |
 
 ## Nel carosello
 

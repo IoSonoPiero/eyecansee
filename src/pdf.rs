@@ -21,7 +21,7 @@ pub(crate) fn pdf_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("pdf"))
 }
 
-fn engine_there() -> bool {
+pub(crate) fn engine_there() -> bool {
     #[cfg(test)]
     if fake::on() {
         return true;

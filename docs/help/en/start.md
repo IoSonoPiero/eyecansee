@@ -1,6 +1,6 @@
 # Getting started
 
-EyeCanSee shows the photos, videos, 3D models and CAD drawings of a folder as thumbnails, and opens them one at a time. It works the same way on the folders of this computer, on disks and USB sticks, on Android phones and on servers (FTP and SFTP).
+EyeCanSee shows the photos, videos, 3D models, CAD drawings and PDF documents of a folder as thumbnails, and opens them one at a time. It works the same way on the folders of this computer, on disks and USB sticks, on Android phones and on servers (FTP and SFTP).
 
 ## The window
 
