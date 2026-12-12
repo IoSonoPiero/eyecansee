@@ -6,4 +6,6 @@ set addons_offered ["libmpv", "ffmpeg", "occt"]
 2 shot update-1-new 310 140 580 520
 2.5 click 600 400
 3.5 shot update-2-ticked 310 140 580 520
-5 end
+4 click 806 507
+5 shot update-3-default-app 310 140 580 520
+5.5 end
