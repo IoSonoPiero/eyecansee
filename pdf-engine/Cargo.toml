@@ -23,6 +23,11 @@ pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdf
 # finds the ligature «ﬁ» (engine 1.2).
 unicode-normalization = "0.1"
 
+# The fence the engine puts around itself (`fence_linux.rs`): the numbers of the system calls and
+# the few calls it makes. Nothing else of Landlock or seccomp is a crate.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+libc = "0.2.191"
+
 [profile.release]
 strip = true
 
