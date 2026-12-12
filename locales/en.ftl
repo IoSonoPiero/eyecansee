@@ -3053,6 +3053,10 @@ print-skipped-denied = { $n ->
     [one] 1 PDF document left out: its author does not allow printing it. To change this: Tools > Options… > PDF.
    *[other] { $n } PDF documents left out: their authors do not allow printing them. To change this: Tools > Options… > PDF.
 }
+print-skipped-locked = { $n ->
+    [one] 1 PDF is protected by a password and was not printed. Open it in the viewer and print it from there.
+   *[other] { $n } PDFs are protected by a password and were not printed. Open them in the viewer and print them from there.
+}
 print-many-confirm = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-many-confirm-pdf = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.

@@ -3066,6 +3066,10 @@ print-skipped-denied = { $n ->
     [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
    *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
 }
+print-skipped-locked = { $n ->
+    [one] 1 PDF è protetto da una password e non è stato stampato. Aprilo nel visore e stampalo da lì.
+   *[other] { $n } PDF sono protetti da una password e non sono stati stampati. Aprili nel visore e stampali da lì.
+}
 print-many-confirm = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
 print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
 print-long-confirm = Stampare { $n } fogli? Con tante pagine la preparazione può essere lenta e usare molta memoria.

@@ -48,6 +48,10 @@ pub(crate) struct Job {
     scaling: PrintScaling,
     /// PDFs left out because their owners forbid printing, once counted.
     denied: usize,
+    /// PDFs left out because they ask a password, once counted.
+    locked: usize,
+    /// From the viewer: what it shows, alone.
+    viewer: bool,
     /// The sheets, in their order, once counted.
     parts: Vec<Part>,
 }
@@ -57,14 +61,14 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, parts: Vec::new() };
+        return Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, locked: 0, viewer: false, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, parts: Vec::new() }
+        Job { paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, locked: 0, viewer: false, parts: Vec::new() }
     }
 
     /// One of the viewer: what it shows alone, no page to look for.
     fn shown(path: String, turn: Turn, frame: Option<Arc<ColorImage>>, page: Option<usize>) -> Job {
-        Job { page, tiffs: Some(Vec::new()), ..Job::new(vec![path], turn, frame, 0, 0) }
+        Job { page, tiffs: Some(Vec::new()), viewer: true, ..Job::new(vec![path], turn, frame, 0, 0) }
     }
 
     /// The pages of the TIFFs, or of a PDF, still to be counted, on a thread (`count`).
@@ -94,6 +98,7 @@ impl Job {
             .collect();
         self.parts = super::sheets::parts(&counted);
         self.denied = counted.iter().filter(|c| **c == Counted::Denied).count();
+        self.locked = counted.iter().filter(|c| **c == Counted::Locked).count();
         self
     }
 }
@@ -107,13 +112,16 @@ pub(crate) struct State {
     /// The files left out of the print under way, the PDFs for want of the engine, and those
     /// whose owners forbid printing.
     left_out: (usize, usize, usize),
+    /// The PDFs left out of it because they ask a password.
+    locked: usize,
 }
 
 impl App {
     /// Why File > Print… is off: neither the viewer nor the grid has an image (or a PDF) to print;
-    /// a PDF in the viewer without the PDF engine, or whose owner forbids printing, says so.
+    /// a PDF in the viewer without the PDF engine, whose owner forbids printing, or whose password
+    /// was not given, says so.
     pub(crate) fn print_off(&self) -> Option<String> {
-        self.print_job().err().map(|id| self.i18n.t(if [text::NO_ENGINE, text::DENIED].contains(&id) { id } else { text::OFF }))
+        self.print_job().err().map(|id| self.i18n.t(if [text::NO_ENGINE, text::DENIED, text::LOCKED].contains(&id) { id } else { text::OFF }))
     }
 
     /// How File > Print… fits what is chosen: `Some(false)` with files that do not print among
@@ -155,6 +163,10 @@ impl App {
         }
         if !engine_there() {
             return Err(text::NO_ENGINE);
+        }
+        let error = self.viewing.and_then(|i| self.full.get(&i)).and_then(|r| r.as_ref().err());
+        if error.is_some_and(|e| crate::pdf_password::locked(e)) {
+            return Err(text::LOCKED);
         }
         let open = self.pdf.docs.get(&path);
         if self.settings.pdf_print_rule && open.is_some_and(|o| !o.doc.print) {
@@ -220,11 +232,19 @@ impl App {
     }
 
     /// The question first above `MANY` sheets, then the print; with only PDFs whose owners forbid
-    /// printing, no print window, said.
+    /// printing or that ask a password, no print window, said.
     fn print_counted(&mut self, ctx: &egui::Context, job: Job) {
-        if job.parts.is_empty() && job.denied > 0 {
-            self.status_note = Some(self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &job.denied.to_string())]));
-            self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        if job.parts.is_empty() && job.denied + job.locked > 0 {
+            let denied = || self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &job.denied.to_string())]);
+            // In the viewer not "open it in the viewer".
+            let note = if job.viewer && job.locked > 0 { Some(self.i18n.t(text::LOCKED)) } else { (job.denied > 0).then(denied) };
+            if note.is_some() {
+                self.status_note = note;
+                self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+            }
+            if !job.viewer {
+                self.error = self.not_printed(0, job.locked).or(self.error.take());
+            }
             return;
         }
         if super::question(job.parts.len()).is_some() {
@@ -267,7 +287,7 @@ impl App {
         let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         self.print.running = true;
-        self.print.left_out = (job.left_out, job.no_engine, job.denied);
+        self.keep_left_out(&job);
         let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
         self.rt.spawn_blocking(move || {
             let name = super::doc_name(&job.paths);
@@ -283,10 +303,24 @@ impl App {
         });
     }
 
+    /// What `job` leaves out, said when its print ends.
+    fn keep_left_out(&mut self, job: &Job) {
+        self.print.left_out = (job.left_out, job.no_engine, job.denied);
+        self.print.locked = job.locked;
+    }
+
     /// The window closed and the pages being made: said until the print ends.
     pub(crate) fn on_print_preparing(&mut self, n: usize) {
         self.status_note = Some(self.i18n.t_args("status-preparing-print", &[("n", &n.to_string())]));
         self.note_until = None;
+    }
+
+    /// What the error bar says of the sheets not read and of the PDFs that ask a password, a line
+    /// each; `None` with neither.
+    fn not_printed(&self, unreadable: usize, locked: usize) -> Option<String> {
+        let said = [(text::UNREADABLE, unreadable), (text::SKIPPED_LOCKED, locked)];
+        let lines: Vec<String> = said.iter().filter(|s| s.1 > 0).map(|(id, n)| self.i18n.t_args(id, &[("n", &n.to_string())])).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// The print ended: how many pages went, the files left out, the images not read; an error
@@ -294,6 +328,7 @@ impl App {
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
         self.print.running = false;
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
+        let locked = std::mem::take(&mut self.print.locked);
         let n = |v: usize| v.to_string();
         let mut note = Vec::new();
         match outcome {
@@ -314,9 +349,7 @@ impl App {
                 if denied > 0 {
                     note.push(self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &n(denied))]));
                 }
-                if unreadable > 0 {
-                    self.error = Some(self.i18n.t_args(text::UNREADABLE, &[("n", &n(unreadable))]));
-                }
+                self.error = self.not_printed(unreadable, locked).or(self.error.take());
             }
         }
         self.status_note = (!note.is_empty()).then(|| note.join(" "));
@@ -429,6 +462,8 @@ fn turned(picture: Picture, turn: Turn) -> Picture {
     Picture { pixels: image.into_rgba8(), density, ..picture }
 }
 
+#[cfg(all(test, feature = "pdf"))]
+mod locked_tests;
 #[cfg(test)]
 mod tiff_tests;
 

@@ -47,6 +47,10 @@ pub(crate) mod text {
     /// A PDF whose owner forbids printing, in the viewer; those left out of the grid's print.
     pub(crate) const DENIED: &str = "print-off-denied";
     pub(crate) const SKIPPED_DENIED: &str = "print-skipped-denied";
+    /// A PDF that asks a password not given, in the viewer: its own text; those left out of the
+    /// grid's print.
+    pub(crate) const LOCKED: &str = "pdf-error-password";
+    pub(crate) const SKIPPED_LOCKED: &str = "print-skipped-locked";
 }
 
 #[cfg(not(feature = "pdf"))]
@@ -60,6 +64,10 @@ pub(crate) mod text {
     pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
     pub(crate) const DENIED: &str = "print-off-denied";
     pub(crate) const SKIPPED_DENIED: &str = "print-skipped-denied";
+    /// A PDF that asks a password not given, in the viewer: its own text; those left out of the
+    /// grid's print.
+    pub(crate) const LOCKED: &str = "pdf-error-password";
+    pub(crate) const SKIPPED_LOCKED: &str = "print-skipped-locked";
 }
 
 /// One image to print, as it is to be seen: upright and turned as shown, with the density of its
