@@ -115,7 +115,7 @@ impl App {
         let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
         // One folder: the reason, if any, is the same for all.
         let refused = paths.first().and_then(|p| loader.no_overwrite(p));
-        let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && (encode::saves_back(self.real_name(p)) || crate::video_turn::turned_by(p, op)));
+        let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && self.may_turn(p, op));
         if ok.is_empty() {
             self.batch_turn_none(ctx, (&skipped, &busy), refused, op);
             return;
@@ -281,7 +281,7 @@ impl App {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
                 // A video: its rotation written when it is saved, nothing prepared (#125).
-                if crate::decode::is_video(&path) {
+                if crate::decode::is_video(&path) && data.is_empty() {
                     loader.replace(vec![path.clone()], turn, how);
                 } else {
                     loader.replace_with(path.clone(), data, how);

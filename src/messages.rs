@@ -107,12 +107,9 @@ impl App {
                 Msg::Animated(path) => {
                     self.animated.insert(path);
                 }
-                Msg::RealName(path, real) => {
-                    self.real_names.insert(path, real);
-                }
-                Msg::Frames(path, seq) => {
-                    self.frames.read.insert(path, seq);
-                }
+                Msg::TurnLooked(number, names) => self.on_turn_looked(number, names),
+                Msg::RealName(path, real) => self.real_names.extend([(path, real)]),
+                Msg::Frames(path, seq) => self.frames.read.extend([(path, seq)]),
                 #[cfg(feature = "pdf")]
                 Msg::Pdf(got) => self.on_pdf_read(ctx, got),
                 #[cfg(feature = "print")]
@@ -588,7 +585,8 @@ impl App {
             Err((crate::replace::TOO_LARGE, need)) if self.viewed(&path) && turn == self.turn => self.save_big = need.parse().ok().map(|need| (path, turn, need)),
             Err((crate::replace::TOO_LARGE, _)) => self.after_save = None,
             Err(e) => {
-                let save_as = self.viewed(&path).then_some(Act::Convert(None));
+                // Not under the name of a video, whose Save as… saves its frame (#16).
+                let save_as = (self.viewed(&path) && !self.viewing_video()).then_some(Act::Convert(None));
                 self.save_failed(e, save_as);
             }
         }
@@ -664,7 +662,10 @@ impl App {
                 // A PSD saved over itself without the additional formats: the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 // With the image kept, its own window says what happened.
-                if !self.kept.iter().any(|k| k.path == path) {
+                if self.kept.iter().any(|k| k.path == path) {
+                } else if self.batch_saved.is_some() {
+                    self.not_turned.push((source::name(&path).to_string(), (id, detail)));
+                } else {
                     self.error = Some(self.i18n.save_failed(&(id, detail)));
                 }
             }
@@ -672,7 +673,7 @@ impl App {
         if self.saving.is_empty()
             && let Some((op, n, videos)) = self.batch_saved.take()
             // Nothing saved and every failure in its own window (`kept.rs`): "saved: 0" said nothing more.
-            && !(n == 0 && self.skipped.is_empty() && self.skipped_large.is_empty() && !self.kept.is_empty())
+            && !(n == 0 && self.skipped.is_empty() && self.skipped_large.is_empty() && self.not_turned.is_empty() && !self.kept.is_empty())
         {
             // What was done, in the title and in the text ("Images saved: 2." alone
             // did not say what had happened).
@@ -681,8 +682,8 @@ impl App {
             let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
             let title = self.i18n.t_args("batch-done-title", &args);
             let text = self.i18n.t_args("batch-done", &args);
-            let (skipped, large) = (std::mem::take(&mut self.skipped), std::mem::take(&mut self.skipped_large));
-            self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large));
+            let (skipped, large, failed) = (std::mem::take(&mut self.skipped), std::mem::take(&mut self.skipped_large), std::mem::take(&mut self.not_turned));
+            self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large, &failed));
         }
     }
 

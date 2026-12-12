@@ -112,6 +112,28 @@ fn by_its_make(bytes: &[u8]) -> bool {
     std::panic::catch_unwind(|| crate::raw_meta::raw_decoder(&rawler::rawsource::RawSource::new_from_slice(bytes)).is_ok()).unwrap_or(false)
 }
 
+/// The bytes of the start of a file that tell a picture from another: not always a RAW photo
+/// from a TIFF, whose directories may be anywhere in it.
+const HEAD: u64 = 256;
+
+/// Whether the file `path` is turned as a video: by its name, unless its first bytes are those of
+/// a picture. A photo called ".mp4" was given to FFmpeg, which wrote a video over it.
+pub(crate) async fn is_video(store: &crate::source::Store, path: &str) -> Result<bool, crate::source::Error> {
+    if !crate::decode::is_video(path) {
+        return Ok(false);
+    }
+    Ok(!crate::decode::is_image(&real_name(&head(store, path).await?, path)))
+}
+
+/// The first bytes of the file `path`, all of it when it is shorter (a read past the end is an error).
+pub(crate) async fn head(store: &crate::source::Store, path: &str) -> Result<Vec<u8>, crate::source::Error> {
+    match store.read_range(path, 0, HEAD).await {
+        Err(e) if !store.size(path).await.is_ok_and(|size| size < HEAD) => Err(e),
+        Err(_) => store.read(path).await,
+        head => head,
+    }
+}
+
 impl crate::App {
     /// `real_name` of the image at `path` once the viewer, the editor or Save as… has read it;
     /// until then its own.
@@ -123,4 +145,4 @@ impl crate::App {
 #[cfg(test)]
 mod app_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

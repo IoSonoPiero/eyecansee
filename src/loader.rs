@@ -475,7 +475,12 @@ impl Loader {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
-            let r = if decode::is_video(&path) { Ok((Arc::new(Vec::new()), false)) } else { turned(&op, &path, turn, anyway).await.map(|(data, lossy)| (Arc::new(data), lossy)) };
+            let r = match crate::inside::is_video(&op, &path).await {
+                Ok(true) => Ok((Vec::new(), false)),
+                Ok(false) => turned(&op, &path, turn, anyway).await,
+                Err(e) => Err(e),
+            };
+            let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
             let _ = tx.send(Msg::Prepared(path, turn, r));
             ctx.request_repaint();
         });
@@ -517,14 +522,12 @@ impl Loader {
         self.rt.spawn(async move {
             for path in paths {
                 // A video: only its rotation changes, the streams copied, never read here whole (#125).
-                if decode::is_video(&path) {
-                    let r = crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None));
-                    let _ = tx.send(replaced(path, r));
-                    ctx.request_repaint();
-                    continue;
-                }
-                let r = match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
-                    Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
+                let r = match crate::inside::is_video(&op, &path).await {
+                    Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
+                    Ok(false) => match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
+                        Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
+                        Err(e) => Err((e, None)),
+                    },
                     Err(e) => Err((e, None)),
                 };
                 let _ = tx.send(replaced(path, r));

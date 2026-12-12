@@ -332,6 +332,7 @@ mod transfer_end;
 mod transform;
 mod trash;
 mod tree;
+mod turn_look;
 mod ultrahdr;
 mod update;
 mod vault_page;
@@ -529,6 +530,8 @@ struct App {
     skipped: Vec<String>,
     /// Names left out of a "Save" on the grid as too large for the memory, shown with `skipped`.
     skipped_large: Vec<String>,
+    /// Files a "Save" on the grid could not read or write, each with its error, shown with `skipped`.
+    not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     batch_saved: Option<(transform::Op, usize, usize)>,
     /// A picture drawn for a file just saved, until it is read: what the viewer showed, never
@@ -577,6 +580,8 @@ struct App {
     open_address: Option<AddressForm>,
     /// A transform on images of the grid: the images and the operation, to confirm.
     batch_turn: Option<(Vec<String>, transform::Op)>,
+    /// A turn of the grid whose files are being looked into before its question.
+    turn_look: Option<turn_look::Look>,
     /// The window at the end of Convert… and the commands that share its work (`batch_summary`).
     batch_summary: Option<batch_summary::Summary>,
     /// The report of several jobs that ended (#328), the copies that ended quietly while another
