@@ -70,6 +70,9 @@ pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], p
         // `--exact` with a wrong name runs nothing and passes.
         if !(out.status.success() && text.contains("1 passed")) {
             failed.push(format!("{name} in its own folder, phase {phase:?}, {}:\n{text}", out.status));
+        } else {
+            // What the child skipped, said to it only: the output of one that fails is shown whole.
+            text.lines().filter(|l| l.starts_with("SKIPPED ")).for_each(crate::test_skip::say);
         }
     }
     let _ = std::fs::remove_dir_all(&run);

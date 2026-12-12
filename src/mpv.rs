@@ -607,6 +607,22 @@ pub(crate) mod tests {
         v
     }
 
+    /// Whether mpv finds a sound output here, for the tests that need one: `silence` played by a
+    /// bare mpv, not by the `Player` those tests try. Only mpv's own "no output opened" is a no;
+    /// anything else that goes wrong is left to the test to find.
+    pub(crate) fn sound_output() -> bool {
+        const AO_INIT_FAILED: c_int = -14; // client.h, MPV_ERROR_AO_INIT_FAILED
+        let mut mpv = Mpv::new(&[("volume", "0"), ("mute", "yes"), ("audio-client-name", "EyeCanSee")], || {}).unwrap();
+        mpv.load(stream(silence())).unwrap();
+        let wait = crate::test_wait::Wait::new();
+        while !wait.over() {
+            if let (EVENT_END_FILE, Some((_, error))) = mpv.next_event(0.1) {
+                return error != AO_INIT_FAILED;
+            }
+        }
+        true
+    }
+
     /// What mpv says of `player`, to tell why a wait went wrong.
     fn mpv_state(player: &Player) -> String {
         let said = |p: &str| player.mpv.string(p).unwrap_or_else(|| "-".into());
@@ -718,6 +734,10 @@ pub(crate) mod tests {
             crate::test_skip::skip("no libmpv");
             return;
         }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("eyecansee-v2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let made = |name: &str, sound: bool| -> Option<Vec<u8>> {
@@ -733,10 +753,7 @@ pub(crate) mod tests {
         };
         let (silent, sound) = (made("silent.mkv", false), made("sound.mkv", true));
         let _ = std::fs::remove_dir_all(&dir);
-        let (Some(silent), Some(sound)) = (silent, sound) else {
-            crate::test_skip::skip("no ffmpeg");
-            return;
-        };
+        let (silent, sound) = (silent.expect("ffmpeg made no video"), sound.expect("ffmpeg made no video"));
         let open = |input| Player::open(input, 0, true, || {}).unwrap();
         let (silent, sound) = (open(stream(silent)), open(stream(sound)));
         let said = (settled(&silent), settled(&sound));
@@ -756,6 +773,10 @@ pub(crate) mod tests {
             crate::test_skip::skip("no libmpv");
             return;
         }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("sound.mkv");
@@ -763,10 +784,7 @@ pub(crate) mod tests {
         let made = std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success());
         let bytes = std::fs::read(&file).ok().filter(|_| made);
         let _ = std::fs::remove_dir_all(&dir);
-        let Some(mut bytes) = bytes else {
-            crate::test_skip::skip("no ffmpeg");
-            return;
-        };
+        let mut bytes = bytes.expect("ffmpeg made no video");
         let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
         bytes[at..at + 15].copy_from_slice(b"V_MPEG4/ISO/ASP");
         let player = Player::open_silent(stream(bytes)).unwrap();

@@ -378,8 +378,8 @@ mod tests {
         assert!(past.is_empty(), "{what}: past the right edge of a window {LEAST_WINDOW:?} wide: {past:?}");
     }
 
-    /// An MKV of more than 10 hours with chapters, made with ffmpeg in `dir`: none without ffmpeg.
-    fn long_video(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    /// An MKV of more than 10 hours with chapters, made with ffmpeg in `dir`.
+    fn long_video(dir: &std::path::Path) {
         let mut meta = String::from(";FFMETADATA1\n");
         for i in 0..11 {
             meta += &format!("[CHAPTER]\nTIMEBASE=1/1\nSTART={}\nEND={}\ntitle=Part {}\n", i * 3600, (i + 1) * 3600, i + 1);
@@ -394,7 +394,7 @@ mod tests {
             .arg(&out)
             .status();
         std::fs::remove_file(&chapters).unwrap();
-        made.is_ok_and(|s| s.success()).then_some(out)
+        assert!(made.is_ok_and(|s| s.success()), "ffmpeg made no video");
     }
 
     /// #374, #231: at the least size of the window, in English and in Italian, no command past its
@@ -411,7 +411,11 @@ mod tests {
         }
         let dir = folder("least-window", &["a.png"]);
         let empty = folder("least-window-empty", &[]);
-        let video = if crate::mpv_load::available() { long_video(&dir) } else { None };
+        let lacks = if crate::mpv_load::available() { crate::test_skip::ffmpeg_lacks(&["libx264"]) } else { Some("no libmpv".into()) };
+        match &lacks {
+            Some(why) => crate::test_skip::skip(&format!("only its part on a video: {why}")),
+            None => long_video(&dir),
+        }
         let mut grid = Harness::start(&format!("{}/", empty.display()));
         grid.until(|a| a.listings.get(&a.dir).is_some_and(|l| l.is_ok()), "the empty folder listed");
         // The metadata boxes side by side scroll sideways past the edge, as meant: only their title bar.
@@ -426,7 +430,7 @@ mod tests {
             h.app.activate(picture);
             h.until(|a| a.zoom_of == Some(picture), "the picture shown");
             nothing_past(&mut h, &format!("{lang}, the viewer on a picture"));
-            if video.is_some() {
+            if lacks.is_none() {
                 h.app.activate(h.app.files().iter().position(|f| f.path.ends_with("long.mkv")).unwrap());
                 h.size = egui::vec2(1280.0, 800.0);
                 h.until(|a| a.video_has_chapters(), "the chapters of the video read");
@@ -437,8 +441,6 @@ mod tests {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
                 nothing_past(&mut h, &format!("{lang}, the viewer on a video"));
-            } else {
-                println!("{lang}: the video bar not drawn (no libmpv or no ffmpeg)");
             }
         }
     }
