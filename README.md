@@ -227,15 +227,30 @@ The Microsoft Store version is updated by the Store, on Fedora updates come from
 
 ### Linux (Fedora)
 
+Rust 1.95 or later is needed: Fedora's packages (`rust`, `cargo`) are recent enough once the system is updated, or install it with [rustup](https://rustup.rs). Then the libraries and the build:
+
 ```bash
+sudo dnf install git rust cargo   # leave out rust and cargo with rustup
 sudo dnf install libheif-devel ImageMagick-devel clang-devel cmake nasm
+git clone https://github.com/IoSonoPiero/eyecansee.git
+cd eyecansee
 cargo build --release
 ./target/release/eyecansee ~/Pictures
 ```
 
+This is built and tested on Fedora. On other distributions the packages have other names.
+
 `./install-linux.sh` builds and installs it for the current user (applications menu, "Open with"), without `sudo`. `./install-linux.sh --uninstall` removes it.
 
 `tools/copr-build.sh` builds the source RPM from `eyecansee.spec` and sends it to COPR. `tools/build-appimage.sh` builds the AppImage in an Ubuntu 22.04 container (needs `podman`), with libheif, its decoders and ImageMagick compiled from source.
+
+The tests:
+
+```bash
+cargo test
+```
+
+The tests of the videos need three more things, or they skip themselves: libmpv (`sudo dnf install mpv-libs`), an `ffmpeg` that has the `libx264` encoder (Fedora's own `ffmpeg-free` does not: the `ffmpeg` of [RPM Fusion](https://rpmfusion.org/Configuration) does), and a sound output, which a container or a remote session may lack. A test skipped this way prints a line with `SKIPPED` that says what is missing, and Cargo still counts it as passed.
 
 ### Windows
 
