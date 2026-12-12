@@ -139,6 +139,10 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
+- `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
+- `pdf_engine_held_live` (src/pdf_engine/job_tests.rs): Windows: the PDF engine built from pdf-engine/, counting and drawing inside its job object (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, started by a program in no job object (a window of the session, not SSH): the PDF engine where Windows lets it in no job: it works with its own block on other programs, or is not used (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_without_a_console_live` (src/pdf_engine/job_tests.rs): Windows, in the session: the PDF engine starts with no console and no window, and answers as before (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
 - `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
@@ -201,6 +205,8 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `boxes_are_in_the_page_as_drawn` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `characters_past_the_basic_plane` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `copy_forbidden_by_the_owner` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `fonts_not_in_the_pdf_are_drawn_the_same_behind_the_fence` (pdf-engine/src/fence_windows_tests.rs): Windows: the system's fonts, and one installed for this user only, behind the fence: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_USER_FONT
+- `places_behind_the_fence` (pdf-engine/src/fence_windows_tests.rs): Windows: where the fence does not reach (exFAT disks, shared folders): EYECANSEE_FENCE_PLACES
 - `pdfium_draws_the_pages` (pdf-engine/src/tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `text_and_search_through_pdfium` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `pdfium_draws_the_layers_chosen` (pdf-engine/src/layers_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR

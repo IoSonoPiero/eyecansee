@@ -490,7 +490,7 @@ fn a_file_too_large_for_the_engine() {
 }
 
 /// A PDF of `n` A4 pages, blank.
-fn blank_pdf(n: usize) -> Vec<u8> {
+pub(super) fn blank_pdf(n: usize) -> Vec<u8> {
     pdf_of(&vec![(595.0, 842.0, 0); n])
 }
 
