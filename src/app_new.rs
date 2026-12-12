@@ -127,6 +127,8 @@ impl App {
             help: help::Guide::default(),
             tip: None,
             first_start: None,
+            first_start_wait: Default::default(),
+            pdf_default_later: false,
             about: false,
             clip: None,
             paste_to: None,

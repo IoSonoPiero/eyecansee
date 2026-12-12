@@ -181,7 +181,7 @@ fn texts(ui: &mut egui::Ui, (a, have): (&Addon, &Have), state: &State, i18n: &I1
 }
 
 /// The box to tick: the accent with a white check when ticked.
-fn tick(ui: &egui::Ui, rect: egui::Rect, ticked: bool) {
+pub(crate) fn tick(ui: &egui::Ui, rect: egui::Rect, ticked: bool) {
     let v = ui.visuals();
     if ticked {
         ui.painter().rect_filled(rect, 5, crate::theme::solid(v));

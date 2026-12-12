@@ -4,7 +4,7 @@
 
 use eframe::egui;
 
-use crate::first_start::Answer;
+use crate::first_start::{Answer, Page};
 use crate::first_start_ui::{Open, SIDE, title};
 
 /// Least size of the buttons at the bottom.
@@ -31,15 +31,14 @@ pub(crate) struct Button {
     pub(crate) main: bool,
 }
 
-/// The buttons of page `n` of `of`, from the left: Skip and Next, with Back between them on a
-/// page in the middle, or Back, Download and `close` on the last page: Skip, or Done once
-/// Download has been pressed (`Open::close_text`, Piero 6/12, after Piero, 21/11, had one button
-/// there, Done).
-/// The main one is Next, then the one that closes; with an add-on ticked it is Download (a
-/// choice of the redesign, not yet seen by Piero), and Skip then asks before leaving the ticks
-/// behind (`Open::leave`). Next stays on also on a page that waits for an answer: there it says
+/// The buttons of page `n` of `of`, from the left: Skip (not on the last page), Back (not on the
+/// first), Download on the add-ons page (`addons`), then Next, or on the last page `close`: Skip,
+/// or Done once Download has been pressed (`Open::close_text`, Piero 6/12, after Piero, 21/11, had
+/// one button there, Done).
+/// The main one is the last; with an add-on ticked it is Download (`ticked`), and Skip then asks
+/// before leaving the ticks behind (`Open::leave`). Next stays on also on a page that waits for an answer: there it says
 /// to give one (`App::first_start_next`).
-pub(crate) fn buttons(n: usize, of: usize, ticked: bool, close: &'static str) -> Vec<Button> {
+pub(crate) fn buttons((n, of): (usize, usize), addons: bool, ticked: bool, close: &'static str) -> Vec<Button> {
     let button = |text, press, enabled, main| Button { text, press, enabled, main };
     let mut all = Vec::new();
     if n < of {
@@ -48,12 +47,12 @@ pub(crate) fn buttons(n: usize, of: usize, ticked: bool, close: &'static str) ->
     if n > 1 {
         all.push(button("first-start-back", Press::Back, true, false));
     }
-    if n < of {
-        all.push(button("first-start-next", Press::Next, true, true));
-    } else {
-        all.push(button("first-start-download", Press::Download, ticked, ticked));
-        all.push(button(close, Press::Close, true, !ticked));
+    let download = addons && ticked;
+    if addons {
+        all.push(button("first-start-download", Press::Download, download, download));
     }
+    let (text, press) = if n < of { ("first-start-next", Press::Next) } else { (close, Press::Close) };
+    all.push(button(text, press, true, !download));
     all
 }
 
@@ -67,19 +66,20 @@ fn band(ui: &mut egui::Ui, row: impl FnOnce(&mut egui::Ui)) {
     ui.painter().hline(rect.x_range(), rect.top(), v.widgets.noninteractive.bg_stroke);
 }
 
-/// The band at the bottom: the pages' dots and "1 of 2" on the left, the buttons on the right.
+/// The band at the bottom, on one of the `pages` shown now: their dots and "1 of 2" on the left, the buttons on the right.
 /// Each page opens with its main button highlighted (#311): Enter and Space press the one
 /// highlighted, Tab and the arrows move as egui moves them, in the order they are drawn: the
 /// buttons from the left, as on screen, also to the choices of the page.
-pub(crate) fn footer(ui: &mut egui::Ui, open: &mut Open, ready: bool, i18n: &crate::i18n::I18n) -> Option<Press> {
-    let (n, of) = (open.page + 1, open.plan.pages.len());
+pub(crate) fn footer(ui: &mut egui::Ui, open: &mut Open, (pages, ready): (&[Page], bool), i18n: &crate::i18n::I18n) -> Option<Press> {
+    let (n, of) = (open.page + 1, pages.len());
+    let addons = pages[open.page] == Page::Addons;
     let mut press = None;
     band(ui, |ui| {
         if of > 1 {
             dots(ui, n, of);
             ui.weak(i18n.t_args("first-start-count", &[("n", &n.to_string()), ("of", &of.to_string())]));
         }
-        let drawn = buttons(n, of, ready, open.close_text());
+        let drawn = buttons((n, of), addons, ready, if addons { open.close_text() } else { "first-start-done" });
         // Update in place of Download when the page offers only updates (CU1).
         let download = crate::first_start::download_text(&open.plan);
         let make = |ui: &egui::Ui, b: &Button| {

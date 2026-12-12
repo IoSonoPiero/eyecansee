@@ -1,13 +1,14 @@
 use super::*;
+use crate::first_start::How;
 use crate::first_start_footer::{Button, buttons};
 
 /// The window open on page `page` of `plan`, as it opens, with these add-ons.
-fn at_page(plan: Plan, page: usize, rows: Vec<(Addon, Have, bool)>) -> Open {
-    Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false }
+pub(super) fn at_page(plan: Plan, page: usize, rows: Vec<(Addon, Have, bool)>) -> Open {
+    Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, pdf: false, pdf_done: false, shown: None, reminded: false, pressed: false }
 }
 
 /// The plan of a start with these pages and the add-ons of `rows`.
-fn pages(pages: &[Page], rows: &[(Addon, Have, bool)]) -> Plan {
+pub(super) fn pages(pages: &[Page], rows: &[(Addon, Have, bool)]) -> Plan {
     Plan { pages: pages.to_vec(), addons: rows.iter().map(|r| r.0.component.kind).collect(), updates: Vec::new() }
 }
 
@@ -96,26 +97,26 @@ fn closing_asks_with_ticks_not_downloaded() {
     let plan = pages(&[Page::Welcome, Page::Addons], &rows);
     let mut open = at_page(plan, 1, rows);
     let mut downloads = Downloads::default();
-    assert!(open.leave(&downloads), "nothing ticked");
+    assert!(open.leave(&downloads, How::Other), "nothing ticked");
     open.rows[0].2 = true;
-    assert!(!open.leave(&downloads) && open.asking(), "a card ticked, not downloaded");
+    assert!(!open.leave(&downloads, How::Other) && open.asking(), "a card ticked, not downloaded");
     assert_eq!(open.waiting(&downloads), [kind]);
     open.page = 0;
-    assert!(!open.leave(&downloads) && open.asking(), "Skip on the welcome page asks too");
+    assert!(!open.leave(&downloads, How::Other) && open.asking(), "Skip on the welcome page asks too");
     assert_eq!(open.page, 0, "and its Back goes back there");
     open.page = 1;
     open.rows[0].1 = Have::Downloaded;
-    assert!(open.leave(&downloads), "already downloaded");
+    assert!(open.leave(&downloads, How::Other), "already downloaded");
     open.rows[0].1 = Have::OnSystem("1".into());
-    assert!(open.leave(&downloads), "already on the system");
+    assert!(open.leave(&downloads, How::Other), "already on the system");
     open.rows[0].1 = Have::Missing;
     let download = std::sync::Arc::new(crate::component::Download::default());
     *downloads.slot(kind).unwrap() = Some(download.clone());
-    assert!(open.leave(&downloads), "its download is under way");
+    assert!(open.leave(&downloads, How::Other), "its download is under way");
     *download.result.lock().unwrap() = Some(Ok(()));
-    assert!(open.leave(&downloads), "its download has arrived");
+    assert!(open.leave(&downloads, How::Other), "its download has arrived");
     *download.result.lock().unwrap() = Some(Err("x".into()));
-    assert!(open.leave(&downloads), "its download failed: the card stays ticked and Done closes (Piero, 22/11)");
+    assert!(open.leave(&downloads, How::Other), "its download failed: the card stays ticked and Done closes (Piero, 22/11)");
 }
 
 /// Download is off while the ticked card downloads, and on again when its download failed
@@ -144,22 +145,29 @@ fn download_is_off_while_the_ticked_one_downloads() {
 #[test]
 fn buttons_of_each_page() {
     let (skip, done) = ("first-start-skip", "first-start-done");
-    assert_eq!(named(&buttons(1, 2, false, skip)), [("skip", true, false), ("next", true, true)]);
+    assert_eq!(named(&buttons((1, 2), false, false, skip)), [("skip", true, false), ("next", true, true)]);
     // The last page, for each case of Fable's table.
-    assert_eq!(named(&buttons(2, 2, false, skip)), [("back", true, false), ("download", false, false), ("skip", true, true)], "nothing ticked");
-    assert_eq!(named(&buttons(2, 2, true, skip)), [("back", true, false), ("download", true, true), ("skip", true, false)], "ticked, Download not pressed");
-    assert_eq!(named(&buttons(2, 2, false, done)), [("back", true, false), ("download", false, false), ("done", true, true)], "downloading, arrived, or nothing to download");
-    assert_eq!(named(&buttons(2, 2, true, done)), [("back", true, false), ("download", true, true), ("done", true, false)], "one failed: Download again");
+    assert_eq!(named(&buttons((2, 2), true, false, skip)), [("back", true, false), ("download", false, false), ("skip", true, true)], "nothing ticked");
+    assert_eq!(named(&buttons((2, 2), true, true, skip)), [("back", true, false), ("download", true, true), ("skip", true, false)], "ticked, Download not pressed");
+    assert_eq!(named(&buttons((2, 2), true, false, done)), [("back", true, false), ("download", false, false), ("done", true, true)], "downloading, arrived, or nothing to download");
+    assert_eq!(named(&buttons((2, 2), true, true, done)), [("back", true, false), ("download", true, true), ("done", true, false)], "one failed: Download again");
     // The add-ons page alone (a new add-on of a later version): the same rule.
-    assert_eq!(named(&buttons(1, 1, false, skip)), [("download", false, false), ("skip", true, true)]);
-    assert_eq!(named(&buttons(1, 1, false, done)), [("download", false, false), ("done", true, true)]);
+    assert_eq!(named(&buttons((1, 1), true, false, skip)), [("download", false, false), ("skip", true, true)]);
+    assert_eq!(named(&buttons((1, 1), true, false, done)), [("download", false, false), ("done", true, true)]);
     // Three pages (Windows, the desktop icon in the middle): Skip, Back and Next there.
-    assert_eq!(named(&buttons(1, 3, false, skip)), [("skip", true, false), ("next", true, true)]);
-    assert_eq!(named(&buttons(2, 3, true, done)), [("skip", true, false), ("back", true, false), ("next", true, true)], "Skip on a page before the last, whatever the last says");
-    assert_eq!(named(&buttons(3, 3, true, skip)), [("back", true, false), ("download", true, true), ("skip", true, false)]);
-    for (n, of, ticked) in [(1, 2, false), (2, 2, false), (2, 2, true), (1, 1, true), (2, 3, false), (3, 3, false)] {
-        for close in [skip, done] {
-            assert_eq!(buttons(n, of, ticked, close).iter().filter(|b| b.main).count(), 1);
+    assert_eq!(named(&buttons((1, 3), false, false, skip)), [("skip", true, false), ("next", true, true)]);
+    assert_eq!(named(&buttons((2, 3), false, true, done)), [("skip", true, false), ("back", true, false), ("next", true, true)], "Skip on a page before the last, whatever the last says");
+    assert_eq!(named(&buttons((3, 3), true, true, skip)), [("back", true, false), ("download", true, true), ("skip", true, false)]);
+    // The add-ons page with the default app after it (Piero, 12/12): the four buttons of the
+    // drawings; alone before it (who updates), no Back.
+    assert_eq!(named(&buttons((3, 4), true, true, done)), [("skip", true, false), ("back", true, false), ("download", true, true), ("next", true, false)]);
+    assert_eq!(named(&buttons((3, 4), true, false, done)), [("skip", true, false), ("back", true, false), ("download", false, false), ("next", true, true)], "nothing ticked, or downloading");
+    assert_eq!(named(&buttons((1, 2), true, true, skip)), [("skip", true, false), ("download", true, true), ("next", true, false)]);
+    // The default app, last: nothing to download there.
+    assert_eq!(named(&buttons((4, 4), false, true, done)), [("back", true, false), ("done", true, true)]);
+    for (at, ticked) in [((1, 2), false), ((2, 2), false), ((2, 2), true), ((1, 1), true), ((2, 3), false), ((3, 3), false)] {
+        for (addons, close) in [(true, skip), (true, done), (false, skip), (false, done)] {
+            assert_eq!(buttons(at, addons, ticked, close).iter().filter(|b| b.main).count(), 1);
         }
     }
 }
@@ -433,19 +441,19 @@ fn three_pages(h: &mut crate::audit_family_1::Harness, desktop: Desktop) {
     h.frame(Vec::new());
 }
 
-/// The window of four pages (Windows: the desktop icon and the default app in the middle),
+/// The window of four pages (Windows: the desktop icon after the welcome, the default app last),
 /// on the default app page.
 fn four_pages(h: &mut crate::audit_family_1::Harness) {
     let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
-    let plan = pages(&[Page::Welcome, Page::Desktop, Page::Default, Page::Addons], &rows);
+    let plan = pages(&[Page::Welcome, Page::Desktop, Page::Addons, Page::Default], &rows);
     h.frame(Vec::new());
-    h.app.first_start = Some(Open { desktop: Desktop::No, ..at_page(plan, 2, rows) });
+    h.app.first_start = Some(Open { desktop: Desktop::No, ..at_page(plan, 3, rows) });
     h.frame(Vec::new());
     h.frame(Vec::new());
 }
 
-/// #325: on the default app page Next is highlighted and Enter goes on, the page waits for
-/// nothing; Tab from Next reaches the button and Enter presses it (off Windows Settings cannot
+/// #325: on the default app page, the last, Done is highlighted and Enter closes, the page waits
+/// for nothing; Tab from Done reaches the button and Enter presses it (off Windows Settings cannot
 /// open: the page stays and says so).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -463,11 +471,11 @@ fn the_default_app_page_by_the_keys() {
     h.frame(Vec::new());
     h.key(egui::Key::Enter);
     h.frame(Vec::new());
-    assert_eq!(page(&h), Some(2), "the button keeps the page");
-    assert!(matches!(state(&h), Some(State::Failed(_))), "Tab from Next reaches the button, Enter presses it: {:?}", state(&h));
+    assert_eq!(page(&h), Some(3), "the button keeps the page");
+    assert!(matches!(state(&h), Some(State::Failed(_))), "Tab from Done reaches the button, Enter presses it: {:?}", state(&h));
     four_pages(&mut h);
     h.key(egui::Key::Enter);
-    assert_eq!((page(&h), state(&h)), (Some(3), Some(State::Ask)), "Enter on Next goes on without the button");
+    assert_eq!(page(&h), None, "Enter on Done closes without the button");
 }
 
 /// #311: a page shown anew gives the keyboard to its own main button, not to the button in

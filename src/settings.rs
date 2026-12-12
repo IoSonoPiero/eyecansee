@@ -555,6 +555,17 @@ impl Settings {
         true
     }
 
+    /// The add-ons offered by another window since this one read the settings: the window of the
+    /// new ones, which here waited for the grid, comes once (`App::first_start_later`).
+    pub(crate) fn read_addons_offered(&mut self) {
+        let disk = path().and_then(|p| crate::settings_merge::now(&p, "addons_offered")).and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+        for kind in disk.unwrap_or_default() {
+            if !self.addons_offered.contains(&kind) {
+                self.addons_offered.push(kind);
+            }
+        }
+    }
+
     /// A master password set (audit 8/12 SVA, Piero, 8/12): "Servers saved in plain text" is due
     /// again, for all the windows, the first time servers are written in plain text again.
     pub(crate) fn plain_warning_again(&mut self) {

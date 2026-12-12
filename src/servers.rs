@@ -391,7 +391,7 @@ fn locked_error() -> std::io::Error {
 /// Written to a temporary file (only the user can read it on Linux), flushed to the disk, read
 /// back and checked with `good`, then renamed over `path`: the old file stays whole until the new
 /// one is. At any failure the temporary file goes too (audit 8/12 R2.4: with a full disk it stayed).
-fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
+pub(crate) fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().ok_or(std::io::ErrorKind::NotFound)?)?;
     // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
     let tmp = path.with_extension(format!("{}.tmp", crate::other_windows::id()));

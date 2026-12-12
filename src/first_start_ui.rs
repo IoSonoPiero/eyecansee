@@ -1,8 +1,8 @@
 //! The first-start window (#212), drawn: the welcome page (logo, language, colors) and the
-//! add-ons page, with "1 of 2", Back, Next and Skip; on the last page Download and Skip, which is
-//! Done once Download has been pressed (Piero, 21/11 and 6/12). On Windows the desktop icon page
-//! (#210, `first_start_desktop.rs`) is between them: "1 of 3". Closing the add-ons page with cards ticked and not downloaded asks first (Piero,
-//! 22/11). Which pages it shows, what closing it remembers and when it asks: `first_start.rs`.
+//! add-ons page, with "1 of 2", Back, Next, Download and Skip, which is Done on the last page once
+//! Download has been pressed (Piero, 21/11 and 6/12). On Windows the desktop icon page (#210,
+//! `first_start_desktop.rs`) is between them; the default app (`first_start_default.rs`) is the
+//! last. Closing with cards ticked and not downloaded asks first (Piero, 22/11). Which pages it shows, what closing it remembers and when it asks: `first_start.rs`.
 
 use eframe::egui;
 
@@ -47,6 +47,11 @@ pub(crate) struct Open {
     desktop: Desktop,
     /// Where the default app page is (Windows, #325).
     default: crate::first_start_default::State,
+    /// The box "Open PDF documents with EyeCanSee" (Linux, #396), off until the user ticks it.
+    pdf: bool,
+    /// The window was closed with Done on the page of that box: the only way it counts. Skip and
+    /// Esc, and leaving from another page, leave the PDFs as they are.
+    pdf_done: bool,
     /// The page whose main button was given the keyboard (#311): a page shown anew gives it again.
     pub(crate) shown: Option<usize>,
     /// Next was pressed on a page waiting for its answer: the page says to give one (D9).
@@ -72,7 +77,22 @@ impl Open {
             Some("failed") => Desktop::Failed("debug".into()),
             _ => Desktop::Ask,
         };
-        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, shown: None, reminded: false, pressed: false }
+        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, pdf: false, pdf_done: false, shown: None, reminded: false, pressed: false }
+    }
+
+    /// The pages shown now (`first_start::visible`): an add-on is coming ticked, downloading or
+    /// already here.
+    fn pages(&self, downloads: &Downloads) -> Vec<Page> {
+        crate::first_start::visible(&self.plan, |kind| self.coming(kind, downloads))
+    }
+
+    fn coming(&self, kind: &str, downloads: &Downloads) -> bool {
+        self.rows.iter().any(|(a, have, ticked)| a.component.kind == kind && (*ticked || !crate::addons_ui::offers(have) || crate::addons_ui::started(downloads.get(kind))))
+    }
+
+    /// The box of the PDFs, ticked and confirmed.
+    fn pdf_chosen(&self) -> bool {
+        self.pdf && self.pdf_done
     }
 
     /// The question on closing is open: Enter and Esc are its own (`App::asking`).
@@ -105,7 +125,8 @@ impl Open {
     /// Done, Skip or Esc: true when the window closes now. With ticked cards not downloaded it
     /// stays, and the question opens, from either page (Piero, 22/11: Skip on the welcome page too,
     /// after Back); its Back leaves the page as it was.
-    fn leave(&mut self, downloads: &Downloads) -> bool {
+    fn leave(&mut self, downloads: &Downloads, how: crate::first_start::How) -> bool {
+        self.pdf_done = how == crate::first_start::How::Done && self.pages(downloads).get(self.page) == Some(&Page::PdfDefault);
         self.asking = !self.waiting(downloads).is_empty();
         !self.asking
     }
@@ -113,14 +134,16 @@ impl Open {
 
 impl App {
     /// At the start, before the tip of the day: true when the window opens (then no tip today).
+    /// With an address the window of who updates waits for the grid (`first_start_later`).
     pub(crate) fn first_start_at_start(&mut self, opened_with_address: bool) -> bool {
+        self.first_start_wait = if opened_with_address { crate::first_start::Later::at_start(&self.settings) } else { Default::default() };
         let addons = crate::component::addons();
         let kinds: Vec<_> = addons.iter().map(|a| a.component.kind).collect();
         let updates = crate::component::updates(&addons);
         let read = crate::first_start::to_read(&self.settings, &kinds, &updates, opened_with_address);
         let offers: Vec<_> = addons.iter().filter(|a| read.contains(&a.component.kind)).map(|a| (a.component.kind, crate::addons_ui::offers(&crate::component::have(a)))).collect();
         let before = self.settings.clone();
-        let plan = crate::first_start::at_start(&mut self.settings, (&offers, &updates), windows_pages, opened_with_address, crate::tips::today());
+        let plan = crate::first_start::at_start(&mut self.settings, (&offers, &updates), asked, opened_with_address, crate::tips::today());
         if self.settings != before {
             self.settings.save();
         }
@@ -130,19 +153,40 @@ impl App {
         true
     }
 
+    /// After a start with an address, at the end of every frame: the window of who updates opens
+    /// the first time the grid is in front with nothing over it (`first_start::Later`), as at a
+    /// normal start. The grid seen while the file to open is on its way does not count.
+    pub(crate) fn first_start_later(&mut self, ctx: &egui::Context) {
+        if self.first_start_wait == crate::first_start::Later::No {
+            return;
+        }
+        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.dup_page_shown();
+        let grid = !covered && !self.opening() && self.start.is_none();
+        let busy = self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some();
+        if !self.first_start_wait.due(grid, !busy && !egui::Popup::is_any_open(ctx)) {
+            return;
+        }
+        log!("first start: the grid after a start with an address");
+        // Another window may have shown it meanwhile.
+        self.settings.read_addons_offered();
+        self.first_start_at_start(false);
+        ctx.request_repaint();
+    }
+
     /// The keys while the pages are open (#311), before egui reads them: the main button of the
     /// page has the keyboard and egui presses it with Enter or Space. Held down, they press it
     /// once, not at every repeat (Next would run through the pages); in a frame where nothing in
     /// the window has the keyboard yet (a page or the question just gone) the keys are dropped,
-    /// not left to the grid under it. Esc and F1 stay: they close the window and open the guide.
+    /// not left to the grid under it. Esc and F1 stay: they close the window and open the guide;
+    /// Esc held down does not: it left the picture the window came after (`first_start_later`).
     pub(crate) fn first_start_keys(&self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if self.first_start.is_none() {
             return;
         }
         let free = !ctx.egui_wants_keyboard_input();
         raw_input.events.retain(|e| match e {
+            egui::Event::Key { key: egui::Key::Enter | egui::Key::Space | egui::Key::Escape, repeat: true, .. } => false,
             egui::Event::Key { key: egui::Key::Escape | egui::Key::F1, .. } => true,
-            egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, repeat: true, .. } => false,
             egui::Event::Key { .. } | egui::Event::Text(_) => !free,
             _ => true,
         });
@@ -162,7 +206,7 @@ impl App {
     /// (`first_start_ask`).
     fn first_start_leave(&mut self, how: crate::first_start::How) {
         let Some(open) = &mut self.first_start else { return };
-        if !open.leave(&self.downloads) {
+        if !open.leave(&self.downloads, how) {
             log!("first start: closing asked with {:?} ticked and not downloaded", open.waiting(&self.downloads));
             return;
         }
@@ -176,6 +220,9 @@ impl App {
         let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
+        if open.pdf_chosen() {
+            self.pdf_default_chosen();
+        }
         if let Some(i) = tip {
             self.tip_show(i);
         }
@@ -203,12 +250,17 @@ impl App {
         match crate::first_start::answered(&mut self.settings, &open.plan, waiting, answer) {
             After::Stay => {}
             After::Closed => {
+                let pdf = open.pdf_chosen();
                 self.settings.save();
                 self.first_start = None;
+                // The engine here already, another add-on left behind.
+                if pdf {
+                    self.pdf_default_chosen();
+                }
             }
             // The window stays, on the add-ons page with their bars, and closes once they arrive.
             After::Downloading(kinds) => {
-                open.page = open.plan.pages.iter().position(|p| *p == Page::Addons).unwrap_or(open.page);
+                open.page = open.pages(&self.downloads).iter().position(|p| *p == Page::Addons).unwrap_or(open.page);
                 for c in open.download(Some(&kinds)) {
                     if self.downloads.start(c, ctx) {
                         log!("first start: downloading {} before closing", c.kind);
@@ -254,7 +306,7 @@ impl App {
             Some(Press::Download) => self.first_start_download(ctx),
             // Skip or Done: as Done on the last page, whatever it is called there (SF).
             Some(Press::Close) => {
-                if let Some(how) = self.first_start.as_ref().map(|open| crate::first_start::how(open.page + 1, open.plan.pages.len())) {
+                if let Some(how) = self.first_start.as_ref().map(|open| crate::first_start::how(open.page + 1, open.pages(&self.downloads).len())) {
                     self.first_start_leave(how);
                 }
             }
@@ -269,7 +321,7 @@ impl App {
     /// every page, and the program never answers in place of the user).
     fn first_start_next(&mut self) {
         let Some(open) = &mut self.first_start else { return };
-        if crate::first_start::waits(open.plan.pages[open.page], &open.desktop).is_some() {
+        if open.pages(&self.downloads).get(open.page).and_then(|p| crate::first_start::waits(*p, &open.desktop)).is_some() {
             open.reminded = true;
             log!("first start: Next before an answer, the page asks for one");
             return;
@@ -279,7 +331,7 @@ impl App {
 
     fn first_start_turn(&mut self, by: isize) {
         if let Some(open) = &mut self.first_start {
-            open.page = open.page.saturating_add_signed(by).min(open.plan.pages.len() - 1);
+            open.page = open.page.saturating_add_signed(by).min(open.pages(&self.downloads).len() - 1);
         }
     }
 
@@ -316,7 +368,11 @@ impl App {
         let logo = icon.id();
         let open = self.first_start.as_mut()?;
         let (i18n, languages, s, downloads) = (&self.i18n, &self.languages, &mut self.settings, &self.downloads);
-        let (page, paged) = (open.plan.pages[open.page], open.plan.pages.len() > 1);
+        let (pages, pdfs) = (open.pages(downloads), open.coming("pdf-engine", downloads));
+        open.page = open.page.min(pages.len() - 1);
+        // The add-ons page that opens the window (who updates) stays as tall as its rows, also
+        // with a page after it.
+        let (page, paged) = (pages[open.page], pages[0] != Page::Addons);
         let mut press = None;
         // No margin of the window's: the band of the buttons reaches its edges.
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(0);
@@ -324,7 +380,7 @@ impl App {
             ui.set_width(WIDTH);
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::Frame::new().inner_margin(egui::Margin::symmetric(SIDE, 0)).show(ui, |ui| {
-                if paged {
+                if paged || page != Page::Addons {
                     ui.set_height(BODY);
                 }
                 match page {
@@ -337,21 +393,29 @@ impl App {
                             open.shown = None;
                         }
                     }
-                    Page::Default => crate::first_start_default::page(ui, logo, &mut open.default, i18n),
+                    Page::Default => crate::first_start_default::page(ui, logo, &mut open.default, pdfs, i18n),
+                    Page::PdfDefault if cfg!(windows) => crate::first_start_default::page(ui, logo, &mut open.default, true, i18n),
+                    Page::PdfDefault => crate::first_start_default::pdf_page(ui, logo, &mut open.pdf, i18n),
                     Page::Addons => addons(ui, &mut open.rows, downloads, i18n, (paged, crate::first_start::why(&open.plan))),
                 }
             });
-            press = footer(ui, open, download_on(&open.rows, downloads), i18n);
+            press = footer(ui, open, (&pages, download_on(&open.rows, downloads)), i18n);
         });
         press
     }
 }
 
-/// The pages of Windows between the welcome and the add-ons, where they are asked: the desktop
-/// icon (#210), the default app (#325).
-fn windows_pages() -> Vec<Page> {
-    let asked = [(Page::Desktop, crate::desktop_icon::ask_at_start as fn() -> bool), (Page::Default, crate::default_app::ask_at_start)];
-    asked.into_iter().filter(|(_, ask)| ask()).map(|(page, _)| page).collect()
+/// Whether a page that depends on this computer is asked at this start (`first_start::at_start`):
+/// the desktop icon (#210) and the default app (#325) on Windows; the app of the PDF documents
+/// (#396) where it can be chosen and is not EyeCanSee yet.
+fn asked(page: Page) -> bool {
+    match page {
+        Page::Welcome | Page::Addons => true,
+        Page::Desktop => crate::desktop_icon::ask_at_start(),
+        Page::Default => crate::default_app::ask_at_start(),
+        Page::PdfDefault if cfg!(windows) => crate::default_app::ask_at_start() && !crate::default_app::opens_pdfs(),
+        Page::PdfDefault => crate::pdf_default::ask_at_start(),
+    }
 }
 
 /// The title of a page: bold and larger than the windows' headings, centred by the caller.
@@ -520,3 +584,5 @@ fn download_on(rows: &[(Addon, Have, bool)], downloads: &Downloads) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, not(windows), feature = "pdf"))]
+mod pdf_tests;

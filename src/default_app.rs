@@ -62,10 +62,10 @@ pub(crate) fn explain(i18n: &crate::i18n::I18n, folder: &std::path::Path, copy: 
     i18n.t_args(id, &[("folder", &crate::save_dialogs::md(&folder.display().to_string()))])
 }
 
-/// Debug only, for the screenshots on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
+/// Debug builds and those of the pictures (`shots`), on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
 /// first-start window and the button of the Options, which then shows the message.
 fn debug_shown() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some()
+    cfg!(any(debug_assertions, feature = "shots")) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some()
 }
 
 /// Whether Options > General shows the button: Windows, in the copies that can have a desktop
@@ -89,6 +89,34 @@ pub(crate) fn ask_at_start() -> bool {
         return true;
     }
     matches!(here(), Some(Way::Open(_)))
+}
+
+/// Whether .pdf files open with this copy already (Windows): then the page that goes with the PDF
+/// engine is not shown. Only asked of Windows (`AssocQueryStringW`, which follows the user's
+/// choice), never written.
+pub(crate) fn opens_pdfs() -> bool {
+    #[cfg(windows)]
+    {
+        let same = |a: std::path::PathBuf, b: std::path::PathBuf| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        program_of(".pdf").zip(std::env::current_exe().ok()).is_some_and(|(a, b)| same(a, b))
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// The program that opens the files ending in `ext`, as Windows has it now.
+#[cfg(windows)]
+fn program_of(ext: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
+    use windows::core::{HSTRING, PCWSTR, PWSTR};
+    let mut text = vec![0u16; 1024];
+    let mut len = text.len() as u32;
+    // SAFETY: the buffer is `len` characters long; Windows writes the text with its final NUL and
+    // its length in `len`; a longer one is an error, not cut short.
+    let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &HSTRING::from(ext), PCWSTR::null(), Some(PWSTR(text.as_mut_ptr())), &mut len) };
+    found.ok().ok()?;
+    let end = text.iter().position(|c| *c == 0)?;
+    Some(std::path::PathBuf::from(String::from_utf16_lossy(&text[..end])))
 }
 
 /// Opens the address of `Way::Open`, through the handler Windows registered for it.

@@ -1,13 +1,14 @@
 //! The first-start window (#212): which pages it shows at this start, and what closing it
 //! remembers. Everyone sees the welcome page and the add-ons once, on Windows with the desktop
-//! icon page between them (#210); a later version brings the window back, with the add-ons page
-//! alone, only for a new add-on that has something to offer. The window itself is in
-//! `first_start_ui.rs`, the desktop icon page in `first_start_desktop.rs`.
+//! icon page between them (#210) and the default app last (#325); a later version brings the
+//! window back, with the add-ons page alone, only for a new add-on that has something to offer.
+//! An add-on may bring a choice of its own (`Page::addon`): the same page for who starts the
+//! first time and for who updates (Piero, 12/12). The window itself is in `first_start_ui.rs`,
+//! the desktop icon page in `first_start_desktop.rs`, the default app in `first_start_default.rs`.
 
 use crate::settings::Settings;
 
-/// A page of the window, in the order shown. A later page (the CJK font of the PDF engine) is
-/// one more here, with its rule in `at_start`.
+/// A page of the window, in the order shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Page {
     /// Logo, language, colors.
@@ -15,10 +16,28 @@ pub(crate) enum Page {
     /// The desktop icon question of Windows (#210): only after the welcome page, and only where
     /// it is asked (`desktop_icon::ask_at_start`).
     Desktop,
-    /// EyeCanSee as the default app (Windows, #325): after the desktop icon, only in a copy Windows
-    /// knows (`default_app::ask_at_start`).
-    Default,
     Addons,
+    /// EyeCanSee as the default app (Windows, #325): the last one (Piero, 12/12), only in a copy
+    /// Windows knows (`default_app::ask_at_start`).
+    Default,
+    /// EyeCanSee as the app that opens PDF documents (#396), the choice that goes with the PDF
+    /// engine: a box on Linux (`pdf_default::ask_at_start`); on Windows the page of `Default`,
+    /// where that one is not shown already.
+    PdfDefault,
+}
+
+impl Page {
+    /// The add-on (`Component::kind`) whose choice the page is: it is shown only with that add-on
+    /// ticked or here (`visible`), whether EyeCanSee starts the first time or was updated.
+    fn addon(self) -> Option<&'static str> {
+        (self == Page::PdfDefault).then_some("pdf-engine")
+    }
+}
+
+/// The pages of `plan` shown now, `coming` telling the add-ons ticked or here: ticking one whose
+/// choice has a page adds it at once, "1 of 2" included; unticking takes it away.
+pub(crate) fn visible(plan: &Plan, coming: impl Fn(&str) -> bool) -> Vec<Page> {
+    plan.pages.iter().copied().filter(|p| p.addon().is_none_or(&coming)).collect()
 }
 
 /// What this start shows: the pages, and the add-ons (`Component::kind`) of the add-ons page;
@@ -44,23 +63,30 @@ pub(crate) type Updates<'a> = &'a [(&'static str, String)];
 /// today counts as the tip's day, the tip comes tomorrow (as #210 decided for its question).
 /// With nothing to show, a new add-on that offers nothing here (already downloaded or on the
 /// system) is remembered as offered at once: it never brings the window back (Piero, 21/11).
-/// `windows`: the pages of Windows between the welcome and the add-ons, the desktop icon and the
-/// default app (#325) where they are asked: it reads the desktop and the registry, so it is
-/// called only on the first start (Piero, 22/11: a page of its own for the desktop icon).
+/// `asked`: whether a page that depends on this computer is asked (`Desktop`, `Default`,
+/// `PdfDefault`): it reads the desktop, the registry, the system's lists, so only for a page that
+/// may be shown: the first two on the first start alone (Piero, 22/11: a page of its own for the
+/// desktop icon), the third with its add-on new here, not for a newer version of one already used.
 /// An add-on offered already comes back once for each newer version it has (`updates`), when the
 /// downloaded one is older and in use (`Offers` true: not stood in for by the system's).
-pub(crate) fn at_start(s: &mut Settings, (addons, updates): (Offers, Updates), windows: impl FnOnce() -> Vec<Page>, opened_with_address: bool, today: u64) -> Option<Plan> {
+pub(crate) fn at_start(s: &mut Settings, (addons, updates): (Offers, Updates), asked: impl Fn(Page) -> bool, opened_with_address: bool, today: u64) -> Option<Plan> {
     if opened_with_address {
         return None;
     }
     let update = |kind: &str| updates.iter().find(|u| u.0 == kind).filter(|u| !offered(s, &u.1)).map(|u| u.1.clone());
+    let chosen_with = |new: &[&str]| Some(Page::PdfDefault).filter(|p| p.addon().is_some_and(|k| new.contains(&k)) && asked(*p));
     let plan = if s.welcome_seen {
         let new: Vec<_> = addons.iter().filter(|(kind, offers)| *offers && (!offered(s, kind) || update(kind).is_some())).map(|a| a.0).collect();
+        let first_time: Vec<_> = new.iter().copied().filter(|kind| update(kind).is_none()).collect();
         let updates = new.iter().filter_map(|kind| update(kind)).collect();
-        (!new.is_empty()).then(|| Plan { pages: vec![Page::Addons], addons: new, updates })
+        (!new.is_empty()).then(|| Plan { pages: std::iter::once(Page::Addons).chain(chosen_with(&first_time)).collect(), addons: new, updates })
     } else {
-        let pages = std::iter::once(Page::Welcome).chain(windows()).chain([Page::Addons]).collect();
-        Some(Plan { pages, addons: addons.iter().map(|a| a.0).collect(), updates: Vec::new() })
+        let all: Vec<_> = addons.iter().map(|a| a.0).collect();
+        let mut pages = vec![Page::Welcome];
+        pages.extend(Some(Page::Desktop).filter(|p| asked(*p)));
+        pages.push(Page::Addons);
+        pages.extend(Some(Page::Default).filter(|p| asked(*p)).or_else(|| chosen_with(&all)));
+        Some(Plan { pages, addons: all, updates: Vec::new() })
     };
     match &plan {
         Some(_) => s.tips_day = Some(today),
@@ -169,6 +195,57 @@ pub(crate) fn download_text(plan: &Plan) -> &'static str {
     if why(plan) == Some(Why::Update) { "addon-update" } else { "first-start-download" }
 }
 
+/// The window of who updated, when EyeCanSee was started with an address (Piero, 12/12): it waits
+/// for the grid, the first time it is in front, and never covers the picture. Who always opens
+/// the photos with a double click would never see the new add-ons otherwise; closed from the
+/// picture, EyeCanSee shows it at a later start. The first start of all waits for a normal one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Later {
+    #[default]
+    No,
+    /// Waiting; `away`: the grid was not in front at the frame before.
+    Waiting { away: bool },
+}
+
+impl Later {
+    /// At the start with an address: waits, if the welcome was seen.
+    pub(crate) fn at_start(s: &Settings) -> Self {
+        if s.welcome_seen { Later::Waiting { away: true } } else { Later::No }
+    }
+
+    /// At every frame, with the grid in front (`grid`) and nothing over it nor a copy under way
+    /// (`free`): true when the window is due now, once. The grid reached while something is in
+    /// the way: at the next time it is reached.
+    pub(crate) fn due(&mut self, grid: bool, free: bool) -> bool {
+        let Later::Waiting { away } = *self else { return false };
+        let due = grid && away && free;
+        *self = if due { Later::No } else { Later::Waiting { away: !grid } };
+        due
+    }
+}
+
+/// What follows the box "Open PDF documents with EyeCanSee" ticked and confirmed with Done
+/// (`pdf_default::pdf_default_waiting`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PdfChoice {
+    /// The PDF engine is here: the choice is written.
+    Now,
+    /// Its download is under way: asked again at the next frame.
+    Wait,
+    /// Neither: not downloaded, failed. Nothing changes.
+    Drop,
+}
+
+/// The choice counts only with the PDF engine on the disk (Piero, 12/12): without it EyeCanSee
+/// would open a PDF on a button.
+pub(crate) fn pdf_choice(engine_here: bool, downloading: bool) -> PdfChoice {
+    match (engine_here, downloading) {
+        (true, _) => PdfChoice::Now,
+        (false, true) => PdfChoice::Wait,
+        (false, false) => PdfChoice::Drop,
+    }
+}
+
 /// How the window closed, for the tip of the day: from the last page with its Skip or Done (or
 /// Download and close, once its downloads have arrived), or another way (Skip on a page before
 /// the last, Esc, Close without downloading).
@@ -185,7 +262,7 @@ pub(crate) fn how(n: usize, of: usize) -> How {
     if n == of { How::Done } else { How::Other }
 }
 
-/// The text of the button that closes the add-ons page (SF, Piero 6/12, after W1): Skip until
+/// The text of the button that closes the add-ons page as the last one (SF, Piero 6/12, after W1): Skip until
 /// Download (or Download and close) has been pressed in this window, Done after it, also while
 /// it downloads, once it has arrived or failed; Done too when no card has anything to download.
 /// `pressed` is remembered by the window: it is not read from the downloads, as the video and
@@ -323,30 +400,30 @@ mod tests {
     /// `super::at_start` where the desktop icon is not asked (Linux, the installer's copy, an
     /// icon already there).
     fn at_start(s: &mut Settings, addons: Offers, opened_with_address: bool, today: u64) -> Option<Plan> {
-        super::at_start(s, (addons, &[]), Vec::new, opened_with_address, today)
+        super::at_start(s, (addons, &[]), |_| false, opened_with_address, today)
     }
 
-    /// Windows, the first start: four pages, the desktop icon and the default app (#325) between
-    /// the welcome and the add-ons. Closing remembers as with two: no setting of their own, the
+    /// Windows, the first start: four pages, the desktop icon after the welcome and the default app
+    /// (#325) last, after the add-ons (Piero, 12/12). Closing remembers as with two: no setting of their own, the
     /// pages do not come back.
     #[test]
     fn first_start_on_windows_four_pages() {
         let mut s = Settings::default();
-        let plan = super::at_start(&mut s, (ALL, &[]), || vec![Page::Desktop, Page::Default], false, DAY).unwrap();
-        assert_eq!(plan.pages, [Page::Welcome, Page::Desktop, Page::Default, Page::Addons]);
+        let plan = super::at_start(&mut s, (ALL, &[]), |_| true, false, DAY).unwrap();
+        assert_eq!(plan.pages, [Page::Welcome, Page::Desktop, Page::Addons, Page::Default]);
         assert_eq!(plan.addons, ["libmpv", "ffmpeg", "occt"]);
         assert_eq!(s.tips_day, Some(DAY), "the tip waits for tomorrow");
         let before = s.clone();
         closed(&mut s, &plan);
         assert_eq!(s, Settings { welcome_seen: true, addons_offered: vec!["libmpv".into(), "ffmpeg".into(), "occt".into()], ..before });
-        assert_eq!(super::at_start(&mut s, (ALL, &[]), || vec![Page::Desktop], false, DAY + 1), None);
+        assert_eq!(super::at_start(&mut s, (ALL, &[]), |_| true, false, DAY + 1), None);
     }
 
     /// The desktop icon page never comes alone or with a new add-on, and never with an address:
     /// on those starts the desktop is not even read.
     #[test]
     fn desktop_page_only_after_the_welcome() {
-        let never = || -> Vec<Page> { panic!("the desktop and the registry are read only on the first start") };
+        let never = |_: Page| -> bool { panic!("the desktop and the registry are read only on the first start") };
         let mut s = Settings { welcome_seen: true, addons_offered: vec!["libmpv".into(), "ffmpeg".into(), "occt".into()], ..Settings::default() };
         let with_pdf: Offers = &[("libmpv", true), ("ffmpeg", false), ("occt", true), ("pdf", true)];
         assert_eq!(super::at_start(&mut s, (with_pdf, &[]), never, false, DAY), Some(Plan { pages: vec![Page::Addons], addons: vec!["pdf"], updates: Vec::new() }));
@@ -673,15 +750,15 @@ mod tests {
         let seen = Settings { welcome_seen: true, addons_offered: vec!["libmpv".into(), "ffmpeg".into(), "occt".into()], ..Settings::default() };
         let mut s = seen.clone();
         let v3: Updates = &[("libmpv", "libmpv-3".into())];
-        let plan = super::at_start(&mut s, (ALL, v3), Vec::new, false, DAY).unwrap();
+        let plan = super::at_start(&mut s, (ALL, v3), |_| false, false, DAY).unwrap();
         assert_eq!(plan, Plan { pages: vec![Page::Addons], addons: vec!["libmpv"], updates: vec!["libmpv-3".into()] });
         closed(&mut s, &plan);
-        assert_eq!(super::at_start(&mut s, (ALL, v3), Vec::new, false, DAY + 1), None, "skipped: not again");
+        assert_eq!(super::at_start(&mut s, (ALL, v3), |_| false, false, DAY + 1), None, "skipped: not again");
         let v4: Updates = &[("libmpv", "libmpv-4".into())];
-        assert!(super::at_start(&mut s, (ALL, v4), Vec::new, false, DAY + 2).is_some(), "the next version asks");
+        assert!(super::at_start(&mut s, (ALL, v4), |_| false, false, DAY + 2).is_some(), "the next version asks");
         // Not in use (the system's stands in for it: nothing to offer): not asked, not remembered.
         let mut t = seen.clone();
-        assert_eq!(super::at_start(&mut t, (&[("libmpv", false)], v3), Vec::new, false, DAY), None);
+        assert_eq!(super::at_start(&mut t, (&[("libmpv", false)], v3), |_| false, false, DAY), None);
         assert!(!t.addons_offered.contains(&"libmpv-3".into()));
         // Read only when it may be shown.
         assert_eq!(to_read(&seen, &["libmpv", "ffmpeg", "occt"], v3, false), ["libmpv"]);
@@ -736,5 +813,104 @@ mod tests {
             let later = i18n.t("first-start-addons-alone-later");
             assert!(later != "first-start-addons-alone-later" && !first(lang).contains(&later), "{lang}");
         }
+    }
+
+    /// The settings an EyeCanSee 0.78 leaves behind (made up, its keys as it writes them): the
+    /// welcome seen, its three add-ons offered.
+    fn from_0_78() -> Settings {
+        serde_json::from_str(r#"{"welcome_seen": true, "addons_offered": ["libmpv", "ffmpeg", "occt"], "tips_day": 19999, "tip_next": 5}"#).unwrap()
+    }
+
+    const NOW: Offers = &[("libmpv", true), ("ffmpeg", false), ("occt", true), ("magick", true), ("pdf-engine", true)];
+    const PDF: fn(&str) -> bool = |k| k == "pdf-engine";
+
+    /// Piero, 12/12: who updates sees the new add-ons, and with the PDF engine ticked (or here)
+    /// the page of the choice that goes with it, as who starts the first time; unticked, the
+    /// add-ons page alone as before. Closed, it does not come back at the next start.
+    #[test]
+    fn who_updates_gets_the_choice_of_a_new_add_on() {
+        let mut s = from_0_78();
+        let pdf_only = |p: Page| p == Page::PdfDefault || panic!("{p:?} asked after the first start");
+        let plan = super::at_start(&mut s, (NOW, &[]), pdf_only, false, DAY).unwrap();
+        assert_eq!((plan.addons.as_slice(), why(&plan)), (&["magick", "pdf-engine"][..], Some(Why::New)));
+        assert_eq!(visible(&plan, |_| false), [Page::Addons], "not ticked: the window of before");
+        assert_eq!(visible(&plan, |k| k == "magick"), [Page::Addons], "another add-on ticked");
+        assert_eq!(visible(&plan, PDF), [Page::Addons, Page::PdfDefault]);
+        closed(&mut s, &plan);
+        assert_eq!(super::at_start(&mut s, (NOW, &[]), |_| true, false, DAY + 1), None, "once");
+    }
+
+    /// Not asked where the choice cannot be made or is made already (the zip copy of Windows, a
+    /// build from its folder, EyeCanSee already the default): the add-ons page alone, ticked too.
+    #[test]
+    fn no_choice_where_it_is_not_asked() {
+        let plan = super::at_start(&mut from_0_78(), (NOW, &[]), |_| false, false, DAY).unwrap();
+        assert_eq!(visible(&plan, |_| true), [Page::Addons]);
+        let first = super::at_start(&mut Settings::default(), (NOW, &[]), |_| false, false, DAY).unwrap();
+        assert_eq!(visible(&first, |_| true), [Page::Welcome, Page::Addons]);
+    }
+
+    /// A newer version of an engine the user has brings its card and no choice: it was made when
+    /// the engine was new. Nor does another new add-on.
+    #[test]
+    fn no_choice_with_an_update_or_another_add_on() {
+        let never = |p: Page| -> bool { panic!("{p:?} asked") };
+        let mut s = from_0_78();
+        s.addons_offered.extend(["magick".into(), "pdf-engine".into()]);
+        let v2: Updates = &[("pdf-engine", "pdf-engine-2".into())];
+        let plan = super::at_start(&mut s, (NOW, v2), never, false, DAY).unwrap();
+        assert_eq!((plan.pages.as_slice(), plan.addons.as_slice()), (&[Page::Addons][..], &["pdf-engine"][..]));
+        let plan = super::at_start(&mut from_0_78(), (&[("magick", true)], &[]), never, false, DAY).unwrap();
+        assert_eq!(plan.pages, [Page::Addons]);
+    }
+
+    /// The first start on Linux: the choice is the last page, with the engine ticked or here; on
+    /// Windows the page of the default app is there whatever is ticked, and no second one.
+    #[test]
+    fn the_first_start_with_the_pdf_engine() {
+        let linux = super::at_start(&mut Settings::default(), (NOW, &[]), |p| p == Page::PdfDefault, false, DAY).unwrap();
+        assert_eq!(visible(&linux, |_| false), [Page::Welcome, Page::Addons]);
+        assert_eq!(visible(&linux, PDF), [Page::Welcome, Page::Addons, Page::PdfDefault]);
+        let windows = super::at_start(&mut Settings::default(), (NOW, &[]), |_| true, false, DAY).unwrap();
+        for coming in [true, false] {
+            assert_eq!(visible(&windows, |_| coming), [Page::Welcome, Page::Desktop, Page::Addons, Page::Default]);
+        }
+        // Without the PDFs in this build there is no choice to make.
+        let without = super::at_start(&mut Settings::default(), (ALL, &[]), |p| p == Page::PdfDefault, false, DAY).unwrap();
+        assert_eq!(without.pages, [Page::Welcome, Page::Addons]);
+    }
+
+    /// Piero, 12/12: started with an address, the window of who updates waits for the grid and
+    /// comes once; with something in the way, at the next time the grid is reached. The first
+    /// start of all never waits (`at_start`: the next normal start shows it).
+    #[test]
+    fn the_window_waits_for_the_grid() {
+        assert_eq!(Later::at_start(&Settings::default()), Later::No);
+        let mut l = Later::at_start(&from_0_78());
+        let steps = [
+            (false, true, false, "the picture"),
+            (false, true, false, "the picture, later"),
+            (true, false, false, "the grid, with a copy under way"),
+            (true, true, false, "the copy ended: not in the middle of the work in the grid"),
+            (false, true, false, "another picture"),
+            (true, true, true, "the grid again"),
+            (true, true, false, "once"),
+            (false, true, false, "a picture"),
+            (true, true, false, "never again"),
+        ];
+        for (grid, free, due, when) in steps {
+            assert_eq!(l.due(grid, free), due, "{when}");
+        }
+        assert!(Later::at_start(&from_0_78()).due(true, true), "a folder: the grid is there at once");
+    }
+
+    /// The condition of Piero (12/12): EyeCanSee becomes the default only with the PDF engine
+    /// here; under way it waits, not downloaded or failed nothing changes.
+    #[test]
+    fn the_pdf_choice_only_with_the_engine() {
+        assert_eq!(pdf_choice(true, false), PdfChoice::Now);
+        assert_eq!(pdf_choice(true, true), PdfChoice::Now);
+        assert_eq!(pdf_choice(false, true), PdfChoice::Wait);
+        assert_eq!(pdf_choice(false, false), PdfChoice::Drop);
     }
 }

@@ -226,6 +226,7 @@ mod pdf;
 mod pdf_column;
 #[cfg(feature = "pdf")]
 mod pdf_column_view;
+mod pdf_default;
 #[cfg(feature = "pdf")]
 mod pdf_engine;
 #[cfg(feature = "pdf")]
@@ -646,6 +647,10 @@ struct App {
     tip: Option<tips::Open>,
     /// The first-start window (#212), while open.
     first_start: Option<first_start_ui::Open>,
+    /// Started with an address: the window of who updates waits for the grid.
+    first_start_wait: first_start::Later,
+    /// The PDFs to open with EyeCanSee once the engine under way is here (`pdf_default.rs`).
+    pdf_default_later: bool,
     about: bool,
     /// App icon for the About window, made the first time it opens.
     about_icon: Option<TextureHandle>,
