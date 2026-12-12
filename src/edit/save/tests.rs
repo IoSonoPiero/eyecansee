@@ -342,6 +342,8 @@ fn save_live() {
     }
 }
 
+// `notes/test-files` is the developer's private collection: the tests that read it are left out on
+// purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
 /// The phone photos of the test files (`notes/test-files/online/telefono`, from the private
 /// release with `test-files/scarica.sh online-telefono`, or `EYECANSEE_PHONE_SAMPLES`), each with
 /// a cover box: the Motion Photo's copy is the picture alone, without the video and what

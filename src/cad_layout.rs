@@ -149,6 +149,8 @@ mod tests {
         assert!(lines.contains(&&vec![[2.5, 2.5], [7.5, 7.5]]), "the model's line at half its size: {lines:?}");
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// A drawing with two layouts made by ezdxf (`notes/test-files/cad/genera_cad.py`): the sheet,
     /// its frame and title, and viewports showing the model at their scale.
     #[test]

@@ -284,6 +284,8 @@ fn size_over_half_the_memory_not_read() {
     assert_eq!(panel(&got, "a.jpg", None), "");
 }
 
+// `notes/test-files` is the developer's private collection: the tests that read it are left out on
+// purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
 /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`) gives the
 /// same panel read in pieces as read whole, its sidecar with it and without; the bytes and reads
 /// of the panel's reading printed, those of the whole file beside.

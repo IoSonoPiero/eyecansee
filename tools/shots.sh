@@ -8,7 +8,8 @@
 # What it needs: unshare, jq, ffmpeg (stage.sh makes a video with chapters), and the test files of
 # the private notes (notes/test-files; another folder with EYECANSEE_SHOTS_FILES), of which it
 # copies only the freely licensed ones listed in
-# tools/shots/SOURCES.txt.
+# tools/shots/SOURCES.txt. notes/test-files is the developer's private collection: the public zips of
+# the `test-files` release hold other files, so the pictures are taken by the developer.
 #
 # Isolation, as for the announcement video: a user, mount and network namespace with an empty home
 # (/home/demo) made for the pictures, settings in it (dark theme, no update check), the language asked for (see below), made-up

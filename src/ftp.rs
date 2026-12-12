@@ -1499,6 +1499,8 @@ pub(crate) mod tests {
         assert_eq!(super::read_limit(Some(u64::MAX), 16 * gib), u64::MAX);
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The limit of a file read whole (`read_limit`) on the big files of the collection
     /// (`notes/test-files`, not in the CI): TIFF, PSD, PSB and videos, given by the fake server
     /// with their true size, come whole. The collection: `notes/test-files` or `EYECANSEE_TEST_FILES`.

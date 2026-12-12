@@ -1108,6 +1108,8 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG") && !png.ends_with(b"SEFT"));
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real Ultra HDR photos halved as JPEG (#65): the Apple one of the test files
     /// (`notes/test-files/online/telefono`) and the Pixel 7a Motion Photo of `EYECANSEE_SAMPLES`
     /// (the same folder), written to `EYECANSEE_SAMPLES_OUT` to look at. Each stays Ultra HDR with

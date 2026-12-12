@@ -1063,6 +1063,8 @@ mod tests {
         }
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// As `component_live`, for the additional formats (ImageMagick, Windows, #389): downloaded,
     /// checked, loaded from the add-on's folder (run alone, before anything loads ImageMagick from
     /// elsewhere), a PNG turned into a MIFF and read back through its coders, and every file of

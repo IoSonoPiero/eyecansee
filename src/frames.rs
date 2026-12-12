@@ -324,6 +324,8 @@ mod tests {
         assert_eq!(pages.too_large_note(), None);
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// Audit 3.12: the ceiling on the pages turns down no TIFF of the test files (any file with a
     /// TIFF header, RAW ones too): `EYECANSEE_TIFF_SAMPLES=notes/test-files cargo test --release
     /// tiff_pages_of_the_samples -- --ignored --nocapture`.

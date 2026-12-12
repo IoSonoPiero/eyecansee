@@ -646,6 +646,8 @@ mod tests {
         assert_eq!(turned, unknown);
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real EOS 300D CRW of the test files (`notes/test-files/online/raw`, Rotation 270 in
     /// ImageInfo, no EXIF) comes out upright, in portrait; the same file with the rotation set to
     /// 90 (a copy, here only) is turned the other way, at 0 it stays in landscape (#8). Written
