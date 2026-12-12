@@ -143,7 +143,7 @@ fn pages(bytes: &[u8], name: &str) -> Result<Sequence, String> {
 }
 
 /// Where the directory of each page is, in order; one more than `MAX_PAGES` at most.
-fn page_offsets(bytes: &[u8]) -> Result<Vec<u64>, String> {
+pub(crate) fn page_offsets(bytes: &[u8]) -> Result<Vec<u64>, String> {
     let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut out: Vec<u64> = d.ifd_pointer().map(|p| p.0).into_iter().collect();
     while d.more_images() && out.len() <= MAX_PAGES {
@@ -155,7 +155,7 @@ fn page_offsets(bytes: &[u8]) -> Result<Vec<u64>, String> {
 
 /// The TIFF `bytes` with its header pointed at the directory at `offset`: read as a single
 /// picture, it is that page.
-fn point_at(bytes: &mut [u8], offset: u64) -> Option<()> {
+pub(crate) fn point_at(bytes: &mut [u8], offset: u64) -> Option<()> {
     let little = match bytes.get(..2)? {
         b"II" => true,
         b"MM" => false,

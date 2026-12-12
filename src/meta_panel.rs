@@ -255,6 +255,11 @@ impl App {
                 ui.end_row();
             }
         });
+        // A PDF without its thumbnail because the engine does not start here: why (the viewer's words).
+        #[cfg(feature = "pdf")]
+        if matches!(self.thumbs.get(&file), Some(Err(e)) if crate::pdf::is_unsafe(e)) {
+            ui.add(egui::Label::new(self.i18n.t(crate::pdf_engine::UNSAFE)).wrap());
+        }
     }
 
     /// The frame or page shown of the open file, in the status bar: of a PDF with the arrows and

@@ -1402,6 +1402,7 @@ hint-options-open = Esc: close the Options
 hint-asking = Enter: answer the open window | Esc: close it
 hint-address = Tab: write the folder proposed in grey | Esc: take the proposal away
 hint-pdf-find = Enter, Shift + Enter: next, previous result | Esc: close the search
+hint-print-wait = Esc: cancel the print
 keys-double-grid = back to the grid
 keys-double-full = enter and leave full screen
 cad-engine-title = CAD engine
@@ -2356,8 +2357,8 @@ dup-none = No duplicates in this folder.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
-menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
-menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or PDF page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
+menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
+menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -2993,6 +2994,7 @@ tip-pdf-text =
     The **wheel** scrolls the pages, **Page Down** and **Page Up** go to the start of the next and the previous page; **Ctrl** and the wheel zoom. They are shown by the PDF engine, downloaded once from **Tools > Options… > Add-ons**.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
+pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
 pdf-error-read = The PDF cannot be read: { $detail }.
 pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.
 pdf-error-password = The PDF is protected by a password.
@@ -3058,8 +3060,12 @@ print-skipped-denied = { $n ->
     [one] 1 PDF document left out: its author does not allow printing it. To change this: Tools > Options… > PDF.
    *[other] { $n } PDF documents left out: their authors do not allow printing them. To change this: Tools > Options… > PDF.
 }
-print-many-confirm = Print { $n } sheets? Each image goes on a sheet of its own.
-print-many-confirm-pdf = Print { $n } sheets? Each image or PDF page goes on a sheet of its own.
+print-skipped-locked = { $n ->
+    [one] 1 PDF is protected by a password and was not printed. Open it in the viewer and print it from there.
+   *[other] { $n } PDFs are protected by a password and were not printed. Open them in the viewer and print them from there.
+}
+print-many-confirm = Print { $n } sheets? Each image or page goes on a sheet of its own.
+print-many-confirm-pdf = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.
 status-print-counting = Preparing to print…
 status-preparing-print = { $n ->
@@ -3072,10 +3078,10 @@ status-printed = { $n ->
 }
 print-failed = Cannot print: { $detail }
 print-unreadable = { $n ->
-    [one] 1 image could not be read and was not printed.
-   *[other] { $n } images could not be read and were not printed.
+    [one] 1 image or page could not be read and was not printed.
+   *[other] { $n } images or pages could not be read and were not printed.
 }
 print-unreadable-pdf = { $n ->
-    [one] 1 image or PDF page could not be read and was not printed.
-   *[other] { $n } images or PDF pages could not be read and were not printed.
+    [one] 1 image or page could not be read and was not printed.
+   *[other] { $n } images or pages could not be read and were not printed.
 }

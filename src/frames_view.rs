@@ -165,6 +165,14 @@ impl App {
         self.frames.read.get(path)?.image(shown.at)
     }
 
+    /// The page (from 0) the viewer shows of `path`, a TIFF with more than one: File > Print…
+    /// reads it from the file, with its own density (#385).
+    #[cfg(feature = "print")]
+    pub(crate) fn page_shown(&self, path: &str) -> Option<usize> {
+        let shown = self.frames.shown.as_ref().filter(|s| s.path == path)?;
+        matches!(**self.frames.read.get(path)?, Sequence::Pages(_)).then_some(shown.at)
+    }
+
     /// "Page 2 / 5" or "Frame 3 / 20" for the status bar, when `path` is the open image.
     /// For the status bar: the text ("frames-frame" or "frames-page"), the frame or page shown
     /// (from 1) and how many there are, to draw with `counter`.

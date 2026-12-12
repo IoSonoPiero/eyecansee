@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use zbus::zvariant::{Fd, OwnedValue, Value};
 
 use super::pdf::Pdf;
-use super::{Outcome, Picture};
+use super::{Outcome, Picture, Stop};
 use crate::portal_request;
 use crate::print_layout::{Sheet, mm};
 
@@ -36,9 +36,9 @@ struct Chosen {
 
 /// The print window of the desktop for `count` images, then the chosen ones printed, one a sheet:
 /// `chosen` with how many, then `load(i)` for each (`i` counted from 0 among the `count`), `None`
-/// for an image that cannot be read. Blocking: called on a thread of its own, inside the
-/// runtime's (`spawn_blocking`).
-pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usize), mut load: impl FnMut(usize) -> Option<Picture>) -> Outcome {
+/// for an image that cannot be read. With `stop` given up before the file is handed over, nothing
+/// is. Blocking: called on a thread of its own, inside the runtime's (`spawn_blocking`).
+pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>, stop: &Stop) -> Outcome {
     let own;
     let rt = match tokio::runtime::Handle::try_current() {
         Ok(h) => h,
@@ -62,15 +62,23 @@ pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usiz
     let pages = chosen_pages(text(&window.settings, "print-pages"), text(&window.settings, "page-ranges"), count);
     log!("print: {} of {count} chosen, settings {:?}, paper {:?}", pages.len(), window.settings, window.page_setup);
     chosen(pages.len());
-    let paper = paper(&window.page_setup);
+    sheets(&pages, &paper(&window.page_setup), load, stop, |file| rt.block_on(print(&conn, doc_name, file, window.token)))
+}
+
+/// The sheets `pages` on `paper` in a file, then `hand_over`, the only thing that prints: not once
+/// `stop` is given up.
+fn sheets(pages: &[usize], paper: &Sheet, mut load: impl FnMut(usize) -> Option<Picture>, stop: &Stop, hand_over: impl FnOnce(&std::fs::File) -> Result<bool, Outcome>) -> Outcome {
     let mut pdf = Pdf::new();
     let mut unreadable = 0;
-    for i in pages {
+    for &i in pages {
+        if stop.stopped() {
+            return Outcome::Cancelled;
+        }
         let Some(picture) = load(i) else {
             unreadable += 1;
             continue;
         };
-        if let Err(e) = pdf.add(picture, &paper) {
+        if let Err(e) = pdf.add(picture, paper) {
             log!("print: image {i} left out: {e}");
             unreadable += 1;
         }
@@ -83,7 +91,10 @@ pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usiz
         Ok(f) => f,
         Err(e) => return Outcome::Failed(e),
     };
-    match rt.block_on(print(&conn, doc_name, &file, window.token)) {
+    if !stop.go() {
+        return Outcome::Cancelled;
+    }
+    match hand_over(&file) {
         Ok(true) => Outcome::Printed { pages, unreadable },
         Ok(false) => Outcome::Cancelled,
         Err(o) => o,
@@ -209,6 +220,36 @@ mod tests {
         assert_eq!(window_answer(1), Ok(false));
         assert_eq!(window_answer(2), Ok(false), "closed: cancelled");
         assert_eq!(window_answer(3), Err(Outcome::Failed("the print window ended (3)".into())));
+    }
+
+    /// Given up while a sheet is read, or with all of them ready: nothing is handed over, and the
+    /// sheets left are not read; handed over, it is too late (#385, Piero, 12/12).
+    #[test]
+    fn print_given_up_hands_nothing_over() {
+        let picture = || Picture { pixels: image::RgbaImage::new(20, 30), density: None, scaling: crate::settings::PrintScaling::Shrink };
+        let a4 = paper_of(None, None, [None; 4]);
+        for (give_up_at, read) in [(0, 1), (2, 3), (4, 5)] {
+            let (stop, mut loaded, mut handed) = (Stop::default(), 0, false);
+            let load = |i| {
+                loaded += 1;
+                if i == give_up_at {
+                    assert!(stop.give_up());
+                }
+                Some(picture())
+            };
+            let outcome = sheets(&[0, 1, 2, 3, 4], &a4, load, &stop, |_| {
+                handed = true;
+                Ok(true)
+            });
+            assert_eq!((outcome, loaded, handed), (Outcome::Cancelled, read, false), "given up at sheet {give_up_at}");
+            assert!(!stop.go());
+        }
+        let stop = Stop::default();
+        let outcome = sheets(&[0, 1], &a4, |_| Some(picture()), &stop, |_| {
+            assert!(!stop.give_up(), "given up once handed over");
+            Ok(true)
+        });
+        assert_eq!(outcome, Outcome::Printed { pages: 2, unreadable: 0 });
     }
 
     /// The pages written in the window come counted from 0: "1-2" are the second and the third.

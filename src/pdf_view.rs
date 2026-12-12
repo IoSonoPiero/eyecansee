@@ -657,6 +657,49 @@ mod tests {
         assert!(h.painted.iter().any(|(t, _)| t.starts_with("Viewing PDF documents needs the PDF engine")), "no card: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
     }
 
+    /// S8.4: an engine that does not start because the system lacks the protection it needs says so,
+    /// in the same words, in the viewer, in the grid (the file's tooltip) and in the print: not an
+    /// empty page nor an engine that broke, and it is started once for all the PDFs of the folder.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_engine_without_protection_says_why() {
+        const NAME: &str = "pdf_view::tests::an_engine_without_protection_says_why";
+        let engine = std::env::temp_dir().join(format!("eyecansee-unsafe-engine-{}", std::process::id()));
+        if std::env::var_os("AUDIT_ENV").is_none() {
+            std::fs::write(&engine, "#!/bin/sh\necho x >> \"$0.starts\"\nexit 20\n").unwrap();
+            assert!(std::process::Command::new("chmod").arg("+x").arg(&engine).status().unwrap().success());
+            own_folder_with(NAME, &[("EYECANSEE_PDF_ENGINE", engine.as_os_str())]);
+            let starts = std::path::PathBuf::from(format!("{}.starts", engine.display()));
+            assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 1, "the engine started again and again");
+            let _ = (std::fs::remove_file(&starts), std::fs::remove_file(&engine));
+            return;
+        }
+        let dir = folder("pdf-unsafe", &["a.png"]);
+        for name in ["b.pdf", "c.pdf", "d.pdf"] {
+            std::fs::write(dir.join(name), fake::file(1, None)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.app.i18n = crate::i18n::I18n::new("en");
+        h.until(|a| (1..4).all(|i| matches!(a.thumbs.get(&i), Some(Err(e)) if crate::pdf::is_unsafe(e))), "the three PDFs, why in the grid");
+        let why = "EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.";
+        let tooltip = |h: &mut Harness| {
+            let mut out = h.ctx.clone().run_ui(egui::RawInput::default(), |ui| h.app.file_tooltip(ui, 1));
+            out.textures_delta.clear();
+            let texts = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None });
+            texts.collect::<Vec<_>>()
+        };
+        let said = tooltip(&mut h);
+        assert!(said.iter().any(|t| t == why), "{said:?}");
+        h.app.activate(1);
+        h.until(|a| matches!(a.full.get(&1), Some(Err(e)) if crate::pdf::is_unsafe(e)), "the viewer");
+        let Some(Err(e)) = h.app.full.get(&1) else { unreachable!() };
+        assert_eq!(h.app.i18n.cannot_load("b.pdf", e), format!("Cannot open b.pdf\n{why}"));
+        assert_eq!(crate::i18n::I18n::new("it").load_error(e), "Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.");
+        assert!(h.app.viewer_error().is_some(), "nothing said in the bar");
+        #[cfg(feature = "print")]
+        crate::print::prints_say_why(&mut h, why);
+    }
+
     /// #425: the characters of the pages on screen are read once they are drawn, one request at a
     /// time; a search asked goes after them; an engine before 1.2 (here 1.0) has no text and is
     /// not asked again.
