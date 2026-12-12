@@ -63,4 +63,4 @@ Un PDF che chiede una password per aprirsi ha nella griglia un lucchetto al post
 - I documenti PDF si possono solo guardare e stampare: per ora non si modificano, non si ruotano e non si salvano in un altro formato.
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
-- EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF; su Linux, se non l'hai scelto per i documenti PDF, lo trovi in **Apri con**, tra le altre applicazioni.
+- EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF. Su Linux lo scegli con **Apri i documenti PDF con EyeCanSee**, al primo avvio o in **Strumenti > Opzioni… > Generale**.
