@@ -21,7 +21,7 @@
 # when no scene is named: tools/shots.sh site/guide site/guide-search site/bookmarks
 # site/open-location site/servers, with EYECANSEE_SHOTS_TO=<folder> for the pictures (default
 # docs/help/img). site/grid, site/viewer, site/devices, site/video-convert and site/model-3d are those of the
-# README too (docs/screenshots/<name>.png, the first command below only); grid and viewer want a
+# README and of its pages in docs/ too (docs/screenshots/<name>.png, the first command below only); grid and viewer want a
 # real phone with the folder DCIM/EyeCanSee-demo (docs/screenshots/SOURCES.txt), devices the FTP
 # server below.
 # The tips at startup (src/tips.rs) have their own pictures, docs/tips/<name>.webp, from the scenes of
@@ -41,7 +41,7 @@
 #   magick <name>.webp -strip <name>.png
 #   magick <name>.png -resize x533 -strip -quality 82 -define webp:method=6 site/img/<name>.webp
 #   magick <name>.png -strip -quality 82 -define webp:method=6 docs/screenshots/<name>.webp
-# (docs/screenshots/servers.png stays a PNG, as the README shows it: the first command only.)
+# (docs/screenshots/servers.png stays a PNG, as docs/servers.md shows it: the first command only.)
 #
 # A scene with the line `ftp-server` has a real FTP server behind the made-up "Home NAS"
 # (nas.example.com, user demo, the 13 photos in Photos), started in the namespace for that scene

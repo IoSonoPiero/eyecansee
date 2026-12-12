@@ -1,6 +1,6 @@
 # Limiti noti
 
-Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei problemi noti è nella sezione "Known limitations" della [roadmap](https://github.com/IoSonoPiero/eyecansee/blob/main/ROADMAP.md) (in inglese).
+Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei problemi noti che toccano i tuoi file o capitano spesso è nella sezione "Known limitations" della [roadmap](https://github.com/IoSonoPiero/eyecansee/blob/main/ROADMAP.md) (in inglese).
 
 ## Immagini
 
