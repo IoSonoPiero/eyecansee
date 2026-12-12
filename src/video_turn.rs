@@ -89,9 +89,21 @@ pub fn turned(rotation: f64, quarters: u8) -> i32 {
     if r > 180 { r - 360 } else { r }
 }
 
-/// Whether the rotation of the video `name` is written over at its place, without FFmpeg.
-fn in_place(name: &str) -> bool {
-    holds_rotation(name) && !needs_display_rotation(name)
+/// The extension of the container a video is in, by its first bytes and not by its name (#440):
+/// "mkv", "webm", or "mp4" for an MP4 or a MOV, which may start with any of its boxes (`mp4::
+/// turn_file` writes nothing over what is not one). `None`: one that holds no rotation (AVI, WMV,
+/// FLV, Ogg, MPEG).
+fn container(head: &[u8]) -> Option<&'static str> {
+    // The packets of an MPEG stream, each with its mark; those of an M2TS after four bytes.
+    let packets = |at: usize| head.get(at) == Some(&0x47) && head.get(2 * at + 188) == Some(&0x47);
+    match head {
+        [0x1A, 0x45, 0xDF, 0xA3, ..] if head.windows(4).any(|w| w == b"webm") => Some("webm"),
+        [0x1A, 0x45, 0xDF, 0xA3, ..] => Some("mkv"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'A', b'V', b'I', b' ', ..] => None,
+        [0x30, 0x26, 0xB2, 0x75, ..] | [b'F', b'L', b'V', ..] | [b'O', b'g', b'g', b'S', ..] | [0, 0, 1, 0xBA | 0xB3, ..] => None,
+        _ if packets(0) || packets(4) => None,
+        _ => Some("mp4"),
+    }
 }
 
 /// The arguments of ffmpeg: every stream copied with the new rotation, the metadata kept.
@@ -128,15 +140,19 @@ fn temp(what: &str, name: &str) -> std::io::Result<std::path::PathBuf> {
 }
 
 /// The video `path` of `op` saved over itself turned by `quarters` clockwise quarter turns, the
-/// original going as `how` says (as a photo's Save). The new one is written into a temporary
-/// file, then sent into place: at any error nothing has been written over the original.
+/// original going as `how` says (as a photo's Save). It stays in the container it is in, whatever
+/// its name says (`container`). The new one is written into a temporary file, then sent into
+/// place: at any error nothing has been written over the original.
 pub(crate) async fn replace(op: &crate::source::Store, path: &str, quarters: u8, how: crate::source::Deletion) -> Result<(), crate::source::Error> {
     let name = crate::source::name(path);
     if !holds_rotation(name) {
         return Err((NO_ROTATION, name.to_string()));
     }
-    let output = temp("out", name).map_err(|e| ("error-detail", e.to_string()))?;
-    let written = if in_place(name) { turned_copy(op, path, &output, quarters).await } else { by_ffmpeg(op, path, &output, quarters).await };
+    let Some(real) = container(&crate::inside::head(op, path).await?) else { return Err((NO_ROTATION, name.to_string())) };
+    // FFmpeg writes the container of this extension.
+    let real = format!("video.{real}");
+    let output = temp("out", &real).map_err(|e| ("error-detail", e.to_string()))?;
+    let written = if needs_display_rotation(&real) { by_ffmpeg(op, path, &real, &output, quarters).await } else { turned_copy(op, path, &output, quarters).await };
     let r = match written {
         Ok(()) => crate::replace::replace_with_file(op, path, &output, how).await,
         Err(e) => Err(e),
@@ -166,16 +182,16 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
     }
 }
 
-/// The Matroska or WebM `path` written into `output` by FFmpeg (`write`), copied here first from a
-/// phone or a server.
-async fn by_ffmpeg(op: &crate::source::Store, path: &str, output: &Path, quarters: u8) -> Result<(), crate::source::Error> {
+/// The Matroska or WebM `path`, whose right name is `real`, written into `output` by FFmpeg
+/// (`write`), copied here first from a phone or a server.
+async fn by_ffmpeg(op: &crate::source::Store, path: &str, real: &str, output: &Path, quarters: u8) -> Result<(), crate::source::Error> {
     let name = crate::source::name(path);
     // Where none can write its rotation, the one that copies tries, as before (VR2).
-    let Some(program) = program(name).or_else(crate::ffmpeg::copier) else { return Err((crate::batch::SKIP_VIDEO, name.to_string())) };
+    let Some(program) = program(real).or_else(crate::ffmpeg::copier) else { return Err((crate::batch::SKIP_VIDEO, name.to_string())) };
     let input = match op.local_file(path) {
         Some(file) => (file, false),
         None => {
-            let file = temp("in", name).map_err(|e| ("error-detail", e.to_string()))?;
+            let file = temp("in", real).map_err(|e| ("error-detail", e.to_string()))?;
             if let Err(e) = crate::batch::download(op, path, &file, || false, |_| {}).await {
                 let _ = std::fs::remove_file(&file);
                 return Err(("error-detail", e.to_string()));
@@ -408,6 +424,52 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Piero, 12/12 (#440): a video under the name of another format keeps its own container, its
+    /// name and every track; FFmpeg wrote the container of the name. An AVI called ".mp4", which
+    /// holds no rotation, is not written over.
+    #[test]
+    fn wrong_names_keep_their_container() {
+        let subtitles = ["-i", "words.srt", "-attach", "made-up.ttf", "-metadata:s:t", "mimetype=application/x-truetype-font", "-c:s", "srt"];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cases: [(&str, &str, &[&str], usize); 4] = [("a.mkv", "a.mp4", &subtitles, 3), ("a.mp4", "a.mkv", &["-i", "words.srt", "-c:s", "mov_text"], 2), ("a.mp4", "b.mkv", &["-timecode", "01:00:00:00"], 2), ("a.mov", "c.mkv", &["-timecode", "01:00:00:00"], 2)];
+        for (made, called, more, tracks) in cases {
+            let Some((dir, op)) = clip(made, more) else { return };
+            if more.contains(&"-timecode") {
+                relabelled(&dir.join(made), b"mett");
+            }
+            let before = streams(&dir.join(made));
+            assert_eq!(before.len(), tracks + 1, "{made}: {before:?}");
+            let file = dir.join(called);
+            std::fs::rename(dir.join(made), &file).unwrap();
+            rt.block_on(replace(&op, called, 1, crate::source::Deletion::Permanent)).unwrap();
+            assert_eq!(streams(&file), before, "{made} called {called}");
+            assert_eq!(turned(read_rotation(Path::new("ffmpeg"), &file).unwrap(), 0), -90, "{made} called {called}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        let Some((dir, op)) = clip("a.avi", &[]) else { return };
+        std::fs::rename(dir.join("a.avi"), dir.join("a.mp4")).unwrap();
+        let was = std::fs::read(dir.join("a.mp4")).unwrap();
+        assert_eq!(rt.block_on(replace(&op, "a.mp4", 1, crate::source::Deletion::Permanent)), Err((NO_ROTATION, "a.mp4".to_string())));
+        assert!(std::fs::read(dir.join("a.mp4")).unwrap() == was);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The containers without a rotation, by their first bytes; anything else is an MP4 to look into.
+    #[test]
+    fn containers_told_by_content() {
+        let stream = |at: usize| (0..256).map(|i| if i % (188 + at) == at { 0x47 } else { 0 }).collect::<Vec<u8>>();
+        let without: [&[u8]; 7] = [b"RIFF\x10\0\0\0AVI LIST", &[0x30, 0x26, 0xB2, 0x75, 0x8E], b"FLV\x01", b"OggS\0", &[0, 0, 1, 0xBA, 0x44], &stream(0), &stream(4)];
+        for head in without {
+            assert_eq!(container(head), None, "{head:?}");
+        }
+        assert_eq!(container(b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84webm"), Some("webm"));
+        assert_eq!(container(b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88matroska"), Some("mkv"));
+        // One that starts with its media, its size beginning as the packets of a stream do.
+        for head in [&b"\0\0\0\x18ftypmp42"[..], b"\x47\0\0\x10mdat", b"\0\0\0\x08wide", b""] {
+            assert_eq!(container(head), Some("mp4"), "{head:?}");
+        }
+    }
+
     /// An MP4 that is not understood (cut, or no MP4 at all): an error that says so, nothing
     /// written, never through FFmpeg.
     #[test]
@@ -441,7 +503,7 @@ mod tests {
             for e in std::fs::read_dir(at).unwrap().flatten().map(|e| e.path()) {
                 match e.is_dir() {
                     true => todo.push(e),
-                    false if in_place(&e.to_string_lossy()) => files.push(e),
+                    false if holds_rotation(&e.to_string_lossy()) && !needs_display_rotation(&e.to_string_lossy()) => files.push(e),
                     false => {}
                 }
             }
