@@ -1,0 +1,8 @@
+# Options > General with the PDF engine downloaded (#396): the box "Open PDF documents with EyeCanSee".
+desktop-file
+data-file eyecansee/components/pdf-engine-8193-5/eyecansee-pdf-engine
+set remember_location true
+set check_updates true
+3 act options
+5 shot options-pdf-default
+5.5 end

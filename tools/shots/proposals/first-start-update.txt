@@ -1,0 +1,9 @@
+# The window of who updates from 0.78 (#396, Piero 12/12): the PDF engine alone, then ticked, with
+# the default app after it.
+desktop-file
+set welcome_seen true
+set addons_offered ["libmpv", "ffmpeg", "occt"]
+2 shot update-1-new 310 140 580 520
+2.5 click 600 400
+3.5 shot update-2-ticked 310 140 580 520
+5 end
