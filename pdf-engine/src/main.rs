@@ -3,8 +3,8 @@
 //! (`text`). A program of its own, downloaded as an add-on, so that a
 //! file that crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it
 //! shows PDFs and starts it again if it ends. It reads requests on its input and answers on its
-//! output (`protocol`); no network, no files written: on Linux it takes the right to them away from
-//! itself before it reads a PDF (`fence`).
+//! output (`protocol`); no network, no files written: before it reads a PDF it takes the right to them
+//! away from itself, on Linux both, on Windows the files on disks with permissions (`fence`).
 //!
 //! PDFium (`libpdfium.so`, `pdfium.dll`, next to the program) draws the pages; hayro, inside the
 //! program, those PDFium cannot open. A panic is caught and answered as an error; a page that
@@ -16,8 +16,11 @@
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "fence_linux.rs"]
 mod fence;
-/// No fence yet on the other systems.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(windows)]
+#[path = "fence_windows.rs"]
+mod fence;
+/// No fence on the other systems, which the add-on is not built for.
+#[cfg(not(any(windows, all(target_os = "linux", target_arch = "x86_64"))))]
 mod fence {
     pub fn raise() -> Result<(), String> {
         Ok(())
@@ -142,3 +145,6 @@ mod password_tests;
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod fence_tests;
+
+#[cfg(all(test, windows))]
+mod fence_windows_tests;
