@@ -476,7 +476,7 @@ error-cancelled = Annullato.
 error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
-about-tagline = Visualizzatore, gestore ed editor di foto, video, modelli 3D e disegni CAD per Linux e Windows
+about-tagline = Visualizzatore e gestore di foto, video, modelli 3D e disegni CAD, con un editor delle immagini, per Linux e Windows
 about-license = Software libero con licenza GNU General Public License, versione 3 o successiva.
 about-warranty =
     È distribuito senza alcuna garanzia, nei limiti consentiti dalla legge: lo usi a tuo rischio.

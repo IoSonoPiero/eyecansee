@@ -66,7 +66,8 @@ The rare formats (XCF, PSB, DPX, FITS and others) need the official ImageMagick 
 ```powershell
 winget install LLVM.LLVM
 # ImageMagick-<version>-Q16-HDRI-x64-dll.exe from https://imagemagick.org/script/download.php#windows
-.\ImageMagick-7.1.2-36-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
+# (tried with 7.1.2-36): below, write the name of the file you downloaded.
+.\ImageMagick-<version>-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
 ```
 
 Build and run (without `--features magick` the rare formats are left out and ImageMagick and LLVM are not needed; without `heif` HEIC and AVIF are left out too, and vcpkg is not needed):
@@ -81,3 +82,7 @@ $env:EYECANSEE_MAGICK = $env:IMAGE_MAGICK_DIR   # where the exe in target\releas
 cargo build --release --no-default-features --features heif,magick
 .\target\release\eyecansee.exe $env:USERPROFILE\Pictures
 ```
+
+The four variables hold only for that PowerShell window: set them again in a new one, or the build stops with an error about `pkg-config`. The first build takes about 10 minutes (measured with 12 cores and 12 GB of memory) and about 4.5 GB.
+
+`cargo test` runs the tests, with the same variables set (about 15 GB in all). The tests of the videos skip themselves without libmpv and FFmpeg, and say so: the Windows job in [`ci.yml`](../.github/workflows/ci.yml) shows where to put them.
