@@ -17,6 +17,7 @@ use tiff::tags::Tag;
 use super::Picture;
 use super::app::Stop;
 use super::sheets::Counted;
+use crate::encode::Format;
 use crate::encode::density::{Density, Unit};
 use crate::settings::PrintScaling;
 use crate::source::{File, Store};
@@ -59,25 +60,30 @@ pub(super) fn find(rt: &tokio::runtime::Handle, store: &Store, paths: &[String],
     files().zip(tiffs).map(|((path, listed), tiff)| if tiff && !stop.stopped() { of_file(rt, store, path, listed) } else { None }).collect()
 }
 
-/// Whether the file is a TIFF by its first bytes, whatever its name (#440); not a RAW photo, a
-/// TIFF inside with directories of its own.
+/// Whether the file is a TIFF by its first bytes, whatever its name (`inside::real_name`, #440);
+/// not one called as a RAW photo, a TIFF inside with directories of its own.
 async fn starts_as_tiff(store: &Store, path: &str, listed: Option<&File>) -> bool {
-    if !super::printable(path) || crate::decode::is_raw(path) || listed.is_some_and(|f| f.size < 8) {
+    if !super::printable(path) || listed.is_some_and(|f| f.size < 8) {
         return false;
     }
-    let start = match crate::occt::local(store, path) {
-        Some(local) => std::fs::File::open(local).and_then(|mut f| array::<4>(&mut f)).ok(),
-        None => store.read_range(path, 0, 4).await.ok().and_then(|b| b.try_into().ok()),
-    };
-    matches!(start.as_ref(), Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+"))
+    crate::inside::head(store, path).await.is_ok_and(|head| Format::of_file(&crate::inside::real_name(&head, path)) == Some(Format::Tiff))
 }
 
 fn of_file(rt: &tokio::runtime::Handle, store: &Store, path: &str, listed: Option<&File>) -> Option<Pages> {
-    if let Some(local) = crate::occt::local(store, path) {
-        return pages(&mut std::io::BufReader::new(std::fs::File::open(local).ok()?));
-    }
-    let bytes = rt.block_on(view_memory::read(store, path, listed, Use::Whole, false)).ok()?;
-    pages(&mut Cursor::new(bytes))
+    let read = || rt.block_on(view_memory::read(store, path, listed, Use::Whole, false)).ok();
+    let (bytes, pages) = match crate::occt::local(store, path) {
+        // Most have one page, found without reading the file whole.
+        Some(local) => (None, pages(&mut std::io::BufReader::new(std::fs::File::open(local).ok()?))?),
+        None => {
+            let bytes = read()?;
+            let pages = pages(&mut Cursor::new(&bytes))?;
+            (Some(bytes), pages)
+        }
+    };
+    // A RAW photo called ".jpg" or ".tif": only the whole file tells it. One that cannot be read
+    // keeps its pages, sheets not read.
+    let raw = bytes.or_else(read).is_some_and(|b| crate::decode::is_raw(&crate::inside::real_name(&b, path)));
+    (!raw).then_some(pages)
 }
 
 /// The pages of the TIFF `file`; `None` when it makes one sheet as any image: a single page, or

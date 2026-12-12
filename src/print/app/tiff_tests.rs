@@ -29,13 +29,26 @@ fn page(grey: u8) -> Page {
 }
 
 fn tiff(pages: &[Page]) -> Vec<u8> {
+    with_first(pages, &[])
+}
+
+/// A RAW photo with `pages` in its directories: the version of a DNG in the first one.
+fn dng(pages: &[Page]) -> Vec<u8> {
+    with_first(pages, &[1, 4, 0, 0])
+}
+
+/// `version`: the DNGVersion tag of the first page, none when empty.
+fn with_first(pages: &[Page], version: &[u8]) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     let mut enc = TiffEncoder::new(&mut out).unwrap();
-    for p in pages {
+    for (i, p) in pages.iter().enumerate() {
         let mut image = enc.new_image::<RGB8>(p.size.0, p.size.1).unwrap();
         image.resolution(ResolutionUnit::Inch, Rational { n: p.dpi, d: 1 });
         image.encoder().write_tag(Tag::Orientation, p.orientation).unwrap();
         image.encoder().write_tag(Tag::NewSubfileType, p.subfile).unwrap();
+        if i == 0 && !version.is_empty() {
+            image.encoder().write_tag(Tag::Unknown(50706), version).unwrap();
+        }
         image.write_data(&vec![p.grey; (p.size.0 * p.size.1 * 3) as usize]).unwrap();
     }
     out.into_inner()
@@ -140,6 +153,32 @@ fn print_the_pages_of_a_tiff_called_otherwise() {
     assert_eq!(f.print(&job, grey), [10, 60, 110, 10, 60, 110, 10, 60, 110].map(Some));
 }
 
+/// What a file is, not its name (#440): a RAW photo called as a picture, whose directories are its
+/// own, is one sheet, from this computer and from a server; a video, a PDF or nothing under a
+/// photo's name are one sheet each that is not read, and the photo after them prints.
+#[test]
+fn print_files_under_the_name_of_a_photo_as_what_they_are() {
+    let raw = dng(&[page(10), page(60)]);
+    let mut files = vec![("a.jpg", raw.clone()), ("b.tif", raw.clone()), ("c.png", raw), ("d.jpg", crate::mp4::tests::video(160, 90)), ("e.jpg", b"%PDF-1.7 made up".to_vec()), ("f.tif", Vec::new())];
+    files.push(("g.jpg", jpeg()));
+    files.push(("h.jpg", tiff(&[page(110)])));
+    let f = Folder::new("otherwise", &files);
+    let job = f.counted();
+    assert_eq!(job.parts, (0..8).map(Part::Image).collect::<Vec<_>>());
+    let got = f.print(&job, |p| p.map(|p| (p.pixels.get_pixel(0, 0)[0], natural_dpi(p.density.as_ref()).round() as u32)));
+    assert_eq!(got[3..6], [None, None, None]);
+    assert_eq!(got[6].map(|g| g.0), Some(200));
+    assert_eq!(got[7], Some((110, 150)), "a TIFF of one page called .jpg, with its own density");
+
+    let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    for (name, bytes) in &files {
+        f.rt.block_on(dal.write(name, bytes.clone())).unwrap();
+    }
+    let job = Job::new(f.names.clone(), Turn::default(), None, 0, 0);
+    let job = count(f.rt.handle(), &Store::Dal(dal), job, &vec![None; f.names.len()]).counted();
+    assert_eq!(job.parts, (0..8).map(Part::Image).collect::<Vec<_>>(), "of a server");
+}
+
 /// A page that cannot be read leaves the others: its sheet counts among those not read.
 #[test]
 fn print_the_other_pages_of_a_tiff_with_a_broken_one() {
@@ -212,7 +251,8 @@ fn print_the_pages_of_a_tiff_of_a_server() {
     let before = read();
     let job = count(rt.handle(), &store, job, &listed).counted();
     let counting = read() - before;
-    assert_eq!(counting, 4 * 4 + 2 * pages.len(), "more read than the first bytes and the TIFFs");
+    let head = |b: &Vec<u8>| b.len().min(256);
+    assert_eq!(counting, 2 * head(&photo) + 2 * head(&pages) + 2 * pages.len(), "more read than the first bytes and the TIFFs");
     assert_eq!(job.parts.len(), 8);
     let mut open = None;
     let got: Vec<_> = (0..8).map(|i| grey(sheet(rt.handle(), &store, &job, &listed, i, &mut open))).collect();
