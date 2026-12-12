@@ -157,6 +157,8 @@ sftp-rsa-key = **{ $host }** opened with an RSA key.
 
     This warning appears once per server each time EyeCanSee starts.
 error-trash-failed = The original could not be moved to the trash: it is unchanged.
+# Emptying the trash stopped by an error (why, on the line under it) or by a phone unplugged.
+trash-emptying-stopped = Emptying the trash has stopped: the files that were not deleted are still in the trash.
 error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
@@ -630,16 +632,16 @@ status-phone-working = The phone is { $what ->
 status-phone-deaf = The phone is writing **{ $name }**: its folders will open when it is done.
 status-phone-waiting = The phone has not answered for { $s } s ({ $name }): waiting…
 status-phone-waiting-open = The phone has not answered for { $s } s: waiting…
-status-phone-stalled = Windows has not talked to the phone for { $s } s: unplug the cable and plug it in again, or wait
+status-phone-stalled = Windows has not talked to the phone for { $s } s: it usually recovers in 5-6 minutes, or unplug the cable and plug it in again
 phone-stalled =
     { "**" }Windows has lost the connection with the phone.**
 
-    Unplug the cable and plug it in again (then "File transfer"), or wait a few minutes: it recovers by itself.
+    It usually recovers by itself in 5-6 minutes. If you would rather not wait, unplug the cable and plug it in again (then "File transfer").
     The phone and its files are fine.
 phone-stalled-upload =
     { "**" }Windows has lost the connection with the phone.**
 
-    Unplug the cable and plug it in again (then "File transfer"), or wait a few minutes: it recovers by itself.
+    It usually recovers by itself in 5-6 minutes. If you would rather not wait, unplug the cable and plug it in again (then "File transfer").
     The phone and its files are fine.
 
     { "**" }{ $name }** will need copying again.

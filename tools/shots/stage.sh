@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The demo home of tools/shots.sh: $1 = test files (notes/test-files), $2 = work folder, where it
+# The demo home of tools/shots.sh: $1 = test files (notes/test-files, the developer's private
+# collection: the public zips of the `test-files` release hold other files), $2 = work folder, where it
 # makes home/demo, disks/<name> (the contents of the made-up USB stick and external disk),
 # settings.json and servers.json. Only files free to show (tools/shots/SOURCES.txt); folders with
 # neutral names, servers made up (example.com). $3, if that file is there: the names of folders,

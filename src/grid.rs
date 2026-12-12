@@ -586,7 +586,7 @@ impl App {
     /// rows, then all the others in the folder from top to bottom (saved to disk only).
     /// `up`: 1 if the grid starts with the ".." cell.
     pub(crate) fn prefetch_thumbs(&mut self, rows: std::ops::Range<usize>, cols: usize, up: usize, ndirs: usize, nfiles: usize) {
-        if self.loader.is_none() || !matches!(self.listings.get(&self.dir), Some(Ok(_))) {
+        if self.loader.is_none() || !matches!(self.listings.get(&self.dir), Some(Ok(_))) || self.no_thumbs_emptying() {
             return;
         }
         let to_file = |cell: usize| cell.saturating_sub(up + ndirs).min(nfiles);

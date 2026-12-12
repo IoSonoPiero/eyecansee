@@ -888,13 +888,14 @@ pub(crate) mod tests {
     /// without the place.
     #[test]
     fn records_the_place() {
+        // Made-up position, in the open sea, and city.
         let xmp = |props: &str| format!(r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" {props}>
 <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Sea</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"#);
         let img = DynamicImage::new_rgb8(8, 8);
         let jpeg = Original::with_meta(img.clone(), &[]).encode(&Options::default()).unwrap();
         assert!(!Original::with_meta(img.clone(), &jpeg).has_place(Format::Jpeg), "no metadata");
-        for (what, props, place) in [("GPS", r#"exif:GPSLatitude="40,21.5N" exif:GPSLongitude="18,10.2E""#, true), ("city", r#"photoshop:City="Lecce""#, true), ("title", "", false)] {
+        for (what, props, place) in [("GPS", r#"exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E""#, true), ("city", r#"photoshop:City="Sampletown""#, true), ("title", "", false)] {
             let side = xmp(props);
             let original = Original::with_meta_beside(img.clone(), &jpeg, "a.jpg", Some(side.as_bytes()));
             for format in [Format::Jpeg, Format::Png, Format::Webp] {
@@ -909,18 +910,19 @@ pub(crate) mod tests {
     /// place, its position and city gone; with nothing, no XMP at all.
     #[test]
     fn sidecar_without_the_place() {
+        // Made-up position, in the open sea, and city.
         let side = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"
- exif:GPSLatitude="40,21.5N" exif:GPSLongitude="18,10.2E" photoshop:City="Lecce">
+ exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E" photoshop:City="Sampletown">
 <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Sea</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"#;
         let img = DynamicImage::new_rgb8(8, 8);
         let jpeg = Original::with_meta(img.clone(), &[]).encode(&Options::default()).unwrap();
         let original = Original::with_meta_beside(img.clone(), &jpeg, "a.jpg", Some(side.as_bytes()));
         let xmp = |keep: Keep| Original::with_meta(img.clone(), &original.encode(&Options { meta: keep, ..Options::default() }).unwrap()).xmp.map(|x| String::from_utf8(x).unwrap());
         let all = xmp(Keep::All).unwrap();
-        assert!(all.contains("GPSLatitude") && all.contains("Lecce") && all.contains("Sea"), "{all}");
+        assert!(all.contains("GPSLatitude") && all.contains("Sampletown") && all.contains("Sea"), "{all}");
         let shared = xmp(Keep::NoPlace).unwrap();
-        assert!(!shared.contains("GPS") && !shared.contains("Lecce") && shared.contains("Sea"), "{shared}");
+        assert!(!shared.contains("GPS") && !shared.contains("Sampletown") && shared.contains("Sea"), "{shared}");
         assert_eq!(xmp(Keep::Nothing), None);
     }
 

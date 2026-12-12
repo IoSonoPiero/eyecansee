@@ -456,10 +456,12 @@ impl App {
     /// said once in the bar (Piero, 10/12 evening).
     pub(crate) fn go_home_lost(&mut self, ctx: &egui::Context, name: &str) {
         self.network_folders.waiting = None;
+        let emptying = self.emptying_left();
         self.drop_deletion_wait();
         self.turn = Default::default();
         self.open_source(ctx, &crate::navigation::home_or("/"));
-        self.error = Some(self.i18n.t_plain("place-unreached-home", &[("place", name)]));
+        let said = self.i18n.t_plain("place-unreached-home", &[("place", name)]);
+        self.error = Some(emptying.into_iter().fold(said, |said, e| format!("{said}\n{e}")));
     }
 
     /// The place shown as the left panel names it: a share of the Network block, a device, a

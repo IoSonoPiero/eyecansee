@@ -237,6 +237,10 @@ mod tests {
             crate::test_skip::skip("no libmpv");
             return;
         }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "srt"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
         if own_folder("video_subs::tests::v_said_and_gone_with_the_viewer") {
             return;
         }
@@ -251,10 +255,7 @@ mod tests {
             .status()
             .is_ok_and(|s| s.success());
         std::fs::remove_file(&srt).unwrap();
-        if !made {
-            crate::test_skip::skip("no ffmpeg");
-            return;
-        }
+        assert!(made, "ffmpeg made no video");
         let mut h = Harness::new(&dir);
         h.app.viewing = Some(0);
         h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| !p.tracks().is_empty()), "the tracks of the video read");

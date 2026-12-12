@@ -1,6 +1,8 @@
-//! Tests only: a test that cannot run here because a tool is missing (libmpv, FFmpeg) says so
-//! (audit P.2). Without `--nocapture` its "skipped" line is hidden and the test counts as passed,
-//! so a green CI said nothing about the video player. Two variables:
+//! Tests only: a test that cannot run here because a tool is missing (libmpv, FFmpeg, a sound
+//! output) says so (audit P.2): "SKIPPED <test>: <why>" on the screen, in a plain `cargo test` too.
+//! libtest has no skipped tests: the test still counts as "ok" in its line and in the total, so
+//! only these lines tell it from one that was run. What is missing is found out before the test,
+//! never from what the test sees fail: a defect would pass for a missing tool. Two variables:
 //! - `EYECANSEE_SKIPPED=<file>`: each skip adds a line "<test>: <why>" to that file, which the CI
 //!   prints at the end of the tests;
 //! - `EYECANSEE_NO_SKIP=1`: a skip is a failure, where the tools are known to be there (the
@@ -9,18 +11,36 @@
 use std::io::Write;
 
 /// The test running on this thread is skipped because of `why` ("no libmpv"): a failure with
-/// `EYECANSEE_NO_SKIP`, otherwise written down. The test returns after it.
+/// `EYECANSEE_NO_SKIP`, otherwise written down. The test returns after it, or goes on without the
+/// part that `why` names.
 #[track_caller]
 pub(crate) fn skip(why: &str) {
     let test = std::thread::current().name().unwrap_or("a test").to_string();
     let line = format!("{test}: {why}");
-    println!("skipped: {why}");
+    say(&format!("SKIPPED {line}"));
     if let Some(list) = std::env::var_os("EYECANSEE_SKIPPED") {
         // One line per write: the tests that skip at the same time do not mix their lines.
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&list);
         let _ = file.and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
     }
     assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
+}
+
+/// `line` on the screen, in one write: straight to the error output, which libtest does not capture
+/// (it does `println!` and `eprintln!`, and shows them only if the test fails).
+pub(crate) fn say(line: &str) {
+    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+}
+
+/// Why the `ffmpeg` in `PATH` cannot make the video of a test with `encoders`, if it cannot: the
+/// one of Fedora runs, without libx264.
+pub(crate) fn ffmpeg_lacks(encoders: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("ffmpeg").args(["-hide_banner", "-encoders"]).output();
+    let Some(out) = out.ok().filter(|o| o.status.success()) else { return Some("no working ffmpeg".into()) };
+    let list = String::from_utf8_lossy(&out.stdout);
+    let has = |e: &str| list.lines().any(|l| l.split_whitespace().nth(1) == Some(e));
+    let lacking: Vec<_> = encoders.iter().copied().filter(|e| !has(e)).collect();
+    (!lacking.is_empty()).then(|| format!("no ffmpeg with {}", lacking.join(" and ")))
 }
 
 /// Whether the variable's value asks for no skip: set and not empty or "0".

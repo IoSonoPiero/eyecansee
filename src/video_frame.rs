@@ -175,7 +175,7 @@ mod tests {
         assert_eq!((m.make.as_deref(), m.model.as_deref()), (Some("Acme"), Some("Cam 9")));
         assert_eq!(m.taken.as_ref().map(|t| t.strftime("%Y-%m-%d %H:%M:%S%.3f %:z").to_string()).as_deref(), Some("2026-06-14 10:30:12.500 +02:00"));
         assert_eq!(m.place, Some((45.4641, 9.1919, None)));
-        assert_eq!(frame_meta(&tags, 0.0, Some((40.0, 18.0, Some(12.0))), None, &tz).place, Some((40.0, 18.0, Some(12.0))));
+        assert_eq!(frame_meta(&tags, 0.0, Some((12.0, 67.0, Some(12.0))), None, &tz).place, Some((12.0, 67.0, Some(12.0))));
         assert_eq!(frame_meta(&[], 0.0, None, Some((1.0, 2.0)), &tz).place, Some((1.0, 2.0, None)));
         assert_eq!(frame_meta(&[], 5.0, None, None, &tz), FrameMeta::default());
     }

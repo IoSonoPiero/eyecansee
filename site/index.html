@@ -118,7 +118,7 @@ sudo dnf install eyecansee</code></pre>
 <section id="features">
   <h2>What it does</h2>
   <div class="cards">
-    <div class="card"><h3>Browse everything the same way</h3><p>Folders, external disks and USB sticks, SFTP, FTP and FTPS servers, Android phones and cameras over USB. No import and no database: open a folder and the photos are there. Bookmarks bring any of them back with one click.</p></div>
+    <div class="card"><h3>Browse everything the same way</h3><p>Folders, external disks and USB sticks, SFTP, FTP and FTPS servers, Android phones and cameras over USB. No import and no database: open a folder and the photos are there. Bookmarks bring any of them back with one click. What it was tried with is on GitHub: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/servers.md">servers</a> and <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phones.md">phones</a>, with the measured times.</p></div>
     <div class="card"><h3>Viewer</h3><p>Zoom, preloading, so the next image is usually ready, animated GIF, WebP and PNG played, the pages of TIFF files turned, the short video of motion photos played, photo details (camera, exposure, date, place on a map), videos with audio, smooth from a server too when the connection is fast enough, and a full-screen slideshow.</p></div>
     <div class="card"><h3>Copy between devices</h3><p>Copy and move from the phone to a disk or a server and back, rename, delete with a trash on every device. Downloads from a distant SFTP server come close to FileZilla's speed on the same computer: about 15 MB/s from a Hetzner Storage Box.</p></div>
     <div class="card"><h3>Convert</h3><p>Images to JPEG, PNG, WebP, AVIF, TIFF and more, one or many at once, into any folder, also on a phone or a server; videos with FFmpeg, on the graphics card when it can, keeping the metadata and the GPS track of dashcams and drones; audio files to MP3, AAC, Opus, FLAC, WAV or Ogg Vorbis, keeping their tags. A video turned in the viewer or the grid is saved in seconds, without encoding it again. Many photos resized in one click from the right-click menu, at sizes you set in Options: the copies go next to the originals, in their format and with their metadata.</p></div>
@@ -150,19 +150,6 @@ sudo dnf install eyecansee</code></pre>
     <div class="card"><h3>Search every page</h3><p>The search field is ready as soon as the guide opens. It looks through every page, ignoring capitals and accents, and highlights the words found.</p></div>
     <div class="card"><h3>As in a browser</h3><p>Back and forward, links from one page to another, the contents always at hand. The same pages can also be read <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/en/index.md">on GitHub</a>.</p></div>
   </div>
-</section>
-
-<section id="numbers">
-  <h2>Phones over USB: the numbers</h2>
-  <video class="shot" src="img/mtp-open.mp4" poster="img/mtp-open-poster.jpg" width="800" height="534" controls autoplay muted loop playsinline preload="metadata" aria-label="A folder on an Android phone opened over USB, its thumbnails appearing at once"></video>
-  <p class="caption">A folder of 400 files on an Android phone over USB, Fedora 44, cold caches.</p>
-  <div class="numbers">
-    <div class="number"><b>0.07 s</b><span>EyeCanSee lists the folder, after a 0.5 s open; first thumbnails within 0.8 s</span></div>
-    <div class="number"><b>9.3 s</b><span>the file manager (gvfs) just to list the names</span></div>
-    <div class="number"><b>5.5 → 0.40 s</b><span>folder listing in mtp-rs with my PR #45, measured by the maintainer on a Galaxy S23 Ultra (3248 photos)</span></div>
-    <div class="number"><b>2.8 → 0.24 s</b><span>the same on a Pixel 9 Pro XL</span></div>
-  </div>
-  <p>On Linux EyeCanSee talks to the phone directly over USB with <a href="https://github.com/vdavid/mtp-rs">mtp-rs</a>, a pure Rust MTP library, instead of going through the file manager.</p>
 </section>
 
 <section id="screenshots">

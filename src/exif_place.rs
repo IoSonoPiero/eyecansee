@@ -19,7 +19,7 @@ const LONG: u16 = 4;
 const RATIONAL: u16 = 5;
 
 /// Nearer than this (degrees, about 30 m) the sidecar's position is the camera's rounded: the XMP
-/// writes minutes with two decimals (`40,21.09N`, 18 m), a phone's EXIF to the hundredth of a
+/// writes minutes with two decimals (`12,20.74N`, 18 m), a phone's EXIF to the hundredth of a
 /// second. The camera's, more exact, stays.
 const SAME_PLACE: f64 = 0.0003;
 /// The same for the altitude, in metres (`413/5` in a sidecar for the camera's 82.69).
@@ -167,23 +167,24 @@ mod tests {
         for little in [true, false] {
             let ascii = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
             let r = |n, d| Rational { num: n, denom: d };
+            // Made-up positions, in the open sea.
             let fields = [
                 field(Tag::Make, ascii("Google camera")),
                 field(Tag::GPSLatitudeRef, ascii("N")),
-                field(Tag::GPSLatitude, Value::Rational(vec![r(45, 1), r(25, 1), r(2543, 100)])),
+                field(Tag::GPSLatitude, Value::Rational(vec![r(30, 1), r(15, 1), r(2543, 100)])),
                 field(Tag::GPSLongitudeRef, ascii("W")),
-                field(Tag::GPSLongitude, Value::Rational(vec![r(75, 1), r(41, 1), r(147, 10)])),
+                field(Tag::GPSLongitude, Value::Rational(vec![r(45, 1), r(30, 1), r(147, 10)])),
                 field(Tag::GPSAltitude, Value::Rational(vec![r(8269, 100)])),
                 field(Tag::GPSImgDirection, Value::Rational(vec![r(312, 1)])),
             ];
             let t = crate::meta::write_exif(&fields, little).unwrap();
-            let out = placed(&t, ((40.351131, 18.175), Some(95.0))).unwrap();
-            assert_eq!(get(&out, Tag::GPSLatitude).unwrap(), "40 deg 21 min 4.072 sec");
+            let out = placed(&t, ((12.345678, 67.875), Some(95.0))).unwrap();
+            assert_eq!(get(&out, Tag::GPSLatitude).unwrap(), "12 deg 20 min 44.441 sec");
             assert_eq!((get(&out, Tag::GPSLatitudeRef).unwrap(), get(&out, Tag::GPSLongitudeRef).unwrap()), ("N".to_string(), "E".to_string()));
-            assert_eq!(get(&out, Tag::GPSLongitude).unwrap(), "18 deg 10 min 30 sec");
+            assert_eq!(get(&out, Tag::GPSLongitude).unwrap(), "67 deg 52 min 30 sec");
             assert_eq!(get(&out, Tag::GPSAltitude).unwrap(), "95");
             // An altitude that only rounds the camera's (82.6 for 82.69): the camera's stays.
-            assert_eq!(get(&placed(&t, ((40.351131, 18.175), Some(82.6))).unwrap(), Tag::GPSAltitude).unwrap(), "82.69");
+            assert_eq!(get(&placed(&t, ((12.345678, 67.875), Some(82.6))).unwrap(), Tag::GPSAltitude).unwrap(), "82.69");
             assert_eq!(get(&out, Tag::GPSImgDirection).unwrap(), "312", "the other GPS fields stay");
             assert_eq!(get(&out, Tag::Make).unwrap(), "\"Google camera\"");
             // Without an altitude in the sidecar, the camera's stays.
@@ -191,32 +192,34 @@ mod tests {
         }
     }
 
-    /// A sidecar that only rounds the camera's values (`40,21.09N`, `413/5`) changes nothing: the
+    /// A sidecar that only rounds the camera's values (`12,20.74N`, `413/5`) changes nothing: the
     /// camera's are more exact. A new altitude alone keeps the camera's position.
     #[test]
     fn a_rounded_copy_changes_nothing() {
         let r = |n, d| Rational { num: n, denom: d };
         let ascii = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
+        // Made-up position, in the open sea.
         let fields = [
             field(Tag::GPSLatitudeRef, ascii("N")),
-            field(Tag::GPSLatitude, Value::Rational(vec![r(40, 1), r(21, 1), r(543, 100)])),
+            field(Tag::GPSLatitude, Value::Rational(vec![r(12, 1), r(20, 1), r(4444, 100)])),
             field(Tag::GPSLongitudeRef, ascii("E")),
-            field(Tag::GPSLongitude, Value::Rational(vec![r(18, 1), r(10, 1), r(3012, 100)])),
+            field(Tag::GPSLongitude, Value::Rational(vec![r(67, 1), r(52, 1), r(3012, 100)])),
             field(Tag::GPSAltitude, Value::Rational(vec![r(8269, 100)])),
         ];
         let t = crate::meta::write_exif(&fields, true).unwrap();
-        let (lat, lon) = (40.0 + 21.09 / 60.0, 18.0 + 10.5 / 60.0);
+        let (lat, lon) = (12.0 + 20.74 / 60.0, 67.0 + 52.5 / 60.0);
         assert!(placed(&t, ((lat, lon), Some(82.6))).is_none());
         let higher = placed(&t, ((lat, lon), Some(120.0))).unwrap();
         assert_eq!(get(&higher, Tag::GPSAltitude).unwrap(), "120");
-        assert_eq!(get(&higher, Tag::GPSLatitude).unwrap(), "40 deg 21 min 5.43 sec", "the camera's position, exact");
+        assert_eq!(get(&higher, Tag::GPSLatitude).unwrap(), "12 deg 20 min 44.44 sec", "the camera's position, exact");
     }
 
     /// An EXIF without GPS gets one, its other fields kept.
     #[test]
     fn a_gps_directory_where_there_was_none() {
         let t = crate::meta::write_exif(&[field(Tag::Make, Value::Ascii(vec![b"Maker name".to_vec()]))], true).unwrap();
-        let out = placed(&t, ((-33.5, 151.25), Some(-3.0))).unwrap();
+        // Made-up position, in the open sea.
+        let out = placed(&t, ((-33.5, 95.25), Some(-3.0))).unwrap();
         assert_eq!((get(&out, Tag::GPSLatitudeRef).unwrap(), get(&out, Tag::GPSLongitudeRef).unwrap()), ("S".to_string(), "E".to_string()));
         assert_eq!(get(&out, Tag::GPSAltitudeRef).unwrap(), "below sea level");
         assert_eq!(get(&out, Tag::Make).unwrap(), "\"Maker name\"");

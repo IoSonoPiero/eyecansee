@@ -832,7 +832,7 @@ mod tests {
         let file = File { path: "card/DCIM/DJI_0001.MP4".into(), size: 5, modified: "m".into() };
         let key = |f: &File| rt.block_on(meta_key(&op, f)).modified;
         let alone = key(&file);
-        std::fs::write(dir.join("card/DCIM/DJI_0001.SRT"), b"[latitude: 40.3] [longitude: 18.4]").unwrap();
+        std::fs::write(dir.join("card/DCIM/DJI_0001.SRT"), b"[latitude: 12.3] [longitude: 67.8]").unwrap();
         let with_srt = key(&file);
         std::fs::write(dir.join("card/gps.sqlite"), b"track").unwrap();
         let with_gps = key(&file);

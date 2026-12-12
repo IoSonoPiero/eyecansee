@@ -584,14 +584,14 @@ pub(crate) mod tests {
 <dc:title><rdf:Alt><rdf:li xml:lang="x-default">From the sidecar</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"#;
         let inside = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about="" xmlns:xap="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
- xap:Rating="1" xap:Label="Blue &amp; co" Iptc4xmpCore:Location="Lecce">
+ xap:Rating="1" xap:Label="Blue &amp; co" Iptc4xmpCore:Location="Sampletown">
 <dc:title><rdf:Alt><rdf:li xml:lang="x-default">From the file</rdf:li></rdf:Alt></dc:title>
 <dc:creator><rdf:Seq><rdf:li>Ann</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
         let out = String::from_utf8(with_sidecar(Some(inside.as_bytes()), side.as_bytes())).unwrap();
         let f = crate::xmp_fields::read(out.as_bytes());
         assert_eq!((f.title.as_deref(), f.rating), (Some("From the sidecar"), Some(5)), "{out}");
         assert_eq!((f.labels, f.creators), (vec!["Blue & co".to_string()], vec!["Ann".to_string()]), "{out}");
-        assert!(out.contains("Iptc4xmpCore:Location=\"Lecce\"") && !out.contains("From the file") && !out.contains("\"1\""), "{out}");
+        assert!(out.contains("Iptc4xmpCore:Location=\"Sampletown\"") && !out.contains("From the file") && !out.contains("\"1\""), "{out}");
         assert_eq!(with_sidecar(None, side.as_bytes()), side.as_bytes());
         assert_eq!(with_sidecar(Some(b"<broken"), side.as_bytes()), side.as_bytes());
     }

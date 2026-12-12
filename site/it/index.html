@@ -118,7 +118,7 @@ sudo dnf install eyecansee</code></pre>
 <section id="features">
   <h2>Cosa fa</h2>
   <div class="cards">
-    <div class="card"><h3>Tutto si sfoglia allo stesso modo</h3><p>Cartelle, dischi esterni e chiavette, server SFTP, FTP e FTPS, telefoni Android e fotocamere via USB. Niente importazione e nessun database: apri una cartella e le foto sono lì. Con i segnalibri ci torni con un clic.</p></div>
+    <div class="card"><h3>Tutto si sfoglia allo stesso modo</h3><p>Cartelle, dischi esterni e chiavette, server SFTP, FTP e FTPS, telefoni Android e fotocamere via USB. Niente importazione e nessun database: apri una cartella e le foto sono lì. Con i segnalibri ci torni con un clic. Con cosa è stato provato è su GitHub (in inglese): <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/servers.md">server</a> e <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phones.md">telefoni</a>, coi tempi misurati.</p></div>
     <div class="card"><h3>Visore</h3><p>Zoom, immagini precaricate, così la successiva di solito è già pronta, GIF, WebP e PNG animate che si muovono, pagine dei TIFF da sfogliare, il breve video delle foto in movimento, dati dello scatto (fotocamera, esposizione, data, posizione sulla mappa), video con l'audio, fluidi anche da un server quando la connessione è abbastanza veloce, e carosello a tutto schermo.</p></div>
     <div class="card"><h3>Copia tra dispositivi</h3><p>Copia e sposta dal telefono a un disco o a un server e ritorno, rinomina, elimina con un cestino su ogni dispositivo. Da un server SFTP lontano scarica a una velocità vicina a quella di FileZilla sullo stesso computer: circa 15 MB/s da una Storage Box Hetzner.</p></div>
     <div class="card"><h3>Converti</h3><p>Immagini in JPEG, PNG, WebP, AVIF, TIFF e altri formati, una o tante alla volta, in qualunque cartella, anche su un telefono o un server; video con FFmpeg, sulla scheda video quando può, conservando i metadati e la traccia GPS di dashcam e droni; file audio in MP3, AAC, Opus, FLAC, WAV od Ogg Vorbis, conservando i tag. Un video ruotato nel visore o nella griglia si salva in pochi secondi, senza ricodificarlo. Tante foto ridimensionate con un clic dal menù del clic destro, alle misure che scegli nelle Opzioni: le copie vanno accanto agli originali, nel loro formato e con i loro metadati.</p></div>
@@ -150,19 +150,6 @@ sudo dnf install eyecansee</code></pre>
     <div class="card"><h3>Cerca in tutte le pagine</h3><p>Il campo di ricerca è pronto appena la guida si apre. Cerca in tutte le pagine senza badare a maiuscole e accenti, ed evidenzia le parole trovate.</p></div>
     <div class="card"><h3>Come in un browser</h3><p>Indietro e avanti, collegamenti da una pagina all'altra, il sommario sempre a portata di mano. Le stesse pagine si leggono anche <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/index.md">su GitHub</a>.</p></div>
   </div>
-</section>
-
-<section id="numbers">
-  <h2>Telefoni via USB: i numeri</h2>
-  <video class="shot" src="../img/mtp-open.mp4" poster="../img/mtp-open-poster.jpg" width="800" height="534" controls autoplay muted loop playsinline preload="metadata" aria-label="Una cartella di un telefono Android aperta via USB, con le miniature che compaiono subito"></video>
-  <p class="caption">Una cartella di 400 file su un telefono Android via USB, Fedora 44, cache vuote.</p>
-  <div class="numbers">
-    <div class="number"><b>0,07 s</b><span>EyeCanSee elenca la cartella, dopo un'apertura di 0,5 s; prime miniature entro 0,8 s</span></div>
-    <div class="number"><b>9,3 s</b><span>il file manager (gvfs) solo per elencare i nomi</span></div>
-    <div class="number"><b>5,5 → 0,40 s</b><span>elenco di una cartella in mtp-rs con la mia PR #45, misurato dal maintainer su un Galaxy S23 Ultra (3248 foto)</span></div>
-    <div class="number"><b>2,8 → 0,24 s</b><span>lo stesso su un Pixel 9 Pro XL</span></div>
-  </div>
-  <p>Su Linux EyeCanSee parla direttamente col telefono via USB con <a href="https://github.com/vdavid/mtp-rs">mtp-rs</a>, una libreria MTP scritta in Rust, invece di passare dal file manager.</p>
 </section>
 
 <section id="screenshots">

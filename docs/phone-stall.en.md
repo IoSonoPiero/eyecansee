@@ -10,8 +10,8 @@ It happens right after something changes on the phone itself: a photo just taken
 
 ## What to do
 
-- **Unplug the cable and plug it in again**, then choose **File transfer** on the phone: Windows talks to the phone again at once.
-- Or wait a few minutes: it recovers by itself.
+- **Wait**: it usually recovers by itself in 5-6 minutes.
+- If you would rather not wait, **unplug the cable and plug it in again**, then choose **File transfer** on the phone: Windows talks to the phone again at once.
 
 The phone and its files are fine. Only a file that was being copied **to** the phone when you unplug stays there half written: copy it again.
 

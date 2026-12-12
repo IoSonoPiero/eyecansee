@@ -105,6 +105,8 @@ fn samsung_trailer_kept_with_all_the_metadata() {
     assert_eq!(crate::save_back::jpeg_end(&out).unwrap().0, out.len(), "a large trailer not put back");
 }
 
+// `notes/test-files` is the developer's private collection: the tests that read it are left out on
+// purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
 /// The phone photos of the test files (as `phone_samples`): a video found where there is one,
 /// not in the Pixel 8 photo marked as a Motion Photo without one; no picture of its own besides
 /// gain maps; nothing lost when only turned with all the metadata, the video lost without.

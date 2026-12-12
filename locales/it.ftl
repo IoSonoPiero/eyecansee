@@ -156,6 +156,8 @@ sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
 
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: è rimasto intatto.
+# Svuotamento del cestino fermato da un errore (il motivo sulla riga sotto) o dal telefono staccato.
+trash-emptying-stopped = Lo svuotamento del cestino si è fermato: i file non eliminati sono ancora nel cestino.
 error-replaced-trash = **"{ $name }"** c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** ha caratteri che EyeCanSee non sa leggere.
@@ -628,16 +630,16 @@ status-phone-working = Il telefono sta { $what ->
 status-phone-deaf = Il telefono sta scrivendo **{ $name }**: le sue cartelle si aprono quando ha finito.
 status-phone-waiting = Il telefono non risponde da { $s } s ({ $name }): aspetto…
 status-phone-waiting-open = Il telefono non risponde da { $s } s: aspetto…
-status-phone-stalled = Windows non comunica col telefono da { $s } s: scollega e ricollega il cavo, oppure aspetta
+status-phone-stalled = Windows non comunica col telefono da { $s } s: di solito si riprende in 5-6 minuti, oppure scollega e ricollega il cavo
 phone-stalled =
     { "**" }Windows ha perso il collegamento con il telefono.**
 
-    Scollega e ricollega il cavo (poi "Trasferimento file"), oppure aspetta qualche minuto: si sblocca da solo.
+    Di solito si riprende da solo in 5-6 minuti. Se non vuoi aspettare, scollega e ricollega il cavo (poi "Trasferimento file").
     Telefono e file sono a posto.
 phone-stalled-upload =
     { "**" }Windows ha perso il collegamento con il telefono.**
 
-    Scollega e ricollega il cavo (poi "Trasferimento file"), oppure aspetta qualche minuto: si sblocca da solo.
+    Di solito si riprende da solo in 5-6 minuti. Se non vuoi aspettare, scollega e ricollega il cavo (poi "Trasferimento file").
     Telefono e file sono a posto.
 
     { "**" }{ $name }** andrà ricopiato.

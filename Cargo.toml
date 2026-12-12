@@ -9,7 +9,7 @@ repository = "https://github.com/IoSonoPiero/eyecansee"
 
 # HEIC/AVIF (libheif) and the ImageMagick fallback are C libraries: `cargo build --no-default-features`
 # builds without them, and those formats do not appear in the list. On Windows libheif comes from vcpkg
-# and ImageMagick from its official build (see README), built with `--no-default-features --features
+# and ImageMagick from its official build (see docs/build.md), built with `--no-default-features --features
 # heif,magick`.
 [features]
 default = ["heif", "magick"]

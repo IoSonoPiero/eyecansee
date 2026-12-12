@@ -1048,9 +1048,12 @@ mod tests {
     /// libmpv (the Windows CI) or ffmpeg.
     #[test]
     fn length_said_infinite_is_not_known() {
-        let ffmpeg = std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status();
-        if !crate::mpv::available() || !ffmpeg.is_ok_and(|s| s.success()) {
-            crate::test_skip::skip("no libmpv or no ffmpeg");
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&[]) {
+            crate::test_skip::skip(&why);
             return;
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-v1-{}", std::process::id()));

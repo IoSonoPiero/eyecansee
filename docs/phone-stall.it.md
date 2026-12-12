@@ -10,8 +10,8 @@ Succede subito dopo un cambiamento fatto sul telefono stesso: una foto appena sc
 
 ## Cosa fare
 
-- **Stacca e ricollega il cavo**, poi scegli **Trasferimento file** sul telefono: Windows torna subito a comunicare con il telefono.
-- Oppure aspetta qualche minuto: si sblocca da solo.
+- **Aspetta**: di solito si riprende da solo in 5-6 minuti.
+- Se non vuoi aspettare, **scollega e ricollega il cavo**, poi scegli **Trasferimento file** sul telefono: Windows torna subito a comunicare con il telefono.
 
 Il telefono e i file sono a posto. Solo un file che stava venendo copiato **verso** il telefono quando stacchi il cavo resta lì a metà: va ricopiato.
 

@@ -1080,6 +1080,8 @@ pub(crate) mod tests {
         }
     }
 
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The RAW files of #7 (`test-files/online/raw` of the notes): Sony SRF and SR2 developed by
     /// rawler, the Phase One P40+ (unknown to rawler) by ImageMagick with LibRaw at full size, not
     /// its 304×220 thumbnail; the Sigma X3F read by no one, without a panic in the metadata.
