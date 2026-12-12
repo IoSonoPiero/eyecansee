@@ -226,7 +226,7 @@ mod tests {
     fn installer_registers_every_type() {
         let iss = include_str!("../tools/eyecansee.iss");
         let open_with = keys(iss, r"Software\Classes\.", r"\OpenWithProgids", "ValueName");
-        assert_eq!(open_with.len(), 145, "the types of Open with");
+        assert_eq!(open_with.len(), 146, "the types of Open with");
         let caps: BTreeMap<String, String> = iss
             .lines()
             .filter(|l| field(l, "Subkey") == Some(r"Software\EyeCanSee\Capabilities\FileAssociations"))
@@ -256,10 +256,11 @@ mod tests {
         let listed: Vec<String> = crate::decode::desktop_types::listed()
             .into_iter()
             .filter(|e| !is_audio(&file(e)) && !NOT_ON_WINDOWS.contains(&e.as_str()))
+            .chain(["pdf".to_string()])
             .collect();
         let open_with = keys(include_str!("../tools/eyecansee.iss"), r"Software\Classes\.", r"\OpenWithProgids", "ValueName");
         let mut wrong = Vec::new();
-        for e in listed.iter().filter(|e| is_media(&file(e))) {
+        for e in listed.iter().filter(|e| is_media(&file(e)) || *e == "pdf") {
             let progid = if is_video(&file(e)) { "EyeCanSee.Video" } else { "EyeCanSee.Image" };
             match open_with.get(e) {
                 Some(p) if p == progid => {}
@@ -268,5 +269,24 @@ mod tests {
         }
         wrong.extend(open_with.keys().filter(|e| !listed.contains(e)).map(|e| format!("{e}: in eyecansee.iss, not opened on Windows")));
         assert!(wrong.is_empty(), "eyecansee.iss and the formats differ:\n{}", wrong.join("\n"));
+    }
+
+    /// EyeCanSee is offered for PDFs and never takes them (Piero, 12/12/2026), nor any other type:
+    /// the installer and the test copy's script write neither the default value of an extension
+    /// nor the user's choice (`UserChoice`), and the Store package only lists the types.
+    #[test]
+    fn no_type_is_taken() {
+        let iss = include_str!("../tools/eyecansee.iss");
+        let wrong: Vec<&str> = iss
+            .lines()
+            .filter(|l| field(l, "Subkey").is_some_and(|k| k.starts_with(r"Software\Classes\.") && !k.ends_with(r"\OpenWithProgids")))
+            .collect();
+        assert!(wrong.is_empty(), "eyecansee.iss: {wrong:?}");
+        let script = include_str!("../tools/test-copy/install-windows.ps1");
+        let extension_keys: Vec<&str> = script.lines().filter(|l| l.contains(r"$classes\.$ext")).collect();
+        assert!(extension_keys.len() == 1 && extension_keys[0].contains(r"\OpenWithProgids"), "install-windows.ps1: {extension_keys:?}");
+        for (name, text) in [("eyecansee.iss", iss), ("install-windows.ps1", script), ("AppxManifest.xml", include_str!("../tools/msix/AppxManifest.xml"))] {
+            assert!(!text.contains("UserChoice"), "{name}");
+        }
     }
 }
