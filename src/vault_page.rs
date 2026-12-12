@@ -259,7 +259,7 @@ mod tests {
         let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("vault-removed", &["a.jpg"]));
         let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
         crate::servers::save(std::slice::from_ref(&nas)).unwrap();
-        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        crate::servers::set_password("Made-up-master-password-for-the-tests").unwrap();
         h.app.ask_master(Then::Manager(None));
         h.frame(Vec::new());
         crate::servers::remove_password().unwrap();

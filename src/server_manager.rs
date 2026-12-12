@@ -210,7 +210,7 @@ pub(crate) fn changed_elsewhere(name: &str) -> crate::audit_family_1::Harness {
     let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["a.jpg"]));
     let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), ..Default::default() };
     crate::servers::save(std::slice::from_ref(&nas)).unwrap();
-    crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+    crate::servers::set_password("Made-up-master-password-for-the-tests").unwrap();
     h.app.saved_servers = crate::servers::load();
     crate::servers::changed_in_another_window("Un-altra-frase-lunga-per-il-NAS-2026");
     for _ in 0..10 {
@@ -415,7 +415,7 @@ mod tests {
         }
         let mut h = manager("srv-plain-again");
         assert!(h.app.settings.servers_plain_warned, "the warning not taken as said at the start");
-        let password = "Tramonto-viola-sul-Gran-Sasso-1976".to_string();
+        let password = "Made-up-master-password-for-the-tests".to_string();
         h.app.server_manager.as_mut().unwrap().master = Change::New { first: password.clone(), again: password };
         h.keep_painted = true;
         for _ in 0..30 {
@@ -472,7 +472,7 @@ mod tests {
         let mut h = Harness::new(&folder("srv-gone", &["a.jpg"]));
         let nas = crate::servers::Saved { name: "Home NAS".into(), scheme: "ftp".into(), host: "nas.invalid".into(), password: "segreta".into(), ..Default::default() };
         crate::servers::save(std::slice::from_ref(&nas)).unwrap();
-        crate::servers::set_password("Tramonto-viola-sul-Gran-Sasso-1976").unwrap();
+        crate::servers::set_password("Made-up-master-password-for-the-tests").unwrap();
         let (vault, plain) = (crate::settings::config_path("servers.vault").unwrap(), crate::settings::config_path("servers.json").unwrap());
         let ctx = h.ctx.clone();
         let open = |h: &mut Harness| {
