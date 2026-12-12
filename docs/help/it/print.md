@@ -9,6 +9,8 @@ EyeCanSee stampa le immagini e i documenti PDF con la finestra di stampa del sis
 
 Ogni immagine o pagina va su un foglio a parte. Con più di 20 fogli EyeCanSee prima chiede se stamparli tutti; con più di 200 dice anche che prepararli può essere lento e usare molta memoria.
 
+Mentre EyeCanSee prepara la stampa, **Esc** la annulla e alla stampante non arriva niente. Su Linux funziona finché le pagine non sono consegnate al sistema, anche dopo che hai premuto **Stampa**; su Windows solo finché vedi **Preparo la stampa…**, prima della finestra di stampa. Dopo, la stampa si annulla dalla coda di stampa del sistema: su Windows 11 in **Impostazioni > Bluetooth e dispositivi > Stampanti e scanner**, la stampante, **Apri coda di stampa**.
+
 ## Come va sul foglio
 
 - Il foglio si gira come l'immagine. L'immagine si stampa intera, senza tagliare niente, e una piccola non viene ingrandita per riempire il foglio.
