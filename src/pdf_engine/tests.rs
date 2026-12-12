@@ -726,7 +726,7 @@ fn the_password_of_a_pdf() {
     assert_eq!(format!("{:?}", pw(secret_wrong)), "Password(…)");
 }
 
-/// PDFPW with the real engine 1.4 (add-on 8193-5 or a build of `pdf-engine/`) and the locked
+/// PDFPW with the real engine 1.4 (add-on 8193-5 or later, or a build of `pdf-engine/`) and the locked
 /// file of its tests (AES-256, two pages, printing and copying forbidden): asked without the
 /// password, a wrong one said, the right one opens it; the owner's rules hold after it; the
 /// engine closed when idle and started again gets the password again.

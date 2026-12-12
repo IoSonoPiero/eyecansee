@@ -21,6 +21,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `ffmpeg_component_live` (src/component.rs): downloads the real component
 - `occt_component_live` (src/component.rs): downloads the real component
 - `magick_component_unpacked_live` (src/component.rs): downloads the real component
+- `pdf_component_live` (src/component.rs): downloads the real component, and draws with it; EYECANSEE_PDF_ENGINE_FOLDER=<folder of an older engine, pdf-engine-8193-5>: as an update
 - `update_live` (src/update.rs): downloads the real latest release
 - `ffmpeg_matrix_live` (src/audio_convert.rs, src/ffmpeg.rs): needs FFmpeg
 - `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
@@ -141,7 +142,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
-- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
+- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_text_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_find_live` (src/pdf_find_view_tests.rs): needs the PDF engine 1.2 and the test files (#425): Ctrl+F through the whole app on long-600p.pdf and a scan, and the times on us-budget-1224p.pdf when there: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `peak_live_191` (src/model_ply.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
