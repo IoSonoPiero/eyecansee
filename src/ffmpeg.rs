@@ -795,12 +795,12 @@ mod tests {
         assert!(a.ends_with("-map_metadata 0 -movflags +faststart+use_metadata_tags -f mp4 out.mp4"), "{a}");
         // No audio encoder for WebM here: no sound. No metadata, no filters.
         let v = Video { container: 2, encoder: "libsvtav1", quality: Quality::High, audio: true, meta: false };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], &[("location".to_string(), "+42.5+014.1/".to_string())]).join(" ");
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], &[("location".to_string(), "+12.5+067.8/".to_string())]).join(" ");
         assert!(a.contains("-c:v libsvtav1 -crf 24 -preset 8 -an -sn -dn -map_metadata -1 -f webm b"), "{a}");
         assert!(!a.contains("-vf") && !a.contains("-metadata"), "{a}"); // no tags without meta
         let v = Video { meta: true, ..v };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], &[("location".to_string(), "+42.5+014.1/".to_string())]).join(" ");
-        assert!(a.contains("-map_metadata 0 -metadata location=+42.5+014.1/ -f webm b"), "{a}");
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], &[("location".to_string(), "+12.5+067.8/".to_string())]).join(" ");
+        assert!(a.contains("-map_metadata 0 -metadata location=+12.5+067.8/ -f webm b"), "{a}");
         // Copy: no filters, no quality, the sound copied too.
         let v = Video { container: 0, encoder: "copy", quality: Quality::Small, audio: true, meta: true };
         let a = args(&v, Size::Percent(50), false, Turn::default().then(Op::Cw), false, ("a", "b"), &["aac".into()], &[]).join(" ");

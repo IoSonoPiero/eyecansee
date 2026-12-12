@@ -666,10 +666,10 @@ mod tests {
         assert_eq!(super::load(), vec![nas.clone()]);
         let moved = Saved { port: Some(2121), ..nas.clone() };
         super::save(std::slice::from_ref(&moved)).unwrap();
-        super::set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        super::set_password("Another-made-up-password-for-the-tests").unwrap();
         *super::KEY.lock().unwrap() = None;
         assert!(matches!(super::unlock("Made-up-master-password-for-the-tests"), Err(None)));
-        super::unlock("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        super::unlock("Another-made-up-password-for-the-tests").unwrap();
         assert_eq!(super::load(), vec![moved.clone()]);
         super::remove_password().unwrap();
         assert!(plain.exists() && !vault.exists() && !super::locked());
@@ -693,7 +693,7 @@ mod tests {
         let key = std::sync::Mutex::new(None);
         let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
         assert!(files.locked());
-        let set = files.set_password("Un-altra-frase-lunga-per-il-NAS-2026");
+        let set = files.set_password("Another-made-up-password-for-the-tests");
         let removed = files.remove_password();
         let (now, plain_made) = (std::fs::read(&vault).ok(), plain.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -720,7 +720,7 @@ mod tests {
         this.save(std::slice::from_ref(&nas)).unwrap();
         this.set_password("Made-up-master-password-for-the-tests").unwrap();
         *other_key.lock().unwrap() = this_key.lock().unwrap().clone();
-        other.set_password("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        other.set_password("Another-made-up-password-for-the-tests").unwrap();
         let sealed = std::fs::read(&vault).unwrap();
         let read = this.load_now().map_err(|_| ());
         let saved = this.save(&[]);
@@ -752,7 +752,7 @@ mod tests {
         let (first_key, second_key) = (std::sync::Mutex::new(None), std::sync::Mutex::new(None));
         let first = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &first_key };
         let second = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &second_key };
-        let (a, b) = ("Made-up-master-password-for-the-tests", "Un-altra-frase-lunga-per-il-NAS-2026");
+        let (a, b) = ("Made-up-master-password-for-the-tests", "Another-made-up-password-for-the-tests");
         let unlock = |files: &super::Files, password: &str| {
             let (key, plain) = super::vault::open(password, &std::fs::read(&vault).unwrap()).unwrap();
             *files.key.lock().unwrap() = Some(super::Unlocked { key, servers: serde_json::from_slice(&plain).unwrap(), rewritten: false });

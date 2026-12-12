@@ -279,16 +279,16 @@ mod tests {
             return;
         }
         let mut h = crate::server_manager::changed_elsewhere("vault-edit-on");
-        crate::servers::unlock("Un-altra-frase-lunga-per-il-NAS-2026").unwrap();
+        crate::servers::unlock("Another-made-up-password-for-the-tests").unwrap();
         let second = crate::servers::Saved { name: "Second".into(), scheme: "sftp".into(), host: "second.invalid".into(), ..Default::default() };
         let mut both = crate::servers::load();
         both.push(second.clone());
         crate::servers::save(&both).unwrap();
-        crate::servers::changed_in_another_window("Una-terza-frase-lunga-per-il-NAS-2026");
+        crate::servers::changed_in_another_window("A-third-made-up-password-for-the-tests");
         h.app.saved_servers = both;
         assert!(!h.app.open_server_manager(Some(second.clone()), |_| {}), "opened without the new master password");
         let then = h.app.unlock.take().expect("the master password not asked").then;
-        crate::servers::unlock("Una-terza-frase-lunga-per-il-NAS-2026").unwrap();
+        crate::servers::unlock("A-third-made-up-password-for-the-tests").unwrap();
         let ctx = h.ctx.clone();
         h.app.after_unlock(&ctx, then);
         let f = h.app.server_manager.as_ref().expect("the server manager not open");

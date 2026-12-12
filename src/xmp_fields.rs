@@ -188,6 +188,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// As Lightroom Classic writes a CR2's sidecar: properties as attributes and as elements.
+    /// Made-up position, in the open sea.
     pub(crate) const LIGHTROOM: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
@@ -197,7 +198,7 @@ pub(crate) mod tests {
     xmlns:dc="http://purl.org/dc/elements/1.1/"
     xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
    xmp:Rating="4" xmp:Label="Red" photoshop:SidecarForExtension="CR2"
-   exif:GPSLatitude="40,21.0678N" exif:GPSLongitude="18,10.2W" exif:GPSAltitude="1234/10" exif:GPSAltitudeRef="1"
+   exif:GPSLatitude="12,20.7407N" exif:GPSLongitude="45,10.2W" exif:GPSAltitude="1234/10" exif:GPSAltitudeRef="1"
    crs:Exposure2012="+0.50">
    <dc:title><rdf:Alt><rdf:li xml:lang="it">Faro</rdf:li><rdf:li xml:lang="x-default">Lighthouse</rdf:li></rdf:Alt></dc:title>
    <dc:description><rdf:Alt><rdf:li xml:lang="x-default">At dawn &amp; calm sea</rdf:li></rdf:Alt></dc:description>
@@ -218,7 +219,7 @@ pub(crate) mod tests {
         assert_eq!(f.rights.as_deref(), Some("CC BY-SA 4.0"));
         assert_eq!(f.sidecar_for.as_deref(), Some("CR2"));
         let (lat, lon) = f.gps.unwrap();
-        assert!((lat - (40.0 + 21.0678 / 60.0)).abs() < 1e-9 && (lon + (18.0 + 10.2 / 60.0)).abs() < 1e-9, "{lat} {lon}");
+        assert!((lat - (12.0 + 20.7407 / 60.0)).abs() < 1e-9 && (lon + (45.0 + 10.2 / 60.0)).abs() < 1e-9, "{lat} {lon}");
         assert_eq!(f.altitude, Some(-123.4));
     }
 
@@ -262,7 +263,7 @@ pub(crate) mod tests {
     fn nothing() {
         assert!(read(b"not xml").is_empty());
         assert!(read(b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>").is_empty());
-        assert_eq!(coord("40,21,4.07N").map(|c| (c * 1e6).round()), Some(40351131.0));
+        assert_eq!(coord("12,20,44.44N").map(|c| (c * 1e6).round()), Some(12345678.0));
         assert_eq!(coord("12,30.5X"), None);
         // A last character of more than one byte: not a coordinate, and no cut in the middle of it.
         assert_eq!(coord("12,30.5É"), None);

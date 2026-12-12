@@ -516,7 +516,8 @@ pub(crate) mod tests {
     fn sidecar_in_the_copies() {
         use crate::meta_strip::Keep;
         let file = sample_with(64, 32, |len| phone_xmp(len, "<dc:creator><rdf:Seq><rdf:li>Ann</rdf:li></rdf:Seq></dc:creator>"));
-        let side = phone_xmp(999_999, "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">From the sidecar</rdf:li></rdf:Alt></dc:title><exif:GPSLatitude>40,21.0N</exif:GPSLatitude><exif:GPSLongitude>18,10.0E</exif:GPSLongitude>");
+        // Made-up position, in the open sea.
+        let side = phone_xmp(999_999, "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">From the sidecar</rdf:li></rdf:Alt></dc:title><exif:GPSLatitude>12,20.0N</exif:GPSLatitude><exif:GPSLongitude>67,52.0E</exif:GPSLongitude>");
         let side = Some(side.as_bytes());
         let cw = Turn::default().then(transform::Op::Cw);
         let image = crate::decode::decode_full(&file, "a.jpg").unwrap();

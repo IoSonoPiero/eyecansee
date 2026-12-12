@@ -212,7 +212,7 @@ pub(crate) fn changed_elsewhere(name: &str) -> crate::audit_family_1::Harness {
     crate::servers::save(std::slice::from_ref(&nas)).unwrap();
     crate::servers::set_password("Made-up-master-password-for-the-tests").unwrap();
     h.app.saved_servers = crate::servers::load();
-    crate::servers::changed_in_another_window("Un-altra-frase-lunga-per-il-NAS-2026");
+    crate::servers::changed_in_another_window("Another-made-up-password-for-the-tests");
     for _ in 0..10 {
         h.frame(Vec::new());
     }

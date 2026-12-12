@@ -3,7 +3,7 @@
 //!   seconds, latitude and longitude in millionths of a degree, altitude in decimetres, a point
 //!   every 3 s);
 //! - DJI drones write a `.SRT` with the same name as the video, a subtitle for every frame with
-//!   `[latitude: 40.30] [longitude: 18.40]` among the camera settings.
+//!   `[latitude: 12.30] [longitude: 67.80]` among the camera settings.
 
 use std::path::Path;
 
