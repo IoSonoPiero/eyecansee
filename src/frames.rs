@@ -89,11 +89,12 @@ enum Opened<'a> {
     Pages,
 }
 
-/// The decoder of an animation, or a TIFF (of one page too).
+/// The decoder of an animation, or a TIFF (of one page too), whatever its name says
+/// (`inside::real_name`).
 fn opened<'a>(bytes: &'a [u8], name: &str) -> Option<Opened<'a>> {
     use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
     let cursor = || Cursor::new(bytes);
-    match Format::of_file(name)? {
+    match Format::of_file(&crate::inside::real_name(bytes, name))? {
         Format::Gif => GifDecoder::new(cursor()).ok().and_then(sized).map(|d| (d.color_type(), d)).map(|(c, d)| Opened::Frames(d.into_frames(), c)),
         Format::Webp => WebPDecoder::new(cursor()).ok().filter(|d| d.has_animation()).and_then(sized).map(|d| (d.color_type(), d)).map(|(c, d)| Opened::Frames(d.into_frames(), c)),
         Format::Png => {

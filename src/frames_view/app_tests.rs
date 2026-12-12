@@ -152,3 +152,28 @@ fn save_as_saves_the_frame_shown() {
     let out = saved_as_png(&mut h, "save-as-frame", "frame.png");
     assert_eq!(image::load_from_memory(&out).unwrap().get_pixel(3, 3).0, FRAMES[at]);
 }
+
+/// Piero, 12/12 (#440): pages and animations under the name of another format are paged and
+/// played as under their own.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn paged_and_played_under_another_name() {
+    if own_folder("frames_view::app_tests::paged_and_played_under_another_name") {
+        return;
+    }
+    let mut h = viewed("pages-jpg", "a.jpg", &scan());
+    h.until(|a| a.frames.read.len() == 1, "the pages read");
+    h.frame(Vec::new());
+    h.key(Key::PageDown);
+    assert_eq!(shown(&h), Some(1));
+    assert!(h.visible(&h.app.i18n.t_args("frames-page", &[("n", "2"), ("total", "3")])), "the page in the bar");
+    let (size, bits, ..) = said(&saved_as_png(&mut h, "pages-jpg", "two.png"));
+    assert_eq!((size, bits), ((20, 30), 16));
+
+    let mut h = viewed("moving-jpg", "a.jpg", &moving());
+    h.until(|a| a.frames.shown.as_ref().is_some_and(|s| s.at == 1), "the second frame");
+    h.key(Key::Space);
+    let at = shown(&h);
+    assert!(!h.app.frames.shown.as_ref().unwrap().playing);
+    assert!(h.visible(&h.app.i18n.t_args("frames-frame", &[("n", &(at.unwrap() + 1).to_string()), ("total", "3")])));
+}
