@@ -873,6 +873,7 @@ mod tests {
     }
 
     /// The names the grid shows (folders with their "/"), sorted.
+    #[cfg(unix)]
     fn shown(h: &Harness) -> Vec<String> {
         let l = h.app.listings.get(&h.app.dir).and_then(|l| l.as_ref().ok()).expect("the folder listed");
         let mut names: Vec<String> = l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| source::name(p).to_string()).collect();
@@ -881,6 +882,7 @@ mod tests {
     }
 
     /// The bar drawn says the emptying stopped and, on the line under it, why.
+    #[cfg(unix)]
     fn bar_says_stopped(h: &mut Harness) {
         h.keep_painted = true;
         h.frame(Vec::new());
