@@ -566,7 +566,9 @@ mod tests {
         quarters_of(image.width() as usize, image.height() as usize, |x, y| image.get_pixel(x as u32, y as u32).0)
     }
 
-    /// The first frame of `file` as our player draws it.
+    /// The first picture of `file` as our player draws it. A frame asked for before mpv has the
+    /// first picture comes all black (mpv 0.34 on the CI, 13/12/2026: 6 times out of 12): it is
+    /// passed over, and a video that stays black fails as one without a frame.
     fn played(file: &Path) -> (bool, String) {
         let player = crate::mpv_player::Player::open_silent(crate::mpv::Input::File(file.to_path_buf())).unwrap();
         let wait = crate::test_wait::Wait::new();
@@ -574,10 +576,10 @@ mod tests {
             if let Some(size) = player.video_size() {
                 player.set_size(size);
             }
-            if let Some(f) = player.frame().filter(|f| f.size[0] > 32) {
+            if let Some(f) = player.frame().filter(|f| f.size[0] > 32 && f.pixels.iter().any(|p| *p != egui::Color32::BLACK)) {
                 return quarters_of(f.size[0], f.size[1], |x, y| std::array::from_fn(|i| f.pixels[y * f.size[0] + x].to_array()[i]));
             }
-            assert!(!wait.over(), "no frame: {:?}", player.error());
+            assert!(!wait.over(), "no frame, or all black: {:?}", player.error());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
