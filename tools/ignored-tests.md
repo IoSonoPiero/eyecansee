@@ -99,6 +99,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE
+- `cancelled_in_the_queue_live` (src/print_win.rs): Windows: a print cancelled in the queue of the printer Microsoft Print to PDF, which must be installed (#385)
 - `copy_jobs_live` (src/audio_job.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
