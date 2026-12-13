@@ -184,12 +184,16 @@ pub(crate) fn said(path: PathBuf) -> String {
 /// The real paths found: the add-ons are asked for at every frame, the disk is not (P.9 of 6/12).
 type Known = std::sync::Mutex<Vec<(PathBuf, PathBuf)>>;
 
+/// A file not written yet (the saved servers, before the first) by its folder: the server manager
+/// says where it will be.
 fn real_path(path: PathBuf, known: &Known, real: impl Fn(&Path) -> Option<PathBuf>) -> PathBuf {
     let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, there)) = known.iter().find(|(shown, _)| *shown == path) {
         return there.clone();
     }
-    let Some(there) = real(&path).and_then(|p| plain(&p)) else { return path };
+    let real = |p: &Path| real(p).and_then(|p| plain(&p));
+    let in_its_folder = || Some(real(path.parent()?)?.join(path.file_name()?));
+    let Some(there) = real(&path).or_else(in_its_folder) else { return path };
     known.push((path, there.clone()));
     there
 }
@@ -248,6 +252,16 @@ mod tests {
         }
         assert_eq!(real_path(shown(), &known, |_| Some(PathBuf::from(format!(r"\\?\{there}")))), PathBuf::from(there));
         assert_eq!(real_path(shown(), &known, |_| panic!("asked again")), PathBuf::from(there));
+    }
+
+    /// Found in winvm on 13/12: with no server saved yet, the server manager of the Store copy still
+    /// named the folder that is not there. A folder missing too stays as it is.
+    #[test]
+    fn a_file_not_written_yet_by_its_folder() {
+        let shown = || PathBuf::from("C:/made-up/eyecansee/servers.json");
+        let folder = |p: &Path| (p == Path::new("C:/made-up/eyecansee")).then(|| PathBuf::from(r"\\?\C:\made-up\package\eyecansee"));
+        assert_eq!(real_path(shown(), &Known::default(), |_| None), shown());
+        assert_eq!(real_path(shown(), &Known::default(), folder), Path::new(r"C:\made-up\package\eyecansee").join("servers.json"));
     }
 
     /// Dischi 2 of 9/12: on Windows, where a path really is, through the links and junctions on
