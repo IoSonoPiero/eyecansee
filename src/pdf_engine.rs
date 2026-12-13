@@ -78,7 +78,7 @@ fn program() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("EYECANSEE_PDF_ENGINE") {
         return Some(PathBuf::from(p));
     }
-    crate::component::PDF.and_then(|c| crate::component::on_disk(&c))
+    crate::component::PDF.and_then(|c| crate::component::on_disk(&c)).map(crate::win_root::for_a_child)
 }
 
 /// The engine is installed and can be used. Asked at every frame: from memory, the disk looked
@@ -571,6 +571,7 @@ impl Engine {
         if self.refused(program) {
             return Err((UNSAFE.to_string(), String::new()));
         }
+        log!("pdf engine: started: {}", program.display());
         let mut cmd = Command::new(program);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]

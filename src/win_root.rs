@@ -3,7 +3,10 @@
 //! junctions on its way that are on a disk of this computer, as Linux makes a path canonical. A
 //! folder `C:\NAS` that leads to `\\nas\foto` is on the network; a stick mounted in a folder is a
 //! stick (Dischi 2 of 9/12). Nothing is read on a share: one that does not answer cannot hold the
-//! window. The reading of the roots without Windows, so that it is tested on Linux too.
+//! window. The reading of the roots without Windows, so that it is tested on Linux too. And where
+//! the add-ons of the Microsoft Store copy really are, for the programs it starts (`for_a_child`).
+
+use std::path::{Path, PathBuf};
 
 /// `GetDriveTypeW`'s answers.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -154,9 +157,50 @@ fn real_root(path: &str, local: impl Fn(&str) -> bool, link: impl Fn(&str) -> Op
     Some((root, followed))
 }
 
+/// `program`, an add-on EyeCanSee starts, by the path another program finds it at. The Microsoft
+/// Store copy is shown its add-ons in `%LOCALAPPDATA%\eyecansee`, while Windows keeps them in the
+/// package's `LocalCache`; what it starts is outside the package and is shown no such thing. The
+/// PDF engine started by the path shown here ran, and did not find the pdfium.dll next to it: no
+/// text to select, copy or find (winvm, 13/12). The same path on every other copy, and when
+/// Windows does not tell the real one.
+pub(crate) fn for_a_child(program: PathBuf) -> PathBuf {
+    real_program(program, cfg!(windows) && crate::update::packaged(), |p| std::fs::canonicalize(p).ok())
+}
+
+fn real_program(program: PathBuf, store: bool, real: impl Fn(&Path) -> Option<PathBuf>) -> PathBuf {
+    if !store {
+        return program;
+    }
+    real(&program).and_then(|p| plain(&p)).unwrap_or(program)
+}
+
+/// `\\?\C:\…`, as Windows tells where a file really is, without its prefix. `None` for what is
+/// not the same without it: a share, a volume without a letter, a path of 260 characters or more.
+fn plain(path: &Path) -> Option<PathBuf> {
+    let rest = path.to_str()?.strip_prefix(r"\\?\")?;
+    let disk = matches!(rest.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic());
+    (disk && rest.encode_utf16().count() < 260).then(|| PathBuf::from(rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Store copy's add-ons (13/12): the programs it starts get the real path, without the
+    /// prefix; every other copy, and a path Windows does not tell or that needs its prefix, as before.
+    #[test]
+    fn an_addon_started_by_its_real_path_in_the_store_copy() {
+        let shown = || PathBuf::from(r"C:\Users\made-up\AppData\Local\eyecansee\components-store\pdf-engine-1\engine.exe");
+        let there = r"C:\Users\made-up\AppData\Local\Packages\MadeUp_0\LocalCache\Local\eyecansee\components-store\pdf-engine-1\engine.exe";
+        let found = |_: &Path| Some(PathBuf::from(format!(r"\\?\{there}")));
+        assert_eq!(real_program(shown(), true, found), PathBuf::from(there));
+        assert_eq!(real_program(shown(), false, |_| panic!("asked outside the Store copy")), shown());
+        assert_eq!(real_program(shown(), true, |_| None), shown());
+        let long = format!(r"\\?\C:\{}\engine.exe", "a".repeat(250));
+        for needed in [r"\\?\UNC\nas-prova\a\engine.exe", r"\\?\Volume{0000-1111}\engine.exe", r"\\?\C:", long.as_str()] {
+            assert_eq!(real_program(shown(), true, |_| Some(PathBuf::from(needed))), shown(), "{needed}");
+        }
+    }
 
     /// Dischi 2 of 9/12: on Windows, where a path really is, through the links and junctions on
     /// a disk of this computer; nothing asked on a share or a network drive, nor past a link

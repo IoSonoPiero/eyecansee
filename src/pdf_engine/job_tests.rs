@@ -254,7 +254,8 @@ fn started_with(flags: u32, in_job: bool, pdf: &std::path::Path) -> (String, Str
     let before = windows();
     let program = std::env::var_os("EYECANSEE_PDF_ENGINE").expect("EYECANSEE_PDF_ENGINE");
     let mut engine = Command::new(program).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(flags).spawn().unwrap();
-    let job = in_job.then(|| job::hold(&engine).is_some().to_string());
+    // Kept until the engine has ended: closing its job ends it (KILL_ON_JOB_CLOSE).
+    let job = in_job.then(|| job::hold(&engine));
     let mut seen = std::collections::BTreeSet::new();
     let end = std::time::Instant::now() + Duration::from_secs(1);
     while std::time::Instant::now() < end {
@@ -273,7 +274,8 @@ fn started_with(flags: u32, in_job: bool, pdf: &std::path::Path) -> (String, Str
     let mut answer = String::new();
     std::io::Read::read_to_string(&mut engine.stdout.take().unwrap(), &mut answer).unwrap();
     engine.wait().unwrap();
-    (format!("{:?} (job: {job:?})", answer.lines().collect::<Vec<_>>()), String::from_utf8_lossy(&children.stdout).trim().to_string(), seen.into_iter().collect())
+    let held = job.map(|j| j.is_some());
+    (format!("{:?} (job: {held:?})", answer.lines().collect::<Vec<_>>()), String::from_utf8_lossy(&children.stdout).trim().to_string(), seen.into_iter().collect())
 }
 
 /// Started as EyeCanSee starts it (DETACHED_PROCESS) the engine answers as before, has no conhost.exe
