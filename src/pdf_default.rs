@@ -1,5 +1,5 @@
 //! EyeCanSee as the app that opens PDF documents, on Linux (#396): the box of the first-start
-//! window and of Options > General, off until the user ticks it. EyeCanSee never becomes the
+//! window and of Options > PDF, off until the user ticks it. EyeCanSee never becomes the
 //! default by itself: `application/pdf` is not in its desktop file, which would be enough where
 //! nobody chose a reader, and the choice is written only with the PDF engine here (`App`, below).
 //!
@@ -439,9 +439,10 @@ pub(crate) fn forget() {
     *LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
-/// The box of Options > General: ticked or not as the system has it now, `None` without a box.
+/// The box of Options > PDF: ticked or not as the system has it now, `None` without a box.
 /// There is one with the PDF engine here, or to give the PDFs back without it. Asked at every
 /// frame: the lists are read at most every 2 seconds.
+#[cfg(any(test, feature = "pdf"))]
 pub(crate) fn shown() -> Option<bool> {
     let mut looked = LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match *looked {

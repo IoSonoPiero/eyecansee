@@ -183,8 +183,8 @@ fn the_question_from_the_page_of_the_box() {
     assert!(h.app.first_start.is_none() && is_default(), "arrived: closed, and the choice made");
 }
 
-/// The box of Options > General shows what the system has and changes it; another program chosen
-/// meanwhile is shown, not a memory of ours.
+/// The box of Options > PDF, first in its tab (Piero, 13/12: it was in General), shows what the
+/// system has and changes it; another program chosen meanwhile is shown, not a memory of ours.
 #[test]
 fn the_box_of_the_options() {
     if own_folder("first_start_ui::pdf_tests::the_box_of_the_options") {
@@ -194,18 +194,42 @@ fn the_box_of_the_options() {
     let mut h = Harness::new(&folder("pdf-options", &["a.png"]));
     h.app.i18n = crate::i18n::I18n::new("en");
     h.keep_painted = true;
-    let seen = |h: &mut Harness| {
+    use crate::OptTab;
+    let window = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::unique("options"))).expect("no Options window");
+    const BOX: &str = "Open PDF documents with EyeCanSee";
+    let seen = |h: &mut Harness, tab| {
         // `shown` looks at the disk every 2 seconds: forgotten, as after them.
         crate::pdf_default::forget();
-        h.app.options = true;
+        (h.app.options, h.app.options_tab) = (true, tab);
         h.frame(Vec::new());
         h.frame(Vec::new());
-        h.visible("Open PDF documents with EyeCanSee")
+        h.visible(BOX)
     };
-    assert!(!seen(&mut h), "without the engine there is no box");
+    assert!(!seen(&mut h, OptTab::Pdf), "without the engine there is no box");
     crate::component::pretend_installed(&crate::component::PDF.unwrap());
-    assert!(seen(&mut h) && crate::pdf_default::shown() == Some(false));
-    h.app.pdf_default_set(true);
+    assert!(!seen(&mut h, OptTab::General), "the box is still in General");
+    assert!(seen(&mut h, OptTab::Pdf) && crate::pdf_default::shown() == Some(false));
+    // First in the tab, and the taller tab still fits in the window, in both languages.
+    for lang in ["it", "en"] {
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        h.app.options_tab = OptTab::General;
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let general = window(&h);
+        h.app.options_tab = OptTab::Pdf;
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let top = |h: &Harness, id| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t(id)).unwrap_or_else(|| panic!("{lang}: {id} not painted")).1.top();
+        assert!(top(&h, "default-app-pdf") < top(&h, "opt-pdf-print-rule"), "{lang}: the box is not at the top");
+        assert!(window(&h).height() <= general.height() + 0.5, "{lang}: the window grew from {general:?} to {:?}", window(&h));
+        let last = h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("opt-pdf-print-scaling-about")).expect("the last line").1;
+        assert!(last.bottom() <= window(&h).bottom(), "{lang}: the last line at {last:?}, out of {:?}", window(&h));
+    }
+    // A click on it.
+    let at = h.painted.iter().find(|(t, _)| t == BOX).expect("the box").1.center();
+    h.click(at);
     assert_eq!((crate::pdf_default::shown(), is_default()), (Some(true), true));
     std::fs::write(&list, "[Default Applications]\napplication/pdf=sh.desktop\n").unwrap();
     std::fs::write(list.parent().unwrap().parent().unwrap().join("data/applications/sh.desktop"), "[Desktop Entry]\nName=x\nExec=sh %f\n").unwrap();
