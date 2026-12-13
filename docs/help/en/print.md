@@ -11,6 +11,8 @@ Each image or page goes on a sheet of its own. With more than 20 sheets EyeCanSe
 
 On Linux, while EyeCanSee prepares a print, **Esc** cancels it and nothing reaches the printer: it works until the pages are handed to the system, also after you press **Print**.
 
+On Windows the sheets go to the printer one at a time. To stop a print, cancel it from the system's print queue (on Windows 11: **Settings > Bluetooth & devices > Printers & scanners**, the printer, **Open print queue**): if you cancel halfway, some sheets may still come out.
+
 ## How it goes on the sheet
 
 - The sheet turns like the image. The whole image is printed, with nothing cut off, and a small image is not enlarged to fill the sheet.

@@ -11,6 +11,8 @@ Ogni immagine o pagina va su un foglio a parte. Con più di 20 fogli EyeCanSee p
 
 Su Linux, mentre EyeCanSee prepara la stampa, **Esc** la annulla e alla stampante non arriva niente: funziona finché le pagine non sono consegnate al sistema, anche dopo che hai premuto **Stampa**.
 
+Su Windows i fogli vanno alla stampante uno alla volta. Per fermare la stampa annullala dalla coda di stampa del sistema (su Windows 11: **Impostazioni > Bluetooth e dispositivi > Stampanti e scanner**, la stampante, **Apri coda di stampa**): annullando a metà, qualche foglio può uscire lo stesso.
+
 ## Come va sul foglio
 
 - Il foglio si gira come l'immagine. L'immagine si stampa intera, senza tagliare niente, e una piccola non viene ingrandita per riempire il foglio.
