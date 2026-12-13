@@ -272,6 +272,8 @@ mod print_layout;
 mod print_win;
 #[cfg(all(feature = "print", any(windows, test)))]
 mod print_win_page;
+#[cfg(all(feature = "print", windows))]
+mod print_win_queue;
 mod proc_lock;
 mod process_end;
 mod psd;
