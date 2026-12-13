@@ -777,7 +777,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        self.at_exit();
+        self.closed();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
