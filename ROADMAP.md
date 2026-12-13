@@ -35,6 +35,7 @@ Decided, not started yet. The order of the list means nothing.
 - Edit, turn, save and convert TIFF files with several pages ([#439](https://github.com/IoSonoPiero/eyecansee/issues/439)).
 - Save images as PDF, one per page ([#22](https://github.com/IoSonoPiero/eyecansee/issues/22)).
 - See PDF files in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)).
+- Counting the copies in use, only if the user says yes ([#443](https://github.com/IoSonoPiero/eyecansee/issues/443)).
 
 ## Known limitations
 
@@ -53,6 +54,7 @@ Decided, not started yet. The order of the list means nothing.
 - Windows: after a photo is taken or a file is deleted on the phone, the Windows MTP driver can stop answering for a few minutes. See [docs/phone-stall.en.md](docs/phone-stall.en.md) ([#36](https://github.com/IoSonoPiero/eyecansee/issues/36)).
 - Xiaomi phones: photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see ([#39](https://github.com/IoSonoPiero/eyecansee/issues/39)).
 - Windows: if the connection to the phone breaks while Windows still sees the phone, after Try again the open folder keeps saying the phone was disconnected until EyeCanSee is restarted. The file is saved anyway. Corrected on main, for the next release ([#40](https://github.com/IoSonoPiero/eyecansee/issues/40)).
+- Windows, Microsoft Store copy: the buttons that open EyeCanSee's log folder, or the folder of an edited image that could not be saved to a phone or a server, open Documents instead. The image is not lost: **Try again** saves it. Corrected on main, for the next release.
 
 ## Not planned
 
