@@ -576,7 +576,7 @@ pub(crate) fn addons_with(magick: Option<Component>) -> Vec<Addon> {
         FFMPEG.map(|c| addon(c, "addon-ffmpeg", "addon-ffmpeg-about", Icon::Convert, Some(ffmpeg))),
         OCCT.map(|c| addon(c, "addon-cad", "addon-cad-about", Icon::Model, None)),
         magick.map(|c| addon(c, "addon-magick", "addon-magick-about", Icon::Picture, None)),
-        PDF.map(|c| addon(c, "addon-pdf", "addon-pdf-about", Icon::Picture, None)),
+        PDF.map(|c| addon(c, "addon-pdf", "addon-pdf-about", Icon::Pdf, None)),
     ]
     .into_iter()
     .flatten()

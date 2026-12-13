@@ -389,8 +389,13 @@ impl App {
             }
             ui.label(self.i18n.t_args("status-folders", &[("n", &l.dirs.len().to_string())]));
             let (videos, audio) = l.played();
-            if videos + audio < l.files.len() {
-                ui.label(self.i18n.t_args("status-images", &[("n", &(l.files.len() - videos - audio).to_string())]));
+            // The PDFs apart, 3D models and CAD drawings among the images (Piero, 12/12).
+            let pdfs = l.kinds().pdfs;
+            if videos + audio + pdfs < l.files.len() {
+                ui.label(self.i18n.t_args("status-images", &[("n", &(l.files.len() - videos - audio - pdfs).to_string())]));
+            }
+            if pdfs > 0 {
+                ui.label(self.i18n.t_args("status-documents", &[("n", &pdfs.to_string())]));
             }
             if audio > 0 {
                 ui.label(self.i18n.t_args("status-audio", &[("n", &audio.to_string())]));
@@ -533,6 +538,35 @@ mod tests {
             // The spinner and the separator before it, the counts and the selected file after it.
             assert!(width < 1280.0 - 420.0, "{lang}: {width} px, too wide for the bar at 1280 px");
         }
+    }
+
+    /// Piero, 12/12: the PDFs counted apart, after the images, where the 3D models and the CAD
+    /// drawings stay; no count of none, so a folder of PDFs only says folders and documents.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_documents_counted_apart() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("menu::tests::the_documents_counted_apart") {
+            return;
+        }
+        let counts = |name: &str, dirs: usize, files: &[&str]| {
+            let dir = folder(name, files);
+            for d in 0..dirs {
+                std::fs::create_dir(dir.join(format!("sub{d}"))).unwrap();
+            }
+            let mut h = Harness::new(&dir);
+            h.app.i18n = crate::i18n::I18n::new("it");
+            h.until(|app| app.files().len() == files.len() && app.listing_pending.is_empty(), "the folder listed");
+            h.keep_painted = true;
+            h.frame(Vec::new());
+            let starts = ["Cartelle: ", "Immagini: ", "Documenti: ", "Audio: ", "Video: "];
+            h.painted.iter().map(|(t, _)| t.clone()).filter(|t| starts.iter().any(|s| t.starts_with(s))).collect::<Vec<_>>()
+        };
+        let mixed = ["a.png", "b.png", "c.png", "part.stl", "plan.dxf", "one.pdf", "two.PDF", "song.mp3", "clip.mp4"];
+        assert_eq!(counts("count-mixed", 2, &mixed), ["Cartelle: 2", "Immagini: 5", "Documenti: 2", "Audio: 1", "Video: 1"]);
+        assert_eq!(counts("count-pdfs", 1, &["one.pdf", "two.pdf"]), ["Cartelle: 1", "Documenti: 2"]);
+        assert_eq!(counts("count-images", 0, &["a.png"]), ["Cartelle: 0", "Immagini: 1"]);
     }
 
     /// The test copy shows when it was built next to the version; the published app only the version.

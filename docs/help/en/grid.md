@@ -40,7 +40,7 @@ Folders always come first. They are sorted by name, or by date when you choose *
 - **Images only**: photos, 3D models, CAD drawings and PDF documents, without videos and audio.
 - **Videos only** or **Audio only**.
 
-The choice stays for every folder until you change it. The status bar counts images, videos and audio files separately.
+The choice stays for every folder until you change it. The status bar counts images (3D models and CAD drawings too), PDF documents, audio files and videos separately.
 
 ## Finding a file by its name
 

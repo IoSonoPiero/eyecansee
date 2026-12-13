@@ -520,6 +520,7 @@ tb-thumb-size = Dimensione miniature
 
 status-folders = Cartelle: { $n }
 status-images = Immagini: { $n }
+status-documents = Documenti: { $n }
 status-videos = Video: { $n }
 status-audio = Audio: { $n }
 status-deleting = Eliminazione in corso: { $n }…

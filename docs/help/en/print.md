@@ -9,7 +9,7 @@ EyeCanSee prints images and PDF documents through the system's print window, whe
 
 Each image or page goes on a sheet of its own. With more than 20 sheets EyeCanSee first asks whether to print them all; with more than 200 it also says that getting them ready can be slow and use a lot of memory.
 
-While EyeCanSee prepares a print, **Esc** cancels it and nothing reaches the printer. On Linux it works until the pages are handed to the system, also after you press **Print**; on Windows only while you see **Preparing to print…**, before the print window. After that, cancel the print from the system's print queue: on Windows 11 in **Settings > Bluetooth & devices > Printers & scanners**, the printer, **Open print queue**.
+On Linux, while EyeCanSee prepares a print, **Esc** cancels it and nothing reaches the printer: it works until the pages are handed to the system, also after you press **Print**.
 
 ## How it goes on the sheet
 
