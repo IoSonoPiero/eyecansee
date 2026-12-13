@@ -64,4 +64,5 @@ Un PDF che chiede una password per aprirsi ha nella griglia un lucchetto al post
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
 - EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF.
+- Su Windows, la prima volta che apri un PDF dopo l'installazione, Windows può chiederti con quale programma aprirlo: il programma predefinito cambia solo se lo scegli lì.
 - Su Linux EyeCanSee compare in **Apri con** di un PDF solo se accendi la casella **Apri i documenti PDF con EyeCanSee**, in **Strumenti > Opzioni… > PDF** o al primo avvio: da quel momento i PDF si aprono con EyeCanSee.
