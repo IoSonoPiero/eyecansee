@@ -613,12 +613,13 @@ impl App {
 }
 
 /// The sign of a file whose thumbnail waits for an engine to download: the model for the CAD
-/// engine, the picture for the additional formats (ImageMagick, #389) and for a PDF without the
-/// PDF engine (#396), the note for an audio file and the film for a video without the video engine.
+/// engine, the picture for the additional formats (ImageMagick, #389), the red "PDF" of the add-on for
+/// a PDF without the PDF engine (Piero, 12/12), the note for an audio file and the film for a video
+/// without the video engine.
 fn engine_sign(error: &str, path: &str) -> Option<Icon> {
     #[cfg(feature = "pdf")]
     if crate::pdf::is_missing(error) {
-        return Some(Icon::Picture);
+        return Some(Icon::Pdf);
     }
     if error == crate::occt::MISSING {
         Some(Icon::Model)
@@ -705,12 +706,12 @@ mod tests {
         assert_eq!(engine_sign(crate::decode::MAGICK_MISSING, "a/drawing.xcf"), Some(Icon::Picture));
         assert_eq!(engine_sign("damaged", "a/song.mp3"), None);
         #[cfg(feature = "pdf")]
-        assert_eq!(engine_sign(&crate::pdf::missing(), "a/contract.pdf"), Some(Icon::Picture));
+        assert_eq!(engine_sign(&crate::pdf::missing(), "a/contract.pdf"), Some(Icon::Pdf));
     }
 
     /// #425: a PDF that asks a password gets the lock, by the error's id, whatever its detail or
-    /// the language; a damaged PDF keeps the warning; one without the engine the picture with the
-    /// download badge, as before.
+    /// the language; a damaged PDF keeps the warning; one without the engine the red "PDF" with
+    /// the download badge.
     #[cfg(feature = "pdf")]
     #[test]
     fn locked_sign_of_a_pdf_with_a_password() {
@@ -724,7 +725,7 @@ mod tests {
         for e in ["pdf-error-open\u{1}damaged", "pdf-error-passwords\u{1}", "pdf-error-password", said.as_str(), &crate::pdf::missing()] {
             assert_eq!(locked_sign(e), None, "{e:?}");
         }
-        assert_eq!(engine_sign(&crate::pdf::missing(), "a/contract.pdf"), Some(Icon::Picture));
+        assert_eq!(engine_sign(&crate::pdf::missing(), "a/contract.pdf"), Some(Icon::Pdf));
     }
 
     /// #425, in the grid: the two PDFs that ask a password (the engine able to take it, and one

@@ -103,9 +103,8 @@ pub struct Kinds {
     pub magick: bool,
     /// A STEP, IGES or BREP file, opened by the CAD engine (`occt::occt_name`).
     pub occt: bool,
-    /// A PDF (`decode::is_pdf`), shown by the PDF engine.
-    #[cfg(feature = "pdf")]
-    pub pdf: bool,
+    /// PDFs (`decode::is_pdf`: none without the feature `pdf`), shown by the PDF engine.
+    pub pdfs: usize,
 }
 
 #[derive(Clone)]
@@ -163,8 +162,7 @@ impl Listing {
                 audio: count(crate::decode::is_audio),
                 magick: any(crate::decode::is_magick),
                 occt: any(crate::occt::occt_name),
-                #[cfg(feature = "pdf")]
-                pdf: any(crate::decode::is_pdf),
+                pdfs: count(crate::decode::is_pdf),
             }
         })
     }

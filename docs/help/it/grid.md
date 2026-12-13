@@ -40,7 +40,7 @@ Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando 
 - **Solo immagini**: foto, modelli 3D, disegni CAD e documenti PDF, senza video e audio.
 - **Solo video** o **Solo audio**.
 
-La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini, video e file audio.
+La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini (anche i modelli 3D e i disegni CAD), documenti PDF, file audio e video.
 
 ## Trovare un file dal nome
 

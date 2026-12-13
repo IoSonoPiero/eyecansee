@@ -171,7 +171,7 @@ impl App {
         if self.downloads.pdf.is_some() {
             self.pdf_engine_state(ui.ctx());
         }
-        let pdfs = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.kinds().pdf);
+        let pdfs = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).is_some_and(|l| l.kinds().pdfs > 0);
         if !pdfs || crate::pdf::engine_there() {
             return;
         }
