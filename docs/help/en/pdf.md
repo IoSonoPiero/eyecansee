@@ -63,4 +63,5 @@ A PDF that needs a password to be opened has a padlock in the grid in place of i
 - PDF documents are only shown and printed: they cannot be edited, rotated or saved in another format yet.
 - The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
 - The slideshow skips PDF documents.
-- EyeCanSee does not become the program that opens your PDF documents unless you choose it. On Windows it is in the **Open with** list of a PDF. On Linux you choose it with **Open PDF documents with EyeCanSee**, at the first start or in **Tools > Options… > PDF**.
+- EyeCanSee does not become the program that opens your PDF documents unless you choose it. On Windows it is in the **Open with** list of a PDF.
+- On Linux EyeCanSee is in **Open with** for a PDF only if you tick **Open PDF documents with EyeCanSee**, in **Tools > Options… > PDF** or at the first start: from then on PDFs open with EyeCanSee.
