@@ -410,7 +410,8 @@ mod tests {
         }
     }
 
-    /// A Matroska with subtitles and an attachment keeps them, through FFmpeg.
+    /// A Matroska with subtitles and an attachment keeps them, through FFmpeg; one too old to turn it
+    /// says so.
     #[test]
     fn matroska_tracks_kept() {
         let more = ["-i", "words.srt", "-attach", "made-up.ttf", "-metadata:s:t", "mimetype=application/x-truetype-font", "-c:s", "srt"];
@@ -420,7 +421,11 @@ mod tests {
         assert!(["Subtitle", "Attachment"].iter().all(|k| before.iter().any(|s| s.starts_with(k))), "{before:?}");
         let written = write(Path::new("ffmpeg"), &file, &dir.join("b.mkv"), 1, &std::sync::atomic::AtomicBool::new(false), |_| {});
         drop(op);
-        assert_eq!((written, streams(&dir.join("b.mkv"))), (Ok(()), before));
+        if crate::test_skip::ffmpeg_turns("a.mkv") {
+            assert_eq!((written, streams(&dir.join("b.mkv"))), (Ok(()), before));
+        } else {
+            assert!(written.is_err());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -441,7 +446,15 @@ mod tests {
             assert_eq!(before.len(), tracks + 1, "{made}: {before:?}");
             let file = dir.join(called);
             std::fs::rename(dir.join(made), &file).unwrap();
-            rt.block_on(replace(&op, called, 1, crate::source::Deletion::Permanent)).unwrap();
+            let bytes = std::fs::read(&file).unwrap();
+            let saved = rt.block_on(replace(&op, called, 1, crate::source::Deletion::Permanent));
+            // An FFmpeg too old for this container: an error, the original as it was.
+            if !crate::test_skip::ffmpeg_turns(made) {
+                assert!(saved.is_err() && std::fs::read(&file).unwrap() == bytes, "{made} called {called}");
+                std::fs::remove_dir_all(&dir).unwrap();
+                continue;
+            }
+            saved.unwrap();
             assert_eq!(streams(&file), before, "{made} called {called}");
             assert_eq!(turned(read_rotation(Path::new("ffmpeg"), &file).unwrap(), 0), -90, "{made} called {called}");
             std::fs::remove_dir_all(&dir).unwrap();
@@ -587,7 +600,13 @@ mod tests {
             four.save(dir.join("four.png")).unwrap();
             let ffmpeg = |args: &[&str]| assert!(std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y"]).args(args).status().unwrap().success(), "{args:?}");
             ffmpeg(&["-loop", "1", "-i", "four.png", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", &format!("0-{name}")]);
-            ffmpeg(&["-display_rotation:v:0", "90", "-i", &format!("0-{name}"), "-c", "copy", &format!("3-{name}")]);
+            // The FFmpegs before 6.1 write the same matrix from the "rotate" tag, counter-clockwise too.
+            let (upright, turned) = (format!("0-{name}"), format!("3-{name}"));
+            if crate::test_skip::ffmpeg_turns("a.mkv") {
+                ffmpeg(&["-display_rotation:v:0", "90", "-i", &upright, "-c", "copy", &turned]);
+            } else {
+                ffmpeg(&["-i", &upright, "-c", "copy", "-metadata:s:v:0", "rotate=90", &turned]);
+            }
             let rt = tokio::runtime::Runtime::new().unwrap();
             for before in [0, 3usize] {
                 let was = std::fs::read(dir.join(format!("{before}-{name}"))).unwrap();

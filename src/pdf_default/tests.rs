@@ -8,7 +8,7 @@ pub(super) fn own_folders() -> bool {
 
 /// In a test with folders of its own (`own_folder`): the menu has an entry that starts this test
 /// program, as the package's, so that `here` finds it. The list the choice is written in.
-#[cfg(feature = "pdf")]
+#[cfg(all(not(windows), feature = "pdf"))]
 pub(crate) fn in_the_menu() -> PathBuf {
     assert!(own_folders(), "the user's folders");
     let folder = |v: &str| PathBuf::from(std::env::var_os(v).unwrap());
@@ -299,6 +299,7 @@ fn a_link_is_followed() {
 
 /// The desktop file that starts this copy: the package's when it starts this very program, not
 /// another copy; with the file to open; not one hidden or out of the menu.
+#[cfg(not(windows))]
 #[test]
 fn the_desktop_file_that_starts_this_copy() {
     let w = World::new("starts", "GNOME");
@@ -329,6 +330,7 @@ fn the_red_copy_is_started_by_its_script() {
 
 /// An AppImage: whatever desktop file of the menu starts that AppImage, not one of another, nor the
 /// one inside it.
+#[cfg(not(windows))]
 #[test]
 fn an_appimage_only_from_the_menu() {
     let w = World::new("appimage", "GNOME");

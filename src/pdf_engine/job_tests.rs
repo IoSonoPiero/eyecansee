@@ -89,7 +89,8 @@ fn apart() {
         "shut in" => {
             wait();
             let mut long = again("long");
-            println!("held {}", job::hold(&long).is_some());
+            let job = job::hold(&long);
+            println!("held {}", job.as_ref().map_or("in none", |j| if in_a_job(long.as_raw_handle(), j.handle.as_raw_handle()) { "in its own" } else { "in another" }));
             long.kill().unwrap();
             long.wait().unwrap();
             if let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE") {
@@ -194,11 +195,13 @@ fn shut_in() -> Option<String> {
     Some(said)
 }
 
-/// No job goes inside one with limits on the screen, as Windows' documentation says: `hold` tells.
+/// No job goes inside one with limits on the screen, as Windows' documentation says, or it does (the
+/// Windows Server 2025 of GitHub, 12/12/2026): `hold` tells which, and what it gives holds the engine.
 #[test]
-fn inside_a_job_with_limits_there_is_no_job() {
+fn inside_a_job_with_limits_a_job_of_its_own_or_none() {
     let Some(said) = shut_in() else { return };
-    assert!(said.contains("held false"), "{said}");
+    eprintln!("{said}");
+    assert!(said.contains("held in none") || said.contains("held in its own"), "{said}");
 }
 
 /// The real engine where it can be put in no job: it works only if its own block on other programs

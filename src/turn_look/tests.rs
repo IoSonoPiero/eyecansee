@@ -258,7 +258,7 @@ fn no_ffmpeg() -> bool {
 
 /// Pictures with the name of a video, beside a video: FFmpeg wrote a video over the photo. Turned
 /// as pictures, in their format; a HEIC and a TIFF of several pages left as they are, each with
-/// its reason.
+/// its reason. Without the ".mkv" where the FFmpeg is too old for one: its download is offered first.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn pictures_called_as_videos() {
@@ -273,20 +273,24 @@ fn pictures_called_as_videos() {
     let before = std::fs::read(&clip).unwrap();
     let turned: [(&str, &[u8], ImageFormat); 5] = [("photo.mkv", &jpeg, ImageFormat::Jpeg), ("photo.mov", &jpeg, ImageFormat::Jpeg), ("photo.mp4", &jpeg, ImageFormat::Jpeg), ("scan.mkv", &tiff, ImageFormat::Tiff), ("scan.mov", &tiff, ImageFormat::Tiff)];
     let left: [(&str, &[u8]); 6] = [("heic.mkv", HEIC), ("heic.mov", HEIC), ("heic.mp4", HEIC), ("pages.mkv", &pages), ("pages.mov", &pages), ("pages.mp4", &pages)];
-    let files: Vec<(&str, &[u8])> = turned.iter().map(|(n, b, _)| (*n, *b)).chain(left).chain([("video.mp4", before.as_slice())]).collect();
+    let here = |name: &str| crate::test_skip::ffmpeg_turns(name);
+    let (turned, left) = (turned.into_iter().filter(|t| here(t.0)), left.into_iter().filter(|l| here(l.0)));
+    let (turned, left): (Vec<_>, Vec<_>) = (turned.collect(), left.collect());
+    let files: Vec<(&str, &[u8])> = turned.iter().map(|(n, b, _)| (*n, *b)).chain(left.clone()).chain([("video.mp4", before.as_slice())]).collect();
     let mut h = chosen("turn-videos", &files);
     asked(&mut h);
     confirmed(&mut h);
-    for (name, _, format) in turned {
-        assert_eq!(size(&dir, name), (Some(format), 16, 32), "{name}");
+    for (name, _, format) in &turned {
+        assert_eq!(size(&dir, name), (Some(*format), 16, 32), "{name}");
     }
-    for (name, bytes) in left {
-        assert!(std::fs::read(dir.join(name)).unwrap() == bytes, "{name} written");
+    for (name, bytes) in &left {
+        assert!(std::fs::read(dir.join(name)).unwrap() == *bytes, "{name} written");
     }
     let after = std::fs::read(&clip).unwrap();
     assert!(after != before && after[4..8] == *b"ftyp", "the video not turned");
     let told = told(&h);
-    assert!(told.contains(&part(&h, "batch-skipped-format", &["heic.mkv", "heic.mov", "heic.mp4"])) && told.contains(&part(&h, "batch-skipped-why", &["pages.mkv", "pages.mov", "pages.mp4"])), "{told}");
+    let names = |start: &str| left.iter().map(|l| l.0).filter(|n| n.starts_with(start)).collect::<Vec<_>>();
+    assert!(told.contains(&part(&h, "batch-skipped-format", &names("heic"))) && told.contains(&part(&h, "batch-skipped-why", &names("pages"))), "{told}");
 }
 
 /// The same from the viewer: turned, then Save.
