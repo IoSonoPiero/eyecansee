@@ -47,6 +47,11 @@ pub(crate) struct State {
     pub(crate) scroll_to_row: bool,
 }
 
+/// Where the bookmarks are, as their window says it.
+pub(crate) fn file() -> String {
+    crate::settings::config_path("settings.json").map(crate::win_root::said).unwrap_or_default()
+}
+
 /// The same place, with or without the separator at the end.
 pub(crate) fn same(a: &str, b: &str) -> bool {
     same_on(cfg!(windows), a, b)
@@ -315,7 +320,7 @@ impl App {
         let id = "bookmarks";
         let mut close = crate::confirm::answer(ctx, &mut self.key_answer, id).is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut list = std::mem::take(&mut self.settings.bookmarks);
-        let file = crate::settings::config_path("settings.json").map(|p| p.display().to_string()).unwrap_or_default();
+        let file = file();
         let mut editing = self.bookmarks.editing;
         egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(640.0);

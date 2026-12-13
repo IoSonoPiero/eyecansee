@@ -165,10 +165,20 @@ fn real_root(path: &str, local: impl Fn(&str) -> bool, link: impl Fn(&str) -> Op
 /// same path on every other copy, and when Windows does not tell the real one.
 pub(crate) fn for_a_child(path: PathBuf) -> PathBuf {
     static KNOWN: Known = Known::new(Vec::new());
+    #[cfg(test)]
+    if tests::AS_STORE.get() {
+        return tests::stored(&path);
+    }
     if !(cfg!(windows) && crate::update::packaged()) {
         return path;
     }
     real_path(path, &KNOWN, |p| std::fs::canonicalize(p).ok())
+}
+
+/// `path`, a file or folder of EyeCanSee's own, as its windows say it: where the person finds it
+/// in Explorer (`for_a_child`; the Store copy named a folder that was not there, 13/12).
+pub(crate) fn said(path: PathBuf) -> String {
+    for_a_child(path).display().to_string()
 }
 
 /// The real paths found: the add-ons are asked for at every frame, the disk is not (P.9 of 6/12).
@@ -195,6 +205,32 @@ fn plain(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// This thread's test as in the Store copy: `for_a_child` gives `stored`.
+        pub(super) static AS_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A made-up real place of `path`.
+    pub(super) fn stored(path: &Path) -> PathBuf {
+        PathBuf::from(format!("made-up-package/{}", path.display()))
+    }
+
+    /// What the windows say of EyeCanSee's own files in the Store copy is where they really are: the
+    /// image kept when a phone or a server does not take it, the saved servers, the bookmarks. Found
+    /// in winvm on 13/12 with the package of 0.78.0: that folder, typed in Explorer, was not there.
+    #[test]
+    fn the_windows_say_where_the_store_copy_s_files_are() {
+        let files: [fn() -> String; 3] = [crate::servers::file, crate::bookmarks::file, crate::kept::tests::folder_said];
+        let shown = files.map(|f| f());
+        AS_STORE.set(true);
+        let store = files.map(|f| f());
+        AS_STORE.set(false);
+        for (shown, store) in shown.iter().zip(&store) {
+            assert!(!shown.is_empty() && !shown.contains("made-up-package"), "{shown}");
+            assert_eq!(store, &stored(Path::new(shown)).display().to_string());
+        }
+    }
 
     /// The Store copy's own files (13/12): the programs it starts get the real path, without the
     /// prefix, asked of the disk once; a path Windows does not tell, or that needs its prefix,

@@ -62,7 +62,7 @@ impl Saved {
 /// Where the saved servers are, as shown in the server manager.
 pub(crate) fn file() -> String {
     let file = if encrypted() { vault_path() } else { path() };
-    file.map(|p| p.display().to_string()).unwrap_or_default()
+    file.map(crate::win_root::said).unwrap_or_default()
 }
 
 fn path() -> Option<PathBuf> {

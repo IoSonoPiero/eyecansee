@@ -204,7 +204,7 @@ pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Resul
 fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
     let place = if k.store.is_none() { "kept-failed-phone" } else { "kept-failed-server" };
     let (id, detail) = &k.error;
-    let folder = k.file.parent().unwrap_or(&k.file).display().to_string();
+    let folder = crate::win_root::said(k.file.parent().unwrap_or(&k.file).to_path_buf());
     let text = i18n.t_args(place, &[("name", &crate::save_dialogs::md(source::name(&k.path))), ("error", &i18n.error_md_apart(id, detail)), ("folder", &format!("**{}**", crate::save_dialogs::md(&folder)))]);
     (text, folder)
 }
@@ -335,13 +335,23 @@ pub(crate) fn open_path(path: &Path) {
 pub(crate) mod tests {
     use super::*;
 
+    /// An image of a phone that was not sent there.
+    fn not_sent() -> Kept {
+        let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a_b.jpg-1f/a_b.jpg");
+        Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default() }
+    }
+
+    /// The folder its window says (`win_root`'s test).
+    pub(crate) fn folder_said() -> String {
+        kept_text(&crate::i18n::I18n::new("it"), &not_sent()).1
+    }
+
     /// The window of a kept image: the name, the error, the folder that holds it; Copy takes it
     /// as it reads, the error and the folder too (a name or a folder with `*` or `_` as they are).
     #[test]
     fn kept_window_text() {
         let it = crate::i18n::I18n::new("it");
-        let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a_b.jpg-1f/a_b.jpg");
-        let k = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default() };
+        let k = not_sent();
         let (text, folder) = kept_text(&it, &k);
         assert_eq!(folder, "/home/p/.local/share/eyecansee/edits/a_b.jpg-1f");
         assert!(text.starts_with(&format!("**{}** non è stato salvato sul telefono.\n\n(timeout)\n\n", crate::save_dialogs::md("a*b.jpg"))), "{text}");
