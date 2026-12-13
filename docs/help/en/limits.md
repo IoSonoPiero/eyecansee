@@ -14,7 +14,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - Ultra HDR photos are shown as normal photos, even on a screen that supports HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
 - EyeCanSee cannot save JPEG XL files, and saves HEIC only through FFmpeg (the system's or the one it downloads once): see [Supported formats](formats.md).
 - Converted Camera RAW photos do not keep the maker note, the camera maker's own data.
-- On Windows, JNG files with transparency do not open: a check inside ImageMagick stops them.
+- A TIFF with the name of a RAW photo (for example `.nef` or `.dng`) is treated as a RAW: Save does not write over it, and rotating from the grid skips it.
 - Sigma X3F files (Foveon sensors) do not open.
 - Phase One P40+ files open at full size only where ImageMagick can read them (the Fedora package); in the AppImage and the Flatpak they show their small preview.
 - Sony DSC-F828 files (SRF) open with a strong cyan cast: the camera has a four-colour sensor.
@@ -50,6 +50,14 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 
 - **3D models**: there is only one light and no surroundings are reflected, so metals look less shiny than they are. In Collada, 3DS, 3MF, VRML and X3D only the base colour and its image are used. glTF 1.0 and VRML 1.0 files are not opened. Animations are not played: models show in their rest pose. Texts in VRML and X3D use a system font. A compressed model (3MF, zipped AMF and Collada, `.wrz`, `.x3dz`, compressed glTF) that unpacks to more than 100 times its size (past its first 16 MB), or to more than 2 GB in all, does not open: real models compress 5 to 10 times. A model that places the same parts so many times that reading it would take too long does not open either, and EyeCanSee says so.
 - **CAD drawings** are seen from above: 3D solids are not drawn, viewports show the model from above and cut to their rectangle, hatches too dense to see show as a light fill, a line type too fine at the current zoom is drawn continuous, texts whose SHX font is not found use a system font, and an image attached to the drawing whose file is not next to it shows as a frame with a cross.
+
+## PDF documents
+
+- PDF documents are only shown and printed: they cannot be edited, rotated or saved in another format yet.
+- The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
+- PDF documents made only of scans have no text to select or search.
+- PDF files larger than 1 GB do not open.
+- The layers of a PDF with a password cannot be changed: it is shown with the layers that are on to begin with.
 
 ## Windows
 

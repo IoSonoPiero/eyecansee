@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     PDERR_NODEFAULTPRN, PRINTDLGEXW, PRINTPAGERANGE, PrintDlgExW, START_PAGE_GENERAL,
 };
 
-use crate::print::{Outcome, Picture};
+use crate::print::{Outcome, Picture, Stop};
 use crate::print_layout::{Orientation, Rect, natural_dpi, orientation, place_scaled};
 use crate::print_win_page::{Caps, Target, bitmap_rows, chosen, sheet, target_scaled};
 
@@ -36,8 +36,8 @@ const MAX_RANGES: usize = 32;
 /// many, once, right after the window; `load(i)` gives the image `i` (from 0), only for the chosen
 /// ones, one at a time, `None` when it cannot be read (counted in `unreadable`, no sheet for it).
 /// `doc_name` is the name of the job in the printer's queue, and the file name "Microsoft Print to
-/// PDF" suggests.
-pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>) -> Outcome {
+/// PDF" suggests. `_stop` is not looked at: the sheets are on their way one by one.
+pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>, _stop: &Stop) -> Outcome {
     if count == 0 {
         chosen_pages(0);
         return Outcome::Printed { pages: 0, unreadable: 0 };
@@ -82,7 +82,8 @@ pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize
     let typed: Vec<(u32, u32)> = ranges[..(pd.nPageRanges as usize).min(MAX_RANGES)].iter().map(|r| (r.nFromPage, r.nToPage)).collect();
     let pages = chosen((pd.Flags & PD_PAGENUMS != 0).then_some(&typed[..]), count);
     chosen_pages(pages.len());
-    let mut job = Job { dc: handles.dc, name: doc_name, started: false, printed: 0, unreadable: 0 };
+    let printer = crate::print_win_queue::printer(handles.dev_names);
+    let mut job = Job { dc: handles.dc, name: doc_name, printer, id: 0, printed: 0, unreadable: 0 };
     let r = job.print(handles.dev_mode, &pages, load);
     job.end(r)
 }
@@ -136,7 +137,10 @@ impl Drop for Com {
 struct Job<'a> {
     dc: HDC,
     name: &'a str,
-    started: bool,
+    /// The printer's name, to ask its queue about the job.
+    printer: Vec<u16>,
+    /// The job in the queue; 0 until the document is started.
+    id: u32,
     printed: usize,
     unreadable: usize,
 }
@@ -221,15 +225,16 @@ impl Job<'_> {
 
     /// The document, before the first page.
     fn start(&mut self) -> Result<(), Fault> {
-        if self.started {
+        if self.id != 0 {
             return Ok(());
         }
         let name: Vec<u16> = self.name.encode_utf16().chain(Some(0)).collect();
         let di = DOCINFOW { cbSize: size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: null(), lpszDatatype: null(), fwType: 0 };
         // SAFETY: the device context and a DOCINFOW whose name lives until the call returns.
         // "Microsoft Print to PDF" asks here where to save the file.
-        check(unsafe { StartDocW(self.dc, &di) } > 0, "StartDoc")?;
-        self.started = true;
+        let id = unsafe { StartDocW(self.dc, &di) };
+        check(id > 0, "StartDoc")?;
+        self.id = id as u32;
         Ok(())
     }
 
@@ -266,21 +271,24 @@ impl Job<'_> {
 
     /// The end of the job: the document closed, or dropped after a step that failed. A "Save as"
     /// of "Microsoft Print to PDF" closed with Cancel fails `StartDoc` with ERROR_CANCELLED: no
-    /// message, as for the print window.
+    /// message, as for the print window. Nor for a print cancelled in the printer's queue, where
+    /// the guide says to stop it.
     fn end(&mut self, r: Result<(), Fault>) -> Outcome {
         let r = r.and_then(|()| {
             // SAFETY: the device context, with the document started.
-            if self.started { check(unsafe { EndDoc(self.dc) } > 0, "EndDoc") } else { Ok(()) }
+            if self.id != 0 { check(unsafe { EndDoc(self.dc) } > 0, "EndDoc") } else { Ok(()) }
         });
         match r {
             Ok(()) => Outcome::Printed { pages: self.printed, unreadable: self.unreadable },
             Err(f) => {
                 log!("print: {} failed, error {} after {} pages", f.step, f.code, self.printed);
-                if self.started {
+                // Asked before `AbortDoc`, which takes the job out of the queue too.
+                let cancelled = f.code == ERROR_CANCELLED || crate::print_win_queue::cancelled(&self.printer, self.id);
+                if self.id != 0 {
                     // SAFETY: the device context, with the document started and not ended.
                     unsafe { AbortDoc(self.dc) };
                 }
-                if f.code == ERROR_CANCELLED {
+                if cancelled {
                     Outcome::Cancelled
                 } else {
                     Outcome::Failed(format!("{} ({})", std::io::Error::from_raw_os_error(f.code as i32), f.step))
@@ -294,4 +302,47 @@ impl Job<'_> {
 fn check(ok: bool, step: &'static str) -> Result<(), Fault> {
     // SAFETY: no arguments; this thread's last error, read right after the call that failed.
     if ok { Ok(()) } else { Err(Fault { step, code: unsafe { GetLastError() } }) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+    use windows_sys::Win32::Graphics::Gdi::CreateDCW;
+    use windows_sys::Win32::Graphics::Printing::{ClosePrinter, JOB_CONTROL_DELETE, OpenPrinterW, PRINTER_HANDLE, SetJobW};
+
+    /// 13/12: cancelled in the printer's queue, halfway, the print said "Cannot print: the
+    /// parameter is incorrect (EndPage)". The same error with the job still there is an error.
+    #[test]
+    #[ignore = "needs the printer Microsoft Print to PDF"]
+    fn cancelled_in_the_queue_live() {
+        let dir = std::env::temp_dir().join(format!("ecs-print-queue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let printer = w("Microsoft Print to PDF");
+        for cancel in [true, false] {
+            let (name, file) = (w("EyeCanSee test"), w(dir.join(format!("{cancel}.pdf")).to_str().unwrap()));
+            let di = DOCINFOW { cbSize: size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: file.as_ptr(), lpszDatatype: null(), fwType: 0 };
+            // SAFETY: texts ended by a zero that live until the calls return; the device context
+            // is deleted at the end and the printer closed once.
+            let outcome = unsafe {
+                let dc = CreateDCW(null(), printer.as_ptr(), null(), null());
+                assert!(!dc.is_null(), "no printer Microsoft Print to PDF");
+                let id = StartDocW(dc, &di);
+                assert!(id > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+                if cancel {
+                    let mut h = PRINTER_HANDLE::default();
+                    assert!(OpenPrinterW(printer.as_ptr(), &mut h, null()) != 0);
+                    assert!(SetJobW(h, id as u32, 0, null(), JOB_CONTROL_DELETE) != 0);
+                    ClosePrinter(h);
+                }
+                let mut job = Job { dc, name: "EyeCanSee test", printer: printer.clone(), id: id as u32, printed: 1, unreadable: 0 };
+                let outcome = job.end(Err(Fault { step: "EndPage", code: ERROR_INVALID_PARAMETER }));
+                DeleteDC(dc);
+                outcome
+            };
+            assert_eq!(matches!(outcome, Outcome::Cancelled), cancel, "{outcome:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

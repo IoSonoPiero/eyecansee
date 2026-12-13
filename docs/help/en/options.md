@@ -4,7 +4,7 @@ The options change how EyeCanSee starts, looks, moves between images, deletes, s
 
 ## Opening the options
 
-Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
+Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **PDF**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
 
 Every change is saved at once in `settings.json`: in `~/.config/eyecansee` on Linux and in `%APPDATA%\eyecansee` on Windows. It is a text file you can also edit by hand. If EyeCanSee cannot read it (for example because it was saved as UTF-16 or is not valid JSON), the file is set aside as `settings.json.bad` and EyeCanSee starts with the default settings. If the file is there but cannot be opened (for example while another program holds it), EyeCanSee starts with the default settings, leaves the file as it is and saves nothing over it until the next start. If it can read the file but does not know one of the values, that setting takes its default and the others are kept; a copy of the file as it was goes to `settings.json.bad`.
 
@@ -56,6 +56,16 @@ See [Slideshow](slideshow.md).
 
 The tab also shows which ones are in use now, with their versions. A change applies the next time EyeCanSee starts. See [Add-ons](components.md).
 
+## PDF
+
+- **Open PDF documents with EyeCanSee** (on Linux, with the PDF engine downloaded): a double click on a PDF opens EyeCanSee. The box shows what the system does now, also when you chose another program elsewhere. Unticked, PDFs go back to the program of before. It is there in the Fedora package, in the copy installed by `install-linux.sh` and in the Flatpak; in the AppImage only if you added it to the applications menu.
+- On a [PDF document](pdf.md) the mouse wheel always scrolls the pages; **Ctrl** + wheel zooms.
+- **Respect the PDF's restriction on printing** (on): a PDF whose author does not allow printing it is not printed. In the viewer **File > Print…** is grey and says why; in the grid the PDF is left out of the print and the status bar says so, and with only such PDFs chosen the print window does not open. Off: it prints anyway.
+- **Respect the PDF's restriction on copying its text** (on): the text of a PDF whose author does not allow copying it can be selected and searched, but **Ctrl + C** copies nothing and the status bar says why. Off: it is copied anyway.
+- The password to open a PDF is not a restriction of these: it is always needed.
+
+**Print scaling**: **None** prints PDF pages at their true size. **Shrink to printable area** makes smaller only the pages that go past the printer's margins; **Fit to printable area** brings every page to the size of the printable area. Images do not change. See [Printing](print.md).
+
 ## Editor
 
 - **Main save button (also Ctrl + S)**: **Save copy** (the default) or **Overwrite the original**. The other one stays in the menu of the arrow next to it; **Save** in the question on closing follows the same choice. Where the original cannot be overwritten (HEIC, RAW…) the main button is Save copy.
@@ -95,4 +105,4 @@ Two more environment variables help when the graphics card draws badly, from the
 
 ## Add-ons
 
-The add-ons of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), an older version downloaded, which is not used until it is updated, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).
+The add-ons of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine, the PDF engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), an older version downloaded, which is not used until it is updated, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).

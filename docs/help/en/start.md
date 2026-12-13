@@ -1,6 +1,6 @@
 # Getting started
 
-EyeCanSee shows the photos, videos, 3D models and CAD drawings of a folder as thumbnails, and opens them one at a time. It works the same way on the folders of this computer, on disks and USB sticks, on Android phones and on servers (FTP and SFTP).
+EyeCanSee shows the photos, videos, 3D models, CAD drawings and PDF documents of a folder as thumbnails, and opens them one at a time. It works the same way on the folders of this computer, on disks and USB sticks, on Android phones and on servers (FTP and SFTP).
 
 ## The window
 
@@ -56,7 +56,7 @@ The field at the top left searches every page, and you can type in it as soon as
 
 ## Tips at startup
 
-The first time EyeCanSee starts each day, a window shows a tip: one thing EyeCanSee can do, with an image or the steps to follow. The very first time, the first tip appears as soon as you close the first-start window from its last page, with **Skip**, **Done** or **Download and close**. If you close it earlier, with **Skip** on the first page or with **Esc**, or with **Close without downloading**, the tips start the next day.
+The first time EyeCanSee starts each day, a window shows a tip: one thing EyeCanSee can do, with an image or the steps to follow. The very first time, the first tip appears as soon as you close the first-start window from its last page, with **Skip**, **Done** or **Download and close**. If you close it earlier, with **Skip** on a page before the last or with **Esc**, or with **Close without downloading**, the tips start the next day.
 
 ![Tips at startup](../img/tips.webp)
 

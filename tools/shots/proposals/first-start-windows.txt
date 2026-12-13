@@ -1,0 +1,15 @@
+# The first-start window as on Windows (#396, Piero 12/12), taken on Linux with
+# EYECANSEE_DEFAULT_PAGE=1: the add-ons, then the default app last, with the sentence about the PDFs.
+1 first-start
+2 key Enter
+3 shot windows-1-add-ons 310 140 580 520
+3.5 click 812 624
+4.5 shot windows-2-default-app 310 140 580 520
+5 click 720 624
+6 move 600 400
+6.5 wheel -600
+7.5 click 600 490
+8.5 shot windows-3-pdf-ticked 310 140 580 520
+9 click 812 624
+10 shot windows-4-default-app-pdf 310 140 580 520
+10.5 end

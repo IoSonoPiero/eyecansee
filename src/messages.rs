@@ -107,14 +107,14 @@ impl App {
                 Msg::Animated(path) => {
                     self.animated.insert(path);
                 }
-                Msg::Frames(path, seq) => {
-                    self.frames.read.insert(path, seq);
-                }
+                Msg::TurnLooked(number, names) => self.on_turn_looked(number, names),
+                Msg::RealName(path, real) => self.real_names.extend([(path, real)]),
+                Msg::Frames(path, seq) => self.frames.read.extend([(path, seq)]),
                 #[cfg(feature = "pdf")]
                 Msg::Pdf(got) => self.on_pdf_read(ctx, got),
                 #[cfg(feature = "print")]
                 Msg::PrintPreparing(n) => self.on_print_preparing(n),
-                #[cfg(all(feature = "print", feature = "pdf"))]
+                #[cfg(feature = "print")]
                 Msg::PrintCounted(job) => self.on_print_counted(ctx, *job),
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
@@ -585,7 +585,8 @@ impl App {
             Err((crate::replace::TOO_LARGE, need)) if self.viewed(&path) && turn == self.turn => self.save_big = need.parse().ok().map(|need| (path, turn, need)),
             Err((crate::replace::TOO_LARGE, _)) => self.after_save = None,
             Err(e) => {
-                let save_as = self.viewed(&path).then_some(Act::Convert(None));
+                // Not under the name of a video, whose Save as… saves its frame (#16).
+                let save_as = (self.viewed(&path) && !self.viewing_video()).then_some(Act::Convert(None));
                 self.save_failed(e, save_as);
             }
         }
@@ -597,15 +598,16 @@ impl App {
         // Save chosen on the way out of the image and not possible: the image stays.
         self.after_save = None;
         match e {
-            (loader::SKIPPED, name) => {
-                // Say exactly what would be lost.
-                let id = match encode::Format::of_file(&name) {
+            (loader::SKIPPED, detail) => {
+                // Say exactly what would be lost, from what the file is, not from its name (#440).
+                let (name, real) = detail.split_once('\u{1}').unwrap_or((&detail, &detail));
+                let id = match encode::Format::of_file(real) {
                     Some(encode::Format::Tiff) => "save-pages",
                     Some(encode::Format::Jpeg) => "save-extra",
                     Some(_) => "save-animated",
-                    None => loader::SKIPPED,
+                    None => "save-format",
                 };
-                let text = self.i18n.t_args(id, &[("detail", &md(&name))]);
+                let text = self.i18n.t_args(id, &[("detail", &md(name)), ("name", &md(name))]);
                 self.tell_notice(Notice { save_as, ..Notice::new(self.i18n.t("save-not-possible"), text) });
             }
             (id, detail) => {
@@ -653,14 +655,17 @@ impl App {
                 self.relist(source::parent(&path));
                 self.redo_thumbs(ctx, vec![path]);
             }
-            Err((loader::SKIPPED, name)) => self.skipped.push(name),
+            Err((loader::SKIPPED, detail)) => self.skipped.push(detail),
             Err((crate::replace::TOO_LARGE, _)) => self.skipped_large.push(source::name(&path).to_string()),
             Err((id, detail)) => {
                 log!("save: ERROR {id} {detail}");
                 // A PSD saved over itself without the additional formats: the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 // With the image kept, its own window says what happened.
-                if !self.kept.iter().any(|k| k.path == path) {
+                if self.kept.iter().any(|k| k.path == path) {
+                } else if self.batch_saved.is_some() {
+                    self.not_turned.push((source::name(&path).to_string(), (id, detail)));
+                } else {
                     self.error = Some(self.i18n.save_failed(&(id, detail)));
                 }
             }
@@ -668,7 +673,7 @@ impl App {
         if self.saving.is_empty()
             && let Some((op, n, videos)) = self.batch_saved.take()
             // Nothing saved and every failure in its own window (`kept.rs`): "saved: 0" said nothing more.
-            && !(n == 0 && self.skipped.is_empty() && self.skipped_large.is_empty() && !self.kept.is_empty())
+            && !(n == 0 && self.skipped.is_empty() && self.skipped_large.is_empty() && self.not_turned.is_empty() && !self.kept.is_empty())
         {
             // What was done, in the title and in the text ("Images saved: 2." alone
             // did not say what had happened).
@@ -677,8 +682,8 @@ impl App {
             let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
             let title = self.i18n.t_args("batch-done-title", &args);
             let text = self.i18n.t_args("batch-done", &args);
-            let (skipped, large) = (std::mem::take(&mut self.skipped), std::mem::take(&mut self.skipped_large));
-            self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large));
+            let (skipped, large, failed) = (std::mem::take(&mut self.skipped), std::mem::take(&mut self.skipped_large), std::mem::take(&mut self.not_turned));
+            self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large, &failed));
         }
     }
 
@@ -771,7 +776,8 @@ impl App {
 /// `id\u{1}detail` translated here, where the language is; a thumbnail's error that the grid
 /// draws as a sign (`grid::too_large_sign`: a model beyond its cap) kept as it is, for the grid
 /// to know it; a PDF's without the PDF engine (`pdf::missing`) kept too, for the grid's sign, the
-/// viewer's card and the reading again once the engine arrives (`fault::load_error` says it);
+/// viewer's card and the reading again once the engine arrives (`fault::load_error` says it); of
+/// an engine that does not start here (`pdf::is_unsafe`) too, for the grid's tooltip;
 /// a PDF's that asks a password (`pdf_password::asks`) kept too, for the window that asks it, and
 /// in the grid any of a PDF that asks one (`pdf_password::locked`), for its lock (#425).
 fn kept_error(i18n: &crate::i18n::I18n, e: String, thumb: bool) -> String {
@@ -779,7 +785,7 @@ fn kept_error(i18n: &crate::i18n::I18n, e: String, thumb: bool) -> String {
         return e;
     }
     #[cfg(feature = "pdf")]
-    if crate::pdf::is_missing(&e) || crate::pdf_password::asks(&e) || (thumb && crate::pdf_password::locked(&e)) {
+    if crate::pdf::is_missing(&e) || crate::pdf::is_unsafe(&e) || crate::pdf_password::asks(&e) || (thumb && crate::pdf_password::locked(&e)) {
         return e;
     }
     match e.split_once('\u{1}') {

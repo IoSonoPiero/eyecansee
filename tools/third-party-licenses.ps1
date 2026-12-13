@@ -10,7 +10,7 @@
 # (tools\build-pdf-engine-windows.ps1), without EyeCanSee's own icons.
 # -MinCrates: fewer crates than this stops the script (cargo metadata gone wrong). 100 for
 # EyeCanSee; the PDF engine, a much smaller program (91 crates on 7/12/2026), passes its own.
-param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick", [switch]$Windows, [string]$Program = "eyecansee", [int]$MinCrates = 100)
+param([string]$Project, [string]$Out, [string]$Target = "x86_64-pc-windows-msvc", [string]$Features = "--no-default-features --features heif,magick,pdf,print", [switch]$Windows, [string]$Program = "eyecansee", [int]$MinCrates = 100)
 Push-Location $Project
 # cargo writes "Downloading crates ..." on stderr: Windows PowerShell 5.1 takes that as an error
 # even with 2>$null when the caller has $ErrorActionPreference = "Stop" (build-pdf-engine-windows.ps1,

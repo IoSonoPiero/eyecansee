@@ -41,6 +41,8 @@ enum Step {
     PhoneLeft(bool, String),
     /// The saved servers encrypted with this master password and locked (`servers::locked_with`).
     Master(String),
+    /// The first-start window, as at a start without an address (`tools/shots.sh` gives one).
+    FirstStart,
     /// Picture name and the part taken, in points (`None` = the whole window).
     Shot(String, Option<Rect>, Option<u32>),
     End,
@@ -156,6 +158,7 @@ fn parse_step(steps: &mut Vec<(f64, Step)>, t: f64, w: &[&str], rest: &str, name
         "act" => push(0.0, Step::Act(arg)),
         "master" => push(0.0, Step::Master(arg)),
         "date" => push(0.0, Step::Date(arg)),
+        "first-start" => push(0.0, Step::FirstStart),
         "phone-left" => {
             let (kind, path) = arg.split_once(char::is_whitespace).unwrap_or_else(|| panic!("shots: phone-left removed|cut <path>: {arg:?}"));
             push(0.0, Step::PhoneLeft(kind == "removed", path.trim().to_string()));
@@ -292,6 +295,7 @@ impl crate::App {
                 let t = if removed { crate::mtp::Tidied::Removed(path) } else { crate::mtp::Tidied::CutShort(path) };
                 let _ = self.tx.send(crate::loader::Msg::PhoneLeft(vec![t]));
             }
+            Step::FirstStart => drop(self.first_start_at_start(false)),
             Step::Master(password) => crate::servers::locked_with(&password),
             Step::Shot(name, part, width) => shot(ctx, run, name, part, width),
             Step::End => run.end = true,

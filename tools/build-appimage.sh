@@ -6,7 +6,8 @@
 # built from source too, with its coders inside the library; the format libraries it uses come from Ubuntu.
 # LICENSE and THIRD-PARTY-LICENSES.txt go in usr/share/doc/eyecansee/ inside the AppImage.
 # Usage: tools/build-appimage.sh   (output in target/appimage/)
-#        tools/build-appimage.sh --check   (clippy, also with the shots, rpm, pdf and print features, and the tests
+#        tools/build-appimage.sh --check   (clippy, also with the shots and rpm features and without pdf
+#                                           and print, and the tests
 #                                           with the same libraries plus libmpv and FFmpeg for the video
 #                                           tests, no AppImage; used by ci.yml)
 #        tools/build-appimage.sh --fast    (profile `release`: AppImage for tests, the end of the build
@@ -71,11 +72,11 @@ if [[ ! -d $DEPS ]]; then
     cp "$B/dav1d-$DAV1D/COPYING" $DEPS/COPYING.dav1d
     rm -rf "$B"; B=
 fi
-IM=7.1.2-36
+IM=7.1.2-37
 # The tag's archive, as in the Flatpak manifest (no published hash; same files as the release's
-# ImageMagick-7.1.2-34.tar.xz, whose SHA-256 GitHub shows, plus the repository's own extras).
+# ImageMagick-7.1.2-37.tar.xz, whose SHA-256 GitHub shows, plus the repository's own extras).
 IM_URL=https://github.com/ImageMagick/ImageMagick/archive/refs/tags/$IM.tar.gz
-IM_SHA256=5ba807e38a6bcb7c3c96a166485e270c5017aaa6b166f0440dc4b2badf6e6167
+IM_SHA256=197726f9d5834a74efcf31846edcada92ff9a939045916c1a2b267d5830fadb0
 IMDIR=/cache/imagemagick-$IM
 [[ -f $IMDIR/COPYING.ImageMagick ]] || rm -rf "$IMDIR"
 if [[ ! -d $IMDIR ]]; then
@@ -101,7 +102,7 @@ if [[ ! -x /cache/cargo/bin/cargo ]]; then
     rm /cache/rustup-init
 fi
 
-FEATURES=(--no-default-features --features heif,magick,libheif-rs/embedded-libheif)
+FEATURES=(--no-default-features --features heif,magick,pdf,print,libheif-rs/embedded-libheif)
 if [[ "${2:-}" == "--check" ]]; then
     # Own target folder: the dev build must not touch the one of the AppImage. The #[ignore] tests
     # (real trash, phone, USB stick, tools) do not run.
@@ -114,12 +115,9 @@ if [[ "${2:-}" == "--check" ]]; then
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
-    # The PDF pages (#396) and printing (#385), off in the packages until they are finished: each
-    # alone, as either can be turned on alone, and together, as the test copy has them (the CI never
-    # builds that).
-    cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf -- -D warnings
-    cargo clippy --locked --all-targets "${FEATURES[@]}" --features print -- -D warnings
-    cargo clippy --locked --all-targets "${FEATURES[@]}" --features pdf,print -- -D warnings
+    # Without the PDF pages (#396) and printing (#385), which every package has: the code without
+    # them must still build.
+    cargo clippy --locked --all-targets --no-default-features --features heif,magick,libheif-rs/embedded-libheif -- -D warnings
     # The PDF engine (pdf-engine/), a program of its own with its own Cargo.lock, shipped as an
     # add-on: no other build of the CI compiled it (audit 8/12 G.1).
     cargo clippy --locked --all-targets --manifest-path pdf-engine/Cargo.toml -- -D warnings
@@ -144,11 +142,9 @@ if [[ "${2:-}" == "--check" ]]; then
     export EYECANSEE_SKIPPED=$CARGO_TARGET_DIR/skipped.txt
     rm -f "$EYECANSEE_SKIPPED"
     r=0
+    # With the PDF pages and printing, as the packages; the tests that need the PDF engine are
+    # #[ignore].
     cargo test --locked "${FEATURES[@]}" || r=$?
-    # All the tests again with the features of the test copy, pdf and print (audit 8/12 G.1): they
-    # also change what other tests see (the menus, the keys); only EyeCanSee is built again. Those
-    # that need the PDF engine are #[ignore].
-    cargo test --locked "${FEATURES[@]}" --features pdf,print || r=$?
     # The PDF engine's tests; those that need PDFium are #[ignore].
     cargo test --locked --manifest-path pdf-engine/Cargo.toml || r=$?
     if [[ -s $EYECANSEE_SKIPPED ]]; then

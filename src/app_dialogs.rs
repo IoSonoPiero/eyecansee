@@ -29,6 +29,8 @@ impl App {
         let (addons, downloads) = (&mut self.addons_tab, &self.downloads);
         let mut download = None;
         let mut make_default = false;
+        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
+        let mut pdf: Option<bool> = None;
         // Fixed id: changing language changes the title, and the window must not move.
         // One tab per subject, in a column on the left (eight or more tabs do not fit in a row in
         // every language; `options_tabs.rs`). Fixed size and in the middle, so changing tab does
@@ -53,7 +55,7 @@ impl App {
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
-                        OptTab::Pdf => crate::pdf_options::tab(ui, s, i18n),
+                        OptTab::Pdf => pdf = crate::pdf_options::tab(ui, s, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -88,6 +90,9 @@ impl App {
         }
         if make_default {
             self.make_default();
+        }
+        if let Some(on) = pdf {
+            self.pdf_default_set(on);
         }
         self.options = open;
         self.options_changed(ctx, &before);
@@ -734,7 +739,7 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = addons_with(Some(MAGICK_WINDOWS));
-        // And a fifth, the PDF engine, in the test copy (#396).
+        // And a fifth, the PDF engine (#396).
         assert_eq!(addons.len(), if cfg!(feature = "pdf") { 5 } else { 4 }, "the four add-ons of Windows");
         let last = *addons.last().unwrap();
         for lang in ["en", "it"] {

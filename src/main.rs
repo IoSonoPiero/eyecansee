@@ -89,6 +89,7 @@ mod fault;
 mod first_start;
 mod first_start_default;
 mod first_start_desktop;
+mod first_start_footer;
 mod first_start_ui;
 mod ffmpeg;
 mod ffmpeg_ask;
@@ -120,6 +121,7 @@ mod human;
 mod help_icons;
 mod i18n;
 mod input_hook;
+mod inside;
 mod input_log;
 mod jpeg_segments;
 mod jobs_report;
@@ -225,6 +227,7 @@ mod pdf;
 mod pdf_column;
 #[cfg(feature = "pdf")]
 mod pdf_column_view;
+mod pdf_default;
 #[cfg(feature = "pdf")]
 mod pdf_engine;
 #[cfg(feature = "pdf")]
@@ -269,6 +272,8 @@ mod print_layout;
 mod print_win;
 #[cfg(all(feature = "print", any(windows, test)))]
 mod print_win_page;
+#[cfg(all(feature = "print", windows))]
+mod print_win_queue;
 mod proc_lock;
 mod process_end;
 mod psd;
@@ -331,6 +336,7 @@ mod transfer_end;
 mod transform;
 mod trash;
 mod tree;
+mod turn_look;
 mod ultrahdr;
 mod update;
 mod vault_page;
@@ -353,6 +359,7 @@ mod window_close;
 mod window_options;
 #[cfg(target_os = "linux")]
 mod window_front;
+mod window_parent;
 #[cfg(any(windows, test))]
 mod window_place;
 mod xmp;
@@ -528,6 +535,8 @@ struct App {
     skipped: Vec<String>,
     /// Names left out of a "Save" on the grid as too large for the memory, shown with `skipped`.
     skipped_large: Vec<String>,
+    /// Files a "Save" on the grid could not read or write, each with its error, shown with `skipped`.
+    not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     batch_saved: Option<(transform::Op, usize, usize)>,
     /// A picture drawn for a file just saved, until it is read: what the viewer showed, never
@@ -576,6 +585,8 @@ struct App {
     open_address: Option<AddressForm>,
     /// A transform on images of the grid: the images and the operation, to confirm.
     batch_turn: Option<(Vec<String>, transform::Op)>,
+    /// A turn of the grid whose files are being looked into before its question.
+    turn_look: Option<turn_look::Look>,
     /// The window at the end of Convert… and the commands that share its work (`batch_summary`).
     batch_summary: Option<batch_summary::Summary>,
     /// The report of several jobs that ended (#328), the copies that ended quietly while another
@@ -616,6 +627,8 @@ struct App {
     edit_held: Option<edit::dup::Held>,
     /// Images found animated or with several pages, by the viewer or from their start (`edit_page::Animated`): the editor is off for them.
     animated: crate::edit_page::Animated,
+    /// By path, the right name of the images read since (`inside::real_name`, `App::real_name`).
+    real_names: std::collections::HashMap<String, String>,
     /// Frames of animated images and pages of TIFFs, played and turned in the viewer.
     frames: frames_view::State,
     /// PDFs read for the viewer, with the page shown of each (#396).
@@ -645,6 +658,8 @@ struct App {
     tip: Option<tips::Open>,
     /// The first-start window (#212), while open.
     first_start: Option<first_start_ui::Open>,
+    /// What waits: that window for the grid, the PDFs for their engine (`pdf_default.rs`).
+    first_start_after: first_start::Waits,
     about: bool,
     /// App icon for the About window, made the first time it opens.
     about_icon: Option<TextureHandle>,
@@ -762,7 +777,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        self.at_exit();
+        self.closed();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

@@ -66,7 +66,7 @@ The rare formats (XCF, PSB, DPX, FITS and others) need the official ImageMagick 
 ```powershell
 winget install LLVM.LLVM
 # ImageMagick-<version>-Q16-HDRI-x64-dll.exe from https://imagemagick.org/script/download.php#windows
-# (tried with 7.1.2-36): below, write the name of the file you downloaded.
+# (tried with 7.1.2-37): below, write the name of the file you downloaded.
 .\ImageMagick-<version>-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
 ```
 

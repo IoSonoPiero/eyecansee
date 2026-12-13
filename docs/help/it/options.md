@@ -4,7 +4,7 @@ Le opzioni cambiano come EyeCanSee si avvia, il suo aspetto, come passa da un'im
 
 ## Aprire le opzioni
 
-Scegli **Strumenti > Opzioni…** (![Opzioni…](icon://settings)). La finestra è divisa in schede: **Generale**, **Aspetto**, **Visore**, **Carosello**, **Video**, **Editor**, **Ridimensiona**, **Eliminazione**, **Miniature**, **Diagnosi** e **Componenti aggiuntivi**, in colonna a sinistra. Passando sopra molte opzioni compare una breve spiegazione. **Esc** o la ✕ della finestra la chiudono.
+Scegli **Strumenti > Opzioni…** (![Opzioni…](icon://settings)). La finestra è divisa in schede: **Generale**, **Aspetto**, **Visore**, **Carosello**, **Video**, **PDF**, **Editor**, **Ridimensiona**, **Eliminazione**, **Miniature**, **Diagnosi** e **Componenti aggiuntivi**, in colonna a sinistra. Passando sopra molte opzioni compare una breve spiegazione. **Esc** o la ✕ della finestra la chiudono.
 
 Ogni modifica viene salvata subito in `settings.json`: in `~/.config/eyecansee` su Linux e in `%APPDATA%\eyecansee` su Windows. È un file di testo che puoi anche modificare a mano. Se EyeCanSee non riesce a leggerlo (per esempio perché è stato salvato in UTF-16 o non è JSON valido), il file viene messo da parte come `settings.json.bad` ed EyeCanSee parte con le impostazioni predefinite. Se il file c'è ma non si riesce ad aprirlo (per esempio mentre un altro programma lo tiene aperto), EyeCanSee parte con le impostazioni predefinite, lascia il file com'è e non ci salva sopra fino all'avvio dopo. Se invece riesce a leggerlo ma non conosce uno dei valori, quell'impostazione prende il valore predefinito e le altre restano; una copia del file com'era va in `settings.json.bad`.
 
@@ -56,6 +56,16 @@ Vedi [Carosello](slideshow.md).
 
 La scheda mostra anche quali sono in uso adesso, con le loro versioni. Una modifica vale dal prossimo avvio di EyeCanSee. Vedi [Componenti aggiuntivi](components.md).
 
+## PDF
+
+- **Apri i documenti PDF con EyeCanSee** (su Linux, con il motore PDF scaricato): il doppio clic su un PDF apre EyeCanSee. La casella mostra quello che fa adesso il sistema, anche quando hai scelto un altro programma da un'altra parte. Se la togli, i PDF tornano al programma di prima. C'è nel pacchetto Fedora, nella copia installata con `install-linux.sh` e nel Flatpak; nell'AppImage solo se l'hai aggiunta al menu delle applicazioni.
+- Su un [documento PDF](pdf.md) la rotellina scorre sempre le pagine; **Ctrl** + rotellina ingrandisce.
+- **Rispetta il divieto di stampa, quando il PDF lo chiede** (acceso): un PDF il cui autore non permette di stamparlo non si stampa. Nel visore **File > Stampa…** è grigia e dice perché; nella griglia il PDF resta fuori dalla stampa e la barra di stato lo dice, e se sono scelti solo PDF così la finestra di stampa non si apre. Spenta: si stampa lo stesso.
+- **Rispetta il divieto di copiare il testo, quando il PDF lo chiede** (acceso): il testo di un PDF il cui autore non permette di copiarlo si seleziona e si cerca, ma **Ctrl + C** non copia nulla e la barra di stato dice perché. Spenta: si copia lo stesso.
+- La password per aprire un PDF non è uno di questi divieti: serve sempre.
+
+**Scala di stampa**: **Nessuna** stampa le pagine dei PDF alla loro misura vera. **Riduci alla zona stampabile** rimpicciolisce solo le pagine che escono dai margini della stampante; **Adatta alla zona stampabile** porta ogni pagina alla misura della zona stampabile. Le immagini non cambiano. Vedi [Stampare](print.md).
+
 ## Editor
 
 - **Pulsante principale di salvataggio (anche Ctrl + S)**: **Salva copia** (predefinito) o **Sovrascrivi l'originale**. L'altro resta nel menu della freccia accanto; anche **Salva** nella domanda alla chiusura segue la stessa scelta. Dove l'originale non si può sovrascrivere (HEIC, RAW…) il pulsante principale è Salva copia.
@@ -95,4 +105,4 @@ Altre due variabili d'ambiente aiutano quando la scheda video disegna male, dal 
 
 ## Componenti aggiuntivi
 
-I componenti di EyeCanSee che si scaricano solo se li vuoi (il motore video, FFmpeg, il motore CAD e, su Windows, i formati aggiuntivi), una scheda ciascuno, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione vecchia scaricata, che non viene usata finché non la aggiorni, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).
+I componenti di EyeCanSee che si scaricano solo se li vuoi (il motore video, FFmpeg, il motore CAD, il motore PDF e, su Windows, i formati aggiuntivi), una scheda ciascuno, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione vecchia scaricata, che non viene usata finché non la aggiorni, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).

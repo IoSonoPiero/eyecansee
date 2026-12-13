@@ -81,7 +81,7 @@ pub(super) async fn first_page(op: &Store, base: &str, path: &str, listed: Optio
 
 /// The thumbnail of a PDF, its first page, saved in the cache as the others are. Without the
 /// engine nothing is read nor saved: the error (`pdf::missing`) is kept in memory only, until
-/// the engine arrives (`pdf_engine_arrived`). One opened with a password (`pdf_password`) has
+/// the engine arrives (`pdf_engine_state`). One opened with a password (`pdf_password`) has
 /// none, as before it: its first page is not written on disk (PDFPW, Piero 8/12); asked once its
 /// page is drawn, as the password may have come in between.
 pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<ColorImage, String> {

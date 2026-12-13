@@ -62,10 +62,10 @@ pub(crate) fn explain(i18n: &crate::i18n::I18n, folder: &std::path::Path, copy: 
     i18n.t_args(id, &[("folder", &crate::save_dialogs::md(&folder.display().to_string()))])
 }
 
-/// Debug only, for the screenshots on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
+/// Debug builds and those of the pictures (`shots`), on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
 /// first-start window and the button of the Options, which then shows the message.
 fn debug_shown() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some()
+    cfg!(any(debug_assertions, feature = "shots")) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some()
 }
 
 /// Whether Options > General shows the button: Windows, in the copies that can have a desktop
@@ -89,6 +89,34 @@ pub(crate) fn ask_at_start() -> bool {
         return true;
     }
     matches!(here(), Some(Way::Open(_)))
+}
+
+/// Whether .pdf files open with this copy already (Windows): then the page that goes with the PDF
+/// engine is not shown. Only asked of Windows (`AssocQueryStringW`, which follows the user's
+/// choice), never written.
+pub(crate) fn opens_pdfs() -> bool {
+    #[cfg(windows)]
+    {
+        let same = |a: std::path::PathBuf, b: std::path::PathBuf| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        program_of(".pdf").zip(std::env::current_exe().ok()).is_some_and(|(a, b)| same(a, b))
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// The program that opens the files ending in `ext`, as Windows has it now.
+#[cfg(windows)]
+fn program_of(ext: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
+    use windows::core::{HSTRING, PCWSTR, PWSTR};
+    let mut text = vec![0u16; 1024];
+    let mut len = text.len() as u32;
+    // SAFETY: the buffer is `len` characters long; Windows writes the text with its final NUL and
+    // its length in `len`; a longer one is an error, not cut short.
+    let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &HSTRING::from(ext), PCWSTR::null(), Some(PWSTR(text.as_mut_ptr())), &mut len) };
+    found.ok().ok()?;
+    let end = text.iter().position(|c| *c == 0)?;
+    Some(std::path::PathBuf::from(String::from_utf16_lossy(&text[..end])))
 }
 
 /// Opens the address of `Way::Open`, through the handler Windows registered for it.
@@ -226,7 +254,7 @@ mod tests {
     fn installer_registers_every_type() {
         let iss = include_str!("../tools/eyecansee.iss");
         let open_with = keys(iss, r"Software\Classes\.", r"\OpenWithProgids", "ValueName");
-        assert_eq!(open_with.len(), 145, "the types of Open with");
+        assert_eq!(open_with.len(), 146, "the types of Open with");
         let caps: BTreeMap<String, String> = iss
             .lines()
             .filter(|l| field(l, "Subkey") == Some(r"Software\EyeCanSee\Capabilities\FileAssociations"))
@@ -256,10 +284,11 @@ mod tests {
         let listed: Vec<String> = crate::decode::desktop_types::listed()
             .into_iter()
             .filter(|e| !is_audio(&file(e)) && !NOT_ON_WINDOWS.contains(&e.as_str()))
+            .chain(["pdf".to_string()])
             .collect();
         let open_with = keys(include_str!("../tools/eyecansee.iss"), r"Software\Classes\.", r"\OpenWithProgids", "ValueName");
         let mut wrong = Vec::new();
-        for e in listed.iter().filter(|e| is_media(&file(e))) {
+        for e in listed.iter().filter(|e| is_media(&file(e)) || *e == "pdf") {
             let progid = if is_video(&file(e)) { "EyeCanSee.Video" } else { "EyeCanSee.Image" };
             match open_with.get(e) {
                 Some(p) if p == progid => {}
@@ -268,5 +297,24 @@ mod tests {
         }
         wrong.extend(open_with.keys().filter(|e| !listed.contains(e)).map(|e| format!("{e}: in eyecansee.iss, not opened on Windows")));
         assert!(wrong.is_empty(), "eyecansee.iss and the formats differ:\n{}", wrong.join("\n"));
+    }
+
+    /// EyeCanSee is offered for PDFs and never takes them (Piero, 12/12/2026), nor any other type:
+    /// the installer and the test copy's script write neither the default value of an extension
+    /// nor the user's choice (`UserChoice`), and the Store package only lists the types.
+    #[test]
+    fn no_type_is_taken() {
+        let iss = include_str!("../tools/eyecansee.iss");
+        let wrong: Vec<&str> = iss
+            .lines()
+            .filter(|l| field(l, "Subkey").is_some_and(|k| k.starts_with(r"Software\Classes\.") && !k.ends_with(r"\OpenWithProgids")))
+            .collect();
+        assert!(wrong.is_empty(), "eyecansee.iss: {wrong:?}");
+        let script = include_str!("../tools/test-copy/install-windows.ps1");
+        let extension_keys: Vec<&str> = script.lines().filter(|l| l.contains(r"$classes\.$ext")).collect();
+        assert!(extension_keys.len() == 1 && extension_keys[0].contains(r"\OpenWithProgids"), "install-windows.ps1: {extension_keys:?}");
+        for (name, text) in [("eyecansee.iss", iss), ("install-windows.ps1", script), ("AppxManifest.xml", include_str!("../tools/msix/AppxManifest.xml"))] {
+            assert!(!text.contains("UserChoice"), "{name}");
+        }
     }
 }

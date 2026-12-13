@@ -23,6 +23,19 @@ pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdf
 # finds the ligature «ﬁ» (engine 1.2).
 unicode-normalization = "0.1"
 
+# The fence the engine puts around itself (`fence_linux.rs`): the numbers of the system calls and
+# the few calls it makes. Nothing else of Landlock or seccomp is a crate.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+libc = "0.2.191"
+
+# The same on Windows (`fence_windows.rs`): the version EyeCanSee has. The registry and the memory
+# are for the tests of what the fence refuses.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemServices", "Win32_System_Threading"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Memory", "Win32_System_Registry"] }
+
 [profile.release]
 strip = true
 

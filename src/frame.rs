@@ -80,9 +80,9 @@ impl App {
         crate::browser::menu_keys(ctx);
         self.options_esc(ctx);
         self.first_start_esc(ctx);
-        // "Save in another format" and the duplicates cover the window: the keys must not reach the grid under them.
-        // Nor those of a window that asks: typed in its field, F5 and F11 went past it (#311).
-        if self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.dup_page_shown() && !self.asking() {
+        #[cfg(feature = "print")]
+        self.print_esc(ctx);
+        if self.keys_free() {
             self.global_keys(ctx);
             if self.viewing.is_some() {
                 self.viewer_keys(ctx);
@@ -105,6 +105,13 @@ impl App {
         self.update_title(ctx);
         let (size, viewport) = ctx.input(|i| (i.viewport_rect().size(), i.viewport().clone()));
         self.settings.note_window(size, &viewport);
+    }
+
+    /// The keys reach the grid and the viewer: "Save in another format" and the duplicates cover the
+    /// window, and the keys must not reach the grid under them. Nor those of a window that asks:
+    /// typed in its field, F5 and F11 went past it (#311).
+    pub(crate) fn keys_free(&self) -> bool {
+        self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.dup_page_shown() && !self.asking()
     }
 
     /// The panels of the window: the "Save in another format" page, or the bars with the viewer
@@ -311,6 +318,8 @@ impl App {
         self.model_export_window(ctx);
         self.restore_window(ctx);
         self.next_restore();
+        self.pdf_default_waiting();
+        self.first_start_later(ctx);
         // Enter or Esc that no window took (the one on top was not asking): forgotten, or it would
         // answer the window under it once that one is on top (#196).
         self.key_answer = None;

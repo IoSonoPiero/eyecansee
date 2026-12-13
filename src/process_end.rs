@@ -5,8 +5,7 @@
 /// destructors of the libraries while other threads may still be inside them, and crashed there
 /// (libmpv's with a video open; libheif's objects destroyed under a thumbnail, a picture or a
 /// preview of Convert still being read). The output of Rust and C still waiting is written
-/// first; the log is written line by line and needs nothing. Elsewhere `std::process::exit`.
-#[cfg_attr(not(unix), allow(dead_code))]
+/// first; the log is written line by line and needs nothing. On Windows `TerminateProcess`.
 pub(crate) fn now(code: i32) -> ! {
     use std::io::Write;
     log!("process ends, code {code}");
@@ -19,8 +18,24 @@ pub(crate) fn now(code: i32) -> ! {
         libc::fflush(std::ptr::null_mut());
         libc::_exit(code)
     }
+    // SAFETY: the pseudo handle of this process; it does not return. Not `exit`: that runs the
+    // libraries' detach with the other threads cut off, one of them maybe inside WPD.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        TerminateProcess(GetCurrentProcess(), code as u32);
+    }
     #[cfg(not(unix))]
     std::process::exit(code)
+}
+
+/// The process ends in `limit` even if its end is held up meanwhile (see `App::closed`).
+pub(crate) fn within(limit: std::time::Duration) {
+    crate::logging::spawn_named("process-end", move || {
+        std::thread::sleep(limit);
+        log!("still here {} s after the close", limit.as_secs());
+        now(0);
+    });
 }
 
 #[cfg(test)]
@@ -64,5 +79,24 @@ mod tests {
             assert!(stdout.contains("c-half"), "C's output lost:\n{stdout}");
             assert!(!stdout.contains("exit handler ran"), "the exit handlers ran:\n{stdout}");
         }
+    }
+
+    /// A phone Windows no longer answers for held the end of EyeCanSee: the window was gone, the
+    /// process stayed for minutes (Piero, 13/12). Held up, it ends all the same.
+    #[test]
+    fn ends_while_held_up() {
+        if std::env::var_os(CHILD).is_some() {
+            super::within(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            std::process::exit(3);
+        }
+        let name = format!("{}::ends_while_held_up", module_path!().split_once("::").unwrap().1);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(0), "still there after 10 s, held up");
     }
 }

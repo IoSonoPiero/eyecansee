@@ -54,7 +54,7 @@ impl Window {
     /// one shown, or while that is being resampled the original, which `resize::at_size` takes
     /// to the document's size (the one shown would give the size before: a Save right after Undo
     /// of a Resize wrote the file at the size undone).
-    pub(super) fn photo(&self) -> Option<Arc<crate::encode::Original>> {
+    pub(crate) fn photo(&self) -> Option<Arc<crate::encode::Original>> {
         let Some(Ok((shown, ..))) = &self.original else { return None };
         Some(if self.doc.scale == self.scaled { shown.clone() } else { self.full.clone().unwrap_or_else(|| shown.clone()) })
     }

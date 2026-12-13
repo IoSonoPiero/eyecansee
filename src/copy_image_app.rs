@@ -132,7 +132,7 @@ impl App {
     /// Any other file read again from its source and decoded whole, as Save as… reads it.
     fn copy_read(&self, path: &str, asked: u64) -> bool {
         let Some(loader) = &self.loader else { return false };
-        loader.load_original(asked, path.to_string(), self.listed(path), false, false);
+        loader.load_original(asked, path.to_string(), self.listed(path), false, None, false);
         true
     }
 

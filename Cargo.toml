@@ -10,24 +10,24 @@ repository = "https://github.com/IoSonoPiero/eyecansee"
 # HEIC/AVIF (libheif) and the ImageMagick fallback are C libraries: `cargo build --no-default-features`
 # builds without them, and those formats do not appear in the list. On Windows libheif comes from vcpkg
 # and ImageMagick from its official build (see docs/build.md), built with `--no-default-features --features
-# heif,magick`.
+# heif,magick,pdf,print`.
 [features]
-default = ["heif", "magick"]
+default = ["heif", "magick", "pdf", "print"]
 heif = ["dep:libheif-rs", "dep:libheif-sys"]
 magick = ["dep:magick_rust"]
 # The pictures of the illustrated guide, taken by the app itself (src/shots.rs, tools/shots.sh).
 # With mtp-rs's virtual phone, made of folders of this computer, for the scenes of a phone.
 shots = ["mtp-rs/virtual-device"]
 # The private test copy: red icon, its own folders, no updates (src/test_copy.rs). Never in a
-# public package: build.rs refuses it on GitHub Actions. It has the PDF pages and printing on.
+# public package: build.rs refuses it on GitHub Actions.
 test-copy = ["pdf", "print"]
 # The Fedora package (eyecansee.spec): updated by the system, so the app neither checks for
 # updates nor shows that option, and says how dnf or rpm-ostree updates it (src/update.rs).
 rpm = []
-# PDF pages (#396): the PDF engine add-on, its thumbnails and pages. Off in the public packages until it is finished.
+# PDF pages (#396): the PDF engine add-on, its thumbnails and pages. On in every package (Piero, 12/12/2026).
 pdf = []
 # Printing images (#385): the layout on the sheet (src/print_layout.rs); on Linux the PDF handed to
-# the print portal (krilla). Off in the public packages until it is finished.
+# the print portal (krilla). On in every package, as `pdf`.
 print = ["dep:krilla"]
 
 [dependencies]
@@ -159,7 +159,7 @@ mtp-rs = { version = "0.42", features = ["virtual-device"] }
 # (Win32_Storage_Xps) and the printer's settings in global memory (Win32_System_Memory).
 # The image copied in the viewer still on the clipboard (#430, copy_image.rs): the clipboard's number
 # (Win32_System_DataExchange).
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 # The single instance (single.rs, S.6): the user SID of a process (Win32_System_Threading), as text
 # (Win32_Security_Authorization), in the rights of the pipe; interprocess takes them as UTF-16 text.
 widestring = "1.2.1"

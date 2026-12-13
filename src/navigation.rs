@@ -166,7 +166,7 @@ impl App {
         // else would end them here, and Delete and Restore would wait for them.
         (self.deleting, self.restore_busy) = (Default::default(), false);
         self.paste_ask = None;
-        self.batch_turn = None;
+        (self.batch_turn, self.turn_look) = (None, None);
         self.rename = None;
         self.new_folder = None;
         self.model_export = None;

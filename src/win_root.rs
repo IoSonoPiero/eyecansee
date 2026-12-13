@@ -3,7 +3,10 @@
 //! junctions on its way that are on a disk of this computer, as Linux makes a path canonical. A
 //! folder `C:\NAS` that leads to `\\nas\foto` is on the network; a stick mounted in a folder is a
 //! stick (Dischi 2 of 9/12). Nothing is read on a share: one that does not answer cannot hold the
-//! window. The reading of the roots without Windows, so that it is tested on Linux too.
+//! window. The reading of the roots without Windows, so that it is tested on Linux too. And where
+//! the add-ons of the Microsoft Store copy really are, for the programs it starts (`for_a_child`).
+
+use std::path::{Path, PathBuf};
 
 /// `GetDriveTypeW`'s answers.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -154,9 +157,112 @@ fn real_root(path: &str, local: impl Fn(&str) -> bool, link: impl Fn(&str) -> Op
     Some((root, followed))
 }
 
+/// `path`, an add-on EyeCanSee starts or a folder it asks Explorer for, as another program finds
+/// it. The Microsoft Store copy is shown its own files in `%LOCALAPPDATA%\eyecansee`, while
+/// Windows keeps them in the package's `LocalCache`; what it starts is outside the package and is
+/// shown no such thing. By the path shown here the PDF engine ran without finding the pdfium.dll
+/// next to it (no text to select, copy or find), and Explorer opened nothing (winvm, 13/12). The
+/// same path on every other copy, and when Windows does not tell the real one.
+pub(crate) fn for_a_child(path: PathBuf) -> PathBuf {
+    static KNOWN: Known = Known::new(Vec::new());
+    #[cfg(test)]
+    if tests::AS_STORE.get() {
+        return tests::stored(&path);
+    }
+    if !(cfg!(windows) && crate::update::packaged()) {
+        return path;
+    }
+    real_path(path, &KNOWN, |p| std::fs::canonicalize(p).ok())
+}
+
+/// `path`, a file or folder of EyeCanSee's own, as its windows say it: where the person finds it
+/// in Explorer (`for_a_child`; the Store copy named a folder that was not there, 13/12).
+pub(crate) fn said(path: PathBuf) -> String {
+    for_a_child(path).display().to_string()
+}
+
+/// The real paths found: the add-ons are asked for at every frame, the disk is not (P.9 of 6/12).
+type Known = std::sync::Mutex<Vec<(PathBuf, PathBuf)>>;
+
+/// A file not written yet (the saved servers, before the first) by its folder: the server manager
+/// says where it will be.
+fn real_path(path: PathBuf, known: &Known, real: impl Fn(&Path) -> Option<PathBuf>) -> PathBuf {
+    let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, there)) = known.iter().find(|(shown, _)| *shown == path) {
+        return there.clone();
+    }
+    let real = |p: &Path| real(p).and_then(|p| plain(&p));
+    let in_its_folder = || Some(real(path.parent()?)?.join(path.file_name()?));
+    let Some(there) = real(&path).or_else(in_its_folder) else { return path };
+    known.push((path, there.clone()));
+    there
+}
+
+/// `\\?\C:\…`, as Windows tells where a file really is, without its prefix. `None` for what is
+/// not the same without it: a share, a volume without a letter, a path of 260 characters or more.
+fn plain(path: &Path) -> Option<PathBuf> {
+    let rest = path.to_str()?.strip_prefix(r"\\?\")?;
+    let disk = matches!(rest.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic());
+    (disk && rest.encode_utf16().count() < 260).then(|| PathBuf::from(rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// This thread's test as in the Store copy: `for_a_child` gives `stored`.
+        pub(super) static AS_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A made-up real place of `path`.
+    pub(super) fn stored(path: &Path) -> PathBuf {
+        PathBuf::from(format!("made-up-package/{}", path.display()))
+    }
+
+    /// What the windows say of EyeCanSee's own files in the Store copy is where they really are: the
+    /// image kept when a phone or a server does not take it, the saved servers, the bookmarks. Found
+    /// in winvm on 13/12 with the package of 0.78.0: that folder, typed in Explorer, was not there.
+    #[test]
+    fn the_windows_say_where_the_store_copy_s_files_are() {
+        let files: [fn() -> String; 3] = [crate::servers::file, crate::bookmarks::file, crate::kept::tests::folder_said];
+        let shown = files.map(|f| f());
+        AS_STORE.set(true);
+        let store = files.map(|f| f());
+        AS_STORE.set(false);
+        for (shown, store) in shown.iter().zip(&store) {
+            assert!(!shown.is_empty() && !shown.contains("made-up-package"), "{shown}");
+            assert_eq!(store, &stored(Path::new(shown)).display().to_string());
+        }
+    }
+
+    /// The Store copy's own files (13/12): the programs it starts get the real path, without the
+    /// prefix, asked of the disk once; a path Windows does not tell, or that needs its prefix,
+    /// stays as it is and is asked again. Every other copy as before.
+    #[test]
+    fn the_store_copy_s_own_files_by_their_real_path() {
+        let shown = || PathBuf::from(r"C:\Users\made-up\AppData\Local\eyecansee\components-store\pdf-engine-1\engine.exe");
+        let there = r"C:\Users\made-up\AppData\Local\Packages\MadeUp_0\LocalCache\Local\eyecansee\components-store\pdf-engine-1\engine.exe";
+        assert_eq!(for_a_child(shown()), shown(), "not the Store copy");
+        let known = Known::default();
+        assert_eq!(real_path(shown(), &known, |_| None), shown());
+        let long = format!(r"\\?\C:\{}\engine.exe", "a".repeat(250));
+        for needed in [r"\\?\UNC\nas-prova\a\engine.exe", r"\\?\Volume{0000-1111}\engine.exe", r"\\?\C:", long.as_str()] {
+            assert_eq!(real_path(shown(), &known, |_| Some(PathBuf::from(needed))), shown(), "{needed}");
+        }
+        assert_eq!(real_path(shown(), &known, |_| Some(PathBuf::from(format!(r"\\?\{there}")))), PathBuf::from(there));
+        assert_eq!(real_path(shown(), &known, |_| panic!("asked again")), PathBuf::from(there));
+    }
+
+    /// Found in winvm on 13/12: with no server saved yet, the server manager of the Store copy still
+    /// named the folder that is not there. A folder missing too stays as it is.
+    #[test]
+    fn a_file_not_written_yet_by_its_folder() {
+        let shown = || PathBuf::from("C:/made-up/eyecansee/servers.json");
+        let folder = |p: &Path| (p == Path::new("C:/made-up/eyecansee")).then(|| PathBuf::from(r"\\?\C:\made-up\package\eyecansee"));
+        assert_eq!(real_path(shown(), &Known::default(), |_| None), shown());
+        assert_eq!(real_path(shown(), &Known::default(), folder), Path::new(r"C:\made-up\package\eyecansee").join("servers.json"));
+    }
 
     /// Dischi 2 of 9/12: on Windows, where a path really is, through the links and junctions on
     /// a disk of this computer; nothing asked on a share or a network drive, nor past a link
