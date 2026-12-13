@@ -1480,6 +1480,8 @@ first-start-leave = { $n ->
 }
 first-start-leave-download = Download and close
 first-start-leave-close = Close without downloading
+# In the bar: downloads that failed after the window was closed; $names, the add-ons.
+first-start-failed = The download failed: { $names }. You can try again from Tools > Options… > Add-ons.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Create desktop icon

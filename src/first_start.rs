@@ -231,6 +231,9 @@ pub(crate) struct Waits {
     pub grid: Later,
     /// The PDFs to open with EyeCanSee once the engine under way is here.
     pub pdfs: bool,
+    /// The add-ons (`Component::kind`) still downloading when the window was closed: one that
+    /// fails is said in the bar (`App::first_start_failed`), its card gone with the window.
+    pub downloads: Vec<&'static str>,
 }
 
 /// What follows the box "Open PDF documents with EyeCanSee" ticked and confirmed with Done

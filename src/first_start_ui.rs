@@ -116,6 +116,11 @@ impl Open {
         self.rows.iter().filter(|r| kinds.map_or(r.2, |k| k.contains(&r.0.component.kind))).map(|r| r.0.component).collect()
     }
 
+    /// The add-ons of the page downloading now.
+    fn under_way(&self, downloads: &Downloads) -> Vec<&'static str> {
+        self.rows.iter().map(|r| r.0.component.kind).filter(|k| crate::downloads::running(downloads.get(k))).collect()
+    }
+
     /// The text of the button that closes the last page: Skip, or Done after Download or with
     /// nothing to download (`first_start::close_text`).
     pub(crate) fn close_text(&self) -> &'static str {
@@ -217,6 +222,7 @@ impl App {
     /// window back; then, after Done on the first start, the tip of the day (Piero, 22/11).
     fn first_start_closed(&mut self, how: crate::first_start::How) {
         let Some(open) = self.first_start.take() else { return };
+        self.first_start_after.downloads = open.under_way(&self.downloads);
         let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
@@ -252,6 +258,7 @@ impl App {
             After::Closed => {
                 let pdf = open.pdf_chosen();
                 self.settings.save();
+                self.first_start_after.downloads = open.under_way(&self.downloads);
                 self.first_start = None;
                 // The engine here already, another add-on left behind.
                 if pdf {
@@ -287,6 +294,23 @@ impl App {
                 log!("first start: downloads arrived, closed");
                 self.first_start_closed(crate::first_start::How::Done);
             }
+        }
+    }
+
+    /// At every frame: a download left under way by the window, now closed, that failed is said in
+    /// the bar, once; with more than one, the message names them all.
+    pub(crate) fn first_start_failed(&mut self, ctx: &egui::Context) {
+        use crate::first_start::Download;
+        let state = |kind: &str| crate::addons_ui::download(self.downloads.get(kind));
+        let before = self.first_start_after.downloads.len();
+        let failed = self.first_start_after.downloads.iter().any(|k| state(k) == Download::Failed);
+        let names: Vec<_> = crate::component::addons().iter().filter(|a| failed && state(a.component.kind) == Download::Failed).map(|a| self.i18n.t(a.name)).collect();
+        let left: Vec<_> = self.first_start_after.downloads.iter().copied().filter(|k| state(k) == Download::Running).collect();
+        self.first_start_after.downloads = left;
+        if failed {
+            log!("first start: {} of {before} downloads failed after the window was closed", names.len());
+            self.error = Some(self.i18n.t_args("first-start-failed", &[("names", &names.join(", "))]));
+            ctx.request_repaint();
         }
     }
 
@@ -350,7 +374,7 @@ impl App {
     /// A download of the page ended: where the add-ons are is read again.
     fn first_start_reread(&mut self) {
         let Some(open) = &mut self.first_start else { return };
-        let running: Vec<_> = open.rows.iter().map(|r| r.0.component.kind).filter(|k| crate::downloads::running(self.downloads.get(k))).collect();
+        let running = open.under_way(&self.downloads);
         if running.len() < open.running.len() {
             for (a, have, _) in &mut open.rows {
                 *have = crate::component::have(a);
@@ -586,3 +610,5 @@ fn download_on(rows: &[(Addon, Have, bool)], downloads: &Downloads) -> bool {
 mod tests;
 #[cfg(all(test, not(windows), feature = "pdf"))]
 mod pdf_tests;
+#[cfg(all(test, not(windows), feature = "pdf"))]
+mod failed_tests;

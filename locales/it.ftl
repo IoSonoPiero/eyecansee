@@ -1493,6 +1493,8 @@ first-start-leave = { $n ->
 }
 first-start-leave-download = Scarica e chiudi
 first-start-leave-close = Chiudi senza scaricare
+# In the bar: downloads that failed after the window was closed; $names, the add-ons.
+first-start-failed = Scaricamento non riuscito: { $names }. Puoi riprovare da Strumenti > Opzioni… > Componenti aggiuntivi.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Crea icona sul desktop
