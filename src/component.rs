@@ -145,18 +145,18 @@ pub const PDF: Option<Component> = Some(Component {
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built in winvm by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is engine 1.4 of the protocol, as Linux's 8193-5
-/// (what the owner allows, printing and copying, the password of a PDF, the layers), built in
-/// winvm on 9/12 from main ea0ee7b3, whose pdf-engine/ is that of 2ac7a386. Shown as 1.0, like Linux's.
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8193-6, engine 1.4 of the protocol as 8193-5,
+/// which shuts itself in before it reads a PDF (`pdf-engine/src/fence_windows.rs`): built on 13/12
+/// in winvm; its pdf-engine/ is that of ad88efb3, which its LICENSES-PDF.txt names. Shown as 1.0, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8193-5",
+    version: "8193-6",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-5.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8193-6.tar.gz",
     archive: true,
-    sha256: "6690844c44d79237cf1f207c2e8521a7d34d525d1d0e0ce0e5ba7a79e9f128f6",
-    size: 7_236_852,
+    sha256: "2c70b02a4c7a4b316f3b7ef6ddbd60f69f64157ca6f943b648be28f3ddc2e2d2",
+    size: 7_238_897,
     shown: "1.0",
 });
 
