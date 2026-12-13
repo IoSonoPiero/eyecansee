@@ -157,21 +157,31 @@ fn real_root(path: &str, local: impl Fn(&str) -> bool, link: impl Fn(&str) -> Op
     Some((root, followed))
 }
 
-/// `program`, an add-on EyeCanSee starts, by the path another program finds it at. The Microsoft
-/// Store copy is shown its add-ons in `%LOCALAPPDATA%\eyecansee`, while Windows keeps them in the
-/// package's `LocalCache`; what it starts is outside the package and is shown no such thing. The
-/// PDF engine started by the path shown here ran, and did not find the pdfium.dll next to it: no
-/// text to select, copy or find (winvm, 13/12). The same path on every other copy, and when
-/// Windows does not tell the real one.
-pub(crate) fn for_a_child(program: PathBuf) -> PathBuf {
-    real_program(program, cfg!(windows) && crate::update::packaged(), |p| std::fs::canonicalize(p).ok())
+/// `path`, an add-on EyeCanSee starts or a folder it asks Explorer for, as another program finds
+/// it. The Microsoft Store copy is shown its own files in `%LOCALAPPDATA%\eyecansee`, while
+/// Windows keeps them in the package's `LocalCache`; what it starts is outside the package and is
+/// shown no such thing. By the path shown here the PDF engine ran without finding the pdfium.dll
+/// next to it (no text to select, copy or find), and Explorer opened nothing (winvm, 13/12). The
+/// same path on every other copy, and when Windows does not tell the real one.
+pub(crate) fn for_a_child(path: PathBuf) -> PathBuf {
+    static KNOWN: Known = Known::new(Vec::new());
+    if !(cfg!(windows) && crate::update::packaged()) {
+        return path;
+    }
+    real_path(path, &KNOWN, |p| std::fs::canonicalize(p).ok())
 }
 
-fn real_program(program: PathBuf, store: bool, real: impl Fn(&Path) -> Option<PathBuf>) -> PathBuf {
-    if !store {
-        return program;
+/// The real paths found: the add-ons are asked for at every frame, the disk is not (P.9 of 6/12).
+type Known = std::sync::Mutex<Vec<(PathBuf, PathBuf)>>;
+
+fn real_path(path: PathBuf, known: &Known, real: impl Fn(&Path) -> Option<PathBuf>) -> PathBuf {
+    let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, there)) = known.iter().find(|(shown, _)| *shown == path) {
+        return there.clone();
     }
-    real(&program).and_then(|p| plain(&p)).unwrap_or(program)
+    let Some(there) = real(&path).and_then(|p| plain(&p)) else { return path };
+    known.push((path, there.clone()));
+    there
 }
 
 /// `\\?\C:\…`, as Windows tells where a file really is, without its prefix. `None` for what is
@@ -186,20 +196,22 @@ fn plain(path: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// The Store copy's add-ons (13/12): the programs it starts get the real path, without the
-    /// prefix; every other copy, and a path Windows does not tell or that needs its prefix, as before.
+    /// The Store copy's own files (13/12): the programs it starts get the real path, without the
+    /// prefix, asked of the disk once; a path Windows does not tell, or that needs its prefix,
+    /// stays as it is and is asked again. Every other copy as before.
     #[test]
-    fn an_addon_started_by_its_real_path_in_the_store_copy() {
+    fn the_store_copy_s_own_files_by_their_real_path() {
         let shown = || PathBuf::from(r"C:\Users\made-up\AppData\Local\eyecansee\components-store\pdf-engine-1\engine.exe");
         let there = r"C:\Users\made-up\AppData\Local\Packages\MadeUp_0\LocalCache\Local\eyecansee\components-store\pdf-engine-1\engine.exe";
-        let found = |_: &Path| Some(PathBuf::from(format!(r"\\?\{there}")));
-        assert_eq!(real_program(shown(), true, found), PathBuf::from(there));
-        assert_eq!(real_program(shown(), false, |_| panic!("asked outside the Store copy")), shown());
-        assert_eq!(real_program(shown(), true, |_| None), shown());
+        assert_eq!(for_a_child(shown()), shown(), "not the Store copy");
+        let known = Known::default();
+        assert_eq!(real_path(shown(), &known, |_| None), shown());
         let long = format!(r"\\?\C:\{}\engine.exe", "a".repeat(250));
         for needed in [r"\\?\UNC\nas-prova\a\engine.exe", r"\\?\Volume{0000-1111}\engine.exe", r"\\?\C:", long.as_str()] {
-            assert_eq!(real_program(shown(), true, |_| Some(PathBuf::from(needed))), shown(), "{needed}");
+            assert_eq!(real_path(shown(), &known, |_| Some(PathBuf::from(needed))), shown(), "{needed}");
         }
+        assert_eq!(real_path(shown(), &known, |_| Some(PathBuf::from(format!(r"\\?\{there}")))), PathBuf::from(there));
+        assert_eq!(real_path(shown(), &known, |_| panic!("asked again")), PathBuf::from(there));
     }
 
     /// Dischi 2 of 9/12: on Windows, where a path really is, through the links and junctions on

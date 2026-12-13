@@ -323,10 +323,11 @@ fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
 /// A folder in the system's file manager, or a file in the program the system opens it with (the
 /// licences of the libraries, from About).
 pub(crate) fn open_path(path: &Path) {
+    let path = crate::win_root::for_a_child(path.to_path_buf());
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(path).spawn();
+    let r = std::process::Command::new("explorer").arg(&path).spawn();
     #[cfg(not(windows))]
-    let r = std::process::Command::new("xdg-open").arg(path).spawn();
+    let r = std::process::Command::new("xdg-open").arg(&path).spawn();
     log!("open {path:?}: {:?}", r.map(|_| ()));
 }
 
