@@ -15,7 +15,6 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - EyeCanSee non sa salvare file JPEG XL, e salva in HEIC solo tramite FFmpeg (quello del sistema o quello che scarica una volta sola): vedi [Formati supportati](formats.md).
 - Le foto RAW convertite non tengono la maker note, i dati propri del produttore della fotocamera.
 - Un TIFF con un nome da RAW (per esempio `.nef` o `.dng`) è trattato come un RAW: Salva non lo riscrive, e la rotazione dalla griglia lo salta.
-- Su Windows i file JNG con trasparenza non si aprono: li ferma un controllo interno di ImageMagick.
 - I file Sigma X3F (sensori Foveon) non si aprono.
 - I file della Phase One P40+ si aprono a piena risoluzione solo dove ImageMagick sa leggerli (il pacchetto per Fedora); nell'AppImage e nel Flatpak si vede la loro anteprima piccola.
 - I file della Sony DSC-F828 (SRF) si aprono con una forte dominante ciano: la fotocamera ha un sensore a quattro colori.
