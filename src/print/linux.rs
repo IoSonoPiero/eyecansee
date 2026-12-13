@@ -104,11 +104,7 @@ fn sheets(pages: &[usize], paper: &Sheet, mut load: impl FnMut(usize) -> Option<
 /// `PreparePrint`: the desktop's print window. `None` when cancelled there.
 async fn prepare(conn: &zbus::Connection, title: &str) -> Result<Option<Chosen>, Outcome> {
     let token = portal_request::token();
-    let empty: HashMap<&str, Value> = HashMap::new();
-    // "Print to file" offers a PDF: the file handed over is copied as it is.
-    let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str())), ("modal", Value::from(true)), ("supported_output_file_formats", Value::from(vec!["pdf"]))]);
-    let body = ("", title, empty.clone(), empty, options);
-    let Some((code, mut results)) = portal_request::ask(conn, PRINT, "PreparePrint", &token, &body).await.map_err(|e| said(&e))? else {
+    let Some((code, mut results)) = portal_request::ask(conn, PRINT, "PreparePrint", &token, &prepare_body(title, &token)).await.map_err(|e| said(&e))? else {
         return Err(Outcome::Failed("the print window gave no answer".into()));
     };
     if !window_answer(code)? {
@@ -117,6 +113,15 @@ async fn prepare(conn: &zbus::Connection, title: &str) -> Result<Option<Chosen>,
     let dict = |v: Option<OwnedValue>| v.and_then(|v| HashMap::<String, OwnedValue>::try_from(v).ok()).unwrap_or_default();
     let token = results.get("token").and_then(|v| u32::try_from(v).ok()).ok_or_else(|| Outcome::Failed("the print window gave no token".into()))?;
     Ok(Some(Chosen { settings: dict(results.remove("settings")), page_setup: dict(results.remove("page-setup")), token }))
+}
+
+type Options<'a> = HashMap<&'a str, Value<'a>>;
+
+/// What `PreparePrint` is asked: our window first, or the print window opens under it on X11.
+fn prepare_body<'a>(title: &'a str, token: &'a str) -> (String, &'a str, Options<'a>, Options<'a>, Options<'a>) {
+    // "Print to file" offers a PDF: the file handed over is copied as it is.
+    let options = HashMap::from([("handle_token", Value::from(token)), ("modal", Value::from(true)), ("supported_output_file_formats", Value::from(vec!["pdf"]))]);
+    (crate::window_parent::portal(), title, HashMap::new(), HashMap::new(), options)
 }
 
 /// The answer `code` of the print window: true to print, false when closed without printing.
@@ -138,7 +143,7 @@ fn window_answer(code: u32) -> Result<bool, Outcome> {
 async fn print(conn: &zbus::Connection, title: &str, file: &std::fs::File, chosen: u32) -> Result<bool, Outcome> {
     let token = portal_request::token();
     let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str())), ("token", Value::from(chosen))]);
-    let body = ("", title, Fd::from(file), options);
+    let body = (crate::window_parent::portal(), title, Fd::from(file), options);
     match portal_request::ask(conn, PRINT, "Print", &token, &body).await.map_err(|e| said(&e))? {
         Some((0, _)) => Ok(true),
         Some((1, _)) => Ok(false),
@@ -211,6 +216,14 @@ pub(super) fn chosen_pages(print_pages: Option<&str>, ranges: Option<&str>, coun
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The print window is asked for with our window, to open in front of it: on X11 it opened
+    /// under it (Kubuntu, 13/12).
+    #[test]
+    fn print_window_in_front_of_ours() {
+        crate::window_parent::tests::remember_made_up();
+        assert_eq!(prepare_body("prova.pdf", "token").0, crate::window_parent::tests::MADE_UP);
+    }
 
     /// The print window closed with Esc, its X or Alt + F4 (2 on GNOME) is cancelled, as its
     /// Cancel: it said "the print window ended (2)" (Piero, 9/12).

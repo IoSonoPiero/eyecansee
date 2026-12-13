@@ -270,7 +270,7 @@ impl App {
 /// its window.
     fn save_kept_as(&self, ctx: &egui::Context, file: PathBuf) {
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let dialog = rfd::AsyncFileDialog::new().set_title(self.i18n.t("menu-save-copy")).set_file_name(name);
+        let dialog = crate::window_parent::file_dialog().set_title(self.i18n.t("menu-save-copy")).set_file_name(name);
         let dialog = match std::env::home_dir() {
             Some(home) => dialog.set_directory(home),
             None => dialog,

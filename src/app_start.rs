@@ -74,7 +74,10 @@ pub(crate) fn run() -> eframe::Result {
         options,
         Box::new(move |cc| {
             #[cfg(target_os = "linux")]
-            window_front::remember(cc);
+            {
+                window_front::remember(cc);
+                crate::window_parent::remember(cc);
+            }
             #[cfg(windows)]
             system_theme::caption::remember(cc, match settings.theme {
                 settings::ThemeChoice::Dark => Some(true),

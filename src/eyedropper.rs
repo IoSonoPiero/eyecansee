@@ -21,7 +21,7 @@ pub async fn pick() -> Result<[u8; 3], String> {
     let conn = zbus::Connection::session().await.map_err(err)?;
     let token = crate::portal_request::token();
     let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str()))]);
-    let answer = crate::portal_request::ask(&conn, "org.freedesktop.portal.Screenshot", "PickColor", &token, &("", options)).await.map_err(err)?;
+    let answer = crate::portal_request::ask(&conn, "org.freedesktop.portal.Screenshot", "PickColor", &token, &(crate::window_parent::portal(), options)).await.map_err(err)?;
     let (code, results) = answer.ok_or_else(|| said(NO_ANSWER, ""))?;
     if code != 0 {
         return Err("cancelled".into());

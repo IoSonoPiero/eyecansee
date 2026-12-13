@@ -357,6 +357,7 @@ mod window_close;
 mod window_options;
 #[cfg(target_os = "linux")]
 mod window_front;
+mod window_parent;
 #[cfg(any(windows, test))]
 mod window_place;
 mod xmp;
