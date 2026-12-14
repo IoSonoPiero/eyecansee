@@ -439,6 +439,19 @@ pub(crate) fn config_path(name: &str) -> Option<PathBuf> {
     Some(base?.join(crate::test_copy::NAME).join(name))
 }
 
+/// The file of the settings put aside as `.bad`: moved, or with `copy` copied. The line for the
+/// log, with `what` is wrong with it. Never called inside `log!`, which runs nothing with the log
+/// off.
+fn aside(path: &Path, what: &str, copy: bool) -> String {
+    let bad = path.with_extension("json.bad");
+    let done = if copy { std::fs::copy(path, &bad).map(|_| ()) } else { std::fs::rename(path, &bad) };
+    let how = if copy { "copied" } else { "set" };
+    match done {
+        Ok(()) => format!("settings: {path:?} {what}, {how} aside"),
+        Err(e) => format!("settings: {path:?} {what}, not {how} aside: {e}"),
+    }
+}
+
 impl Settings {
     /// Missing file: default values. A file that is not UTF-8 (UTF-16 or ANSI as PowerShell and
     /// Notepad may save it) or is not JSON: set aside as `.bad`, so the save at exit does not
@@ -464,7 +477,6 @@ impl Settings {
 
     /// The settings in `path`, not yet upgraded (`load_from`).
     fn read_from(path: &Path) -> Self {
-        let bad = path.with_extension("json.bad");
         let text = match std::fs::read(path).map(String::from_utf8) {
             Ok(Ok(text)) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
@@ -473,8 +485,8 @@ impl Settings {
                 return Self { not_read: true, ..Self::default() };
             }
             Ok(Err(e)) => {
-                log!("settings: {path:?} not UTF-8 ({e}), set aside");
-                let _ = std::fs::rename(path, &bad);
+                let line = aside(path, &format!("not UTF-8 ({e})"), false);
+                log!("{line}");
                 return Self::default();
             }
         };
@@ -485,12 +497,12 @@ impl Settings {
         }
         if let Some(s) = Self::tolerant(text) {
             // Copied, not moved: the file stays the settings until the next save.
-            log!("settings: {path:?} read key by key, copied aside");
-            let _ = std::fs::copy(path, &bad);
+            let line = aside(path, "read key by key", true);
+            log!("{line}");
             return s;
         }
-        log!("settings: {path:?} is not JSON, set aside");
-        let _ = std::fs::rename(path, &bad);
+        let line = aside(path, "is not JSON", false);
+        log!("{line}");
         Self::default()
     }
 
@@ -863,6 +875,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The log says that the file was not put aside, with why: "set aside" was written before
+    /// trying. A folder with the name of the copy is in the way, on any system.
+    #[test]
+    fn the_log_tells_a_file_not_set_aside() {
+        let dir = test_dir("aside");
+        let path = dir.join("settings.json");
+        let bad = path.with_extension("json.bad");
+        let said = |copy: bool| {
+            std::fs::write(&path, "{ not json").unwrap();
+            aside(&path, "is not JSON", copy)
+        };
+        let done = [said(true), said(false)];
+        std::fs::remove_file(&bad).unwrap();
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        let why = [std::fs::copy(&path, &bad).unwrap_err(), std::fs::rename(&path, &bad).unwrap_err()];
+        let not_done = [said(true), said(false)];
+        let left = path.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let start = format!("settings: {path:?} is not JSON,");
+        assert_eq!(done, [format!("{start} copied aside"), format!("{start} set aside")]);
+        assert_eq!(not_done, [format!("{start} not copied aside: {}", why[0]), format!("{start} not set aside: {}", why[1])]);
+        assert!(left);
     }
 
     /// A settings.json that cannot be read as text (UTF-16, as PowerShell and Notepad may save it)

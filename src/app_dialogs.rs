@@ -87,13 +87,14 @@ impl App {
             // The thumbnails in memory are still the old ones: the open folder redoes them once the
             // cache is empty (`Msg::Purged`); read before, the old ones came back from it (#326).
             let (tx, ctx) = (self.tx.clone(), ctx.clone());
-            thumbcache::purge(move || {
-                let _ = tx.send(crate::loader::Msg::Purged);
+            thumbcache::purge(move |purged| {
+                let _ = tx.send(crate::loader::Msg::Purged(purged));
                 ctx.request_repaint();
             });
-        } else if purged == Some(Emptying::Copies) {
-            log!("options: copies of files from phones and servers emptied");
-            crate::open_copy::empty();
+        } else if purged == Some(Emptying::Copies)
+            && let Some(line) = crate::open_copy::empty()
+        {
+            log!("{line}");
         }
         if make_default {
             self.make_default();

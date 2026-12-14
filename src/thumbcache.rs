@@ -143,11 +143,8 @@ fn mostly_free(conn: &Connection) -> bool {
 
 /// The limit of the last cut is kept in the file: is `limit` lower than it? Then the file goes
 /// under the new limit at once, even when lowered a little (Q25), but not when it is the same
-/// at every start (audit 2.27). Emptying the cache (`limit` 0) is not a limit, and is not kept.
+/// at every start (audit 2.27).
 fn lowered(conn: &Connection, limit: u64) -> rusqlite::Result<bool> {
-    if limit == 0 {
-        return Ok(false);
-    }
     let before: Option<i64> = conn.query_row("SELECT bytes FROM trim_limit", [], |r| r.get(0)).optional()?;
     conn.execute("INSERT OR REPLACE INTO trim_limit (id, bytes) VALUES (0, ?1)", [limit as i64])?;
     Ok(before.is_some_and(|b| (b as u64) > limit))
@@ -176,9 +173,14 @@ enum Write {
     Rekey { source: String, path: String, from: String, to: String },
     Delete { source: String, path: String },
     Trim { limit: u64 },
+    /// Everything deleted, then `done` is called with the line for the log.
+    Purge { done: Purged },
     /// Deleted like `Delete`, then `done` is called once they are committed.
     Forget { source: String, paths: Vec<String>, done: Box<dyn FnOnce() + Send> },
 }
+
+/// What waits for a purge: it gets the line for the log.
+type Purged = Box<dyn FnOnce(String) + Send>;
 
 /// Channel to the writer thread, started on first use.
 fn writer() -> Option<&'static Sender<Write>> {
@@ -205,6 +207,7 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         let Ok(tx) = conn.transaction() else { continue };
         let (mut trimmed, mut emptied, mut shrink_to) = (0, false, None);
         let mut done = Vec::new();
+        let mut purges: Vec<(Purged, rusqlite::Result<usize>)> = Vec::new();
         for w in std::iter::once(first).chain(rx.try_iter()) {
             let _ = match w {
                 Write::Save { source, file, data } => tx.execute(
@@ -229,21 +232,30 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                     tx.execute(&format!("UPDATE {table} SET modified = ?4 WHERE source = ?1 AND path = ?2 AND modified = ?3"), params![source, path, from, to]).map(|m| n + m)
                 }),
                 Write::Delete { source, path } => forget_row(&tx, &source, &path),
-                // Emptying the cache empties the metadata too.
                 Write::Trim { limit } => lowered(&tx, limit)
                     .inspect(|&lower| if lower { shrink_to = Some(limit) })
                     .and_then(|_| trim_rows(&tx, limit))
-                    .inspect(|_| emptied |= limit == 0)
-                    .and_then(|n| if limit == 0 { tx.execute_batch("DELETE FROM meta; DELETE FROM info").map(|()| n) } else { Ok(n) })
                     .inspect(|n| trimmed += n),
+                Write::Purge { done: d } => {
+                    let gone = purge_rows(&tx);
+                    if let Ok(n) = gone {
+                        (trimmed, emptied) = (trimmed + n, true);
+                    }
+                    purges.push((d, gone));
+                    Ok(0)
+                }
                 Write::Forget { source, paths, done: d } => {
                     done.push(d);
                     paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m))
                 }
             };
         }
-        let committed = tx.commit().is_ok();
+        let ended = tx.commit();
+        let committed = ended.is_ok();
         done.into_iter().for_each(|d| d());
+        for (d, gone) in purges {
+            d(purged_line(&conn, gone.map_err(|e| e.to_string()).and_then(|n| ended.as_ref().map(|()| n).map_err(|e| e.to_string()))));
+        }
         // Without VACUUM the file does not shrink: the freed space would only be reusable. That
         // is enough after a cut at the limit; emptying the cache, a much lower limit, or a limit
         // lower than the last one, even a little, give it back to the disk.
@@ -258,6 +270,23 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
             // query can make it give up after the busy timeout; the next VACUUM tries again.
             let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
+    }
+}
+
+/// Everything the cache keeps, and how many thumbnails there were. The thumbnails last: one
+/// statement takes them all or none, so an error means that none went.
+fn purge_rows(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute_batch("DELETE FROM meta; DELETE FROM info")?;
+    conn.execute("DELETE FROM thumbs", [])
+}
+
+/// The line for the log once a purge has ended: how many thumbnails went, or how many are still
+/// there and why.
+fn purged_line(conn: &Connection, gone: Result<usize, String>) -> String {
+    let stayed = || conn.query_row("SELECT count(*) FROM thumbs", [], |r| r.get::<_, i64>(0)).map_or("?".to_string(), |n| n.to_string());
+    match gone {
+        Ok(n) => format!("thumbnail cache: {n} removed, 0 not removed"),
+        Err(why) => format!("thumbnail cache: 0 removed, {} not removed; {why}", stayed()),
     }
 }
 
@@ -311,12 +340,23 @@ pub fn trim(limit: u64) {
     send(Write::Trim { limit });
 }
 
-/// Empties the cache: it is the space limit set to zero (and then VACUUM). `done` is called once
-/// the thumbnails are gone (`forget` after the trim, in the writer's order): only then may the
-/// grid read them again, or the old ones came back from the cache (#326).
-pub fn purge(done: impl FnOnce() + Send + 'static) {
-    trim(0);
-    forget("", Vec::new(), done);
+/// The line of a purge without the cache's writer.
+const NOT_OPEN: &str = "thumbnail cache: not open, nothing removed";
+
+/// Empties the cache (and then VACUUM). `done` is called once the writer has tried, with the
+/// line for the log: how many thumbnails went, or how many stayed and why. Only then may the grid
+/// read them again, or the old ones came back from the cache (#326).
+pub fn purge(done: impl FnOnce(String) + Send + 'static) {
+    match writer() {
+        Some(tx) => {
+            if let Err(e) = tx.send(Write::Purge { done: Box::new(done) })
+                && let Write::Purge { done } = e.0
+            {
+                done(NOT_OPEN.into());
+            }
+        }
+        None => done(NOT_OPEN.into()),
+    }
 }
 
 /// Number of thumbnails and bytes used, for the confirmation before emptying.
@@ -718,7 +758,7 @@ mod tests {
         // A limit four times lower frees most of the file: it goes back to the disk.
         session(vec![Write::Trim { limit: limit / 4 }]);
         let lowered = VACUUMS.with(|n| n.get()) - at_limit;
-        session(vec![Write::Trim { limit: 0 }]);
+        session(vec![Write::Purge { done: Box::new(|_| ()) }]);
         let emptied = VACUUMS.with(|n| n.get()) - at_limit - lowered;
         assert_eq!((at_limit, lowered, emptied), (0, 1, 1), "VACUUMs at the limit, with a lower limit, emptied");
         assert!(grown <= 1.1, "the file grew {grown:.2} times");
@@ -777,6 +817,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The log says how many thumbnails went, and when the cache cannot be emptied how many
+    /// stayed and why: "emptied" was written whatever the database had answered.
+    #[test]
+    fn the_log_tells_a_cache_not_emptied() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-purge-said-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        let save = |i: usize| Write::Save { source: "s".into(), file: File { path: format!("{i}.jpg"), size: 1, modified: String::new() }, data: vec![1; 10] };
+        // Two thumbnails saved, then the cache emptied.
+        let purge = || {
+            let (tx, rx) = channel();
+            let (said, line) = channel();
+            let done = Box::new(move |l| said.send(l).unwrap());
+            [save(1), save(2), Write::Purge { done }].into_iter().for_each(|w| tx.send(w).unwrap());
+            drop(tx);
+            write_loop(open_at(&db).unwrap(), rx);
+            line.recv().unwrap()
+        };
+        let emptied = purge();
+        open_at(&db).unwrap().execute_batch("CREATE TRIGGER kept BEFORE DELETE ON thumbs BEGIN SELECT RAISE(ABORT, 'kept by the test'); END").unwrap();
+        let refused = purge();
+        // Refused only at the end, when everything is written to the disk.
+        open_at(&db).unwrap().execute_batch(
+            "DROP TRIGGER kept;
+             CREATE TABLE one (id INTEGER PRIMARY KEY);
+             CREATE TABLE two (id INTEGER REFERENCES one (id) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER late AFTER DELETE ON thumbs BEGIN INSERT INTO two VALUES (7); END",
+        ).unwrap();
+        let late = purge();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(emptied, "thumbnail cache: 2 removed, 0 not removed");
+        assert_eq!(refused, "thumbnail cache: 0 removed, 2 not removed; kept by the test");
+        assert_eq!(late, "thumbnail cache: 0 removed, 2 not removed; FOREIGN KEY constraint failed");
+    }
+
     /// WL: the app keeps the cache in WAL (`open`), where a VACUUM writes the new file into
     /// `thumbs.db-wal`. The space came back to the disk only when the last connection closed,
     /// which the app never does (the writer's connection lives as long as the program): a small
@@ -817,7 +893,7 @@ mod tests {
         let (main, log) = sizes();
         assert!(main + log <= half, "limit {half}: thumbs.db {main} + thumbs.db-wal {log} bytes");
         // Emptied (Options, Empty the thumbnail cache): a few pages left.
-        session(vec![Write::Trim { limit: 0 }]);
+        session(vec![Write::Purge { done: Box::new(|_| ()) }]);
         let (main, log) = sizes();
         assert!(main + log <= 64 * 1024, "emptied: thumbs.db {main} + thumbs.db-wal {log} bytes");
         drop(reader);

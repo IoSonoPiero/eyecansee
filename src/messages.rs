@@ -137,8 +137,8 @@ impl App {
                 Msg::KeptSaved(r) => self.on_kept_saved(r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
-                Msg::Purged => {
-                    log!("thumbnail cache emptied");
+                Msg::Purged(purged) => {
+                    log!("{purged}");
                     self.refresh();
                 }
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),

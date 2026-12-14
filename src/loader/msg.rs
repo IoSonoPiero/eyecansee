@@ -138,7 +138,7 @@ pub enum Msg {
     /// File > New window did not start one (#130).
     NoNewWindow,
     /// The thumbnail cache emptied (`thumbcache::purge`): the open folder makes them again.
-    Purged,
+    Purged(String),
     /// Metadata of an image: `None` = no EXIF.
     Meta { generation: u64, index: usize, meta: Result<Option<crate::meta::Meta>, String> },
     /// The details of a file for the line under its thumbnail (#139); `None`: not known yet (its
