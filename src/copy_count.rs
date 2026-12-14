@@ -605,4 +605,41 @@ mod tests {
             assert_eq!(kind.file(), file);
         }
     }
+
+    /// Condition e: only the builds of the four kinds of package turn the count on. A build from
+    /// the sources (the defaults, the instructions), the test copy and the pictures do not.
+    #[test]
+    fn only_the_packages_count() {
+        // The features each command of `text` beginning with `command` names.
+        let features = |text: &str, command: &str| -> Vec<Vec<String>> {
+            let lines = text.lines().map(str::trim).filter(|l| !l.starts_with('#') && l.contains(command));
+            lines.map(|l| l.split("--features ").skip(1).flat_map(|f| f.split([' ', ')']).next().unwrap().split(',')).map(str::to_owned).collect()).collect()
+        };
+        let counts = |f: &Vec<String>| f.iter().any(|f| f == "count");
+        let appimage = include_str!("../tools/build-appimage.sh");
+        let packages = [
+            ("Windows", include_str!("../.github/workflows/release.yml"), "cargo build"),
+            ("Flatpak", include_str!("../flatpak/io.github.IoSonoPiero.EyeCanSee.yml"), "cargo build"),
+            ("Fedora", include_str!("../eyecansee.spec"), "cargo build"),
+            // Its build takes the features from this line.
+            ("AppImage", appimage, "FEATURES=("),
+        ];
+        for (what, text, command) in packages {
+            let builds = features(text, command);
+            assert!(!builds.is_empty() && builds.iter().all(counts), "{what}: {builds:?}");
+        }
+        assert!(appimage.lines().any(|l| l.trim().starts_with("cargo build") && l.contains("\"${FEATURES[@]}\"")), "AppImage: the build takes FEATURES");
+        let others = [
+            ("the instructions", include_str!("../docs/build.md"), "cargo "),
+            ("the pictures", include_str!("../tools/shots.sh"), "cargo "),
+            ("the test copy, Linux", include_str!("../tools/test-copy/install-linux.sh"), "cargo "),
+            ("the test copy, Windows", include_str!("../tools/test-copy/pack-windows.ps1"), "cargo "),
+        ];
+        for (what, text, command) in others {
+            let builds = features(text, command);
+            assert!(!builds.is_empty() && !builds.iter().any(counts), "{what}: {builds:?}");
+        }
+        let defaults = include_str!("../Cargo.toml").lines().find(|l| l.starts_with("default = ")).unwrap();
+        assert!(!defaults.contains("count"), "{defaults}");
+    }
 }

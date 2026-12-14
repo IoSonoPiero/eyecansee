@@ -49,8 +49,9 @@ images and PDFs.
 
 %build
 export CARGO_HOME=%{_builddir}/cargo-home
-# The rpm feature: the system updates this copy, the app does not check (src/update.rs).
-cargo build --release --locked --features rpm
+# The rpm feature: the system updates this copy, the app does not check (src/update.rs). The count
+# feature: only the packages have the count of the copies in use (src/copy_count.rs, #443).
+cargo build --release --locked --features rpm,count
 # Licences and copyright notices of the crates and C libraries linked into the executable.
 tools/third-party-licenses.sh THIRD-PARTY-LICENSES.txt --locked
 
