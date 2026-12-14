@@ -11,24 +11,52 @@ use crate::source::{self, Error, Listing};
 
 /// The disk whose folder `dir` (absolute) is gone with its mount point, where the desktop mounts
 /// disks (`above` is the first folder still there, as `Listing::above`): `/run/media/me/Disk/`.
-fn desktop_mount(above: &str, dir: &str) -> Option<String> {
+/// `mount`: where what holds `above` is mounted; `above` itself, it is a disk still there
+/// (`/media/Disk`, of fstab).
+fn desktop_mount(above: &str, dir: &str, mount: Option<&str>) -> Option<String> {
+    if mount.is_some_and(|m| m.trim_matches('/') == above.trim_matches('/')) {
+        return None;
+    }
     let names: Vec<&str> = above.split('/').filter(|n| !n.is_empty()).collect();
     let name = dir.get(above.len()..)?.split('/').next()?;
     (!cfg!(windows) && matches!(names[..], ["media", _] | ["run", "media", _])).then(|| name.to_string())
 }
 
+/// What waits for the reading of a folder of this computer (`App::folder_gone`).
+#[derive(Default)]
+pub(crate) struct Waiting {
+    /// A file of the open folder found gone (`App::notice_gone`): told once the folder is read.
+    pub(crate) file: Option<String>,
+    /// The folder gone and left, with a reading still to come.
+    left: Option<String>,
+}
+
 impl App {
     /// The listing `r` of `dir` came: `true` when it is the open folder, gone, and another one is
-    /// opened in its place: the first one above still there, or the home folder if its disk was
-    /// unmounted. Not while EyeCanSee itself deletes or moves something, whose end says what
-    /// becomes of the folder, nor under the editor or a window that asks, as an address from
-    /// outside waits for them (`holds_outside`): looked at again every `watch::LOOK_EVERY`. A
-    /// trash gone is an empty one.
+    /// opened in its place. A file that a read found gone (`notice_gone`) is told now, if its
+    /// folder is there: that window would hold the folder, and says less.
     pub(crate) fn folder_gone(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, Error>) -> bool {
-        let Ok(l) = r else { return false };
+        // The one just left, read twice (F5, and a file found gone): nothing of it is kept.
+        if dir != self.dir && self.gone_waiting.left.take_if(|left| left.as_str() == dir).is_some() {
+            return r.as_ref().is_ok_and(|l| l.missing);
+        }
         if dir != self.dir || self.place_of(dir).is_some() {
             return false;
         }
+        let file = self.gone_waiting.file.take().filter(|path| source::parent(path) == dir);
+        let gone = r.as_ref().is_ok_and(|l| self.leave_gone(ctx, dir, l));
+        if let Some(path) = file.filter(|_| !gone && !r.as_ref().is_ok_and(|l| l.missing)) {
+            self.tell_removed(ctx, &path);
+        }
+        gone
+    }
+
+    /// The open folder `dir`, gone as its listing `l` says, is left: the first one above still there
+    /// opens, or the home folder if its disk was unmounted. Not while EyeCanSee itself deletes or
+    /// moves something, whose end says what becomes of the folder, nor under the editor or a window
+    /// that asks, as an address from outside waits for them (`holds_outside`): looked at again every
+    /// `watch::LOOK_EVERY`. A trash gone is an empty one.
+    fn leave_gone(&mut self, ctx: &egui::Context, dir: &str, l: &Listing) -> bool {
         let undone = self.files_undo.reread.as_deref() == Some(dir);
         if let Some(disk) = self.disk_unmounted(l) {
             log!("folder {dir:?}: its disk {disk:?} unmounted");
@@ -51,6 +79,7 @@ impl App {
         // The highest folder gone leaves the listings, with all it held, as one deleted here.
         let first = dir[above.len()..].find('/').map_or(dir.len(), |i| above.len() + i + 1);
         self.remove_item(&dir[..first], false);
+        self.gone_waiting.left = self.listing_pending.contains(dir).then(|| dir.to_string());
         if undone {
             self.files_undo.reread = None;
         } else {
@@ -66,7 +95,10 @@ impl App {
     fn disk_unmounted(&self, l: &Listing) -> Option<String> {
         let shown = self.display(&self.dir);
         let was = self.watched.as_ref().and_then(|w| w.mount.as_deref()).filter(|was| crate::devices::mount_of(&shown).is_some_and(|now| now.len() < was.len()));
-        let name = was.map(|was| source::name(was).to_string()).or_else(|| desktop_mount(l.above.as_deref()?, &self.dir))?;
+        let name = was.map(|was| source::name(was).to_string()).or_else(|| {
+            let above = l.above.as_deref()?;
+            desktop_mount(above, &self.dir, crate::devices::mount_of(&self.display(above)).as_deref())
+        })?;
         Some(crate::devices::unplugged_name(&self.devices, &[], &self.base, &shown).unwrap_or(name))
     }
 
@@ -223,6 +255,31 @@ mod tests {
             went_up(&mut h, "viewed", dir.parent().unwrap());
             assert!(h.app.viewing.is_none() && !h.app.turn_unsaved(), "the viewer still open");
         }
+    }
+
+    /// A file of the folder read just then and found gone (the one in the viewer, a thumbnail): the
+    /// folder above opens all the same, without the window that says a file was removed. With the
+    /// folder still there, that window comes as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_file_found_gone_with_its_folder_is_not_told() {
+        if own_folder("folder_gone::tests::a_file_found_gone_with_its_folder_is_not_told") {
+            return;
+        }
+        let (mut h, dir) = on("top/read", &["a.png", "b.png"]);
+        untold(&mut h);
+        let a = h.app.files()[0].path.clone();
+        std::fs::remove_file(dir.join("a.png")).unwrap();
+        crate::source::mark_gone(a);
+        h.until(|app| app.notice.is_some() && app.files().len() == 1, "the window about the file");
+        assert!(h.app.dir == dir_of(&dir) && h.app.status_note.is_some());
+        (h.app.notice, h.app.status_note, h.app.note_until) = (None, None, None);
+        let b = h.app.files()[0].path.clone();
+        std::fs::remove_dir_all(&dir).unwrap();
+        crate::source::mark_gone(b);
+        let up = dir_of(dir.parent().unwrap());
+        h.until(|app| app.notice.is_some() || app.dir == up, "read again");
+        went_up(&mut h, "read", dir.parent().unwrap());
     }
 
     /// The editor keeps its page, and the folder does not change under it; once it is closed, the
@@ -497,6 +554,13 @@ mod tests {
             assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")])));
             assert_eq!(h.app.status_note, None, "two messages");
         }
+        // A folder deleted on a disk mounted in /media itself (fstab): the disk opens.
+        run("mount", &["-t", "tmpfs", "made-up", "/media"]);
+        std::fs::create_dir("/media/MADE-UP-DISK").unwrap();
+        run("mount", &["-t", "tmpfs", "made-up", "/media/MADE-UP-DISK"]);
+        let (mut h, dir) = on("/media/MADE-UP-DISK/photos", &["a.png"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        went_up(&mut h, "photos", Path::new("/media/MADE-UP-DISK"));
     }
 
     /// As `a_disk_unmounted_goes_home_live`, without a mount: the disk where the folder was when it
@@ -520,12 +584,16 @@ mod tests {
     #[test]
     fn a_disk_of_the_desktop_is_known_by_its_place() {
         let here = !cfg!(windows);
-        let disk = |above, dir| super::desktop_mount(above, dir);
+        let disk = |above, dir| super::desktop_mount(above, dir, Some("/"));
         assert_eq!(disk("run/media/someone/", "run/media/someone/MADE-UP/photos/"), here.then(|| "MADE-UP".to_string()));
         assert_eq!(disk("media/someone/", "media/someone/MADE-UP/"), here.then(|| "MADE-UP".to_string()));
         assert_eq!(disk("run/media/someone/MADE-UP/", "run/media/someone/MADE-UP/photos/"), None, "the disk is there");
         assert_eq!(disk("home/someone/", "home/someone/photos/"), None);
         assert_eq!(disk("", "photos/"), None);
+        // A disk of fstab is there itself, in /media: a folder of it deleted is only a folder.
+        let fstab = |mount| super::desktop_mount("media/MADE-UP/", "media/MADE-UP/photos/", Some(mount));
+        assert_eq!(fstab("/media/MADE-UP"), None, "the disk is there");
+        assert_eq!(fstab("/"), here.then(|| "photos".to_string()), "a user's folder of /media");
     }
 
     /// The bar's sentence, word for word (Piero, 14/12).

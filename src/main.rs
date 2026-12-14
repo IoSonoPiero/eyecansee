@@ -746,6 +746,7 @@ struct App {
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
     watched: Option<watch::Watched>,
+    gone_waiting: folder_gone::Waiting,
     /// The open folder of a share of the network, watched on a thread of its own (`watch::ShareWatch`).
     share_watch: watch::ShareWatch,
     /// An address of this computer still opening (`opening`): a share that does not answer.

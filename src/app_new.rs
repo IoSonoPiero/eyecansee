@@ -192,6 +192,7 @@ impl App {
             restore_conflict: None,
             watcher: None,
             watched: None,
+            gone_waiting: Default::default(),
             network_reread: None,
             share_watch,
             opening: None,

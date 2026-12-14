@@ -497,7 +497,17 @@ impl App {
             self.close_viewer();
         }
         self.relist(self.dir.clone());
-        // In the status bar for a while, and in a message to close.
+        // On a disk of this computer the folder may be gone with it: said once it is read.
+        if self.place_of(&self.dir).is_none() {
+            self.gone_waiting.file = Some(path.clone());
+            return;
+        }
+        self.tell_removed(ctx, path);
+    }
+
+    /// The file `path` of the open folder was removed by something else: in the status bar for a
+    /// while, and in a message to close.
+    pub(crate) fn tell_removed(&mut self, ctx: &egui::Context, path: &str) {
         let (line, text) = removed_texts(&self.i18n, path);
         self.status_note = Some(line);
         self.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
