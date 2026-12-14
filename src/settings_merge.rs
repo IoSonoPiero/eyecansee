@@ -80,6 +80,17 @@ pub(crate) fn taken(path: &Path, key: &str, value: Value) {
     }
 }
 
+/// `value` written for `key` alone, the rest as the file has it now: for a thread that must not
+/// save the window's settings, which may have changed since. What this window read stays as it
+/// was, so its next save leaves the key as written here. False when it is not written: no file,
+/// or one that is not settings.
+pub(crate) fn write_key(path: &Path, key: &str, value: Value) -> bool {
+    let _lock = lock(path);
+    let Some(Value::Object(mut file)) = read(path) else { return false };
+    file.insert(key.to_owned(), value);
+    serde_json::to_string_pretty(&file).is_ok_and(|text| put(path, &text))
+}
+
 /// `mine`, but for each key this process has not changed since `base` (same value) the one the
 /// file has now, written meanwhile by another window; a list the user makes changed in both
 /// (`LISTS`) is merged element by element (`list_merged`). Keys the file has and `mine` does not
