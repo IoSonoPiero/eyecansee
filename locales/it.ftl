@@ -189,6 +189,8 @@ error-phone-name-taken = Il telefono ha rifiutato la copia: nella cartella c'è 
 error-not-ready = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
     EyeCanSee riprova da solo ogni 2 secondi.
 error-use-mount = L'accesso diretto al dispositivo non è riuscito.
+settings-unread = Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.
+    Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono.
 error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
     EyeCanSee riprova da solo ogni 2 secondi.
 
@@ -476,7 +478,7 @@ error-cancelled = Annullato.
 error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
-about-tagline = Visualizzatore, gestore ed editor di foto, video, modelli 3D e disegni CAD per Linux e Windows
+about-tagline = Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows
 about-license = Software libero con licenza GNU General Public License, versione 3 o successiva.
 about-warranty =
     È distribuito senza alcuna garanzia, nei limiti consentiti dalla legge: lo usi a tuo rischio.
@@ -520,6 +522,7 @@ tb-thumb-size = Dimensione miniature
 
 status-folders = Cartelle: { $n }
 status-images = Immagini: { $n }
+status-documents = Documenti: { $n }
 status-videos = Video: { $n }
 status-audio = Audio: { $n }
 status-deleting = Eliminazione in corso: { $n }…
@@ -678,7 +681,7 @@ opt-wheel = Rotellina del mouse nel visore:
 opt-wheel-zoom = Ingrandisce e rimpicciolisce
 opt-wheel-next = Mostra l'immagine successiva o precedente
 opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
-# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9): bozza per Piero.
+# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9).
 opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
@@ -1415,6 +1418,7 @@ hint-options-open = Esc: chiude le Opzioni
 hint-asking = Invio: risponde alla finestra aperta | Esc: la chiude
 hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la proposta
 hint-pdf-find = Invio, Maiusc + Invio: risultato successivo, precedente | Esc: chiude la ricerca
+hint-print-wait = Esc: annulla la stampa
 keys-double-grid = torna alla griglia
 keys-double-full = entra ed esce dallo schermo intero
 cad-engine-title = Motore CAD
@@ -1439,7 +1443,7 @@ addon-cad = Motore CAD
 addon-cad-about = Apre i modelli 3D dei programmi CAD (STEP, IGES, BREP).
 addon-magick = Formati aggiuntivi
 addon-magick-about = Apre formati meno comuni, come PSB (Photoshop) e XCF (GIMP).
-# PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
+# PDF engine (#396, feature `pdf`).
 addon-pdf = Motore PDF
 addon-pdf-about = Mostra le pagine dei documenti PDF.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
@@ -1491,6 +1495,17 @@ first-start-leave = { $n ->
 }
 first-start-leave-download = Scarica e chiudi
 first-start-leave-close = Chiudi senza scaricare
+# In the bar: downloads that failed after the window was closed; $names, the add-ons.
+first-start-failed = Scaricamento non riuscito: { $names }. Puoi riprovare da Strumenti > Opzioni… > Componenti aggiuntivi.
+
+# The count of the copies in use (#443, copy_count.rs), only of who says yes: the last page of the
+# first-start window, then the box in Options > General.
+count-copy-title = Una sola richiesta
+count-copy-text = EyeCanSee è gratuito e open source: nessuna versione a pagamento, nessuna pubblicità, nessun account. L'unica cosa che ti chiedo è farmi sapere che lo usi: mi spinge ad andare avanti. Se dici sì, una volta al giorno il programma legge un piccolo file su GitHub (ce n'è uno per ogni tipo di copia: Microsoft Store, AppImage, Flatpak…). Io vedo solo quante volte è stato letto in tutto, non chi sei. GitHub vede il tuo indirizzo IP, come per ogni download. Puoi spegnerlo quando vuoi nelle Opzioni.
+count-copy-yes = Sì, conta questa copia
+count-copy-privacy = Informativa sulla privacy (in inglese)
+opt-count-copy = Conta questa copia tra quelle in uso
+opt-count-copy-hint = All'avvio, al massimo una volta al giorno, EyeCanSee legge un piccolo file su GitHub (ce n'è uno per ogni tipo di copia: Microsoft Store, AppImage, Flatpak…). Noi vediamo solo quante volte ogni file è stato letto in tutto; GitHub vede il tuo indirizzo IP, come per ogni download. Non cambia il controllo degli aggiornamenti.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Crea icona sul desktop
@@ -1515,6 +1530,11 @@ default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows,
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
 default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
 default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
+default-app-pdf = Apri i documenti PDF con EyeCanSee
+default-app-pdf-text = Se vuoi, i PDF si aprono con EyeCanSee quando fai doppio clic.
+default-app-pdf-later = Puoi cambiare quando vuoi da Strumenti > Opzioni… > PDF.
+default-app-pdf-too = Per aprire con EyeCanSee anche i PDF, scegli lì anche .pdf.
+default-app-pdf-failed = Non è stato possibile cambiare l'app che apre i documenti PDF.
 default-app-bad-address = L'indirizzo non si può aprire: { $uri }
 default-app-unknown-copy = Windows non conosce questa copia
 default-app-explain =
@@ -2146,8 +2166,6 @@ status-saving-n = { $n ->
 }
 save-lossy = Questa immagine viene **compressa di nuovo** e può perdere un po' di qualità.
     Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre compressi di nuovo.
-save-skipped = Le modifiche non si possono salvare sopra **{ $detail }**.
-    È animata, ha più pagine o contiene più di un'immagine (il video di una foto in movimento, una mappa di profondità): queste parti andrebbero perse.
 save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
 save-pages = Le modifiche non si possono salvare sopra **{ $detail }**.
@@ -2174,6 +2192,7 @@ batch-skipped-why = { $n ->
     [one] È animata, ha più pagine, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
    *[other] Sono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
 }
+batch-skipped-format = Salva non riscrive i file in questo formato (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
     [videos] { $n ->
@@ -2369,8 +2388,8 @@ dup-none = Nessun duplicato in questa cartella.
 menu-batch = Converti…
 menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
 menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
-menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine va su un foglio a parte. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
-menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina di PDF va su un foglio a parte. Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
+menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
+menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
@@ -2782,7 +2801,7 @@ tip-count = Suggerimento { $n } di { $of }
 tip-guide = Leggi di più nella guida
 tip-welcome-title = Ti diamo il benvenuto in EyeCanSee
 tip-welcome-text =
-    EyeCanSee mostra le foto, i video, i modelli 3D e i disegni CAD di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo su questo computer, su dischi e chiavette USB, sui telefoni Android e sui server.
+    EyeCanSee mostra le foto, i video, i modelli 3D, i disegni CAD e i documenti PDF di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo su questo computer, su dischi e chiavette USB, sui telefoni Android e sui server.
 
     A sinistra il pannello con dischi, telefoni e server; al centro la cartella in miniature; sotto, le informazioni sul file selezionato. **Avanti** mostra gli altri suggerimenti.
 tip-help-title = F1 apre la guida dove sei
@@ -2859,7 +2878,7 @@ tip-slideshow-text =
     { "**" }Spazio** mette in pausa, le frecce passano alla foto successiva o alla precedente, **Esc** chiude il carosello. Il tempo e il passaggio tra le immagini si scelgono in **Strumenti > Opzioni… > Carosello**.
 tip-addons-title = Componenti aggiuntivi
 tip-addons-text =
-    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD e, su Windows, i formati aggiuntivi.
+    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD, il motore PDF e, su Windows, i formati aggiuntivi.
 
     Ognuna dice a cosa serve, quanto pesa e se è già su questo computer; **Scarica** o **Aggiorna** la prende.
 pano-flat = Foto piatta
@@ -2999,8 +3018,14 @@ tip-copy-image-text =
     Nel visore **Ctrl + C** mette l'immagine negli appunti, alla sua dimensione piena e ruotata come la vedi: incollala con **Ctrl + V** in un programma di grafica, in un documento o in una chat.
     - Su un video copia il fotogramma mostrato; su un modello 3D o un disegno, l'immagine che farebbe **Salva come…**.
     - Per copiare il file stesso, da incollare in una cartella: **Modifica > Copia il file**.
-# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
+tip-pdf-title = Documenti PDF
+tip-pdf-text =
+    I documenti PDF compaiono nella griglia con la loro prima pagina e si aprono nel visore con le pagine una sotto l'altra.
+
+    La **rotellina** scorre le pagine, **Pag↓** e **Pag↑** vanno all'inizio della pagina successiva e della precedente; **Ctrl** e la rotellina ingrandiscono. Li mostra il motore PDF, da scaricare una volta sola da **Strumenti > Opzioni… > Componenti aggiuntivi**.
+# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
+pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.
 pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
 pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.
@@ -3066,8 +3091,12 @@ print-skipped-denied = { $n ->
     [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
    *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
 }
-print-many-confirm = Stampare { $n } fogli? Ogni immagine va su un foglio a parte.
-print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina di PDF va su un foglio a parte.
+print-skipped-locked = { $n ->
+    [one] 1 PDF è protetto da una password e non è stato stampato. Aprilo nel visore e stampalo da lì.
+   *[other] { $n } PDF sono protetti da una password e non sono stati stampati. Aprili nel visore e stampali da lì.
+}
+print-many-confirm = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
+print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
 print-long-confirm = Stampare { $n } fogli? Con tante pagine la preparazione può essere lenta e usare molta memoria.
 status-print-counting = Preparo la stampa…
 status-preparing-print = { $n ->
@@ -3080,10 +3109,10 @@ status-printed = { $n ->
 }
 print-failed = Impossibile stampare: { $detail }
 print-unreadable = { $n ->
-    [one] 1 immagine non si è potuta leggere e non è stata stampata.
-   *[other] { $n } immagini non si sono potute leggere e non sono state stampate.
+    [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
 }
 print-unreadable-pdf = { $n ->
-    [one] 1 immagine o pagina di PDF non si è potuta leggere e non è stata stampata.
-   *[other] { $n } immagini o pagine di PDF non si sono potute leggere e non sono state stampate.
+    [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
+   *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
 }

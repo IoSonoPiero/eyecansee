@@ -132,11 +132,17 @@ pub struct Settings {
     /// The add-ons (`Component::kind`) the first-start window already offered: a later version
     /// brings it back only for a new one.
     pub addons_offered: Vec<String>,
+    /// Whether this copy is counted among those in use (`copy_count`, #443): `None` not asked yet,
+    /// then the answer. With `count_day` all that is kept about the count.
+    pub count_copy: Option<bool>,
+    /// The day (since 1970, UTC) the count was last read.
+    pub count_day: Option<u64>,
     /// Options > Diagnostics: each start writes a log file in the data folder (`logging`, #189).
     /// Read from the next start, before the rest of the settings (`log_switch`).
     pub diagnostic_log: bool,
-    /// The file is there but could not be read (no permission, held by another program): this
-    /// start leaves it alone and does not save over it. Never in the file.
+    /// The file is there but could not be read (no permission, held by another program), or is not
+    /// settings and could not be set aside: this start leaves it alone and does not save over it,
+    /// and the bar says so (`App::error_bar`). Never in the file.
     #[serde(skip)]
     pub(crate) not_read: bool,
 }
@@ -394,6 +400,8 @@ impl Default for Settings {
             // Also for who updates from a version without the window (the keys missing): #212.
             welcome_seen: false,
             addons_offered: Vec::new(),
+            count_copy: None,
+            count_day: None,
             diagnostic_log: false,
             not_read: false,
         }
@@ -432,12 +440,27 @@ pub(crate) fn config_path(name: &str) -> Option<PathBuf> {
     Some(base?.join(crate::test_copy::NAME).join(name))
 }
 
+/// The file of the settings put aside as `.bad`: moved, or with `copy` copied. The line for the
+/// log, with `what` is wrong with it, and whether it failed; not when the file is gone (set aside
+/// by another window starting now). Never called inside `log!`, which runs nothing with the log
+/// off.
+fn aside(path: &Path, what: &str, copy: bool) -> (String, bool) {
+    let bad = path.with_extension("json.bad");
+    let done = if copy { std::fs::copy(path, &bad).map(|_| ()) } else { std::fs::rename(path, &bad) };
+    let how = if copy { "copied" } else { "set" };
+    match done {
+        Ok(()) => (format!("settings: {path:?} {what}, {how} aside"), false),
+        Err(e) => (format!("settings: {path:?} {what}, not {how} aside: {e}"), e.kind() != std::io::ErrorKind::NotFound),
+    }
+}
+
 impl Settings {
     /// Missing file: default values. A file that is not UTF-8 (UTF-16 or ANSI as PowerShell and
     /// Notepad may save it) or is not JSON: set aside as `.bad`, so the save at exit does not
     /// overwrite what the user wrote. A file that cannot be read now (no permission, held open by
-    /// another program, a folder in its place): default values, the file left alone and never
-    /// saved over during this start (`not_read`; audit 27/11, doubt of area 6). A value this version does not know (a
+    /// another program, a folder in its place), or that cannot be set aside: default values, the
+    /// file left alone and never saved over during this start (`not_read`; audit 27/11, doubt of
+    /// area 6). A value this version does not know (a
     /// file written by a newer one, a wrong edit): only that key takes its default (`tolerant`).
     pub fn load() -> Self {
         path().map_or_else(Self::default, |p| Self::load_from(&p))
@@ -457,7 +480,6 @@ impl Settings {
 
     /// The settings in `path`, not yet upgraded (`load_from`).
     fn read_from(path: &Path) -> Self {
-        let bad = path.with_extension("json.bad");
         let text = match std::fs::read(path).map(String::from_utf8) {
             Ok(Ok(text)) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
@@ -466,9 +488,9 @@ impl Settings {
                 return Self { not_read: true, ..Self::default() };
             }
             Ok(Err(e)) => {
-                log!("settings: {path:?} not UTF-8 ({e}), set aside");
-                let _ = std::fs::rename(path, &bad);
-                return Self::default();
+                let (line, not_read) = aside(path, &format!("not UTF-8 ({e})"), false);
+                log!("{line}");
+                return Self { not_read, ..Self::default() };
             }
         };
         // A BOM (written by PowerShell and some editors) is not JSON: without this the file was set aside.
@@ -478,13 +500,13 @@ impl Settings {
         }
         if let Some(s) = Self::tolerant(text) {
             // Copied, not moved: the file stays the settings until the next save.
-            log!("settings: {path:?} read key by key, copied aside");
-            let _ = std::fs::copy(path, &bad);
+            let (line, _) = aside(path, "read key by key", true);
+            log!("{line}");
             return s;
         }
-        log!("settings: {path:?} is not JSON, set aside");
-        let _ = std::fs::rename(path, &bad);
-        Self::default()
+        let (line, not_read) = aside(path, "is not JSON", false);
+        log!("{line}");
+        Self { not_read, ..Self::default() }
     }
 
     /// The keys of a JSON object one at a time: a key whose value does not fit keeps its default,
@@ -555,6 +577,17 @@ impl Settings {
         true
     }
 
+    /// The add-ons offered by another window since this one read the settings: the window of the
+    /// new ones, which here waited for the grid, comes once (`App::first_start_later`).
+    pub(crate) fn read_addons_offered(&mut self) {
+        let disk = path().and_then(|p| crate::settings_merge::now(&p, "addons_offered")).and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+        for kind in disk.unwrap_or_default() {
+            if !self.addons_offered.contains(&kind) {
+                self.addons_offered.push(kind);
+            }
+        }
+    }
+
     /// A master password set (audit 8/12 SVA, Piero, 8/12): "Servers saved in plain text" is due
     /// again, for all the windows, the first time servers are written in plain text again.
     pub(crate) fn plain_warning_again(&mut self) {
@@ -612,7 +645,7 @@ impl Settings {
     /// save it waited for does not undo them (audit 8/12 A8.4).
     fn save_in_turn(&self, path: &Path, turn: u64, written: &[&str]) {
         if self.not_read {
-            log!("settings: not saved, {path:?} could not be read at the start");
+            log!("settings: not saved, {path:?} could not be read, or set aside, at the start");
             return;
         }
         #[cfg(test)]
@@ -632,23 +665,8 @@ impl Settings {
         let _lock = crate::settings_merge::lock(path);
         let Ok(mine) = serde_json::to_value(self) else { return };
         let Some(text) = crate::settings_merge::text_for(path, &mine, written) else { return };
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        // On the disk before it replaces the old file: after a power cut the renamed file could
-        // otherwise be empty on some file systems.
-        let written = std::fs::create_dir_all(dir).and_then(|()| {
-            let mut f = std::fs::File::create(&tmp)?;
-            std::io::Write::write_all(&mut f, text.as_bytes())?;
-            f.sync_all()
-        });
-        match written {
-            Ok(()) => {
-                if std::fs::rename(&tmp, path).is_ok() {
-                    crate::settings_merge::remember(path, mine);
-                }
-            }
-            Err(_) => {
-                let _ = std::fs::remove_file(&tmp);
-            }
+        if crate::settings_merge::put(path, &text) {
+            crate::settings_merge::remember(path, mine);
         }
     }
 }
@@ -771,7 +789,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
@@ -860,6 +878,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The log says that the file was not put aside, with why: "set aside" was written before
+    /// trying. A folder with the name of the copy is in the way, on any system.
+    #[test]
+    fn the_log_tells_a_file_not_set_aside() {
+        let dir = test_dir("aside");
+        let path = dir.join("settings.json");
+        let bad = path.with_extension("json.bad");
+        let said = |copy: bool| {
+            std::fs::write(&path, "{ not json").unwrap();
+            aside(&path, "is not JSON", copy)
+        };
+        let done = [said(true), said(false)];
+        // Set aside by another window meanwhile: nothing left to write over.
+        let gone = aside(&path, "is not JSON", false).1;
+        std::fs::remove_file(&bad).unwrap();
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        let why = [std::fs::copy(&path, &bad).unwrap_err(), std::fs::rename(&path, &bad).unwrap_err()];
+        let not_done = [said(true), said(false)];
+        let left = path.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let start = format!("settings: {path:?} is not JSON,");
+        assert_eq!(done, [(format!("{start} copied aside"), false), (format!("{start} set aside"), false)]);
+        assert_eq!(not_done, [(format!("{start} not copied aside: {}", why[0]), true), (format!("{start} not set aside: {}", why[1]), true)]);
+        assert!(left && !gone);
+    }
+
+    /// A file that is not settings and cannot be set aside (a folder with the name of the copy in
+    /// the way) is left alone, as one that cannot be opened: no save of this start writes over it.
+    #[test]
+    fn a_file_not_set_aside_is_not_saved_over() {
+        let dir = test_dir("not-aside");
+        let path = dir.join("settings.json");
+        std::fs::create_dir(path.with_extension("json.bad")).unwrap();
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("{}".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let seen = [b"{ not json".to_vec(), utf16].map(|bytes| {
+            std::fs::write(&path, &bytes).unwrap();
+            let s = Settings::load_from(&path);
+            s.save_to(&path);
+            s.save_soon_to(&path).join().unwrap();
+            s.save_at_exit_to(&path);
+            (s.not_read, std::fs::read(&path).unwrap() == bytes)
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [(true, true); 2], "(left alone, the file as it was), not JSON and not UTF-8");
     }
 
     /// A settings.json that cannot be read as text (UTF-16, as PowerShell and Notepad may save it)

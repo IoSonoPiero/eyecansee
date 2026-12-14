@@ -25,6 +25,7 @@ Videos are converted by FFmpeg.
 - **Encoder**: first those of the graphics card, in green (NVIDIA, Intel Quick Sync, AMD, VA-API on Linux), then Windows' own and those of the processor. The graphics card is much faster and leaves the computer free; the processor makes slightly smaller files at the same quality. A line says what the chosen encoder is good for.
 - **Quality**: **High**, **Medium** (the default) or **Small file**.
 - **Keep the audio** and **Keep the metadata (date, place, camera)**, both on by default.
+- The new file gets the picture and the first audio track. Subtitles, the other audio tracks and the data tracks written by some cameras are left out, also with **Same as the original**. The original stays as it is.
 
 With an NVIDIA, Intel Quick Sync or VA-API encoder the graphics card also reads, rotates and resizes the video where it can. If the card cannot read a video, the video is converted again on the processor, automatically.
 
@@ -48,7 +49,7 @@ It is for videos only: a photo already has its metadata inside its file, so a pl
 
 **Tools > Copy without audio…** and **Tools > Save the audio to a file…** (also in the right-click menu) open a short window for the chosen videos. You only choose the destination, which at first is next to the originals, then click **Copy** (or **Save** for the audio).
 
-- **Copy without audio** makes a new video, the same as the original but without its audio. The video and the other tracks (subtitles, chapters) are copied as they are, with the metadata. The new file gets a name that is not taken yet, for example `video (2).mp4`. The preview that the camera stores inside the video (as a dashcam does) goes into the new file too. If it cannot be written there (for example, because the disk is full), the copy is made again without it, and the summary at the end names that copy.
+- **Copy without audio** makes a new video, the same as the original but without its audio. The video and the other tracks (subtitles, chapters) are copied as they are, with the metadata. The new file gets a name that is not taken yet, for example `video (2).mp4`. The preview that the camera stores inside the video (as a dashcam does) goes into the new file too. If it cannot be written there (for example, because the disk is full), the copy is made again without it, and the summary at the end names that copy. Some cameras also write data of their own into MP4 and MOV videos, in separate tracks: those that FFmpeg does not know do not get into the copy, or can no longer be read there. The original stays as it is.
 - **Save the audio to a file** writes each audio track into a file of its own, copied as it is: AAC as `.m4a`, Opus as `.opus`, MP3 as `.mp3`, FLAC as `.flac`, Vorbis as `.ogg`, AC-3 as `.ac3`, E-AC-3 as `.eac3`, AMR as `.amr`, uncompressed audio mostly as `.wav`, the rarer ones as `.mka`. A video with two tracks gives `video.m4a` and `video-2.m4a`. For another format (for example MP3 from AAC), use Convert… on the new file (see below).
 
 A video without audio is left out and listed at the end.

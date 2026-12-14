@@ -19,7 +19,7 @@ pub(crate) struct Downloads {
     pub(crate) ffmpeg: Slot,
     /// The additional formats, ImageMagick on Windows (`magick_addon.rs`, #389).
     pub(crate) magick: Slot,
-    /// The PDF engine (`pdf_engine.rs`, #396), in the test copy only for now.
+    /// The PDF engine (`pdf_engine.rs`, #396).
     pub(crate) pdf: Slot,
     /// A Save just said the additional formats are missing (a PSD saved over itself): the menu
     /// bar offers them until they arrive.

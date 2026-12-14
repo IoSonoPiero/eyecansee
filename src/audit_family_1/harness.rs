@@ -212,9 +212,15 @@ impl Harness {
 
     /// Started on `address`, without waiting for anything.
     pub fn start(address: &str) -> Self {
+        Self::start_with(address, |_| {})
+    }
+
+    /// `start`, with the settings of the tests changed by `change` first.
+    pub fn start_with(address: &str, change: impl FnOnce(&mut Settings)) -> Self {
         guard();
         let ctx = egui::Context::default();
-        let settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
+        let mut settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
+        change(&mut settings);
         let app = App::new(&ctx, settings, Some(address.to_string()));
         Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
     }

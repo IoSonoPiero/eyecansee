@@ -204,7 +204,7 @@ pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Resul
 fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
     let place = if k.store.is_none() { "kept-failed-phone" } else { "kept-failed-server" };
     let (id, detail) = &k.error;
-    let folder = k.file.parent().unwrap_or(&k.file).display().to_string();
+    let folder = crate::win_root::said(k.file.parent().unwrap_or(&k.file).to_path_buf());
     let text = i18n.t_args(place, &[("name", &crate::save_dialogs::md(source::name(&k.path))), ("error", &i18n.error_md_apart(id, detail)), ("folder", &format!("**{}**", crate::save_dialogs::md(&folder)))]);
     (text, folder)
 }
@@ -270,7 +270,7 @@ impl App {
 /// its window.
     fn save_kept_as(&self, ctx: &egui::Context, file: PathBuf) {
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let dialog = rfd::AsyncFileDialog::new().set_title(self.i18n.t("menu-save-copy")).set_file_name(name);
+        let dialog = crate::window_parent::file_dialog().set_title(self.i18n.t("menu-save-copy")).set_file_name(name);
         let dialog = match std::env::home_dir() {
             Some(home) => dialog.set_directory(home),
             None => dialog,
@@ -323,10 +323,11 @@ fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
 /// A folder in the system's file manager, or a file in the program the system opens it with (the
 /// licences of the libraries, from About).
 pub(crate) fn open_path(path: &Path) {
+    let path = crate::win_root::for_a_child(path.to_path_buf());
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(path).spawn();
+    let r = std::process::Command::new("explorer").arg(&path).spawn();
     #[cfg(not(windows))]
-    let r = std::process::Command::new("xdg-open").arg(path).spawn();
+    let r = std::process::Command::new("xdg-open").arg(&path).spawn();
     log!("open {path:?}: {:?}", r.map(|_| ()));
 }
 
@@ -334,13 +335,23 @@ pub(crate) fn open_path(path: &Path) {
 pub(crate) mod tests {
     use super::*;
 
+    /// An image of a phone that was not sent there.
+    fn not_sent() -> Kept {
+        let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a_b.jpg-1f/a_b.jpg");
+        Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default() }
+    }
+
+    /// The folder its window says (`win_root`'s test).
+    pub(crate) fn folder_said() -> String {
+        kept_text(&crate::i18n::I18n::new("it"), &not_sent()).1
+    }
+
     /// The window of a kept image: the name, the error, the folder that holds it; Copy takes it
     /// as it reads, the error and the folder too (a name or a folder with `*` or `_` as they are).
     #[test]
     fn kept_window_text() {
         let it = crate::i18n::I18n::new("it");
-        let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a_b.jpg-1f/a_b.jpg");
-        let k = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default() };
+        let k = not_sent();
         let (text, folder) = kept_text(&it, &k);
         assert_eq!(folder, "/home/p/.local/share/eyecansee/edits/a_b.jpg-1f");
         assert!(text.starts_with(&format!("**{}** non è stato salvato sul telefono.\n\n(timeout)\n\n", crate::save_dialogs::md("a*b.jpg"))), "{text}");

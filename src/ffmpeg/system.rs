@@ -67,7 +67,7 @@ pub fn parse_version(text: &str) -> Option<(u32, u32)> {
 
 /// The downloaded component, when it is there.
 pub(crate) fn downloaded() -> Option<PathBuf> {
-    crate::component::FFMPEG.as_ref().and_then(crate::component::on_disk)
+    crate::component::FFMPEG.as_ref().and_then(crate::component::on_disk).map(crate::win_root::for_a_child)
 }
 
 static SYSTEM: OnceLock<Option<System>> = OnceLock::new();

@@ -62,7 +62,7 @@ impl Saved {
 /// Where the saved servers are, as shown in the server manager.
 pub(crate) fn file() -> String {
     let file = if encrypted() { vault_path() } else { path() };
-    file.map(|p| p.display().to_string()).unwrap_or_default()
+    file.map(crate::win_root::said).unwrap_or_default()
 }
 
 fn path() -> Option<PathBuf> {
@@ -216,12 +216,12 @@ impl Files<'_> {
         }
         let Some(path) = &self.plain else { return Vec::new() };
         let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-        plain_list(path, &text)
+        plain_list(path, &text).unwrap_or_default()
     }
 
     /// `load`, but an error when the file cannot be read: the encrypted one not opened with the
-    /// key, or the plain one there and unreadable (no rights, not UTF-8): read as an empty list and
-    /// saved, it took the place of the servers (audit 8/12 T8.4). None there: no servers.
+    /// key, or the plain one there and unreadable (no rights, not UTF-8; not JSON and not set aside):
+    /// read as an empty list and saved, it took the place of the servers (audit 8/12 T8.4). None there: no servers.
     /// `servers.vault` gone with the key here: first written again (`rewrite`; the caller holds the
     /// lock of the servers, as every change does).
     fn load_now(&self) -> std::io::Result<Vec<Saved>> {
@@ -230,8 +230,8 @@ impl Files<'_> {
             return self.read_vault();
         }
         let Some(path) = &self.plain else { return Ok(Vec::new()) };
-        match std::fs::read_to_string(path) {
-            Ok(text) => Ok(plain_list(path, &text)),
+        match std::fs::read_to_string(path).and_then(|text| plain_list(path, &text)) {
+            Ok(list) => Ok(list),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => {
                 log!("servers: {} cannot be read: {e}", path.display());
@@ -368,11 +368,12 @@ impl Files<'_> {
     }
 }
 
-/// The servers of the plain file; one that is not JSON is set aside as `.bad`, as for the settings.
-fn plain_list(path: &std::path::Path, text: &str) -> Vec<Saved> {
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("json.bad"));
-        Vec::new()
+/// The servers of the plain file; one that is not JSON is set aside as `.bad`, as for the settings:
+/// no servers then, or the error when it stays where it is.
+fn plain_list(path: &std::path::Path, text: &str) -> std::io::Result<Vec<Saved>> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).or_else(|_| {
+        std::fs::rename(path, path.with_extension("json.bad"))?;
+        Ok(Vec::new())
     })
 }
 
@@ -391,7 +392,7 @@ fn locked_error() -> std::io::Error {
 /// Written to a temporary file (only the user can read it on Linux), flushed to the disk, read
 /// back and checked with `good`, then renamed over `path`: the old file stays whole until the new
 /// one is. At any failure the temporary file goes too (audit 8/12 R2.4: with a full disk it stayed).
-fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
+pub(crate) fn write_safely(path: &std::path::Path, data: &[u8], good: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().ok_or(std::io::ErrorKind::NotFound)?)?;
     // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
     let tmp = path.with_extension(format!("{}.tmp", crate::other_windows::id()));
@@ -848,6 +849,37 @@ mod tests {
         assert_eq!(set, Err("srv-unreadable\u{1}".into()), "a master password set on an empty list");
         assert_eq!(now.as_deref(), Some(&ansi[..]), "the file was written over");
         assert!(!vault_made, "an encrypted file of no servers");
+    }
+
+    /// The plain file is not JSON and cannot be set aside (a folder with the name of the copy in
+    /// the way): an error, not an empty list, and nothing written over it, also by a new master
+    /// password.
+    #[test]
+    fn a_plain_file_not_set_aside_is_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-not-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("servers.json.bad")).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
+        let text = r#"[{"name": "Made up", "scheme": "ftp", "host": "nas.invalid"}"#;
+        std::fs::write(&plain, text).unwrap();
+        let shown = files.load();
+        // As every change does: the list read now, then written with the change.
+        let added = Saved { scheme: "ftp".into(), host: "new.invalid".into(), ..Default::default() };
+        let change = files.load_now().map_err(|e| e.to_string()).and_then(|mut list| {
+            list.push(added);
+            files.save(&list).map_err(|e| e.to_string())
+        });
+        let after_change = std::fs::read_to_string(&plain).ok();
+        std::fs::write(&plain, text).unwrap();
+        let set = files.set_password("Made-up-master-password-for-the-tests").map_err(|e| e.to_string());
+        let (after_set, vault_made) = (std::fs::read_to_string(&plain).ok(), vault.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(shown, Vec::new());
+        assert_eq!(after_change.as_deref(), Some(text), "the file was written over by a change");
+        assert_eq!((after_set.as_deref(), vault_made), (Some(text), false), "the file went with a new master password");
+        assert_eq!((change, set), (Err("srv-unreadable\u{1}".into()), Err("srv-unreadable\u{1}".into())));
     }
 
     /// Audit 8/12 SVR: `test` on a folder of its own with three servers under a master password,

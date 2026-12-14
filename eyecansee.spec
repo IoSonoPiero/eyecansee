@@ -4,7 +4,7 @@
 Name:           eyecansee
 Version:        0
 Release:        1%{?dist}
-Summary:        Viewer, manager and editor for photos, videos, 3D models and CAD drawings
+Summary:        Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
 License:        GPL-3.0-or-later
 URL:            https://github.com/IoSonoPiero/eyecansee
 Source0:        %{name}-%{version}.tar.gz
@@ -37,19 +37,21 @@ Recommends:     mpv-libs
 %global _lto_cflags %{nil}
 
 %description
-EyeCanSee is a viewer, manager and editor for photos, videos, 3D models and CAD drawings, written in
-Rust. It browses them in local folders, on external disks, on SFTP and FTP servers and on
-Android phones connected directly over USB (MTP), with thumbnails and a full-screen viewer;
-it copies and moves them from one device to another, finds duplicate copies and converts
-them to other formats.
+EyeCanSee is a viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an
+image editor, written in Rust. It browses them in local folders, on external disks, on SFTP
+and FTP servers and on Android phones connected directly over USB (MTP), with thumbnails and a
+full-screen viewer; it copies and moves them from one device to another, finds duplicate
+files, converts images, videos, 3D models and drawings to other formats, and prints
+images and PDFs.
 
 %prep
 %autosetup
 
 %build
 export CARGO_HOME=%{_builddir}/cargo-home
-# The rpm feature: the system updates this copy, the app does not check (src/update.rs).
-cargo build --release --locked --features rpm
+# The rpm feature: the system updates this copy, the app does not check (src/update.rs). The count
+# feature: only the packages have the count of the copies in use (src/copy_count.rs, #443).
+cargo build --release --locked --features rpm,count
 # Licences and copyright notices of the crates and C libraries linked into the executable.
 tools/third-party-licenses.sh THIRD-PARTY-LICENSES.txt --locked
 

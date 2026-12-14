@@ -32,6 +32,7 @@ pub enum Use {
 /// whole every picture but a JPEG), and the picture shown or its preview, at most a texture.
 /// What comes after the decoding (the editor's copies, the encoding of a new file) is not counted.
 pub fn estimate(bytes: &[u8], size: u64, name: &str, what: Use) -> Estimate {
+    let name = &*crate::inside::real_name(bytes, name);
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         && let Some((decoding, shown_px)) = jpeg(bytes, what)
     {
@@ -303,13 +304,13 @@ impl App {
     /// Over a page (the editor with `edit`, Save as…) whose picture was not read as too large for
     /// the memory, the question: Open anyway reads it again whatever it needs, Cancel closes the
     /// page (`false`). Asked again with the page's number (`number`, #200).
-    pub(crate) fn big_picture_page<T>(&mut self, ctx: &egui::Context, original: &mut Option<Result<T, String>>, (path, number): (&str, u64), edit: bool) -> bool {
+    pub(crate) fn big_picture_page<T>(&mut self, ctx: &egui::Context, original: &mut Option<Result<T, String>>, (path, number, at): (&str, u64, Option<usize>), edit: bool) -> bool {
         let Some(need) = asked(original.as_ref()) else { return true };
         match self.big_picture_ask(ctx, need) {
             Some(true) => {
                 *original = None;
                 if let Some(loader) = &self.loader {
-                    loader.load_original(number, path.to_string(), self.listed(path), edit, true);
+                    loader.load_original(number, path.to_string(), self.listed(path), edit, at, true);
                 }
                 true
             }

@@ -21,6 +21,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `ffmpeg_component_live` (src/component.rs): downloads the real component
 - `occt_component_live` (src/component.rs): downloads the real component
 - `magick_component_unpacked_live` (src/component.rs): downloads the real component
+- `pdf_component_live` (src/component.rs): downloads the real component, and draws with it; EYECANSEE_PDF_ENGINE_FOLDER=<folder of an older engine, pdf-engine-8193-5>: as an update
 - `update_live` (src/update.rs): downloads the real latest release
 - `ffmpeg_matrix_live` (src/audio_convert.rs, src/ffmpeg.rs): needs FFmpeg
 - `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
@@ -98,6 +99,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE
+- `cancelled_in_the_queue_live` (src/print_win.rs): Windows: a print cancelled in the queue of the printer Microsoft Print to PDF, which must be installed (#385)
 - `copy_jobs_live` (src/audio_job.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
@@ -122,6 +124,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `listing_time_live` (src/source/local.rs): a measure: a folder to read again, EYECANSEE_LIST_DIR (on Windows one of the NAS)
 - `layouts_live` (src/cad_layout.rs): a drawing of the private collection: EYECANSEE_LAYOUT
 - `make_ico` (src/decode.rs): rewrites assets/eyecansee.ico: by name, when the SVG changes
+- `matrix_as_ffmpeg_live` (src/video_turn.rs): needs FFmpeg and videos: EYECANSEE_VIDEOS
 - `meta_files_live` (src/batch.rs): files of your own and exiftool: EYECANSEE_META_IN, EYECANSEE_META_OUT
 - `meta_live` (src/meta_write.rs): files of your own and exiftool: EYECANSEE_META
 - `model_export_live` (src/model_export.rs): models of your own: EYECANSEE_MODELS
@@ -139,9 +142,13 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
+- `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
+- `pdf_engine_held_live` (src/pdf_engine/job_tests.rs): Windows: the PDF engine built from pdf-engine/, counting and drawing inside its job object (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, started by a program in no job object (a window of the session, not SSH): the PDF engine where Windows lets it in no job: it works with its own block on other programs, or is not used (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_without_a_console_live` (src/pdf_engine/job_tests.rs): Windows, in the session: the PDF engine starts with no console and no window, and answers as before (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
-- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
+- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_text_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_find_live` (src/pdf_find_view_tests.rs): needs the PDF engine 1.2 and the test files (#425): Ctrl+F through the whole app on long-600p.pdf and a scan, and the times on us-budget-1224p.pdf when there: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `peak_live_191` (src/model_ply.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
@@ -155,6 +162,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `r1_measure_the_frames_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `raw_header` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
 - `raw_issue7_live` (src/decode.rs): RAW files of the private collection: EYECANSEE_RAW
+- `raw_photos_by_content_live` (src/inside/tests.rs): RAW files of the private collection: EYECANSEE_RAW
 - `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
 - `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
@@ -201,6 +209,8 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `boxes_are_in_the_page_as_drawn` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `characters_past_the_basic_plane` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `copy_forbidden_by_the_owner` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `fonts_not_in_the_pdf_are_drawn_the_same_behind_the_fence` (pdf-engine/src/fence_windows_tests.rs): Windows: the system's fonts, and one installed for this user only, behind the fence: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_USER_FONT
+- `places_behind_the_fence` (pdf-engine/src/fence_windows_tests.rs): Windows: where the fence does not reach (exFAT disks, shared folders): EYECANSEE_FENCE_PLACES
 - `pdfium_draws_the_pages` (pdf-engine/src/tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `text_and_search_through_pdfium` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `pdfium_draws_the_layers_chosen` (pdf-engine/src/layers_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR

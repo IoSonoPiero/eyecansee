@@ -271,9 +271,9 @@ pub(crate) fn frame_drawn(ctx: &egui::Context) {
     }
     let Some(path) = crate::settings::config_path(MARK) else { return };
     let alive = STARTED.get_or_init(std::time::Instant::now).elapsed();
-    if take_after_first(&path, ctx.cumulative_frame_nr(), alive) {
+    if let Some(line) = take_after_first(&path, ctx.cumulative_frame_nr(), alive) {
         MARKED.store(false, Ordering::Relaxed);
-        log!("graphics: first frame drawn or {alive:?} alive, mark taken away");
+        log!("{line}");
     } else {
         // Not at every pass with the window hidden, where no frame comes to slow it down.
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
@@ -282,12 +282,15 @@ pub(crate) fn frame_drawn(ctx: &egui::Context) {
 
 /// The mark at `path` taken away once `frames` (completed) is at least one, or the start has
 /// been `alive` for `HIDDEN`; true when done.
-fn take_after_first(path: &Path, frames: u64, alive: std::time::Duration) -> bool {
+fn take_after_first(path: &Path, frames: u64, alive: std::time::Duration) -> Option<String> {
     if frames == 0 && alive < HIDDEN {
-        return false;
+        return None;
     }
-    let _ = std::fs::remove_file(path);
-    true
+    let gone = match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => format!("not taken away: {e}"),
+        _ => "taken away".into(),
+    };
+    Some(format!("graphics: first frame drawn or {alive:?} alive, mark {gone}"))
 }
 
 #[cfg(test)]
@@ -479,8 +482,8 @@ mod tests {
         let path = dir.join(MARK);
         let mut s = Settings { graphics: Graphics::Vulkan, ..Settings::default() };
         apply(&dir, &plan_in(&dir, s.graphics, unasked), &mut s);
-        assert!(!take_after_first(&path, 0, std::time::Duration::from_secs(1)), "not at once");
-        assert!(take_after_first(&path, 0, std::time::Duration::from_secs(30)), "after a while");
+        assert!(take_after_first(&path, 0, std::time::Duration::from_secs(1)).is_none(), "not at once");
+        assert!(take_after_first(&path, 0, std::time::Duration::from_secs(30)).is_some(), "after a while");
         assert!(!path.exists());
         clean(&dir);
     }
@@ -544,15 +547,37 @@ mod tests {
         assert_eq!(plan(true, Graphics::Directx12, DX12, false, true, unasked), p(None, false, false, true));
     }
 
+    /// The log says that the mark is still there, with why: "taken away" was written whatever
+    /// had happened. A folder is not removed as a file, on any system.
+    #[test]
+    fn the_log_tells_a_mark_that_stayed() {
+        let dir = temp("stayed");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(MARK);
+        let alive = std::time::Duration::ZERO;
+        std::fs::write(&path, b"").unwrap();
+        let gone = take_after_first(&path, 1, alive);
+        // Already gone: not a failure.
+        let twice = take_after_first(&path, 1, alive);
+        std::fs::create_dir(&path).unwrap();
+        let why = std::fs::remove_file(&path).unwrap_err();
+        let stayed = take_after_first(&path, 1, alive);
+        clean(&dir);
+        let start = format!("graphics: first frame drawn or {alive:?} alive, mark");
+        assert_eq!(gone, Some(format!("{start} taken away")));
+        assert_eq!(twice, gone);
+        assert_eq!(stayed, Some(format!("{start} not taken away: {why}")));
+    }
+
     #[test]
     fn mark_taken_away_after_first_frame() {
         let dir = temp("frame");
         let path = dir.join(MARK);
         let mut s = Settings { graphics: Graphics::Vulkan, ..Settings::default() };
         apply(&dir, &plan_in(&dir, s.graphics, unasked), &mut s);
-        assert!(!take_after_first(&path, 0, std::time::Duration::ZERO), "not before a frame is drawn");
+        assert!(take_after_first(&path, 0, std::time::Duration::ZERO).is_none(), "not before a frame is drawn");
         assert!(path.exists());
-        assert!(take_after_first(&path, 1, std::time::Duration::ZERO));
+        assert!(take_after_first(&path, 1, std::time::Duration::ZERO).is_some());
         assert!(!path.exists());
         // The next start with Vulkan: no fall back.
         assert_eq!(plan_in(&dir, s.graphics, unasked), p(None, true, false, false));

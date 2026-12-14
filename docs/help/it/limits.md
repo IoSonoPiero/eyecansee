@@ -14,11 +14,15 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - Le foto Ultra HDR vengono mostrate come foto normali, anche su uno schermo che supporta l'HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
 - EyeCanSee non sa salvare file JPEG XL, e salva in HEIC solo tramite FFmpeg (quello del sistema o quello che scarica una volta sola): vedi [Formati supportati](formats.md).
 - Le foto RAW convertite non tengono la maker note, i dati propri del produttore della fotocamera.
-- Su Windows i file JNG con trasparenza non si aprono: li ferma un controllo interno di ImageMagick.
+- Un TIFF con un nome da RAW (per esempio `.nef` o `.dng`) è trattato come un RAW: Salva non lo riscrive, e la rotazione dalla griglia lo salta.
 - I file Sigma X3F (sensori Foveon) non si aprono.
 - I file della Phase One P40+ si aprono a piena risoluzione solo dove ImageMagick sa leggerli (il pacchetto per Fedora); nell'AppImage e nel Flatpak si vede la loro anteprima piccola.
 - I file della Sony DSC-F828 (SRF) si aprono con una forte dominante ciano: la fotocamera ha un sensore a quattro colori.
 - **Copiare un'immagine negli appunti**: in una sessione X11 un'immagine più grande di circa 16 MB (come PNG) non può andare negli appunti, ed EyeCanSee lo dice; salvala con **Salva come…** e apri il file nell'altro programma. Su Wayland e su Windows questo limite non c'è. Su Linux l'immagine resta negli appunti dopo la chiusura di EyeCanSee solo se il desktop se ne tiene una copia (GNOME sì). Su Wayland l'immagine va negli appunti solo mentre la finestra di EyeCanSee è in primo piano. Aspetta **Immagine copiata** nella barra di stato prima di passare all'altro programma: se passi prima, lì incolli quello che c'era già negli appunti, e l'immagine arriva solo quando torni su EyeCanSee, al posto di ciò che hai copiato nel frattempo.
+
+## Video
+
+- **Copia senza audio** e **Converti…** non portano nel file nuovo tutte le tracce del video: che cosa resta fuori è scritto in [Convertire i video](convert-video.md).
 
 ## Navigare
 
@@ -46,6 +50,14 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 
 - **Modelli 3D**: c'è una sola luce e non si riflette nessun ambiente, quindi i metalli sembrano meno lucidi di quanto sono. In Collada, 3DS, 3MF, VRML e X3D si usano solo il colore di base e la sua immagine. I file glTF 1.0 e VRML 1.0 non si aprono. Le animazioni non vengono riprodotte: i modelli si vedono nella posa di riposo. I testi in VRML e X3D usano un carattere del sistema. Un modello compresso (3MF, AMF e Collada zippati, `.wrz`, `.x3dz`, glTF compresso) che si espande a più di 100 volte la sua dimensione (oltre i primi 16 MB), o in tutto a più di 2 GB, non si apre: i modelli veri si comprimono da 5 a 10 volte. Non si apre nemmeno un modello che ripete le stesse parti così tante volte che leggerlo richiederebbe troppo tempo, ed EyeCanSee lo dice.
 - I **disegni CAD** si vedono dall'alto: i solidi 3D non vengono disegnati, le finestre mostrano il modello dall'alto e tagliato al loro rettangolo, i tratteggi troppo fitti per vederli appaiono come un riempimento chiaro, un tipo di linea troppo fine per l'ingrandimento attuale viene disegnato continuo, i testi di cui non si trova il carattere SHX usano un carattere del sistema, e un'immagine collegata al disegno il cui file non è accanto al disegno appare come un riquadro con una croce.
+
+## Documenti PDF
+
+- I documenti PDF si possono solo guardare e stampare: per ora non si modificano, non si ruotano e non si salvano in un altro formato.
+- I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
+- Nei PDF fatti solo di scansioni non c'è testo da selezionare o cercare.
+- I file PDF più grandi di 1 GB non si aprono.
+- I livelli di un PDF con password non si possono cambiare: si vede con quelli accesi di partenza.
 
 ## Windows
 

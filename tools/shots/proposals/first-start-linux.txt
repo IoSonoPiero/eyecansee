@@ -1,0 +1,16 @@
+# The first-start window on Linux (#396, Piero 12/12): the add-ons with nothing ticked and with the
+# PDF engine ticked, the default app with the box off and on. Not pictures of the guide: taken with
+# EYECANSEE_SHOTS_TO set to another folder. The PDF engine is the last card, under the others.
+desktop-file
+1 first-start
+2 key Enter
+3 shot linux-1-add-ons 310 140 580 520
+3.5 move 600 400
+4 wheel -600
+5 click 600 490
+6 shot linux-2-pdf-ticked 310 140 580 520
+6.5 click 812 624
+7.5 shot linux-3-default-app 310 140 580 520
+8 click 600 390
+9 shot linux-4-default-app-on 310 140 580 520
+9.5 end

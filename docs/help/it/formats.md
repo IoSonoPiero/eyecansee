@@ -91,6 +91,16 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 | DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
 | File di stampa HP-GL e HP-GL/2 (anche dentro PCL; penne, spessori, tipi di linea, unità utente, archi, etichette) | plt, hpgl, hpg, hgl | EyeCanSee |
 
+### Documenti PDF
+
+Mostrati con le pagine una sotto l'altra (vedi [Documenti PDF](pdf.md)).
+
+| Formato | Estensioni | Letto con |
+|---|---|---|
+| PDF (anche con password; livelli, testo da selezionare e cercare) | pdf | PDFium, con `hayro` come motore di scorta |
+
+I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una volta sola (6,9 MB su Windows, 6,8 MB su Linux): vedi [Componenti aggiuntivi](components.md).
+
 ## Salvare le immagini
 
 **Salva come…** e **Converti…** scrivono questi formati, con le stesse scelte su Linux e su Windows: tutti i codificatori fanno parte del programma, tranne quello delle HEIC (vedi [Salva come](save-as.md)).

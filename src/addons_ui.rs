@@ -181,7 +181,7 @@ fn texts(ui: &mut egui::Ui, (a, have): (&Addon, &Have), state: &State, i18n: &I1
 }
 
 /// The box to tick: the accent with a white check when ticked.
-fn tick(ui: &egui::Ui, rect: egui::Rect, ticked: bool) {
+pub(crate) fn tick(ui: &egui::Ui, rect: egui::Rect, ticked: bool) {
     let v = ui.visuals();
     if ticked {
         ui.painter().rect_filled(rect, 5, crate::theme::solid(v));
@@ -316,8 +316,7 @@ pub(crate) mod tests {
         if cfg!(all(windows, feature = "magick")) {
             want.push("Formati aggiuntivi 1.0");
         }
-        // The PDF engine, in the test copy only (#396).
-        // "1.0" until the PDF viewer ships, whatever engine it is (Piero, 8/12).
+        // The PDF engine (#396): "1.0" in the first version with the PDFs (Piero, 8/12).
         if cfg!(feature = "pdf") {
             want.push("Motore PDF 1.0");
         }

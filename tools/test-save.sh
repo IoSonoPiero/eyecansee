@@ -18,7 +18,7 @@ out=$(mktemp -d "$HOME/eyecansee-test-save.XXXXXX")
 tmp=$(mktemp -d)
 # Never the real settings and thumbnails.
 export EYECANSEE_SAVE_OUT="$out" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache"
-build=(--profile prova --no-default-features --features heif,magick)
+build=(--profile prova --no-default-features --features heif,magick,pdf,print)
 
 if (($#)); then
     tests=("$@")

@@ -20,6 +20,7 @@ pub fn turned_file(bytes: &[u8], name: &str, turn: Turn) -> Result<(Vec<u8>, boo
 /// As `turned_file`, for a copy (Convert and resize, the editor's copy): with the XMP of the
 /// photo's `sidecar` (#24) joined to the file's own, as in the copies encoded again.
 pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<&[u8]>) -> Result<(Vec<u8>, bool), String> {
+    let name = &*crate::inside::real_name(bytes, name);
     // A JPEG too large to open is not turned either: libjpeg-turbo would ask for its memory.
     if Format::of_file(name) == Some(Format::Jpeg)
         && let Some(h) = crate::decode::header(bytes, name)
@@ -54,6 +55,7 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
 /// more than one picture). A phone photo (Ultra HDR, Motion Photo) by its photo: its gain map,
 /// a sixteenth of it, is not counted. Save over the original and Convert ask the same.
 pub fn turn_decodes(bytes: &[u8], name: &str, turn: Turn) -> bool {
+    let name = &*crate::inside::real_name(bytes, name);
     let jpeg = Format::of_file(name) == Some(Format::Jpeg);
     let whole = jpeg && (can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes));
     !(whole && crate::transform::jpeg_lossless_fits(bytes, turn.after(crate::transform::exif_turn(bytes))))
@@ -63,6 +65,7 @@ pub fn turn_decodes(bytes: &[u8], name: &str, turn: Turn) -> bool {
 /// the turn decodes them (`turn_decodes`) and that is over half of `ram` (`view_memory`, Piero,
 /// 21/11/2026). Of a JPEG only all of it can tell: from its start, nothing yet.
 pub fn turn_too_large(bytes: &[u8], size: u64, name: &str, turn: Turn, ram: u64) -> Option<u64> {
+    let name = &*crate::inside::real_name(bytes, name);
     if Format::of_file(name) == Some(Format::Jpeg) && (bytes.len() as u64) < size || !turn_decodes(bytes, name, turn) {
         return None;
     }
@@ -94,6 +97,7 @@ pub(crate) fn lossless_webp(bytes: &[u8]) -> bool {
 /// format (Convert and resize), not for the file itself, which keeps its sidecar beside it.
 /// `turn`: how `image` was turned from the file (upside down, the Photo Sphere tags go, #188).
 pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Option<&[u8]>, turn: Turn) -> Result<(Vec<u8>, bool), String> {
+    let name = &*crate::inside::real_name(bytes, name);
     // A PSD comes back flattened: "lossy" when there was more than one plain layer.
     if crate::psd::is_psd(name) {
         return Ok((crate::psd::encode(&image, bytes)?, !crate::psd::simple(bytes)));
@@ -113,7 +117,9 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
 /// format must be one EyeCanSee writes, and the file a single picture: not animated (APNG, WebP,
 /// AVIF sequence), not several pages (TIFF), not a JPEG carrying more than the picture (the video
 /// of a Motion Photo after its end, MPF secondary images or depth maps), which would be lost.
+/// The format is the real one, whatever the name says (#440), here and in all of this module.
 pub fn can_turn_in_place(bytes: &[u8], name: &str) -> bool {
+    let name = &*crate::inside::real_name(bytes, name);
     if crate::psd::is_psd(name) {
         return crate::psd::writable();
     }
@@ -273,7 +279,9 @@ pub(crate) mod tests {
         let frame = || image::Frame::new(img.to_rgba8());
         gif::GifEncoder::new(&mut animated_gif).encode_frames([frame(), frame()]).unwrap();
         assert!(!can_turn_in_place(&animated_gif, "a.gif"));
-        assert!(!can_turn_in_place(&jpeg, "a.heic"));
+        // By what it is, not by its name (#440).
+        assert!(!can_turn_in_place(&ftyp(b"heic"), "a.heic") && !can_turn_in_place(&ftyp(b"heic"), "a.jpg"));
+        assert!(can_turn_in_place(&jpeg, "a.heic"));
     }
 
     /// A JPEG named `.jfif` or `.jpe` is saved back as a JPEG: turned without re-encoding, still

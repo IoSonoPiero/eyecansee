@@ -2,8 +2,8 @@
 <component type="desktop-application">
   <id>io.github.IoSonoPiero.EyeCanSee</id>
   <name>EyeCanSee</name>
-  <summary>Viewer, manager and editor for photos, videos, 3D models and CAD drawings</summary>
-  <summary xml:lang="it">Visualizzatore, gestore ed editor di foto, video, modelli 3D e disegni CAD</summary>
+  <summary>Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor</summary>
+  <summary xml:lang="it">Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini</summary>
   <developer id="io.github.iosonopiero">
     <name>Pierluigi Montinaro</name>
   </developer>
@@ -12,8 +12,8 @@
   <launchable type="desktop-id">eyecansee.desktop</launchable>
 
   <description>
-    <p>A viewer, manager and editor for photos, videos, 3D models and CAD drawings: browse them on computers, disks, servers and phones, copy and move them from one device to another, find duplicate copies and convert them to other formats.</p>
-    <p xml:lang="it">Un visualizzatore, gestore ed editor di foto, video, modelli 3D e disegni CAD: sfogliali su computer, dischi, server e telefoni, copiali e spostali da un dispositivo all'altro, trova le copie doppie e convertili in altri formati.</p>
+    <p>A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor: browse them on computers, disks, servers and phones, copy and move them from one device to another, find duplicate files, and convert images, videos, 3D models and drawings to other formats.</p>
+    <p xml:lang="it">Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini: sfogliali su computer, dischi, server e telefoni, copiali e spostali da un dispositivo all'altro, trova i file doppi, e converti immagini, video, modelli 3D e disegni in altri formati.</p>
     <ul>
       <li>Folders on the computer, external disks, USB sticks and SD cards, with cached thumbnails</li>
       <li xml:lang="it">Cartelle del computer, dischi esterni, chiavette USB e schede SD, con le miniature in cache</li>
@@ -25,6 +25,8 @@
       <li xml:lang="it">Video con miniature, riproduzione con l'audio, dettagli e conversione con FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), sulla scheda video quando può</li>
       <li>3D models and CAD drawings in the grid and in the viewer, exported to other formats</li>
       <li xml:lang="it">Modelli 3D e disegni CAD nella griglia e nel visore, esportati in altri formati</li>
+      <li>PDF documents in the grid and in the viewer, with text to copy and search, and printing of images and PDFs</li>
+      <li xml:lang="it">Documenti PDF nella griglia e nel visore, con il testo da copiare e cercare, e stampa di immagini e PDF</li>
       <li>Android phones and cameras opened directly over USB, much faster than through the file manager</li>
       <li xml:lang="it">Telefoni Android e fotocamere aperti direttamente via USB, molto più veloce che dal file manager</li>
       <li>SFTP, FTP and FTPS servers browsed like any folder, saved with password or SSH key</li>
@@ -61,7 +63,10 @@
   <url type="bugtracker">https://github.com/IoSonoPiero/eyecansee/issues</url>
   <url type="vcs-browser">https://github.com/IoSonoPiero/eyecansee</url>
 
-  <content_rating type="oars-1.1"/>
+  <!-- The count of the copies in use, only if the user says yes (src/copy_count.rs, #443). -->
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
   <requires>
     <display_length compare="ge">768</display_length>
   </requires>

@@ -55,7 +55,8 @@ impl App {
 
     /// The lists of the keys of what is open over the screen, while it is open (Piero, 29/11: the
     /// Keys list says what is being done): the address bar while typing in it (its Tab and Esc,
-    /// #380), a job under way in a corner (F6), the guide, the Options, a window that asks.
+    /// #380), a print being prepared while Esc gives it up (#385), a job under way in a corner (F6),
+    /// the guide, the Options, a window that asks.
     pub(crate) fn now_keys(&self, ctx: &egui::Context) -> Vec<&'static str> {
         let typing = ctx.memory(|m| m.has_focus(crate::menu::address_id()));
         // The box of the copies left to a phone has a control too (Close), not a job's.
@@ -66,7 +67,12 @@ impl App {
         let finding = self.pdf_find_open();
         #[cfg(not(feature = "pdf"))]
         let finding = false;
-        let first = [typing.then_some("hint-address"), finding.then_some("hint-pdf-find")];
+        // Not with the guide open, whose Esc it can be (`help_esc`).
+        #[cfg(feature = "print")]
+        let printing = !self.help.open && self.print_to_give_up(ctx).is_some();
+        #[cfg(not(feature = "print"))]
+        let printing = false;
+        let first = [typing.then_some("hint-address"), printing.then_some("hint-print-wait"), finding.then_some("hint-pdf-find")];
         first.into_iter().flatten().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
     }
 

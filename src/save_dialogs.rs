@@ -115,7 +115,7 @@ impl App {
         let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
         // One folder: the reason, if any, is the same for all.
         let refused = paths.first().and_then(|p| loader.no_overwrite(p));
-        let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && (encode::saves_back(p) || crate::video_turn::turned_by(p, op)));
+        let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && self.may_turn(p, op));
         if ok.is_empty() {
             self.batch_turn_none(ctx, (&skipped, &busy), refused, op);
             return;
@@ -132,10 +132,10 @@ impl App {
         let videos = ok.iter().filter(|p| crate::decode::is_video(p)).count();
         let what = saved_what(ok.len(), videos);
         let mut text = format!("{}\n\n{}", self.i18n.t_args("batch-turn-confirm", &[("n", &n), ("what", what)]), self.i18n.t(where_id));
-        if ok.iter().any(|p| matches!(encode::Format::of_file(p), Some(encode::Format::Jpeg | encode::Format::Webp | encode::Format::Avif | encode::Format::Gif))) {
+        if ok.iter().any(|p| matches!(encode::Format::of_file(self.real_name(p)), Some(encode::Format::Jpeg | encode::Format::Webp | encode::Format::Avif | encode::Format::Gif))) {
             text = format!("{text}\n\n{}", self.i18n.t("batch-lossy"));
         }
-        if ok.iter().any(|p| crate::psd::is_psd(p)) {
+        if ok.iter().any(|p| crate::psd::is_psd(self.real_name(p))) {
             text = format!("{text}\n\n{}", self.i18n.t("batch-psd-flatten"));
         }
         // What is skipped among pictures: said only when there are pictures.
@@ -217,7 +217,7 @@ impl App {
                 self.loader.as_ref().is_some_and(|l| l.can_overwrite(&f.path))
                     && self.can_change(&f.path)
                     && !self.saving.contains(&f.path)
-                    && (encode::saves_back(&f.path) || crate::video_turn::turned_by(&f.path, transform::Op::Cw))
+                    && (encode::saves_back(self.real_name(&f.path)) || crate::video_turn::turned_by(&f.path, transform::Op::Cw))
                     && !source::in_trash(&f.path)
             })
     }
@@ -238,7 +238,7 @@ impl App {
             } else {
                 self.viewing
                     .and_then(|i| self.files().get(i))
-                    .filter(|f| !encode::saves_back(&f.path))
+                    .filter(|f| !encode::saves_back(self.real_name(&f.path)))
                     .map(|f| self.i18n.t_args("save-format", &[("name", &md(source::name(&f.path)))]))
             };
             if let Some(text) = text {
@@ -281,7 +281,7 @@ impl App {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
                 // A video: its rotation written when it is saved, nothing prepared (#125).
-                if crate::decode::is_video(&path) {
+                if crate::decode::is_video(&path) && data.is_empty() {
                     loader.replace(vec![path.clone()], turn, how);
                 } else {
                     loader.replace_with(path.clone(), data, how);
@@ -312,7 +312,7 @@ impl App {
         };
         let text = self.i18n.t_args(id, &[("name", &md(source::name(path)))]);
         // A PSD is "lossy" when it had layers, text or effects: it is flattened.
-        let warning = if crate::psd::is_psd(path) { "save-psd-flatten" } else { "save-lossy" };
+        let warning = if crate::psd::is_psd(self.real_name(path)) { "save-psd-flatten" } else { "save-lossy" };
         if lossy { format!("{text}\n\n{}", self.i18n.t(warning)) } else { text }
     }
 

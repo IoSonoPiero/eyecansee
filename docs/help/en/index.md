@@ -21,6 +21,7 @@
 - [3D models](model-3d.md)
 - [Exporting 3D models](model-export.md)
 - [CAD drawings](cad.md)
+- [PDF documents](pdf.md)
 
 ## Editing
 
@@ -43,6 +44,7 @@
 - [Save as](save-as.md)
 - [Converting and resizing images](convert.md)
 - [Converting videos](convert-video.md)
+- [Printing](print.md)
 
 ## Files
 

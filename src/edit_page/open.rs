@@ -20,7 +20,7 @@ use crate::transform::Turn;
 #[derive(Default)]
 pub(crate) struct Animated {
     found: HashSet<String>,
-    /// Place and path (marked when read whole if needed): a file is read once.
+    /// Place and path: a file is read once.
     probed: HashSet<String>,
 }
 
@@ -75,22 +75,22 @@ impl App {
             return;
         }
         if let [path] = self.grid_images(None).as_slice() {
-            self.probe_animated(ctx, path, false);
+            self.probe_animated(ctx, path);
         }
     }
 
     /// Reads the start of `path`, without decoding it, to know whether it is animated or has
     /// several pages (`animated`, through `Msg::Animated`). When the start does not tell, the
-    /// whole file: with `whole`, or on this computer up to `WHOLE_LOCAL`. Once per file.
-    pub(crate) fn probe_animated(&mut self, ctx: &egui::Context, path: &str, whole: bool) {
-        if !anim::may_be(path) || self.animated.contains(path) || !self.animated.probed.insert(format!("{}{}{path}", if whole { "*" } else { "" }, self.base)) {
+    /// whole file, on this computer up to `WHOLE_LOCAL`. Once per file.
+    fn probe_animated(&mut self, ctx: &egui::Context, path: &str) {
+        if !anim::may_be(path) || self.animated.contains(path) || !self.animated.probed.insert(format!("{}{path}", self.base)) {
             return;
         }
         let Some(loader) = &self.loader else { return };
         let store = loader.store();
         // The size from the listing: a file shorter than `HEAD` is read whole at once.
         let size = self.listings.get(&crate::source::parent(path)).and_then(|l| l.as_ref().ok()).and_then(|l| l.files.iter().find(|f| f.path == path)).map(|f| f.size);
-        let whole = whole || (!crate::kept::remote(&store) && size.is_some_and(|s| s <= WHOLE_LOCAL));
+        let whole = !crate::kept::remote(&store) && size.is_some_and(|s| s <= WHOLE_LOCAL);
         let (tx, ctx, path) = (self.tx.clone(), ctx.clone(), path.to_string());
         self.rt.spawn(async move {
             let found = found_animated(&store, &path, size, whole).await;
@@ -112,7 +112,7 @@ impl App {
         // From the viewer: as it is shown there.
         let turn = if self.viewing.is_some() { self.turn } else { Turn::default() };
         let mut w = Window::new(path.clone(), turn, tool);
-        loader.load_original(w.asked, path.clone(), self.listed(&path), true, false);
+        loader.load_original(w.asked, path.clone(), self.listed(&path), true, None, false);
         fonts_aside();
         let store = loader.store();
         w.remote = crate::kept::remote(&store).then_some(if matches!(store, crate::source::Store::Mtp(_)) { "edit-remote-phone" } else { "edit-remote-server" });
@@ -140,6 +140,11 @@ impl App {
 
     pub(crate) fn editor_original(&mut self, ctx: &egui::Context, r: Result<(Arc<Original>, crate::mipmap::Halved, u64), String>) {
         let Some(w) = &mut self.editor else { return };
+        // Sent before its picture (`Msg::RealName`).
+        let real = self.real_names.get(&w.path).filter(|_| !w.new).map_or(w.format, |real| crate::encode::Format::of_file(real));
+        if real != w.format {
+            (w.format, w.transparent) = (real, real != Some(crate::encode::Format::Jpeg));
+        }
         // Opened before it was known: off from now on.
         if r.as_ref().is_err_and(|e| e == super::ANIMATED) {
             self.animated.insert(w.path.clone());
@@ -176,7 +181,7 @@ async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u
     let short = size.is_none_or(|s| s <= HEAD);
     let head = if short { store.read(path).await } else { store.read_range(path, 0, HEAD).await };
     let Ok(head) = head else { return false };
-    let told = if short { None } else { anim::from_head(&head, path) };
+    let told = if short { None } else { anim::from_head(&head, &crate::inside::real_name(&head, path)) };
     let found = match told {
         Some(found) => found,
         None if short || whole => {

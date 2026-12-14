@@ -91,6 +91,16 @@ Seen from above (the model space, and the layouts with **L**) and shown as an im
 | DXF (text and binary, R12 to 2018 and later; line types, weights, hatch patterns, layouts, SHX fonts) | dxf | `acadrust`, `encoding_rs` |
 | HP-GL and HP-GL/2 plot files (also inside PCL; pens, widths, line types, user units, arcs, labels) | plt, hpgl, hpg, hgl | EyeCanSee |
 
+### PDF documents
+
+Shown with their pages one under the other (see [PDF documents](pdf.md)).
+
+| Format | Extensions | Read with |
+|---|---|---|
+| PDF (also with a password; layers, text to select and search) | pdf | PDFium, with `hayro` as the backup engine |
+
+PDF documents need the PDF engine, an add-on downloaded once (6.9 MB on Windows, 6.8 MB on Linux): see [Add-ons](components.md).
+
 ## Saving images
 
 **Save as…** and **Convert…** write these formats, with the same choices on Linux and Windows: all the encoders are part of the program, except HEIC's (see [Save as](save-as.md)).

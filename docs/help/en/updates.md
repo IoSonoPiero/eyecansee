@@ -22,4 +22,10 @@ EyeCanSee can keep itself up to date. How it does so depends on how you installe
 
 ## Turning the check off
 
-Untick **Check for updates at startup** in **Tools > Options… > General**. EyeCanSee then contacts GitHub (or, in the copy from the Microsoft Store, the Store) only when you choose **Check for updates**. Only the request for the latest version is sent, with what any download carries (your IP address, the app's name and version): nothing about your images.
+Untick **Check for updates at startup** in **Tools > Options… > General**. EyeCanSee then looks for a new version only when you choose **Check for updates**. Only the request for the latest version is sent, with what any download carries (your IP address, the app's name and version): nothing about your images.
+
+## Counting the copies in use
+
+If you say yes, EyeCanSee lets its developer know how many copies are in use. When it starts, at most once a day, it reads a small file on GitHub: there is one for each kind of copy (Microsoft Store, installer, zip, AppImage, Flatpak, Fedora package). The developer sees only how many times each file has been read in all. GitHub sees what it sees for any download: your IP address and the app's name and version. Nothing tells your copy from the others, and nothing is sent about your files.
+
+It is off until you turn it on. EyeCanSee asks once, in the first-start window; afterwards you find it in **Tools > Options… > General**, **Count this copy among those in use**. Without a connection nothing happens: no message, and no wait.

@@ -101,20 +101,14 @@ fn folder() -> Option<PathBuf> {
 /// copy under way may never get to drop its guard (on Windows a file still open stays, for the
 /// next start).
 pub(crate) fn remove_left(own: bool) {
-    if let Some(dir) = crate::thumbcache::cache_dir() {
-        remove_left_in(&dir.join("phone-copy"), own);
+    if let Some(line) = crate::thumbcache::cache_dir().and_then(|dir| remove_left_in(&dir.join("phone-copy"), own)) {
+        log!("{line}");
     }
 }
 
-fn remove_left_in(dir: &Path, own: bool) {
+fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     let mine = format!("{}-", owner());
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !own || name.starts_with(&mine) {
-            log!("phone copy left on this computer: {name} removed");
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    crate::temp_file::remove_in(dir, "phone copies left on this computer", |name| !own || name.starts_with(&mine))
 }
 
 /// What the names of this window's files start with: its name among the others, not its process
@@ -360,6 +354,27 @@ mod tests {
         assert_eq!(Staged::new(&dir, (2 << 30, Some((2 << 30) + 100)), "a.mp4").err(), Some(("error-pc-space", "a.mp4".to_string())));
         assert_eq!(files_in(&dir), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The log says how many went and how many did not, with why, as for the old temporary copies:
+    /// "removed" was written before trying. A folder is not removed as a file, on any system.
+    #[test]
+    fn the_log_tells_what_stayed() {
+        let dir = own_dir("said");
+        let nothing = remove_left_in(&dir, false);
+        drop(new_file(&dir).unwrap());
+        let stays = dir.join("1-0123456789abcdef");
+        std::fs::create_dir(&stays).unwrap();
+        let why = std::fs::remove_file(&stays).unwrap_err();
+        let exit = remove_left_in(&dir, true);
+        drop(new_file(&dir).unwrap());
+        let start = remove_left_in(&dir, false);
+        let left = files_in(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(nothing, None);
+        assert_eq!(exit.as_deref(), Some("phone copies left on this computer: 1 removed, 0 not removed"));
+        assert_eq!(start, Some(format!("phone copies left on this computer: 1 removed, 1 not removed; {why}: 1-0123456789abcdef")));
+        assert_eq!(left, 1);
     }
 
     /// Audit 8/12 A.2: in the Flatpak every window has its own numbers for its processes, and two
