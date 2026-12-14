@@ -357,11 +357,11 @@ impl crate::App {
             return;
         }
         self.start_encoding(&mut w, ctx);
-        let (dir, final_name) = self.convert_dest(&w);
+        let dir = w.dest_dir();
         let mut open = page_header(ui, &self.i18n.t("convert-title"));
         let shown = crate::navigation::shown(w.dest_base(&self.base), &dir);
         let (subtitles, format) = (w.subtitles, w.options.format);
-        let press = self.convert_body(ui, &mut w, &final_name, &shown);
+        let press = self.convert_body(ui, &mut w, &shown);
         if self.heic_needs_ffmpeg(Some(format), Some(w.options.format)) {
             w.choose(format);
         }
@@ -376,6 +376,7 @@ impl crate::App {
             open = false;
         }
         if press == Some(Press::Save) {
+            let final_name = self.convert_dest(&w).1;
             self.convert_save(ctx, &mut w, &dir, &final_name);
         }
         self.convert_pick(ctx, &mut w);
@@ -492,7 +493,7 @@ impl crate::App {
 
     /// Everything under the title: the two images, then what each one is, with the options and
     /// the name on the side of the new one, and the button pressed.
-    fn convert_body(&self, ui: &mut egui::Ui, w: &mut Window, final_name: &str, folder: &str) -> Option<Press> {
+    fn convert_body(&self, ui: &mut egui::Ui, w: &mut Window, folder: &str) -> Option<Press> {
         let i18n = &self.i18n;
         let t = |id| i18n.t(id);
         let mut save = None;
@@ -557,7 +558,7 @@ impl crate::App {
                 // The folder and the name belong to the new image, so they sit on its side.
                 ui.add_space(6.0);
                 folder::folder_row(ui, w, i18n, folder);
-                save = name_row(ui, w, i18n, half, final_name);
+                save = name_row(ui, w, i18n, half, |w| self.convert_dest(w).1);
             });
         })
         .response;
@@ -702,8 +703,10 @@ fn name_layout(room: f32, natural: f32, label: f32, buttons: f32, gap: f32) -> N
     }
 }
 
-/// Name of the new file, Save and Cancel (the one clicked); the name it will really get if taken.
-fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_name: &str) -> Option<Press> {
+/// Name of the new file, Save and Cancel (the one clicked); the name it will really get if taken
+/// (`final_name`), asked after the field: of the name as typed in this frame, not of the one of
+/// before, which came in the line for a frame at every letter (SCL, #445).
+fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_name: impl Fn(&Window) -> String) -> Option<Press> {
     let t = |id| i18n.t(id);
     let mut press = None;
     let (label, save, cancel) = (t("convert-name"), t("convert-save"), t("convert-cancel"));
@@ -753,12 +756,13 @@ fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_nam
             ui.horizontal(buttons);
         }
     }
+    let final_name = final_name(w);
     if final_name != crate::batch::typed_name(&w.name, w.options.format) && !w.name.trim().is_empty() {
         // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
         // column: the row above can be wider in a narrow window, and the line went with it.
         ui.scope(|ui| {
             ui.set_max_width(half);
-            ui.add(egui::Label::new(crate::theme::alert(i18n.t_plain("convert-exists", &[("name", final_name)]))).wrap());
+            ui.add(egui::Label::new(crate::theme::alert(i18n.t_plain("convert-exists", &[("name", &final_name)]))).wrap());
         });
     }
     if let Some(e) = &w.error {
@@ -1365,6 +1369,169 @@ mod tests {
         let line = h.painted.iter().find(|(t, _)| t.trim_start().starts_with(head)).unwrap_or_else(|| panic!("no yellow line: {:?}", h.painted));
         assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
+    }
+
+    /// SCL (Piero, 14/12, #445): the name the file will get was worked out before the name field
+    /// was drawn, and compared after it with the name just typed: at every letter the yellow line
+    /// came for one frame, with the name of before ("fffvv.jpg" beside a field that said
+    /// "fffv.jpg", neither in the folder), and a name really taken was said one frame late. Typed
+    /// with the events of the window, every frame looked at: the line is there only for a name
+    /// taken, with the free name beside the one in the field, from the frame of the letter.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn name_taken_said_of_the_name_in_the_field_at_every_frame() {
+        use crate::audit_family_1::own_folder;
+        use eframe::egui::{Event, Key, Modifiers};
+        if own_folder("convert::tests::name_taken_said_of_the_name_in_the_field_at_every_frame") {
+            return;
+        }
+        // Made-up names, for the test.
+        let mut h = save_as_typing("save-as-typing");
+        let text = |s: &str| vec![Event::Text(s.into())];
+        let back = || [true, false].map(|pressed| Event::Key { key: Key::Backspace, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).to_vec();
+        // What reaches the window, the name in the field after it, the name the line says (if any).
+        let steps = [
+            (text("m"), "m", None),
+            (text("a"), "ma", None),
+            (text("d"), "mad", None),
+            (text("e"), "made", None),
+            (text("-"), "made-", None),
+            (text("u"), "made-u", None),
+            (text("p"), "made-up", Some("made-up (2).jpg")),
+            (text("s"), "made-ups", None),
+            (back(), "made-up", Some("made-up (2).jpg")),
+            // As in Piero's picture: a letter deleted, between two names that are not there.
+            (back(), "made-u", None),
+            (back(), "made-", None),
+            (text("up.jpg"), "made-up.jpg", Some("made-up (2).jpg")),
+            (text("x"), "made-up.jpgx", None),
+        ];
+        assert_eq!(line_of_the_name(&h).as_deref(), Some("Tramonto (2).jpg"), "before typing");
+        // Every frame that says something else, all listed: the frame of a letter was the wrong one.
+        let mut wrong = Vec::new();
+        for (n, (events, field, line)) in steps.into_iter().enumerate() {
+            // The frame of the letter, and the ones after it (the page asks for one more itself).
+            for frame in 0..4 {
+                h.frame(if frame == 0 { events.clone() } else { Vec::new() });
+                assert_eq!(h.app.convert.as_ref().unwrap().name, field, "step {n}, frame {frame}: the field");
+                let said = line_of_the_name(&h);
+                if said.as_deref() != line {
+                    wrong.push(format!("step {n}, field {field:?}, frame {frame}: {said:?}, not {line:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "the yellow line:\n{}", wrong.join("\n"));
+    }
+
+    /// The same for another format chosen, which changes the name in the field: no line for one
+    /// frame with the name of the format of before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn name_taken_not_said_for_a_frame_when_the_format_changes() {
+        use crate::audit_family_1::{Harness, own_folder};
+        use eframe::egui::Event;
+        if own_folder("convert::tests::name_taken_not_said_for_a_frame_when_the_format_changes") {
+            return;
+        }
+        let mut h = save_as_typing("save-as-format");
+        h.frame(vec![Event::Text("made-up".into())]);
+        h.frame(Vec::new());
+        assert_eq!(line_of_the_name(&h).as_deref(), Some("made-up (2).jpg"));
+        // A click on `text`, every frame of it looked at: the lines said, one per frame.
+        let click = |h: &mut Harness, text: &str| {
+            let at = h.painted.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text:?} not painted: {:?}", h.painted)).1.center();
+            let button = |pressed| Event::PointerButton { pos: at, button: eframe::egui::PointerButton::Primary, pressed, modifiers: eframe::egui::Modifiers::NONE };
+            [vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)], Vec::new(), Vec::new()].map(|events| {
+                h.frame(events);
+                (h.app.convert.as_ref().unwrap().name.clone(), line_of_the_name(h))
+            })
+        };
+        let jpeg = (String::from("made-up"), Some(String::from("made-up (2).jpg")));
+        assert!(click(&mut h, "JPEG").iter().all(|f| *f == jpeg), "the list of the formats opened");
+        // "made-up.png" is not in the folder: from the frame the name changes, no line.
+        let frames = click(&mut h, "PNG");
+        assert_eq!(frames[4].0, "made-up.png", "PNG not chosen: {frames:?}");
+        for (name, line) in &frames {
+            assert_eq!(*line, (name == "made-up").then(|| "made-up (2).jpg".to_string()), "{frames:?}");
+        }
+    }
+
+    /// Save as… open on "Tramonto.jpg" in a folder that also has "made-up.jpg" (made-up names),
+    /// the picture encoded, the whole name selected in its field: what is typed takes its place.
+    fn save_as_typing(name: &str) -> crate::audit_family_1::Harness {
+        use eframe::egui::{Key, Modifiers};
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["Tramonto.jpg", "made-up.jpg"]));
+        let a = h.app.files().iter().find(|f| f.path.ends_with("Tramonto.jpg")).unwrap().path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy), "the picture encoded");
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let field = h.painted.iter().find(|(t, _)| t == "Tramonto.jpg").expect("the name field").1.center();
+        h.click(field);
+        h.key_with(Key::A, Modifiers::COMMAND);
+        assert!(h.ctx.text_edit_focused(), "the name field has not the keys");
+        h
+    }
+
+    /// The name in the yellow line of the last frame (`convert-exists`), if the line was painted.
+    fn line_of_the_name(h: &crate::audit_family_1::Harness) -> Option<String> {
+        let whole = h.app.i18n.t_plain("convert-exists", &[("name", "NAME-HERE")]);
+        let (head, tail) = whole.split_once("NAME-HERE").unwrap();
+        let mut lines = h.painted.iter().filter_map(|(t, _)| t.trim().strip_prefix(head)?.strip_suffix(tail));
+        let line = lines.next().map(str::to_string);
+        assert!(lines.next().is_none(), "two yellow lines: {:?}", h.painted);
+        line
+    }
+
+    /// SCL (#445): Save writes the name the field shows, also when a letter and the click come
+    /// together. A letter in the frame of the press is in the name, and a name taken gets the free
+    /// one beside it; one in the frame of the release, or of the whole click, is not taken by the
+    /// field (egui: the click takes the keys from it first) and is not in the name. Enter in the
+    /// field saves nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_writes_the_name_the_field_shows() {
+        use eframe::egui::{Event, Key, Modifiers, PointerButton};
+        if crate::audit_family_1::own_folder("convert::tests::save_writes_the_name_the_field_shows") {
+            return;
+        }
+        // The frames of each case, the letter "p" among them, and the file Save must write (none
+        // for Enter): "made-up.jpg" is there from the start.
+        type Frames = fn(Event, [Event; 3]) -> Vec<Vec<Event>>;
+        let cases: [(&str, Frames, Option<&str>); 4] = [
+            ("press", |p, [to, down, up]| vec![vec![to], vec![p, down], vec![up]], Some("made-up (2).jpg")),
+            ("release", |p, [to, down, up]| vec![vec![to], vec![down], vec![p, up]], Some("made-u.jpg")),
+            ("click", |p, [to, down, up]| vec![vec![p, to, down, up]], Some("made-u.jpg")),
+            ("enter", |p, _| vec![vec![p, key(Key::Enter, true), key(Key::Enter, false)]], None),
+        ];
+        fn key(key: Key, pressed: bool) -> Event {
+            Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }
+        }
+        for (case, frames, written) in cases {
+            let name = format!("save-as-letter-{case}");
+            let mut h = save_as_typing(&name);
+            h.frame(vec![Event::Text("made-u".into())]);
+            // The rows under the pictures move when the yellow line goes: found once they are still.
+            for _ in 0..5 {
+                h.frame(Vec::new());
+            }
+            let save = h.app.i18n.t("convert-save");
+            let at = h.painted.iter().find(|(t, _)| *t == save).expect("Save").1.center();
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            for events in frames(Event::Text("p".into()), [Event::PointerMoved(at), button(true), button(false)]) {
+                h.frame(events);
+            }
+            let saving = h.app.convert.as_ref().is_some_and(|w| w.saving);
+            assert_eq!(saving, written.is_some(), "{case}: Save");
+            h.until(|app| app.convert.as_ref().is_none_or(|w| !w.saving), "the file written");
+            let mut names: Vec<String> = std::fs::read_dir(crate::audit_family_1::guard().join(&name)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            let mut wanted = vec!["Tramonto.jpg", "made-up.jpg"];
+            wanted.extend(written);
+            wanted.sort_unstable();
+            assert_eq!(names, wanted, "{case}");
+        }
     }
 
     /// G2 (30/11): in Italian in a window 700 points wide or less, the row of the name went past
