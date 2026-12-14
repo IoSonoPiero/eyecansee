@@ -43,9 +43,12 @@ impl App {
         if dir != self.dir || self.place_of(dir).is_some() {
             return false;
         }
-        let file = self.gone_waiting.file.take().filter(|path| source::parent(path) == dir);
+        let file = self.gone_waiting.file.take().filter(|path| source::listed_in(path) == dir);
+        let missing = r.as_ref().is_ok_and(|l| l.missing);
+        // There, or not read: what the undo said of it is over.
+        self.files_undo.reread.take_if(|undone| !missing && undone.as_str() == dir);
         let gone = r.as_ref().is_ok_and(|l| self.leave_gone(ctx, dir, l));
-        if let Some(path) = file.filter(|_| !gone && !r.as_ref().is_ok_and(|l| l.missing)) {
+        if let Some(path) = file.filter(|_| !gone && (!missing || source::of_trash(dir))) {
             self.tell_removed(ctx, &path);
         }
         gone
@@ -57,14 +60,11 @@ impl App {
     /// that asks, as an address from outside waits for them (`holds_outside`): looked at again every
     /// `watch::LOOK_EVERY`. A trash gone is an empty one.
     fn leave_gone(&mut self, ctx: &egui::Context, dir: &str, l: &Listing) -> bool {
-        let undone = self.files_undo.reread.as_deref() == Some(dir);
         if let Some(disk) = self.disk_unmounted(l) {
             log!("folder {dir:?}: its disk {disk:?} unmounted");
+            self.files_undo.reread = None;
             self.go_home_lost(ctx, &disk);
             return true;
-        }
-        if !l.missing {
-            self.files_undo.reread.take_if(|_| undone);
         }
         let Some(above) = l.above.as_deref().filter(|_| !source::of_trash(dir) && !self.folder_held()) else { return false };
         // A device still among those shown, its mount point gone: `on_devices` says it.
@@ -80,9 +80,7 @@ impl App {
         let first = dir[above.len()..].find('/').map_or(dir.len(), |i| above.len() + i + 1);
         self.remove_item(&dir[..first], false);
         self.gone_waiting.left = self.listing_pending.contains(dir).then(|| dir.to_string());
-        if undone {
-            self.files_undo.reread = None;
-        } else {
+        if self.files_undo.reread.take_if(|undone| undone.as_str() == dir).is_none() {
             self.status_note = Some(self.i18n.t_plain("status-folder-gone", &[("name", source::name(dir)), ("parent", &parent)]));
             self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         }
@@ -468,6 +466,41 @@ mod tests {
         frames(&mut h, 40);
         assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
         assert!(h.app.error.is_none() && matches!(h.app.listings.get(&here), Some(Ok(_))), "{:?}", h.app.error);
+    }
+
+    /// Android's trashed files are in the folder above, but listed in its trash: one read there and
+    /// found gone is told as any other.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_trashed_file_found_gone_is_told_in_the_trash() {
+        if own_folder("folder_gone::tests::a_trashed_file_found_gone_is_told_in_the_trash") {
+            return;
+        }
+        // A made-up name, as Android writes them.
+        let (mut h, dir) = on("card", &[]);
+        std::fs::copy(folder("made", &["a.png"]).join("a.png"), dir.join(".trashed-1-a.png")).unwrap();
+        // The trash folder itself was never made, as on a card only a phone wrote to.
+        h.app.set_dir(format!("{}{}/", dir_of(&dir), crate::source::TRASH_DIR));
+        h.until(|a| a.listing_pending.is_empty() && a.files().len() == 1, "the trash listed");
+        let path = h.app.files()[0].path.clone();
+        std::fs::remove_file(dir.join(".trashed-1-a.png")).unwrap();
+        crate::source::mark_gone(path);
+        h.until(|a| a.notice.is_some() && a.files().is_empty(), "the window about the file");
+    }
+
+    /// An undo's reading that gives an error ends what the undo says: the folder gone later is told.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_undo_read_with_an_error_does_not_hush_the_next_time() {
+        if own_folder("folder_gone::tests::an_undo_read_with_an_error_does_not_hush_the_next_time") {
+            return;
+        }
+        let (mut h, dir) = on("top/undone", &["a.png"]);
+        let (ctx, here) = (h.ctx.clone(), h.app.dir.clone());
+        h.app.files_undo.reread = Some(here.clone());
+        assert!(!h.app.folder_gone(&ctx, &here, &Err(("error-source", "made up".into()))));
+        std::fs::remove_dir_all(&dir).unwrap();
+        went_up(&mut h, "undone", dir.parent().unwrap());
     }
 
     /// Deleted and made again at once (a checkout): still open, and what comes into the new folder
