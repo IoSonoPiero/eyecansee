@@ -31,7 +31,7 @@ The app itself sends no data about you or about how you use it.
 
 The app and the website are made by Pierluigi Montinaro, who is responsible for the data described here. The visits are counted on the basis of the developer's legitimate interest in knowing how the website and the Flatpak page are used.
 
-You can ask what is kept about you and ask for it to be deleted. The visit counts hold no name, no IP address and no cookie, so in most cases they cannot be linked to one person. You can also lodge a complaint with the Italian data protection authority (Garante per la protezione dei dati personali, https://www.garanteprivacy.it).
+You can ask what is kept about you, ask for it to be corrected or deleted, ask for its use to be limited, and object to its use. The visit counts hold no name, no IP address and no cookie, so in most cases they cannot be linked to one person. You can also lodge a complaint with the Italian data protection authority (Garante per la protezione dei dati personali, https://www.garanteprivacy.it).
 
 ## Contact
 
