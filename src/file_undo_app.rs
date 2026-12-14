@@ -27,6 +27,9 @@ pub(crate) struct Files {
     /// The last paste, ended, whose undo is still being made (`file_undo::seal`, after the end:
     /// audit 6/12, F.4): Undo waits for it, never undoing the paste before.
     sealing: Option<Arc<crate::transfer::Progress>>,
+    /// The open folder, read again after an undo that may have taken it away: gone, the bar keeps
+    /// what it says of the undo (`folder_gone`).
+    pub(crate) reread: Option<String>,
 }
 
 struct Running {
@@ -226,6 +229,7 @@ impl App {
             }
             self.listings.retain(|k, _| !k.starts_with(&dir) || *k == open);
             if open.starts_with(&dir) {
+                self.files_undo.reread = Some(open.clone());
                 self.relist(open.clone());
             }
         }

@@ -17,7 +17,7 @@ mod paths;
 mod share_server;
 mod store;
 pub use listing::{File, Listing, natural};
-pub(crate) use local::{local_path, set_modified};
+pub(crate) use local::{gone, local_path, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
 pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, typed_name_fits, windows_folder, windows_name, windows_temp_copy};
 
@@ -55,7 +55,7 @@ pub type Chunks = tokio::sync::mpsc::Sender<std::io::Result<Bytes>>;
 /// Size of the chunks read from disks and servers.
 const CHUNK: u64 = 1 << 20;
 
-pub use crate::trash::{android_trashed, aside_name, free_name, free_name_by, in_trash, is_taken, is_trash, leftover, listed_in, restore_place, same_name, save_names, saved_image, shown, taken_as, trash_of, Conflict, Deletion, SAVING, TRASH_DIR};
+pub use crate::trash::{android_trashed, aside_name, free_name, free_name_by, in_trash, is_taken, is_trash, leftover, listed_in, of_trash, restore_place, same_name, save_names, saved_image, shown, taken_as, trash_of, Conflict, Deletion, SAVING, TRASH_DIR};
 
 #[cfg(test)]
 thread_local! {

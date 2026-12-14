@@ -182,6 +182,11 @@ pub fn is_trash(path: &str) -> bool {
     path.ends_with('/') && name(path) == TRASH_DIR
 }
 
+/// Is the folder `dir` the trash folder of some folder, or anywhere inside one?
+pub fn of_trash(dir: &str) -> bool {
+    dir.split('/').any(|n| n == TRASH_DIR)
+}
+
 /// Is this item inside a trash folder? Android's trashed files count too.
 pub fn in_trash(path: &str) -> bool {
     is_trash(&parent(path)) || android_trashed(name(path)).is_some()

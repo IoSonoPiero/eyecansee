@@ -132,12 +132,49 @@ fn missing(e: &std::io::Error, windows: bool) -> bool {
     matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) && !crate::fault::unreached(windows, &e.to_string())
 }
 
+/// Whether the folder `dir` is there; `None` when the disk does not say (not allowed, an error).
+fn there(op: &Operator, dir: &str) -> Option<bool> {
+    match std::fs::metadata(local_path(op, dir)) {
+        Ok(m) => Some(m.is_dir()),
+        Err(e) => missing(&e, cfg!(windows)).then_some(false),
+    }
+}
+
+/// The first folder above `dir`, which is missing, still there. `None`: not even the root (a disk
+/// of Windows unplugged), the disk does not say, or `dir` is on a share of the network or under a
+/// gvfs mount, which are not asked (`place_watch` has their rule).
+fn above(op: &Operator, dir: &str) -> Option<String> {
+    if op.info().scheme() != "fs" || fs_gvfs(op, dir) || crate::devices::on_network(&local_path(op, dir)) {
+        return None;
+    }
+    let mut dir = dir.to_string();
+    while !dir.is_empty() {
+        dir = super::parent(&dir);
+        if there(op, &dir)? {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+/// Whether the folder `dir` of a disk of this computer is gone, asked of the disk now, away from
+/// the window (`App::look_for`).
+pub(crate) async fn gone(store: &super::Store, dir: &str) -> bool {
+    let super::Store::Dal(op) = store else { return false };
+    let (op, dir) = (op.clone(), dir.to_string());
+    tokio::task::spawn_blocking(move || there(&op, &dir) == Some(false)).await.unwrap_or(false)
+}
+
 /// Subfolders (without hidden ones) and images of `dir`, sorted by name.
 pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     if op.info().scheme() == "fs" {
         super::share_server::note(&local_path(op, dir));
     }
-    let Some(items) = local_entries(op, dir).await? else { return Ok(Listing { missing: true, ..Default::default() }) };
+    let Some(items) = local_entries(op, dir).await? else {
+        let (op, dir) = (op.clone(), dir.to_string());
+        let above = tokio::task::spawn_blocking(move || above(&op, &dir)).await.ok().flatten();
+        return Ok(Listing { missing: true, above, ..Default::default() });
+    };
     let mut listing = Listing::default();
     for (path, name, is_dir, size, modified, hidden) in items {
         let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
@@ -272,6 +309,42 @@ mod tests {
         assert!(!super::fails_listing(&Error::from(ErrorKind::TimedOut), || false), "on this computer");
         assert!(!super::fails_listing(&Error::from(ErrorKind::NotFound), || panic!("asked")), "gone meanwhile");
         assert!(!super::fails_listing(&Error::from(ErrorKind::PermissionDenied), || panic!("asked")), "not allowed");
+    }
+
+    /// A folder gone (14/12): the listing says the first folder above still there, up to the root of
+    /// the place; one there, or a file in its place, is told too. Made-up names, in a folder of
+    /// this test.
+    #[test]
+    fn the_first_folder_above_one_gone() {
+        let top = std::env::temp_dir().join(format!("eyecansee-above-{}", std::process::id()));
+        std::fs::create_dir_all(top.join("one/two/three")).unwrap();
+        let op = Operator::new(services::Fs::default().root(&top.to_string_lossy())).unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+        let found = |dir: &str| {
+            let l = rt.block_on(super::list(&op, dir)).unwrap();
+            (l.missing, l.above)
+        };
+        let gone = |dir: &str| rt.block_on(super::gone(&Store::Dal(op.clone()), dir));
+        assert_eq!((found("one/two/three/"), gone("one/two/three/")), ((false, None), false));
+        std::fs::remove_dir_all(top.join("one/two")).unwrap();
+        assert_eq!((found("one/two/three/"), gone("one/two/three/")), ((true, Some("one/".into())), true));
+        std::fs::remove_dir(top.join("one")).unwrap();
+        std::fs::write(top.join("one"), "a file with the folder's name").unwrap();
+        assert_eq!((found("one/two/three/"), gone("one/")), ((true, Some(String::new())), true));
+        // The root itself gone: none (a disk of Windows unplugged).
+        std::fs::remove_dir_all(&top).unwrap();
+        assert_eq!(found("one/"), (true, None));
+    }
+
+    /// Windows' "not found" for a folder (2) and for one under a folder gone (3): missing; a folder
+    /// not allowed, or still being deleted there (5): not.
+    #[test]
+    fn a_folder_not_allowed_is_not_missing() {
+        use std::io::{Error, ErrorKind};
+        for code in [2, 3] {
+            assert!(super::missing(&Error::new(ErrorKind::NotFound, format!("(os error {code})")), true));
+        }
+        assert!(!super::missing(&Error::new(ErrorKind::PermissionDenied, "(os error 5)"), true));
     }
 
     /// P92 (Piero, 10/12): a link of a folder of this computer to a share of the network is not

@@ -37,6 +37,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `chapters_live` (src/mpv_player.rs): needs libmpv, and FFmpeg or EYECANSEE_CHAPTERS
 - `text_live` (src/model_text.rs): needs the system's fonts
 - `a_start_in_another_pid_namespace_hands_over` (src/single.rs): needs unshare and user namespaces open to users: cargo test a_start_in_another_pid_namespace -- --ignored
+- `a_disk_unmounted_goes_home_live` (src/folder_gone.rs): needs unshare and user namespaces open to users: cargo test --no-run, then unshare --user --map-root-user --mount <the test program> --ignored --exact folder_gone::tests::a_disk_unmounted_goes_home_live
 - `a_million_pages_in_less_than_a_frame` (src/pdf_column/tests.rs): a time, with the feature pdf: cargo test --release --features heif,magick,pdf a_million_pages -- --ignored --nocapture
 
 ## Every release, with the test phone or the test server

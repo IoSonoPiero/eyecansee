@@ -1,0 +1,538 @@
+//! The open folder of a disk of this computer deleted, renamed or moved by another program: the
+//! first folder above still there opens, and the bar says so (Piero, 14/12). Found by a reading of
+//! the folder, the one after a change on disk (`watch::reread_changed`) or F5's. Until 0.78.0 the
+//! folder was read as empty and stayed open. Phones, servers and shares of the network have the
+//! rule of `place_watch`; a disk unplugged or unmounted opens the home folder, as `App::on_devices`.
+
+use eframe::egui;
+
+use crate::App;
+use crate::source::{self, Error, Listing};
+
+/// The disk whose folder `dir` (absolute) is gone with its mount point, where the desktop mounts
+/// disks (`above` is the first folder still there, as `Listing::above`): `/run/media/me/Disk/`.
+fn desktop_mount(above: &str, dir: &str) -> Option<String> {
+    let names: Vec<&str> = above.split('/').filter(|n| !n.is_empty()).collect();
+    let name = dir.get(above.len()..)?.split('/').next()?;
+    (!cfg!(windows) && matches!(names[..], ["media", _] | ["run", "media", _])).then(|| name.to_string())
+}
+
+impl App {
+    /// The listing `r` of `dir` came: `true` when it is the open folder, gone, and another one is
+    /// opened in its place: the first one above still there, or the home folder if its disk was
+    /// unmounted. Not while EyeCanSee itself deletes or moves something, whose end says what
+    /// becomes of the folder, nor under the editor or a window that asks, as an address from
+    /// outside waits for them (`holds_outside`): looked at again every `watch::LOOK_EVERY`. A
+    /// trash gone is an empty one.
+    pub(crate) fn folder_gone(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, Error>) -> bool {
+        let Ok(l) = r else { return false };
+        if dir != self.dir || self.place_of(dir).is_some() {
+            return false;
+        }
+        let undone = self.files_undo.reread.as_deref() == Some(dir);
+        if let Some(disk) = self.disk_unmounted(l) {
+            log!("folder {dir:?}: its disk {disk:?} unmounted");
+            self.go_home_lost(ctx, &disk);
+            return true;
+        }
+        if !l.missing {
+            self.files_undo.reread.take_if(|_| undone);
+        }
+        let Some(above) = l.above.as_deref().filter(|_| !source::of_trash(dir) && !self.folder_held()) else { return false };
+        // A device still among those shown, its mount point gone: `on_devices` says it.
+        if self.disk_of(dir).is_some_and(|d| !above.starts_with(d.trim_start_matches('/'))) {
+            return false;
+        }
+        log!("folder {dir:?} gone: {above:?} opened");
+        let parent = match source::name(above) {
+            "" => self.display(above),
+            name => name.to_string(),
+        };
+        // The highest folder gone leaves the listings, with all it held, as one deleted here.
+        let first = dir[above.len()..].find('/').map_or(dir.len(), |i| above.len() + i + 1);
+        self.remove_item(&dir[..first], false);
+        if undone {
+            self.files_undo.reread = None;
+        } else {
+            self.status_note = Some(self.i18n.t_plain("status-folder-gone", &[("name", source::name(dir)), ("parent", &parent)]));
+            self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        }
+        true
+    }
+
+    /// The disk of the open folder, whose listing `l` came, if it was unmounted: by the name shown
+    /// among the devices, or that of its mount point (an internal disk, a disk image), which may
+    /// still be there, empty.
+    fn disk_unmounted(&self, l: &Listing) -> Option<String> {
+        let shown = self.display(&self.dir);
+        let was = self.watched.as_ref().and_then(|w| w.mount.as_deref()).filter(|was| crate::devices::mount_of(&shown).is_some_and(|now| now.len() < was.len()));
+        let name = was.map(|was| source::name(was).to_string()).or_else(|| desktop_mount(l.above.as_deref()?, &self.dir))?;
+        Some(crate::devices::unplugged_name(&self.devices, &[], &self.base, &shown).unwrap_or(name))
+    }
+
+    /// Whether the open folder stays as it is for now, though gone (`folder_gone`).
+    fn folder_held(&self) -> bool {
+        let moving = self.transfer.as_ref().is_some_and(|(_, cut, ..)| *cut);
+        !self.keys_free() || self.opening() || self.deleting.left > 0 || self.restore_busy || moving || self.undoing_files()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::App;
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::devices::Device;
+    use crate::i18n::I18n;
+    use crate::loader::Msg;
+    use crate::source::{Deletion, Listing};
+
+    /// The app in English on the folder `at` of this run, made with the small images `names`
+    /// (made-up folders and files, only in the folder of this run), listed, the first devices told.
+    fn on(at: &str, names: &[&str]) -> (Harness, std::path::PathBuf) {
+        let dir = folder(at, names);
+        let mut h = Harness::start(&format!("{}/", dir.display()));
+        h.app.i18n = I18n::new("en");
+        h.until(|a| a.listing_pending.is_empty() && matches!(a.listings.get(&a.dir), Some(Ok(l)) if l.files.len() == names.len()), "listed");
+        frames(&mut h, 20);
+        (h, dir)
+    }
+
+    /// `n` frames, 20 ms each: what comes by itself meanwhile.
+    fn frames(h: &mut Harness, n: usize) {
+        for _ in 0..n {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Nothing tells that the folder is gone: only F5.
+    fn untold(h: &mut Harness) {
+        h.app.watcher = None;
+        h.app.watched = None;
+    }
+
+    /// `path` as the app writes a folder of the place open.
+    fn dir_of(path: &Path) -> String {
+        format!("{}/", path.to_string_lossy().trim_start_matches('/'))
+    }
+
+    /// The folder `above` opens, listed, and the bar says that `name` is gone, word for word.
+    fn went_up(h: &mut Harness, name: &str, above: &Path) {
+        let up = dir_of(above);
+        h.until(|a| a.dir == up && a.listing_pending.is_empty() && a.listings.contains_key(&up), "the folder above open");
+        let parent = above.file_name().unwrap().to_string_lossy();
+        assert_eq!(h.app.status_note.as_deref(), Some(format!("The folder {name} no longer exists: {parent} is open now.").as_str()));
+        assert!(h.app.note_until.is_some() && h.app.error.is_none() && h.app.notice.is_none(), "said for a while, in the bar only");
+        assert!(!h.app.listings.keys().any(|k| k.starts_with(&format!("{up}{name}/"))), "its listing kept");
+    }
+
+    /// The case seen by Piero (14/12): an empty folder open, deleted from a terminal.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_empty_folder_deleted_outside_is_left() {
+        if own_folder("folder_gone::tests::an_empty_folder_deleted_outside_is_left") {
+            return;
+        }
+        let (mut h, dir) = on("top/empty", &[]);
+        std::fs::remove_dir(&dir).unwrap();
+        went_up(&mut h, "empty", dir.parent().unwrap());
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_empty_folder_deleted_outside_is_left_with_f5() {
+        if own_folder("folder_gone::tests::an_empty_folder_deleted_outside_is_left_with_f5") {
+            return;
+        }
+        let (mut h, dir) = on("top/empty-f5", &[]);
+        untold(&mut h);
+        std::fs::remove_dir(&dir).unwrap();
+        h.app.refresh();
+        went_up(&mut h, "empty-f5", dir.parent().unwrap());
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_with_files_deleted_outside_is_left() {
+        if own_folder("folder_gone::tests::a_folder_with_files_deleted_outside_is_left") {
+            return;
+        }
+        let (mut h, dir) = on("top/full", &["a.png", "b.png"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        went_up(&mut h, "full", dir.parent().unwrap());
+        let (mut h, dir) = on("top/full-f5", &["a.png", "b.png"]);
+        untold(&mut h);
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.app.refresh();
+        went_up(&mut h, "full-f5", dir.parent().unwrap());
+    }
+
+    /// Folders above deleted with it: the first one still there opens, the name said is that of
+    /// the folder that was open.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_first_folder_above_still_there_opens() {
+        if own_folder("folder_gone::tests::the_first_folder_above_still_there_opens") {
+            return;
+        }
+        let (mut h, dir) = on("top/one/two/three", &["a.png"]);
+        untold(&mut h);
+        let top = dir.ancestors().nth(3).unwrap().to_path_buf();
+        std::fs::remove_dir_all(top.join("one")).unwrap();
+        h.app.refresh();
+        went_up(&mut h, "three", &top);
+    }
+
+    /// Renamed or moved, it is not there any more either. A folder above it renamed (or put in the
+    /// trash by the file manager) sends the folder open no event: found all the same.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_renamed_outside_is_left() {
+        if own_folder("folder_gone::tests::a_folder_renamed_outside_is_left") {
+            return;
+        }
+        let (mut h, dir) = on("top/old", &["a.png"]);
+        std::fs::rename(&dir, dir.with_file_name("new")).unwrap();
+        went_up(&mut h, "old", dir.parent().unwrap());
+        let (mut h, dir) = on("top/above/inside", &["a.png"]);
+        let above = dir.parent().unwrap();
+        std::fs::rename(above, above.with_file_name("elsewhere")).unwrap();
+        went_up(&mut h, "inside", above.parent().unwrap());
+    }
+
+    /// The viewer on one of its files closes, as with a file gone.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_viewer_closes_with_its_folder() {
+        if own_folder("folder_gone::tests::the_viewer_closes_with_its_folder") {
+            return;
+        }
+        for f5 in [false, true] {
+            let (mut h, dir) = on("top/viewed", &["a.png", "b.png"]);
+            h.app.activate(1);
+            h.until(|a| a.zoom_of == Some(1), "b.png shown");
+            if f5 {
+                untold(&mut h);
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+            if f5 {
+                h.app.refresh();
+            }
+            went_up(&mut h, "viewed", dir.parent().unwrap());
+            assert!(h.app.viewing.is_none() && !h.app.turn_unsaved(), "the viewer still open");
+        }
+    }
+
+    /// The editor keeps its page, and the folder does not change under it; once it is closed, the
+    /// folder above opens.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_editor_stays_open_then_the_folder_above_opens() {
+        if own_folder("folder_gone::tests::the_editor_stays_open_then_the_folder_above_opens") {
+            return;
+        }
+        let (mut h, dir) = on("top/edited", &["a.png"]);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_editor(Some(a), crate::edit_page::Tool::Select);
+        h.until(|app| app.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the image in the editor");
+        let here = h.app.dir.clone();
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the folder found gone");
+        frames(&mut h, 30);
+        assert!(h.app.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor closed, its changes lost");
+        assert!(h.app.dir == here && h.app.status_note.is_none(), "the folder changed under the editor");
+        h.app.editor = None;
+        went_up(&mut h, "edited", dir.parent().unwrap());
+    }
+
+    /// `h`, its folder changed by EyeCanSee itself: `to` is open, and nothing says it is gone.
+    fn not_told(h: &mut Harness, to: &str) {
+        h.until(|a| a.dir == to && a.listing_pending.is_empty(), "the folder open after");
+        frames(h, 40);
+        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (to, None));
+        assert!(h.app.error.is_none() && h.app.notice.is_none(), "{:?}", h.app.error);
+    }
+
+    fn missing(a: &App) -> Msg {
+        Msg::Listed(a.base.clone(), a.dir.clone(), Ok(Listing { missing: true, ..Default::default() }))
+    }
+
+    /// Deleted, renamed or moved by EyeCanSee itself: as before, without a word, also when the
+    /// watcher's reading finds the folder gone before the end of the operation comes.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn what_eyecansee_does_itself_is_not_told() {
+        if own_folder("folder_gone::tests::what_eyecansee_does_itself_is_not_told") {
+            return;
+        }
+        let (mut h, dir) = on("own/deleted", &["a.png"]);
+        let (here, up) = (h.app.dir.clone(), dir_of(dir.parent().unwrap()));
+        h.app.start_delete(vec![here], Deletion::Permanent);
+        not_told(&mut h, &up);
+
+        // The folder goes first of many items: the end of the deletion still to come.
+        let (mut h, dir) = on("own/deleting", &["a.png"]);
+        let here = h.app.dir.clone();
+        h.app.deleting.left = 1;
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.app.tx.send(missing(&h.app)).unwrap();
+        frames(&mut h, 40);
+        assert!(h.app.dir == here && h.app.status_note.is_none(), "told during our own deletion");
+        h.app.tx.send(Msg::Deleted(here, Deletion::Permanent, Ok(()))).unwrap();
+        not_told(&mut h, &up);
+
+        let (mut h, _) = on("own/named", &["a.png"]);
+        let here = h.app.dir.clone();
+        h.app.loader.as_ref().unwrap().rename(here, "renamed".into());
+        not_told(&mut h, &format!("{up}renamed/"));
+
+        // Moved: the same with a long move under way.
+        folder("own/dest", &[]);
+        let (mut h, dir) = on("own/moved", &["a.png"]);
+        let here = h.app.dir.clone();
+        let p = std::sync::Arc::new(crate::transfer::Progress::default());
+        h.app.transfer = Some((p, true, h.app.base.clone(), format!("{up}dest/")));
+        std::fs::rename(&dir, dir.with_file_name("dest").join("moved")).unwrap();
+        frames(&mut h, 40);
+        assert!(h.app.dir == here && h.app.status_note.is_none(), "told during our own move");
+        h.app.tx.send(Msg::Pasted(vec![here], Ok(()))).unwrap();
+        h.until(|a| a.dir == up, "the folder above");
+        frames(&mut h, 40);
+        assert_eq!(h.app.status_note, None);
+    }
+
+    /// Ctrl+Z of a copy, in the folder copied: it goes to the trash, the folder above opens, and
+    /// the bar says what the undo did, not that the folder is gone.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_undo_of_the_folder_open_says_only_the_undo() {
+        if own_folder("folder_gone::tests::the_undo_of_the_folder_open_says_only_the_undo") {
+            return;
+        }
+        folder("undo/copied", &["b.png"]);
+        folder("undo/dest", &[]);
+        let (mut h, _) = on("undo", &[]);
+        let up = h.app.dir.clone();
+        let op = h.app.loader.as_ref().unwrap().store();
+        h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{up}copied/")], cut: false, text: String::new() });
+        h.app.paste(Some(format!("{up}dest/")));
+        h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && !matches!(a.files_undo.last, crate::file_undo::Last::Nothing), "the copy done");
+        h.app.set_dir(format!("{up}dest/copied/"));
+        h.until(|a| a.listing_pending.is_empty() && a.files().len() == 1, "the copy open");
+        let ctx = h.ctx.clone();
+        h.app.undo_files(&ctx);
+        h.until(|a| !a.undoing_files() && a.status_note.is_some(), "the undo done");
+        let said = h.app.status_note.clone();
+        let dest = format!("{up}dest/");
+        h.until(|a| a.dir == dest && a.listing_pending.is_empty(), "the folder above open");
+        frames(&mut h, 40);
+        assert_eq!((&h.app.dir, &h.app.status_note), (&dest, &said));
+    }
+
+    /// A folder that cannot be read is there: as before, its error in the grid.
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_not_readable_is_not_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        if own_folder("folder_gone::tests::a_folder_not_readable_is_not_gone") {
+            return;
+        }
+        let (mut h, dir) = on("top/closed", &["a.png"]);
+        let here = h.app.dir.clone();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // As root it is read all the same: nothing to try.
+        let root = std::fs::read_dir(&dir).is_ok();
+        h.app.refresh();
+        h.until(|a| a.listing_pending.is_empty(), "read again");
+        frames(&mut h, 120);
+        let failed = matches!(h.app.listings.get(&here), Some(Err(_)));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(h.app.dir == here && h.app.status_note.is_none(), "a folder not readable taken for gone");
+        assert!(failed || root, "no error said");
+    }
+
+    /// A stick unplugged with one of its folders open: never the system's folder it was mounted
+    /// in, and one message, that of the places out of reach, with the home folder.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_stick_unplugged_goes_home_as_before() {
+        if own_folder("folder_gone::tests::a_stick_unplugged_goes_home_as_before") {
+            return;
+        }
+        let (mut h, dir) = on("mounts/MADE-UP-STICK/photos", &["a.png"]);
+        let (here, stick) = (h.app.dir.clone(), dir.parent().unwrap().to_path_buf());
+        let without = h.app.devices.clone();
+        h.app.devices.push(Device { name: "Made-up stick".into(), path: format!("{}/", stick.display()), phone: false, serial: None, block: None, internal: false });
+        std::fs::remove_dir_all(&stick).unwrap();
+        h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the folder found gone");
+        frames(&mut h, 40);
+        assert!(h.app.dir == here && h.app.status_note.is_none(), "{:?} open, {:?}", h.app.dir, h.app.status_note);
+        h.app.tx.send(Msg::Devices(without)).unwrap();
+        h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
+        assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "Made-up stick")])));
+        assert_eq!(h.app.status_note, None, "two messages");
+    }
+
+    /// The folder of a share, gone or the share out of reach: the rule of the places
+    /// (`place_watch`), also with F5.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_of_a_share_stays_with_its_own_rule() {
+        if own_folder("folder_gone::tests::a_folder_of_a_share_stays_with_its_own_rule") {
+            return;
+        }
+        crate::watch::AS_NETWORK.set(true);
+        let (mut h, dir) = on("nas/photos", &["a.png"]);
+        let here = h.app.dir.clone();
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.app.refresh();
+        h.until(|a| a.listing_pending.is_empty() && a.files().is_empty(), "read again");
+        frames(&mut h, 20);
+        assert!(h.app.dir == here && h.app.status_note.is_none(), "{:?}", h.app.status_note);
+    }
+
+    /// A trash deleted (or emptied) with the window on it is an empty trash: it stays open,
+    /// without a word.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_trash_gone_is_an_empty_one() {
+        if own_folder("folder_gone::tests::a_trash_gone_is_an_empty_one") {
+            return;
+        }
+        let trash = format!("top/{}", crate::source::TRASH_DIR);
+        let (mut h, dir) = on(&trash, &["a.png"]);
+        let here = h.app.dir.clone();
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the trash read again");
+        frames(&mut h, 120);
+        h.app.refresh();
+        frames(&mut h, 40);
+        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
+        assert!(h.app.error.is_none() && matches!(h.app.listings.get(&here), Some(Ok(_))), "{:?}", h.app.error);
+    }
+
+    /// Deleted and made again at once (a checkout): still open, and what comes into the new folder
+    /// is seen without F5, as the watcher was on the old one.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_made_again_at_once_stays_open() {
+        if own_folder("folder_gone::tests::a_folder_made_again_at_once_stays_open") {
+            return;
+        }
+        let (mut h, dir) = on("top/again", &["a.png"]);
+        let here = h.app.dir.clone();
+        let png = std::fs::read(dir.join("a.png")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the new folder read");
+        frames(&mut h, 40);
+        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
+        std::fs::write(dir.join("new.png"), png).unwrap();
+        h.until(|a| a.files().len() == 1, "the file of the new folder seen by itself");
+        assert_eq!(h.app.dir, here);
+    }
+
+    /// A folder gone before it is opened with a click in the left panel: the same.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_gone_before_the_click_is_left_too() {
+        if own_folder("folder_gone::tests::a_folder_gone_before_the_click_is_left_too") {
+            return;
+        }
+        folder("tree/clicked", &["b.png"]);
+        let (mut h, dir) = on("tree", &["a.png"]);
+        untold(&mut h);
+        std::fs::remove_dir_all(dir.join("clicked")).unwrap();
+        let clicked = format!("{}clicked/", h.app.dir);
+        h.app.set_dir(clicked);
+        went_up(&mut h, "clicked", &dir);
+    }
+
+    /// An address typed that is not there says so, as before, and the folder open stays; the last
+    /// folder gone at the start opens the home folder, without a word.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_address_not_there_and_the_start_as_before() {
+        if own_folder("folder_gone::tests::an_address_not_there_and_the_start_as_before") {
+            return;
+        }
+        let (mut h, dir) = on("typed", &["a.png"]);
+        let (here, ctx) = (h.app.dir.clone(), h.ctx.clone());
+        let nowhere = dir.join("made-up-folder").display().to_string();
+        h.app.open_source(&ctx, &nowhere);
+        frames(&mut h, 20);
+        assert_eq!(h.app.error, Some(h.app.i18n.error(crate::source::ADDRESS_MISSING, &nowhere)));
+        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
+        let settings = crate::settings::Settings { check_updates: false, tips: false, remember_location: true, last_location: Some(nowhere), ..Default::default() };
+        let app = App::new(&eframe::egui::Context::default(), settings, None);
+        assert_eq!(app.dir, dir_of(&std::env::home_dir().unwrap()));
+        assert!(app.error.is_none() && app.status_note.is_none(), "{:?}", app.error);
+    }
+
+    /// An internal disk or a disk image unmounted with one of its folders open, or the disk itself:
+    /// the home folder, said as a stick unplugged (Piero, 14/12), whether its mount point goes too
+    /// (as the desktop does) or stays, empty (one of fstab). A real mount, in a namespace of its own:
+    /// `unshare --user --map-root-user --mount <test program> --ignored --exact <this test>`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "mounts a made-up disk: run inside unshare"]
+    fn a_disk_unmounted_goes_home_live() {
+        if own_folder("folder_gone::tests::a_disk_unmounted_goes_home_live") {
+            return;
+        }
+        let run = |program: &str, args: &[&str]| assert!(std::process::Command::new(program).args(args).status().unwrap().success(), "{program} {args:?}: inside unshare?");
+        for (inside, kept) in [("photos", false), ("photos", true), ("", true)] {
+            let disk = folder("disks/MADE-UP-DISK", &[]);
+            let at = disk.to_string_lossy().into_owned();
+            run("mount", &["-t", "tmpfs", "made-up", &at]);
+            let (mut h, _) = on(&format!("disks/MADE-UP-DISK/{inside}"), &["a.png"]);
+            run("umount", &[&at]);
+            if !kept {
+                std::fs::remove_dir(&disk).unwrap();
+            }
+            h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), &format!("the home folder ({inside:?}, mount point kept: {kept})"));
+            frames(&mut h, 40);
+            assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")])));
+            assert_eq!(h.app.status_note, None, "two messages");
+        }
+    }
+
+    /// As `a_disk_unmounted_goes_home_live`, without a mount: the disk where the folder was when it
+    /// opened is no longer in the mount table.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_disk_no_longer_mounted_goes_home() {
+        if own_folder("folder_gone::tests::a_disk_no_longer_mounted_goes_home") {
+            return;
+        }
+        let (mut h, dir) = on("disks/MADE-UP-DISK/photos", &["a.png"]);
+        let disk = dir.parent().unwrap().to_string_lossy().into_owned();
+        h.app.watched.as_mut().unwrap().mount = Some(disk);
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
+        assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")])));
+        assert_eq!(h.app.status_note, None, "two messages");
+    }
+
+    /// A disk gone with its mount point: never the system's folder that held it.
+    #[test]
+    fn a_disk_of_the_desktop_is_known_by_its_place() {
+        let here = !cfg!(windows);
+        let disk = |above, dir| super::desktop_mount(above, dir);
+        assert_eq!(disk("run/media/someone/", "run/media/someone/MADE-UP/photos/"), here.then(|| "MADE-UP".to_string()));
+        assert_eq!(disk("media/someone/", "media/someone/MADE-UP/"), here.then(|| "MADE-UP".to_string()));
+        assert_eq!(disk("run/media/someone/MADE-UP/", "run/media/someone/MADE-UP/photos/"), None, "the disk is there");
+        assert_eq!(disk("home/someone/", "home/someone/photos/"), None);
+        assert_eq!(disk("", "photos/"), None);
+    }
+
+    /// The bar's sentence, word for word (Piero, 14/12).
+    #[test]
+    fn the_sentence_word_for_word() {
+        let said = |lang| I18n::new(lang).t_plain("status-folder-gone", &[("name", "a_b*"), ("parent", "C:\\")]);
+        assert_eq!(said("en"), "The folder a_b* no longer exists: C:\\ is open now.");
+        assert_eq!(said("it"), "La cartella a_b* non c'è più: ora è aperta C:\\.");
+    }
+}
