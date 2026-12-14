@@ -354,7 +354,7 @@ impl App {
         match act {
             Act::Address => self.open_address = Some(AddressForm::new()),
             Act::Servers => _ = self.open_server_manager(None, |_| {}),
-            Act::Options => self.options = true,
+            Act::Options => self.open_options(),
             Act::DesktopIcon => self.desktop_icon(),
             Act::Bookmark(_) | Act::AddBookmark(_) | Act::RemoveBookmark(_) | Act::RemoveBookmarkAt(_) | Act::Bookmarks => self.bookmark_act(ctx, act),
             Act::SelectAll => self.select_all(),

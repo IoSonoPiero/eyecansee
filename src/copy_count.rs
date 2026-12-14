@@ -116,7 +116,6 @@ fn this_copy() -> Option<Kind> {
 /// Whether this copy asks the question and shows the box in the Options: a package of ours, of a
 /// kind that is counted; and the build that takes the pictures of the guide (`shots`), which
 /// shows them and never counts.
-#[allow(dead_code)] // for the first-start window and the Options
 pub(crate) fn offered() -> bool {
     shown(cfg!(feature = "count"), cfg!(feature = "shots"), || this_copy().is_some())
 }
@@ -198,7 +197,6 @@ fn read_file(url: &str, limit: Duration) -> Result<(), String> {
 impl Settings {
     /// The answer given in another window since this one read the settings: the question, which
     /// here waited for the grid, is asked once (`App::first_start_later`).
-    #[allow(dead_code)] // for the first-start window
     pub(crate) fn read_count(&mut self) {
         if let Some(path) = crate::settings::config_path("settings.json") {
             self.read_count_at(&path);

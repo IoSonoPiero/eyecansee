@@ -4,7 +4,7 @@ use crate::first_start_footer::{Button, buttons};
 
 /// The window open on page `page` of `plan`, as it opens, with these add-ons.
 pub(super) fn at_page(plan: Plan, page: usize, rows: Vec<(Addon, Have, bool)>) -> Open {
-    Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, pdf: false, pdf_done: false, shown: None, reminded: false, pressed: false }
+    Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop: Desktop::Ask, default: crate::first_start_default::State::Ask, pdf: false, pdf_done: false, count: false, count_done: false, shown: None, reminded: false, pressed: false }
 }
 
 /// The plan of a start with these pages and the add-ons of `rows`.
