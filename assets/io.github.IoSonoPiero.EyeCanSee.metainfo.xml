@@ -2,8 +2,8 @@
 <component type="desktop-application">
   <id>io.github.IoSonoPiero.EyeCanSee</id>
   <name>EyeCanSee</name>
-  <summary>Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor</summary>
-  <summary xml:lang="it">Visualizzatore e gestore di foto, video, modelli 3D e disegni CAD, con un editor delle immagini</summary>
+  <summary>Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor</summary>
+  <summary xml:lang="it">Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini</summary>
   <developer id="io.github.iosonopiero">
     <name>Pierluigi Montinaro</name>
   </developer>

@@ -4,7 +4,7 @@
 Name:           eyecansee
 Version:        0
 Release:        1%{?dist}
-Summary:        Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor
+Summary:        Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
 License:        GPL-3.0-or-later
 URL:            https://github.com/IoSonoPiero/eyecansee
 Source0:        %{name}-%{version}.tar.gz
