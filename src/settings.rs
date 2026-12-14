@@ -132,6 +132,11 @@ pub struct Settings {
     /// The add-ons (`Component::kind`) the first-start window already offered: a later version
     /// brings it back only for a new one.
     pub addons_offered: Vec<String>,
+    /// Whether this copy is counted among those in use (`copy_count`, #443): `None` not asked yet,
+    /// then the answer. With `count_day` all that is kept about the count.
+    pub count_copy: Option<bool>,
+    /// The day (since 1970, UTC) the count was last read.
+    pub count_day: Option<u64>,
     /// Options > Diagnostics: each start writes a log file in the data folder (`logging`, #189).
     /// Read from the next start, before the rest of the settings (`log_switch`).
     pub diagnostic_log: bool,
@@ -394,6 +399,8 @@ impl Default for Settings {
             // Also for who updates from a version without the window (the keys missing): #212.
             welcome_seen: false,
             addons_offered: Vec::new(),
+            count_copy: None,
+            count_day: None,
             diagnostic_log: false,
             not_read: false,
         }
@@ -643,23 +650,8 @@ impl Settings {
         let _lock = crate::settings_merge::lock(path);
         let Ok(mine) = serde_json::to_value(self) else { return };
         let Some(text) = crate::settings_merge::text_for(path, &mine, written) else { return };
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        // On the disk before it replaces the old file: after a power cut the renamed file could
-        // otherwise be empty on some file systems.
-        let written = std::fs::create_dir_all(dir).and_then(|()| {
-            let mut f = std::fs::File::create(&tmp)?;
-            std::io::Write::write_all(&mut f, text.as_bytes())?;
-            f.sync_all()
-        });
-        match written {
-            Ok(()) => {
-                if std::fs::rename(&tmp, path).is_ok() {
-                    crate::settings_merge::remember(path, mine);
-                }
-            }
-            Err(_) => {
-                let _ = std::fs::remove_file(&tmp);
-            }
+        if crate::settings_merge::put(path, &text) {
+            crate::settings_merge::remember(path, mine);
         }
     }
 }
@@ -782,7 +774,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

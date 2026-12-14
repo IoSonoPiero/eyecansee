@@ -63,7 +63,10 @@
   <url type="bugtracker">https://github.com/IoSonoPiero/eyecansee/issues</url>
   <url type="vcs-browser">https://github.com/IoSonoPiero/eyecansee</url>
 
-  <content_rating type="oars-1.1"/>
+  <!-- The count of the copies in use, only if the user says yes (src/copy_count.rs, #443). -->
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
   <requires>
     <display_length compare="ge">768</display_length>
   </requires>

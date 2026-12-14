@@ -3,7 +3,8 @@
 //! icon page between them (#210) and the default app last (#325); a later version brings the
 //! window back, with the add-ons page alone, only for a new add-on that has something to offer.
 //! An add-on may bring a choice of its own (`Page::addon`): the same page for who starts the
-//! first time and for who updates (Piero, 12/12). The window itself is in `first_start_ui.rs`,
+//! first time and for who updates (Piero, 12/12). In a copy that is counted the last page asks, once,
+//! whether to count it (#443, `first_start_count.rs`). The window itself is in `first_start_ui.rs`,
 //! the desktop icon page in `first_start_desktop.rs`, the default app in `first_start_default.rs`.
 
 use crate::settings::Settings;
@@ -24,6 +25,9 @@ pub(crate) enum Page {
     /// engine: a box on Linux (`pdf_default::ask_at_start`); on Windows the page of `Default`,
     /// where that one is not shown already.
     PdfDefault,
+    /// Whether this copy is counted among those in use (#443): after every other page, only in a
+    /// copy that is counted (`copy_count::offered`) and not asked yet (`first_start_count.rs`).
+    Count,
 }
 
 impl Page {
@@ -234,6 +238,8 @@ pub(crate) struct Waits {
     /// The add-ons (`Component::kind`) still downloading when the window was closed: one that
     /// fails is said in the bar (`App::first_start_failed`), its card gone with the window.
     pub downloads: Vec<&'static str>,
+    /// This copy asks the question of the count (`copy_count::offered`, read at the start).
+    pub count: bool,
 }
 
 /// What follows the box "Open PDF documents with EyeCanSee" ticked and confirmed with Done

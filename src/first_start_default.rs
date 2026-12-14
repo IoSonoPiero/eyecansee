@@ -55,8 +55,8 @@ pub(crate) fn pdf_page(ui: &mut egui::Ui, logo: egui::TextureId, on: &mut bool, 
 }
 
 /// A card with `text` and a box to tick at its right, the whole card to click, as an add-on's.
-fn tick_row(ui: &mut egui::Ui, text: &str, on: &mut bool) {
-    let id = ui.scope_id().with("default-app-pdf");
+pub(crate) fn tick_row(ui: &mut egui::Ui, text: &str, on: &mut bool) {
+    let id = ui.scope_id().with(text);
     let over = ui.ctx().read_response(id).is_some_and(|r| r.hovered() || r.has_focus());
     let v = ui.visuals();
     let frame = match (*on, over) {

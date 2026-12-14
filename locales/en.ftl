@@ -1483,6 +1483,15 @@ first-start-leave-close = Close without downloading
 # In the bar: downloads that failed after the window was closed; $names, the add-ons.
 first-start-failed = The download failed: { $names }. You can try again from Tools > Options… > Add-ons.
 
+# The count of the copies in use (#443, copy_count.rs), only of who says yes: the last page of the
+# first-start window, then the box in Options > General.
+count-copy-title = One thing I ask
+count-copy-text = EyeCanSee is free and open source: no paid version, no ads, no account. The only thing I ask is to let me know that you use it: it keeps me going. If you say yes, once a day the program reads a small file on GitHub (there is one for each kind of copy: Microsoft Store, AppImage, Flatpak…). I only see how many times it was read in total, not who you are. GitHub sees your IP address, as with any download. You can turn it off in Options whenever you want.
+count-copy-yes = Yes, count this copy
+count-copy-privacy = Privacy policy
+opt-count-copy = Count this copy among those in use
+opt-count-copy-hint = At startup, at most once a day, EyeCanSee reads a small file on GitHub (there is one for each kind of copy: Microsoft Store, AppImage, Flatpak…). We only see how many times each file has been read in all; GitHub sees your IP address, as with any download. It does not change the update check.
+
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Create desktop icon
 desktop-icon-title = Desktop icon

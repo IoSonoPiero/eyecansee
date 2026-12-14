@@ -102,7 +102,9 @@ if [[ ! -x /cache/cargo/bin/cargo ]]; then
     rm /cache/rustup-init
 fi
 
-FEATURES=(--no-default-features --features heif,magick,pdf,print,libheif-rs/embedded-libheif)
+# `count`: only the packages have the count of the copies in use (src/copy_count.rs, #443); the
+# tests of --check are built with it too, but a test build never has its address.
+FEATURES=(--no-default-features --features heif,magick,pdf,print,count,libheif-rs/embedded-libheif)
 if [[ "${2:-}" == "--check" ]]; then
     # Own target folder: the dev build must not touch the one of the AppImage. The #[ignore] tests
     # (real trash, phone, USB stick, tools) do not run.
@@ -115,8 +117,8 @@ if [[ "${2:-}" == "--check" ]]; then
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
     cargo clippy --locked --all-targets "${FEATURES[@]}" --features shots,rpm -- -D warnings
-    # Without the PDF pages (#396) and printing (#385), which every package has: the code without
-    # them must still build.
+    # Without the PDF pages (#396), printing (#385) and the count (#443), which every package has:
+    # the code without them must still build.
     cargo clippy --locked --all-targets --no-default-features --features heif,magick,libheif-rs/embedded-libheif -- -D warnings
     # The PDF engine (pdf-engine/), a program of its own with its own Cargo.lock, shipped as an
     # add-on: no other build of the CI compiled it (audit 8/12 G.1).

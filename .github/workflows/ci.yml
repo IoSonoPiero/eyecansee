@@ -104,11 +104,11 @@ jobs:
           workspaces: |
             . -> target
             pdf-engine -> target
-      # As the packages, then without the PDF pages (#396) and printing (#385): the code without
-      # them must still build.
+      # As the packages, then without the PDF pages (#396), printing (#385) and the count of the
+      # copies in use (#443): the code without them must still build.
       - name: Clippy
         run: |
-          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf,print -- -D warnings
+          cargo clippy --locked --all-targets --no-default-features --features heif,magick,pdf,print,count -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets --no-default-features --features heif,magick -- -D warnings
       # The video engine (libmpv) and FFmpeg for Windows, the same files the program downloads
@@ -145,9 +145,9 @@ jobs:
           $env:EYECANSEE_TEST_FOLDERS_FROM_ENV = "1"
           # The tests skipped because a tool is missing (libmpv, FFmpeg), listed at the end (audit P.2).
           $env:EYECANSEE_SKIPPED = "$env:RUNNER_TEMP\skipped.txt"
-          # With the PDF pages and printing, as the packages; the tests that need the PDF engine
-          # are #[ignore].
-          cargo test --locked --no-default-features --features heif,magick,pdf,print
+          # With the PDF pages, printing and the count, as the packages; the tests that need the PDF
+          # engine are #[ignore]. A test build never has the address of the count (src/copy_count.rs).
+          cargo test --locked --no-default-features --features heif,magick,pdf,print,count
           $r = $LASTEXITCODE
           if (Test-Path $env:EYECANSEE_SKIPPED) {
             $skipped = Get-Content $env:EYECANSEE_SKIPPED | Sort-Object

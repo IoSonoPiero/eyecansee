@@ -49,9 +49,13 @@ pub(crate) struct Open {
     default: crate::first_start_default::State,
     /// The box "Open PDF documents with EyeCanSee" (Linux, #396), off until the user ticks it.
     pdf: bool,
-    /// The window was closed with Done on the page of that box: the only way it counts. Skip and
-    /// Esc, and leaving from another page, leave the PDFs as they are.
+    /// The window was closed with Done, on the page of that box or on the question of the count
+    /// after it: the only way it counts. Skip and Esc leave the PDFs as they are.
     pdf_done: bool,
+    /// The box of the count of the copies (#443), off until the user ticks it.
+    count: bool,
+    /// Done was pressed on the page of that box with it ticked: the only yes.
+    count_done: bool,
     /// The page whose main button was given the keyboard (#311): a page shown anew gives it again.
     pub(crate) shown: Option<(usize, Press)>,
     /// Next was pressed on a page waiting for its answer: the page says to give one (D9).
@@ -77,7 +81,7 @@ impl Open {
             Some("failed") => Desktop::Failed("debug".into()),
             _ => Desktop::Ask,
         };
-        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, pdf: false, pdf_done: false, shown: None, reminded: false, pressed: false }
+        Open { plan, page, rows, running: Vec::new(), asking: false, closing: None, desktop, default: crate::first_start_default::State::Ask, pdf: false, pdf_done: false, count: false, count_done: false, shown: None, reminded: false, pressed: false }
     }
 
     /// The pages shown now (`first_start::visible`): an add-on is coming ticked, downloading or
@@ -93,6 +97,35 @@ impl Open {
     /// The box of the PDFs, ticked and confirmed.
     fn pdf_chosen(&self) -> bool {
         self.pdf && self.pdf_done
+    }
+
+    /// The box of the count, ticked and confirmed, and not unticked since.
+    fn count_chosen(&self) -> bool {
+        self.count && self.count_done
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_ticked(&self) -> bool {
+        self.count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_untick_for_test(&mut self) {
+        self.count = false;
+    }
+
+    /// The card of `kind` ticked, its add-on neither here nor on the system.
+    #[cfg(test)]
+    pub(crate) fn tick_for_test(&mut self, kind: &str) {
+        for r in self.rows.iter_mut().filter(|r| r.0.component.kind == kind) {
+            (r.1, r.2) = (Have::Missing, true);
+        }
+    }
+
+    /// Download and close answered and its downloads arrived, without the network.
+    #[cfg(test)]
+    pub(crate) fn arrived_for_test(&mut self) {
+        (self.asking, self.closing) = (false, Some(Vec::new()));
     }
 
     /// The question on closing is open: Enter and Esc are its own (`App::asking`).
@@ -131,7 +164,10 @@ impl Open {
     /// stays, and the question opens, from either page (Piero, 22/11: Skip on the welcome page too,
     /// after Back); its Back leaves the page as it was.
     fn leave(&mut self, downloads: &Downloads, how: crate::first_start::How) -> bool {
-        self.pdf_done = how == crate::first_start::How::Done && self.pages(downloads).get(self.page) == Some(&Page::PdfDefault);
+        // Done is on the last page only.
+        let (done, pages) = (how == crate::first_start::How::Done, self.pages(downloads));
+        self.pdf_done = done && pages.contains(&Page::PdfDefault);
+        self.count_done = done && self.count && pages.get(self.page) == Some(&Page::Count);
         self.asking = !self.waiting(downloads).is_empty();
         !self.asking
     }
@@ -141,6 +177,12 @@ impl App {
     /// At the start, before the tip of the day: true when the window opens (then no tip today).
     /// With an address the window of who updates waits for the grid (`first_start_later`).
     pub(crate) fn first_start_at_start(&mut self, opened_with_address: bool) -> bool {
+        self.first_start_after.count = crate::copy_count::offered();
+        self.first_start_opens(opened_with_address)
+    }
+
+    /// `first_start_at_start`, knowing whether this copy asks the question of the count.
+    pub(crate) fn first_start_opens(&mut self, opened_with_address: bool) -> bool {
         self.first_start_after.grid = if opened_with_address { crate::first_start::Later::at_start(&self.settings) } else { Default::default() };
         let addons = crate::component::addons();
         let kinds: Vec<_> = addons.iter().map(|a| a.component.kind).collect();
@@ -149,6 +191,7 @@ impl App {
         let offers: Vec<_> = addons.iter().filter(|a| read.contains(&a.component.kind)).map(|a| (a.component.kind, crate::addons_ui::offers(&crate::component::have(a)))).collect();
         let before = self.settings.clone();
         let plan = crate::first_start::at_start(&mut self.settings, (&offers, &updates), asked, opened_with_address, crate::tips::today());
+        let plan = crate::first_start_count::plan(&mut self.settings, plan, self.first_start_after.count, opened_with_address, crate::tips::today());
         if self.settings != before {
             self.settings.save();
         }
@@ -174,7 +217,8 @@ impl App {
         log!("first start: the grid after a start with an address");
         // Another window may have shown it meanwhile.
         self.settings.read_addons_offered();
-        self.first_start_at_start(false);
+        self.settings.read_count();
+        self.first_start_opens(false);
         ctx.request_repaint();
     }
 
@@ -209,7 +253,7 @@ impl App {
     /// Done, Skip or Esc: the window closes, and remembers (`first_start::closed_with_tip`). From
     /// the add-ons page with ticked cards not downloaded the question comes first
     /// (`first_start_ask`).
-    fn first_start_leave(&mut self, how: crate::first_start::How) {
+    pub(crate) fn first_start_leave(&mut self, how: crate::first_start::How) {
         let Some(open) = &mut self.first_start else { return };
         if !open.leave(&self.downloads, how) {
             log!("first start: closing asked with {:?} ticked and not downloaded", open.waiting(&self.downloads));
@@ -223,6 +267,7 @@ impl App {
     fn first_start_closed(&mut self, how: crate::first_start::How) {
         let Some(open) = self.first_start.take() else { return };
         self.first_start_after.downloads = open.under_way(&self.downloads);
+        self.settings.count_answered(&open.plan, open.count_chosen());
         let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
@@ -257,6 +302,7 @@ impl App {
             After::Stay => {}
             After::Closed => {
                 let pdf = open.pdf_chosen();
+                self.settings.count_answered(&open.plan, open.count_chosen());
                 self.settings.save();
                 self.first_start_after.downloads = open.under_way(&self.downloads);
                 self.first_start = None;
@@ -343,12 +389,23 @@ impl App {
     /// Next: the page after, unless this one waits for an answer (the desktop icon, Yes or No):
     /// then it stays, does nothing and says to choose (D9, Piero, 24/11: Enter means Next on
     /// every page, and the program never answers in place of the user).
-    fn first_start_next(&mut self) {
+    pub(crate) fn first_start_next(&mut self) {
         let Some(open) = &mut self.first_start else { return };
         if open.pages(&self.downloads).get(open.page).and_then(|p| crate::first_start::waits(*p, &open.desktop)).is_some() {
             open.reminded = true;
             log!("first start: Next before an answer, the page asks for one");
             return;
+        }
+        // The question of the count asked meanwhile in another window: not again, and with no page
+        // after this one Next is Done.
+        if open.pages(&self.downloads).get(open.page + 1) == Some(&Page::Count) && self.settings.count_copy.is_none() {
+            self.settings.read_count();
+            if self.settings.count_copy.is_some() {
+                log!("first start: the question of the count answered in another window");
+                open.plan.pages.retain(|p| *p != Page::Count);
+                self.first_start_leave(crate::first_start::How::Done);
+                return;
+            }
         }
         self.first_start_turn(1);
     }
@@ -420,6 +477,10 @@ impl App {
                     Page::Default => crate::first_start_default::page(ui, logo, &mut open.default, pdfs, i18n),
                     Page::PdfDefault if cfg!(windows) => crate::first_start_default::page(ui, logo, &mut open.default, true, i18n),
                     Page::PdfDefault => crate::first_start_default::pdf_page(ui, logo, &mut open.pdf, i18n),
+                    Page::Count => {
+                        s.count_shown();
+                        crate::first_start_count::page(ui, logo, &mut open.count, i18n);
+                    }
                     Page::Addons => addons(ui, &mut open.rows, downloads, i18n, (paged, crate::first_start::why(&open.plan))),
                 }
             });
@@ -439,6 +500,8 @@ fn asked(page: Page) -> bool {
         Page::Default => crate::default_app::ask_at_start(),
         Page::PdfDefault if cfg!(windows) => crate::default_app::ask_at_start() && !crate::default_app::opens_pdfs(),
         Page::PdfDefault => crate::pdf_default::ask_at_start(),
+        // Told apart by `first_start_count::plan`, not asked here.
+        Page::Count => false,
     }
 }
 

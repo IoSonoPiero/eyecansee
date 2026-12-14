@@ -64,6 +64,7 @@ mod downloads;
 mod ask_look;
 mod confirm;
 mod convert;
+mod copy_count;
 mod copy_image;
 mod copy_image_app;
 #[cfg(debug_assertions)]
@@ -87,6 +88,7 @@ mod encoders;
 mod engine;
 mod fault;
 mod first_start;
+mod first_start_count;
 mod first_start_default;
 mod first_start_desktop;
 mod first_start_footer;
