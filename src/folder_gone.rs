@@ -48,7 +48,9 @@ impl App {
         // There, or not read: what the undo said of it is over.
         self.files_undo.reread.take_if(|undone| !missing && undone.as_str() == dir);
         let gone = r.as_ref().is_ok_and(|l| self.leave_gone(ctx, dir, l));
-        if let Some(path) = file.filter(|_| !gone && (!missing || source::of_trash(dir))) {
+        // In a trash never made, the folder of Android's trashed files is the one above.
+        let there = |path: &String| !missing || r.as_ref().is_ok_and(|l| l.above.as_ref() == Some(&source::parent(path)));
+        if let Some(path) = file.filter(|path| !gone && there(path)) {
             self.tell_removed(ctx, &path);
         }
         gone
@@ -462,6 +464,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the trash read again");
         frames(&mut h, 120);
+        // One of its files found gone by a read, before the trash was read again: not a word either.
+        let (ctx, gone) = (h.ctx.clone(), Listing { missing: true, above: Some(dir_of(dir.parent().unwrap())), ..Default::default() });
+        h.app.gone_waiting.file = Some(format!("{here}a.png"));
+        assert!(!h.app.folder_gone(&ctx, &here, &Ok(gone)) && h.app.gone_waiting.file.is_none() && h.app.notice.is_none());
         h.app.refresh();
         frames(&mut h, 40);
         assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
