@@ -66,13 +66,17 @@ pub(crate) fn remove_old_copies() {
     }
 }
 
-/// Those of `dir`, and the line for the log: how many went, how many did not and why, each reason
-/// with the names. `None` when there were none.
 fn remove_old_in(dir: &Path) -> Option<String> {
+    remove_in(dir, "old temporary copies", old)
+}
+
+/// The files of `dir` whose name is `ours`, removed; and the line for the log, of `what`: how many
+/// went, how many did not and why, each reason with the names. `None` when there were none.
+pub(crate) fn remove_in(dir: &Path, what: &str, ours: impl Fn(&str) -> bool) -> Option<String> {
     let (mut gone, mut left) = (0, std::collections::BTreeMap::<String, Vec<String>>::new());
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !old(&name) {
+        if !ours(&name) {
             continue;
         }
         match std::fs::remove_file(entry.path()) {
@@ -82,7 +86,7 @@ fn remove_old_in(dir: &Path) -> Option<String> {
     }
     let kept: usize = left.values().map(Vec::len).sum();
     let why: String = left.iter().map(|(e, names)| format!("; {e}: {}", names.join(", "))).collect();
-    (gone + kept > 0).then(|| format!("old temporary copies: {gone} removed, {kept} not removed{why}"))
+    (gone + kept > 0).then(|| format!("{what}: {gone} removed, {kept} not removed{why}"))
 }
 
 #[cfg(test)]
