@@ -190,6 +190,8 @@ error-phone-name-taken = The phone refused the copy: the folder already has a fi
 error-not-ready = The phone does not answer: unlock it and choose "File transfer" in its USB notification.
     EyeCanSee retries by itself every 2 seconds.
 error-use-mount = Direct access to the device failed.
+settings-unread = Your settings could not be read: EyeCanSee started with the default settings.
+    The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost.
 error-no-storage = The device shows no storage: unlock it and choose "File transfer" on it.
     EyeCanSee retries by itself every 2 seconds.
 

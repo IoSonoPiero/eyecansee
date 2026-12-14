@@ -189,6 +189,8 @@ error-phone-name-taken = Il telefono ha rifiutato la copia: nella cartella c'è 
 error-not-ready = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
     EyeCanSee riprova da solo ogni 2 secondi.
 error-use-mount = L'accesso diretto al dispositivo non è riuscito.
+settings-unread = Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.
+    Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono.
 error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
     EyeCanSee riprova da solo ogni 2 secondi.
 

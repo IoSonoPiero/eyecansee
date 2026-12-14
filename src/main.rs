@@ -611,6 +611,8 @@ struct App {
     /// The folder's or the viewer's error closed with the bar's ✕ (`folder_error`,
     /// `viewer_error`): it stays closed while the same text comes back.
     lasting_closed: Option<String>,
+    /// The ✕ closed what the bar said of the settings not read (`settings_unread`).
+    settings_unread_closed: bool,
     /// Images changed on a phone or server whose saving failed, kept on the computer (`kept.rs`).
     kept: Vec<kept::Kept>,
     /// New version downloaded at startup, waiting for "Install and restart".

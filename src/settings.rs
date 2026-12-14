@@ -140,8 +140,9 @@ pub struct Settings {
     /// Options > Diagnostics: each start writes a log file in the data folder (`logging`, #189).
     /// Read from the next start, before the rest of the settings (`log_switch`).
     pub diagnostic_log: bool,
-    /// The file is there but could not be read (no permission, held by another program): this
-    /// start leaves it alone and does not save over it. Never in the file.
+    /// The file is there but could not be read (no permission, held by another program), or is not
+    /// settings and could not be set aside: this start leaves it alone and does not save over it,
+    /// and the bar says so (`App::error_bar`). Never in the file.
     #[serde(skip)]
     pub(crate) not_read: bool,
 }
@@ -440,15 +441,16 @@ pub(crate) fn config_path(name: &str) -> Option<PathBuf> {
 }
 
 /// The file of the settings put aside as `.bad`: moved, or with `copy` copied. The line for the
-/// log, with `what` is wrong with it. Never called inside `log!`, which runs nothing with the log
+/// log, with `what` is wrong with it, and whether it failed; not when the file is gone (set aside
+/// by another window starting now). Never called inside `log!`, which runs nothing with the log
 /// off.
-fn aside(path: &Path, what: &str, copy: bool) -> String {
+fn aside(path: &Path, what: &str, copy: bool) -> (String, bool) {
     let bad = path.with_extension("json.bad");
     let done = if copy { std::fs::copy(path, &bad).map(|_| ()) } else { std::fs::rename(path, &bad) };
     let how = if copy { "copied" } else { "set" };
     match done {
-        Ok(()) => format!("settings: {path:?} {what}, {how} aside"),
-        Err(e) => format!("settings: {path:?} {what}, not {how} aside: {e}"),
+        Ok(()) => (format!("settings: {path:?} {what}, {how} aside"), false),
+        Err(e) => (format!("settings: {path:?} {what}, not {how} aside: {e}"), e.kind() != std::io::ErrorKind::NotFound),
     }
 }
 
@@ -456,8 +458,9 @@ impl Settings {
     /// Missing file: default values. A file that is not UTF-8 (UTF-16 or ANSI as PowerShell and
     /// Notepad may save it) or is not JSON: set aside as `.bad`, so the save at exit does not
     /// overwrite what the user wrote. A file that cannot be read now (no permission, held open by
-    /// another program, a folder in its place): default values, the file left alone and never
-    /// saved over during this start (`not_read`; audit 27/11, doubt of area 6). A value this version does not know (a
+    /// another program, a folder in its place), or that cannot be set aside: default values, the
+    /// file left alone and never saved over during this start (`not_read`; audit 27/11, doubt of
+    /// area 6). A value this version does not know (a
     /// file written by a newer one, a wrong edit): only that key takes its default (`tolerant`).
     pub fn load() -> Self {
         path().map_or_else(Self::default, |p| Self::load_from(&p))
@@ -485,9 +488,9 @@ impl Settings {
                 return Self { not_read: true, ..Self::default() };
             }
             Ok(Err(e)) => {
-                let line = aside(path, &format!("not UTF-8 ({e})"), false);
+                let (line, not_read) = aside(path, &format!("not UTF-8 ({e})"), false);
                 log!("{line}");
-                return Self::default();
+                return Self { not_read, ..Self::default() };
             }
         };
         // A BOM (written by PowerShell and some editors) is not JSON: without this the file was set aside.
@@ -497,13 +500,13 @@ impl Settings {
         }
         if let Some(s) = Self::tolerant(text) {
             // Copied, not moved: the file stays the settings until the next save.
-            let line = aside(path, "read key by key", true);
+            let (line, _) = aside(path, "read key by key", true);
             log!("{line}");
             return s;
         }
-        let line = aside(path, "is not JSON", false);
+        let (line, not_read) = aside(path, "is not JSON", false);
         log!("{line}");
-        Self::default()
+        Self { not_read, ..Self::default() }
     }
 
     /// The keys of a JSON object one at a time: a key whose value does not fit keeps its default,
@@ -642,7 +645,7 @@ impl Settings {
     /// save it waited for does not undo them (audit 8/12 A8.4).
     fn save_in_turn(&self, path: &Path, turn: u64, written: &[&str]) {
         if self.not_read {
-            log!("settings: not saved, {path:?} could not be read at the start");
+            log!("settings: not saved, {path:?} could not be read, or set aside, at the start");
             return;
         }
         #[cfg(test)]
@@ -889,6 +892,8 @@ mod tests {
             aside(&path, "is not JSON", copy)
         };
         let done = [said(true), said(false)];
+        // Set aside by another window meanwhile: nothing left to write over.
+        let gone = aside(&path, "is not JSON", false).1;
         std::fs::remove_file(&bad).unwrap();
         std::fs::create_dir(&bad).unwrap();
         std::fs::write(&path, "{ not json").unwrap();
@@ -897,9 +902,29 @@ mod tests {
         let left = path.exists();
         std::fs::remove_dir_all(&dir).unwrap();
         let start = format!("settings: {path:?} is not JSON,");
-        assert_eq!(done, [format!("{start} copied aside"), format!("{start} set aside")]);
-        assert_eq!(not_done, [format!("{start} not copied aside: {}", why[0]), format!("{start} not set aside: {}", why[1])]);
-        assert!(left);
+        assert_eq!(done, [(format!("{start} copied aside"), false), (format!("{start} set aside"), false)]);
+        assert_eq!(not_done, [(format!("{start} not copied aside: {}", why[0]), true), (format!("{start} not set aside: {}", why[1]), true)]);
+        assert!(left && !gone);
+    }
+
+    /// A file that is not settings and cannot be set aside (a folder with the name of the copy in
+    /// the way) is left alone, as one that cannot be opened: no save of this start writes over it.
+    #[test]
+    fn a_file_not_set_aside_is_not_saved_over() {
+        let dir = test_dir("not-aside");
+        let path = dir.join("settings.json");
+        std::fs::create_dir(path.with_extension("json.bad")).unwrap();
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("{}".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let seen = [b"{ not json".to_vec(), utf16].map(|bytes| {
+            std::fs::write(&path, &bytes).unwrap();
+            let s = Settings::load_from(&path);
+            s.save_to(&path);
+            s.save_soon_to(&path).join().unwrap();
+            s.save_at_exit_to(&path);
+            (s.not_read, std::fs::read(&path).unwrap() == bytes)
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [(true, true); 2], "(left alone, the file as it was), not JSON and not UTF-8");
     }
 
     /// A settings.json that cannot be read as text (UTF-16, as PowerShell and Notepad may save it)

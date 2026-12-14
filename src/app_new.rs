@@ -124,6 +124,7 @@ impl App {
             address: String::new(),
             error: None,
             lasting_closed: None,
+            settings_unread_closed: false,
             kept: Vec::new(),
             title: String::new(),
             help: help::Guide::default(),
