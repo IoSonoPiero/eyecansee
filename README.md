@@ -1,6 +1,6 @@
 # EyeCanSee
 
-A viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate copies and converts them to other formats. The editor annotates images and covers private data in them. Free and open source.
+A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source.
 
 <p>
   <a href="#windows"><img src="https://img.shields.io/badge/Microsoft_Store-1D3557?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik04IDdWNmE0IDQgMCAwIDEgOCAwdjFoNGwtMSAxNUg1TDQgN3ptMiAwaDRWNmEyIDIgMCAwIDAtNCAweiIvPjwvc3ZnPgo%3D" height="28" alt="Microsoft Store"/></a>
@@ -59,6 +59,7 @@ The Windows installer, the zip and the AppImage update themselves and are signed
 - **[Rotating](docs/help/en/rotate.md)** of images, without loss where the format allows it, and of videos.
 - **[3D models](docs/help/en/model-3d.md)** turned, measured, cut with a section plane and converted.
 - **[CAD drawings](docs/help/en/cad.md)** with their layers, measured, compared and exported.
+- **[PDF documents](docs/help/en/pdf.md)**: pages, text to copy and search, layers; PDFs and images can be printed.
 - **[Converting and resizing](docs/help/en/convert.md)** of images, one or many, keeping the metadata.
 - **[Video conversion](docs/help/en/convert-video.md)** with FFmpeg, also of audio files.
 - **[Servers](docs/help/en/servers.md)**: SFTP, FTP and FTPS.
@@ -76,6 +77,7 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 - **Images**: JPEG, PNG, WebP, GIF, BMP, TIFF, HEIC, AVIF, JPEG XL, SVG, PSD, Camera RAW and others.
 - **3D models**: STL, 3MF, OBJ, PLY, glTF, FBX, IFC, STEP and others.
 - **CAD drawings**: DWG, DXF and HP-GL.
+- **PDF documents**, with an engine downloaded once.
 
 [All the formats](docs/help/en/formats.md) and [files to try them](docs/features.md#formats).
 
