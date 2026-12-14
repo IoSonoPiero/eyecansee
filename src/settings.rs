@@ -650,23 +650,8 @@ impl Settings {
         let _lock = crate::settings_merge::lock(path);
         let Ok(mine) = serde_json::to_value(self) else { return };
         let Some(text) = crate::settings_merge::text_for(path, &mine, written) else { return };
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        // On the disk before it replaces the old file: after a power cut the renamed file could
-        // otherwise be empty on some file systems.
-        let written = std::fs::create_dir_all(dir).and_then(|()| {
-            let mut f = std::fs::File::create(&tmp)?;
-            std::io::Write::write_all(&mut f, text.as_bytes())?;
-            f.sync_all()
-        });
-        match written {
-            Ok(()) => {
-                if std::fs::rename(&tmp, path).is_ok() {
-                    crate::settings_merge::remember(path, mine);
-                }
-            }
-            Err(_) => {
-                let _ = std::fs::remove_file(&tmp);
-            }
+        if crate::settings_merge::put(path, &text) {
+            crate::settings_merge::remember(path, mine);
         }
     }
 }

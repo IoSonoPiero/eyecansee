@@ -42,6 +42,25 @@ pub(crate) fn text_for(path: &Path, mine: &Value, written: &[&str]) -> Option<St
     serde_json::to_string_pretty(&merged(mine, base.as_ref(), read(path).as_ref())).ok()
 }
 
+/// `text` in place of `path`, whose `lock` the caller holds: whether it is there.
+pub(crate) fn put(path: &Path, text: &str) -> bool {
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    // On the disk before it replaces the old file: after a power cut the renamed file could
+    // otherwise be empty on some file systems.
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        f.sync_all()
+    });
+    match written {
+        Ok(()) => std::fs::rename(&tmp, path).is_ok(),
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp);
+            false
+        }
+    }
+}
+
 /// What `path` holds now, as JSON.
 fn read(path: &Path) -> Option<Value> {
     std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
