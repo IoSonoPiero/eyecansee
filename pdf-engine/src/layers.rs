@@ -328,4 +328,4 @@ fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>)>) -> Vec<
 
 #[cfg(test)]
 #[path = "layers_tests.rs"]
-mod tests;
+pub(crate) mod tests;

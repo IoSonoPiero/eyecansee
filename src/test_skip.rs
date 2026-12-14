@@ -43,6 +43,12 @@ pub(crate) fn ffmpeg_lacks(encoders: &[&str]) -> Option<String> {
     (!lacking.is_empty()).then(|| format!("no ffmpeg with {}", lacking.join(" and ")))
 }
 
+/// Whether the `ffmpeg` in `PATH` writes the rotation of the video `name`: not that of an MKV before
+/// 6.1 (the CI's is the 4.4 of Ubuntu 22.04, where the program uses the downloaded one).
+pub(crate) fn ffmpeg_turns(name: &str) -> bool {
+    crate::video_turn::writes_rotation(name, crate::ffmpeg::system_version())
+}
+
 /// Whether the variable's value asks for no skip: set and not empty or "0".
 fn no_skip(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")

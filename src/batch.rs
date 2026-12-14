@@ -267,7 +267,9 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
     if job.does_nothing() {
         return Ok((name.to_string(), bytes.to_vec(), LeftOut::default()));
     }
-    if job.format.is_none() && !encode::saves_back(name) {
+    // What it is, its name aside (#440): the new file keeps the name.
+    let real = &*crate::inside::real_name(bytes, name);
+    if job.format.is_none() && !encode::saves_back(real) {
         return Err((SKIP_FORMAT, name.to_string()));
     }
     // Only turned, in its own format: as "Save" does it, a JPEG without losing quality when
@@ -287,7 +289,7 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
     // The other frames of an animation, the other pages would be lost. After decoding, so that
     // a file that is not an image says so. A phone JPEG (HDR gain map, motion photo video) is
     // not left out: the new file is the picture, the original keeps the rest.
-    if Format::of_file(name).is_some_and(|f| f != Format::Jpeg) && !crate::save_back::can_turn_in_place(bytes, name) {
+    if Format::of_file(real).is_some_and(|f| f != Format::Jpeg) && !crate::save_back::can_turn_in_place(bytes, real) {
         return Err((SKIP_INSIDE, name.to_string()));
     }
     job.turn.apply(&mut image);
@@ -314,7 +316,8 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
     let failed = |e: String| crate::ffmpeg_files::failed(name, e);
     // An Ultra HDR photo written as JPEG with its metadata stays Ultra HDR, its gain map turned
     // and resized with it (#65); without metadata there is nothing to hold the gain map.
-    let to_jpeg = job.format.map_or(Format::of_file(name) == Some(Format::Jpeg), |f| f == Format::Jpeg);
+    let jpeg = Format::of_file(&crate::inside::real_name(bytes, name)) == Some(Format::Jpeg);
+    let to_jpeg = job.format.map_or(jpeg, |f| f == Format::Jpeg);
     if to_jpeg && job.options.meta != Keep::Nothing && crate::ultrahdr::is(bytes) {
         let (out, options) = match job.format {
             None => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
@@ -327,7 +330,7 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
     let (out, options) = match job.format {
         // As "Save" writes them, at the original's quality (which would refuse a phone JPEG: it
         // writes over the original).
-        None if Format::of_file(name) == Some(Format::Jpeg) => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
+        None if jpeg => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
         None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };

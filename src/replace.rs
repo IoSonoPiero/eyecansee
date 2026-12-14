@@ -198,13 +198,15 @@ async fn to_turn(op: &Store, path: &str, turn: crate::transform::Turn, ram: u64)
 }
 
 /// The file `bytes` (at `path`) passed to `make` (in the background), which gives the file to
-/// write and whether it lost quality; `SKIPPED` if it cannot be written back over itself. An
+/// write and whether it lost quality; `SKIPPED`, with its name and its real one ("name\u{1}real",
+/// `inside::real_name`), if it cannot be written back over itself. An
 /// Ultra HDR photo or a Motion Photo passes: flips and quarter turns keep its gain map and video.
 pub(crate) async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnOnce(&[u8], &str) -> Result<T, String> + Send + 'static) -> Result<T, source::Error> {
     let name = source::name(path).to_string();
     tokio::task::spawn_blocking(move || {
         if !crate::save_back::can_turn_in_place(&bytes, &name) && !crate::ultrahdr::turns_whole(&bytes) {
-            return Err((SKIPPED, name));
+            let real = crate::inside::real_name(&bytes, &name).into_owned();
+            return Err((SKIPPED, format!("{name}\u{1}{real}")));
         }
         make(&bytes, &name).map_err(|e| ("error-detail", e))
     })

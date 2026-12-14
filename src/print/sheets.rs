@@ -1,7 +1,7 @@
 //! The sheets of a print (#385, PST), without the interface: which of the files chosen print, and
-//! the sheets they make in their order, one an image and one a page of a PDF. The print window
-//! counts these sheets, so a range written there ("2-5") is of sheets: a page of a PDF is a page of
-//! the print, and with several files their sheets follow one another.
+//! the sheets they make in their order, one an image and one a page of a TIFF or a PDF. The print
+//! window counts these sheets, so a range written there ("2-5") is of sheets: a page of a file is a
+//! page of the print, and with several files their sheets follow one another.
 
 use crate::selection::{Kind, kind};
 
@@ -36,39 +36,49 @@ pub(crate) fn split(files: &[String], engine: bool) -> Chosen {
     chosen
 }
 
-/// What one file of a print gives once counted. Without the feature `pdf` only images.
+/// What one file of a print gives once counted. Without the feature `pdf` only images and TIFFs.
 #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Counted {
     /// An image: one sheet.
     Image,
-    /// A PDF the engine opened, with its pages: one sheet each.
+    /// A TIFF with several pages, or a PDF the engine opened: one sheet a page.
     Pages(u32),
-    /// A PDF the engine cannot open (protected by a password, broken): one sheet that cannot be
-    /// made, counted among those not read, as an image that cannot be read.
-    Unreadable,    /// A PDF whose owner forbids printing it, with the rule kept (Options > PDF): no sheet, said.
+    /// A TIFF cut short after these pages: one sheet each, and one that cannot be made for those
+    /// missing, whose number nobody knows.
+    Cut(u32),
+    /// A PDF the engine cannot open (broken): one sheet that cannot be made, counted among those
+    /// not read, as an image that cannot be read.
+    Unreadable,
+    /// A PDF, the engine found not to start here (`pdf_engine::UNSAFE`): no sheet, said.
+    NoEngine,
+    /// A PDF whose owner forbids printing it, with the rule kept (Options > PDF): no sheet, said.
     Denied,
+    /// A PDF that asks a password not given for it: no sheet, said (Piero, 12/12).
+    Locked,
 }
 
 /// One sheet of a print: of which file (its place among the files) and what.
-#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Part {
     Image(usize),
-    /// A page (from 0) of a PDF.
+    /// A page (from 0) of a TIFF (of those that print, `tiff_pages`) or of a PDF.
     Page(usize, u32),
     Unreadable(usize),
 }
 
-/// The sheets of the files `counted`, in their order, the pages of each PDF in theirs.
+/// The sheets of the files `counted`, in their order, the pages of each TIFF and PDF in theirs.
 pub(crate) fn parts(counted: &[Counted]) -> Vec<Part> {
     let mut out = Vec::new();
     for (file, c) in counted.iter().enumerate() {
         match *c {
             Counted::Image => out.push(Part::Image(file)),
-            Counted::Pages(n) => out.extend((0..n).map(|page| Part::Page(file, page))),
+            Counted::Pages(n) | Counted::Cut(n) => out.extend((0..n).map(|page| Part::Page(file, page))),
             Counted::Unreadable => out.push(Part::Unreadable(file)),
-            Counted::Denied => {}
+            Counted::NoEngine | Counted::Denied | Counted::Locked => {}
+        }
+        if let Counted::Cut(_) = c {
+            out.push(Part::Unreadable(file));
         }
     }
     out
@@ -110,8 +120,11 @@ mod tests {
             [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Page(1, 2), Part::Unreadable(2), Part::Image(3), Part::Page(5, 0)]
         );
         assert_eq!(parts(&[]), []);
-        // A PDF whose owner forbids printing gives no sheet.
-        assert_eq!(parts(&[Counted::Denied, Counted::Image, Counted::Denied]), [Part::Image(1)]);
+        // A TIFF cut short: its pages, then one sheet not read.
+        assert_eq!(parts(&[Counted::Cut(2), Counted::Image]), [Part::Page(0, 0), Part::Page(0, 1), Part::Unreadable(0), Part::Image(1)]);
+        // A PDF whose owner forbids printing, that asks a password, or that the engine does not
+        // start for, gives no sheet.
+        assert_eq!(parts(&[Counted::Denied, Counted::Image, Counted::Locked, Counted::NoEngine]), [Part::Image(1)]);
     }
 
     /// The range written in the print window is of sheets: of an image followed by a PDF of five

@@ -190,6 +190,8 @@ error-phone-name-taken = The phone refused the copy: the folder already has a fi
 error-not-ready = The phone does not answer: unlock it and choose "File transfer" in its USB notification.
     EyeCanSee retries by itself every 2 seconds.
 error-use-mount = Direct access to the device failed.
+settings-unread = Your settings could not be read: EyeCanSee started with the default settings.
+    The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost.
 error-no-storage = The device shows no storage: unlock it and choose "File transfer" on it.
     EyeCanSee retries by itself every 2 seconds.
 
@@ -478,7 +480,7 @@ error-cancelled = Cancelled.
 error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
-about-tagline = Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows
+about-tagline = Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows
 about-license = Free software under the GNU General Public License, version 3 or later.
 about-warranty =
     It comes with no warranty, to the extent permitted by law: you use it at your own risk.
@@ -522,6 +524,7 @@ tb-thumb-size = Thumbnail size
 
 status-folders = Folders: { $n }
 status-images = Images: { $n }
+status-documents = Documents: { $n }
 status-videos = Videos: { $n }
 status-audio = Audio: { $n }
 status-deleting = Deleting { $n }…
@@ -680,7 +683,7 @@ opt-wheel = Mouse wheel in the viewer:
 opt-wheel-zoom = Zooms in and out
 opt-wheel-next = Shows the next or previous image
 opt-wheel-hint = Holding Ctrl, the wheel always zooms.
-# Under the two choices, with the PDF pages only (PDF35, choice 9): a draft for Piero.
+# Under the two choices, with the PDF pages only (PDF35, choice 9).
 opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
 opt-pdf-print-rule = Respect the PDF's restriction on printing
 opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
@@ -1402,6 +1405,7 @@ hint-options-open = Esc: close the Options
 hint-asking = Enter: answer the open window | Esc: close it
 hint-address = Tab: write the folder proposed in grey | Esc: take the proposal away
 hint-pdf-find = Enter, Shift + Enter: next, previous result | Esc: close the search
+hint-print-wait = Esc: cancel printing
 keys-double-grid = back to the grid
 keys-double-full = enter and leave full screen
 cad-engine-title = CAD engine
@@ -1426,7 +1430,7 @@ addon-cad = CAD engine
 addon-cad-about = Opens 3D models from CAD programs (STEP, IGES, BREP).
 addon-magick = Additional formats
 addon-magick-about = Opens less common formats, such as PSB (Photoshop) and XCF (GIMP).
-# PDF engine (#396): only in the test copy (feature `pdf`) until Piero approves the texts.
+# PDF engine (#396, feature `pdf`).
 addon-pdf = PDF engine
 addon-pdf-about = Shows the pages of PDF documents.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
@@ -1478,6 +1482,17 @@ first-start-leave = { $n ->
 }
 first-start-leave-download = Download and close
 first-start-leave-close = Close without downloading
+# In the bar: downloads that failed after the window was closed; $names, the add-ons.
+first-start-failed = The download failed: { $names }. You can try again from Tools > Options… > Add-ons.
+
+# The count of the copies in use (#443, copy_count.rs), only of who says yes: the last page of the
+# first-start window, then the box in Options > General.
+count-copy-title = One thing I ask
+count-copy-text = EyeCanSee is free and open source: no paid version, no ads, no account. The only thing I ask is to let me know that you use it: it keeps me going. If you say yes, once a day the program reads a small file on GitHub (there is one for each kind of copy: Microsoft Store, AppImage, Flatpak…). I only see how many times it was read in total, not who you are. GitHub sees your IP address, as with any download. You can turn it off in Options whenever you want.
+count-copy-yes = Yes, count this copy
+count-copy-privacy = Privacy policy
+opt-count-copy = Count this copy among those in use
+opt-count-copy-hint = At startup, at most once a day, EyeCanSee reads a small file on GitHub (there is one for each kind of copy: Microsoft Store, AppImage, Flatpak…). We only see how many times each file has been read in all; GitHub sees your IP address, as with any download. It does not change the update check.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Create desktop icon
@@ -1502,6 +1517,11 @@ default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where yo
 default-app-later = You can do it at any time from Tools > Options… > General.
 default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
 default-app-failed = Windows Settings could not be opened.
+default-app-pdf = Open PDF documents with EyeCanSee
+default-app-pdf-text = If you want, PDFs open with EyeCanSee when you double-click them.
+default-app-pdf-later = You can change it at any time from Tools > Options… > PDF.
+default-app-pdf-too = To open PDFs with EyeCanSee too, choose .pdf there as well.
+default-app-pdf-failed = The app that opens PDF documents could not be changed.
 default-app-bad-address = The address cannot be opened: { $uri }
 default-app-unknown-copy = Windows does not know this copy
 default-app-explain =
@@ -2133,8 +2153,6 @@ status-saving-n = { $n ->
 }
 save-lossy = This image is **compressed again** and may lose a little quality.
     A JPEG is rotated without loss only when its sides are multiples of 16 pixels; lossy WebP, AVIF and GIF are always compressed again.
-save-skipped = The changes cannot be saved over **{ $detail }**.
-    It is animated, has several pages or carries more than one image (the video of a motion photo, a depth map): those parts would be lost.
 save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
 save-pages = The changes cannot be saved over **{ $detail }**.
@@ -2161,6 +2179,7 @@ batch-skipped-why = { $n ->
     [one] It is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.
    *[other] They are animated, have several pages, are motion photos or carry a depth map: Save does not write them again.
 }
+batch-skipped-format = Save does not write over files in this format (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
     [videos] { $n ->
@@ -2356,8 +2375,8 @@ dup-none = No duplicates in this folder.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
-menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
-menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or PDF page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
+menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
+menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -2769,7 +2788,7 @@ tip-count = Tip { $n } of { $of }
 tip-guide = Read more in the guide
 tip-welcome-title = Welcome to EyeCanSee
 tip-welcome-text =
-    EyeCanSee shows the photos, videos, 3D models and CAD drawings of a folder as thumbnails, and opens them one at a time. It works the same way on this computer, on disks and USB sticks, on Android phones and on servers.
+    EyeCanSee shows the photos, videos, 3D models, CAD drawings and PDF documents of a folder as thumbnails, and opens them one at a time. It works the same way on this computer, on disks and USB sticks, on Android phones and on servers.
 
     On the left, the side panel with your disks, phones and servers; in the middle, the folder as thumbnails; under it, the information about the selected file. **Next** shows the other tips.
 tip-help-title = F1 opens the guide where you are
@@ -2846,7 +2865,7 @@ tip-slideshow-text =
     { "**" }Space** pauses, the arrows go to the next or the previous one, **Esc** ends the slideshow. The time and the transition between images are in **Tools > Options… > Slideshow**.
 tip-addons-title = Add-ons
 tip-addons-text =
-    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine and, on Windows, the additional formats.
+    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine, the PDF engine and, on Windows, the additional formats.
 
     Each one says what it is for, its size and whether it is already on this computer; **Download** or **Update** gets it.
 pano-flat = Flat photo
@@ -2986,8 +3005,14 @@ tip-copy-image-text =
     In the viewer, **Ctrl + C** puts the image on the clipboard, at its full size and turned as you see it: paste it with **Ctrl + V** into an image editor, a document or a chat.
     - On a video it copies the frame shown; on a 3D model or a drawing, the picture **Save as…** would make.
     - To copy the file itself, to paste it into a folder: **Edit > Copy file**.
-# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396). Drafts for Piero, off in the packages.
+tip-pdf-title = PDF documents
+tip-pdf-text =
+    PDF documents appear in the grid with their first page and open in the viewer with their pages one under the other.
+
+    The **wheel** scrolls the pages, **Page Down** and **Page Up** go to the start of the next and the previous page; **Ctrl** and the wheel zoom. They are shown by the PDF engine, downloaded once from **Tools > Options… > Add-ons**.
+# Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
+pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
 pdf-error-read = The PDF cannot be read: { $detail }.
 pdf-error-open = The PDF cannot be opened: it may be damaged, or not a PDF.
 pdf-error-password = The PDF is protected by a password.
@@ -3053,8 +3078,12 @@ print-skipped-denied = { $n ->
     [one] 1 PDF document left out: its author does not allow printing it. To change this: Tools > Options… > PDF.
    *[other] { $n } PDF documents left out: their authors do not allow printing them. To change this: Tools > Options… > PDF.
 }
-print-many-confirm = Print { $n } sheets? Each image goes on a sheet of its own.
-print-many-confirm-pdf = Print { $n } sheets? Each image or PDF page goes on a sheet of its own.
+print-skipped-locked = { $n ->
+    [one] 1 PDF is protected by a password and was not printed. Open it in the viewer and print it from there.
+   *[other] { $n } PDFs are protected by a password and were not printed. Open them in the viewer and print them from there.
+}
+print-many-confirm = Print { $n } sheets? Each image or page goes on a sheet of its own.
+print-many-confirm-pdf = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.
 status-print-counting = Preparing to print…
 status-preparing-print = { $n ->
@@ -3067,10 +3096,10 @@ status-printed = { $n ->
 }
 print-failed = Cannot print: { $detail }
 print-unreadable = { $n ->
-    [one] 1 image could not be read and was not printed.
-   *[other] { $n } images could not be read and were not printed.
+    [one] 1 image or page could not be read and was not printed.
+   *[other] { $n } images or pages could not be read and were not printed.
 }
 print-unreadable-pdf = { $n ->
-    [one] 1 image or PDF page could not be read and was not printed.
-   *[other] { $n } images or PDF pages could not be read and were not printed.
+    [one] 1 image or page could not be read and was not printed.
+   *[other] { $n } images or pages could not be read and were not printed.
 }

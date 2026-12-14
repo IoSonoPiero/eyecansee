@@ -68,7 +68,10 @@ impl App {
         let lasting = self.folder_error().or_else(|| self.viewer_error()).filter(|e| !e.is_empty());
         let (shown, closed) = bar_choice(self.error.clone(), lasting, self.lasting_closed.take());
         self.lasting_closed = closed;
-        let Some(e) = shown else { return };
+        // Behind them, until its ✕: the settings not read at start. Not an `error`, which goes
+        // away with the page, and a photo opened at start changes page at once.
+        let unread = shown.is_none();
+        let Some(e) = shown.or_else(|| self.settings_unread()) else { return };
         let c = theme::error_bar(ui.visuals());
         let frame = egui::Frame::new().fill(c.fill).inner_margin(egui::Margin { left: 20, right: 12, top: 10, bottom: 10 });
         let (close, copy) = (self.i18n.t("notice-close"), self.i18n.t("notice-copy"));
@@ -100,7 +103,9 @@ impl App {
             })
             .inner
         });
-        if panel.inner && self.error.take().is_none() {
+        if panel.inner && unread {
+            self.settings_unread_closed = true;
+        } else if panel.inner && self.error.take().is_none() {
             self.lasting_closed = Some(e);
         }
         // The band at the left and the line along the top, over the panel's whole rectangle.
@@ -108,6 +113,16 @@ impl App {
         let p = ui.painter();
         p.rect_filled(egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + 6.0, r.max.y)), 0.0, c.band);
         p.hline(r.x_range(), r.min.y + 0.5, egui::Stroke::new(1.0, c.line));
+    }
+
+    /// The settings could not be read at start (`Settings::not_read`): what is changed now is lost
+    /// at exit, said until the ✕.
+    fn settings_unread(&self) -> Option<String> {
+        if !self.settings.not_read || self.settings_unread_closed {
+            return None;
+        }
+        let file = crate::settings::config_path("settings.json").map(crate::win_root::said).unwrap_or_default();
+        Some(format!("{}\n({file})", self.i18n.t("settings-unread")))
     }
 
     /// Why the open folder shows nothing (a phone or a server that does not open, a folder that
@@ -406,6 +421,44 @@ mod tests {
         let host = it.error("error-host-changed", "nas.local (known_hosts, line 12)");
         let host = bar_parts(&host);
         assert_eq!((host.lead, host.lines.len(), host.detail.len()), ("La chiave di nas.local (known_hosts, line 12) è cambiata", 2, 0));
+    }
+
+    /// The settings not read (not opened, or not settings and not set aside: `Settings::not_read`)
+    /// are said at start, in the bar, until its ✕: also on a photo opened meanwhile, where an error
+    /// of the page before goes away.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn settings_not_read_said_until_closed() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("error_bar::tests::settings_not_read_said_until_closed") {
+            return;
+        }
+        let photo = folder("settings-unread", &["a.png"]).join("a.png").display().to_string();
+        let file = crate::settings::config_path("settings.json").unwrap().display().to_string();
+        for (lang, said) in [
+            ("en", ["Your settings could not be read: EyeCanSee started with the default settings.", "The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost."]),
+            ("it", ["Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.", "Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono."]),
+        ] {
+            let start = |not_read: bool| {
+                let mut h = Harness::start_with(&photo, |s| (s.not_read, s.language) = (not_read, Some(lang.into())));
+                h.keep_painted = true;
+                h.until(|a| a.viewing.is_some(), "the photo open");
+                h.frame(Vec::new());
+                h
+            };
+            let shown = |h: &Harness| said.iter().map(|s| s.to_string()).chain([format!("({file})")]).map(|s| h.painted.iter().any(|(t, _)| *t == s)).collect::<Vec<_>>();
+            let mut h = start(true);
+            assert_eq!(shown(&h), [true; 3], "{lang}: {:?}", h.painted);
+            h.key(egui::Key::Escape);
+            h.frame(Vec::new());
+            assert!(h.app.viewing.is_none());
+            assert_eq!(shown(&h), [true; 3], "{lang}: gone with the photo");
+            let line = h.painted.iter().find(|(t, _)| t == said[0]).unwrap().1;
+            // The ✕: at the end of the bar (12 points of margin), level with the first line.
+            h.click(egui::pos2(h.size.x - 12.0 - 12.0, line.center().y));
+            assert_eq!(shown(&h), [false; 3], "{lang}: the ✕ did not close it");
+            assert_eq!(shown(&start(false)), [false; 3], "{lang}: said with the settings read");
+        }
     }
 
     /// In the app (no screen): what failed is said in the error bar, to close and to copy, not in

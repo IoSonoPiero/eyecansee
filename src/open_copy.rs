@@ -323,11 +323,12 @@ impl Copies {
         }
     }
 
-    fn empty(&mut self) {
-        while !self.list.is_empty() {
-            self.remove(0);
-        }
+    /// All removed; the line for the log (`temp_file::remove_in`), `None` when there were none.
+    fn empty(&mut self) -> Option<String> {
+        let names: std::collections::HashSet<String> = self.list.drain(..).map(|c| c.entry.name).collect();
+        let line = crate::temp_file::remove_in(&self.dir, "options: copies of files from phones and servers", |name| names.contains(name));
         self.save();
+        line
     }
 
     fn stats(&self) -> (u64, u64) {
@@ -453,9 +454,9 @@ pub(crate) fn at_exit() {
     with(Copies::close);
 }
 
-/// Options > Thumbnails, Empty the copies: all removed.
-pub(crate) fn empty() {
-    with(Copies::empty);
+/// Options > Thumbnails, Empty the copies: all removed, and the line for the log.
+pub(crate) fn empty() -> Option<String> {
+    with(Copies::empty).flatten()
 }
 
 /// How many copies there are, and their bytes.
@@ -650,6 +651,27 @@ mod tests {
     }
 
     /// Empty removes every copy and its file; a folder written to takes its copies along.
+    /// The log says how many went and how many did not, with why: "emptied" was written before
+    /// trying. A folder is not removed as a file, on any system.
+    #[test]
+    fn the_log_tells_what_stayed_after_emptying() {
+        let mut c = copies("empty-said", 1 << 20);
+        let nothing = c.empty();
+        for n in 1..=2 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        let name = c.list[0].entry.name.clone();
+        let stays = c.dir.join(&name);
+        std::fs::remove_file(&stays).unwrap();
+        std::fs::create_dir(&stays).unwrap();
+        let why = std::fs::remove_file(&stays).unwrap_err();
+        let said = c.empty();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!(nothing, None);
+        assert_eq!(said, Some(format!("options: copies of files from phones and servers: 1 removed, 1 not removed; {why}: {name}")));
+    }
+
     #[test]
     fn emptying_removes_them_all() {
         let mut c = copies("empty", 1 << 20);

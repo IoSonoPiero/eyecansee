@@ -196,10 +196,40 @@ impl App {
     }
 }
 
+impl crate::App {
+    /// The window is closed: `at_exit`, then the process ends in `end_limit` at most.
+    pub(crate) fn closed(&mut self) {
+        self.at_exit();
+        if let Some(limit) = self.end_limit() {
+            crate::process_end::within(limit);
+        }
+    }
+
+    /// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the
+    /// call a phone is answering, which on Windows may take minutes (WPD's stall, #437). `None`
+    /// with a save under way, always waited for (`Drop for App`).
+    fn end_limit(&self) -> Option<std::time::Duration> {
+        self.saving.is_empty().then_some(std::time::Duration::from_secs(5))
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// A save under way is waited for however long it takes; anything else is not.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn only_a_save_holds_the_end() {
+        if own_folder("window_close::tests::only_a_save_holds_the_end") {
+            return;
+        }
+        let mut h = Harness::new(&folder("end-limit", &["a.png"]));
+        assert!(h.app.end_limit().is_some_and(|l| l.as_secs() <= 5));
+        h.app.saving.insert("a.png".into());
+        assert_eq!(h.app.end_limit(), None);
+    }
 
     /// The viewer open on a.png, "The window's ✕ goes back to the grid" on, as at first.
     pub(crate) fn viewer(name: &str) -> Harness {

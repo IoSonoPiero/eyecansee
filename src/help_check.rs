@@ -27,7 +27,7 @@ const CONTRACT: &[Area] = &[
     Area { names: ["Browsing", "Navigare"], ids: &["grid", "folders", "address", "bookmarks", "selection"] },
     Area {
         names: ["Viewing", "Guardare"],
-        ids: &["viewer", "metadata", "slideshow", "video", "model-3d", "model-export", "cad"],
+        ids: &["viewer", "metadata", "slideshow", "video", "model-3d", "model-export", "cad", "pdf"],
     },
     Area {
         names: ["Editing", "Modificare"],
@@ -47,7 +47,7 @@ const CONTRACT: &[Area] = &[
             "rotate",
         ],
     },
-    Area { names: ["Saving and converting", "Salvare e convertire"], ids: &["save-as", "convert", "convert-video"] },
+    Area { names: ["Saving and converting", "Salvare e convertire"], ids: &["save-as", "convert", "convert-video", "print"] },
     Area { names: ["Files", "File"], ids: &["copy-move", "rename", "delete", "new-image", "duplicates"] },
     Area {
         names: ["Devices and servers", "Dispositivi e server"],

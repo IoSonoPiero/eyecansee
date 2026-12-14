@@ -124,7 +124,7 @@ impl App {
         }
         let Some(Ask { then, .. }) = self.ffmpeg_ask.take() else { return true };
         let Some(old) = self.ffmpeg_lacks(&then) else {
-            self.ffmpeg_then(then);
+            self.ffmpeg_then(ctx, then);
             return true;
         };
         self.ffmpeg_open(then, old);
@@ -132,10 +132,10 @@ impl App {
     }
 
     /// What was asked goes on, FFmpeg there.
-    fn ffmpeg_then(&mut self, then: Then) {
+    fn ffmpeg_then(&mut self, ctx: &egui::Context, then: Then) {
         match then {
             Then::Save => self.ask_save(),
-            Then::Turn(paths, op) => self.batch_turn = Some((paths, op)),
+            Then::Turn(paths, op) => self.ask_batch_turn(ctx, paths, op),
             Then::Heic => self.choose_heic(),
         }
     }
@@ -235,7 +235,7 @@ impl App {
         } else if done {
             log!("ffmpeg asked for: downloaded");
             if let Some(a) = self.ffmpeg_ask.take() {
-                self.ffmpeg_then(a.then);
+                self.ffmpeg_then(ctx, a.then);
             }
         } else if close {
             self.ffmpeg_closed();

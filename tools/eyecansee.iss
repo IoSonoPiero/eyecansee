@@ -9,7 +9,7 @@ AppId={{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}
 AppName=EyeCanSee
 AppVersion={#AppVersion}
 AppPublisher=Pierluigi Montinaro
-AppComments=A viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor
+AppComments=A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
 AppPublisherURL=https://github.com/IoSonoPiero/eyecansee
 AppSupportURL=https://github.com/IoSonoPiero/eyecansee/issues
 AppUpdatesURL=https://github.com/IoSonoPiero/eyecansee/releases
@@ -39,8 +39,8 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"; InfoBeforeFile: "ins
 ; The name of the right-click entry and the description in Default apps, in the language of the installer.
 en.OpenWithEyeCanSee=Open with EyeCanSee
 it.OpenWithEyeCanSee=Apri con EyeCanSee
-en.AppDescription=Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor
-it.AppDescription=Visualizzatore e gestore di foto, video, modelli 3D e disegni CAD, con un editor delle immagini
+en.AppDescription=Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
+it.AppDescription=Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -223,6 +223,8 @@ Root: HKA; Subkey: "Software\Classes\.plt\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.hpgl\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.hpg\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.hgl\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
+; PDF documents (Piero, 12/12/2026): offered, as the rest, and never taken (test in src/default_app.rs).
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "EyeCanSee.Image"; ValueData: ""; Flags: uninsdeletevalue
 ; "Open with" for videos, the same way: offered, never the default.
 Root: HKA; Subkey: "Software\Classes\EyeCanSee.Video"; ValueType: string; ValueData: "EyeCanSee"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\EyeCanSee.Video"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "EyeCanSee"
@@ -383,6 +385,7 @@ Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".hpgl"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".hpg"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".hgl"; ValueData: "EyeCanSee.Image"
+Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "EyeCanSee.Image"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "EyeCanSee.Video"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "EyeCanSee.Video"
 Root: HKA; Subkey: "Software\EyeCanSee\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "EyeCanSee.Video"
@@ -790,6 +793,9 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.hpg\shell\EyeCanSee
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.hgl\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.hgl\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.hgl\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\EyeCanSee"; ValueType: string; ValueData: "{cm:OpenWithEyeCanSee}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\EyeCanSee"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\eyecansee.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\EyeCanSee\command"; ValueType: string; ValueData: """{app}\eyecansee.exe"" ""%1"""

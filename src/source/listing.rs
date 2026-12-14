@@ -103,6 +103,8 @@ pub struct Kinds {
     pub magick: bool,
     /// A STEP, IGES or BREP file, opened by the CAD engine (`occt::occt_name`).
     pub occt: bool,
+    /// PDFs (`decode::is_pdf`: none without the feature `pdf`), shown by the PDF engine.
+    pub pdfs: usize,
 }
 
 #[derive(Clone)]
@@ -155,7 +157,13 @@ impl Listing {
             KINDS_LOOKED.with(|n| n.set(n.get() + self.files.len()));
             let count = |kind: fn(&str) -> bool| self.files.iter().filter(|f| kind(&f.path)).count();
             let any = |kind: fn(&str) -> bool| self.files.iter().any(|f| kind(&f.path));
-            Kinds { videos: count(crate::decode::is_video), audio: count(crate::decode::is_audio), magick: any(crate::decode::is_magick), occt: any(crate::occt::occt_name) }
+            Kinds {
+                videos: count(crate::decode::is_video),
+                audio: count(crate::decode::is_audio),
+                magick: any(crate::decode::is_magick),
+                occt: any(crate::occt::occt_name),
+                pdfs: count(crate::decode::is_pdf),
+            }
         })
     }
 

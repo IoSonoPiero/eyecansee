@@ -42,6 +42,25 @@ pub(crate) fn text_for(path: &Path, mine: &Value, written: &[&str]) -> Option<St
     serde_json::to_string_pretty(&merged(mine, base.as_ref(), read(path).as_ref())).ok()
 }
 
+/// `text` in place of `path`, whose `lock` the caller holds: whether it is there.
+pub(crate) fn put(path: &Path, text: &str) -> bool {
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    // On the disk before it replaces the old file: after a power cut the renamed file could
+    // otherwise be empty on some file systems.
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        f.sync_all()
+    });
+    match written {
+        Ok(()) => std::fs::rename(&tmp, path).is_ok(),
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp);
+            false
+        }
+    }
+}
+
 /// What `path` holds now, as JSON.
 fn read(path: &Path) -> Option<Value> {
     std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
@@ -50,6 +69,26 @@ fn read(path: &Path) -> Option<Value> {
 /// The value of `key` in `path` now, maybe written by another window since this one read it.
 pub(crate) fn now(path: &Path, key: &str) -> Option<Value> {
     read(path)?.get(key).cloned()
+}
+
+/// This window took `value` from the file for `key`: from here on that is what it read, so a later
+/// save leaves the key to the other windows unless this one changes it.
+pub(crate) fn taken(path: &Path, key: &str, value: Value) {
+    let mut base = BASE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, Value::Object(values))) = base.iter_mut().find(|(p, _)| p == path) {
+        values.insert(key.to_owned(), value);
+    }
+}
+
+/// `value` written for `key` alone, the rest as the file has it now: for a thread that must not
+/// save the window's settings, which may have changed since. What this window read stays as it
+/// was, so its next save leaves the key as written here. False when it is not written: no file,
+/// or one that is not settings.
+pub(crate) fn write_key(path: &Path, key: &str, value: Value) -> bool {
+    let _lock = lock(path);
+    let Some(Value::Object(mut file)) = read(path) else { return false };
+    file.insert(key.to_owned(), value);
+    serde_json::to_string_pretty(&file).is_ok_and(|text| put(path, &text))
 }
 
 /// `mine`, but for each key this process has not changed since `base` (same value) the one the

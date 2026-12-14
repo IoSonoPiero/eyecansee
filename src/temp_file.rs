@@ -56,7 +56,9 @@ fn pdf_copy(name: &str) -> bool {
 /// (`save_lock::tidy`). Not with `EYECANSEE_MULTI`: another instance may be using them.
 pub(crate) fn remove_old_copies() {
     if !crate::single::multi() {
-        remove_old_in(&std::env::temp_dir());
+        if let Some(line) = remove_old_in(&std::env::temp_dir()) {
+            log!("{line}");
+        }
         crate::open_copy::tidy();
         crate::transfer::remove_left(false);
         crate::component::remove_parts();
@@ -64,16 +66,27 @@ pub(crate) fn remove_old_copies() {
     }
 }
 
-fn remove_old_in(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if old(&name) {
-            log!("old temporary copy removed: {name}");
-            let _ = std::fs::remove_file(entry.path());
+fn remove_old_in(dir: &Path) -> Option<String> {
+    remove_in(dir, "old temporary copies", old)
+}
+
+/// The files of `dir` whose name is `ours`, removed; and the line for the log, of `what`: how many
+/// went, how many did not and why, each reason with the names. `None` when there were none.
+pub(crate) fn remove_in(dir: &Path, what: &str, ours: impl Fn(&str) -> bool) -> Option<String> {
+    let (mut gone, mut left) = (0, std::collections::BTreeMap::<String, Vec<String>>::new());
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !ours(&name) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => gone += 1,
+            Err(e) => left.entry(e.to_string()).or_default().push(name),
         }
     }
+    let kept: usize = left.values().map(Vec::len).sum();
+    let why: String = left.iter().map(|(e, names)| format!("; {e}: {}", names.join(", "))).collect();
+    (gone + kept > 0).then(|| format!("{what}: {gone} removed, {kept} not removed{why}"))
 }
 
 #[cfg(test)]
@@ -116,6 +129,33 @@ mod tests {
         let (gone, kept) = (old.iter().all(|f| !f.exists()), others.iter().all(|f| f.exists()));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(gone && kept);
+    }
+
+    /// The log says how many went and how many did not, with why: a folder with the name of a copy
+    /// (left by a test) was said removed and stayed (winvm, 14/12). Nothing to remove, no line.
+    #[test]
+    fn the_log_tells_what_stayed() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-temp-said-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("model.step"), b"x").unwrap();
+        let nothing = remove_old_in(&dir);
+        let name = |n: u8| format!("{}123-{n}.step", crate::occt::temp_prefix());
+        for n in [1, 2] {
+            std::fs::write(dir.join(name(n)), b"x").unwrap();
+        }
+        let went = remove_old_in(&dir);
+        std::fs::write(dir.join(name(1)), b"x").unwrap();
+        // A folder is not removed as a file, on any system.
+        std::fs::create_dir(dir.join(name(3))).unwrap();
+        let why = std::fs::remove_file(dir.join(name(3))).unwrap_err();
+        let some = remove_old_in(&dir);
+        let stayed = dir.join(name(3)).exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(nothing, None);
+        assert_eq!(went.as_deref(), Some("old temporary copies: 2 removed, 0 not removed"));
+        assert_eq!(some, Some(format!("old temporary copies: 1 removed, 1 not removed; {why}: {}", name(3))));
+        assert!(stayed);
     }
 
     /// A copy of a PDF for its engine left by a run closed by force goes at start too (#396).

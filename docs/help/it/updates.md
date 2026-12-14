@@ -22,4 +22,10 @@ EyeCanSee può tenersi aggiornato da solo. Come, dipende da come l'hai installat
 
 ## Spegnere il controllo
 
-Togli la spunta a **Controlla gli aggiornamenti all'avvio** in **Strumenti > Opzioni… > Generale**. EyeCanSee contatta allora GitHub (o, nella copia del Microsoft Store, lo Store) solo quando scegli **Controlla gli aggiornamenti**. Viene inviata solo la richiesta dell'ultima versione, con ciò che porta ogni scaricamento (il tuo indirizzo IP, nome e versione dell'app): niente sulle tue immagini.
+Togli la spunta a **Controlla gli aggiornamenti all'avvio** in **Strumenti > Opzioni… > Generale**. EyeCanSee cerca allora una versione nuova solo quando scegli **Controlla gli aggiornamenti**. Viene inviata solo la richiesta dell'ultima versione, con ciò che porta ogni scaricamento (il tuo indirizzo IP, nome e versione dell'app): niente sulle tue immagini.
+
+## Contare le copie in uso
+
+Se dici sì, EyeCanSee fa sapere a chi lo sviluppa quante copie sono in uso. All'avvio, al massimo una volta al giorno, legge un piccolo file su GitHub: ce n'è uno per ogni tipo di copia (Microsoft Store, installer, zip, AppImage, Flatpak, pacchetto Fedora). Chi sviluppa EyeCanSee vede solo quante volte ogni file è stato letto in tutto. GitHub vede ciò che vede per ogni download: il tuo indirizzo IP, il nome e la versione dell'app. Niente distingue la tua copia dalle altre, e non viene inviato nulla sui tuoi file.
+
+È spento finché non lo accendi. EyeCanSee lo chiede una volta, nella finestra del primo avvio; dopo lo trovi in **Strumenti > Opzioni… > Generale**, **Conta questa copia tra quelle in uso**. Senza rete non succede niente: nessun messaggio e nessuna attesa.

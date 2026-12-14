@@ -3,13 +3,29 @@
 //! (`text`). A program of its own, downloaded as an add-on, so that a
 //! file that crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it
 //! shows PDFs and starts it again if it ends. It reads requests on its input and answers on its
-//! output (`protocol`); no network, no files written.
+//! output (`protocol`); no network, no files written: before it reads a PDF it takes the right to them
+//! away from itself, on Linux both, on Windows the files on disks with permissions (`fence`).
 //!
 //! PDFium (`libpdfium.so`, `pdfium.dll`, next to the program) draws the pages; hayro, inside the
 //! program, those PDFium cannot open. A panic is caught and answered as an error; a page that
 //! takes longer than `LIMIT` is answered as an error and the engine ends, as it cannot stop the
 //! drawing halfway.
 
+/// What the engine may do, taken away by itself before it reads a PDF: `fence::raise`, called once
+/// with PDFium loaded and no other thread started. An error: the engine must not start.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "fence_linux.rs"]
+mod fence;
+#[cfg(windows)]
+#[path = "fence_windows.rs"]
+mod fence;
+/// No fence on the other systems, which the add-on is not built for.
+#[cfg(not(any(windows, all(target_os = "linux", target_arch = "x86_64"))))]
+mod fence {
+    pub fn raise() -> Result<(), String> {
+        Ok(())
+    }
+}
 mod fold;
 mod layers;
 mod lex;
@@ -28,11 +44,18 @@ use protocol::{Answer, Code, Request};
 /// The longest a request may take. EyeCanSee waits a little longer before it ends the engine.
 const LIMIT: Duration = Duration::from_secs(20);
 
+/// How the engine ends, before its hello, when its fence does not go up: EyeCanSee tells it from an
+/// engine that does not work by this number (`pdf_engine::UNSAFE`).
+const UNSAFE: i32 = 20;
+
 fn main() {
     // A panic is answered as an error: nothing on the standard error, which nobody reads.
     std::panic::set_hook(Box::new(|_| {}));
     let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
     let mut pages = Pages::new(dir.as_deref());
+    if fence::raise().is_err() {
+        std::process::exit(UNSAFE);
+    }
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let busy = Arc::new(Mutex::new(None));
     {
@@ -119,3 +142,9 @@ mod tests;
 
 #[cfg(test)]
 mod password_tests;
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod fence_tests;
+
+#[cfg(all(test, windows))]
+mod fence_windows_tests;

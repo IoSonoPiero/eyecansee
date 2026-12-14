@@ -13,7 +13,7 @@ use super::Window;
 use super::work::{Done, Job};
 use crate::actions::Act;
 use crate::edit::save::{Depth, Plan};
-use crate::encode::{Format, Original};
+use crate::encode::Original;
 use crate::meta_strip::Keep;
 use crate::kept::Send;
 use crate::source::{self, Deletion};
@@ -122,7 +122,7 @@ impl Prepared {
 
     /// The choice of the metadata is offered: the original has some, and the file's format holds it.
     fn offers_keep(&self) -> bool {
-        self.original.has_meta() && Format::of_file(&self.plan.name).is_some_and(Format::holds_meta)
+        self.original.has_meta() && self.plan.format.holds_meta()
     }
 }
 
@@ -153,7 +153,7 @@ pub(crate) async fn prepare(store: &crate::source::Store, path: &str, (doc, orig
     if !over {
         plan.name = source::name(&target).to_string();
     }
-    let place = doc.has_cover() && Format::of_file(&plan.name).is_some_and(|f| original.has_place(f));
+    let place = doc.has_cover() && original.has_place(plan.format);
     // The page is set by the one that asks (`edit_prepare`).
     Ok(Prepared { plan, doc: doc.clone(), original, word, taken, target, send, over, gone, bytes, keep, place, page: 0 })
 }
@@ -191,14 +191,14 @@ impl App {
 
     /// Why this page can never write over its original (`why_not_overwrite` without a save under
     /// way): what decides the main button (issue #96), which must not change while a save is sent.
-    pub(super) fn why_never_overwrite(&self, w: &Window) -> Option<String> {
+    pub(crate) fn why_never_overwrite(&self, w: &Window) -> Option<String> {
         if w.new {
             return Some(self.i18n.t("edit-new-off"));
         }
         let place = w.place.as_ref();
         if let Some(id) = place.and_then(|p| p.store.no_overwrite(&w.path)) {
             Some(self.i18n.t(id))
-        } else if crate::encode::Format::of_file(&w.path).is_none() || !place.is_some_and(|p| crate::selection::can_change_in(&p.base, &w.path)) {
+        } else if w.format.is_none() || !place.is_some_and(|p| crate::selection::can_change_in(&p.base, &w.path)) {
             Some(self.i18n.t_args("save-format", &[("name", &crate::save_dialogs::md(source::name(&w.path)))]))
         } else {
             None
@@ -473,7 +473,7 @@ impl App {
         let (Some(original), Some(Ok((_, _, size)))) = (w.photo(), &w.original) else { return false };
         let convert = w.save_as_page(self.viewing.is_some());
         let (doc, size, tx, ctx, asked) = (w.doc.clone(), *size, self.tx.clone(), ctx.clone(), convert.asked);
-        let jpeg = crate::encode::Format::of_file(&w.path) == Some(crate::encode::Format::Jpeg);
+        let jpeg = w.format == Some(crate::encode::Format::Jpeg);
         let (store, path, bytes) = (w.place.as_ref().map(|p| p.store.clone()).filter(|_| jpeg), w.path.clone(), w.bytes.clone());
         self.rt.spawn(async move {
             let file = match (bytes, store) {

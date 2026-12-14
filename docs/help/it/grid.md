@@ -9,6 +9,7 @@ La griglia mostra cosa c'è nella cartella aperta: prima la cella ![..](icon://c
 - I **video**, con un fotogramma del video e il simbolo ![Video](icon://color-video) nell'angolo. Vedi [Riprodurre i video](video.md).
 - I **file audio**, con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota musicale se non hanno copertina.
 - I **modelli 3D** e i **disegni CAD**, con un'immagine del modello o del disegno. Vedi [Modelli 3D](model-3d.md) e [Disegni CAD](cad.md).
+- I **documenti PDF**, con la loro prima pagina, o un lucchetto quando chiedono una password. Vedi [Documenti PDF](pdf.md).
 
 Tieni il mouse fermo su un file per vederne i dettagli, in due colonne: il nome intero con l'estensione (quello sotto la miniatura può essere tagliato), il peso, la data del file e, quando i suoi metadati sono già stati letti, le dimensioni in pixel. Su una cartella compare il suo nome.
 
@@ -36,10 +37,10 @@ Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando 
 **Visualizza > Mostra** (anche nel menu del clic destro su uno spazio vuoto della griglia) sceglie cosa mostra la griglia:
 
 - **Immagini, video e audio** (predefinito): tutto.
-- **Solo immagini**: foto, modelli 3D e disegni CAD, senza video e audio.
+- **Solo immagini**: foto, modelli 3D, disegni CAD e documenti PDF, senza video e audio.
 - **Solo video** o **Solo audio**.
 
-La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini, video e file audio.
+La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini (anche i modelli 3D e i disegni CAD), documenti PDF, file audio e video.
 
 ## Trovare un file dal nome
 

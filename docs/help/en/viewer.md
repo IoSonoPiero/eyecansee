@@ -87,5 +87,6 @@ A video at full screen fills the screen: its bar appears over the bottom of the 
 - Rotate and flip the photo: see [Rotating and flipping](rotate.md).
 - Draw on it, crop it, hide parts of it: see [Editing an image](editor.md) (**Ctrl + E**).
 - Save a copy in another format: see [Save as](save-as.md) (**Ctrl + Shift + S**).
+- Print it: see [Printing](print.md) (**Ctrl + P**).
 - **F2** renames the photo and **Del** deletes it, as in the grid; after a deletion the next photo appears.
 - A right click on the photo opens a menu with these actions and more.

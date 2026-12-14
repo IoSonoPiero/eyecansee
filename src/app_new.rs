@@ -87,6 +87,7 @@ impl App {
             preparing: None,
             skipped: Vec::new(),
             skipped_large: Vec::new(),
+            not_turned: Vec::new(),
             batch_saved: None,
             held: None,
             after_turn: None,
@@ -109,6 +110,7 @@ impl App {
             stall_notice: None,
             open_address: None,
             batch_turn: None,
+            turn_look: None,
             batch_summary: None,
             jobs_report: None,
             jobs_quiet: Vec::new(),
@@ -122,11 +124,13 @@ impl App {
             address: String::new(),
             error: None,
             lasting_closed: None,
+            settings_unread_closed: false,
             kept: Vec::new(),
             title: String::new(),
             help: help::Guide::default(),
             tip: None,
             first_start: None,
+            first_start_after: Default::default(),
             about: false,
             clip: None,
             paste_to: None,
@@ -160,6 +164,7 @@ impl App {
             editor: None,
             edit_held: None,
             animated: Default::default(),
+            real_names: Default::default(),
             frames: Default::default(),
             #[cfg(feature = "pdf")]
             pdf: Default::default(),
@@ -207,6 +212,7 @@ impl App {
         if app.settings.check_updates {
             app.check_updates(ctx);
         }
+        crate::copy_count::at_start(&app.settings);
         let home = crate::navigation::home_or("/");
         let last = app.settings.last_location.clone().filter(|_| app.settings.remember_location);
         // The last start with Vulkan never drew, or the driver does not work (`gpu_start`): said

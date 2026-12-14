@@ -45,6 +45,13 @@ pub(crate) fn hold_noting(path: &Path, waiting: impl FnOnce()) -> Option<Held> {
     Some(Held(file))
 }
 
+/// As `hold`, without waiting: `None` also while another window holds it.
+pub(crate) fn hold_now(path: &Path) -> Option<Held> {
+    let file = open(path)?;
+    file.try_lock().ok()?;
+    Some(Held(file))
+}
+
 /// As `hold`, shared with any other holder that takes it shared too; waits only while one holds
 /// it for itself alone (`held`, a moment).
 pub(crate) fn hold_shared(path: &Path) -> Option<Held> {
@@ -82,6 +89,7 @@ mod tests {
         let copy = held.try_clone().unwrap();
         let other = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "taken while held");
+        assert!(super::hold_now(&path).is_none(), "not waited for");
         drop(held);
         assert!(other.try_lock().is_ok(), "free once dropped");
         drop((other, copy));

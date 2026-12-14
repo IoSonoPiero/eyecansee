@@ -362,7 +362,7 @@ impl App {
     /// The system window for the key file, opening in ~/.ssh, or in the home folder without it.
     fn pick_key(&self, ctx: &egui::Context, slot: Arc<Mutex<Option<PathBuf>>>) {
         let ctx = ctx.clone();
-        let mut dialog = rfd::AsyncFileDialog::new().set_title(self.i18n.t("addr-key"));
+        let mut dialog = crate::window_parent::file_dialog().set_title(self.i18n.t("addr-key"));
         if let Some(home) = std::env::home_dir() {
             let ssh = home.join(".ssh");
             dialog = dialog.set_directory(if ssh.is_dir() { ssh } else { home });

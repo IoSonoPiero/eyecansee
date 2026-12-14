@@ -17,6 +17,13 @@ const GAP: f32 = 14.0;
 pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + if cfg!(feature = "pdf") { crate::options_tabs::ONE_MORE } else { 0.0 };
 
 impl App {
+    /// The answer on the count of the copies may have changed in another window: read again, so
+    /// its box in General shows what is so (#443).
+    pub(crate) fn open_options(&mut self) {
+        self.settings.read_count();
+        self.options = true;
+    }
+
     /// Every change is saved immediately.
     pub(crate) fn options_window(&mut self, ctx: &egui::Context) {
         let mut open = self.options;
@@ -29,6 +36,8 @@ impl App {
         let (addons, downloads) = (&mut self.addons_tab, &self.downloads);
         let mut download = None;
         let mut make_default = false;
+        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
+        let mut pdf: Option<bool> = None;
         // Fixed id: changing language changes the title, and the window must not move.
         // One tab per subject, in a column on the left (eight or more tabs do not fit in a row in
         // every language; `options_tabs.rs`). Fixed size and in the middle, so changing tab does
@@ -49,11 +58,11 @@ impl App {
                     ui.vertical(|ui| match tab {
                         OptTab::Slideshow => crate::slideshow::options_ui(ui, s, i18n),
                         OptTab::Video => crate::engine::options_ui(ui, s, i18n),
-                        OptTab::General => make_default = general_tab(ui, s, i18n, languages),
+                        OptTab::General => make_default = general_tab(ui, s, i18n, languages, General::here()),
                         OptTab::Look => look_tab(ui, s, i18n),
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
-                        OptTab::Pdf => crate::pdf_options::tab(ui, s, i18n),
+                        OptTab::Pdf => pdf = crate::pdf_options::tab(ui, s, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -78,16 +87,20 @@ impl App {
             // The thumbnails in memory are still the old ones: the open folder redoes them once the
             // cache is empty (`Msg::Purged`); read before, the old ones came back from it (#326).
             let (tx, ctx) = (self.tx.clone(), ctx.clone());
-            thumbcache::purge(move || {
-                let _ = tx.send(crate::loader::Msg::Purged);
+            thumbcache::purge(move |purged| {
+                let _ = tx.send(crate::loader::Msg::Purged(purged));
                 ctx.request_repaint();
             });
-        } else if purged == Some(Emptying::Copies) {
-            log!("options: copies of files from phones and servers emptied");
-            crate::open_copy::empty();
+        } else if purged == Some(Emptying::Copies)
+            && let Some(line) = crate::open_copy::empty()
+        {
+            log!("{line}");
         }
         if make_default {
             self.make_default();
+        }
+        if let Some(on) = pdf {
+            self.pdf_default_set(on);
         }
         self.options = open;
         self.options_changed(ctx, &before);
@@ -303,8 +316,27 @@ impl App {
     }
 }
 
+/// What Options > General shows only in some copies.
+#[derive(Clone, Copy)]
+struct General {
+    /// The box of the updates: not in the Flatpak and the Fedora package, which the system updates;
+    /// the Store copy asks the Store (`update::Kind::Store`).
+    updates: bool,
+    /// The box of the count of the copies in use (#443), also in those two.
+    count: bool,
+    /// The button of the default app: on Windows, in the copies that can have a desktop icon.
+    default_app: bool,
+}
+
+impl General {
+    /// In this copy.
+    fn here() -> Self {
+        General { updates: !crate::update::by_system(), count: crate::copy_count::offered(), default_app: crate::default_app::offered() }
+    }
+}
+
 /// True when **Make EyeCanSee the default…** was pressed (Windows, #325).
-fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&'static str, String)]) -> bool {
+fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&'static str, String)], shown: General) -> bool {
     let t = |id| i18n.t(id);
     ui.checkbox(&mut s.remember_location, t("opt-remember-location")).on_hover_text(t("opt-remember-location-hint"));
     ui.checkbox(&mut s.remember_scroll, t("opt-remember-scroll")).on_hover_text(t("opt-remember-scroll-hint"));
@@ -316,14 +348,16 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     ui.radio_value(&mut s.window_start, WindowStart::Remember, t("opt-window-remember"));
     ui.add_space(6.0);
     language_rows(ui, &mut s.language, i18n, languages);
-    // The Flatpak and the Fedora package are updated by the system; the Store copy asks the Store
-    // (`update::Kind::Store`).
-    if !crate::update::by_system() {
+    if shown.updates || shown.count {
         ui.add_space(6.0);
+    }
+    if shown.updates {
         ui.checkbox(&mut s.check_updates, t("opt-check-updates")).on_hover_text(t("opt-check-updates-hint"));
     }
-    // Windows only, in the copies that can have a desktop icon (`default_app::offered`).
-    crate::default_app::offered() && {
+    if shown.count {
+        crate::first_start_count::option(ui, &mut s.count_copy, i18n);
+    }
+    shown.default_app && {
         ui.add_space(10.0);
         ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
     }
@@ -632,6 +666,7 @@ fn outside(ctx: &egui::Context, ring: egui::LayerId, id: egui::Id) -> bool {
 mod tests {
     use eframe::egui::Key;
 
+    use super::{General, OPTIONS_HEIGHT, PAGE, general_tab};
     use crate::OptTab;
     use crate::audit_family_1::{Harness, folder, keys_stay_in_window, own_folder};
     use eframe::egui;
@@ -718,6 +753,31 @@ mod tests {
         }
     }
 
+    /// #443: General with all it can show (the box of the updates, that of the count with its link,
+    /// the button of Windows) stays in the page of the window, in every language.
+    #[test]
+    fn general_fits_with_everything() {
+        use crate::addons_ui::tests::{frame, headless};
+        let (ctx, _) = headless();
+        for (lang, _) in crate::i18n::languages() {
+            let (i18n, mut s) = (crate::i18n::I18n::new(lang), crate::settings::Settings::default());
+            let height = |count: bool, s: &mut crate::settings::Settings| {
+                let mut used = egui::Vec2::ZERO;
+                for _ in 0..3 {
+                    frame(&ctx, Vec::new(), |ui| {
+                        ui.set_max_width(PAGE);
+                        used = ui.scope(|ui| general_tab(ui, s, &i18n, &crate::i18n::languages(), General { updates: true, count, default_app: true })).response.rect.size();
+                    });
+                }
+                used
+            };
+            let (without, with) = (height(false, &mut s), height(true, &mut s));
+            assert!(with.y > without.y && with.y < without.y + 30.0, "{lang}: one row more, {without:?} {with:?}");
+            assert!(with.y <= OPTIONS_HEIGHT && with.x <= PAGE, "{lang}: {with:?} in {PAGE} x {OPTIONS_HEIGHT}");
+            assert_eq!(s.count_copy, None, "{lang}: drawn only, not answered");
+        }
+    }
+
     /// #389: on Windows the Add-ons page has four rows and the last one went under the window's
     /// bottom (a window of 1200 × 835 points in winvm, 6/12): the list scrolled, but egui's
     /// floating bar is not drawn until the pointer is over it, so nothing showed there was more.
@@ -734,7 +794,7 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = addons_with(Some(MAGICK_WINDOWS));
-        // And a fifth, the PDF engine, in the test copy (#396).
+        // And a fifth, the PDF engine (#396).
         assert_eq!(addons.len(), if cfg!(feature = "pdf") { 5 } else { 4 }, "the four add-ons of Windows");
         let last = *addons.last().unwrap();
         for lang in ["en", "it"] {

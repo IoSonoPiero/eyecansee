@@ -22,7 +22,7 @@ pub(crate) fn now() -> Now {
     if crate::logging::by_variable() {
         return Now::Variable;
     }
-    crate::logging::file_now().map_or(Now::Nothing, |p| Now::File(p.to_string_lossy().into_owned()))
+    crate::logging::file_now().map_or(Now::Nothing, |p| Now::File(crate::win_root::said(p)))
 }
 
 pub(crate) fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {

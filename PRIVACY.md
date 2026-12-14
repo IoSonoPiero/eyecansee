@@ -18,9 +18,9 @@ Your images, videos, phones and drives are read and changed only on your compute
 
 Settings, saved servers, the thumbnail cache, the copies of the pictures, 3D models and drawings you open from phones and servers (within the space chosen in Options, readable only by you), downloaded components and, only while you turn it on in Options, the diagnostic log, in the app's data folder. Among the settings are your answer about the count of the copies in use and the day of its last download. The log stays on your computer and the app never sends it. It holds what the app does, with the names of the files, folders, servers and addresses involved, and the keys and clicks it receives, but not the letters you type in a field. Passwords are never written. The Microsoft Store version removes them when it is uninstalled.
 
-## This website
+## The website and the Flatpak page
 
-The website (eyecansee.app) counts its visits with [Umami](https://umami.is) 3.4.1, running on a server of the developer, to know how many people see the site and which pages they come from. For each page opened it records the time, the page's address and title, the address of the page the visitor came from, the browser, the operating system, the kind of device (desktop, laptop, tablet or phone), the screen size, the browser's language, and the country, region and city found from the IP address. Umami does not store the IP address, sets no cookies and writes nothing on the visitor's device; the counts are not shared with anyone. The counts are kept for 24 months and then deleted.
+The website (eyecansee.app) and the page of the Flatpak repository (flatpak.eyecansee.app) count their visits with [Umami](https://umami.is) 3.4.1, running on a server of the developer, to know how many people see them and which pages they come from. For each page opened it records the time, the page's address and title, the address of the page the visitor came from, the browser, the operating system, the kind of device (desktop, laptop, tablet or phone), the screen size, the browser's language, and the country, region and city found from the IP address. On the Flatpak page it also records the clicks on the download button and on the button that copies the install command. Installing and updating the Flatpak are not counted. Umami does not store the IP address, sets no cookies and writes nothing on the visitor's device; the counts are not shared with anyone. The counts are kept for 24 months and then deleted.
 
 The requests to umami.montinaro.info go through Cloudflare, which sees the IP address of each request.
 
@@ -30,7 +30,7 @@ The app sends the developer no data about you or about how you use it.
 
 ## Who is responsible, and your rights
 
-The app and the website are made by Pierluigi Montinaro, who is responsible for the data described here. The visits are counted on the basis of the developer's legitimate interest in knowing how the website is used.
+The app and the website are made by Pierluigi Montinaro, who is responsible for the data described here. The visits are counted on the basis of the developer's legitimate interest in knowing how the website and the Flatpak page are used.
 
 The copies in use are counted only with your consent, which you can withdraw in Options at any time. Turning it off does not affect what was counted before. The totals hold nothing that can be linked to you, so the developer cannot tell which downloads were yours.
 

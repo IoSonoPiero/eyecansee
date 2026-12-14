@@ -78,7 +78,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 
 - JPEG e Radiance HDR non hanno la trasparenza: le parti trasparenti diventano bianche. La pagina lo dice.
 - Un'icona (ICO) contiene al massimo 256 × 256 pixel: un'immagine più grande viene ridotta. La pagina lo dice.
-- Un'immagine animata (GIF, WebP, APNG, AVIF) o con più pagine (TIFF) viene salvata come l'immagine mostrata, il suo primo fotogramma o la prima pagina: il file nuovo ha solo quella. La pagina lo dice.
+- Un'immagine animata (GIF, WebP, APNG, AVIF) o con più pagine (TIFF) viene salvata come un'immagine sola: dal visore il fotogramma o la pagina che si sta guardando, a piena qualità; dalla griglia il primo fotogramma o la prima pagina. Se il visore mostra solo il primo (vedi [Limiti noti](limits.md)), viene salvato quello. La pagina dice che il file nuovo ha una sola immagine.
 - Un modello glTF che mette una sua parte più volte nella gerarchia, cosa che il formato non permette, mostra quella parte una volta sola: il file nuovo la contiene una volta sola, e la pagina lo dice.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer non viene aperta subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee). La scelta vale per quel file finché EyeCanSee resta aperto. **Annulla** è la scelta predefinita (anche con **Invio** ed **Esc**) e chiude la pagina.
 - EyeCanSee non sa scrivere JPEG XL, e scrive HEIC solo tramite FFmpeg: vedi [Formati supportati](formats.md).

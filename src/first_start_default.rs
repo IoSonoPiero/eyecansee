@@ -1,7 +1,8 @@
 //! The default app page of the first-start window (Windows, #325): its title, why Windows lets
 //! only the user choose, the logo, and a large **Make EyeCanSee the default…** that opens the
-//! Windows page where the types are chosen (`default_app.rs`). Next never waits for it. Shown on
-//! the first start in a copy Windows knows (`default_app::ask_at_start`), after the desktop icon.
+//! Windows page where the types are chosen (`default_app.rs`). The button that closes never waits
+//! for it. Shown as the last page in a copy Windows knows (`default_app::ask_at_start`). On Linux
+//! the same place has a box for the PDF documents alone (`pdf_page`, #396, `pdf_default.rs`).
 
 use eframe::egui;
 
@@ -23,6 +24,8 @@ pub(crate) enum State {
 const LOGO: f32 = 96.0;
 /// Height of the button.
 const BUTTON: f32 = 52.0;
+/// Side of the box to tick, as on the add-ons' cards.
+const TICK: f32 = 20.0;
 
 /// The line under the button.
 fn look(d: &State) -> Line<'_> {
@@ -33,9 +36,61 @@ fn look(d: &State) -> Line<'_> {
     }
 }
 
-/// The page. `logo`: the app's icon, 96 pixels.
-pub(crate) fn page(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, i18n: &I18n) {
-    page_with(ui, logo, d, i18n, open_here);
+/// The page of Windows. `logo`: the app's icon, 96 pixels; `pdfs`: the PDF engine is ticked or
+/// here, so the page says to choose .pdf too.
+pub(crate) fn page(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, pdfs: bool, i18n: &I18n) {
+    page_with(ui, logo, d, pdfs, i18n, open_here);
+}
+
+/// The page of Linux: the box that makes EyeCanSee the app of the PDF documents, and where to
+/// change it later. What it does is done once the window closes (`App::pdf_default_chosen`).
+pub(crate) fn pdf_page(ui: &mut egui::Ui, logo: egui::TextureId, on: &mut bool, i18n: &I18n) {
+    head(ui, logo, i18n.t("default-app-pdf-text"), i18n);
+    tick_row(ui, &i18n.t("default-app-pdf"), on);
+    // At the bottom, as the last lines of the add-ons page.
+    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+        ui.add_space(16.0);
+        crate::balanced::label(ui, egui::RichText::new(i18n.t("default-app-pdf-later")).weak());
+    });
+}
+
+/// A card with `text` and a box to tick at its right, the whole card to click, as an add-on's.
+pub(crate) fn tick_row(ui: &mut egui::Ui, text: &str, on: &mut bool) {
+    let id = ui.scope_id().with(text);
+    let over = ui.ctx().read_response(id).is_some_and(|r| r.hovered() || r.has_focus());
+    let v = ui.visuals();
+    let frame = match (*on, over) {
+        (true, _) => crate::theme::card_chosen(v),
+        (_, true) => crate::theme::card(v).stroke(v.widgets.hovered.bg_stroke),
+        _ => crate::theme::card(v),
+    };
+    let card = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.horizontal(|ui| {
+            ui.set_min_height(TICK);
+            ui.set_max_width(ui.available_width() - TICK - 12.0);
+            ui.add(egui::Label::new(egui::RichText::new(text).family(egui::FontFamily::Name(crate::BOLD.into())).strong()).wrap());
+        });
+    });
+    let response = ui.interact(card.response.rect, id, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, text));
+    let right = card.response.rect.right() - frame.total_margin().sum().x / 2.0;
+    crate::addons_ui::tick(ui, egui::Rect::from_center_size(egui::pos2(right - TICK / 2.0, card.response.rect.center().y), egui::Vec2::splat(TICK)), *on);
+    *on ^= response.clicked();
+}
+
+/// The title, `text` under it and the logo.
+fn head(ui: &mut egui::Ui, logo: egui::TextureId, text: String, i18n: &I18n) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(24.0);
+        ui.label(crate::first_start_ui::title(i18n.t("default-app-title")));
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(text).wrap());
+        ui.add_space(24.0);
+        ui.image((logo, egui::vec2(LOGO, LOGO)));
+        ui.add_space(24.0);
+    });
 }
 
 /// What the button does here: the address of this copy's page (`default_app::here`).
@@ -47,18 +102,15 @@ fn open_here() -> Result<(), String> {
 }
 
 /// `page`, with what the button does given: the tests open nothing.
-fn page_with(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, i18n: &I18n, open: impl FnOnce() -> Result<(), String>) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(24.0);
-        ui.label(crate::first_start_ui::title(i18n.t("default-app-title")));
-        ui.add_space(6.0);
-        ui.add(egui::Label::new(i18n.t("default-app-text")).wrap());
-        ui.add_space(24.0);
-        ui.image((logo, egui::vec2(LOGO, LOGO)));
-        ui.add_space(24.0);
-    });
+fn page_with(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, pdfs: bool, i18n: &I18n, open: impl FnOnce() -> Result<(), String>) {
+    head(ui, logo, i18n.t("default-app-text"), i18n);
     let text = egui::RichText::new(i18n.t("default-app-button")).font(egui::FontId::new(16.0, egui::FontFamily::Name(crate::BOLD.into())));
     let pressed = ui.add_sized([ui.available_width(), BUTTON], egui::Button::new(text)).clicked();
+    if pdfs {
+        ui.add_space(14.0);
+        let text = egui::RichText::new(i18n.t("default-app-pdf-too")).family(egui::FontFamily::Name(crate::BOLD.into()));
+        ui.vertical_centered(|ui| ui.add(egui::Label::new(text).wrap()));
+    }
     line(ui, look(d), i18n);
     if pressed {
         *d = match open() {
@@ -106,7 +158,7 @@ mod tests {
                 let mut used = egui::Rect::NOTHING;
                 for _ in 0..2 {
                     crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
-                        used = ui.allocate_ui(body, |ui| page_with(ui, logo, &mut state.clone(), &i18n, || unreachable!())).response.rect;
+                        used = ui.allocate_ui(body, |ui| page_with(ui, logo, &mut state.clone(), true, &i18n, || unreachable!())).response.rect;
                     });
                 }
                 assert!(used.height() <= body.y && used.width() <= body.x, "{lang} {state:?}: {:?}", used.size());
@@ -117,7 +169,7 @@ mod tests {
             let before = d.clone();
             for y in (0..body.y as usize).step_by(10) {
                 let mut result = Some(result.clone());
-                click(&ctx, area.min + egui::vec2(body.x / 2.0, y as f32), |ui| drop(ui.allocate_ui(body, |ui| page_with(ui, logo, d, &i18n, || result.take().unwrap()))));
+                click(&ctx, area.min + egui::vec2(body.x / 2.0, y as f32), |ui| drop(ui.allocate_ui(body, |ui| page_with(ui, logo, d, false, &i18n, || result.take().unwrap()))));
                 if *d != before {
                     break;
                 }

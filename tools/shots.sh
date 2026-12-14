@@ -43,6 +43,10 @@
 #   magick <name>.png -strip -quality 82 -define webp:method=6 docs/screenshots/<name>.webp
 # (docs/screenshots/servers.png stays a PNG, as docs/servers.md shows it: the first command only.)
 #
+# The pdf scenes (pdf, tips/pdf) need the PDF engine, EYECANSEE_PDF_ENGINE=<its program>, outside
+# /home (the namespace replaces it): for example a copy of the add-on's folder in /tmp. The others
+# without it, so that they show it as an add-on not downloaded yet.
+#
 # A scene with the line `ftp-server` has a real FTP server behind the made-up "Home NAS"
 # (nas.example.com, user demo, the 13 photos in Photos), started in the namespace for that scene
 # only: it needs pyftpdlib, taken from the Python of EYECANSEE_SHOTS_PYTHON (default python3), for
@@ -133,6 +137,18 @@ if [[ ${1:-} == --inside ]]; then
         done < <(grep -E '^set ' "$scene" || true)
         echo "$settings" > "$conf/settings.json"
         install -m 600 "$WORK/servers.json" "$conf/servers.json"
+        # `desktop-file`: the applications menu of the demo home starts this EyeCanSee, as a
+        # package's does (the box of the PDF documents is there only then); `data-file <path>`: an
+        # empty file in ~/.local/share, an add-on taken as downloaded.
+        share=/home/demo/.local/share
+        rm -rf "$share/applications" "$share/eyecansee" "${conf%/*}/mimeapps.list"
+        if grep -q '^desktop-file' "$scene"; then
+            mkdir -p "$share/applications"
+            printf '[Desktop Entry]\nType=Application\nName=EyeCanSee\nExec=%s %%f\n' "$WORK/eyecansee" > "$share/applications/eyecansee.desktop"
+        fi
+        while read -r _ file; do
+            mkdir -p "$(dirname "$share/$file")" && : > "$share/$file"
+        done < <(grep -E '^data-file ' "$scene" || true)
         ftp=
         if grep -q '^ftp-server' "$scene"; then
             # The saved FTP server with its password, so that it opens without asking.

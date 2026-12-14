@@ -21,6 +21,7 @@
 - [Modelli 3D](model-3d.md)
 - [Esportare i modelli 3D](model-export.md)
 - [Disegni CAD](cad.md)
+- [Documenti PDF](pdf.md)
 
 ## Modificare
 
@@ -43,6 +44,7 @@
 - [Salva come](save-as.md)
 - [Convertire e ridimensionare le immagini](convert.md)
 - [Convertire i video](convert-video.md)
+- [Stampare](print.md)
 
 ## File
 

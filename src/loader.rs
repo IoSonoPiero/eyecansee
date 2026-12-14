@@ -297,18 +297,33 @@ impl Loader {
     /// `edit`: for the editor, which does not take animations and files of several pages
     /// (`edit_page::ANIMATED`). A picture too large for the memory is not decoded (over 32 MB not
     /// read past the header that tells so), unless `anyway` now or before: the page asks first.
-    pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, anyway: bool) {
+    /// `at`: the frame or page the viewer shows (`App::frame_at`), else the first is read.
+    pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, at: Option<usize>, anyway: bool) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
             let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
+            let told = tx.clone();
             let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
+                    let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
                     if edit && crate::edit::save::animated(&bytes, &path) {
                         return Err(crate::edit_page::ANIMATED.to_string());
                     }
-                    let (image, notes) = crate::occt::from_file(local, || decode::decode_full_noted(&bytes, &path, &sibling))?;
-                    let mut original = crate::encode::Original::with_meta_beside(image, &bytes, &path, sidecar.as_deref());
+                    // Before the picture: Save as… says that it saves only this one.
+                    if crate::edit::save::animated(&bytes, &path) {
+                        let _ = told.send(Msg::Animated(path.clone()));
+                    }
+                    // The frame or page shown, its metadata from the file with that page first.
+                    let (image, file, notes) = match at {
+                        Some(at) => crate::frames::picture(&bytes, &path, at).map(|(image, file)| (image, file, Vec::new()))?,
+                        None => {
+                            let (image, notes) = crate::occt::from_file(local, || decode::decode_full_noted(&bytes, &path, &sibling))?;
+                            (image, std::borrow::Cow::Borrowed(&bytes[..]), notes)
+                        }
+                    };
+                    let mut original = crate::encode::Original::with_meta_beside(image, &file, &path, sidecar.as_deref());
+                    drop(file);
                     original.notes = notes;
                     // Save in another format writes the picture alone (`Original::alone`); the
                     // editor needs the whole XMP to save a phone photo as it was.
@@ -460,7 +475,12 @@ impl Loader {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
-            let r = if decode::is_video(&path) { Ok((Arc::new(Vec::new()), false)) } else { turned(&op, &path, turn, anyway).await.map(|(data, lossy)| (Arc::new(data), lossy)) };
+            let r = match crate::inside::is_video(&op, &path).await {
+                Ok(true) => Ok((Vec::new(), false)),
+                Ok(false) => turned(&op, &path, turn, anyway).await,
+                Err(e) => Err(e),
+            };
+            let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
             let _ = tx.send(Msg::Prepared(path, turn, r));
             ctx.request_repaint();
         });
@@ -502,14 +522,12 @@ impl Loader {
         self.rt.spawn(async move {
             for path in paths {
                 // A video: only its rotation changes, the streams copied, never read here whole (#125).
-                if decode::is_video(&path) {
-                    let r = crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None));
-                    let _ = tx.send(replaced(path, r));
-                    ctx.request_repaint();
-                    continue;
-                }
-                let r = match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
-                    Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
+                let r = match crate::inside::is_video(&op, &path).await {
+                    Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
+                    Ok(false) => match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
+                        Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
+                        Err(e) => Err((e, None)),
+                    },
                     Err(e) => Err((e, None)),
                 };
                 let _ = tx.send(replaced(path, r));
@@ -630,6 +648,7 @@ impl Loader {
                                 return Ok(decode::to_color_image(image::DynamicImage::ImageRgba8(image)));
                             }
                             if !crate::model::is_model(&path) {
+                                let _ = tx.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
                                 if crate::edit::save::animated(&bytes, &path) {
                                     let _ = tx.send(Msg::Animated(path.clone()));
                                     frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());

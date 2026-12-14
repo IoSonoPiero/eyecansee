@@ -49,8 +49,8 @@ fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str>, times: T
             }
             Handover::Own => editing = true,
             Handover::Nobody => {
-                log!("single instance: a window closed by force left the list");
-                let _ = std::fs::remove_file(dir.join(&id));
+                let line = off_the_list(&dir.join(&id));
+                log!("{line}");
             }
             // Stuck, closing, or another user's: the next one.
             Handover::Silent | Handover::Again | Handover::Foreign => {}
@@ -118,6 +118,15 @@ fn used(file: &Path) {
     }
 }
 
+/// `window`, the file of a window closed by force, taken off the list; the line for the log.
+/// Never called inside `log!`, which runs nothing with the log off.
+fn off_the_list(window: &std::path::Path) -> String {
+    match std::fs::remove_file(window) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => format!("single instance: a window closed by force not taken off the list: {e}"),
+        _ => "single instance: a window closed by force left the list".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant, SystemTime};
@@ -130,6 +139,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The log says that the window stayed in the list, with why: "left" was written before trying.
+    /// A folder is not removed as a file, on any system.
+    #[test]
+    fn the_log_tells_a_window_that_stayed_in_the_list() {
+        let dir = test_dir("stayed");
+        let window = dir.join("00000000000000ff");
+        std::fs::write(&window, b"").unwrap();
+        let gone = super::off_the_list(&window);
+        // Another start took it off meanwhile: not a failure.
+        let twice = super::off_the_list(&window);
+        std::fs::create_dir(&window).unwrap();
+        let why = std::fs::remove_file(&window).unwrap_err();
+        let stayed = super::off_the_list(&window);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(gone, "single instance: a window closed by force left the list");
+        assert_eq!(twice, gone);
+        assert_eq!(stayed, format!("single instance: a window closed by force not taken off the list: {why}"));
     }
 
     #[test]
