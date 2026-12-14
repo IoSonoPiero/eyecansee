@@ -478,7 +478,7 @@ error-cancelled = Cancelled.
 error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
-about-tagline = Viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows
+about-tagline = Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows
 about-license = Free software under the GNU General Public License, version 3 or later.
 about-warranty =
     It comes with no warranty, to the extent permitted by law: you use it at your own risk.
@@ -2777,7 +2777,7 @@ tip-count = Tip { $n } of { $of }
 tip-guide = Read more in the guide
 tip-welcome-title = Welcome to EyeCanSee
 tip-welcome-text =
-    EyeCanSee shows the photos, videos, 3D models and CAD drawings of a folder as thumbnails, and opens them one at a time. It works the same way on this computer, on disks and USB sticks, on Android phones and on servers.
+    EyeCanSee shows the photos, videos, 3D models, CAD drawings and PDF documents of a folder as thumbnails, and opens them one at a time. It works the same way on this computer, on disks and USB sticks, on Android phones and on servers.
 
     On the left, the side panel with your disks, phones and servers; in the middle, the folder as thumbnails; under it, the information about the selected file. **Next** shows the other tips.
 tip-help-title = F1 opens the guide where you are

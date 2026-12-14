@@ -476,7 +476,7 @@ error-cancelled = Annullato.
 error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
-about-tagline = Visualizzatore e gestore di foto, video, modelli 3D e disegni CAD, con un editor delle immagini, per Linux e Windows
+about-tagline = Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows
 about-license = Software libero con licenza GNU General Public License, versione 3 o successiva.
 about-warranty =
     È distribuito senza alcuna garanzia, nei limiti consentiti dalla legge: lo usi a tuo rischio.
@@ -2790,7 +2790,7 @@ tip-count = Suggerimento { $n } di { $of }
 tip-guide = Leggi di più nella guida
 tip-welcome-title = Ti diamo il benvenuto in EyeCanSee
 tip-welcome-text =
-    EyeCanSee mostra le foto, i video, i modelli 3D e i disegni CAD di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo su questo computer, su dischi e chiavette USB, sui telefoni Android e sui server.
+    EyeCanSee mostra le foto, i video, i modelli 3D, i disegni CAD e i documenti PDF di una cartella come miniature, e li apre uno alla volta. Funziona allo stesso modo su questo computer, su dischi e chiavette USB, sui telefoni Android e sui server.
 
     A sinistra il pannello con dischi, telefoni e server; al centro la cartella in miniature; sotto, le informazioni sul file selezionato. **Avanti** mostra gli altri suggerimenti.
 tip-help-title = F1 apre la guida dove sei
