@@ -757,14 +757,23 @@ fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32, final_nam
         }
     }
     let final_name = final_name(w);
-    if final_name != crate::batch::typed_name(&w.name, w.options.format) && !w.name.trim().is_empty() {
-        // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
-        // column: the row above can be wider in a narrow window, and the line went with it.
-        ui.scope(|ui| {
-            ui.set_max_width(half);
-            ui.add(egui::Label::new(crate::theme::alert(i18n.t_plain("convert-exists", &[("name", &final_name)]))).wrap());
-        });
-    }
+    let typed = crate::batch::typed_name(&w.name, w.options.format);
+    let taken = final_name != typed && !w.name.trim().is_empty();
+    // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
+    // column: the row above can be wider in a narrow window, and the line went with it. With the
+    // name free its room stays, empty, as tall as the line would be were it taken: the images
+    // above changed size as it came and went (#445).
+    ui.scope(|ui| {
+        ui.set_max_width(half);
+        let line = |name: &str| crate::theme::alert(i18n.t_plain("convert-exists", &[("name", name)]));
+        if taken {
+            ui.add(egui::Label::new(line(&final_name)).wrap());
+        } else {
+            let other = crate::source::free_name_by(|n| n == typed, &typed);
+            let room = egui::WidgetText::from(line(&other)).into_galley(ui, Some(egui::TextWrapMode::Wrap), half, egui::TextStyle::Body).size();
+            ui.allocate_space(room);
+        }
+    });
     if let Some(e) = &w.error {
         crate::error_bar::inline(ui, e.as_str());
     }
@@ -1369,6 +1378,16 @@ mod tests {
         let line = h.painted.iter().find(|(t, _)| t.trim_start().starts_with(head)).unwrap_or_else(|| panic!("no yellow line: {:?}", h.painted));
         assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
+        // A name free, as long as that one: the room of the wrapped line stays (Piero, 14/12, #445).
+        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
+        let still = row(&h);
+        for name in ["Tramonta", "Tramonto", "Tramonti"] {
+            h.app.convert.as_mut().unwrap().name = name.into();
+            for _ in 0..3 {
+                h.frame(Vec::new());
+                assert_eq!(row(&h), still, "{name}: the images changed size");
+            }
+        }
     }
 
     /// SCL (Piero, 14/12, #445): the name the file will get was worked out before the name field
@@ -1407,6 +1426,9 @@ mod tests {
             (text("x"), "made-up.jpgx", None),
         ];
         assert_eq!(line_of_the_name(&h).as_deref(), Some("Tramonto (2).jpg"), "before typing");
+        // Where the name's row is: under the images, it moves with their size (Piero, 14/12).
+        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
+        let still = row(&h);
         // Every frame that says something else, all listed: the frame of a letter was the wrong one.
         let mut wrong = Vec::new();
         for (n, (events, field, line)) in steps.into_iter().enumerate() {
@@ -1417,6 +1439,9 @@ mod tests {
                 let said = line_of_the_name(&h);
                 if said.as_deref() != line {
                     wrong.push(format!("step {n}, field {field:?}, frame {frame}: {said:?}, not {line:?}"));
+                }
+                if row(&h) != still {
+                    wrong.push(format!("step {n}, field {field:?}, frame {frame}: the images changed size, the name's row at {}, not {still}", row(&h)));
                 }
             }
         }
