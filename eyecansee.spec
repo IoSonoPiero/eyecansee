@@ -37,11 +37,12 @@ Recommends:     mpv-libs
 %global _lto_cflags %{nil}
 
 %description
-EyeCanSee is a viewer and manager for photos, videos, 3D models and CAD drawings, with an
+EyeCanSee is a viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an
 image editor, written in Rust. It browses them in local folders, on external disks, on SFTP
 and FTP servers and on Android phones connected directly over USB (MTP), with thumbnails and a
 full-screen viewer; it copies and moves them from one device to another, finds duplicate
-copies and converts them to other formats.
+files, converts images, videos, 3D models and drawings to other formats, and prints
+images and PDFs.
 
 %prep
 %autosetup
