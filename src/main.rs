@@ -64,6 +64,7 @@ mod downloads;
 mod ask_look;
 mod confirm;
 mod convert;
+mod copy_count;
 mod copy_image;
 mod copy_image_app;
 #[cfg(debug_assertions)]

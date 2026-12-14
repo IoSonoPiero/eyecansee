@@ -52,6 +52,15 @@ pub(crate) fn now(path: &Path, key: &str) -> Option<Value> {
     read(path)?.get(key).cloned()
 }
 
+/// This window took `value` from the file for `key`: from here on that is what it read, so a later
+/// save leaves the key to the other windows unless this one changes it.
+pub(crate) fn taken(path: &Path, key: &str, value: Value) {
+    let mut base = BASE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, Value::Object(values))) = base.iter_mut().find(|(p, _)| p == path) {
+        values.insert(key.to_owned(), value);
+    }
+}
+
 /// `mine`, but for each key this process has not changed since `base` (same value) the one the
 /// file has now, written meanwhile by another window; a list the user makes changed in both
 /// (`LISTS`) is merged element by element (`list_merged`). Keys the file has and `mine` does not

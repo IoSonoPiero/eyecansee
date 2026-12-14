@@ -29,6 +29,10 @@ pdf = []
 # Printing images (#385): the layout on the sheet (src/print_layout.rs); on Linux the PDF handed to
 # the print portal (krilla). On in every package, as `pdf`.
 print = ["dep:krilla"]
+# The count of the copies in use (#443, src/copy_count.rs): the question, the box in the Options and
+# the address. Only the builds of our own packages turn it on (release.yml, build-appimage.sh, the
+# Flatpak manifest, eyecansee.spec): a copy built from the sources has none of the three.
+count = []
 
 [dependencies]
 # File > Open from clipboard (clip_open.rs): the image another program copied, read when the menu
