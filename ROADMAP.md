@@ -26,6 +26,7 @@ Being finished and tested:
 - Folder tree: Tab and Shift + Tab leave it in one press, the arrows move inside it ([#386](https://github.com/IoSonoPiero/eyecansee/issues/386)).
 - Yellow labels and status lines: only the names in bold, the values in regular weight ([#383](https://github.com/IoSonoPiero/eyecansee/issues/383)).
 - New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
+- PDF documents in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)): text to select, copy and search ([#425](https://github.com/IoSonoPiero/eyecansee/issues/425), [#427](https://github.com/IoSonoPiero/eyecansee/issues/427)), a strip of small pages ([#426](https://github.com/IoSonoPiero/eyecansee/issues/426)) and layers ([#428](https://github.com/IoSonoPiero/eyecansee/issues/428)).
 
 ## Planned
 
@@ -34,7 +35,6 @@ Decided, not started yet. The order of the list means nothing.
 - Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - Edit, turn, save and convert TIFF files with several pages ([#439](https://github.com/IoSonoPiero/eyecansee/issues/439)).
 - Save images as PDF, one per page ([#22](https://github.com/IoSonoPiero/eyecansee/issues/22)).
-- See PDF files in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)).
 - Counting the copies in use, only if the user says yes ([#443](https://github.com/IoSonoPiero/eyecansee/issues/443)).
 
 ## Known limitations
