@@ -256,14 +256,17 @@ mod tests {
     }
 
     /// Condition e: the question and the box only in a recognised copy of our packages, and in the
-    /// build of the guide's pictures, which looks for no kind. These tests run from no package.
+    /// build of the guide's pictures, which looks for no kind.
     #[test]
     fn shown_only_in_our_packages() {
         assert!(shown(true, false, || true));
         assert!(!shown(true, false, || false), "not recognised");
         assert!(!shown(false, false, || panic!("no kind to look for")), "built from the sources, the test copy");
         assert!(shown(false, true, || panic!("no kind to look for")), "the pictures of the guide");
-        assert_eq!(offered(), cfg!(feature = "shots") || TRIAL);
+        // With the count alone it depends on where the tests are run from.
+        if !cfg!(feature = "count") || cfg!(feature = "shots") || TRIAL {
+            assert_eq!(offered(), cfg!(feature = "shots") || TRIAL);
+        }
     }
 
     /// Neither asked nor read at first, also for who comes from 0.78.0 (the keys missing), and
