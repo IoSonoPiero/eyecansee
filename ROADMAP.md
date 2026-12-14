@@ -27,6 +27,7 @@ Being finished and tested:
 - Yellow labels and status lines: only the names in bold, the values in regular weight ([#383](https://github.com/IoSonoPiero/eyecansee/issues/383)).
 - New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
 - PDF documents in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)): text to select, copy and search ([#425](https://github.com/IoSonoPiero/eyecansee/issues/425), [#427](https://github.com/IoSonoPiero/eyecansee/issues/427)), a strip of small pages ([#426](https://github.com/IoSonoPiero/eyecansee/issues/426)) and layers ([#428](https://github.com/IoSonoPiero/eyecansee/issues/428)).
+- Print images and PDF documents ([#385](https://github.com/IoSonoPiero/eyecansee/issues/385)).
 
 ## Planned
 
