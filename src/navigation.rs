@@ -356,6 +356,9 @@ impl App {
         let old = self.listings.remove(&self.dir);
         let dir = self.dir.clone();
         self.set_dir(dir);
+        if matches!(old, Some(Ok(_))) {
+            self.reread_shown();
+        }
         if let (Some(i), Some(path), Some(old)) = (viewing, path, old) {
             self.listings.insert(self.dir.clone(), old);
             self.viewing = Some(i);

@@ -279,7 +279,9 @@ fn f5_on_a_server_folder_not_allowed_says_it_as_the_double_click() {
 /// made on this side: the certificate confirmed before, in `known_certs`, made another (made up),
 /// which is what the client sees of a server whose certificate changed. With `trust` off, the
 /// folder entered is one listed before (read twice: its listing and its reading again), the root.
-fn certificate_changed_while_open(trust: bool) {
+/// With `f5`, F5 on the folder open instead (Piero, 15/12 evening: «come quando entro in una
+/// cartella»).
+fn certificate_changed_while_open(trust: bool, f5: bool) {
     let server = fake_ftps::start("secret");
     let mut h = asked(&album(&server, "secret"));
     answer(&mut h, true);
@@ -298,7 +300,11 @@ fn certificate_changed_while_open(trust: bool) {
     std::fs::write(&path, format!("{key} {made_up}\n")).unwrap();
     h.app.rt.block_on(crate::ftp::disconnect("127.0.0.1".into(), server.port, "tester".into()));
     let logins = server.logins().len();
-    h.app.go_up();
+    if f5 {
+        h.app.refresh();
+    } else {
+        h.app.go_up();
+    }
     h.until(|a| a.host_ask || !a.base.starts_with("ftps://"), "the question about the certificate");
     h.frame(Vec::new());
     let question = h.app.host_question.clone();
@@ -329,7 +335,7 @@ fn an_ftps_certificate_changed_while_open_refused_goes_home() {
     if own_folder("audit_servers::an_ftps_certificate_changed_while_open_refused_goes_home") {
         return;
     }
-    certificate_changed_while_open(false);
+    certificate_changed_while_open(false, false);
 }
 
 #[test]
@@ -338,5 +344,15 @@ fn an_ftps_certificate_changed_while_open_trusted_opens() {
     if own_folder("audit_servers::an_ftps_certificate_changed_while_open_trusted_opens") {
         return;
     }
-    certificate_changed_while_open(true);
+    certificate_changed_while_open(true, false);
+}
+
+/// The same, with F5 on the folder open: refused, back to the home folder too.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_ftps_certificate_changed_seen_with_f5_refused_goes_home() {
+    if own_folder("audit_servers::an_ftps_certificate_changed_seen_with_f5_refused_goes_home") {
+        return;
+    }
+    certificate_changed_while_open(false, true);
 }

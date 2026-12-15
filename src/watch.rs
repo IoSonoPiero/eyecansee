@@ -180,7 +180,7 @@ pub(crate) struct NetworkFolders {
     /// (`share_seen`).
     pub(crate) seen: crate::share_seen::Seen,
     /// The question about a server's key or certificate came as the user moved inside the server
-    /// open: no goes back to the home folder (`App::trust_refused`).
+    /// open, or after F5 there: no goes back to the home folder (`App::trust_refused`).
     pub(crate) trust_home: bool,
 }
 
