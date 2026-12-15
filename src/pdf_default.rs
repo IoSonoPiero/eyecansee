@@ -198,24 +198,26 @@ impl Places {
     /// The desktop file that starts this copy with a file, if the menu has one: of an AppImage any
     /// that starts that AppImage, otherwise the one of the package (`test_copy::NAME`).
     fn starts(&self, running: &Running) -> Option<String> {
-        let starts = |id: &str| {
-            let Some(e) = self.entry(id) else { return false };
-            let (Some(program), true) = e.command() else { return false };
-            let Some(program) = self.program(&program) else { return false };
-            let mine = match &running.appimage {
-                Some(file) => program == *file,
-                // The red copy is started by the script next to it.
-                None => program == running.exe || cfg!(feature = "test-copy") && program.file_name().is_some_and(|n| n == "avvia.sh") && program.parent() == running.exe.parent(),
-            };
-            mine && !e.hidden && !e.no_display
-        };
         let own = format!("{}.desktop", crate::test_copy::NAME);
         if running.appimage.is_none() {
-            return Some(own).filter(|id| starts(id));
+            return Some(own).filter(|id| self.starts_with(running, id));
         }
         let mut ids: Vec<String> = self.apps.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| n.ends_with(".desktop")).collect();
         ids.sort();
-        ids.into_iter().find(|id| starts(id))
+        ids.into_iter().find(|id| self.starts_with(running, id))
+    }
+
+    /// Whether the desktop file `id` starts this copy with a file, in the menu.
+    fn starts_with(&self, running: &Running, id: &str) -> bool {
+        let Some(e) = self.entry(id) else { return false };
+        let (Some(program), true) = e.command() else { return false };
+        let Some(program) = self.program(&program) else { return false };
+        let mine = match &running.appimage {
+            Some(file) => program == *file,
+            // The red copy is started by the script next to it.
+            None => program == running.exe || cfg!(feature = "test-copy") && program.file_name().is_some_and(|n| n == "avvia.sh") && program.parent() == running.exe.parent(),
+        };
+        mine && !e.hidden && !e.no_display
     }
 }
 
