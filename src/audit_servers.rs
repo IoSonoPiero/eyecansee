@@ -200,3 +200,35 @@ fn a_server_folder_gone_stays_where_it_was() {
     assert!(h.app.error.as_deref().is_some_and(|e| e.starts_with(&not_found) && e.contains("never")), "typed: not said as not found: {:?}", h.app.error);
     assert!(h.app.shown_listing().is_some_and(|l| l.files.len() == 1), "typed: album/'s grid not shown again");
 }
+
+/// Audit 15/12 T.2, point 4: the password of a server changed while it is open, the login of a
+/// new connection refused as the user enters another of its folders. It went back to the home
+/// folder, saying the server could not be reached. Piero, 15/12: «chiede di nuovo la password,
+/// come faceva la 0.78.0»: File > Open location, on the folder entered, asks for it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_server_password_changed_asks_for_it_again() {
+    if own_folder("audit_servers::a_server_password_changed_asks_for_it_again") {
+        return;
+    }
+    use crate::audit_family_1::{fake_ftp, folder};
+    // Made-up passwords, for these tests only.
+    let (old, new) = ("Made-up-old-for-the-tests", "Made-up-new-for-the-tests");
+    let local = folder("t2-password-local", &["a.png"]);
+    let png = std::fs::read(local.join("a.png")).unwrap();
+    let mut tree = fake_ftp::Tree { password: Some(old.into()), ..Default::default() };
+    tree.folder("/album", &[("a.png", &png)]);
+    tree.folder("/album/sub", &[("b.png", &png)]);
+    let (target, tree) = fake_ftp::start(tree);
+    let mut h = Harness::start(&format!("ftp://tester:{old}@127.0.0.1:{}/album/", target.port));
+    h.until(|a| listed_on(a, "ftp://") && a.files().len() == 1, "album/ listed");
+    // Changed on the server; the connections open closed, as after the server's idle time-out.
+    tree.lock().unwrap().password = Some(new.into());
+    h.app.rt.block_on(crate::ftp::disconnect("127.0.0.1".into(), target.port, "tester".into()));
+    let sub = format!("{}sub/", h.app.dir);
+    h.app.set_dir(sub.clone());
+    h.until(|a| a.open_address.is_some() || !a.base.starts_with("ftp://"), "the answer about sub/");
+    assert_eq!((h.app.base.starts_with("ftp://"), h.app.dir.clone()), (true, sub), "not on the server's folder entered: {:?}", h.app.error);
+    let refused = h.app.open_address.as_ref().and_then(|f| f.refused.clone());
+    assert!(refused.is_some(), "the password not asked again with the login refused said");
+}

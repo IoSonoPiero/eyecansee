@@ -216,6 +216,11 @@ impl App {
     /// leaves its grid. F5 and an opening show it as it came.
     pub(crate) fn moved_to_failed(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, source::Error>) -> bool {
         let Err((id, detail)) = r else { return false };
+        // A login refused, by a server whose password changed while open: asked for again, as in
+        // 0.78.0 (`listing_error`; Piero, 15/12, audit T.2 point 4).
+        if matches!(*id, "error-login" | "error-login-ssh") {
+            return false;
+        }
         let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.place.is_some())) else { return false };
         log!("network folder {dir:?}: {id} {detail:?} while waited for, given up");
         let refused = refused(id, detail);
