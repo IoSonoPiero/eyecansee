@@ -42,8 +42,8 @@ impl App {
     pub(crate) fn close_during_convert(&mut self, ctx: &egui::Context) -> bool {
         let work = self.batch.as_ref().and_then(crate::batch_page::Window::work).filter(|(_, p)| !p.finished.load(Ordering::Relaxed));
         let Some((paths, p)) = work else {
-            self.quit_convert.asking = false;
-            if std::mem::take(&mut self.quit_convert.answered) {
+            self.ending.quit_convert.asking = false;
+            if std::mem::take(&mut self.ending.quit_convert.answered) {
                 log!("close during a conversion: the work has stopped, closing now");
                 self.quit(ctx);
             }
@@ -53,17 +53,17 @@ impl App {
             return false;
         }
         let cancelled = p.cancel.load(Ordering::Relaxed);
-        if !self.quit_convert.answered && !ffmpeg_ahead(paths, p.done.load(Ordering::Relaxed)) {
+        if !self.ending.quit_convert.answered && !ffmpeg_ahead(paths, p.done.load(Ordering::Relaxed)) {
             return false;
         }
-        match on_close(false, false, cancelled || self.quit_convert.answered) {
+        match on_close(false, false, cancelled || self.ending.quit_convert.answered) {
             Close::AskCopy => {
                 log!("close during a conversion: asking first");
-                self.quit_convert.asking = true;
+                self.ending.quit_convert.asking = true;
             }
             _ => {
                 log!("close during a conversion cancelled already: closing at its end");
-                self.quit_convert.answered = true;
+                self.ending.quit_convert.answered = true;
             }
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -74,7 +74,7 @@ impl App {
     /// Cancel, and EyeCanSee closed once it has stopped (`close_during_convert`). "Keep waiting"
     /// (the one highlighted, and Esc): nothing changes.
     pub(crate) fn quit_convert_window(&mut self, ctx: &egui::Context) {
-        if !self.quit_convert.asking {
+        if !self.ending.quit_convert.asking {
             return;
         }
         let Some(w) = &self.batch else { return };
@@ -85,9 +85,9 @@ impl App {
             Some(true) => {
                 log!("close during a conversion: cancelling it, closing at its end");
                 p.cancel.store(true, Ordering::Relaxed);
-                self.quit_convert = Quit { answered: true, ..Quit::default() };
+                self.ending.quit_convert = Quit { answered: true, ..Quit::default() };
             }
-            Some(false) => self.quit_convert.asking = false,
+            Some(false) => self.ending.quit_convert.asking = false,
             None => {}
         }
     }
@@ -113,7 +113,7 @@ mod tests {
     }
 
     fn state(h: &Harness, p: &Progress) -> (bool, bool) {
-        (h.app.quit_convert.asking, p.cancel.load(Ordering::Relaxed))
+        (h.app.ending.quit_convert.asking, p.cancel.load(Ordering::Relaxed))
     }
 
     /// Close EyeCanSee, the button not highlighted, pressed: the commands of that frame and the
@@ -161,7 +161,7 @@ mod tests {
             h.key(key);
             h.frame(Vec::new());
             assert_eq!(state(&h, &p), (false, false), "{key:?}: keep waiting");
-            assert!(!h.close() && h.app.quit_convert.asking, "{key:?}: the ✕ again did not ask");
+            assert!(!h.close() && h.app.ending.quit_convert.asking, "{key:?}: the ✕ again did not ask");
             h.frame(Vec::new());
         }
         h.key(Key::Escape);
@@ -169,7 +169,7 @@ mod tests {
         p.finished.store(true, Ordering::Relaxed);
         h.frame(Vec::new());
         h.frame(Vec::new());
-        assert!(!closes(&h) && h.app.batch.is_none() && !h.app.quit_convert.answered, "closed at the end after Keep waiting");
+        assert!(!closes(&h) && h.app.batch.is_none() && !h.app.ending.quit_convert.answered, "closed at the end after Keep waiting");
         assert!(h.close(), "the ✕ after the end held");
 
         // In the viewer, the ✕ going back to the grid (the choice at first): Close EyeCanSee.
@@ -179,13 +179,13 @@ mod tests {
         h.until(|a| a.zoom_of == Some(0), "a.png shown");
         let p = converting(&mut h, &["a.png", "Flowers.webm", "Drone.webm"]);
         p.done.store(1, Ordering::Relaxed);
-        assert!(!h.close() && h.app.quit_convert.asking && h.app.viewing.is_some(), "the ✕ in the viewer: no question, or the viewer closed");
+        assert!(!h.close() && h.app.ending.quit_convert.asking && h.app.viewing.is_some(), "the ✕ in the viewer: no question, or the viewer closed");
         h.frame(Vec::new());
         let sent = close_eyecansee(&mut h);
         assert_eq!(state(&h, &p), (false, true), "Close EyeCanSee: the work cancelled");
         assert!(!sent.contains(&ViewportCommand::Close), "closed before the work stopped: {sent:?}");
         // A ✕ while it stops: no question again, still not closed, the viewer still there.
-        assert!(!h.close() && !h.app.quit_convert.asking && h.app.viewing.is_some(), "asked again after the answer");
+        assert!(!h.close() && !h.app.ending.quit_convert.asking && h.app.viewing.is_some(), "asked again after the answer");
         p.finished.store(true, Ordering::Relaxed);
         h.frame(Vec::new());
         assert!(closes(&h), "not closed when the work stopped");
@@ -196,7 +196,7 @@ mod tests {
         let mut h = Harness::new(&folder("quit-convert-cancelled", &["a.png"]));
         let p = converting(&mut h, &["Flowers.webm"]);
         p.cancel.store(true, Ordering::Relaxed);
-        assert!(!h.close() && !h.app.quit_convert.asking, "cancelled already: asked, or closed with FFmpeg at work");
+        assert!(!h.close() && !h.app.ending.quit_convert.asking, "cancelled already: asked, or closed with FFmpeg at work");
         p.finished.store(true, Ordering::Relaxed);
         h.frame(Vec::new());
         assert!(closes(&h), "not closed when the cancelled work stopped");
@@ -208,18 +208,18 @@ mod tests {
         h.app.transfer = Some((copy, false, h.app.base.clone(), format!("{}dest/", h.app.dir)));
         h.frame(Vec::new());
         assert!(!h.close(), "closed with a copy and a conversion under way");
-        assert!(h.app.quit_phone.asking == Some(crate::quit_phone::Asked::Copy) && !h.app.quit_convert.asking, "not the copy's question first");
+        assert!(h.app.ending.quit_phone.asking == Some(crate::quit_phone::Asked::Copy) && !h.app.ending.quit_convert.asking, "not the copy's question first");
         h.key(Key::Escape);
         h.app.transfer = None;
         h.frame(Vec::new());
-        assert!(!h.close() && h.app.quit_convert.asking, "the copy gone: the conversion's question did not come");
+        assert!(!h.close() && h.app.ending.quit_convert.asking, "the copy gone: the conversion's question did not come");
         h.key(Key::Escape);
 
         // Pictures alone, or only pictures left: as before, nothing asked.
         let mut h = Harness::new(&folder("quit-convert-pictures", &["a.png"]));
         let p = converting(&mut h, &["Flowers.webm", "a.png"]);
         p.done.store(1, Ordering::Relaxed);
-        assert!(h.close() && !h.app.quit_convert.asking, "only pictures left: the ✕ held");
+        assert!(h.close() && !h.app.ending.quit_convert.asking, "only pictures left: the ✕ held");
     }
 
     /// The FFmpeg processes this process started, by their parent (never by name alone: Piero's
@@ -290,7 +290,7 @@ mod tests {
         let half = dir.join("out").join("second.webm");
         println!("{encoder}: FFmpeg {pids:?}, {:?} bytes written", std::fs::metadata(&half).map(|m| m.len()));
         assert!(half.exists(), "the second file not begun");
-        assert!(!h.close() && h.app.quit_convert.asking, "the ✕ closed, or did not ask");
+        assert!(!h.close() && h.app.ending.quit_convert.asking, "the ✕ closed, or did not ask");
         h.frame(Vec::new());
         close_eyecansee(&mut h);
         h.until_within(20, |_| own_ffmpegs().is_empty(), "FFmpeg stopped");

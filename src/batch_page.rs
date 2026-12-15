@@ -669,7 +669,7 @@ impl App {
             log!("batch: drawing saved with some pictures as their frame only: {name}");
         }
         // Closing after "Close EyeCanSee" (`quit_convert`): no summary, as after a copy.
-        if self.quitting.is_some() {
+        if self.ending.quitting.is_some() {
             return;
         }
         let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, left_out_meta: &left_out_meta, frames_only: &frames_only, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };

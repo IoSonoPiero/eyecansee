@@ -59,7 +59,7 @@ impl App {
     fn run_after(&mut self, ctx: &egui::Context, after: After) {
         // Quitting: the turn is left on screen, not taken back for the last frames.
         if matches!(after, After::Quit) {
-            self.quit_dropped_turn = true;
+            self.ending.quit_dropped_turn = true;
         } else {
             self.turn = Default::default();
         }

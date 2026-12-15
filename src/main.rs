@@ -711,22 +711,8 @@ struct App {
     touched_at: f64,
     /// Items whose deletion is under way, and the folders to read again after (`Deleting`).
     deleting: messages::Deleting,
-    /// Window closed during a copy: it closes when the copy has stopped.
-    quit_after_transfer: bool,
-    /// The ✕ while a phone copies by itself: its question, and its answer.
-    quit_phone: quit_phone::Quit,
-    /// The ✕ during a conversion of videos or audio files: its question, and its answer (CC).
-    quit_convert: quit_convert::Quit,
-    /// "Don't save" before quitting: the turned picture stays as shown until the window goes,
-    /// and the ✕ that follows does not ask again (a frame of the picture not turned showed first).
-    quit_dropped_turn: bool,
-    /// The window's ✕ over the editor with "goes back to the grid" off: EyeCanSee closes once the
-    /// editor has (`window_close`); `Some(true)`: the editor asked about its changes.
-    quit_after_editor: Option<bool>,
-    /// EyeCanSee closes itself (`App::quit`), from this frame on: the close that egui gives back
-    /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
-    /// the close is held back.
-    quitting: Option<u64>,
+    /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor (`window_close`).
+    ending: window_close::Ending,
     /// Rename in progress: name being written, path, first frame (focus and selection to set).
     rename: Option<(String, String, bool)>,
     /// New folder: name, the folder it goes in, first frame (the name gets selected).

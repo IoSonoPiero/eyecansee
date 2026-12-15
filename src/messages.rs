@@ -481,7 +481,7 @@ impl App {
     }
 
     fn on_pasted(&mut self, ctx: &egui::Context, gone: Vec<String>, r: Result<(), source::Error>) {
-        if self.quit_after_transfer {
+        if self.ending.quit_after_transfer {
             self.quit(ctx);
         }
         let Some((p, cut, base, dir)) = self.transfer.take() else { return };
