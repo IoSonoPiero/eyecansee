@@ -261,7 +261,7 @@ pub type Made = (String, Vec<u8>, LeftOut);
 /// photo's copy has the XMP of its `sidecar` (#24). Also says what a JPEG made leaves out.
 pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, sidecar: Option<&[u8]>) -> Result<Made, (&'static str, String)> {
     if let Some(drawn) = job.drawing {
-        return drawing(bytes, name, job, drawn, sibling).map(|(name, data)| (name, data, LeftOut::default()));
+        return drawing(bytes, name, job, drawn, sibling).map(|(name, data, pictures)| (name, data, LeftOut { pictures, ..Default::default() }));
     }
     // Copy with the metadata: the picture as it is, everything in it kept.
     if job.does_nothing() {
@@ -344,15 +344,16 @@ fn inside_or_missing(name: &str, e: &str) -> (&'static str, String) {
     if e == crate::decode::MAGICK_MISSING { crate::fault::not_opened(name, e) } else { (SKIP_INSIDE, name.to_string()) }
 }
 
-/// A CAD drawing as `drawn` says; its pictures read through `sibling`.
-fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::model::Sibling) -> Result<(String, Vec<u8>), (&'static str, String)> {
+/// A CAD drawing as `drawn` says; its pictures read through `sibling`. Also says whether some of
+/// them are drawn as their frame only, too many to draw (audit 15/12 M.3).
+fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::model::Sibling) -> Result<(String, Vec<u8>, bool), (&'static str, String)> {
     let failed = |e: String| crate::ffmpeg_files::failed(name, e);
     let side = match drawn {
         Drawn::Cad(_) if !crate::cad_convert::can_convert(name) => return Err((SKIP_NOT_AUTOCAD, name.to_string())),
         Drawn::Cad(to) => {
             use crate::cad_convert::Refused;
             return match crate::cad_convert::convert_checked(bytes, name, to) {
-                Ok(data) => Ok((ext(name, to.ext()), data)),
+                Ok(data) => Ok((ext(name, to.ext()), data, false)),
                 // A drawing that does not open is said as everywhere, not with its library's text.
                 Err(Refused::NotRead(e)) => Err(crate::fault::not_opened(name, e)),
                 Err(Refused::NotMade(e)) => Err(failed(e)),
@@ -360,17 +361,17 @@ fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::mo
                 Err(Refused::WouldLose(lost)) => Err((SKIP_WOULD_LOSE, crate::cad_convert::would_lose(name, &lost))),
             };
         }
-        Drawn::Svg => {
-            let d = shown(crate::cad::read_model(bytes, name, sibling).map_err(|e| crate::fault::not_opened(name, e))?, job);
-            return Ok((ext(name, "svg"), d.svg(crate::decode::CAD_SIDE, 1.0).map_err(failed)?.into_bytes()));
-        }
-        Drawn::Side(side) => side,
+        Drawn::Svg => None,
+        Drawn::Side(side) => Some(side),
     };
     let d = shown(crate::cad::read_model(bytes, name, sibling).map_err(|e| crate::fault::not_opened(name, e))?, job);
+    let Some(side) = side else {
+        return Ok((ext(name, "svg"), d.svg(crate::decode::CAD_SIDE, 1.0).map_err(failed)?.into_bytes(), d.pictures_left_out));
+    };
     let image = image::DynamicImage::ImageRgba8(crate::decode::cad_render(&d, side, None).map_err(failed)?);
     let format = job.format.unwrap_or(Format::Png);
     let options = Options { format, turn: Turn::default(), ..job.options };
-    Ok((with_ext(name, format), encode::Original::with_meta(image, &[]).encode(&options).map_err(failed)?))
+    Ok((with_ext(name, format), encode::Original::with_meta(image, &[]).encode(&options).map_err(failed)?, d.pictures_left_out))
 }
 
 /// The drawing with the layers chosen in the viewer, if any.
@@ -457,6 +458,9 @@ pub struct Progress {
     /// Images saved as JPEG without a part of their metadata, too large for it (#217): the id
     /// `META_TOO_LARGE` and the name with what was left out.
     pub left_out_meta: Mutex<Vec<(&'static str, String)>>,
+    /// Names of the drawings saved with some of their pictures drawn as their frame only, too
+    /// many to draw (audit 15/12 M.3).
+    pub frames_only: Mutex<Vec<String>>,
     pub finished: AtomicBool,
     /// Bytes of the originals of the files saved, and of the new files (the summary at the end).
     pub bytes_before: AtomicU64,
@@ -617,6 +621,10 @@ async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut Has
             // Saved, without what a JPEG has no room for (#217): the summary says it.
             if left.any() {
                 p.left_out_meta.lock().unwrap().push((META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))));
+            }
+            // A drawing with frames in place of some pictures (audit 15/12 M.3): the summary says it.
+            if left.pictures {
+                p.frames_only.lock().unwrap().push(name.to_string());
             }
         }
         Err(e) => p.failed.lock().unwrap().push(e),
@@ -1205,6 +1213,31 @@ mod tests {
         assert!(id == crate::fault::NOT_OPENED && detail.starts_with("rotto.dwg\u{1}"), "{id} {detail}");
         let (shown, copied) = crate::batch_summary::item(&crate::i18n::I18n::new("it"), id, &detail, false);
         assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg" && copied.len() > shown.len(), "{shown} / {copied}");
+    }
+
+    /// Audit 15/12 M.3: Export drawing and Convert and resize saved a drawing with frames in place
+    /// of its pictures beyond the cap (`cad_image::MAX_PLACED`) and said nothing at the end. Two
+    /// drawings exported as SVG and as PNG, one with a large picture placed once too many: its
+    /// name, for the summary; the other is not named.
+    #[test]
+    fn m3_a_drawing_saved_with_frames_is_told() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-m3-frames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("logo.png"), crate::cad_image::tests::large_png()).unwrap();
+        std::fs::write(dir.join("many.dxf"), crate::cad_image::tests::placed(crate::cad_image::tests::FIT_LARGE + 1)).unwrap();
+        std::fs::write(dir.join("few.dxf"), crate::cad_image::tests::placed(2)).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        for (out, drawn) in [("svg/", Drawn::Svg), ("png/", Drawn::Side(64))] {
+            let p = Arc::new(Progress::default());
+            let dest = Dest { op: op.clone(), dir: out.into(), create: true, home: false };
+            let job = Job { format: Some(Format::Png), drawing: Some(drawn), ..Default::default() };
+            tokio::runtime::Runtime::new().unwrap().block_on(run(&op, vec!["many.dxf".into(), "few.dxf".into()], dest, job, p.clone()));
+            assert!(p.failed.lock().unwrap().is_empty(), "{out} {:?}", p.failed.lock().unwrap());
+            assert_eq!(p.saved.lock().unwrap().len(), 2, "{out}");
+            assert_eq!(*p.frames_only.lock().unwrap(), ["many.dxf"], "{out}: drawings told as saved with frames");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

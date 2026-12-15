@@ -21,23 +21,34 @@ pub(crate) fn none(_: &str) -> Option<Vec<u8>> {
 
 /// The pictures of a drawing made so far, by the file their definition names: one placed several
 /// times (a logo in a block, or several definitions of one file) is read, decoded and made PNG
-/// once (audit 6.13), and every place shares it instead of a copy (audit M.1). Each sheet drawn
-/// (`cad::Walk`) has its own.
+/// once (audit 6.13), and every place shares it instead of a copy (audit M.1). One for the whole
+/// file: the model and then each layout (`cad::Walk`) take it in turn, so a picture on several
+/// sheets is read once and `MAX_BYTES` holds for the file (audit 15/12 M.1); `placed` and
+/// `left_out` are of the sheet being drawn (`for_sheet`).
 #[derive(Default)]
 pub(crate) struct Pictures {
     /// By file: the picture, with its pixels.
     by: std::collections::HashMap<String, Option<(std::sync::Arc<str>, u64)>>,
-    /// Bytes of the pictures kept, and pixels of the pictures placed, every place counted.
+    /// Bytes of the pictures kept by the file, and pixels of the pictures placed on the sheet,
+    /// every place counted.
     bytes: usize,
     placed: u64,
-    /// Pictures beyond `MAX_BYTES` or `MAX_PLACED`, drawn as their frame (audit M.5).
+    /// Pictures of the sheet beyond `MAX_BYTES` or `MAX_PLACED`, drawn as their frame (audit M.5).
     pub(crate) left_out: bool,
 }
 
-/// Bytes of the different pictures of a sheet (PNG in base64), about 25 photos of 2048 pixels:
-/// the next ones are not read. A sheet drawn holds two or three times as much (its SVG, the
-/// pictures decoded), and so does every thumbnail of a drawing made at the same time; 1 GiB before
-/// (audit 8/12 V8.1).
+impl Pictures {
+    /// The pictures of the file for one more sheet: nothing placed on it yet, nothing left out.
+    pub(crate) fn for_sheet(self) -> Self {
+        Pictures { placed: 0, left_out: false, ..self }
+    }
+}
+
+/// Bytes of the different pictures of a file, its model and its layouts together (PNG in
+/// base64), about 25 photos of 2048 pixels: the next ones are not read (audit 15/12 M.1, Piero:
+/// for the whole file, not for each sheet). A sheet drawn holds two or three times as much (its
+/// SVG, the pictures decoded), and so does every thumbnail of a drawing made at the same time;
+/// 1 GiB before (audit 8/12 V8.1).
 const MAX_BYTES: usize = 256 << 20;
 /// Pixels of the pictures placed on a sheet, every place counted: the drawing decodes each place
 /// again (resvg), about 100 million pixels a second [Inference, from audit M.5: 500 places of a
@@ -46,8 +57,8 @@ const MAX_BYTES: usize = 256 << 20;
 const MAX_PLACED: u64 = 1_000_000_000;
 
 /// The picture of `r` as a base64 PNG, if its file is found and can be read; once for each
-/// file (`seen`). `None` too beyond what a sheet may hold (`MAX_BYTES`, `MAX_PLACED`): the
-/// picture is drawn as its frame, and `seen.left_out` says so.
+/// file (`seen`). `None` too beyond what the file may hold (`MAX_BYTES`) or a sheet may place
+/// (`MAX_PLACED`): the picture is drawn as its frame, and `seen.left_out` says so.
 pub(crate) fn picture(doc: &CadDocument, r: &RasterImage, sibling: Sibling, seen: &mut Pictures) -> Option<std::sync::Arc<str>> {
     let ObjectType::ImageDefinition(def) = doc.objects.get(&r.definition_handle?)? else { return None };
     let name = def.file_name.trim();
@@ -120,7 +131,7 @@ pub(crate) fn corners(r: &RasterImage) -> [P; 4] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// Audit 6.13: a picture placed several times (a logo in a block) was read, decoded and made
     /// PNG again for each place. Three places of one picture: one read of its file.
     #[test]
@@ -187,8 +198,18 @@ mod tests {
         assert_eq!(d.svg(256, 1.0).unwrap().matches("base64,").count(), 1, "copies of the picture in the SVG");
     }
 
+    /// Places of a picture of `SIDE` × `SIDE` within `MAX_PLACED` (238).
+    pub(crate) const FIT_LARGE: u32 = (super::MAX_PLACED / (super::SIDE as u64 * super::SIDE as u64)) as u32;
+
+    /// A made-up picture of `SIDE` × `SIDE` pixels, one colour, as a PNG.
+    pub(crate) fn large_png() -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(super::SIDE, super::SIDE, image::Rgba([200, 30, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
     /// A DXF with `places` places of the picture "logo.png".
-    fn placed(places: u32) -> Vec<u8> {
+    pub(crate) fn placed(places: u32) -> Vec<u8> {
         use acadrust::entities::{EntityType, RasterImage};
         use acadrust::objects::{ImageDefinition, ObjectType};
         let mut doc = acadrust::CadDocument::new();
@@ -209,10 +230,9 @@ mod tests {
     /// places are drawn as their frame, and the drawing says so; below, all of them as before.
     #[test]
     fn m5_places_beyond_the_cap_drawn_as_frames() {
-        let mut png = Vec::new();
-        image::RgbaImage::from_pixel(super::SIDE, super::SIDE, image::Rgba([200, 30, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let png = large_png();
         let next = |n: &str| (n == "logo.png").then(|| png.clone());
-        let fit = (super::MAX_PLACED / u64::from(super::SIDE * super::SIDE)) as usize;
+        let fit = FIT_LARGE as usize;
         let images = |d: &crate::cad::Drawing| d.items.iter().filter(|i| matches!(i, crate::cad::Item::Image { .. })).count();
         let d = crate::cad::read_with(&placed(fit as u32), "a.dxf", &next).unwrap();
         assert_eq!((images(&d), d.pictures_left_out), (fit, false), "{fit} places, within the cap");
@@ -274,6 +294,103 @@ mod tests {
         assert!(super::picture(&doc, &r, &next, &mut full).is_none());
         assert_eq!(asked.get(), 0, "a file read past 256 MiB of pictures");
         assert!(full.left_out);
+    }
+
+    /// A DXF whose model places the pictures `model` and whose layouts, by name, place theirs on
+    /// the sheet (paper space, out of any window); one definition for each file.
+    fn sheets_placing(model: &[&str], layouts: &[(&str, &[&str])]) -> Vec<u8> {
+        use acadrust::entities::{EntityType, RasterImage};
+        use acadrust::objects::{ImageDefinition, ObjectType};
+        let mut doc = acadrust::CadDocument::new();
+        let mut defs = std::collections::HashMap::new();
+        let mut place = |doc: &mut acadrust::CadDocument, file: &str, x: f64| {
+            let h = *defs.entry(file.to_string()).or_insert_with(|| {
+                let h = doc.allocate_handle();
+                let mut def = ImageDefinition::new(file);
+                def.handle = h;
+                doc.objects.insert(h, ObjectType::ImageDefinition(def));
+                h
+            });
+            let mut r = RasterImage::new(file, acadrust::types::Vector3::new(x, 0.0, 0.0), 10.0, 10.0);
+            r.definition_handle = Some(h);
+            EntityType::RasterImage(r)
+        };
+        for (i, file) in model.iter().enumerate() {
+            let e = place(&mut doc, file, i as f64 * 20.0);
+            doc.add_entity(e).unwrap();
+        }
+        for (name, files) in layouts {
+            doc.add_layout(name).unwrap();
+            for (i, file) in files.iter().enumerate() {
+                let e = place(&mut doc, file, i as f64 * 20.0);
+                doc.add_entity_to_layout(e, name).unwrap();
+            }
+        }
+        acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
+    }
+
+    /// A made-up picture of 2 × 2 pixels, as a PNG.
+    fn tiny_png() -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
+    /// The pictures of a sheet, by where their PNG is kept.
+    fn kept(d: &crate::cad::Drawing) -> Vec<*const u8> {
+        d.items.iter().filter_map(|i| if let crate::cad::Item::Image { png, .. } = i { Some(png.as_ptr()) } else { None }).collect()
+    }
+
+    /// Audit 15/12 M.1: every layout had a cache of its own, so a picture on the model and on the
+    /// sheet of three layouts was read, decoded and kept four times, and the cap of 256 MiB held for
+    /// each sheet. The same picture in the model and in three layouts: one read, one copy.
+    #[test]
+    fn m1_a_picture_on_every_sheet_is_read_once() {
+        let dxf = sheets_placing(&["logo.png"], &[("A", &["logo.png"]), ("B", &["logo.png"]), ("C", &["logo.png"])]);
+        let png = tiny_png();
+        let asked = std::cell::Cell::new(0);
+        let next = |n: &str| {
+            let logo = n == "logo.png";
+            asked.set(asked.get() + usize::from(logo));
+            logo.then(|| png.clone())
+        };
+        let d = crate::cad::read_with(&dxf, "a.dxf", &next).unwrap();
+        assert_eq!(d.sheets.len(), 3, "layouts");
+        let mut all = kept(&d);
+        for (name, s) in &d.sheets {
+            assert_eq!(kept(s).len(), 1, "pictures on the sheet of {name}");
+            all.extend(kept(s));
+        }
+        assert_eq!(asked.get(), 1, "reads of a picture on the model and on three sheets");
+        all.dedup();
+        assert_eq!(all.len(), 1, "copies of the picture in the model and the sheets");
+    }
+
+    /// Audit 15/12 M.1: with the bytes of the file's pictures already at `MAX_BYTES` after the
+    /// model, no sheet reads another file: its picture is drawn as its frame, and that sheet says so.
+    /// A picture the file already has is still drawn, and a sheet drawing only those says nothing,
+    /// even when the model left pictures out and placed all it could.
+    #[test]
+    fn m1_no_sheet_reads_past_the_bytes_of_the_file() {
+        let dxf = sheets_placing(&["logo.png"], &[("A", &["logo.png"]), ("B", &["other.png"])]);
+        let doc = acadrust::DxfReader::from_reader(std::io::Cursor::new(dxf)).and_then(|r| r.read()).unwrap();
+        let (layers, index) = crate::cad_layers::table(&doc);
+        let fonts = std::rc::Rc::new(std::collections::HashMap::new());
+        let logo: std::sync::Arc<str> = "made-up base64 of logo.png, for the tests".into();
+        let mut file = super::Pictures { bytes: super::MAX_BYTES, placed: super::MAX_PLACED, left_out: true, ..Default::default() };
+        file.by.insert("logo.png".into(), Some((logo.clone(), 4)));
+        let asked = std::cell::Cell::new(0);
+        let next = |_: &str| {
+            asked.set(asked.get() + 1);
+            Some(tiny_png())
+        };
+        let mut spent = crate::cad::Spent::default();
+        let sheets = crate::cad_layout::sheets(&doc, &next, &fonts, (&layers[..], &std::rc::Rc::new(index)), &mut spent, &mut file);
+        let names: Vec<&str> = sheets.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["A", "B"]);
+        assert_eq!(asked.get(), 0, "files read past the bytes of the file");
+        assert_eq!((kept(&sheets[0].1), sheets[0].1.pictures_left_out), (vec![logo.as_ptr()], false), "the sheet with the picture the file has");
+        assert_eq!((kept(&sheets[1].1).len(), sheets[1].1.pictures_left_out), (0, true), "the sheet with a picture past the bytes");
     }
 
     #[test]

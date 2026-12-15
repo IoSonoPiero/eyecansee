@@ -9,6 +9,7 @@ use acadrust::CadDocument;
 
 use crate::cad::{CONTINUOUS, Context, Drawing, Spent, Stroke, WHITE, Walk};
 use crate::cad_geom::Affine;
+use crate::cad_image::Pictures;
 
 /// The sheet, a little lighter than the background.
 const PAPER: [u8; 3] = [46, 54, 64];
@@ -21,8 +22,9 @@ pub(crate) type Layers<'a> = (&'a [crate::cad_layers::Layer], &'a std::rc::Rc<st
 
 /// Every layout with something on it, in tab order; a layout that cannot be drawn is left out.
 /// `spent`: what the model spent of the file's caps, which the layouts share (`cad::Spent`), and
-/// then what the file spent in all.
-pub(crate) fn sheets(doc: &CadDocument, sibling: crate::model::Sibling, fonts: &Fonts, layers: Layers, spent: &mut Spent) -> Vec<(String, std::sync::Arc<Drawing>)> {
+/// then what the file spent in all; `pictures`: those of the file, the model's and then all of
+/// them (`cad_image::Pictures`, audit 15/12 M.1).
+pub(crate) fn sheets(doc: &CadDocument, sibling: crate::model::Sibling, fonts: &Fonts, layers: Layers, spent: &mut Spent, pictures: &mut Pictures) -> Vec<(String, std::sync::Arc<Drawing>)> {
     let mut layouts: Vec<&Layout> = doc
         .objects
         .values()
@@ -32,7 +34,7 @@ pub(crate) fn sheets(doc: &CadDocument, sibling: crate::model::Sibling, fonts: &
         })
         .collect();
     layouts.sort_by_key(|l| l.tab_order);
-    layouts.into_iter().filter_map(|l| Some((l.name.clone(), std::sync::Arc::new(sheet(doc, l, sibling, fonts, layers, spent)?)))).collect()
+    layouts.into_iter().filter_map(|l| Some((l.name.clone(), std::sync::Arc::new(sheet(doc, l, sibling, fonts, layers, spent, pictures)?)))).collect()
 }
 
 fn viewport(e: &EntityType) -> Option<&Viewport> {
@@ -48,7 +50,7 @@ thread_local! {
     pub(crate) static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn sheet(doc: &CadDocument, l: &Layout, sibling: crate::model::Sibling, fonts: &Fonts, layers: Layers, spent: &mut Spent) -> Option<Drawing> {
+fn sheet(doc: &CadDocument, l: &Layout, sibling: crate::model::Sibling, fonts: &Fonts, layers: Layers, spent: &mut Spent, pictures: &mut Pictures) -> Option<Drawing> {
     let name = &doc.block_records.iter().find(|b| b.handle == l.block_record)?.name;
     let entities: Vec<&EntityType> = doc.entities_in_block(name).collect();
     // A layout with only its own viewport is empty (Layout1 and Layout2 of most drawings).
@@ -59,12 +61,14 @@ fn sheet(doc: &CadDocument, l: &Layout, sibling: crate::model::Sibling, fonts: &
     DRAWN.with(|n| n.set(n.get() + 1));
     let mut d = Drawing { layers: layers.0.to_vec(), ..Default::default() };
     let mut walk = Walk::new(doc, &mut d).after(*spent);
+    walk.pictures = std::mem::take(pictures).for_sheet();
     walk.sibling = sibling;
     walk.fonts = fonts.clone();
     walk.index = layers.1.clone();
     let drawn = draw(doc, l, &entities, &mut walk).and_then(|()| walk.finish());
-    // Spent also by a layout left out: the time it took.
+    // Spent also by a layout left out: the time it took, and the pictures it read.
     *spent = walk.spent();
+    *pictures = std::mem::take(&mut walk.pictures);
     if let Err(e) = drawn {
         log!("drawing: layout {} left out: {e}", l.name);
         return None;

@@ -664,11 +664,15 @@ impl App {
         for (_, detail) in &left_out_meta {
             log!("batch: saved without metadata too large for a JPEG: {detail}");
         }
+        let frames_only = std::mem::take(&mut *p.frames_only.lock().unwrap());
+        for name in &frames_only {
+            log!("batch: drawing saved with some pictures as their frame only: {name}");
+        }
         // Closing after "Close EyeCanSee" (`quit_convert`): no summary, as after a copy.
         if self.quitting.is_some() {
             return;
         }
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, left_out_meta: &left_out_meta, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, left_out_meta: &left_out_meta, frames_only: &frames_only, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {

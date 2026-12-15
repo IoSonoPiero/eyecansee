@@ -2515,6 +2515,14 @@ summary-meta-group = { $n ->
     [one] 1 file saved without the metadata named in brackets, too large for a JPEG file:
    *[other] { $n } files saved without the metadata named in brackets, too large for a JPEG file:
 }
+summary-frames-left-out = { $n ->
+    [one] **1 drawing** saved with some images shown only as a frame: too many to draw.
+   *[other] **{ $n } drawings** saved with some images shown only as a frame: too many to draw.
+}
+summary-frames-group = { $n ->
+    [one] 1 drawing saved with some images shown only as a frame:
+   *[other] { $n } drawings saved with some images shown only as a frame:
+}
 summary-errors = { $n ->
     [one] 1 error:
    *[other] { $n } errors:
