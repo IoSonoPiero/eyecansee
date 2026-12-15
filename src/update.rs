@@ -661,10 +661,11 @@ fn zip_script(pid: u32, zip: &Path, sha: &str, unpacked: &Path, dir: &Path, exe:
 }
 
 /// What `restart` starts outside Windows: the AppImage itself, not the binary inside its mount
-/// (gone once this process exits); otherwise this program.
+/// (gone once this process exits); otherwise this program, also once updated under it (audit 15/12
+/// RV15, `new_window::this_program`).
 #[cfg(not(windows))]
 pub(crate) fn restarted() -> std::io::Result<PathBuf> {
-    appimage().map_or_else(std::env::current_exe, Ok)
+    appimage().map_or_else(crate::new_window::this_program, Ok)
 }
 
 /// EyeCanSee started again once this process has exited (the caller closes the window): after the

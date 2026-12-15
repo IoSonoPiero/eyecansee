@@ -66,8 +66,8 @@ fn way() -> std::io::Result<Way> {
     Ok(if std::env::var_os("FLATPAK_ID").is_some() { Way::Flatpak(exe) } else { Way::Exe(exe) })
 }
 
-/// The file of this program, to start it again (`way`) or to know which desktop file starts it
-/// (`pdf_default::here`).
+/// The file of this program, to start it again (`way`, `update::restarted`) or to know which
+/// desktop file starts it (`pdf_default::here`).
 pub(crate) fn this_program() -> std::io::Result<PathBuf> {
     std::env::current_exe().map(program_of)
 }
@@ -246,8 +246,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Audit 15/12 A.1, as Linux has it: a copy of this test program, replaced while it runs
-    /// (as `dnf` does), starts the new file at its name for File > New window.
+    /// Audit 15/12 A.1 and RV15, as Linux has it: a copy of this test program, replaced while it
+    /// runs (as `dnf` does), starts the new file at its name for File > New window and Restart.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_program_replaced_while_it_runs_starts_the_new_one() {
@@ -259,7 +259,9 @@ mod tests {
             std::fs::write(&me, "a made-up new version").unwrap();
             let seen = std::env::current_exe().unwrap();
             assert!(seen.to_string_lossy().ends_with(" (deleted)"), "{seen:?}");
-            assert_eq!(super::way().unwrap(), Way::Exe(me));
+            assert_eq!(super::way().unwrap(), Way::Exe(me.clone()));
+            // Restart, after the video engine is downloaded (audit 15/12 RV15).
+            assert_eq!(crate::update::restarted().unwrap(), me, "restart");
             return;
         }
         let exe = std::env::current_exe().unwrap();
