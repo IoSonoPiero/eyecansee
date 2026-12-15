@@ -32,11 +32,23 @@ pub(crate) fn new_private(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Whether `name`, in the temporary folder, is one of the app's temporary files: the copies of
 /// videos (`video_read`), of CAD models (`occt`) and of PDFs (`pdf`), FFmpeg's files (`ffmpeg_files::temp`, also
-/// for a turned video) and the clip of the card's probe (`ffmpeg::try_card`). The test copy has
-/// its own names.
+/// for a turned video), the clip of the card's probe (`ffmpeg::try_card`) and the sheets of a print
+/// on Linux (`print::linux`). The test copy has its own names.
 fn old(name: &str) -> bool {
     let ffmpeg = ["in", "out", "turn", "card"].iter().any(|what| name.starts_with(&format!("{}-{what}-", crate::test_copy::NAME)));
-    ffmpeg || (name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp")) || name.starts_with(&crate::occt::temp_prefix()) || pdf_copy(name)
+    ffmpeg || (name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp")) || name.starts_with(&crate::occt::temp_prefix()) || pdf_copy(name) || print_sheets(name)
+}
+
+/// The sheets of a print on Linux, a PDF (`print::linux`, audit 15/12, S.1): with `.pdf` at the end,
+/// not the folders of the tests, such as `eyecansee-print-pdf-<process>`.
+fn print_sheets(name: &str) -> bool {
+    #[cfg(all(feature = "print", target_os = "linux"))]
+    return name.starts_with(&crate::print::temp_prefix()) && name.ends_with(".pdf");
+    #[cfg(not(all(feature = "print", target_os = "linux")))]
+    {
+        let _ = name;
+        false
+    }
 }
 
 /// A copy of a PDF for its engine (`pdf::OnDisk`, #396).
@@ -164,6 +176,16 @@ mod tests {
     fn old_pdf_copies_removed() {
         assert!(old(&format!("{}123-00ff.pdf", crate::pdf::temp_prefix())));
         assert!(!old("pdf-123-00ff.pdf") && !old("contract.pdf"));
+    }
+
+    /// The sheets of a print on Linux left by a run closed by force go at start too (audit 15/12,
+    /// S.1); a folder of the tests with the same start does not.
+    #[cfg(all(feature = "print", target_os = "linux"))]
+    #[test]
+    fn old_print_sheets_removed() {
+        let prefix = crate::print::temp_prefix();
+        assert!(old(&format!("{prefix}123-00ff.pdf")));
+        assert!(!old(&format!("{prefix}pdf-123")) && !old("print-123-00ff.pdf") && !old("contract.pdf"));
     }
 
     /// #190 (audit 4.15 b): FFmpeg's temporary files (the copy of an original, a new file, a
