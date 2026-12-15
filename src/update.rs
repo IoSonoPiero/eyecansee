@@ -660,6 +660,13 @@ fn zip_script(pid: u32, zip: &Path, sha: &str, unpacked: &Path, dir: &Path, exe:
     )
 }
 
+/// What `restart` starts outside Windows: the AppImage itself, not the binary inside its mount
+/// (gone once this process exits); otherwise this program.
+#[cfg(not(windows))]
+pub(crate) fn restarted() -> std::io::Result<PathBuf> {
+    appimage().map_or_else(std::env::current_exe, Ok)
+}
+
 /// EyeCanSee started again once this process has exited (the caller closes the window): after the
 /// video engine is downloaded, which loaded only after a restart on Windows (2026-10-27). It opens
 /// on the last folder, saved at closing.
@@ -674,8 +681,7 @@ pub fn restart() -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        // The AppImage itself, not the binary inside its mount (gone once this process exits).
-        let exe = appimage().map_or_else(std::env::current_exe, Ok).map_err(|e| e.to_string())?;
+        let exe = restarted().map_err(|e| e.to_string())?;
         #[cfg(target_os = "linux")]
         // SAFETY: only sets a flag on this process's own descriptors, closes none (see `apply`).
         unsafe {
