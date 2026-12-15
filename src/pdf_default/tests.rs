@@ -19,6 +19,11 @@ pub(crate) fn in_the_menu() -> PathBuf {
     folder("XDG_CONFIG_HOME").join(LIST)
 }
 
+thread_local! {
+    /// The desktop files looked for (`Places::entry`) by this test.
+    pub(super) static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const US: &str = "eyecansee.desktop";
 
 /// A computer made up in a temporary folder: the user's settings and data, the system's, programs.
@@ -341,6 +346,40 @@ fn an_appimage_only_from_the_menu() {
     assert_eq!(w.here.places.starts(&running), None, "not in the menu");
     w.desktop("data", "appimagekit_made_up-EyeCanSee", &format!("Exec=\"{}\" %f\n", file.display()));
     assert_eq!(w.here.places.starts(&running).as_deref(), Some("appimagekit_made_up-EyeCanSee.desktop"));
+}
+
+/// Audit 15/12 P.2: an AppImage not in the menu reads the desktop files of the menu once, not again
+/// at every look while its folders stay as they were; one added since is found, the one found is
+/// looked at again alone, and changed in its place it no longer counts.
+#[cfg(not(windows))]
+#[test]
+fn an_appimage_reads_the_menu_once() {
+    let w = World::new("appimage-once", "GNOME");
+    let file = w.root.join("EyeCanSee made up.AppImage");
+    std::fs::write(&file, "").unwrap();
+    let running = Running { exe: w.root.join("mount/usr/bin/eyecansee"), appimage: Some(file.clone()) };
+    let (places, mut found) = (&w.here.places, None);
+    let looks = || LOOKS.with(std::cell::Cell::get);
+    // A folder of the menu changed: its time set here, as two writes may come in the same tick.
+    let changed = || std::fs::File::open(w.root.join("data/applications")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000)).unwrap();
+    assert_eq!(places.starts_kept(&running, &mut found), None, "not in the menu");
+    let once = looks();
+    assert!(once >= 3, "{once} desktop files looked at");
+    for _ in 0..3 {
+        assert_eq!(places.starts_kept(&running, &mut found), None);
+    }
+    assert_eq!(looks(), once, "read again with nothing changed");
+    let id = "appimagekit_made_up-EyeCanSee";
+    w.desktop("data", id, &format!("Exec=\"{}\" %f\n", file.display()));
+    changed();
+    let ours = Some(format!("{id}.desktop"));
+    assert_eq!(places.starts_kept(&running, &mut found), ours, "put in the menu since");
+    let before = looks();
+    assert_eq!(places.starts_kept(&running, &mut found), ours);
+    assert_eq!(looks(), before + 1, "the one found, alone");
+    w.desktop("data", id, "Exec=other %f\n");
+    changed();
+    assert_eq!(places.starts_kept(&running, &mut found), None, "changed in its place");
 }
 
 /// The folders from the environment: those of the specification where nothing is set; in the

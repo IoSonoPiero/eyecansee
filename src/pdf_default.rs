@@ -154,6 +154,8 @@ impl Places {
 
     /// The desktop file `id`: the first with that name, whose `-` may stand for folders.
     fn entry(&self, id: &str) -> Option<Entry> {
+        #[cfg(test)]
+        tests::LOOKS.with(|n| n.set(n.get() + 1));
         let in_folders = id.match_indices('-').map(|(i, _)| format!("{}/{}", id[..i].replace('-', "/"), &id[i + 1..]));
         let names: Vec<String> = std::iter::once(id.to_string()).chain(in_folders).collect();
         let text = self.apps.iter().flat_map(|dir| names.iter().map(move |n| dir.join(n))).find_map(|p| std::fs::read_to_string(p).ok())?;
@@ -219,7 +221,42 @@ impl Places {
         };
         mine && !e.hidden && !e.no_display
     }
+
+    /// The folders of the menu, each with when it last changed.
+    fn folders_now(&self) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+        self.apps.iter().map(|d| (d.clone(), std::fs::metadata(d).and_then(|m| m.modified()).ok())).collect()
+    }
+
+    /// `starts`, but for an AppImage the desktop files of the menu are not read again while its
+    /// folders stay as they were (audit 15/12 P.2): `Options > PDF` asks every 2 seconds.
+    /// The one found is looked at again alone, as for the other copies; none found stays none.
+    fn starts_kept(&self, running: &Running, found: &mut Option<Found>) -> Option<String> {
+        let Some(appimage) = &running.appimage else { return self.starts(running) };
+        // Before the files: a change while they are read is seen at the next look.
+        let folders = self.folders_now();
+        if let Some(f) = found.as_ref().filter(|f| f.appimage == *appimage && f.folders == folders) {
+            match &f.id {
+                None => return None,
+                Some(id) if self.starts_with(running, id) => return Some(id.clone()),
+                Some(_) => {}
+            }
+        }
+        let id = self.starts(running);
+        *found = Some(Found { appimage: appimage.clone(), folders, id: id.clone() });
+        id
+    }
 }
+
+/// What `Places::starts` found for an AppImage, with the folders of the menu as they were then.
+#[derive(Debug)]
+struct Found {
+    appimage: PathBuf,
+    folders: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    id: Option<String>,
+}
+
+/// `Found` for `here`, until `forget`.
+static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
 
 /// The lines of a list, each with whether it is the one of PDF documents in `group` and, there,
 /// where its value starts.
@@ -412,7 +449,7 @@ pub(crate) fn here() -> Option<Here> {
     let places = Places::of(var, false)?;
     let exe = crate::new_window::this_program().ok()?;
     let appimage = crate::update::appimage().and_then(|p| p.canonicalize().ok());
-    let id = places.starts(&Running { exe, appimage })?;
+    let id = places.starts_kept(&Running { exe, appimage }, &mut FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner))?;
     Some(Here { id, places })
 }
 
@@ -437,6 +474,7 @@ static LOOKED: std::sync::Mutex<Option<(std::time::Instant, Option<bool>)>> = st
 /// Looks at the system again at the next `shown`.
 pub(crate) fn forget() {
     *LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The box of Options > PDF: ticked or not as the system has it now, `None` without a box.
