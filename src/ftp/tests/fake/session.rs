@@ -1,0 +1,304 @@
+//! The session of the fake FTP server (`super`): the commands of one connection, and the
+//! transfers on its passive connections, the special ones (slow, endless, hostile) too.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::Ordering;
+
+use super::{Fault, PHOTO, REFUSED, Seen};
+
+/// A sender of the data of a transfer, between "150" and "226".
+type Sender = fn(&mut dyn FnMut(&str) -> std::io::Result<()>, TcpListener) -> std::io::Result<()>;
+
+/// The transfers sent by a function of their own: the RETR of `/slow/a.png` and of the files of
+/// `/long/`, the LIST of `/endless/` and of `REFUSED`.
+fn special(command: &str, path: &str) -> Option<Sender> {
+    match (command.to_ascii_uppercase().as_str(), path.trim_matches('/')) {
+        ("RETR", "slow/a.png") => Some(slowly),
+        ("RETR", p) if p.starts_with("long/") => Some(flood),
+        ("LIST", "endless") => Some(endless),
+        ("LIST", "slow-list") => Some(listed_slowly),
+        ("LIST", "mute-list") => Some(mute),
+        ("LIST", REFUSED) => Some(refused),
+        _ => None,
+    }
+}
+
+/// The LIST of `REFUSED`: no data connection (audit 6/12 T.2).
+fn refused(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    drop(listener);
+    say("425 no data connection")
+}
+
+/// `/long/declared.png`: a file whose SIZE is `DECLARED`, and whose RETR sends `FLOOD` bytes. The
+/// other files of `/long/` have no SIZE and send as much (audit 27/11 S.10: a hostile server).
+const LONG: &str = "long/declared.png";
+const DECLARED: usize = 1 << 20;
+const FLOOD: usize = 64 << 20;
+
+/// The RETR of a file of `/long/`: `FLOOD` bytes, a MiB at a time, or until the client goes.
+fn flood(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    let mib = vec![7u8; 1 << 20];
+    for _ in 0..FLOOD / mib.len() {
+        to.write_all(&mib)?;
+    }
+    drop(to);
+    say("226 sent")
+}
+
+/// What the LIST of `/endless/` sends: more than any listing a client should keep.
+const ENDLESS: usize = 80 << 20;
+
+/// The LIST of `/endless/`: lines of nothing, a MiB at a time, until `ENDLESS` or the client goes.
+fn endless(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    let line = format!("{}\r\n", "x".repeat(1022));
+    let mib = line.repeat(1024);
+    for _ in 0..ENDLESS / mib.len() {
+        to.write_all(mib.as_bytes())?;
+    }
+    drop(to);
+    say("226 sent")
+}
+
+/// The LIST of `/slow-list/`: a file a line, one every 2 s, 16 in all, or until the client goes.
+fn listed_slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    for i in 0..16 {
+        to.write_all(format!("-rw-r--r--    1 me       users          10 Oct 30 09:10 {i:02}.jpg\r\n").as_bytes())?;
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    drop(to);
+    say("226 sent")
+}
+
+/// The LIST of `/mute-list/`: nothing for 20 s, then an empty folder.
+fn mute(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (to, _) = listener.accept()?;
+    std::thread::sleep(std::time::Duration::from_secs(20));
+    drop(to);
+    say("226 sent")
+}
+
+/// The RETR of `/slow/a.png`: 1 MiB, 64 KiB every 2 s, or until the client goes: far longer than
+/// a test waits for a read let go (audit P.3).
+fn slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    for _ in 0..16 {
+        to.write_all(&[0u8; 64 << 10])?;
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    drop(to);
+    say("226 sent")
+}
+
+/// Sends the file of `disk` from `from` at the pace of `Seen::pace`, a piece at a time, between
+/// "150" and "226"; a client that closes the data connection before the end (a partial read)
+/// is told "426", as a real server does, and its ABOR is answered after.
+fn send_file(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, file: &std::path::Path, from: u64, seen: &Seen) -> std::io::Result<()> {
+    use std::io::{Read, Seek};
+    let mut f = std::fs::File::open(file)?;
+    f.seek(std::io::SeekFrom::Start(from))?;
+    seen.retrs.fetch_add(1, Ordering::SeqCst);
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    let speed = seen.pace.lock().unwrap().map(|p| p.1);
+    let mut buf = vec![0; 64 << 10];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if let Some(speed) = speed {
+            std::thread::sleep(std::time::Duration::from_secs_f64(n as f64 / speed as f64));
+        }
+        if to.write_all(&buf[..n]).is_err() {
+            return say("426 transfer aborted");
+        }
+        seen.sent.fetch_add(n as u64, Ordering::SeqCst);
+    }
+    drop(to);
+    say("226 sent")
+}
+
+/// Sends `data` on the passive connection, between "150" and "226".
+fn send(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, data: &[u8]) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    to.write_all(data)?;
+    drop(to);
+    say("226 sent")
+}
+
+/// The commands for reading the files of `disk` as from a server over a network: REST, then
+/// RETR from there (`send_file`), SIZE, and ABOR after a transfer cut short. Whether `command`
+/// was one of them.
+fn paced(command: &str, path: &str, rest: &mut u64, data: &mut Option<TcpListener>, say: &mut impl FnMut(&str) -> std::io::Result<()>, seen: &Seen) -> std::io::Result<bool> {
+    let file = seen.disk_file(path).filter(|f| f.is_file());
+    match (command.to_ascii_uppercase().as_str(), file) {
+        ("REST", _) => match path.parse() {
+            Ok(at) => {
+                *rest = at;
+                say("350 restarting there")?
+            }
+            Err(_) => say("501 not a number")?,
+        },
+        ("ABOR", _) => say("226 nothing under way")?,
+        ("RETR", Some(file)) => match data.take() {
+            Some(listener) => send_file(say, listener, &file, std::mem::take(rest), seen)?,
+            None => say("425 no data connection")?,
+        },
+        ("SIZE", Some(file)) => say(&format!("213 {}", std::fs::metadata(file)?.len()))?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// PASV: a passive connection opened, and its port told.
+fn passive(say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    say(&format!("227 Entering Passive Mode (127,0,0,1,{},{})", port >> 8, port & 255))?;
+    Ok(listener)
+}
+
+/// STOR `path`: the file received on the passive connection, kept in `Seen::stored`.
+fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, path: &str, seen: &Seen) -> std::io::Result<()> {
+    seen.stors.lock().unwrap().push(path.to_string());
+    say("150 send it")?;
+    let (mut from, _) = listener.accept()?;
+    let mut got = Vec::new();
+    std::io::Read::read_to_end(&mut from, &mut got)?;
+    seen.stored.lock().unwrap().insert(path.to_string(), got);
+    say("226 received")
+}
+
+pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
+    let mut out = control.try_clone()?;
+    let rtt = seen.pace.lock().unwrap().map(|p| p.0);
+    let mut say = |line: &str| {
+        if let Some(rtt) = rtt {
+            std::thread::sleep(rtt);
+        }
+        out.write_all(format!("{line}\r\n").as_bytes())
+    };
+    say("220 test server")?;
+    let mut data: Option<TcpListener> = None;
+    let mut renaming: Option<String> = None;
+    let mut rest = 0;
+    for line in BufReader::new(control).lines() {
+        let line = line?;
+        let (command, path) = line.split_once(' ').unwrap_or((&line, ""));
+        if ["SIZE", "CWD"].contains(&command.to_ascii_uppercase().as_str()) {
+            seen.asked.lock().unwrap().push(format!("{} {path}", command.to_ascii_uppercase()));
+        }
+        if paced(command, path, &mut rest, &mut data, &mut say, seen)? {
+            continue;
+        }
+        match command.to_ascii_uppercase().as_str() {
+            "USER" => say("331 password, please")?,
+            "PASS" => say("230 logged in")?,
+            "TYPE" | "NOOP" => say("200 fine")?,
+            "PWD" => say("257 \"/\" is the current folder")?,
+            "QUIT" => return say("221 bye"),
+            "PASV" => data = Some(passive(&mut say)?),
+            "CWD" => say(if seen.folder(path).is_some() { "250 fine" } else { "550 no such folder" })?,
+            c if special(c, path).is_some() => match (special(c, path), data.take()) {
+                (Some(send), Some(listener)) => send(&mut say, listener)?,
+                _ => say("425 no data connection")?,
+            },
+            "LIST" => match (seen.listing(path), data.take()) {
+                (Some(lines), Some(listener)) => {
+                    seen.listed.lock().unwrap().push(path.to_string());
+                    send(&mut say, listener, lines.as_bytes())?;
+                }
+                _ => say("550 no such folder")?,
+            },
+            "MLSD" => match (seen.mlsd(path), data.take()) {
+                (Some(lines), Some(listener)) => {
+                    seen.listed.lock().unwrap().push(format!("MLSD {path}"));
+                    send(&mut say, listener, lines.as_bytes())?;
+                }
+                (None, listener) => {
+                    data = listener;
+                    say("500 unknown command")?
+                }
+                _ => say("550 no such folder")?,
+            },
+            "RETR" => match (seen.bytes(path), data.take()) {
+                (Some(content), Some(listener)) => send(&mut say, listener, &content)?,
+                // SFTPGo: a folder read starts the transfer, sends nothing and then refuses.
+                (None, Some(listener)) if seen.folder(path).is_some() || seen.broken(path).is_some() => {
+                    say("150 Using transfer connection")?;
+                    drop(listener.accept()?);
+                    let why = if seen.broken(path).is_some() { "input/output error" } else { "is a directory" };
+                    say(&format!("550 Issue during transfer: read {path}: {why}"))?
+                }
+                _ => say("550 no such file")?,
+            },
+            "STOR" => match data.take() {
+                Some(listener) => receive(&mut say, listener, path, seen)?,
+                None => say("425 no data connection")?,
+            },
+            "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
+            "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
+            "SIZE" if path.trim_matches('/') == "meet.jpg" => say(if met(seen) { "213 10" } else { "550 the other connection never came" })?,
+            "SIZE" if path.trim_start_matches('/').starts_with("nosize/") => say("502 SIZE not implemented")?,
+            "SIZE" => match seen.bytes(path).map(|b| b.len()).or_else(|| seen.broken(path)).or_else(|| (path.trim_matches('/') == LONG).then_some(DECLARED)) {
+                Some(size) => say(&format!("213 {size}"))?,
+                None => say("550 no such file")?,
+            },
+            "RNFR" | "RNTO" => if renamed(seen, command, path, &mut renaming, &mut say)? { return Ok(()) },
+            "DELE" | "RMD" => say(if seen.delete(path, command.eq_ignore_ascii_case("RMD")) { "250 deleted" } else { "550 not deleted" })?,
+            _ => say("500 unknown command")?,
+        }
+    }
+    Ok(())
+}
+
+/// RNFR `path`, or RNTO `path` after it (`renaming`), with the faults of MNT (`Seen::fault`):
+/// whether the server closes the connection now, without an answer.
+fn renamed(seen: &Seen, command: &str, path: &str, renaming: &mut Option<String>, say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<bool> {
+    if command.eq_ignore_ascii_case("RNFR") {
+        say(seen.rename_from(path, renaming))?;
+        return Ok(false);
+    }
+    match renaming.as_deref().and_then(|from| seen.fault(from, path)) {
+        Some(Fault::Refused) => {
+            *renaming = None;
+            say("550 not renamed")?;
+        }
+        Some(Fault::HungUp) => {
+            seen.rename_to(path, renaming);
+            return Ok(true);
+        }
+        Some(Fault::Gone) => {
+            seen.gone.store(true, Ordering::SeqCst);
+            return Ok(true);
+        }
+        None => say(seen.rename_to(path, renaming))?,
+    }
+    Ok(false)
+}
+
+/// Connections `/meet.jpg` waits for, and for how long at most.
+const MEET: usize = 2;
+const MEET_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the client has opened `MEET` connections, waited for up to `MEET_WAIT`.
+fn met(seen: &Seen) -> bool {
+    let until = std::time::Instant::now() + MEET_WAIT;
+    while seen.connections.load(Ordering::SeqCst) < MEET {
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}
