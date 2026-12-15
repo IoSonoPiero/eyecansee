@@ -373,7 +373,7 @@ impl Store {
                 log!("rename {path:?} to {new_name:?}: {e:?}; its name back: {back:?}");
                 match back {
                     Ok(_) => Err(e),
-                    Err(_) => Err((crate::fault::RENAME_LEFT, format!("{}\u{1}", name(&step)))),
+                    Err(_) => Err((if path.ends_with('/') { crate::fault::RENAME_LEFT_FOLDER } else { crate::fault::RENAME_LEFT }, format!("{}\u{1}", name(&step)))),
                 }
             }
         }

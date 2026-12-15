@@ -44,7 +44,8 @@
 //!   `b.jpg`), for Rename (#434): RNTO onto a name found with other capitals replaces that file;
 //!   in `/caps-stuck/` (`a.jpg`) RNTO from a name of a rename's step (`.eyecansee-rename-`) to any
 //!   other name than `a.jpg` is refused, as a second step that fails; in `/caps-stuck-back/`
-//!   (`a.jpg`) any RNTO from such a name, the way back too;
+//!   (`a.jpg`) any RNTO from such a name, the way back too, and so in `/caps-stuck-dir/` (the
+//!   folder `album`), for a folder (audit 15/12 F.1);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -220,12 +221,14 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("caps-stuck", "a.jpg", Kind::File(PHOTO)),
     ("", "caps-stuck-back", Kind::Dir),
     ("caps-stuck-back", "a.jpg", Kind::File(PHOTO)),
+    ("", "caps-stuck-dir", Kind::Dir),
+    ("caps-stuck-dir", "album", Kind::Dir),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
 
 /// The folders whose names are found with other capitals too (#433).
-const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd", "caps-ren", "caps-stuck", "caps-stuck-back"];
+const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd", "caps-ren", "caps-stuck", "caps-stuck-back", "caps-stuck-dir"];
 
 /// What the rename of an original put aside meets in the folders of MNT (`fault`).
 enum Fault {
@@ -483,7 +486,7 @@ impl Seen {
         if folder(to) == "caps-stuck" && from.contains(".eyecansee-rename-") && !to.ends_with("/a.jpg") {
             return Some(Fault::Refused);
         }
-        if folder(to) == "caps-stuck-back" && from.contains(".eyecansee-rename-") {
+        if matches!(folder(to).as_str(), "caps-stuck-back" | "caps-stuck-dir") && from.contains(".eyecansee-rename-") {
             return Some(Fault::Refused);
         }
         let (always, once) = match folder(to).as_str() {

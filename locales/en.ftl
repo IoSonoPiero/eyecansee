@@ -115,6 +115,7 @@ error-server-silent = The server **{ $detail }** does not answer: check that it 
 error-server-cut = The server stopped sending **"{ $name }"** before the end.
 error-server-cut-brief = the server stopped sending it before the end
 error-rename-left = The rename did not finish: the file is intact and is now called "{ $name }", in the same folder (it is a hidden name).
+error-rename-left-folder = The rename did not finish: the folder is intact and is now called "{ $name }", in the same place (it is a hidden name).
 error-transfer-lost = The connection to the server was lost while transferring **"{ $name }"**: try again.
 error-longer-than-said = **"{ $name }"** is larger than the server said ({ $size }): EyeCanSee stopped reading it.
 error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
