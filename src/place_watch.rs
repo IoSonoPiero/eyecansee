@@ -708,7 +708,9 @@ pub(crate) mod tests {
         let _held = hold(&dir, Held::Silent);
         let from = Instant::now();
         h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
-        assert!(from.elapsed() < GIVE_UP + CHECK_EVERY + Duration::from_secs(2), "home after {:?}", from.elapsed());
+        // Within about `GIVE_UP`, not after gvfs' 40 s: still under them on the CI (audit 15/12 TW15).
+        let within = crate::test_wait::limit((GIVE_UP + CHECK_EVERY).as_secs() + 2);
+        assert!(from.elapsed() < within, "home after {:?}", from.elapsed());
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
     }
@@ -726,7 +728,9 @@ pub(crate) mod tests {
         h.app.relist(h.app.dir.clone());
         let from = Instant::now();
         h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
-        assert!(from.elapsed() < Duration::from_secs(5), "home after {:?}", from.elapsed());
+        // At the error and the check after it, not after `GIVE_UP` of silence (there is none) nor
+        // gvfs' 40 s (audit 15/12 TW15).
+        assert!(from.elapsed() < crate::test_wait::limit(5), "home after {:?}", from.elapsed());
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
     }
