@@ -693,9 +693,9 @@ impl App {
         let gone: Vec<usize> = l.files.iter().enumerate().filter(|(_, f)| paths.contains(&f.path)).map(|(i, _)| i).collect();
         for i in gone {
             self.thumbs.remove(&i);
-            self.generated.remove(&i);
+            self.thumb_state.generated.remove(&i);
         }
-        self.thumb_queue_key = None;
+        self.thumb_state.thumb_queue_key = None;
     }
 
     /// The answer of the check before deleting folders, if it is still the one waited for.
@@ -873,7 +873,7 @@ mod tests {
             h.app.tx.send(msg).unwrap();
         }
         h.app.receive(&h.ctx.clone());
-        assert!(!h.app.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");
+        assert!(!h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");
         assert!(!h.app.model.meshes.contains_key(&path), "model of another generation kept");
         assert!(!h.app.model.cad.drawings.contains_key(&path), "drawing of another generation kept");
         for msg in [
@@ -889,8 +889,8 @@ mod tests {
             h.app.tx.send(msg).unwrap();
         }
         h.app.receive(&h.ctx.clone());
-        assert!(h.app.thumb_infos.contains_key(&crate::thumb_details::version(&fresh)), "details not kept");
-        assert!(!h.app.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "no details kept as some");
+        assert!(h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&fresh)), "details not kept");
+        assert!(!h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "no details kept as some");
         assert!(h.app.model.meshes.contains_key(&path), "model not kept");
         assert!(h.app.model.cad.drawings.contains_key(&path), "drawing not kept");
         assert!(h.app.animated.contains(&path), "animation not kept");

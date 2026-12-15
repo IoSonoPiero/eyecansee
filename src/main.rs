@@ -494,14 +494,8 @@ struct App {
     start: Option<String>,
     /// Thumbnails in memory: only those in the window around the visible rows (`thumb_keep`).
     thumbs: HashMap<usize, Result<mipmap::Picture, String>>,
-    thumb_keep: std::ops::Range<usize>,
-    /// Thumbnails already done (on disk), not to be queued again for background generation.
-    generated: HashSet<usize>,
-    /// The details under the thumbnails (#139) that came, by path, and those asked meanwhile.
-    thumb_infos: HashMap<thumb_details::Version, thumb_details::Info>,
-    info_asked: HashSet<thumb_details::Version>,
-    /// Last queue sent to the loader: (visible images, selected, generation).
-    thumb_queue_key: Option<(std::ops::Range<usize>, Option<usize>, u64)>,
+    /// The thumbnails kept, done, asked and queued, and their details (`thumb_queue`).
+    thumb_state: thumb_queue::ThumbState,
     full: HashMap<usize, Result<mipmap::Picture, String>>,
     /// Own size of the pictures shown at another one (beyond 8192 px, SVGs), by path: the status bar's.
     own_sizes: HashMap<String, [u32; 2]>,

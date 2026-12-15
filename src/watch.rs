@@ -426,10 +426,10 @@ impl App {
         let failed: Vec<usize> = self.thumbs.iter().filter(|(_, r)| r.is_err()).map(|(i, _)| *i).collect();
         for i in &failed {
             self.thumbs.remove(i);
-            self.generated.remove(i);
+            self.thumb_state.generated.remove(i);
         }
         self.full.retain(|_, r| r.is_ok());
-        self.thumb_queue_key = None;
+        self.thumb_state.thumb_queue_key = None;
         log!("network folder {:?} reached again: {} thumbnails failed asked again", self.dir, failed.len());
     }
 
