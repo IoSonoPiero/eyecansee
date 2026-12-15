@@ -753,7 +753,7 @@ impl App {
         // The last folder of a disk unplugged goes with it: the panel no longer shows it under a
         // disk plugged at the same place (another stick of the same label, audit 27/11 F.12). Not
         // that of a share of the Network block, which is no device.
-        let share = |k: &String| self.network.iter().any(|s| s.path == *k);
+        let share = |k: &String| self.shares.network.iter().any(|s| s.path == *k);
         self.last_dirs.retain(|k, _| !k.starts_with('/') || k == "/" || d.iter().any(|e| e.path == *k) || share(k));
         // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy,
         // the viewer) keeps it, the next opening gets a new one (audit 27/11 T.3, #40).

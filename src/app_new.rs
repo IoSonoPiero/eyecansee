@@ -141,9 +141,7 @@ impl App {
             reveal: true,
             // Straight away, not only from the thread: the fallback already needs it if the first address is a busy mtp://.
             devices: devices::scan(),
-            network: Vec::new(),
-            scroll_to_share: false,
-            network_chosen: None,
+            shares: Default::default(),
             options: false,
             options_tab: OptTab::General,
             addons_tab: Default::default(),

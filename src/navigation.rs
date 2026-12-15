@@ -64,7 +64,7 @@ impl App {
     /// share of the Network block it is on (its mount point, as its row: each share its own line
     /// under it, Piero 9/12), or the computer itself ("/").
     fn local_key(&self, dir: &str) -> String {
-        let share = || crate::network::mount_holding(&self.network, dir).map(String::from);
+        let share = || crate::network::mount_holding(&self.shares.network, dir).map(String::from);
         self.disk_of(dir).or_else(share).unwrap_or_else(|| "/".to_string())
     }
 

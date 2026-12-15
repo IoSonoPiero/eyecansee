@@ -487,7 +487,7 @@ impl App {
     /// saved server; else the address of the folder open.
     pub(crate) fn place_name(&self) -> String {
         let at = self.display(&self.dir);
-        if let Some(s) = self.network.iter().find(|s| at.starts_with(s.path.as_str()) || at == s.path.trim_end_matches(['/', '\\'])) {
+        if let Some(s) = self.shares.network.iter().find(|s| at.starts_with(s.path.as_str()) || at == s.path.trim_end_matches(['/', '\\'])) {
             return s.name.clone();
         }
         let serial = self.base.strip_prefix("mtp://").map(|s| s.trim_end_matches('/'));

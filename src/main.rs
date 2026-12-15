@@ -664,14 +664,8 @@ struct App {
     about_icon: Option<TextureHandle>,
     settings: Settings,
     devices: Vec<devices::Device>,
-    /// The shares of the network this computer reaches now (`network`, #429).
-    network: Vec<network::Share>,
-    /// The row of the Network block with the keyboard was changed from the keyboard: scrolled into
-    /// view, as `scroll_to_device`.
-    scroll_to_share: bool,
-    /// The share of the address the user opened last by its own address (`choose_share`): a
-    /// share removed from the Network block comes back only that way (R4 of 9/12).
-    network_chosen: Option<String>,
+    /// The Network block of the left panel: its shares, the row framed, the one chosen (`network_panel`).
+    shares: network_panel::Shares,
     /// The tree must open down to the current folder (after every folder change).
     reveal: bool,
     /// Options window open, and its tab.
