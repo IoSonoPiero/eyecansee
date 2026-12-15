@@ -112,9 +112,12 @@ pub(crate) fn system_path() -> Option<PathBuf> {
     .clone()
 }
 
-/// The first `name` in the folders of `path`, written as `PATH` is.
+/// The first `name` in the folders of `path`, written as `PATH` is. Only the folders written
+/// whole: an empty entry (a `;;` or a `;` at the end, frequent on Windows) or a relative one
+/// would be the folder EyeCanSee was started from, maybe the one of a photo opened with a double
+/// click, and an `ffmpeg.exe` put there would be run (audit 15/12 S.4).
 fn find_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(path).map(|d| d.join(name)).find(|p| p.is_file())
+    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 /// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).
@@ -154,4 +157,35 @@ pub fn status() -> crate::engine::Status {
         crate::engine::Source::System => system().map(|s| s.text.clone()).unwrap_or_default(),
         crate::engine::Source::Downloaded => version(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Component, Path};
+
+    /// Only folders written whole: an empty entry or a relative one stands for the folder the
+    /// program was started from, which on Windows can be the one of a photo opened with a double
+    /// click; an `ffmpeg.exe` put there is not the system's (audit 15/12 S.4).
+    #[test]
+    fn only_whole_folders_of_path() {
+        let name = "made-up-ffmpeg";
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (near, system) = (dir.join("near"), dir.join("system"));
+        for folder in [&near, &system] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(name), b"made up, never run").unwrap();
+        }
+        // `near` as seen from the folder the tests run in, without its beginning.
+        let normal = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
+        let up: PathBuf = (0..normal(&std::env::current_dir().unwrap())).map(|_| "..").collect();
+        let relative = up.join(near.components().filter(|c| matches!(c, Component::Normal(_))).collect::<PathBuf>());
+        assert!(relative.is_relative() && relative.join(name).is_file(), "{relative:?}");
+        let path = std::env::join_paths([PathBuf::new(), relative.clone(), system.clone()]).unwrap();
+        assert_eq!(find_in(&path, name), Some(system.join(name)));
+        let path = std::env::join_paths([PathBuf::new(), relative]).unwrap();
+        assert_eq!(find_in(&path, name), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
