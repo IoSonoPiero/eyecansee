@@ -2691,6 +2691,7 @@ off-copy-image-audio = Un file audio non ha un'immagine da copiare.
 off-copy-image-busy = Aspetta: l'immagine di prima è ancora in preparazione.
 off-copy-frame-wait = Il fotogramma si può copiare quando il video si è aperto nel visore.
 off-copy-image-pdf = Sui PDF non ancora: seleziona il testo e copialo con Ctrl + C.
+off-save-as-pdf = Salva come… non lavora ancora sui PDF.
 off-no-show = Nessuna immagine o video in questa cartella.
 off-no-file = Seleziona prima uno o più file.
 off-save-model = Un modello 3D non si salva sopra il suo file. Usa Salva come… per farne un'immagine, o Esporta come modello 3D… per una copia in un altro formato 3D.
