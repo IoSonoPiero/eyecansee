@@ -236,6 +236,17 @@ impl App {
         true
     }
 
+    /// What the grid says of a listing of `dir` that failed (`id`, `detail`): a folder a server or
+    /// a phone refuses (`refused`) with the sentence of the double click (`moved_to_failed`), also
+    /// after F5, where it said the server's own words with the path under them (Piero, 15/12,
+    /// audit T.2 point 6).
+    pub(crate) fn listing_said(&self, dir: &str, id: &str, detail: &str) -> String {
+        match refused(id, detail) {
+            true => self.i18n.fault(crate::fault::Kind::Denied, shown_name(dir)),
+            false => self.i18n.error(id, detail),
+        }
+    }
+
     /// Every frame: the folder waited for `GIVE_UP` is given up (`give_up`); a frame is asked for
     /// then, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {

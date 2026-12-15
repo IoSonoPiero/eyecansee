@@ -232,3 +232,41 @@ fn a_server_password_changed_asks_for_it_again() {
     let refused = h.app.open_address.as_ref().and_then(|f| f.refused.clone());
     assert!(refused.is_some(), "the password not asked again with the login refused said");
 }
+
+/// Audit 15/12 T.2, point 6: F5 on a folder of a server that now refuses it showed the server's
+/// own words, «Permesso negato» with the path under it, not the sentence of the double click.
+/// Piero, 15/12: «la stessa frase del doppio clic». Typed in the bar, it is a move as the double
+/// click: back on the folder shown, the sentence in the bar.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn f5_on_a_server_folder_not_allowed_says_it_as_the_double_click() {
+    if own_folder("audit_servers::f5_on_a_server_folder_not_allowed_says_it_as_the_double_click") {
+        return;
+    }
+    use crate::audit_family_1::{fake_ftp, folder};
+    let local = folder("t2-f5-local", &["a.png"]);
+    let png = std::fs::read(local.join("a.png")).unwrap();
+    let mut tree = fake_ftp::Tree::default();
+    tree.folder("/album", &[("a.png", &png)]);
+    tree.folder("/album/locked", &[("b.png", &png)]);
+    tree.denied.insert("/album/locked".into());
+    let (target, tree) = fake_ftp::start(tree);
+    let mut h = Harness::start(&format!("ftp://tester:x@127.0.0.1:{}/album/", target.port));
+    h.until(|a| listed_on(a, "ftp://") && a.files().len() == 1, "album/ listed");
+    let album = h.app.dir.clone();
+    // Typed in the bar.
+    let ctx = h.ctx.clone();
+    h.app.open_source(&ctx, &format!("ftp://tester@127.0.0.1:{}/album/locked/", target.port));
+    h.frame(Vec::new());
+    h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the answer about locked/");
+    let said = h.app.i18n.fault(crate::fault::Kind::Denied, Some("locked"));
+    assert_eq!((h.app.dir.clone(), h.app.error.clone()), (album.clone(), Some(said)), "typed: not back on album/ with the sentence of the double click");
+    // F5 on album/, refused meanwhile.
+    h.app.error = None;
+    tree.lock().unwrap().denied.insert("/album".into());
+    h.app.refresh();
+    h.frame(Vec::new());
+    h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the answer about album/");
+    let said = h.app.i18n.fault(crate::fault::Kind::Denied, Some("album"));
+    assert_eq!((h.app.dir.clone(), h.app.listings.get(&album).and_then(|r| r.as_ref().err().cloned())), (album, Some(said)), "F5: not said as the double click");
+}

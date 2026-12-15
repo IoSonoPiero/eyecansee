@@ -290,7 +290,7 @@ impl App {
             };
             self.retry_at = no_storage.then(|| ctx.input(|i| i.time) + RETRY_SECS);
         }
-        let r = r.map_err(|(id, detail)| self.i18n.error(id, &detail));
+        let r = r.map_err(|(id, detail)| self.listing_said(&dir, id, &detail));
         let select = if self.editor.is_some() { None } else { self.select_after.as_deref() };
         match r {
             Ok(l) => match crate::listing::arrival(self.listings.get(&dir), &l, select) {
