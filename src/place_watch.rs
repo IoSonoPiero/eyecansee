@@ -515,6 +515,15 @@ pub(crate) mod tests {
         });
     }
 
+    /// `place` as if its last answer came no later than `at`.
+    pub(crate) fn silent_since(place: &str, at: Instant) {
+        with(|m| {
+            if let Some(p) = m.get_mut(place) {
+                p.answered = p.answered.min(at);
+            }
+        });
+    }
+
     /// Audit 15/12 T.1: `place` seen while `request` to it goes on, 5 s after its start: at the
     /// time when the silence from its start would lose it (`GIVE_UP` and a second from the start),
     /// and at `GIVE_UP` and a second from now, as if nothing came any more. The request is left

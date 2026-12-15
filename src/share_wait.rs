@@ -291,6 +291,19 @@ impl App {
     }
 }
 
+/// Tests: the folder waited for as if entered `by` earlier, its place silent since then: the wait
+/// counts its silence from the place's last answer too (audit 15/12 T.1), and the share of the
+/// tests, a folder of this computer, answers the checks of `place_watch` meanwhile.
+#[cfg(test)]
+pub(crate) fn waited_silent_for(app: &mut App, by: Duration) {
+    let w = app.network_folders.waiting.as_mut().expect("not waited for");
+    w.since -= by;
+    let (dir, since) = (w.dir.clone(), w.since);
+    if let Some(place) = app.place_of(&dir) {
+        crate::place_watch::tests::silent_since(&place, since);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
@@ -392,10 +405,10 @@ mod tests {
         let held = hold(&mut h);
         h.app.go_up();
         h.frame(Vec::new());
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP / 2);
         h.frame(Vec::new());
         assert_eq!((h.app.dir.clone(), h.app.error.is_none()), (top.clone(), true), "given up before its time");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP / 2);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let home = |h: &Harness| format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
@@ -456,7 +469,7 @@ mod tests {
         h.app.refresh();
         h.frame(Vec::new());
         assert!(!drawn(&h, "b.png"), "a grid drawn, not the grid turning");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let home = crate::navigation::home_or("/");
