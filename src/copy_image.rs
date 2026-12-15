@@ -126,9 +126,20 @@ impl Failure {
                 let gb = |b| crate::view_memory::gigabytes(i18n, b);
                 i18n.t_args("image-copy-memory", &[("need", &gb(*need)), ("ram", &gb(ram))])
             }
-            Failure::Failed(detail) => i18n.t_args("image-copy-failed", &[("detail", detail)]),
+            Failure::Failed(detail) => failed_text(i18n, detail),
         }
     }
+}
+
+/// An image not copied for `detail` (audit 15/12, E.2): an image that could not be read in the
+/// viewer's words (`load_error`), a refusal of the system in ours, inside "Image not copied: …";
+/// the text of a decoder or of the clipboard under our sentence, in brackets, never in it.
+fn failed_text(i18n: &I18n, detail: &str) -> String {
+    let read = i18n.load_error(detail);
+    if read != detail {
+        return i18n.t_args("image-copy-failed", &[("detail", &read)]);
+    }
+    i18n.told_plainly_under("image-copy-failed", detail, "image-copy-failed-other")
 }
 
 /// A copy prepared in the background: done (on the clipboard), offered to the compositor (on it

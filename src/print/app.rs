@@ -224,10 +224,15 @@ impl App {
         // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
         self.status_note = Some(self.i18n.t("status-print-counting"));
         self.note_until = None;
-        let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
+        let (tx, ctx, rt, stop) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone(), job.stop.clone());
         self.rt.spawn_blocking(move || {
-            let job = count(&rt, &store, job, &listed);
-            let _ = tx.send(Msg::PrintCounted(Box::new(job)));
+            let msg = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| count(&rt, &store, job, &listed))) {
+                Ok(job) => Msg::PrintCounted(Box::new(job)),
+                // A fault while counted ends the print, said; given up, nothing more.
+                Err(payload) if stop.go() => Msg::Printed(fault(&*payload)),
+                Err(_) => return,
+            };
+            let _ = tx.send(msg);
             ctx.request_repaint();
         });
     }
@@ -305,7 +310,7 @@ impl App {
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         (self.print.running, self.print.stop) = (true, job.stop.clone());
         self.keep_left_out(&job);
-        let (tx, ctx, rt) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone());
+        let (tx, ctx, rt, stop) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone(), job.stop.clone());
         self.rt.spawn_blocking(move || {
             let name = super::doc_name(&job.paths);
             let said = |n: usize| {
@@ -313,10 +318,15 @@ impl App {
                 ctx.request_repaint();
             };
             let mut open = None;
-            let outcome = super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i, &mut open), &job.stop);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                fault_tests::fault(&job.paths, fault_tests::PRINTING);
+                super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i, &mut open), &job.stop)
+            }))
+            .unwrap_or_else(|payload| fault(&*payload));
             log!("print: {outcome:?}");
             // Given up, it was said at once, and another one can be under way.
-            if job.stop.go() {
+            if stop.go() {
                 let _ = tx.send(Msg::Printed(outcome));
                 ctx.request_repaint();
             }
@@ -357,7 +367,8 @@ impl App {
             Outcome::Cancelled => {}
             Outcome::NoPortal => self.error = Some(self.i18n.t("print-no-portal")),
             Outcome::NoPrinter => self.error = Some(self.i18n.t("print-no-printer")),
-            Outcome::Failed(detail) => self.error = Some(self.i18n.t_args("print-failed", &[("detail", &detail)])),
+            // Never English in the sentence: in brackets under it (audit 15/12, E.2).
+            Outcome::Failed(detail) => self.error = Some(self.i18n.told_plainly_under("print-failed", &detail, "print-failed-other")),
             Outcome::Printed { pages, unreadable } => {
                 if pages > 0 {
                     note.push(self.i18n.t_args("status-printed", &[("n", &n(pages))]));
@@ -398,12 +409,21 @@ fn no_engine_id() -> &'static str {
     text::NO_ENGINE
 }
 
+/// A fault (a panic) in the work of a print, while its sheets are counted or made, as its
+/// outcome: the print ends with an error. Without it, Ctrl + P did nothing until the app was
+/// closed, and on Windows "Preparing N pages…" stayed (audit 15/12, E.3).
+fn fault(payload: &(dyn std::any::Any + Send)) -> Outcome {
+    Outcome::Failed(format!("a fault in the print: {}", crate::edit_page::fault_text(payload)))
+}
+
 /// The pages of the files of `job` counted (`listed`: as their folders list them): the TIFFs with
 /// several, and the PDFs not yet read, with the engine: a copy of a phone's or a server's is kept
 /// until the print ends. Given up (`Stop`), no other file is read. On a thread of its own, blocking.
 fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Option<File>]) -> Job {
     #[cfg(test)]
     drop(stop_tests::HOLD.lock());
+    #[cfg(test)]
+    fault_tests::fault(&job.paths, fault_tests::COUNTING);
     if job.tiffs.is_none() {
         job.tiffs = Some(tiff_pages::find(rt, store, &job.paths, listed, &job.stop));
     }
@@ -498,6 +518,8 @@ fn turned(picture: Picture, turn: Turn) -> Picture {
 
 mod stop;
 
+#[cfg(test)]
+mod fault_tests;
 #[cfg(all(test, feature = "pdf"))]
 mod locked_tests;
 #[cfg(test)]

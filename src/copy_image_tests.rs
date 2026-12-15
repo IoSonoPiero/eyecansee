@@ -107,9 +107,36 @@ fn messages_of_a_copy_not_made() {
         let memory = Failure::Memory(5 * gb).text(&i18n, 8 * gb);
         assert!(memory.contains(&crate::view_memory::gigabytes(&i18n, 5 * gb)) && memory.contains(&crate::view_memory::gigabytes(&i18n, 8 * gb)), "{memory}");
         let failed = Failure::Failed("no clipboard".into()).text(&i18n, gb);
-        assert!(failed.ends_with("no clipboard"), "{failed}");
+        assert_eq!(failed, format!("{}\n(no clipboard)", i18n.t("image-copy-failed-other")));
         for id in ["status-image-copying", "status-image-copied", "status-frame-copied", "off-copy-image-audio", "off-copy-image-busy", "off-copy-frame-wait", "off-copy-image-pdf", "menu-copy-image", "menu-copy-frame", "menu-copy-file"] {
             assert_ne!(i18n.t(id), id, "{id} missing in {lang}");
+        }
+    }
+}
+
+/// An image not copied, as the error bar says it (audit 15/12, E.2): an image that could not be
+/// read in the viewer's words, a refusal of the system in ours, inside "Image not copied: …";
+/// anything else our sentence, and under it in brackets the text as it came (`bar_parts`: the
+/// detail, small and fainter), never the form `id\u{1}text` of the program's own errors.
+#[test]
+fn copy_failed_said_plainly() {
+    for lang in ["en", "it"] {
+        let i18n = I18n::new(lang);
+        let said = |e: &str| Failure::Failed(e.to_string()).text(&i18n, 1 << 30);
+        let other = i18n.t("image-copy-failed-other");
+        assert!(!other.contains('*') && other.contains(": "), "{lang}: {other}");
+        // Too large to be read (`pixel_limit`, made-up sizes): the viewer's words.
+        let large = crate::pixel_limit::check_all(crate::pixel_limit::MAX_PIXELS + 1, 99_999, 99_999).unwrap_err();
+        assert_eq!(said(&large), i18n.t_args("image-copy-failed", &[("detail", &i18n.load_error(&large))]), "{lang}");
+        assert!(!said(&large).contains('\u{1}') && !said(&large).contains(crate::pixel_limit::TOO_LARGE), "{lang}");
+        // Refused by the system: in our words.
+        let denied = std::io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 }).to_string();
+        assert_eq!(said(&denied), i18n.t_args("image-copy-failed", &[("detail", &i18n.t("fault-denied-brief"))]), "{lang}");
+        // A decoder's or the clipboard's own text (made up for the tests): our sentence, it under.
+        for raw in ["Format error decoding Png: made-up fault for the tests", "Unknown error while interacting with the clipboard: made up"] {
+            let text = said(raw);
+            assert_eq!(text, format!("{other}\n({raw})"), "{lang}");
+            assert_eq!(crate::error_bar::bar_parts(&text).detail, vec![format!("({raw})").as_str()], "{lang}");
         }
     }
 }

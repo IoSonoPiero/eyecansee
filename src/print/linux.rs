@@ -159,11 +159,20 @@ fn said(e: &zbus::Error) -> Outcome {
     if portal_request::missing(&text) { Outcome::NoPortal } else { Outcome::Failed(text) }
 }
 
-/// `bytes` in a file with no name: written, opened to be read, its name taken away. The portal
-/// reads it through the descriptor; it goes when the last one is closed.
+/// The start of the name of the file of the sheets in the temporary folder, removed at start if a
+/// copy of the app closed by force left it (`temp_file::old`). The test copy has its own.
+pub(crate) fn temp_prefix() -> String {
+    format!("{}-print-", crate::test_copy::NAME)
+}
+
+/// `bytes` in a file with no name: written in a new file only the user can read, under a name
+/// nobody can work out beforehand (`temp_file::create`, #176; audit 15/12, S.1), opened again to
+/// be read, its name taken away, even when the writing failed. The portal reads it through the
+/// descriptor; it goes when the last one is closed.
 fn unnamed(bytes: &[u8]) -> Result<std::fs::File, String> {
-    let path = std::env::temp_dir().join(format!("eyecansee-print-{}.pdf", portal_request::token()));
-    let read = std::fs::write(&path, bytes).and_then(|()| std::fs::File::open(&path));
+    use std::io::Write;
+    let (path, mut file) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(|e| e.to_string())?;
+    let read = file.write_all(bytes).and_then(|()| std::fs::File::open(&path));
     let _ = std::fs::remove_file(&path);
     read.map_err(|e| e.to_string())
 }
@@ -319,5 +328,16 @@ mod tests {
         let mut s = String::new();
         f.read_to_string(&mut s).unwrap();
         assert_eq!(s, "%PDF-1.7 test");
+    }
+
+    /// The file of the sheets is one only the user can read, its name already gone: it was
+    /// readable by every account of the computer while it was written (0644 with the usual
+    /// umask), under a name anybody could work out (audit 15/12, S.1).
+    #[test]
+    fn unnamed_file_only_the_user_reads() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = unnamed(b"%PDF-1.7 made up for the tests").unwrap().metadata().unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(meta.nlink(), 0, "its name taken away");
     }
 }

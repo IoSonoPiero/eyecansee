@@ -1827,6 +1827,7 @@ status-frame-copied = Frame copied: Ctrl + V pastes it into another program.
 image-copy-x11-too-large = Image not copied: it is too large for this desktop's clipboard ({ $size }, at most 16 MB). You can save it with Save as… and open the file in the other program.
 image-copy-memory = Image not copied: it would need about { $need } of RAM, more than half of this computer's ({ $ram }).
 image-copy-failed = Image not copied: { $detail }
+image-copy-failed-other = Image not copied: copying it to the clipboard did not work.
 edit-part-copied = Area copied: Ctrl + V pastes it as an object, also in another program.
 edit-object-copied = The object is copied, not the whole image: Ctrl + V pastes it.
 edit-filters = Filters
@@ -3096,6 +3097,7 @@ status-printed = { $n ->
    *[other] { $n } pages handed to the system for printing.
 }
 print-failed = Cannot print: { $detail }
+print-failed-other = Cannot print: the print stopped because of an error.
 print-unreadable = { $n ->
     [one] 1 image or page could not be read and was not printed.
    *[other] { $n } images or pages could not be read and were not printed.

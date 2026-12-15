@@ -488,6 +488,18 @@ impl I18n {
         self.told_known(e).map_or_else(|| self.t(other), |said| self.t_args(id, &[("detail", &said)]))
     }
 
+    /// `told_plainly`, with the text kept when it cannot be said: the sentence `other`, and under
+    /// it in brackets the text as it came, on one line, as the detail (`error_bar::bar_parts`
+    /// draws it smaller and fainter): with the log off it was lost (Piero, 15/12 evening, E15.2:
+    /// print and Copy image).
+    pub(crate) fn told_plainly_under(&self, id: &str, e: &str, other: &str) -> String {
+        if let Some(said) = self.told_known(e) {
+            return self.t_args(id, &[("detail", &said)]);
+        }
+        let raw = e.split_whitespace().collect::<Vec<_>>().join(" ");
+        if raw.is_empty() { self.t(other) } else { format!("{}\n({raw})", self.t(other)) }
+    }
+
     /// The sentence `id` with the error `e` that travelled as text: ours (`told`) in the sentence,
     /// the system's own text under it as the detail (`error_bar::with_detail`).
     pub(crate) fn told_in(&self, id: &str, e: &str) -> String {
