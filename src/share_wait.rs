@@ -226,11 +226,14 @@ impl App {
     /// then, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.network_folders.waiting else { return };
+        let place = self.place_of(&w.dir);
         // A phone is not given up by time (Piero, 10/12 evening, `place_watch::phone`).
-        if self.place_of(&w.dir).is_some_and(|p| crate::place_watch::phone(&p)) {
+        if place.as_deref().is_some_and(crate::place_watch::phone) {
             return;
         }
-        let left = left(w.since, Instant::now());
+        // The silence counts from the last answer: a listing that goes on arriving answers (audit 15/12 T.1).
+        let since = place.as_deref().and_then(crate::place_watch::last_answer).map_or(w.since, |a| a.max(w.since));
+        let left = left(since, Instant::now());
         if !left.is_zero() {
             return ctx.request_repaint_after(left);
         }
@@ -285,6 +288,19 @@ impl App {
                 self.go_home_lost(ctx, &name);
             }
         }
+    }
+}
+
+/// Tests: the folder waited for as if entered `by` earlier, its place silent since then: the wait
+/// counts its silence from the place's last answer too (audit 15/12 T.1), and the share of the
+/// tests, a folder of this computer, answers the checks of `place_watch` meanwhile.
+#[cfg(test)]
+pub(crate) fn waited_silent_for(app: &mut App, by: Duration) {
+    let w = app.network_folders.waiting.as_mut().expect("not waited for");
+    w.since -= by;
+    let (dir, since) = (w.dir.clone(), w.since);
+    if let Some(place) = app.place_of(&dir) {
+        crate::place_watch::tests::silent_since(&place, since);
     }
 }
 
@@ -389,10 +405,10 @@ mod tests {
         let held = hold(&mut h);
         h.app.go_up();
         h.frame(Vec::new());
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP / 2);
         h.frame(Vec::new());
         assert_eq!((h.app.dir.clone(), h.app.error.is_none()), (top.clone(), true), "given up before its time");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP / 2);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let home = |h: &Harness| format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
@@ -453,7 +469,7 @@ mod tests {
         h.app.refresh();
         h.frame(Vec::new());
         assert!(!drawn(&h, "b.png"), "a grid drawn, not the grid turning");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let home = crate::navigation::home_or("/");

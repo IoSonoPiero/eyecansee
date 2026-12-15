@@ -339,7 +339,7 @@ mod tests {
         assert!(h.app.target().is_none(), "the keys act on a listing not shown");
         h.app.cursor = false;
         drop(openings);
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
+        crate::share_wait::waited_silent_for(&mut h.app, GIVE_UP);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&a.share));
@@ -467,7 +467,7 @@ mod tests {
             return;
         }
         let (mut a, openings, mark) = bookmark_answered_late("again-later");
-        a.h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
+        crate::share_wait::waited_silent_for(&mut a.h.app, GIVE_UP);
         a.h.frame(Vec::new());
         assert!(a.h.app.error.is_some() && a.h.app.notice.is_none(), "not given up");
         drop(openings);

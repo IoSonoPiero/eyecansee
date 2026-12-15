@@ -16,7 +16,9 @@
 //!   `drop-<n>-…`, whose first `n` reads or deletions end the connection instead of answering;
 //! - as a hostile server could (audit 6/12 T.3): `/endless/`, a folder whose listing never ends,
 //!   and files of `start` without an end (`endless-…`, every read answered in full) or whose size
-//!   the server does not tell (declared `NO_SIZE`).
+//!   the server does not tell (declared `NO_SIZE`);
+//! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
+//!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`.
 //!
 //! The client finds the server's key in a `known_hosts` of its own, in a temporary folder that
 //! takes the place of `~/.ssh` (`Server::with_ssh_dir`): `~/.ssh` is never read nor written, and
@@ -42,6 +44,9 @@ const HOSTILE: &[u8] = b"written by the server";
 pub const SHORT: usize = 1000;
 /// The size declared for a file of `start` whose size the server does not tell.
 pub const NO_SIZE: u64 = u64::MAX;
+/// How long the server takes to answer each read of a file `slow-…` and each part of the
+/// listing of `/slow/`.
+pub const SLOW: std::time::Duration = std::time::Duration::from_millis(500);
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
@@ -63,6 +68,7 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("album", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
     ("", "endless", Item::Dir),
+    ("", "slow", Item::Dir),
 ];
 
 pub struct World {
@@ -247,7 +253,11 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
-        if self.unread.get(&handle).is_some_and(|real| real == "/endless") {
+        let slow = self.unread.get(&handle).is_some_and(|real| real == "/slow");
+        if slow {
+            tokio::time::sleep(SLOW).await;
+        }
+        if slow || self.unread.get(&handle).is_some_and(|real| real == "/endless") {
             let first = self.endless;
             self.endless += ENDLESS_ITEMS;
             let files = (first..self.endless).map(|i| File::new(format!("{i:0ENDLESS_NAME$}.jpg"), file_attrs(1)));
@@ -298,6 +308,9 @@ impl russh_sftp::server::Handler for Sftp {
         }
         if real.starts_with("/endless-") {
             return Ok(Data { id, data: vec![b'x'; len as usize] });
+        }
+        if real.starts_with("/slow-") {
+            tokio::time::sleep(SLOW).await;
         }
         let most = if real.starts_with("/short-") { SHORT } else { len as usize };
         let from = usize::try_from(offset).unwrap_or(usize::MAX).min(content.len());
