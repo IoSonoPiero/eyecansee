@@ -107,9 +107,14 @@ pub(crate) fn system_path() -> Option<PathBuf> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
         let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
+        std::env::var_os("PATH").and_then(|p| find_in(&p, name))
     })
     .clone()
+}
+
+/// The first `name` in the folders of `path`, written as `PATH` is.
+fn find_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    std::env::split_paths(path).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 /// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).
