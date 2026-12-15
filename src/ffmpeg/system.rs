@@ -2,8 +2,7 @@
 //! decoders, looked for once (`system`), in the background where the window asks (#398).
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::{command, parse_list, probed};
 
@@ -71,26 +70,62 @@ pub(crate) fn downloaded() -> Option<PathBuf> {
 }
 
 static SYSTEM: OnceLock<Option<System>> = OnceLock::new();
-static LOOKING: AtomicBool = AtomicBool::new(false);
+static LOOKUP: Lookup = Lookup::new();
 
 /// Whether `system` is known, so `program`, `copier` and `status` answer at once: the window
 /// asks this first, and while it is not, `system` runs in the background and `done` is called
 /// once it is (#398).
 pub(crate) fn system_known(done: impl FnOnce() + Send + 'static) -> bool {
-    if SYSTEM.get().is_some() {
-        return true;
+    LOOKUP.known(|| SYSTEM.get().is_some(), || _ = system(), Box::new(done))
+}
+
+/// What is called once a lookup is done.
+type Done = Box<dyn FnOnce() + Send>;
+
+/// A lookup made once, in the background, and who waits for it: every window that asks while it
+/// is under way hears when it ends, not only the one that started it (audit 15/12 C.2).
+struct Lookup {
+    /// Who waits; `None` until the lookup starts.
+    waiting: Mutex<Option<Vec<Done>>>,
+}
+
+impl Lookup {
+    const fn new() -> Self {
+        Lookup { waiting: Mutex::new(None) }
     }
-    if !LOOKING.swap(true, Ordering::Relaxed) {
-        crate::logging::spawn_named("ffmpeg-system", move || {
-            system();
+
+    /// Whether the lookup is done (`is_done`); if not, `look` runs in the background the first
+    /// time, and `done` is called once it has. `is_done` is asked under the lock the end takes, so
+    /// no `done` comes after the calls.
+    fn known(&'static self, is_done: impl Fn() -> bool, look: impl FnOnce() + Send + 'static, done: Done) -> bool {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        if is_done() {
+            return true;
+        }
+        let first = waiting.is_none();
+        waiting.get_or_insert_with(Vec::new).push(done);
+        drop(waiting);
+        if first {
+            crate::logging::spawn_named("ffmpeg-system", move || {
+                look();
+                self.ended();
+            });
+        }
+        false
+    }
+
+    /// The lookup has ended: everyone who waits is called, outside the lock.
+    fn ended(&self) {
+        let waiting = std::mem::take(self.waiting.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(Vec::new));
+        for done in waiting {
             done();
-        });
+        }
     }
-    false
 }
 
 /// `system_known`, without starting the lookup: for `App::ffmpeg_missing`, which has no window to
-/// repaint; its window starts it (`ffmpeg_window`).
+/// repaint, and its window starts it (`ffmpeg_window`); for the button of Convert, whose rows
+/// start it (`batch_page`).
 pub(crate) fn system_looked_up() -> bool {
     SYSTEM.get().is_some()
 }
@@ -107,9 +142,17 @@ pub(crate) fn system_path() -> Option<PathBuf> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
         let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
+        std::env::var_os("PATH").and_then(|p| find_in(&p, name))
     })
     .clone()
+}
+
+/// The first `name` in the folders of `path`, written as `PATH` is. Only the folders written
+/// whole: an empty entry (a `;;` or a `;` at the end, frequent on Windows) or a relative one
+/// would be the folder EyeCanSee was started from, maybe the one of a photo opened with a double
+/// click, and an `ffmpeg.exe` put there would be run (audit 15/12 S.4).
+fn find_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 /// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).
@@ -149,4 +192,65 @@ pub fn status() -> crate::engine::Status {
         crate::engine::Source::System => system().map(|s| s.text.clone()).unwrap_or_default(),
         crate::engine::Source::Downloaded => version(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Component, Path};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Every window that asks while the lookup is under way hears when it ends, not only the one
+    /// that started it: the lookup runs once (audit 15/12 C.2).
+    #[test]
+    fn every_window_waiting_hears_the_end() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+        static LOOK: Lookup = Lookup::new();
+        static DONE: AtomicBool = AtomicBool::new(false);
+        static HEARD: AtomicUsize = AtomicUsize::new(0);
+        let is_done = || DONE.load(Ordering::SeqCst);
+        let ear = || -> Done { Box::new(|| _ = HEARD.fetch_add(1, Ordering::SeqCst)) };
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let look = move || {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+            DONE.store(true, Ordering::SeqCst);
+        };
+        assert!(!LOOK.known(is_done, look, ear()), "the first window");
+        assert!(!LOOK.known(is_done, || panic!("looked for twice"), ear()), "the second window");
+        open.send(()).unwrap();
+        let since = Instant::now();
+        while HEARD.load(Ordering::SeqCst) < 2 {
+            assert!(since.elapsed() < Duration::from_secs(10), "heard by {} window(s) of 2", HEARD.load(Ordering::SeqCst));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(LOOK.known(is_done, || panic!("looked for again"), ear()), "known now");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(HEARD.load(Ordering::SeqCst), 2, "who asks once it is known is not called");
+    }
+
+    /// Only folders written whole: an empty entry or a relative one stands for the folder the
+    /// program was started from, which on Windows can be the one of a photo opened with a double
+    /// click; an `ffmpeg.exe` put there is not the system's (audit 15/12 S.4).
+    #[test]
+    fn only_whole_folders_of_path() {
+        let name = "made-up-ffmpeg";
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (near, system) = (dir.join("near"), dir.join("system"));
+        for folder in [&near, &system] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(name), b"made up, never run").unwrap();
+        }
+        // `near` as seen from the folder the tests run in, without its beginning.
+        let normal = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
+        let up: PathBuf = (0..normal(&std::env::current_dir().unwrap())).map(|_| "..").collect();
+        let relative = up.join(near.components().filter(|c| matches!(c, Component::Normal(_))).collect::<PathBuf>());
+        assert!(relative.is_relative() && relative.join(name).is_file(), "{relative:?}");
+        let path = std::env::join_paths([PathBuf::new(), relative.clone(), system.clone()]).unwrap();
+        assert_eq!(find_in(&path, name), Some(system.join(name)));
+        let path = std::env::join_paths([PathBuf::new(), relative]).unwrap();
+        assert_eq!(find_in(&path, name), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

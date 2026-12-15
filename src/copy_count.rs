@@ -152,7 +152,8 @@ fn start(s: &Settings, base: Option<&str>, kind: impl FnOnce() -> Option<Kind>, 
 }
 
 /// Reads `url` if this copy has not been counted on the day `today` yet, and saves the day once it
-/// has read it all. Each window is a process of its own (#130): one at a time, under a lock of the
+/// has read it all, or once the server has given an answer that comes back the same at every start
+/// (`Read::Refused`). Each window is a process of its own (#130): one at a time, under a lock of the
 /// count alone (the settings' would stop the saves while the network answers), and the answer and
 /// the day as the file has them now, maybe from another window. Without the lock (another window is
 /// reading, or the folder cannot be written, where the day could not be saved either): nothing.
@@ -165,10 +166,10 @@ fn read_today(path: &Path, url: &str, limit: Duration, today: u64) -> bool {
         return false;
     }
     match read_file(url, limit) {
-        Ok(()) => {
+        Ok(read) => {
             let saved = crate::settings_merge::write_key(path, "count_day", today.into());
-            log!("copy count: {url} read, day {today} saved: {saved}");
-            true
+            log!("copy count: {url} {read:?}, day {today} saved: {saved}");
+            read == Read::Whole
         }
         Err(e) => {
             log!("copy count: {url} not read ({e}), the next start tries again");
@@ -184,14 +185,34 @@ fn due(path: &Path, today: u64) -> bool {
     now("count_copy") == Some(true.into()) && now("count_day").and_then(|day| day.as_u64()) != Some(today)
 }
 
+/// How a read ended that counts as the read of the day.
+#[derive(Debug, PartialEq, Eq)]
+enum Read {
+    /// The file read whole: GitHub counts it.
+    Whole,
+    /// An answer that would come back the same at every start (`REFUSED`): asking again at each
+    /// one would only add requests, so the next try is the next day (Piero, 15/12).
+    Refused(u16),
+}
+
+/// Not found (the release `usage-count` or its file missing), forbidden, gone, too many requests.
+const REFUSED: [u16; 4] = [404, 403, 410, 429];
+
 /// The file at `url`, read whole and thrown away: GitHub counts it.
-fn read_file(url: &str, limit: Duration) -> Result<(), String> {
+fn read_file(url: &str, limit: Duration) -> Result<Read, String> {
     let request = update::agent_with(limit).get(url).config().timeout_global(Some(limit)).build();
-    let mut answer = request.call().map_err(|e| e.to_string())?;
-    if answer.status() != 200 {
-        return Err(format!("status {}", answer.status()));
+    let mut answer = match request.call() {
+        Err(ureq::Error::StatusCode(status)) if REFUSED.contains(&status) => return Ok(Read::Refused(status)),
+        answer => answer.map_err(|e| e.to_string())?,
+    };
+    let status = answer.status().as_u16();
+    if REFUSED.contains(&status) {
+        return Ok(Read::Refused(status));
     }
-    answer.body_mut().with_config().limit(MAX_FILE).read_to_vec().map(drop).map_err(|e| e.to_string())
+    if status != 200 {
+        return Err(format!("status {status}"));
+    }
+    answer.body_mut().with_config().limit(MAX_FILE).read_to_vec().map(|_| Read::Whole).map_err(|e| e.to_string())
 }
 
 impl Settings {
@@ -438,7 +459,8 @@ mod tests {
     }
 
     /// Condition c: no connection, an error of the server, a file cut short or too long, no answer
-    /// in time: nothing is saved, so the next start tries again. No message: `start` is given
+    /// in time: nothing is saved, so the next start tries again (the answers that are the read of
+    /// the day: `the_read_of_the_day`). No message: `start` is given
     /// nothing to say one with.
     #[test]
     fn a_read_that_fails_saves_nothing() {
@@ -450,7 +472,6 @@ mod tests {
         let held = |a: Answer| Answer { hold: true, ..a };
         let silent = held(Answer { bytes: Vec::new(), hold: true });
         let cases = [
-            ("404", answer("404 Not Found", FILE.len(), FILE), LONG),
             ("500", answer("500 Internal Server Error", 0, b""), LONG),
             ("204: not the file", answer("204 No Content", 0, b""), LONG),
             ("cut short", answer("200 OK", FILE.len() + 100, FILE), LONG),
@@ -478,6 +499,51 @@ mod tests {
         assert!(started(&s, &path, Some(&base)));
         assert_eq!(on_disk(&path).count_day, Some(TODAY));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An answer that comes back the same at every start (`status`) is the read of the day: the
+    /// day is saved, and nothing else; the other starts of that day, in any window, ask nothing,
+    /// and the next day asks again.
+    fn the_read_of_the_day(status: &str) {
+        let dir = scratch(&format!("day-{}", &status[..3]));
+        let (base, seen) = server(answer(status, FILE.len(), FILE), None);
+        let (path, s) = saved(&dir, Some(true), Some(TODAY - 1));
+        let mut before: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(!started(&s, &path, Some(&base)), "{status}: not read");
+        assert_eq!(seen.lock().unwrap().len(), 1, "{status}");
+        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        before["count_day"] = TODAY.into();
+        assert_eq!(after, before, "{status}: the day saved, and nothing else");
+        // The same day: a window that read the settings before, and a later start.
+        assert!(!started(&s, &path, Some(&base)), "{status}");
+        assert!(!started(&Settings::load_from(&path), &path, Some(&base)), "{status}");
+        assert_eq!(seen.lock().unwrap().len(), 1, "{status}: one request on the day");
+        // The next day asks again.
+        assert!(!ended(start(&s, Some(&base), || Some(Kind::AppImage), &path, LONG, TODAY + 1).unwrap()), "{status}");
+        assert_eq!((seen.lock().unwrap().len(), on_disk(&path).count_day), (2, Some(TODAY + 1)), "{status}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The release `usage-count`, or its file, missing.
+    #[test]
+    fn a_missing_file_is_the_read_of_the_day() {
+        the_read_of_the_day("404 Not Found");
+    }
+
+    #[test]
+    fn a_forbidden_file_is_the_read_of_the_day() {
+        the_read_of_the_day("403 Forbidden");
+    }
+
+    #[test]
+    fn a_file_gone_is_the_read_of_the_day() {
+        the_read_of_the_day("410 Gone");
+    }
+
+    /// Asking again at the next start would only add to the requests.
+    #[test]
+    fn too_many_requests_is_the_read_of_the_day() {
+        the_read_of_the_day("429 Too Many Requests");
     }
 
     /// Condition c: the start goes on while the server thinks about it, and the settings can be
