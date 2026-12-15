@@ -34,6 +34,7 @@ pub(crate) mod desktop_types;
 mod svg_limit;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
+pub(crate) use svg_limit::svg_size;
 use svg_limit::svg_tree;
 pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta, present as magick_present};
 #[cfg(feature = "magick")]
