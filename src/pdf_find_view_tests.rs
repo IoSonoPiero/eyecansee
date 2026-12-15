@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Key, Modifiers};
 
-use super::{COUNT, PLACED, Placed, SHOWN, STOPPED, Shown, field_id, find_box};
+use super::{COUNT, PLACED, Placed, SHOWN, STOPPED, Shown, TOO_MANY, field_id, find_box};
 use crate::App;
 use crate::audit_family_1::{Harness, folder, own_folder_with};
 use crate::pdf::fake;
@@ -221,15 +221,21 @@ fn the_box_stays_still_whatever_it_says() {
     }
 }
 
-/// Audit 8/12 (PV.2, PM.1) in the box of 7/12: a search stopped by the engine (with and without
-/// results found before), an engine that cannot read the text and a document without text. Each
-/// message is drawn once and whole (not cut short, inside the box and inside the window), in
-/// English and in Italian, in a wide window and in one of 700 points; a search stopped after some
-/// results says their count too. The box's top, its field and its buttons stay where they were.
+/// Audit 8/12 (PV.2, PM.1) in the box of 7/12, and P.1 of 15/12: a search stopped by the engine
+/// (with and without results found before) or for too many results, an engine that cannot read the
+/// text and a document without text. Each message is drawn once and whole (not cut short, inside
+/// the box and inside the window), in English and in Italian, in a wide window and in one of 700
+/// points; a search stopped after some results says their count too. The box's top, its field and its buttons stay where they were.
 #[test]
 fn every_message_of_the_box_is_whole() {
     use crate::pdf_select_view::{NO_TEXT, OLD_ENGINE};
-    let messages = [(Said::Stopped { n: 0, total: 0 }, STOPPED), (Said::Stopped { n: 2, total: 7 }, STOPPED), (Said::OldEngine, OLD_ENGINE), (Said::NoText, NO_TEXT)];
+    let messages = [
+        (Said::Stopped { n: 0, total: 0 }, STOPPED),
+        (Said::Stopped { n: 2, total: 7 }, STOPPED),
+        (Said::TooMany { n: 999_999, total: 1_000_000 }, TOO_MANY),
+        (Said::OldEngine, OLD_ENGINE),
+        (Said::NoText, NO_TEXT),
+    ];
     let top = |p: Placed| (p.whole.left(), p.whole.right(), p.whole.top(), p.field, p.prev, p.next, p.close);
     for lang in ["en", "it"] {
         for size in [egui::vec2(1280.0, 800.0), egui::vec2(700.0, 500.0)] {
@@ -239,8 +245,9 @@ fn every_message_of_the_box_is_whole() {
             placed(&ctx, size, &i18n, "", Said::Nothing);
             let first = placed(&ctx, size, &i18n, "", Said::Nothing);
             for (said, id) in messages {
-                let mut wanted = vec![i18n.t(id)];
-                if let Said::Stopped { n, total: total @ 1.. } = said {
+                // Shown as it is, without the message's `**` (P.1: too many results).
+                let mut wanted = vec![i18n.t_plain(id, &[])];
+                if let Said::Stopped { n, total: total @ 1.. } | Said::TooMany { n, total } = said {
                     wanted.push(i18n.t_args(COUNT, &[("n", &n.to_string()), ("total", &total.to_string())]));
                 }
                 assert_eq!(top(placed(&ctx, size, &i18n, "p", said)), top(first), "{lang} {size:?}: moved saying {said:?}");

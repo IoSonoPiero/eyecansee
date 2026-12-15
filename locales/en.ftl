@@ -3030,6 +3030,7 @@ pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }
 pdf-find-none = No results
 pdf-find-stopped = Search stopped: the PDF engine did not answer
+pdf-find-too-many = Search stopped: **too many results**
 pdf-find-prev = Previous result (Shift + Enter)
 pdf-find-next = Next result (Enter)
 pdf-find-close = Close the search (Esc)
