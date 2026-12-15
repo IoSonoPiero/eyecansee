@@ -115,6 +115,8 @@ fn not_read_is_an_error() {
     let jpeg = still(ImageFormat::Jpeg);
     let mut h = chosen("turn-look-gone", &[("a.heic", &jpeg), ("b.heic", &jpeg)]);
     let dir = folder("turn-look-gone", &[]);
+    // The thumbnails first: one read after its file is gone opens "File removed" over the question.
+    h.until(|a| (0..2).all(|i| a.thumbs.contains_key(&i)), "the thumbnails");
     // Gone since it was chosen.
     let paths = h.app.grid_items(None);
     std::fs::remove_file(dir.join("b.heic")).unwrap();
