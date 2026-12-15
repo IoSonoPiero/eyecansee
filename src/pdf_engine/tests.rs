@@ -1,5 +1,5 @@
-//! The engine's side in EyeCanSee, with pretend engines (shell scripts) that answer, fail, hang
-//! or end; and, `#[ignore]`, with the real engine built from `pdf-engine/`.
+//! The engine's side in EyeCanSee, with pretend engines (`examples/fake_pdf_engine.rs`) that
+//! answer, fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/`.
 
 use super::*;
 
@@ -11,38 +11,58 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A pretend engine: says hello, reads each request (its path in `$path`, after the query for
-/// `find`; its first number in `$a`) and runs `body`.
+/// The pretend engine, `examples/fake_pdf_engine.rs`: `EYECANSEE_FAKE_PDF_ENGINE` (a test program
+/// copied to another computer, with it), otherwise the one `cargo test` builds with the tests, in
+/// `<profile>/examples/`, a folder above this test program (`<profile>/deps/` or, from cargo 1.100,
+/// `<profile>/build/eyecansee/<hash>/out/`). `cargo test <name>` does not build examples:
+/// `cargo test -- <name>` does.
 #[cfg(unix)]
-fn fake(name: &str, hello: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = scratch(name).join("engine");
-    let text = format!(
-        "#!/bin/sh\n[ -n \"$1\" ] && exit 0\necho '{hello}'\nwhile read -r cmd rest; do\n  a=${{rest%% *}}; len=${{rest##* }}\n  path=$(head -c \"$len\")\n  {body}\ndone\n"
-    );
-    std::fs::write(&script, text).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A script just written can be "busy" for a moment while another test's thread starts a
+fn fake_program() -> PathBuf {
+    if let Some(p) = std::env::var_os("EYECANSEE_FAKE_PDF_ENGINE") {
+        return PathBuf::from(p);
+    }
+    let exe = std::env::current_exe().unwrap();
+    let name = format!("fake_pdf_engine{}", std::env::consts::EXE_SUFFIX);
+    let built = exe.ancestors().skip(1).map(|dir| dir.join("examples").join(&name)).find(|p| p.is_file());
+    built.unwrap_or_else(|| panic!("no examples/{name} above {}: `cargo test <name>` does not build it, `cargo test -- <name>` and `cargo build --example fake_pdf_engine` do", exe.display()))
+}
+
+/// A pretend engine of its own (`examples/fake_pdf_engine.rs`): says `hello`, then answers as
+/// `mode` says; each start is a line in `starts` beside it.
+#[cfg(unix)]
+fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
+    let dir = scratch(name);
+    let program = dir.join(format!("engine{}", std::env::consts::EXE_SUFFIX));
+    if std::fs::hard_link(fake_program(), &program).is_err() {
+        std::fs::copy(fake_program(), &program).unwrap();
+    }
+    std::fs::write(dir.join("fake.txt"), format!("{hello}\n{mode}\n")).unwrap();
+    // A program just copied can be "busy" for a moment while another test's thread starts a
     // program: wait until it runs.
     for _ in 0..100 {
-        match Command::new(&script).arg("probe").status() {
+        match Command::new(&program).arg("probe").status() {
             Ok(_) => break,
             Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => panic!("{e}"),
         }
     }
-    script
+    program
+}
+
+/// How many times the pretend engine `program` was started.
+#[cfg(unix)]
+fn starts_of(program: &Path) -> usize {
+    std::fs::read_to_string(program.with_file_name("starts")).map_or(0, |s| s.lines().count())
 }
 
 /// Answers a count of 3, a picture of two pixels (red, blue) and the sizes of three pages.
 #[cfg(unix)]
-const GOOD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; sizes) printf 'sizes 3\n595 842\n842 595\n0.5 0\n';; esac"#;
+const GOOD: &str = "good";
 
 /// As engine 1.0 (add-on 8193-1), which does not know `sizes`: it answers what it does not know
 /// with an error and goes on.
 #[cfg(unix)]
-// printf, not echo: the sh of Debian and Ubuntu (dash) turns the "\n" of echo into a new line.
-const OLD: &str = r#"case $cmd in pages) echo "pages 3";; render) echo "image 2 1 fake"; printf '\377\000\000\377\000\000\377\377';; *) printf 'error request unknown request "%s %s\\n"\n' "$cmd" "$a";; esac"#;
+const OLD: &str = "old";
 
 fn engine(wait: Duration, idle: Duration) -> &'static Engine {
     Box::leak(Box::new(Engine::new(wait, idle)))
@@ -128,7 +148,7 @@ fn an_older_engine_has_no_text() {
 #[cfg(unix)]
 #[test]
 fn the_query_goes_before_the_path() {
-    let program = fake("query", HELLO, r#"echo "error read [$cmd $a $path]""#);
+    let program = fake("query", HELLO, "query");
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let file = Path::new("/a b/c.pdf");
     let said = e.find(&program, file, 4, 50, 7, "l'è").unwrap_err();
@@ -146,7 +166,7 @@ fn wrong_sizes_end_the_engine() {
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let file = Path::new("/x/a.pdf");
     for (name, said) in [("sizes-word", "sizes 2\\n1 2\\nx y\\n"), ("sizes-minus", "sizes 1\\n-1 2\\n"), ("sizes-three", "sizes 1\\n1 2 3\\n"), ("sizes-n", "sizes many\\n")] {
-        let program = fake(name, HELLO, &format!("printf '{said}'"));
+        let program = fake(name, HELLO, &format!("say {said}"));
         assert_eq!(e.sizes(&program, file).unwrap_err().0, FAILED, "{name}");
         assert_eq!(e.pid(), None, "{name}");
     }
@@ -155,7 +175,7 @@ fn wrong_sizes_end_the_engine() {
 #[cfg(unix)]
 #[test]
 fn the_path_arrives_whole() {
-    let program = fake("path", HELLO, r#"echo "error read [$path]""#);
+    let program = fake("path", HELLO, "path");
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let odd = Path::new("/a b/c\td/è ü.pdf");
     assert_eq!(e.count(&program, odd), Err(("pdf-error-read".to_string(), "[/a b/c\td/è ü.pdf]".to_string())));
@@ -168,7 +188,7 @@ fn the_path_arrives_whole() {
 #[cfg(unix)]
 #[test]
 fn errors_have_their_ids() {
-    let program = fake("errors", HELLO, r#"echo "error $(basename "$path" .pdf) why""#);
+    let program = fake("errors", HELLO, "errors");
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let ask = |name: &str| e.count(&program, Path::new(&format!("/x/{name}.pdf"))).unwrap_err();
     assert_eq!(ask("password"), ("pdf-error-password".to_string(), "why".to_string()));
@@ -188,7 +208,7 @@ fn errors_have_their_ids() {
 #[test]
 fn a_crash_is_an_error_and_the_engine_comes_back() {
     // Ends on drawing, answers counts.
-    let program = fake("crash", HELLO, r#"case $cmd in pages) echo "pages 3";; render) exit 1;; esac"#);
+    let program = fake("crash", HELLO, "crash");
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, FAILED);
@@ -201,7 +221,7 @@ fn a_crash_is_an_error_and_the_engine_comes_back() {
 #[cfg(unix)]
 #[test]
 fn an_engine_ended_while_idle_is_started_again() {
-    let program = fake("once", HELLO, &format!("{GOOD}; exit 0"));
+    let program = fake("once", HELLO, "once");
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
@@ -215,7 +235,7 @@ fn an_engine_ended_while_idle_is_started_again() {
 #[cfg(unix)]
 #[test]
 fn a_hang_is_a_timeout_and_the_engine_is_ended() {
-    let program = fake("hang", HELLO, r#"case $cmd in pages) echo "pages 3";; render) exec sleep 60;; esac"#);
+    let program = fake("hang", HELLO, "hang");
     let e = engine(Duration::from_secs(3), Duration::from_secs(60));
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
@@ -249,33 +269,31 @@ fn a_wrong_program_is_refused() {
 #[test]
 fn an_engine_without_protection_is_started_once() {
     let ends = |name: &str, how: &str| {
-        let program = fake(name, HELLO, GOOD);
-        let count = program.with_file_name("starts");
-        std::fs::write(&program, format!("#!/bin/sh\necho x >> '{}'\n{how}\n", count.display())).unwrap();
-        (program, move || std::fs::read_to_string(&count).map_or(0, |s| s.lines().count()))
+        let program = fake(name, HELLO, how);
+        (program.clone(), move || starts_of(&program))
     };
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let file = Path::new("/x/a.pdf");
-    let (program, starts) = ends("unsafe", "exit 20");
+    let (program, starts) = ends("unsafe", "end 20");
     for _ in 0..3 {
         assert_eq!(e.count(&program, file), Err((UNSAFE.to_string(), String::new())));
         assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, UNSAFE);
     }
     assert_eq!(starts(), 1, "started again for nothing");
     assert!(e.refused(&program));
-    let (broken, starts) = ends("ends-at-once", "exit 1");
+    let (broken, starts) = ends("ends-at-once", "end 1");
     for _ in 0..2 {
         assert_eq!(e.count(&broken, file).unwrap_err().0, FAILED);
     }
     assert_eq!(starts(), 2);
     // Any other signal is an engine that broke.
-    let (broken, starts) = ends("killed", "kill -KILL $$");
+    let (broken, starts) = ends("killed", "signal 9");
     for _ in 0..2 {
         assert_eq!(e.count(&broken, file).unwrap_err().0, FAILED);
     }
     assert_eq!(starts(), 2);
     // Ended by a sandbox as it asked for its protection.
-    let (forbidden, starts) = ends("forbidden", "kill -SYS $$");
+    let (forbidden, starts) = ends("forbidden", &format!("signal {}", libc::SIGSYS));
     for _ in 0..2 {
         assert_eq!(e.count(&forbidden, file).unwrap_err().0, UNSAFE);
     }
@@ -286,7 +304,7 @@ fn an_engine_without_protection_is_started_once() {
 #[cfg(unix)]
 #[test]
 fn a_wrong_answer_ends_the_engine() {
-    let program = fake("nonsense", HELLO, r#"case $cmd in pages) echo "pages 3";; render) echo "image 99999 1 fake";; esac"#);
+    let program = fake("nonsense", HELLO, "nonsense");
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, FAILED);
@@ -310,7 +328,7 @@ fn an_idle_engine_is_closed() {
 #[cfg(unix)]
 #[test]
 fn requests_from_many_threads_take_turns() {
-    let program = fake("turns", HELLO, &format!("sleep 0.02; {GOOD}"));
+    let program = fake("turns", HELLO, "slow");
     let e = engine(Duration::from_secs(10), Duration::from_secs(60));
     let threads: Vec<_> = (0..6)
         .map(|i| {
@@ -661,7 +679,7 @@ fn the_viewer_s_pages_before_the_thumbnails() {
 /// A PDF that asks the password `pässwörd €` (PDFPW): `unlock` reads the password before the
 /// path, and the engine (this process) keeps it; `error password` otherwise.
 #[cfg(unix)]
-const LOCKED: &str = r#"case $cmd in unlock) pw=$(printf %s "$path" | head -c "$a"); if [ "$pw" = "pässwörd €" ]; then ok=1; echo "pages 2"; else echo "error password "; fi;; pages) if [ -n "$ok" ]; then echo "pages 2"; else echo "error password "; fi;; *) printf 'error request unknown request "%s %s\\n"\n' "$cmd" "$a";; esac"#;
+const LOCKED: &str = "locked";
 
 /// Set on the copy of the test program `the_password_of_a_pdf` starts, with the log in a file.
 #[cfg(unix)]
