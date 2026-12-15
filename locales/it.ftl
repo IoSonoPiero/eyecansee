@@ -527,6 +527,7 @@ status-videos = Video: { $n }
 status-audio = Audio: { $n }
 status-deleting = Eliminazione in corso: { $n }…
 status-file-removed = **{ $name }** è stato rimosso dal dispositivo.
+status-folder-gone = La cartella { $name } non c'è più: ora è aperta { $parent }.
 delete-phone-busy = Il telefono sta { $what ->
         [move] spostando
        *[other] copiando

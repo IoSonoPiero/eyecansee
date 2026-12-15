@@ -99,6 +99,7 @@ mod ffmpeg_files;
 mod file_dialogs;
 mod file_undo;
 mod file_undo_app;
+mod folder_gone;
 mod folder_pick;
 mod fonts;
 mod error_bar;
@@ -744,7 +745,8 @@ struct App {
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
-    watched: Option<std::path::PathBuf>,
+    watched: Option<watch::Watched>,
+    gone_waiting: folder_gone::Waiting,
     /// The open folder of a share of the network, watched on a thread of its own (`watch::ShareWatch`).
     share_watch: watch::ShareWatch,
     /// An address of this computer still opening (`opening`): a share that does not answer.

@@ -90,6 +90,18 @@ impl ShareWatch {
     }
 }
 
+/// The open folder of a disk of this computer, watched.
+pub(crate) struct Watched {
+    path: std::path::PathBuf,
+    /// Where the disk that holds it is mounted (`devices::mount_of`): unmounted, `folder_gone`.
+    pub(crate) mount: Option<String>,
+    /// Looks for it (`App::look_for`) until dropped.
+    _look: tokio::task::JoinSet<()>,
+}
+
+/// How often the open folder of a disk of this computer is looked for (`App::look_for`).
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
 /// Whether a changed path can be in the grid: anything but an existing file that is not an
 /// image (folders, images, and paths already gone, which may have been either). A file written
 /// all the time in the open folder, such as the log of `EYECANSEE_LOG=1 … 2> registro.log`,
@@ -295,20 +307,61 @@ impl App {
         let share = (network && here).then(|| watch_path(&self.base, &self.dir));
         self.share_watch.only(share);
         let Some(watcher) = &mut self.watcher else { return };
-        if let Some(old) = self.watched.take() {
-            let _ = watcher.unwatch(&old);
+        let old = self.watched.take();
+        if let Some(old) = &old {
+            let _ = watcher.unwatch(&old.path);
         }
         self.changed_at = None;
-        if !here {
-            return;
-        }
-        if network {
+        if !here || network {
             return;
         }
         let path = watch_path(&self.base, &self.dir);
-        match watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
-            Ok(()) => self.watched = Some(path),
-            Err(e) => log!("watch {path:?}: ERROR {e}"),
+        // The same folder read again (F5) keeps the disk it was on, perhaps unmounted meanwhile.
+        let before = old.filter(|o| o.path == path).and_then(|o| o.mount);
+        let mount = [before, crate::devices::mount_of(&path.to_string_lossy())].into_iter().flatten().max_by_key(String::len);
+        if let Err(e) = watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
+            log!("watch {path:?}: ERROR {e}");
+        }
+        self.watched = Some(Watched { path, mount, _look: self.look_for(&self.dir) });
+    }
+
+    /// Looks for the open folder `dir` every `LOOK_EVERY`, away from the window, for as long as
+    /// what it gives is kept. A folder above it renamed, or put in the trash by the file manager,
+    /// sends it no event (inotify(7) follows the folder, not its path), and on Windows the folder
+    /// itself renamed may send none either. Gone, or back after it was gone, it is told as a change
+    /// on disk (`reread_changed`); as long as it is there, nothing is read nor drawn again. Not a
+    /// trash, which comes and goes with what is in it.
+    fn look_for(&self, dir: &str) -> tokio::task::JoinSet<()> {
+        let mut look = tokio::task::JoinSet::new();
+        // A name that is not valid text leads nowhere, though the folder is there (`bad_name`).
+        if let Some(loader) = self.loader.as_ref().filter(|_| !source::of_trash(dir) && !dir.contains(char::REPLACEMENT_CHARACTER)) {
+            let (store, dir) = (loader.store(), dir.to_string());
+            let (tx, ctx) = (self.share_watch.tx.clone(), self.share_watch.ctx.clone());
+            let looking = async move {
+                let mut was_gone = false;
+                loop {
+                    tokio::time::sleep(LOOK_EVERY).await;
+                    let gone = source::gone(&store, &dir).await;
+                    if (gone || was_gone) && tx.send(Msg::Changed).is_ok() {
+                        ctx.request_repaint();
+                    }
+                    was_gone = gone;
+                }
+            };
+            look.spawn_on(looking, self.rt.handle());
+        }
+        look
+    }
+
+    /// The folder watched, deleted and made again under its name, is another one: the watcher
+    /// heard the old one only. Before it is read, so that no change is missed in between.
+    fn watch_again(&mut self) {
+        use notify::Watcher;
+        if let (Some(watcher), Some(Watched { path, .. })) = (&mut self.watcher, &self.watched) {
+            let _ = watcher.unwatch(path);
+            if let Err(e) = watcher.watch(path, notify::RecursiveMode::NonRecursive) {
+                log!("watch {path:?}: ERROR {e}");
+            }
         }
     }
 
@@ -386,7 +439,9 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
             return;
         }
-        let Some(loader) = &self.loader else { return };
+        if self.loader.is_none() {
+            return;
+        }
         // A listing already on its way may have been read before the change: try again after it.
         if !self.listing_pending.insert(self.dir.clone()) {
             self.changed_at = Some(now + 0.3);
@@ -395,8 +450,11 @@ impl App {
         }
         self.changed_at = None;
         log!("changed on disk {:?}", self.dir);
+        self.watch_again();
         self.relisting.insert(self.dir.clone());
-        loader.list(self.dir.clone());
+        if let Some(loader) = &self.loader {
+            loader.list(self.dir.clone());
+        }
     }
 
     /// A read found a file of the open folder gone (deleted on the phone itself, say): the folder
@@ -439,7 +497,17 @@ impl App {
             self.close_viewer();
         }
         self.relist(self.dir.clone());
-        // In the status bar for a while, and in a message to close.
+        // On a disk of this computer the folder may be gone with it: said once it is read.
+        if self.place_of(&self.dir).is_none() {
+            self.gone_waiting.file = Some(path.clone());
+            return;
+        }
+        self.tell_removed(ctx, path);
+    }
+
+    /// The file `path` of the open folder was removed by something else: in the status bar for a
+    /// while, and in a message to close.
+    pub(crate) fn tell_removed(&mut self, ctx: &egui::Context, path: &str) {
         let (line, text) = removed_texts(&self.i18n, path);
         self.status_note = Some(line);
         self.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);

@@ -92,6 +92,9 @@ pub struct Listing {
     /// network that cannot be reached gives it too (on Windows ERROR_BAD_NETPATH is io's
     /// NotFound), so its timed reading, or the watcher's, keeps the grid (`App::network_listed`).
     pub missing: bool,
+    /// With `missing`, on a disk of this computer: the first folder above still there
+    /// (`local::above`), opened in its place (`folder_gone`).
+    pub above: Option<String>,
 }
 
 /// What the files of a listing are, as their names say (`Listing::kinds`).

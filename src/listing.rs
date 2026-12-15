@@ -77,6 +77,7 @@ impl App {
                 unseen: l.unseen.clone(),
                 kinds: Default::default(),
                 missing: l.missing,
+                above: None,
             };
             self.filter_removed(&dir, &gone);
             self.swap_listing(&dir, new);

@@ -234,6 +234,14 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
     old.iter().find(went).map(|d| d.name.clone())
 }
 
+/// Where the disk that holds the absolute `path` of this computer is mounted, the deepest above it
+/// as it is written (no link followed): only the mount table is read, never the disk. `None` on
+/// Windows, where a disk unplugged takes its root with it.
+pub fn mount_of(path: &str) -> Option<String> {
+    let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
+    mount_in(&mounts, path).map(|(mount, _)| mount)
+}
+
 /// Is this absolute path on an NTFS disk? (Linux: `ntfs3`, or `fuseblk`, which is ntfs-3g on the
 /// usual desktops [Inference: exFAT through FUSE would also match].) There Nautilus does not
 /// restore from the trash, not even what GNOME itself put there (2026-10-22): the confirmation says so.
@@ -248,16 +256,20 @@ fn ntfs_in(mounts: &str, path: &str) -> bool {
 /// The type of the file system that holds the absolute `path`, as `mounts` (/proc/self/mounts)
 /// says: the one mounted deepest above it.
 fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
+    mount_in(mounts, path).map(|(_, kind)| kind)
+}
+
+/// The mount point of `mount_kind`, and its type.
+fn mount_in<'a>(mounts: &'a str, path: &str) -> Option<(String, &'a str)> {
     let inside = |mount: &str| path == mount || path.starts_with(&format!("{}/", mount.trim_end_matches('/')));
     mounts
         .lines()
         .filter_map(|l| {
             let mut f = l.split(' ');
             let (_, mount, kind) = (f.next()?, unescape_mount(f.next()?), f.next()?);
-            inside(&mount).then_some((mount.len(), kind))
+            inside(&mount).then_some((mount, kind))
         })
-        .max_by_key(|(len, _)| *len)
-        .map(|(_, kind)| kind)
+        .max_by_key(|(mount, _)| mount.len())
 }
 
 /// Is this path of this computer on a share of the network, mounted as a folder (SMB, NFS, sshfs,

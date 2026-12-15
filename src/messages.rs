@@ -255,7 +255,7 @@ impl App {
             return;
         }
         self.listing_came(&dir);
-        if self.network_listed(&dir, &r) || self.stopped_trash_listed(&dir, &r) {
+        if self.network_listed(&dir, &r) || self.stopped_trash_listed(&dir, &r) || self.folder_gone(ctx, &dir, &r) {
             return;
         }
         let mut r = r;
