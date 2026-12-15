@@ -33,6 +33,9 @@ static BEFORE_MAIN: extern "C" fn() = before_main;
 /// that it runs): a number of its own, so that a test program that did not turn into the engine
 /// (`BEFORE_MAIN` not run) is told apart, rather than running every test once more for each start.
 pub(super) const PROBED: i32 = 47;
+/// What `super::fake` starts it with: words no test's name has, so that a test program that did
+/// not turn into the engine runs no test either.
+pub(super) const PROBE: &str = "pretend-pdf-engine-probe-of-no-test";
 
 /// The pretend engine, if this program has a `fake.txt` beside it; otherwise nothing.
 extern "C" fn before_main() {
@@ -154,7 +157,7 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
 fn started_a_program() -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
     let mut program = std::process::Command::new(me);
-    program.arg("probe").stdin(std::process::Stdio::null());
+    program.arg(PROBE).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut program, 0x0000_0008);
     program.status().is_ok()

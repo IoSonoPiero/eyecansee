@@ -46,7 +46,7 @@ fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
     // A program just copied can be "busy" for a moment while another test's thread starts a
     // program: wait until it runs.
     for _ in 0..100 {
-        match Command::new(&program).arg("probe").status() {
+        match Command::new(&program).arg(fake_engine::PROBE).status() {
             Ok(status) => {
                 assert_eq!(status.code(), Some(fake_engine::PROBED), "{} is not the pretend engine: fake_engine::BEFORE_MAIN did not run", program.display());
                 break;
