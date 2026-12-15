@@ -2526,6 +2526,14 @@ summary-meta-group = { $n ->
     [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
    *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
 }
+summary-frames-left-out = { $n ->
+    [one] **1 disegno** salvato con alcune immagini solo come cornice: troppe da disegnare.
+   *[other] **{ $n } disegni** salvati con alcune immagini solo come cornice: troppe da disegnare.
+}
+summary-frames-group = { $n ->
+    [one] 1 disegno salvato con alcune immagini solo come cornice:
+   *[other] { $n } disegni salvati con alcune immagini solo come cornice:
+}
 summary-errors = { $n ->
     [one] 1 errore:
    *[other] { $n } errori:

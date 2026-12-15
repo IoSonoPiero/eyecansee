@@ -29,6 +29,9 @@ pub(crate) struct Outcome<'a> {
     pub(crate) no_preview: &'a [String],
     /// Files saved as JPEG without a part of their metadata, too large for it (#217), as `failed`.
     pub(crate) left_out_meta: &'a [(&'static str, String)],
+    /// Drawings saved with some of their pictures drawn as their frame only, too many to draw:
+    /// their names (audit 15/12 M.3).
+    pub(crate) frames_only: &'a [String],
     /// Resize with a preset: its own words for a format not written (it has no format to choose).
     pub(crate) preset: bool,
     /// The destination, as the address bar shows it.
@@ -148,6 +151,9 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     if !o.left_out_meta.is_empty() {
         lines.push(i18n.t_args("summary-meta-left-out", &[("n", &n(o.left_out_meta.len()))]));
     }
+    if !o.frames_only.is_empty() {
+        lines.push(i18n.t_args("summary-frames-left-out", &[("n", &n(o.frames_only.len()))]));
+    }
     if !o.failed.is_empty() {
         lines.push(i18n.t_args("summary-left-out", &[("n", &n(o.failed.len()))]));
     }
@@ -165,20 +171,23 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     }
     let text = format!("{}\n\n{}", lines.join("\n"), after.join("\n"));
     // The files saved first, then those left out, then the copies without the preview.
-    let mut groups: Vec<Group> = [o.left_out_meta, o.failed].iter().flat_map(|list| groups(i18n, list, o.preset)).collect();
-    groups.extend(no_preview(i18n, o.no_preview));
-    let lists: Vec<(&str, &[String])> = groups.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
+    let mut all: Vec<Group> = groups(i18n, o.left_out_meta, o.preset);
+    all.extend(named(i18n, "summary-frames-group", o.frames_only));
+    all.extend(groups(i18n, o.failed, o.preset));
+    all.extend(named(i18n, "summary-no-preview", o.no_preview));
+    let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&text, &lists);
-    Summary { title: i18n.t(title), text, groups, open: (o.saved > 0).then_some(open), copy }
+    Summary { title: i18n.t(title), text, groups: all, open: (o.saved > 0).then_some(open), copy }
 }
 
-/// The copies saved without the camera's preview, as a group after those left out: they are
-/// saved, but the user should know their thumbnail is a frame of the video (#216).
-fn no_preview(i18n: &I18n, names: &[String]) -> Option<Group> {
+/// Files saved that the user should know about, by name, as a group under the Fluent id
+/// `heading`: the copies saved without the camera's preview, whose thumbnail is a frame of the
+/// video (#216), and the drawings with frames in place of some pictures (audit 15/12 M.3).
+fn named(i18n: &I18n, heading: &str, names: &[String]) -> Option<Group> {
     let mut names: Vec<&String> = names.iter().collect();
     names.sort_by(|a, b| crate::source::natural(a, b));
     let items: Vec<String> = names.iter().map(|n| md(n)).collect();
-    (!items.is_empty()).then(|| Group { heading: i18n.t_args("summary-no-preview", &[("n", &items.len().to_string())]), copied: items.clone(), items })
+    (!items.is_empty()).then(|| Group { heading: i18n.t_args(heading, &[("n", &items.len().to_string())]), copied: items.clone(), items })
 }
 
 impl App {
@@ -264,7 +273,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], left_out_meta: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// One line per outcome with its count, none for a count of zero; the time and the sizes.
@@ -452,5 +461,29 @@ mod tests {
         assert_eq!(s.groups[0].items, ["a\\.tif \\(EXIF and XMP\\)", "b\\.png \\(EXIF\\)"]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { left_out_meta: &thin[..1], ..outcome(&[], 1, 1, 1) }, String::new());
         assert!(it.text.contains("**1 file** salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG."), "{}", it.text);
+    }
+
+    /// Audit 15/12 M.3: drawings saved with frames in place of some pictures, too many to draw,
+    /// were not told. A line after the files saved, and their group, after the metadata left out
+    /// and before the files left out (Piero's words, 15/12).
+    #[test]
+    fn m3_drawings_with_frames_said() {
+        let frames = ["b.dxf".to_string(), "a.dwg".to_string()];
+        let thin = [(META_TOO_LARGE, "c.png (EXIF)".to_string())];
+        let failed = [("skip-not-picture", "d.txt".to_string())];
+        let s = summary(&I18n::new("en"), "batch-title", &Outcome { frames_only: &frames, left_out_meta: &thin, ..outcome(&failed, 3, 4, 4) }, String::new());
+        assert!(s.text.contains("**1 file** saved without part of its metadata, because it is too large for a JPEG file.\n**2 drawings** saved with some images shown only as a frame: too many to draw.\n**1 file** left out."), "{}", s.text);
+        assert_eq!(s.groups[1].heading, "2 drawings saved with some images shown only as a frame:");
+        assert_eq!(s.groups[1].items, ["a\\.dwg", "b\\.dxf"]);
+        assert!(s.groups[2].heading.starts_with("1 "), "{}", s.groups[2].heading);
+        assert!(s.copy.contains("b.dxf"), "{}", s.copy);
+        let it = summary(&I18n::new("it"), "batch-title", &Outcome { frames_only: &frames[..1], ..outcome(&[], 1, 1, 1) }, String::new());
+        assert!(it.text.contains("**1 disegno** salvato con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
+        assert_eq!(it.groups[0].heading, "1 disegno salvato con alcune immagini solo come cornice:");
+        let en = summary(&I18n::new("en"), "batch-title", &Outcome { frames_only: &frames[..1], ..outcome(&[], 1, 1, 1) }, String::new());
+        assert!(en.text.contains("**1 drawing** saved with some images shown only as a frame: too many to draw."), "{}", en.text);
+        let it = summary(&I18n::new("it"), "batch-title", &Outcome { frames_only: &frames, ..outcome(&[], 2, 2, 2) }, String::new());
+        assert!(it.text.contains("**2 disegni** salvati con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
+        assert_eq!(it.groups[0].heading, "2 disegni salvati con alcune immagini solo come cornice:");
     }
 }

@@ -131,7 +131,7 @@ pub(crate) fn corners(r: &RasterImage) -> [P; 4] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// Audit 6.13: a picture placed several times (a logo in a block) was read, decoded and made
     /// PNG again for each place. Three places of one picture: one read of its file.
     #[test]
@@ -198,8 +198,18 @@ mod tests {
         assert_eq!(d.svg(256, 1.0).unwrap().matches("base64,").count(), 1, "copies of the picture in the SVG");
     }
 
+    /// Places of a picture of `SIDE` × `SIDE` within `MAX_PLACED` (238).
+    pub(crate) const FIT_LARGE: u32 = (super::MAX_PLACED / (super::SIDE as u64 * super::SIDE as u64)) as u32;
+
+    /// A made-up picture of `SIDE` × `SIDE` pixels, one colour, as a PNG.
+    pub(crate) fn large_png() -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(super::SIDE, super::SIDE, image::Rgba([200, 30, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
     /// A DXF with `places` places of the picture "logo.png".
-    fn placed(places: u32) -> Vec<u8> {
+    pub(crate) fn placed(places: u32) -> Vec<u8> {
         use acadrust::entities::{EntityType, RasterImage};
         use acadrust::objects::{ImageDefinition, ObjectType};
         let mut doc = acadrust::CadDocument::new();
@@ -220,10 +230,9 @@ mod tests {
     /// places are drawn as their frame, and the drawing says so; below, all of them as before.
     #[test]
     fn m5_places_beyond_the_cap_drawn_as_frames() {
-        let mut png = Vec::new();
-        image::RgbaImage::from_pixel(super::SIDE, super::SIDE, image::Rgba([200, 30, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let png = large_png();
         let next = |n: &str| (n == "logo.png").then(|| png.clone());
-        let fit = (super::MAX_PLACED / u64::from(super::SIDE * super::SIDE)) as usize;
+        let fit = FIT_LARGE as usize;
         let images = |d: &crate::cad::Drawing| d.items.iter().filter(|i| matches!(i, crate::cad::Item::Image { .. })).count();
         let d = crate::cad::read_with(&placed(fit as u32), "a.dxf", &next).unwrap();
         assert_eq!((images(&d), d.pictures_left_out), (fit, false), "{fit} places, within the cap");
