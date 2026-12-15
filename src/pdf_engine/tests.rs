@@ -98,10 +98,10 @@ fn ended(pid: u32) -> bool {
     }
 }
 
-/// Waits up to five seconds for `f`.
+/// Waits for `f`, up to the tests' usual limit (`test_wait`, longer on the CI).
 fn soon(f: impl Fn() -> bool) -> bool {
-    let end = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < end {
+    let wait = crate::test_wait::Wait::new();
+    while !wait.over() {
         if f() {
             return true;
         }
@@ -256,7 +256,7 @@ fn a_hang_is_a_timeout_and_the_engine_is_ended() {
     let pid = e.pid().unwrap();
     let t = Instant::now();
     assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, "pdf-error-timeout");
-    assert!(t.elapsed() < Duration::from_secs(10));
+    assert!(t.elapsed() < crate::test_wait::limit(10), "{:?}", t.elapsed());
     assert_eq!(e.pid(), None);
     assert!(ended(pid), "the hung engine is ended");
     assert_eq!(e.count(&program, file).unwrap(), 3);
@@ -690,7 +690,7 @@ fn the_viewer_s_pages_before_the_thumbnails() {
     go.send(()).unwrap();
     viewer.join().unwrap();
     let waited = thumbnail.join().unwrap();
-    assert!(waited >= Duration::from_millis(200) && waited < Duration::from_secs(10), "{waited:?}");
+    assert!(waited >= Duration::from_millis(200) && waited < crate::test_wait::limit(10), "{waited:?}");
 
     let failed = std::thread::spawn(move || ahead.first(|| panic!("a request that fails")));
     assert!(failed.join().is_err());
@@ -742,10 +742,12 @@ fn the_password_of_a_pdf() {
     assert_eq!(e.unlock(&program, file, &pw("pässwörd €")), Ok(Unlocked::Open));
     assert!(e.has_password(file));
     assert_eq!(e.count(&program, file), Ok(2));
-    // Closed when idle; the next engine gets the password again.
+    // Closed when idle; the next engine gets the password again. Counted from the close: a pause of
+    // this thread longer than the idle time may have closed an engine before (TW15, audit 15/12).
     assert!(soon(|| e.pid().is_none()), "not closed when idle");
+    let closed = e.starts.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(e.count(&program, file), Ok(2));
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), closed + 1, "not started again");
     assert_eq!(e.unlock(&program, file, &pw(secret_wrong)), Ok(Unlocked::Wrong));
     assert!(e.has_password(file), "the right one dropped by a wrong one");
     assert_eq!(e.count(&program, file), Ok(2));
