@@ -20,7 +20,7 @@ They work on photos, and the three rotations on videos too (see below); on 3D mo
 
 **Ctrl + Z** undoes the last turn or flip not saved yet, and **Ctrl + Y** (or **Ctrl + Shift + Z**) redoes it. When the photo is back as it is on disk, it is no longer marked as changed.
 
-If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save…**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
+If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
 
 ## In the grid
 
