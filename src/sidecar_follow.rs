@@ -575,6 +575,22 @@ mod tests {
         }
     }
 
+    /// Audit 15/12 F.1: the same for a folder (`caps-stuck-dir/album/`), on a server: the error
+    /// said "the file is intact" of a folder.
+    #[test]
+    fn a_folder_left_under_the_hidden_name_is_said_a_folder() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(rename(&op, "caps-stuck-dir/album/", "ALBUM"));
+        let there = seen.names("caps-stuck-dir");
+        assert!(there.len() == 1 && there[0].starts_with(".eyecansee-rename-"), "{there:?}");
+        let (id, detail) = r.expect_err("renamed");
+        for (lang, said) in [("en", format!("the folder is intact and is now called \"{}\"", there[0])), ("it", format!("la cartella è intera e ora si chiama «{}»", there[0]))] {
+            let text = crate::i18n::I18n::new(lang).error(id, &detail);
+            assert!(text.contains(&said), "{lang}: {text}");
+        }
+    }
+
     /// #434 on a phone (mtp-rs's virtual phone, made of folders of this computer): "a.jpg"
     /// renamed "B.JPG" beside "b.jpg" went on (Android's storage takes them for one name
     /// [Inference]); now refused, and the capitals of the file itself still change.

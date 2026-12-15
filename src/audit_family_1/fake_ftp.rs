@@ -1,9 +1,12 @@
 //! A small FTP server on 127.0.0.1 for the tests of the audit, family 1: plain threads, passive
 //! mode, no TLS, no MLSD (the client falls back to LIST), files held in memory. Folders and files
 //! are given by their absolute paths as the client writes them (`"/album"`, `"/album/a.jpg"`);
-//! a listed name is any text, `../x` too, as a hostile server could send it.
+//! a listed name is any text, `../x` too, as a hostile server could send it. A folder of `denied`
+//! is listed by its parent, but its own listing and CWD are refused as a server refuses a folder
+//! the user may not read ("550 Permission denied"). With a `password`, a login with another one is
+//! refused (530), as a real server does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -18,6 +21,10 @@ pub struct Tree {
     pub files: HashMap<String, Vec<u8>>,
     /// The commands received with a path, in order.
     pub log: Vec<String>,
+    /// Folders the user may not read (absolute, no final "/").
+    pub denied: HashSet<String>,
+    /// The only password a login may give (made up for the tests); `None`: any.
+    pub password: Option<String>,
 }
 
 impl Tree {
@@ -75,6 +82,7 @@ fn session(control: TcpStream, tree: &Mutex<Tree>) -> std::io::Result<()> {
         let mut t = tree.lock().unwrap();
         match command.as_str() {
             "USER" => say("331 password, please")?,
+            "PASS" if t.password.as_ref().is_some_and(|p| p != path) => say("530 Login incorrect.")?,
             "PASS" => say("230 logged in")?,
             "TYPE" | "NOOP" => say("200 fine")?,
             "PWD" => say("257 \"/\" is the current folder")?,
@@ -89,6 +97,7 @@ fn session(control: TcpStream, tree: &Mutex<Tree>) -> std::io::Result<()> {
                 rest = path.parse().unwrap_or(0);
                 say("350 restarting")?;
             }
+            "CWD" | "LIST" if t.denied.contains(&key(path)) => say("550 Permission denied")?,
             "CWD" => say(if t.folders.contains_key(&key(path)) { "250 fine" } else { "550 no such folder" })?,
             "DELE" => match t.files.remove(&key(path)) {
                 Some(_) => {

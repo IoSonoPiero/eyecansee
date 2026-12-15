@@ -469,12 +469,17 @@ impl App {
     /// Back to the home folder from the place `name` out of reach: its files no longer on screen,
     /// said once in the bar (Piero, 10/12 evening).
     pub(crate) fn go_home_lost(&mut self, ctx: &egui::Context, name: &str) {
+        let said = self.i18n.t_plain("place-unreached-home", &[("place", name)]);
+        self.go_home_saying(ctx, said);
+    }
+
+    /// Back to the home folder from the place shown, `said` in the bar (`go_home_lost`).
+    pub(crate) fn go_home_saying(&mut self, ctx: &egui::Context, said: String) {
         self.network_folders.waiting = None;
         let emptying = self.emptying_left();
         self.drop_deletion_wait();
         self.turn = Default::default();
         self.open_source(ctx, &crate::navigation::home_or("/"));
-        let said = self.i18n.t_plain("place-unreached-home", &[("place", name)]);
         self.error = Some(emptying.into_iter().fold(said, |said, e| format!("{said}\n{e}")));
     }
 

@@ -57,9 +57,12 @@ pub(crate) const OVER_HALF_MEMORY: &str = "error-over-half-memory";
 /// in the same folder. "name\u{1}", as `SERVER_CUT`, the name the hidden one (Piero, 11/12).
 pub(crate) const RENAME_LEFT: &str = "error-rename-left";
 
+/// `RENAME_LEFT` for a folder (audit 15/12 F.1: the sentence said "the file is intact").
+pub(crate) const RENAME_LEFT_FOLDER: &str = "error-rename-left-folder";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, RENAME_LEFT, crate::edit::save::ANIMATED].contains(&id)
+    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the

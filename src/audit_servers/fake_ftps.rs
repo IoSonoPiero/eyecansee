@@ -84,6 +84,11 @@ fn tls_config() -> Arc<rustls::ServerConfig> {
         .with_no_client_auth()
         .with_single_cert(vec![CertificateDer::from(CERT.to_vec())], key)
         .unwrap();
+    // No session resumed: every connection shows its certificate and has it checked, as with a
+    // server whose certificate changed (its sessions went with the old one).
+    let mut config = config;
+    config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    config.send_tls13_tickets = 0;
     Arc::new(config)
 }
 

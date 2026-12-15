@@ -114,6 +114,7 @@ error-server-silent = Il server **{ $detail }** non risponde: controlla che sia 
 error-server-cut = Il server ha smesso di inviare **"{ $name }"** prima della fine.
 error-server-cut-brief = il server ha smesso di inviarlo prima della fine
 error-rename-left = La rinomina non è finita: il file è intero e ora si chiama «{ $name }», nella stessa cartella (è un nome nascosto).
+error-rename-left-folder = La rinomina non è finita: la cartella è intera e ora si chiama «{ $name }», nello stesso posto (è un nome nascosto).
 error-transfer-lost = La connessione al server si è interrotta durante il trasferimento di **"{ $name }"**: riprova.
 error-longer-than-said = **"{ $name }"** è più grande di quanto aveva detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
 error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e supera metà della memoria RAM di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
