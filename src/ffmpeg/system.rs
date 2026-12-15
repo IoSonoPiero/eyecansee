@@ -2,8 +2,7 @@
 //! decoders, looked for once (`system`), in the background where the window asks (#398).
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::{command, parse_list, probed};
 
@@ -83,34 +82,50 @@ pub(crate) fn system_known(done: impl FnOnce() + Send + 'static) -> bool {
 /// What is called once a lookup is done.
 type Done = Box<dyn FnOnce() + Send>;
 
-/// A lookup made once, in the background, and who waits for it.
+/// A lookup made once, in the background, and who waits for it: every window that asks while it
+/// is under way hears when it ends, not only the one that started it (audit 15/12 C.2).
 struct Lookup {
-    looking: AtomicBool,
+    /// Who waits; `None` until the lookup starts.
+    waiting: Mutex<Option<Vec<Done>>>,
 }
 
 impl Lookup {
     const fn new() -> Self {
-        Lookup { looking: AtomicBool::new(false) }
+        Lookup { waiting: Mutex::new(None) }
     }
 
     /// Whether the lookup is done (`is_done`); if not, `look` runs in the background the first
-    /// time, and `done` is called once it has.
+    /// time, and `done` is called once it has. `is_done` is asked under the lock the end takes, so
+    /// no `done` comes after the calls.
     fn known(&'static self, is_done: impl Fn() -> bool, look: impl FnOnce() + Send + 'static, done: Done) -> bool {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         if is_done() {
             return true;
         }
-        if !self.looking.swap(true, Ordering::Relaxed) {
+        let first = waiting.is_none();
+        waiting.get_or_insert_with(Vec::new).push(done);
+        drop(waiting);
+        if first {
             crate::logging::spawn_named("ffmpeg-system", move || {
                 look();
-                done();
+                self.ended();
             });
         }
         false
     }
+
+    /// The lookup has ended: everyone who waits is called, outside the lock.
+    fn ended(&self) {
+        let waiting = std::mem::take(self.waiting.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(Vec::new));
+        for done in waiting {
+            done();
+        }
+    }
 }
 
 /// `system_known`, without starting the lookup: for `App::ffmpeg_missing`, which has no window to
-/// repaint; its window starts it (`ffmpeg_window`).
+/// repaint, and its window starts it (`ffmpeg_window`); for the button of Convert, whose rows
+/// start it (`batch_page`).
 pub(crate) fn system_looked_up() -> bool {
     SYSTEM.get().is_some()
 }
@@ -183,6 +198,36 @@ pub fn status() -> crate::engine::Status {
 mod tests {
     use super::*;
     use std::path::{Component, Path};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Every window that asks while the lookup is under way hears when it ends, not only the one
+    /// that started it: the lookup runs once (audit 15/12 C.2).
+    #[test]
+    fn every_window_waiting_hears_the_end() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+        static LOOK: Lookup = Lookup::new();
+        static DONE: AtomicBool = AtomicBool::new(false);
+        static HEARD: AtomicUsize = AtomicUsize::new(0);
+        let is_done = || DONE.load(Ordering::SeqCst);
+        let ear = || -> Done { Box::new(|| _ = HEARD.fetch_add(1, Ordering::SeqCst)) };
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let look = move || {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+            DONE.store(true, Ordering::SeqCst);
+        };
+        assert!(!LOOK.known(is_done, look, ear()), "the first window");
+        assert!(!LOOK.known(is_done, || panic!("looked for twice"), ear()), "the second window");
+        open.send(()).unwrap();
+        let since = Instant::now();
+        while HEARD.load(Ordering::SeqCst) < 2 {
+            assert!(since.elapsed() < Duration::from_secs(10), "heard by {} window(s) of 2", HEARD.load(Ordering::SeqCst));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(LOOK.known(is_done, || panic!("looked for again"), ear()), "known now");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(HEARD.load(Ordering::SeqCst), 2, "who asks once it is known is not called");
+    }
 
     /// Only folders written whole: an empty entry or a relative one stands for the folder the
     /// program was started from, which on Windows can be the one of a photo opened with a double
