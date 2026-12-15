@@ -277,12 +277,19 @@ fn f5_on_a_server_folder_not_allowed_says_it_as_the_double_click() {
 /// the question of a changed certificate, never trusted without it; no, back to the home folder
 /// with the sentence of a certificate not confirmed; yes, the folder entered opens. The change is
 /// made on this side: the certificate confirmed before, in `known_certs`, made another (made up),
-/// which is what the client sees of a server whose certificate changed.
+/// which is what the client sees of a server whose certificate changed. With `trust` off, the
+/// folder entered is one listed before (read twice: its listing and its reading again), the root.
 fn certificate_changed_while_open(trust: bool) {
     let server = fake_ftps::start("secret");
     let mut h = asked(&album(&server, "secret"));
     answer(&mut h, true);
     h.until(|a| listed_on(a, "ftps://") && a.files().len() == 1, "album/ listed");
+    if !trust {
+        h.app.go_up();
+        h.until(|a| listed_on(a, "ftps://") && a.dir.is_empty() && !a.waiting(), "the root listed");
+        h.app.set_dir("album/".into());
+        h.until(|a| listed_on(a, "ftps://") && a.files().len() == 1 && !a.waiting() && a.listing_pending.is_empty(), "album/ listed again");
+    }
     let path = crate::settings::config_path("known_certs").unwrap();
     let confirmed = known_certs();
     let (key, new) = confirmed.trim().split_once(' ').expect("the certificate confirmed");
@@ -309,6 +316,10 @@ fn certificate_changed_while_open(trust: bool) {
     let home = format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
     assert!(home, "not the home folder: {}{}", h.app.base, h.app.dir);
     assert_eq!(h.app.error, Some(h.app.i18n.error("error-cert-unknown", &label)), "not said as a certificate not confirmed");
+    // In the bar on screen, not only kept.
+    h.keep_painted = true;
+    h.frame(Vec::new());
+    assert!(h.painted.iter().any(|(t, _)| t.contains(&label)), "the certificate not confirmed not in the bar");
     assert_eq!(known_certs(), format!("{key} {made_up}\n"), "a certificate trusted after Cancel");
 }
 
