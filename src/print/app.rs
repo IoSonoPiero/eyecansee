@@ -367,7 +367,8 @@ impl App {
             Outcome::Cancelled => {}
             Outcome::NoPortal => self.error = Some(self.i18n.t("print-no-portal")),
             Outcome::NoPrinter => self.error = Some(self.i18n.t("print-no-printer")),
-            Outcome::Failed(detail) => self.error = Some(self.i18n.t_args("print-failed", &[("detail", &detail)])),
+            // Never English in the sentence: in brackets under it (audit 15/12, E.2).
+            Outcome::Failed(detail) => self.error = Some(self.i18n.told_plainly_under("print-failed", &detail, "print-failed-other")),
             Outcome::Printed { pages, unreadable } => {
                 if pages > 0 {
                     note.push(self.i18n.t_args("status-printed", &[("n", &n(pages))]));

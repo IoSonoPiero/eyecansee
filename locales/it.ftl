@@ -1840,6 +1840,7 @@ status-frame-copied = Fotogramma copiato: Ctrl + V lo incolla in un altro progra
 image-copy-x11-too-large = Immagine non copiata: è troppo grande per gli appunti di questo desktop ({ $size }, al massimo 16 MB). Si può salvare con Salva come… e aprire il file nell'altro programma.
 image-copy-memory = Immagine non copiata: servirebbe circa { $need } di memoria RAM, più di metà di quella di questo computer ({ $ram }).
 image-copy-failed = Immagine non copiata: { $detail }
+image-copy-failed-other = Immagine non copiata: la copia negli appunti non è riuscita.
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
 edit-object-copied = Copiato l'oggetto, non tutta l'immagine: Ctrl + V lo incolla.
 edit-filters = Filtri
@@ -3109,6 +3110,7 @@ status-printed = { $n ->
    *[other] { $n } pagine consegnate al sistema per la stampa.
 }
 print-failed = Impossibile stampare: { $detail }
+print-failed-other = Impossibile stampare: la stampa si è interrotta per un errore.
 print-unreadable = { $n ->
     [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
    *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
