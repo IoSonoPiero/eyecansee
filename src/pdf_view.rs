@@ -27,6 +27,9 @@ pub(crate) struct State {
     /// 15/12: two servers or phones with a PDF at the same path): kept while EyeCanSee stays open,
     /// also when the PDF is read again (`Got::Layers`); nothing on disk.
     pub(crate) layers_chosen: HashMap<crate::pdf_password::Place, crate::pdf_layers::Layers>,
+    /// The PDFs whose layers kept the engine past its time (S15.5, audit 15/12: a file made on
+    /// purpose can, 20 s each time): not asked again while EyeCanSee stays open, shown without them.
+    pub(crate) layers_too_slow: std::collections::HashSet<crate::pdf_password::Place>,
     /// The window that asks the password of the PDF shown (`pdf_password_view`, PDFPW).
     pub(crate) password: Option<crate::pdf_password_view::Ask>,
     /// The PDF shown whose password was not given (Cancel): not asked again while it is shown.
@@ -216,6 +219,9 @@ impl App {
             Got::Layers { path, known } => {
                 let known = known.unwrap_or_else(|e| {
                     log!("pdf: the layers of {path:?} not read: {e}");
+                    if e.starts_with("pdf-error-timeout\u{1}") {
+                        self.pdf.layers_too_slow.insert((self.base.clone(), path.clone()));
+                    }
                     None
                 });
                 // As chosen before, when the file still has the same layers.

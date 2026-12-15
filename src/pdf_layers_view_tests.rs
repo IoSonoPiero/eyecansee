@@ -113,6 +113,38 @@ fn the_layers_of_a_pdf() {
     assert!(!h.app.pdf_layers_shown());
 }
 
+/// S15.5 (audit 15/12, choice B of Piero): a file whose layers kept the engine past its time (a
+/// PDF made on purpose can, 20 s each time) does not have them asked again while EyeCanSee stays
+/// open: its pages are shown without the Layers button, as when they cannot be read.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn layers_past_their_time_not_asked_again() {
+    if own_folder_with("pdf_layers_view::tests::layers_past_their_time_not_asked_again", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, b) = open("pdf-layers-slow", fake::with_layers(fake::file(2, None), false));
+    h.until(|a| a.pdf_layers().is_some(), "the layers read");
+    // The engine past its time on them (made up: the stand-in answers at once).
+    let ctx = h.ctx.clone();
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Err("pdf-error-timeout\u{1}20".into()) });
+    assert!(h.app.pdf_layers().is_none());
+    // The PDF read again (shown another time): its layers not asked.
+    h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
+    h.until(|a| a.pdf.docs[&b].layers_asked, "the layers' turn");
+    for _ in 0..30 {
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(h.app.pdf_layers().is_none(), "asked again");
+    // Another error, not a time past: asked again as before.
+    let (mut h, b) = open("pdf-layers-error", fake::with_layers(fake::file(2, None), false));
+    h.until(|a| a.pdf_layers().is_some(), "the layers read");
+    let ctx = h.ctx.clone();
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Err("pdf-error-read\u{1}made up".into()) });
+    h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
+    h.until(|a| a.pdf_layers().is_some(), "the layers asked again after another error");
+}
+
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn an_older_engine_and_a_pdf_without_layers() {
