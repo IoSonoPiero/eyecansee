@@ -141,6 +141,19 @@ pub(crate) fn marked(path: &Path) -> bool {
 }
 
 /// Layers for the tests: a title, a locked layer, a group.
+/// The layers `read` of a file as chosen before (`chosen`, kept while EyeCanSee stays open) when
+/// the file still has the same layers: the same rows but whether they are on, the same groups, and
+/// changeable the same (V15.1, audit 15/12: another file put in its place with as many layers
+/// showed the names and choices of the one before, and the engine hid its layers by their numbers).
+pub(crate) fn as_chosen(read: Layers, chosen: Option<&Layers>) -> Layers {
+    let row = |l: &Layer| (l.depth, l.ocg, l.locked, l.name.clone());
+    let same = |c: &Layers| c.groups == read.groups && c.changeable == read.changeable && c.rows.iter().map(row).eq(read.rows.iter().map(row));
+    match chosen {
+        Some(c) if same(c) => c.clone(),
+        _ => read,
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn sample() -> Layers {
     let row = |depth, ocg, on, locked, name: &str| Layer { depth, ocg, on, locked, name: name.into() };
@@ -190,6 +203,31 @@ mod tests {
         let mut fixed = Layers { changeable: false, ..sample() };
         fixed.set(0, false);
         assert_eq!(fixed, Layers { changeable: false, ..sample() });
+    }
+
+    /// V15.1 (audit 15/12): the layers chosen come back on a file read again only when it has the
+    /// same layers: the same rows but whether they are on, the same groups, changeable the same.
+    /// Another file put in its place with as many layers (other names, other numbers, a lock, a
+    /// group) shows its own, not the names and choices of the one before.
+    #[test]
+    fn a_choice_comes_back_only_on_the_same_layers() {
+        let mut chosen = sample();
+        chosen.set(0, false);
+        assert_eq!(as_chosen(sample(), Some(&chosen)), chosen, "the same file");
+        assert_eq!(as_chosen(sample(), None), sample());
+        let others: [fn(&mut Layers); 6] = [
+            |l| l.rows[0].name = "Other".into(),
+            |l| l.rows[1].ocg = Some(4),
+            |l| l.rows[3].locked = false,
+            |l| l.rows[4].depth = 0,
+            |l| l.groups = vec![],
+            |l| l.changeable = false,
+        ];
+        for (i, change) in others.into_iter().enumerate() {
+            let mut read = sample();
+            change(&mut read);
+            assert_eq!(as_chosen(read.clone(), Some(&chosen)), read, "change {i}: the choice of the file before");
+        }
     }
 
     #[test]

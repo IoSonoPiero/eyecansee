@@ -23,9 +23,10 @@ pub(crate) struct State {
     pub(crate) find: crate::pdf_find::Find,
     /// The layers panel is open (PDF38), on the PDFs that have layers.
     pub(crate) layers_panel: bool,
-    /// The layers chosen in the panel, by path: kept while EyeCanSee stays open, also when the PDF
-    /// is read again (`Got::Layers`); nothing on disk.
-    pub(crate) layers_chosen: HashMap<String, crate::pdf_layers::Layers>,
+    /// The layers chosen in the panel, by folder address and path, as the passwords (V15.1, audit
+    /// 15/12: two servers or phones with a PDF at the same path): kept while EyeCanSee stays open,
+    /// also when the PDF is read again (`Got::Layers`); nothing on disk.
+    pub(crate) layers_chosen: HashMap<crate::pdf_password::Place, crate::pdf_layers::Layers>,
     /// The window that asks the password of the PDF shown (`pdf_password_view`, PDFPW).
     pub(crate) password: Option<crate::pdf_password_view::Ask>,
     /// The PDF shown whose password was not given (Cancel): not asked again while it is shown.
@@ -219,9 +220,9 @@ impl App {
                     None
                 });
                 // As chosen before, when the file still has the same layers.
-                let known = match (known, self.pdf.layers_chosen.get(&path)) {
-                    (Some(crate::pdf_layers::Known::Some(l)), Some(c)) if l.rows.len() == c.rows.len() => Some(crate::pdf_layers::Known::Some(c.clone())),
-                    (k, _) => k,
+                let known = match known {
+                    Some(crate::pdf_layers::Known::Some(l)) => Some(crate::pdf_layers::Known::Some(crate::pdf_layers::as_chosen(l, self.pdf.layers_chosen.get(&(self.base.clone(), path.clone()))))),
+                    k => k,
                 };
                 if let Some(open) = self.pdf.docs.get_mut(&path) {
                     open.layers = known;

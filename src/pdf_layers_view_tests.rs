@@ -75,6 +75,19 @@ fn the_layers_of_a_pdf() {
     let known = Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())));
     h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known });
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten");
+    // V15.1 (audit 15/12): another file put in its place, as many layers with other names: its
+    // own layers, not the names and the choice of the one before; nor the choice on another
+    // server or phone with a PDF at the same path.
+    let mut other = crate::pdf_layers::sample();
+    other.rows[0].name = "Another file's layer".into();
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(other.clone()))) });
+    assert_eq!(h.app.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(other)), "the layers of the file before");
+    let here = std::mem::replace(&mut h.app.base, "sftp://made-up-server".into());
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
+    assert_eq!(h.app.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())), "the choice made in another place");
+    h.app.base = here;
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
+    assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten after another file");
 
     // Ctrl+L closes it, and opens it again.
     h.key_with(Key::L, Modifiers::COMMAND);
