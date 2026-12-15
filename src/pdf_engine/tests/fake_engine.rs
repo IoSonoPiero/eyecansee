@@ -125,6 +125,8 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
             std::process::exit(0)
         }
         ("nonsense", "render") => line("image 99999 1 fake"),
+        // Tries to start a program (itself, which ends at once): what the job of Windows forbids.
+        ("spawn", _) => line(if started_a_program() { "error read started" } else { "error read refused" }),
         ("query", _) => [format!("error read [{request} {} ", asked.first).as_bytes(), asked.payload, b"]\n"].concat(),
         ("path", _) => [b"error read [", asked.payload, b"]\n"].concat(),
         // The error whose code is the name of the file, as `/x/<code>.pdf`.
@@ -145,4 +147,15 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
         (said, _) if said.starts_with("say ") => said["say ".len()..].replace("\\n", "\n").into_bytes(),
         (other, _) => panic!("no such mode: {other}"),
     }
+}
+
+/// Whether this engine can start a program: itself, which ends at once (`PROBED`); on Windows
+/// without a console, as the engine is started (`DETACHED_PROCESS`).
+fn started_a_program() -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let mut program = std::process::Command::new(me);
+    program.arg("probe").stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut program, 0x0000_0008);
+    program.status().is_ok()
 }

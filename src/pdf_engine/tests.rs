@@ -316,6 +316,17 @@ fn an_engine_without_protection_is_started_once() {
     assert_eq!(e.count(&fake("updated", HELLO, GOOD), file), Ok(3), "the add-on updated");
 }
 
+/// On Windows `Engine::start` puts the engine in a job of one process before it asks it anything
+/// (`job.rs`): the engine it started cannot start another program (P.3, audit 15/12). On Linux
+/// EyeCanSee adds nothing: the engine shuts itself in (its fence, tested in `pdf-engine/`).
+#[test]
+fn the_engine_is_shut_in_before_it_is_asked() {
+    let program = fake("spawn", HELLO, "spawn");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let (_, said) = e.count(&program, Path::new("/x/a.pdf")).unwrap_err();
+    assert_eq!(said, if cfg!(windows) { "refused" } else { "started" });
+}
+
 #[test]
 fn a_wrong_answer_ends_the_engine() {
     let program = fake("nonsense", HELLO, "nonsense");
