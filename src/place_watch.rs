@@ -240,6 +240,13 @@ pub(crate) fn renewed(place: String) {
 /// The errors that say a phone is not there, once its session was opened anew (`renewed`).
 const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
 
+/// When `place` last answered, data that came meanwhile included (`alive`); `None`: never asked,
+/// or left. A folder waited for counts its silence from there (`App::give_up_waiting`): the
+/// pieces of a long listing are answers (audit 15/12 T.1).
+pub(crate) fn last_answer(place: &str) -> Option<Instant> {
+    with(|p| p.get(place).map(|p| p.answered))
+}
+
 /// Whether a request to `place` is waiting.
 fn asked(place: &str) -> bool {
     with(|p| p.get(place).is_some_and(|p| !p.waiting.is_empty()))
@@ -494,6 +501,18 @@ pub(crate) mod tests {
 
     fn place(name: &str) -> String {
         format!("test place {name} {:?}", std::thread::current().id())
+    }
+
+    /// `place` as if its requests waiting and its last answer were `by` earlier.
+    pub(crate) fn age(place: &str, by: Duration) {
+        with(|m| {
+            if let Some(p) = m.get_mut(place) {
+                p.answered -= by;
+                for at in p.waiting.values_mut() {
+                    *at -= by;
+                }
+            }
+        });
     }
 
     /// Audit 15/12 T.1: `place` seen while `request` to it goes on, 5 s after its start: at the

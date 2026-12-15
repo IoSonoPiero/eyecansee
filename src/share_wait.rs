@@ -226,11 +226,14 @@ impl App {
     /// then, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.network_folders.waiting else { return };
+        let place = self.place_of(&w.dir);
         // A phone is not given up by time (Piero, 10/12 evening, `place_watch::phone`).
-        if self.place_of(&w.dir).is_some_and(|p| crate::place_watch::phone(&p)) {
+        if place.as_deref().is_some_and(crate::place_watch::phone) {
             return;
         }
-        let left = left(w.since, Instant::now());
+        // The silence counts from the last answer: a listing that goes on arriving answers (audit 15/12 T.1).
+        let since = place.as_deref().and_then(crate::place_watch::last_answer).map_or(w.since, |a| a.max(w.since));
+        let left = left(since, Instant::now());
         if !left.is_zero() {
             return ctx.request_repaint_after(left);
         }

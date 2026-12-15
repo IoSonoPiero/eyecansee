@@ -3,9 +3,12 @@
 //! server of `fake.rs`: a whole read or a listing longer than `GIVE_UP` keeps its place while its
 //! bytes arrive; with nothing for `GIVE_UP`, the place is lost, as before.
 
+use std::time::Duration;
+
 use super::fake;
-use crate::place_watch::tests::seen_under_way;
-use crate::place_watch::State;
+use crate::audit_family_1::{Harness, own_folder};
+use crate::place_watch::tests::{age, seen_under_way};
+use crate::place_watch::{GIVE_UP, State};
 use crate::source::Store;
 
 fn rt() -> tokio::runtime::Runtime {
@@ -34,4 +37,48 @@ fn a_listing_that_goes_on_arriving_keeps_its_place() {
     let (then, later) = rt().block_on(seen_under_way(&place, async move { op.list("slow-list/").await }));
     assert!(matches!(then, State::Fine(_)), "a listing that goes on arriving lost its place: {then:?}");
     assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
+}
+
+/// The folder `dir` of a server entered from another of its folders (`/loop/`), seen 3 s later as if entered, and last
+/// answered, `GIVE_UP` before: whether it is still waited for on the server.
+fn entered(dir: &str) -> (bool, Harness) {
+    let (target, _) = fake::start();
+    let mut h = Harness::open(&format!("ftp://tester:x@127.0.0.1:{}/loop/", target.port));
+    assert!(h.app.base.starts_with("ftp://") && h.app.dir == "loop/", "on the server: {}{}", h.app.base, h.app.dir);
+    // Its thumbnail made: no answer of the server after the ageing but the listing's.
+    h.until(|a| a.thumbs.contains_key(&0), "the thumbnail of loop/a.jpg");
+    h.app.set_dir(dir.into());
+    h.frame(Vec::new());
+    let place = h.app.place_of(dir).expect("a place");
+    h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
+    age(&place, GIVE_UP);
+    std::thread::sleep(Duration::from_secs(3));
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    let waited = h.app.base.starts_with("ftp://") && h.app.dir == dir && h.app.network_folders.waiting.is_some();
+    (waited, h)
+}
+
+/// A folder of a server whose listing goes on arriving, a line every 2 s, is waited for past
+/// `GIVE_UP` from its entering: not given up for the home folder (`share_wait`, `place_watch`).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_folder_whose_listing_goes_on_arriving_is_waited_for() {
+    if own_folder("ftp::tests::slow::a_folder_whose_listing_goes_on_arriving_is_waited_for") {
+        return;
+    }
+    let (waited, h) = entered("slow-list/");
+    assert!(waited, "given up while its listing arrived: {}{} {:?}", h.app.base, h.app.dir, h.app.error);
+}
+
+/// A folder of a server whose listing sends nothing for `GIVE_UP` is given up for the home
+/// folder, as before (Piero, 10/12 evening).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_folder_whose_listing_sends_nothing_is_given_up() {
+    if own_folder("ftp::tests::slow::a_folder_whose_listing_sends_nothing_is_given_up") {
+        return;
+    }
+    let (waited, h) = entered("mute-list/");
+    assert!(!waited && !h.app.base.starts_with("ftp://") && h.app.error.is_some(), "not given up: {}{} {:?}", h.app.base, h.app.dir, h.app.error);
 }
