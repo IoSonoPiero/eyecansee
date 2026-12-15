@@ -79,7 +79,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 
 ## Every release, with the PDF engine of the published add-on
 
-The real engine through EyeCanSee's side (`Engine::start`, the protocol, on Windows the job and the console), on a PDF the test writes, with the engine of the add-on users download: `EYECANSEE_PDF_ENGINE=<components folder>/pdf-engine-<version>/eyecansee-pdf-engine` (`.exe` on Windows), the folder the test copy has downloaded. `cargo test` runs the same tests against a pretend engine (`examples/fake_pdf_engine.rs`) on Linux and Windows (audit 15/12 P.3).
+The real engine through EyeCanSee's side (`Engine::start`, the protocol, on Windows the job and the console), on a PDF the test writes, with the engine of the add-on users download: `EYECANSEE_PDF_ENGINE=<components folder>/pdf-engine-<version>/eyecansee-pdf-engine` (`.exe` on Windows), the folder the test copy has downloaded. `cargo test` runs the same tests against a pretend engine (the test program itself, `src/pdf_engine/tests/fake_engine.rs`) on Linux and Windows (audit 15/12 P.3).
 
 On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 

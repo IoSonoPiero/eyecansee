@@ -1,7 +1,9 @@
-//! The engine's side in EyeCanSee, with pretend engines (`examples/fake_pdf_engine.rs`) that
-//! answer, fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/`.
+//! The engine's side in EyeCanSee, with pretend engines (`tests/fake_engine.rs`) that answer,
+//! fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/`.
 
 use super::*;
+
+mod fake_engine;
 
 /// A folder of the test's own, in the temporary folder.
 fn scratch(name: &str) -> PathBuf {
@@ -11,38 +13,44 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// The pretend engine, `examples/fake_pdf_engine.rs`: `EYECANSEE_FAKE_PDF_ENGINE` (a test program
-/// copied to another computer, with it), otherwise the one `cargo test` builds with the tests, in
-/// `<profile>/examples/`, a folder above this test program (`<profile>/deps/` or, from cargo 1.100,
-/// `<profile>/build/eyecansee/<hash>/out/`). `cargo test <name>` does not build examples:
-/// `cargo test -- <name>` does.
-fn fake_program() -> PathBuf {
-    if let Some(p) = std::env::var_os("EYECANSEE_FAKE_PDF_ENGINE") {
-        return PathBuf::from(p);
-    }
-    let exe = std::env::current_exe().unwrap();
-    let name = format!("fake_pdf_engine{}", std::env::consts::EXE_SUFFIX);
-    let built = exe.ancestors().skip(1).map(|dir| dir.join("examples").join(&name)).find(|p| p.is_file());
-    built.unwrap_or_else(|| panic!("no examples/{name} above {}: `cargo test <name>` does not build it, `cargo test -- <name>` and `cargo build --example fake_pdf_engine` do", exe.display()))
+/// The folder of the pretend engines, beside this test program: a hard link to it there takes no
+/// room. Those of an hour ago go, as a link would keep a test program built since on the disk.
+fn fakes() -> PathBuf {
+    static CLEARED: std::sync::Once = std::sync::Once::new();
+    let dir = std::env::current_exe().unwrap().with_file_name("fake-pdf-engines");
+    CLEARED.call_once(|| {
+        for old in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600))) {
+                let _ = std::fs::remove_dir_all(old.path());
+            }
+        }
+    });
+    dir
 }
 
 /// The error of starting a program that is still being written: ETXTBSY, ERROR_SHARING_VIOLATION.
 const BUSY: i32 = if cfg!(windows) { 32 } else { 26 };
 
-/// A pretend engine of its own (`examples/fake_pdf_engine.rs`): says `hello`, then answers as
-/// `mode` says; each start is a line in `starts` beside it.
+/// A pretend engine of its own (`tests/fake_engine.rs`): this test program, which says `hello`
+/// and answers as `mode` says when it has a `fake.txt` beside it; each start is a line in `starts`.
 fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
-    let dir = scratch(name);
-    let program = dir.join(format!("engine{}", std::env::consts::EXE_SUFFIX));
-    if std::fs::hard_link(fake_program(), &program).is_err() {
-        std::fs::copy(fake_program(), &program).unwrap();
-    }
+    let dir = fakes().join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("fake.txt"), format!("{hello}\n{mode}\n")).unwrap();
+    let program = dir.join(format!("engine{}", std::env::consts::EXE_SUFFIX));
+    let me = std::env::current_exe().unwrap();
+    if std::fs::hard_link(&me, &program).is_err() {
+        std::fs::copy(&me, &program).unwrap();
+    }
     // A program just copied can be "busy" for a moment while another test's thread starts a
     // program: wait until it runs.
     for _ in 0..100 {
         match Command::new(&program).arg("probe").status() {
-            Ok(_) => break,
+            Ok(status) => {
+                assert_eq!(status.code(), Some(fake_engine::PROBED), "{} is not the pretend engine: fake_engine::BEFORE_MAIN did not run", program.display());
+                break;
+            }
             Err(e) if e.raw_os_error() == Some(BUSY) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => panic!("{e}"),
         }

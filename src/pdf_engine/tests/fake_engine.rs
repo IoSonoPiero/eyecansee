@@ -1,13 +1,51 @@
-//! Tests only: a pretend PDF engine for the tests of `src/pdf_engine/tests.rs`, on Linux and
-//! Windows alike (audit 15/12 P.3; it was a shell script, so none of them ran on Windows). Built by
-//! `cargo test` with the tests; never in a package. Each test copies it into a folder of its own
-//! with a `fake.txt` beside it: the first line is what it says on starting (the engine's hello),
-//! the second what it does (a mode below). Every start adds a line to `starts` in that folder. It
-//! speaks the engine's protocol (`pdf-engine/src/protocol.rs`): a line `<request> <words> <length>`
-//! and then `<length>` bytes, the path (after the password or the query when there is one).
+//! Tests only: a pretend PDF engine for the tests of `tests.rs`, on Linux and Windows alike (audit
+//! 15/12 P.3; it was a shell script, so none of them ran on Windows).
+//!
+//! The trick, and why. The pretend engine is this test program itself. Each test makes a hard link
+//! to it (a copy if the link fails) in a folder of its own beside the test program (`super::fake`),
+//! with a `fake.txt` beside the link. `BEFORE_MAIN` runs before libtest's `main`, as the crate `ctor`
+//! does (`.init_array` on Linux, `.CRT$XCU` on Windows): a start with a `fake.txt` beside it is the
+//! engine and ends there; the test program itself has none and runs its tests. Neither a separate
+//! program nor the test program started on one test would do: `Engine::start` starts the engine with
+//! no arguments and nothing in its environment, so only its path can say which pretend engine it is;
+//! a program of `examples/` is not built by `cargo test <name>`; and libtest writes "running 1 test"
+//! on the standard output before any test runs, where the engine's hello must be the first line.
+//! If one day `Engine::start` takes arguments from the tests (`#[cfg(test)]`), the plain way is a
+//! test that is the engine when a variable says so, started with `--exact`, and that hands its
+//! answers on a pipe of its own rather than on the standard output. Never in EyeCanSee itself:
+//! all of this is `#[cfg(test)]`.
+//!
+//! `fake.txt`: the first line is what it says on starting (the engine's hello), the second what it
+//! does (a mode of `answer`). Every start adds a line to `starts` in that folder. It speaks the
+//! engine's protocol (`pdf-engine/src/protocol.rs`): a line `<request> <words> <length>` and then
+//! `<length>` bytes, the path (after the password or the query when there is one).
 
 use std::io::{BufRead, Read, Write};
 use std::time::Duration;
+
+/// Run by the system before `main`, in every start of the test program.
+#[used]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+static BEFORE_MAIN: extern "C" fn() = before_main;
+
+/// How the pretend engine ends when started with anything (`super::fake` starts it so, to see
+/// that it runs): a number of its own, so that a test program that did not turn into the engine
+/// (`BEFORE_MAIN` not run) is told apart, rather than running every test once more for each start.
+pub(super) const PROBED: i32 = 47;
+
+/// The pretend engine, if this program has a `fake.txt` beside it; otherwise nothing.
+extern "C" fn before_main() {
+    let Ok(me) = std::env::current_exe() else { return };
+    let Ok(plan) = std::fs::read_to_string(me.with_file_name("fake.txt")) else { return };
+    // Started with anything: only to see that it runs (a copy just written can be "busy").
+    if std::env::args_os().nth(1).is_some() {
+        std::process::exit(PROBED);
+    }
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(me.with_file_name("starts")).and_then(|mut f| f.write_all(b"x\n"));
+    engine(&plan);
+    std::process::exit(0)
+}
 
 /// A picture of two pixels, red and blue: the answer to `render`.
 const IMAGE: &[u8] = b"image 2 1 fake\n\xff\x00\x00\xff\x00\x00\xff\xff";
@@ -16,14 +54,8 @@ const SIZES: &str = "sizes 3\n595 842\n842 595\n0.5 0\n";
 /// The password of the PDF of `locked`, made up for the tests.
 const PASSWORD: &str = "pässwörd €";
 
-fn main() {
-    // Started with anything: only to see that it runs (a copy just written can be "busy").
-    if std::env::args_os().nth(1).is_some() {
-        return;
-    }
-    let me = std::env::current_exe().expect("its own path");
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(me.with_file_name("starts")).and_then(|mut f| f.write_all(b"x\n"));
-    let plan = std::fs::read_to_string(me.with_file_name("fake.txt")).expect("fake.txt beside it");
+/// Says `plan`'s hello and answers as its mode says, until its input ends.
+fn engine(plan: &str) {
     let (hello, mode) = plan.split_once('\n').expect("two lines");
     let mode = mode.trim_end_matches(['\r', '\n']);
     // Ends before its hello: with this number, or by this signal.
