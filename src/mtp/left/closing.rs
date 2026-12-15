@@ -41,12 +41,12 @@ fn paste(h: &mut Harness, src: &str, dir: &str, secs: u64) {
 /// as eframe closes it: `on_exit`, and the app dropped (its runtime ends the copy under way).
 fn close_eyecansee(mut h: Harness) {
     assert!(!h.close(), "the window closed with the phone at work, without asking");
-    assert!(h.app.quit_phone.asking.is_some(), "no question");
+    assert!(h.app.ending.quit_phone.asking.is_some(), "no question");
     h.frame(Vec::new());
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     h.frame(Vec::new());
-    assert!(super::super::leaving() && h.app.quit_after_transfer, "Close EyeCanSee not answered");
+    assert!(super::super::leaving() && h.app.ending.quit_after_transfer, "Close EyeCanSee not answered");
     assert!(h.close(), "the window did not close after Close EyeCanSee");
     eframe::App::on_exit(&mut h.app);
     drop(h);

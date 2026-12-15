@@ -64,7 +64,7 @@ impl App {
     /// share of the Network block it is on (its mount point, as its row: each share its own line
     /// under it, Piero 9/12), or the computer itself ("/").
     fn local_key(&self, dir: &str) -> String {
-        let share = || crate::network::mount_holding(&self.network, dir).map(String::from);
+        let share = || crate::network::mount_holding(&self.shares.network, dir).map(String::from);
         self.disk_of(dir).or_else(share).unwrap_or_else(|| "/".to_string())
     }
 
@@ -141,7 +141,7 @@ impl App {
                 self.network_folders.loud.clear();
                 self.network_folders.waiting = None;
                 self.error = None;
-                self.status_note = None;
+                self.status.status_note = None;
                 self.set_dir(s.dir);
                 self.start = s.start;
                 if s.home && let Some(loader) = &self.loader {
@@ -165,12 +165,12 @@ impl App {
     fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
-        self.delete_confirm = None;
-        self.restore_conflict = None;
-        self.restore_queue.clear();
+        self.delete_restore.delete_confirm = None;
+        self.delete_restore.restore_conflict = None;
+        self.delete_restore.restore_queue.clear();
         // Their ends, about the place left, are dropped (`Msg::At`, audit 27/11 F.9): nothing
         // else would end them here, and Delete and Restore would wait for them.
-        (self.deleting, self.restore_busy) = (Default::default(), false);
+        (self.deleting, self.delete_restore.restore_busy) = (Default::default(), false);
         self.paste_ask = None;
         (self.batch_turn, self.turn_look) = (None, None);
         self.rename = None;

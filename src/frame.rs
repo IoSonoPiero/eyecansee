@@ -20,7 +20,7 @@ impl App {
     pub(crate) fn before_frame(&mut self, ctx: &egui::Context) {
         let asked = ctx.input(|i| i.viewport().close_requested());
         if asked {
-            log!("close requested (the window's ✕ or the system), editor open {}, EyeCanSee closing itself {}", self.editor.is_some(), self.quitting.is_some());
+            log!("close requested (the window's ✕ or the system), editor open {}, EyeCanSee closing itself {}", self.editor.is_some(), self.ending.quitting.is_some());
         }
         self.quit_held_back(ctx, asked);
         // Closing during a copy asks first (`quit_phone`): cancelled, the window closes once the
@@ -35,7 +35,7 @@ impl App {
         // back to the grid, as Esc, when chosen in the Options (on at first), or EyeCanSee; a
         // turned image not saved is asked about first, as when leaving it.
         if self.transfer.is_none() && !self.undoing_files() && !converting && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
-            let close = self.on_close(self.turn_unsaved() && !self.quit_dropped_turn);
+            let close = self.on_close(self.turn_unsaved() && !self.ending.quit_dropped_turn);
             match close.step {
                 Step::Viewer => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

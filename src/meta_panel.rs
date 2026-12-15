@@ -7,6 +7,19 @@ use crate::meta::Group;
 use crate::{App, human, meta};
 use crate::source;
 
+/// The note of the status bar, when it goes away by itself and the video that said it: part of
+/// `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
+#[derive(Default)]
+pub(crate) struct Status {
+    /// In the status bar until the next source: the phone is open through the desktop's mount.
+    pub(crate) status_note: Option<String>,
+    /// When a passing `status_note` goes away by itself (`egui` time), such as a file removed.
+    pub(crate) note_until: Option<f64>,
+    /// The video that said `status_note` and what it said (subtitles chosen, frames kept): the
+    /// note goes once the viewer leaves that video (`video_subs::video_note_left`).
+    pub(crate) video_note: Option<(String, String)>,
+}
+
 impl App {
     pub(crate) fn meta_shown(&self, g: meta::Group) -> bool {
         !self.settings.meta_hidden.iter().any(|k| k == g.key())
@@ -231,7 +244,7 @@ impl App {
         let mut rows = file_hint(&self.i18n, f, meta);
         // What the grid read for the line under the thumbnail (#139): the size in pixels if the
         // metadata are not read yet, and the date inside the file beside the file's own date.
-        if let Some(info) = self.thumb_infos.get(&crate::thumb_details::version(f)) {
+        if let Some(info) = self.thumb_state.thumb_infos.get(&crate::thumb_details::version(f)) {
             let pixels = self.i18n.t("meta-pixels");
             if let Some([w, h]) = info.pixels.filter(|_| !rows.iter().any(|(l, _)| *l == pixels)) {
                 rows.push((pixels, format!("{w} × {h}")));
@@ -302,7 +315,7 @@ impl App {
         let (mut buttons, zoom) = crate::bar_rows::rows(ui, |ui| {
             self.phone_waiting(ui);
             // The same note as the grid's bar: a file gone from the device, say.
-            if let Some(note) = &self.status_note {
+            if let Some(note) = &self.status.status_note {
                 ui.label(crate::theme::alert(note.clone()));
                 ui.separator();
             }

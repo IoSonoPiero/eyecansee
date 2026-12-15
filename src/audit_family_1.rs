@@ -54,15 +54,15 @@ fn audit_1_6_enter_on_a_message_confirms_the_deletion_under_it() {
     h.key(enter());
     settle(&mut h);
     let deleted = !dir.join("a.jpg").exists();
-    eprintln!("after Enter: message open {}, deletion asked {}, a.jpg deleted {deleted}", h.app.notice.is_some(), h.app.delete_confirm.is_some());
+    eprintln!("after Enter: message open {}, deletion asked {}, a.jpg deleted {deleted}", h.app.notice.is_some(), h.app.delete_restore.delete_confirm.is_some());
     assert!(!deleted, "Enter on the message deleted a.jpg");
-    assert!(h.app.notice.is_none() && h.app.delete_confirm.is_some(), "Enter should close the message and leave the deletion asked");
+    assert!(h.app.notice.is_none() && h.app.delete_restore.delete_confirm.is_some(), "Enter should close the message and leave the deletion asked");
     // The deletion is on top now: the next keys are its own. Deleting for good opens on Cancel
     // (#311): Tab to Delete, then Enter.
     h.key(egui::Key::Tab);
     h.key(enter());
     settle(&mut h);
-    assert!(!dir.join("a.jpg").exists() && h.app.delete_confirm.is_none(), "Enter on the deletion, now on top, did not delete a.jpg");
+    assert!(!dir.join("a.jpg").exists() && h.app.delete_restore.delete_confirm.is_none(), "Enter on the deletion, now on top, did not delete a.jpg");
 }
 
 /// #196: Esc on the message closes the message only; the deletion under it stays asked, and Esc
@@ -76,10 +76,10 @@ fn esc_on_a_message_leaves_the_deletion_asked() {
     let (dir, mut h) = deletion_under_a_message("esc-message");
     h.key(egui::Key::Escape);
     settle(&mut h);
-    assert!(h.app.notice.is_none() && h.app.delete_confirm.is_some(), "Esc should close the message and leave the deletion asked");
+    assert!(h.app.notice.is_none() && h.app.delete_restore.delete_confirm.is_some(), "Esc should close the message and leave the deletion asked");
     h.key(egui::Key::Escape);
     settle(&mut h);
-    assert!(h.app.delete_confirm.is_none() && dir.join("a.jpg").exists(), "Esc on the deletion should cancel it");
+    assert!(h.app.delete_restore.delete_confirm.is_none() && dir.join("a.jpg").exists(), "Esc on the deletion should cancel it");
 }
 
 /// A deletion of a.jpg asked (as Del), then a message on top of it, as from the background.
@@ -317,8 +317,8 @@ fn audit_1_4_deletion_goes_to_the_source_opened_meanwhile() {
     h.frame(Vec::new());
     h.app.tx.send(crate::loader::Msg::Open(format!("{}/", local.display()))).unwrap();
     h.until(|app| app.base == "/", "the computer's folder opened");
-    eprintln!("deletion of {a:?} still asked on {:?}: {}", h.app.base, h.app.delete_confirm.is_some());
-    assert!(h.app.delete_confirm.is_none(), "the deletion asked on the server is still open over the computer's folder");
+    eprintln!("deletion of {a:?} still asked on {:?}: {}", h.app.base, h.app.delete_restore.delete_confirm.is_some());
+    assert!(h.app.delete_restore.delete_confirm.is_none(), "the deletion asked on the server is still open over the computer's folder");
     h.key(enter());
     for _ in 0..20 {
         h.frame(Vec::new());

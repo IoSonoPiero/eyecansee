@@ -483,7 +483,7 @@ mod tests {
         h.frame(Vec::new());
         let image = copy(&mut h);
         seen.push(("the drawing without results", image.clone(), (image.0.clone(), false)));
-        assert!(h.app.copy_image.own.is_some() || h.app.status_note.is_some(), "Ctrl+C without results did not copy the image");
+        assert!(h.app.copy_image.own.is_some() || h.app.status.status_note.is_some(), "Ctrl+C without results did not copy the image");
 
         open(&mut h, "a.obj");
         assert!(h.app.model.measure.on, "Measure went off from the drawing to the model");

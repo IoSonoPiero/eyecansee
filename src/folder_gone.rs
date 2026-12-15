@@ -83,8 +83,8 @@ impl App {
         self.remove_item(&dir[..first], false);
         self.gone_waiting.left = self.listing_pending.contains(dir).then(|| dir.to_string());
         if self.files_undo.reread.take_if(|undone| undone.as_str() == dir).is_none() {
-            self.status_note = Some(self.i18n.t_plain("status-folder-gone", &[("name", source::name(dir)), ("parent", &parent)]));
-            self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+            self.status.status_note = Some(self.i18n.t_plain("status-folder-gone", &[("name", source::name(dir)), ("parent", &parent)]));
+            self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         }
         true
     }
@@ -105,7 +105,7 @@ impl App {
     /// Whether the open folder stays as it is for now, though gone (`folder_gone`).
     fn folder_held(&self) -> bool {
         let moving = self.transfer.as_ref().is_some_and(|(_, cut, ..)| *cut);
-        !self.keys_free() || self.opening() || self.deleting.left > 0 || self.restore_busy || moving || self.undoing_files()
+        !self.keys_free() || self.opening() || self.deleting.left > 0 || self.delete_restore.restore_busy || moving || self.undoing_files()
     }
 }
 
@@ -155,8 +155,8 @@ mod tests {
         let up = dir_of(above);
         h.until(|a| a.dir == up && a.listing_pending.is_empty() && a.listings.contains_key(&up), "the folder above open");
         let parent = above.file_name().unwrap().to_string_lossy();
-        assert_eq!(h.app.status_note.as_deref(), Some(format!("The folder {name} no longer exists: {parent} is open now.").as_str()));
-        assert!(h.app.note_until.is_some() && h.app.error.is_none() && h.app.notice.is_none(), "said for a while, in the bar only");
+        assert_eq!(h.app.status.status_note.as_deref(), Some(format!("The folder {name} no longer exists: {parent} is open now.").as_str()));
+        assert!(h.app.status.note_until.is_some() && h.app.error.is_none() && h.app.notice.is_none(), "said for a while, in the bar only");
         assert!(!h.app.listings.keys().any(|k| k.starts_with(&format!("{up}{name}/"))), "its listing kept");
     }
 
@@ -272,8 +272,8 @@ mod tests {
         std::fs::remove_file(dir.join("a.png")).unwrap();
         crate::source::mark_gone(a);
         h.until(|app| app.notice.is_some() && app.files().len() == 1, "the window about the file");
-        assert!(h.app.dir == dir_of(&dir) && h.app.status_note.is_some());
-        (h.app.notice, h.app.status_note, h.app.note_until) = (None, None, None);
+        assert!(h.app.dir == dir_of(&dir) && h.app.status.status_note.is_some());
+        (h.app.notice, h.app.status.status_note, h.app.status.note_until) = (None, None, None);
         let b = h.app.files()[0].path.clone();
         std::fs::remove_dir_all(&dir).unwrap();
         crate::source::mark_gone(b);
@@ -299,7 +299,7 @@ mod tests {
         h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the folder found gone");
         frames(&mut h, 30);
         assert!(h.app.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor closed, its changes lost");
-        assert!(h.app.dir == here && h.app.status_note.is_none(), "the folder changed under the editor");
+        assert!(h.app.dir == here && h.app.status.status_note.is_none(), "the folder changed under the editor");
         h.app.editor = None;
         went_up(&mut h, "edited", dir.parent().unwrap());
     }
@@ -308,7 +308,7 @@ mod tests {
     fn not_told(h: &mut Harness, to: &str) {
         h.until(|a| a.dir == to && a.listing_pending.is_empty(), "the folder open after");
         frames(h, 40);
-        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (to, None));
+        assert_eq!((h.app.dir.as_str(), h.app.status.status_note.as_deref()), (to, None));
         assert!(h.app.error.is_none() && h.app.notice.is_none(), "{:?}", h.app.error);
     }
 
@@ -336,7 +336,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         h.app.tx.send(missing(&h.app)).unwrap();
         frames(&mut h, 40);
-        assert!(h.app.dir == here && h.app.status_note.is_none(), "told during our own deletion");
+        assert!(h.app.dir == here && h.app.status.status_note.is_none(), "told during our own deletion");
         h.app.tx.send(Msg::Deleted(here, Deletion::Permanent, Ok(()))).unwrap();
         not_told(&mut h, &up);
 
@@ -353,11 +353,11 @@ mod tests {
         h.app.transfer = Some((p, true, h.app.base.clone(), format!("{up}dest/")));
         std::fs::rename(&dir, dir.with_file_name("dest").join("moved")).unwrap();
         frames(&mut h, 40);
-        assert!(h.app.dir == here && h.app.status_note.is_none(), "told during our own move");
+        assert!(h.app.dir == here && h.app.status.status_note.is_none(), "told during our own move");
         h.app.tx.send(Msg::Pasted(vec![here], Ok(()))).unwrap();
         h.until(|a| a.dir == up, "the folder above");
         frames(&mut h, 40);
-        assert_eq!(h.app.status_note, None);
+        assert_eq!(h.app.status.status_note, None);
     }
 
     /// Ctrl+Z of a copy, in the folder copied: it goes to the trash, the folder above opens, and
@@ -380,12 +380,12 @@ mod tests {
         h.until(|a| a.listing_pending.is_empty() && a.files().len() == 1, "the copy open");
         let ctx = h.ctx.clone();
         h.app.undo_files(&ctx);
-        h.until(|a| !a.undoing_files() && a.status_note.is_some(), "the undo done");
-        let said = h.app.status_note.clone();
+        h.until(|a| !a.undoing_files() && a.status.status_note.is_some(), "the undo done");
+        let said = h.app.status.status_note.clone();
         let dest = format!("{up}dest/");
         h.until(|a| a.dir == dest && a.listing_pending.is_empty(), "the folder above open");
         frames(&mut h, 40);
-        assert_eq!((&h.app.dir, &h.app.status_note), (&dest, &said));
+        assert_eq!((&h.app.dir, &h.app.status.status_note), (&dest, &said));
     }
 
     /// A folder that cannot be read is there: as before, its error in the grid.
@@ -406,7 +406,7 @@ mod tests {
         frames(&mut h, 120);
         let failed = matches!(h.app.listings.get(&here), Some(Err(_)));
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(h.app.dir == here && h.app.status_note.is_none(), "a folder not readable taken for gone");
+        assert!(h.app.dir == here && h.app.status.status_note.is_none(), "a folder not readable taken for gone");
         assert!(failed || root, "no error said");
     }
 
@@ -425,11 +425,11 @@ mod tests {
         std::fs::remove_dir_all(&stick).unwrap();
         h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the folder found gone");
         frames(&mut h, 40);
-        assert!(h.app.dir == here && h.app.status_note.is_none(), "{:?} open, {:?}", h.app.dir, h.app.status_note);
+        assert!(h.app.dir == here && h.app.status.status_note.is_none(), "{:?} open, {:?}", h.app.dir, h.app.status.status_note);
         h.app.tx.send(Msg::Devices(without)).unwrap();
         h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
         assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "Made-up stick")])));
-        assert_eq!(h.app.status_note, None, "two messages");
+        assert_eq!(h.app.status.status_note, None, "two messages");
     }
 
     /// The folder of a share, gone or the share out of reach: the rule of the places
@@ -447,7 +447,7 @@ mod tests {
         h.app.refresh();
         h.until(|a| a.listing_pending.is_empty() && a.files().is_empty(), "read again");
         frames(&mut h, 20);
-        assert!(h.app.dir == here && h.app.status_note.is_none(), "{:?}", h.app.status_note);
+        assert!(h.app.dir == here && h.app.status.status_note.is_none(), "{:?}", h.app.status.status_note);
     }
 
     /// A trash deleted (or emptied) with the window on it is an empty trash: it stays open,
@@ -470,7 +470,7 @@ mod tests {
         assert!(!h.app.folder_gone(&ctx, &here, &Ok(gone)) && h.app.gone_waiting.file.is_none() && h.app.notice.is_none());
         h.app.refresh();
         frames(&mut h, 40);
-        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
+        assert_eq!((h.app.dir.as_str(), h.app.status.status_note.as_deref()), (here.as_str(), None));
         assert!(h.app.error.is_none() && matches!(h.app.listings.get(&here), Some(Ok(_))), "{:?}", h.app.error);
     }
 
@@ -524,7 +524,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the new folder read");
         frames(&mut h, 40);
-        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
+        assert_eq!((h.app.dir.as_str(), h.app.status.status_note.as_deref()), (here.as_str(), None));
         std::fs::write(dir.join("new.png"), png).unwrap();
         h.until(|a| a.files().len() == 1, "the file of the new folder seen by itself");
         assert_eq!(h.app.dir, here);
@@ -560,11 +560,11 @@ mod tests {
         h.app.open_source(&ctx, &nowhere);
         frames(&mut h, 20);
         assert_eq!(h.app.error, Some(h.app.i18n.error(crate::source::ADDRESS_MISSING, &nowhere)));
-        assert_eq!((h.app.dir.as_str(), h.app.status_note.as_deref()), (here.as_str(), None));
+        assert_eq!((h.app.dir.as_str(), h.app.status.status_note.as_deref()), (here.as_str(), None));
         let settings = crate::settings::Settings { check_updates: false, tips: false, remember_location: true, last_location: Some(nowhere), ..Default::default() };
         let app = App::new(&eframe::egui::Context::default(), settings, None);
         assert_eq!(app.dir, dir_of(&std::env::home_dir().unwrap()));
-        assert!(app.error.is_none() && app.status_note.is_none(), "{:?}", app.error);
+        assert!(app.error.is_none() && app.status.status_note.is_none(), "{:?}", app.error);
     }
 
     /// An internal disk or a disk image unmounted with one of its folders open, or the disk itself:
@@ -591,7 +591,7 @@ mod tests {
             h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), &format!("the home folder ({inside:?}, mount point kept: {kept})"));
             frames(&mut h, 40);
             assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")])));
-            assert_eq!(h.app.status_note, None, "two messages");
+            assert_eq!(h.app.status.status_note, None, "two messages");
         }
         // A folder deleted on a disk mounted in /media itself (fstab): the disk opens.
         run("mount", &["-t", "tmpfs", "made-up", "/media"]);
@@ -616,7 +616,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
         assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")])));
-        assert_eq!(h.app.status_note, None, "two messages");
+        assert_eq!(h.app.status.status_note, None, "two messages");
     }
 
     /// A disk gone with its mount point: never the system's folder that held it.

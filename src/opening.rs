@@ -159,7 +159,7 @@ impl App {
             None => {
                 log!("opening {trimmed:?}: no answer yet, the window goes on");
                 self.address = trimmed.to_string();
-                let chosen = self.network_chosen.take();
+                let chosen = self.shares.network_chosen.take();
                 let (network, since) = (crate::share_wait::network_address(trimmed), Instant::now());
                 self.opening = Some(Pending { job, address: address.to_string(), back, note: None, quiet: false, chosen, network, since });
             }
@@ -173,7 +173,7 @@ impl App {
         let Some(opened) = p.job.ready() else { return self.opening_waited(ctx) };
         let Some(mut p) = self.opening.take() else { return };
         log!("opening {:?}: done", p.address);
-        self.network_chosen = p.chosen.take();
+        self.shares.network_chosen = p.chosen.take();
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(p.address.clone())) {
             return;
         }
@@ -185,7 +185,7 @@ impl App {
         let ok = opened.is_ok();
         self.opened(ctx, &p.address, p.back, opened);
         if ok && let Some(note) = p.note {
-            self.status_note = note;
+            self.status.status_note = note;
         }
     }
 
@@ -200,7 +200,7 @@ impl App {
         }
         let Some(mut p) = self.opening.take() else { return };
         log!("opening {:?}: no answer in {:?}, given up", p.address, crate::share_wait::GIVE_UP);
-        self.network_chosen = p.chosen.take();
+        self.shares.network_chosen = p.chosen.take();
         if p.quiet {
             self.address = self.display(&self.dir);
             return;
@@ -219,7 +219,7 @@ impl App {
     pub(crate) fn note_after_open(&mut self, note: Option<String>) {
         match &mut self.opening {
             Some(p) => p.note = Some(note),
-            None => self.status_note = note,
+            None => self.status.status_note = note,
         }
     }
 
@@ -410,7 +410,7 @@ mod tests {
         for key in [eframe::egui::Key::Delete, eframe::egui::Key::F2] {
             h.key(key);
             h.frame(Vec::new());
-            assert!(h.app.delete_confirm.is_none() && h.app.rename.is_none(), "{key:?} acted on an item not shown");
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.rename.is_none(), "{key:?} acted on an item not shown");
         }
         drop(held);
         h.until(|app| !app.opening(), "the share opened");

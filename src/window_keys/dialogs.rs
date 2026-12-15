@@ -254,11 +254,11 @@ fn tab_goes_through_the_rows_of_buttons() {
     }
     let mut h = on_grid("keys-delete");
     h.key(Key::Delete);
-    assert!(h.app.delete_confirm.is_some(), "Del did not ask");
-    tab_goes_through(&mut h, modal("delete"), |a| a.delete_confirm.is_some(), 2, true);
+    assert!(h.app.delete_restore.delete_confirm.is_some(), "Del did not ask");
+    tab_goes_through(&mut h, modal("delete"), |a| a.delete_restore.delete_confirm.is_some(), 2, true);
     h.key(Key::Tab);
     h.key(Key::Escape);
-    assert!(h.app.delete_confirm.is_none(), "Esc did not cancel the deletion");
+    assert!(h.app.delete_restore.delete_confirm.is_none(), "Esc did not cancel the deletion");
 
     let mut h = on_grid("keys-batch-turn");
     h.key_with(Key::R, Modifiers::COMMAND);

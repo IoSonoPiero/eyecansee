@@ -98,10 +98,10 @@ fn questions_during_convert_keep_their_keys() {
     h.key(Key::Escape);
     assert!(!h.app.about, "Esc did not close About");
     h.key(Key::Delete);
-    assert!(h.app.delete_confirm.is_some(), "Del did not ask");
+    assert!(h.app.delete_restore.delete_confirm.is_some(), "Del did not ask");
     h.key(Key::Tab);
     h.key(Key::Escape);
-    assert!(h.app.delete_confirm.is_none(), "Esc with a button focused did not cancel the deletion");
+    assert!(h.app.delete_restore.delete_confirm.is_none(), "Esc with a button focused did not cancel the deletion");
 }
 
 /// A few frames, until `n` boxes under way have their Cancel ready (a window new on screen

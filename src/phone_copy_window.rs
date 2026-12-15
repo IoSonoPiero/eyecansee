@@ -333,7 +333,7 @@ mod tests {
 
     /// What is under the window, as words.
     fn under(a: &App) -> String {
-        format!("{:?}", (a.cursor, a.selected, a.focus, a.viewing, &a.dir, a.clip.is_some(), a.delete_confirm.is_some(), a.rename.is_some(), a.editor.is_some()))
+        format!("{:?}", (a.cursor, a.selected, a.focus, a.viewing, &a.dir, a.clip.is_some(), a.delete_restore.delete_confirm.is_some(), a.rename.is_some(), a.editor.is_some()))
     }
 
     /// With nothing highlighted no key cancels the copy, closes the window or reaches what is

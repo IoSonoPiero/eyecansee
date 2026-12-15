@@ -317,8 +317,8 @@ impl App {
                     self.export_said.beyond(from, to);
                 }
                 self.export_said.lost(from, notes);
-                self.status_note = Some(self.i18n.t_args("status-exported", &[("name", crate::source::name(to))]));
-                self.note_until = Some(ctx.input(|i| i.time) + 6.0);
+                self.status.status_note = Some(self.i18n.t_args("status-exported", &[("name", crate::source::name(to))]));
+                self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
                 self.export_said.exported += 1;
             }
             Err((from, e)) => {

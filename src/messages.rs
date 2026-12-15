@@ -280,8 +280,8 @@ impl App {
         }
         if r.is_ok() && crate::mtp::taken_from_gvfs() {
             // Something to know once, not a state: it goes after a while (Piero, 21/11/2026).
-            self.status_note = Some(self.i18n.t("status-taken-from-gvfs"));
-            self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+            self.status.status_note = Some(self.i18n.t("status-taken-from-gvfs"));
+            self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         }
         if dir == self.dir {
             let no_storage = match &r {
@@ -420,27 +420,27 @@ impl App {
         // A RAW photo's sidecars go back with it (`sidecar_follow::restore`).
         let paths = crate::sidecar_follow::without_sidecars(paths);
         log!("restore all: {} items", paths.len());
-        self.restore_queue.extend(paths);
+        self.delete_restore.restore_queue.extend(paths);
     }
 
     fn on_restored(&mut self, path: String, r: Result<String, source::Error>) {
         match (path, r) {
             (path, Ok(to)) => {
                 log!("restored {path:?} -> {to:?}");
-                self.restore_busy = false;
+                self.delete_restore.restore_busy = false;
                 self.listings.retain(|k, _| !(to.ends_with('/') && k.starts_with(&to)));
                 self.remove_item(&path, false);
                 self.relist(source::parent(&to));
             }
             (path, Err(("error-exists", there))) => {
                 log!("restore {path:?}: name taken by {there:?}");
-                self.restore_busy = false;
-                self.restore_conflict = Some((path, there));
+                self.delete_restore.restore_busy = false;
+                self.delete_restore.restore_conflict = Some((path, there));
             }
             (path, Err((id, detail))) => {
                 log!("restore {path:?}: ERROR {id} {detail}");
-                self.restore_busy = false;
-                self.restore_queue.clear();
+                self.delete_restore.restore_busy = false;
+                self.delete_restore.restore_queue.clear();
                 self.error = Some(self.i18n.error(id, &detail));
             }
         }
@@ -481,7 +481,7 @@ impl App {
     }
 
     fn on_pasted(&mut self, ctx: &egui::Context, gone: Vec<String>, r: Result<(), source::Error>) {
-        if self.quit_after_transfer {
+        if self.ending.quit_after_transfer {
             self.quit(ctx);
         }
         let Some((p, cut, base, dir)) = self.transfer.take() else { return };
@@ -634,7 +634,7 @@ impl App {
             Ok(()) if elsewhere => log!("saved {path:?}, in the editor's place"),
             Ok(()) => {
                 log!("saved {path:?}");
-                if let Some((_, n, videos)) = &mut self.batch_saved {
+                if let Some((_, n, videos)) = &mut self.grid_save.batch_saved {
                     *n += 1;
                     *videos += crate::decode::is_video(&path) as usize;
                 }
@@ -655,25 +655,25 @@ impl App {
                 self.relist(source::parent(&path));
                 self.redo_thumbs(ctx, vec![path]);
             }
-            Err((loader::SKIPPED, detail)) => self.skipped.push(detail),
-            Err((crate::replace::TOO_LARGE, _)) => self.skipped_large.push(source::name(&path).to_string()),
+            Err((loader::SKIPPED, detail)) => self.grid_save.skipped.push(detail),
+            Err((crate::replace::TOO_LARGE, _)) => self.grid_save.skipped_large.push(source::name(&path).to_string()),
             Err((id, detail)) => {
                 log!("save: ERROR {id} {detail}");
                 // A PSD saved over itself without the additional formats: the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 // With the image kept, its own window says what happened.
                 if self.kept.iter().any(|k| k.path == path) {
-                } else if self.batch_saved.is_some() {
-                    self.not_turned.push((source::name(&path).to_string(), (id, detail)));
+                } else if self.grid_save.batch_saved.is_some() {
+                    self.grid_save.not_turned.push((source::name(&path).to_string(), (id, detail)));
                 } else {
                     self.error = Some(self.i18n.save_failed(&(id, detail)));
                 }
             }
         }
         if self.saving.is_empty()
-            && let Some((op, n, videos)) = self.batch_saved.take()
+            && let Some((op, n, videos)) = self.grid_save.batch_saved.take()
             // Nothing saved and every failure in its own window (`kept.rs`): "saved: 0" said nothing more.
-            && !(n == 0 && self.skipped.is_empty() && self.skipped_large.is_empty() && self.not_turned.is_empty() && !self.kept.is_empty())
+            && !(n == 0 && self.grid_save.skipped.is_empty() && self.grid_save.skipped_large.is_empty() && self.grid_save.not_turned.is_empty() && !self.kept.is_empty())
         {
             // What was done, in the title and in the text ("Images saved: 2." alone
             // did not say what had happened).
@@ -682,7 +682,7 @@ impl App {
             let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
             let title = self.i18n.t_args("batch-done-title", &args);
             let text = self.i18n.t_args("batch-done", &args);
-            let (skipped, large, failed) = (std::mem::take(&mut self.skipped), std::mem::take(&mut self.skipped_large), std::mem::take(&mut self.not_turned));
+            let (skipped, large, failed) = (std::mem::take(&mut self.grid_save.skipped), std::mem::take(&mut self.grid_save.skipped_large), std::mem::take(&mut self.grid_save.not_turned));
             self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large, &failed));
         }
     }
@@ -693,18 +693,18 @@ impl App {
         let gone: Vec<usize> = l.files.iter().enumerate().filter(|(_, f)| paths.contains(&f.path)).map(|(i, _)| i).collect();
         for i in gone {
             self.thumbs.remove(&i);
-            self.generated.remove(&i);
+            self.thumb_state.generated.remove(&i);
         }
-        self.thumb_queue_key = None;
+        self.thumb_state.thumb_queue_key = None;
     }
 
     /// The answer of the check before deleting folders, if it is still the one waited for.
     fn on_unseen(&mut self, p: &Arc<std::sync::atomic::AtomicBool>, r: Result<Option<(String, String)>, source::Error>) {
         log!("unseen: {r:?}");
-        if let Some(crate::file_dialogs::DeleteCheck::Checking(now)) = &self.delete_check
+        if let Some(crate::file_dialogs::DeleteCheck::Checking(now)) = &self.delete_restore.delete_check
             && Arc::ptr_eq(now, p)
         {
-            self.delete_check = Some(crate::file_dialogs::DeleteCheck::Done(r));
+            self.delete_restore.delete_check = Some(crate::file_dialogs::DeleteCheck::Done(r));
         }
     }
 
@@ -753,7 +753,7 @@ impl App {
         // The last folder of a disk unplugged goes with it: the panel no longer shows it under a
         // disk plugged at the same place (another stick of the same label, audit 27/11 F.12). Not
         // that of a share of the Network block, which is no device.
-        let share = |k: &String| self.network.iter().any(|s| s.path == *k);
+        let share = |k: &String| self.shares.network.iter().any(|s| s.path == *k);
         self.last_dirs.retain(|k, _| !k.starts_with('/') || k == "/" || d.iter().any(|e| e.path == *k) || share(k));
         // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy,
         // the viewer) keeps it, the next opening gets a new one (audit 27/11 T.3, #40).
@@ -873,7 +873,7 @@ mod tests {
             h.app.tx.send(msg).unwrap();
         }
         h.app.receive(&h.ctx.clone());
-        assert!(!h.app.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");
+        assert!(!h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");
         assert!(!h.app.model.meshes.contains_key(&path), "model of another generation kept");
         assert!(!h.app.model.cad.drawings.contains_key(&path), "drawing of another generation kept");
         for msg in [
@@ -889,8 +889,8 @@ mod tests {
             h.app.tx.send(msg).unwrap();
         }
         h.app.receive(&h.ctx.clone());
-        assert!(h.app.thumb_infos.contains_key(&crate::thumb_details::version(&fresh)), "details not kept");
-        assert!(!h.app.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "no details kept as some");
+        assert!(h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&fresh)), "details not kept");
+        assert!(!h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "no details kept as some");
         assert!(h.app.model.meshes.contains_key(&path), "model not kept");
         assert!(h.app.model.cad.drawings.contains_key(&path), "drawing not kept");
         assert!(h.app.animated.contains(&path), "animation not kept");

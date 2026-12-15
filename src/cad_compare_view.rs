@@ -41,8 +41,8 @@ impl App {
         let name = |p: &String| crate::source::name(p).to_string();
         let names = [self.i18n.t("compare-both"), self.i18n.t_args("compare-only", &[("name", &name(&files[0]))]), self.i18n.t_args("compare-only", &[("name", &name(&files[1]))])];
         loader.compare_drawings([files[0].clone(), files[1].clone()], names);
-        self.status_note = Some(self.i18n.t("compare-reading"));
-        self.note_until = Some(ctx.input(|i| i.time) + 30.0);
+        self.status.status_note = Some(self.i18n.t("compare-reading"));
+        self.status.note_until = Some(ctx.input(|i| i.time) + 30.0);
     }
 
     /// The comparison read: shown in the viewer in place of the first drawing, with the layers
@@ -56,12 +56,12 @@ impl App {
             // only in the log (`I18n::compare_failed`, Piero 7/12).
             Err(e) => {
                 log!("compare: ERROR {}", e.replace('\u{1}', ": "));
-                (self.status_note, self.note_until) = (None, None);
+                (self.status.status_note, self.status.note_until) = (None, None);
                 self.error = Some(self.i18n.compare_failed(&e));
                 return;
             }
         };
-        self.status_note = None;
+        self.status.status_note = None;
         self.end_compare();
         let Some(index) = self.files().iter().position(|f| f.path == c.paths[0]) else { return };
         let path = c.paths[0].clone();

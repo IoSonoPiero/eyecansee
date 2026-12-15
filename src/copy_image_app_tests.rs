@@ -34,7 +34,7 @@ fn view(h: &mut Harness, name: &str) {
 fn copy_image(h: &mut Harness) {
     h.frame(vec![Event::Copy]);
     let copied = h.app.i18n.t("status-image-copied");
-    h.until(|a| a.status_note.as_deref() == Some(copied.as_str()), "the image copied");
+    h.until(|a| a.status.status_note.as_deref() == Some(copied.as_str()), "the image copied");
 }
 
 fn back_to_grid(h: &mut Harness) {

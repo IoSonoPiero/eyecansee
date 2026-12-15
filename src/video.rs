@@ -189,11 +189,11 @@ impl App {
         };
         if let Some(path) = busy {
             // Gone with the viewer too, if left meanwhile (`video_note_left`).
-            self.video_note = Some((path, note.clone()));
-            self.status_note = Some(note);
+            self.status.video_note = Some((path, note.clone()));
+            self.status.status_note = Some(note);
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
-        } else if self.status_note.as_ref() == Some(&note) {
-            self.status_note = None;
+        } else if self.status.status_note.as_ref() == Some(&note) {
+            self.status.status_note = None;
         }
     }
 

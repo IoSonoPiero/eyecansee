@@ -367,7 +367,7 @@ impl App {
     /// dropped on it were moved away from this one (#429). On Windows the bases differ already.
     fn same_device(&self, base: &str, paths: &[String], to: &transfer::Dest) -> bool {
         let from = paths.first().map(|p| source::parent(p)).unwrap_or_default();
-        let share = |dir: &str| crate::network::mount_holding(&self.network, &real_dir(dir));
+        let share = |dir: &str| crate::network::mount_holding(&self.shares.network, &real_dir(dir));
         base == to.base && (base != "/" || (self.disk_of(&from) == self.disk_of(&to.dir) && share(&from) == share(&to.dir)))
     }
 
@@ -522,7 +522,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(&dir);
         h.until(|a| a.loader.is_some() && a.files().len() == 1, "the folder listed");
         let share = |path: &str| crate::network::Share { name: "foto (nas-prova)".into(), path: path.into(), unc: None };
-        h.app.network = vec![share("/mnt/nas-prova/"), share("/run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")];
+        h.app.shares.network = vec![share("/mnt/nas-prova/"), share("/run/user/1000/gvfs/smb-share:server=nas-prova,share=foto/")];
         let op = h.app.loader.as_ref().unwrap().store();
         let to = |dir: &str| transfer::Dest { op: op.clone(), base: "/".into(), dir: dir.into(), home: false };
         let photo = |dir: &str| vec![format!("{dir}a.png")];
@@ -559,7 +559,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(&dir);
         h.until(|a| a.loader.is_some() && a.files().len() == 1, "the folder listed");
         let rel = |p: &std::path::Path| format!("{}/", p.display().to_string().trim_matches('/'));
-        h.app.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path: format!("/{}", rel(&mount)), unc: None }];
+        h.app.shares.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path: format!("/{}", rel(&mount)), unc: None }];
         let op = h.app.loader.as_ref().unwrap().store();
         let to = |dir: &str| transfer::Dest { op: op.clone(), base: "/".into(), dir: dir.into(), home: false };
         let photo = |dir: &str| vec![format!("{dir}a.png")];

@@ -484,7 +484,7 @@ mod tests {
         }
         let (mut a, openings) = switched_off("again-row", false);
         let path = url::Url::from_directory_path(format!("/{}", a.share)).unwrap().to_string();
-        a.h.app.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path, unc: None }];
+        a.h.app.shares.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path, unc: None }];
         a.h.app.focus = crate::Focus::Network(0);
         a.h.key(Key::Enter);
         a.h.app.focus = crate::Focus::Grid;

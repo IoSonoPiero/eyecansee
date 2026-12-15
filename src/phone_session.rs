@@ -214,7 +214,7 @@ mod tests {
         h.until(|a| matches!(a.loader.as_ref().map(|l| l.store()), Some(Store::Mtp(p)) if std::sync::Arc::ptr_eq(&p, &new)) || a.base != base, "a new session, or the place left");
         assert_eq!(h.app.base, base, "left for the home folder before trying a new session");
         h.until(at_home, "back home");
-        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
         // The new session failed too: forgotten, the phone from the left panel opens it anew.
         assert!(!std::sync::Arc::ptr_eq(&crate::mtp::Phone::shared("TESTPHONE0042"), &new), "the session that failed handed out again");
     }
@@ -288,7 +288,7 @@ mod tests {
         let (_old, _next) = (hold(std::path::Path::new(&old), Held::Disconnected), hold(std::path::Path::new(&next), Held::Disconnected));
         (h.app.viewing, h.app.selected) = (Some(1), 1);
         h.until(at_home, "back home");
-        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
         assert_eq!(h.app.viewing, None, "the viewer still open");
         assert!(!h.app.listings.contains_key(&dir) && !h.app.files().iter().any(|f| f.path.starts_with(&dir)), "the phone's folder still held");
     }
@@ -310,7 +310,7 @@ mod tests {
         let _old = hold(std::path::Path::new(&old), Held::Disconnected);
         (h.app.viewing, h.app.selected) = (Some(1), 1);
         h.until_within(GIVE_UP.as_secs() + 5, at_home, "back home");
-        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
         assert_eq!(h.app.viewing, None, "the viewer still open");
         assert!(!h.app.listings.contains_key(&dir), "the phone's folder still held");
     }

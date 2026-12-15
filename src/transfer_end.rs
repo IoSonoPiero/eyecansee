@@ -12,7 +12,7 @@ impl App {
     /// has something to say (`transfer_notice`), in place of the copy box; none when the program
     /// closes after the copy.
     pub(crate) fn tell_transfer(&mut self, p: &transfer::Progress, cut: bool, to: &str, r: &Result<(), source::Error>) {
-        if self.quit_after_transfer {
+        if self.ending.quit_after_transfer {
             return;
         }
         // Open the folder, when it is not the one open, where the last item pasted is selected

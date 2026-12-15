@@ -125,8 +125,8 @@ impl App {
         if matches!(plan, Plan::Frame | Plan::Asked) {
             state.asked = Some(asked);
         }
-        self.status_note = Some(self.i18n.t("status-image-copying"));
-        self.note_until = None;
+        self.status.status_note = Some(self.i18n.t("status-image-copying"));
+        self.status.note_until = None;
     }
 
     /// Any other file read again from its source and decoded whole, as Save as… reads it.
@@ -186,7 +186,7 @@ impl App {
             Copied::Offered(print) => self.copy_image.offered = Some(print),
             Copied::Not(failure) => {
                 self.copy_image.busy = false;
-                self.status_note = None;
+                self.status.status_note = None;
                 self.error = Some(failure.text(&self.i18n, crate::thumb_memory::ram()));
             }
         }
@@ -221,8 +221,8 @@ impl App {
         // Ctrl+V in the editor pastes the last thing copied: not the object kept there (`edit::dup`).
         self.edit_held = None;
         let id = if state.frame { "status-frame-copied" } else { "status-image-copied" };
-        self.status_note = Some(self.i18n.t(id));
-        self.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
+        self.status.status_note = Some(self.i18n.t(id));
+        self.status.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
     }
 }
 

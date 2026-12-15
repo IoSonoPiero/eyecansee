@@ -324,7 +324,7 @@ impl App {
         self.drop_zone(ui, r.rect, To::Address(home.clone()), &home);
         let mut go = r.clicked().then_some(home.clone());
         // The folders of this computer last open, to go back there.
-        for d in computer_folders(&self.last_dirs, &self.devices, &self.network, &home) {
+        for d in computer_folders(&self.last_dirs, &self.devices, &self.shares.network, &home) {
             if self.drop_leaf(ui, Icon::Folder, &shown(&d), &d) {
                 go = Some(d);
             }
@@ -389,7 +389,7 @@ impl App {
         // Network block, whose row shows it open (ALBT).
         let in_device = local
             && (self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')))
-                || crate::network::mount_holding(&self.network, &self.dir).is_some());
+                || crate::network::mount_holding(&self.shares.network, &self.dir).is_some());
         let base = self.base.clone();
         if !base.contains("://") {
             block_title(ui, &self.i18n.t("this-computer"));
@@ -921,10 +921,10 @@ mod tests {
         // The shares of this computer, sent once at the start by `network::watch`, taken in first.
         h.frame(Vec::new());
         h.frame(Vec::new());
-        h.app.network = vec![Share { name: "media (nas)".into(), path: format!("/{gvfs}media/"), unc: None }];
+        h.app.shares.network = vec![Share { name: "media (nas)".into(), path: format!("/{gvfs}media/"), unc: None }];
         h.app.set_dir(format!("{gvfs}media/2024/"));
         settle(&mut h);
-        assert_eq!(h.app.network.len(), 1, "the shares of this computer in place of the test one");
+        assert_eq!(h.app.shares.network.len(), 1, "the shares of this computer in place of the test one");
         let opened: Vec<String> = h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&gvfs)).collect();
         assert_eq!(opened, [gvfs], "the tree opened by itself into the share");
     }

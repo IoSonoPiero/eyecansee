@@ -654,7 +654,7 @@ impl App {
             use crate::window_close::{Page, Step, on_close};
             let close = on_close(self.step_back(), Page::Editor, w.changed());
             if close.step == Step::Quit {
-                self.quit_after_editor = Some(close.ask);
+                self.ending.quit_after_editor = Some(close.ask);
             }
         }
         // With a question open (save, leave, Resize) Esc is its Cancel, not the page's.

@@ -30,7 +30,7 @@ fn said(h: &mut Harness, job: &Job, unreadable: usize) -> Option<String> {
     h.app.keep_left_out(job);
     let ctx = h.ctx.clone();
     h.app.on_printed(&ctx, Outcome::Printed { pages: job.parts.len() - unreadable, unreadable });
-    h.app.status_note = None;
+    h.app.status.status_note = None;
     h.app.error.take()
 }
 
@@ -81,11 +81,11 @@ fn print_leaves_out_the_pdfs_that_ask_a_password_and_says_why() {
         let ctx = h.ctx.clone();
         h.app.print_counted(&ctx, job);
         check("all: no print window", !h.app.print.running && h.app.print.asking.is_none());
-        check("all: said", h.app.error.take() == Some(two.clone()) && h.app.status_note.is_none());
+        check("all: said", h.app.error.take() == Some(two.clone()) && h.app.status.status_note.is_none());
         // With one whose owner forbids printing: each said in its place.
         let job = counted(&mut h, &["b.pdf", "e.pdf"]);
         h.app.print_counted(&ctx, job);
-        check("with a forbidden one: said", h.app.error.take() == Some(one) && h.app.status_note == Some(text(&h, super::text::SKIPPED_DENIED, "1")));
+        check("with a forbidden one: said", h.app.error.take() == Some(one) && h.app.status.status_note == Some(text(&h, super::text::SKIPPED_DENIED, "1")));
     }
 
     // Opened with its password in the viewer: on this computer it prints, as before.
@@ -117,12 +117,12 @@ fn print_of_a_locked_pdf_in_the_viewer_says_why() {
     assert!(job.parts.is_empty(), "a sheet for a PDF that asks its password: {:?}", job.parts);
     let ctx = h.ctx.clone();
     h.app.print_counted(&ctx, job);
-    assert_eq!((h.app.status_note.take(), h.app.error.take()), (Some(why.clone()), None));
+    assert_eq!((h.app.status.status_note.take(), h.app.error.take()), (Some(why.clone()), None));
     h.until(|a| a.pdf_password_asking(), "the password asked");
     h.key(egui::Key::Escape);
     h.until(|a| !a.pdf_password_asking(), "the question closed");
     assert_eq!(h.app.print_off(), Some(why.clone()), "Print… in the menu");
     h.app.ask_print(&ctx);
-    assert_eq!(h.app.status_note, Some(why), "Ctrl + P");
+    assert_eq!(h.app.status.status_note, Some(why), "Ctrl + P");
     assert!(!h.app.print.running && h.app.print.asking.is_none());
 }

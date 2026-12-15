@@ -15,6 +15,20 @@ use crate::network::{self, Share};
 use crate::tree::{Focus, block_title, leaf_row};
 use crate::App;
 
+/// The Network block of the left panel: part of `App` (moved out of `main.rs` on 2026-12-15,
+/// audit A.3).
+#[derive(Default)]
+pub(crate) struct Shares {
+    /// The shares of the network this computer reaches now (`network`, #429).
+    pub(crate) network: Vec<network::Share>,
+    /// The row of the Network block with the keyboard was changed from the keyboard: scrolled into
+    /// view, as `scroll_to_device`.
+    pub(crate) scroll_to_share: bool,
+    /// The share of the address the user opened last by its own address (`choose_share`): a
+    /// share removed from the Network block comes back only that way (R4 of 9/12).
+    pub(crate) network_chosen: Option<String>,
+}
+
 /// One row of the block.
 pub(crate) struct Row {
     name: String,
@@ -68,13 +82,13 @@ fn same_row(before: &[Row], after: &[Row], i: usize) -> Option<usize> {
 impl App {
     /// The rows of the Network block, in its order.
     pub(crate) fn network_rows(&self) -> Vec<Row> {
-        rows(&self.network, &self.settings.network_recent, &self.here(), &self.last_dirs)
+        rows(&self.shares.network, &self.settings.network_recent, &self.here(), &self.last_dirs)
     }
 
     /// The keyboard on the row `i` of the Network block, scrolled to.
     pub(crate) fn focus_network(&mut self, i: usize) {
         self.focus = Focus::Network(i);
-        self.scroll_to_share = true;
+        self.shares.scroll_to_share = true;
     }
 
     /// In the Network block (#429), as in the Bookmarks block: down and up change the highlighted
@@ -105,7 +119,7 @@ impl App {
         log!("network: {:?}", shares.iter().map(|s| &s.path).collect::<Vec<_>>());
         #[cfg(feature = "shots")]
         crate::shots::network_last(&shares, &mut self.last_dirs);
-        self.network = shares;
+        self.shares.network = shares;
     }
 
     /// An address opened (`source` its source): if it is on a share of the network by its address
@@ -121,7 +135,7 @@ impl App {
     /// removed from the list stays out, unless opened now from its own address (`choose_share`,
     /// R4 of 9/12).
     pub(crate) fn remember_opened(&mut self, address: &str, base: &str, root: &str) {
-        let chosen = self.network_chosen.take();
+        let chosen = self.shares.network_chosen.take();
         let Some(share) = network::to_remember(address.trim(), base, root) else { return };
         let removed = self.settings.network_removed.len();
         if !network::may_remember(&mut self.settings.network_removed, &share, chosen.as_deref()) {
@@ -138,7 +152,7 @@ impl App {
     /// The user opens `address` by its own address (address bar, Open location, a bookmark, a row
     /// of the panel): its share, if removed from the list, comes back (`remember_opened`).
     pub(crate) fn choose_share(&mut self, address: &str) {
-        self.network_chosen = network::chosen_share(address);
+        self.shares.network_chosen = network::chosen_share(address);
     }
 
     /// The recent shares changed by `change` (whether it changed them), the keyboard staying on
@@ -209,7 +223,7 @@ impl App {
             let stroke = ui.visuals().selection.stroke;
             ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
             // Only when arriving from the keyboard, as for the devices.
-            if std::mem::take(&mut self.scroll_to_share) {
+            if std::mem::take(&mut self.shares.scroll_to_share) {
                 ui.scroll_to_rect(r.rect, None);
             }
         }
@@ -261,7 +275,7 @@ mod tests {
         h.frame(Vec::new());
         let here = format!("{}/", dir.display());
         let share = |n: &str| Share { name: format!("{n} (nas)"), path: format!("{here}{n}/"), unc: None };
-        h.app.network = vec![share("media"), share("photos")];
+        h.app.shares.network = vec![share("media"), share("photos")];
         h.app.settings.network_recent.clear();
         h.frame(Vec::new());
         (h, format!("{here}photos/"))
@@ -311,10 +325,10 @@ mod tests {
         }
         let (mut h, _) = with_shares("net-panel-gone");
         h.app.focus = Focus::Network(1);
-        h.app.network.pop();
+        h.app.shares.network.pop();
         h.frame(Vec::new());
         assert_eq!(h.app.focus, Focus::Network(0), "the keyboard on a row gone");
-        h.app.network.clear();
+        h.app.shares.network.clear();
         h.frame(Vec::new());
         assert_eq!(h.app.focus, Focus::Grid, "the keyboard in a block gone");
     }

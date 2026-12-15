@@ -112,10 +112,10 @@ impl App {
             self.generation = loader.next_generation();
         }
         self.thumbs.clear();
-        self.generated.clear();
-        self.thumb_infos.clear();
-        self.info_asked.clear();
-        self.thumb_queue_key = None;
+        self.thumb_state.generated.clear();
+        self.thumb_state.thumb_infos.clear();
+        self.thumb_state.info_asked.clear();
+        self.thumb_state.thumb_queue_key = None;
         self.full.clear();
         self.pending.clear();
     }
@@ -158,7 +158,7 @@ impl App {
             if let Some(loader) = &self.loader {
                 loader.forget_thumb_files();
             }
-            self.thumb_queue_key = None;
+            self.thumb_state.thumb_queue_key = None;
         }
         self.turn_steps.renamed(old, new);
         if old.ends_with('/') {
@@ -209,7 +209,7 @@ impl App {
             cursor: self.cursor,
             viewing: self.viewing,
             zoom_of: self.zoom_of,
-            generated: std::mem::take(&mut self.generated),
+            generated: std::mem::take(&mut self.thumb_state.generated),
         };
         let f = follow(&old, new, state, select);
         fn remap<T>(map: &mut HashMap<usize, T>, moved: &HashMap<usize, usize>) {
@@ -231,13 +231,13 @@ impl App {
             self.turn = Default::default();
         }
         let s = f.state;
-        (self.selected, self.anchor, self.cursor, self.viewing, self.zoom_of, self.generated) =
+        (self.selected, self.anchor, self.cursor, self.viewing, self.zoom_of, self.thumb_state.generated) =
             (s.selected, s.anchor, s.cursor, s.viewing, s.zoom_of, s.generated);
         self.meta = self.meta.take().and_then(|(i, m)| Some((*f.moved.get(&i)?, m)));
         if let Some(loader) = &self.loader {
             self.generation = loader.next_generation();
         }
-        self.thumb_queue_key = None;
+        self.thumb_state.thumb_queue_key = None;
         self.pending.clear();
         self.meta_asked = None;
     }

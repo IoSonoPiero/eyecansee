@@ -20,15 +20,15 @@ impl App {
             Ok(_) => {}
         }
         if thumb {
-            self.generated.insert(index);
+            self.thumb_state.generated.insert(index);
             // Its details are saved with it: asked again if they were not there before.
             if let Some(v) = self.files().get(index).map(crate::thumb_details::version)
-                && !self.thumb_infos.contains_key(&v)
+                && !self.thumb_state.thumb_infos.contains_key(&v)
             {
-                self.info_asked.remove(&v);
+                self.thumb_state.info_asked.remove(&v);
             }
             // Generated in the background far from the screen: it stays on disk only.
-            if self.thumb_keep.contains(&index) {
+            if self.thumb_state.thumb_keep.contains(&index) {
                 // Its halves here: small, and drawn down to 64 points (`mipmap`).
                 let tex = image.map(|img| Picture::now(ctx, &name, img, mipmap::SMALLEST_THUMB));
                 self.thumbs.insert(index, tex);
@@ -102,7 +102,7 @@ impl App {
     /// The details of `file` for the line under its thumbnail, when it has some.
     pub(super) fn on_info(&mut self, file: File, info: Option<crate::thumb_details::Info>) {
         if let Some(info) = info {
-            self.thumb_infos.insert(crate::thumb_details::version(&file), info);
+            self.thumb_state.thumb_infos.insert(crate::thumb_details::version(&file), info);
         }
     }
 

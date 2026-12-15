@@ -624,7 +624,7 @@ mod tests {
         let mut h = Harness::new(&folder("tip-keys/inner", &["a.png", "b.png", "c.png"]));
         h.app.tip_show(0);
         h.frame(Vec::new());
-        let grid = |a: &crate::App| (a.selected, a.cursor, a.up_selected, a.marked.len(), a.dir.clone(), a.viewing, a.delete_confirm.is_some(), a.rename.is_some());
+        let grid = |a: &crate::App| (a.selected, a.cursor, a.up_selected, a.marked.len(), a.dir.clone(), a.viewing, a.delete_restore.delete_confirm.is_some(), a.rename.is_some());
         let before = grid(&h.app);
         let tip = |h: &Harness| h.app.tip.as_ref().map(|t| t.i);
         h.key(egui::Key::ArrowRight);
