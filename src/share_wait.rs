@@ -210,14 +210,20 @@ impl App {
     /// A listing `r` of `dir` came, an error, for the folder moved to waited for (P89 step 4,
     /// 10/12: gvfs answered EIO within 10 s, and the old grid stayed as if reached): given up as
     /// with no answer within `GIVE_UP`; `true`, the listing dropped. Access denied is said as the
-    /// reading says it, not as the share out of reach (Piero, 10/12). F5 and an opening show it
+    /// reading says it, not as the share out of reach (Piero, 10/12); a server's or a phone's
+    /// (`refused`) with the folder's name (Piero, 15/12, audit T.2). F5 and an opening show it
     /// as it came.
     pub(crate) fn moved_to_failed(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, source::Error>) -> bool {
         let Err((id, detail)) = r else { return false };
         let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.place.is_some())) else { return false };
         log!("network folder {dir:?}: {id} {detail:?} while waited for, given up");
-        let denied = matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
-        let said = if denied { self.i18n.error(id, detail) } else { self.unreached() };
+        let refused = refused(id, detail);
+        let denied = refused || matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
+        let said = match (refused, denied) {
+            (true, _) => self.i18n.fault(crate::fault::Kind::Denied, Some(source::name(dir))),
+            (false, true) => self.i18n.error(id, detail),
+            (false, false) => self.unreached(),
+        };
         self.give_up(ctx, w, said, denied);
         true
     }
@@ -286,6 +292,14 @@ impl App {
             }
         }
     }
+}
+
+/// Whether a server or a phone answered that the folder may not be read: a server's own id
+/// (`sftp::error`, `ftp::error`), or mtp-rs's `AccessDenied` (`mtp::error`). Neither carries the
+/// system's code `fault::recognise` reads, and both were taken for the place out of reach (audit
+/// 15/12 T.2). A phone that does not answer is not this: the home folder, as before.
+fn refused(id: &str, detail: &str) -> bool {
+    id == "error-permission" || (id == "error-detail" && detail == mtp_rs::Error::AccessDenied.to_string())
 }
 
 #[cfg(test)]
@@ -437,6 +451,48 @@ mod tests {
             assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "{detail}: not given up as said");
             assert!(drawn(&h, "b.png") && !h.app.waiting(), "{detail}: the folder before not shown again");
         }
+    }
+
+    /// Audit 15/12 T.2: what a server (SFTP, FTP, FTPS) or a phone says of a folder the user may
+    /// not read is told from the other errors: a folder gone, an error of the network, a phone
+    /// that does not answer stay as before.
+    #[test]
+    fn a_folder_refused_told_from_other_errors() {
+        assert!(super::refused("error-permission", "album/locked/"));
+        assert!(super::refused("error-detail", &mtp_rs::Error::AccessDenied.to_string()));
+        for (id, detail) in [
+            (crate::source::NOT_FOUND, "album/gone/"),
+            ("error-detail", "album/: Connection reset by peer (os error 104)"),
+            ("error-phone-timeout", "access denied"),
+            ("error-detail", &mtp_rs::Error::Timeout.to_string()),
+            ("error-login", "album/"),
+        ] {
+            assert!(!super::refused(id, detail), "{id} {detail:?} taken for access denied");
+        }
+    }
+
+    /// Audit 15/12 T.2: a folder a phone refuses (mtp-rs's `AccessDenied`, as `mtp::error` gives
+    /// it), entered from another of its folders, went back to the home folder saying the phone
+    /// out of reach. Piero, 15/12: «una cartella vietata si tratta come sui server»: access denied
+    /// said with the folder's name, back to the folder entered from. A share stands in for the
+    /// phone: the same wait, the phone's answer given by hand.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_a_phone_refuses_is_said_where_it_was() {
+        if own_folder("share_wait::tests::a_folder_a_phone_refuses_is_said_where_it_was") {
+            return;
+        }
+        let (mut h, top) = in_sub("phone-denied", true);
+        let sub = h.app.dir.clone();
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.go_up();
+        h.frame(Vec::new());
+        tx.send(crate::loader::Msg::Listed(h.app.base.clone(), top.clone(), Err(("error-detail", mtp_rs::Error::AccessDenied.to_string())))).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let said = h.app.i18n.fault(crate::fault::Kind::Denied, Some(crate::source::name(&top)));
+        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "not left on the folder entered from with access denied said");
+        assert!(drawn(&h, "b.png") && !h.app.waiting(), "the folder entered from not shown again");
     }
 
     /// F5 on a folder of a share that does not answer: the grid turns, never over the listing

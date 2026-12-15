@@ -125,3 +125,31 @@ fn back_on_a_device_reopens_its_last_folder() {
     h.app.open_device(&ctx, &device);
     h.until(|a| listed_on(a, "ftp://") && a.dir.is_empty(), "the server's first folder, album/2024/ being gone");
 }
+
+/// Audit 15/12 T.2: on a server, a folder the user may not read, entered from another folder of
+/// the server. It went back to the home folder, saying the server could not be reached, while the
+/// server had answered. Piero, 15/12: «una cartella senza permesso dice "permesso negato" e si
+/// resta dove si era»: the folder entered from, its grid, access denied said in the bar.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_server_folder_not_allowed_stays_where_it_was() {
+    if own_folder("audit_servers::a_server_folder_not_allowed_stays_where_it_was") {
+        return;
+    }
+    use crate::audit_family_1::{fake_ftp, folder};
+    let local = folder("t2-local", &["a.png"]);
+    let png = std::fs::read(local.join("a.png")).unwrap();
+    let mut tree = fake_ftp::Tree::default();
+    tree.folder("/album", &[("a.png", &png)]);
+    tree.folder("/album/locked", &[("b.png", &png)]);
+    tree.denied.insert("/album/locked".into());
+    let (target, _tree) = fake_ftp::start(tree);
+    let mut h = Harness::start(&format!("ftp://tester:x@127.0.0.1:{}/album/", target.port));
+    h.until(|a| listed_on(a, "ftp://") && a.files().len() == 1, "album/ listed");
+    let from = h.app.dir.clone();
+    h.app.set_dir(format!("{from}locked/"));
+    h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the answer about locked/");
+    let said = h.app.i18n.fault(crate::fault::Kind::Denied, Some("locked"));
+    assert_eq!((h.app.base.starts_with("ftp://"), h.app.dir.clone(), h.app.error.clone()), (true, from, Some(said)), "not left on album/ with access denied said");
+    assert!(h.app.shown_listing().is_some_and(|l| l.files.len() == 1), "album/'s grid not shown again");
+}
