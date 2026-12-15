@@ -89,7 +89,7 @@ pub(crate) fn result_failed(i18n: &crate::i18n::I18n, detail: &str) -> String {
 }
 
 /// What a panic said, for the error bar.
-fn fault_text(payload: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn fault_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default()
 }
 
