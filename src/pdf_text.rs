@@ -9,7 +9,6 @@
 //! origin at its top left corner, y downwards (`PageText::size` is the page's size so). On the
 //! screen a page drawn in the rectangle `[left, top, right, bottom]` is that size scaled
 //! (`to_screen`, `to_page`).
-#![allow(dead_code, reason = "used by selecting and finding in the viewer, still to come (#425)")]
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;

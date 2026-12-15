@@ -66,7 +66,6 @@ pub(crate) struct Open {
     /// The text of the pages and the requests about it (#425).
     pub(crate) text: crate::pdf_text::Texts,
     /// The text selected (`pdf_select`, #425).
-    #[allow(dead_code, reason = "selecting the text of a PDF, still to come (#425)")]
     pub(crate) select: crate::pdf_select::Selection,
     /// The strip of page thumbnails at the left (`pdf_strip_view`, PDF36).
     pub(crate) strip: crate::pdf_strip_view::Strip,

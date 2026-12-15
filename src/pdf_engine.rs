@@ -11,7 +11,6 @@
 //! The functions block: they are called from the loader's threads, with the path of a local file
 //! (one from a phone or a server goes to a temporary copy first, as for the CAD engine). Errors
 //! are `(Fluent id, detail)`.
-#![allow(dead_code, reason = "called by the grid and the viewer, still to come (#396)")]
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
