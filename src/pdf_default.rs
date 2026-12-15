@@ -410,9 +410,7 @@ pub(crate) fn here() -> Option<Here> {
         return Some(Here { id: format!("{}.desktop", id.to_string_lossy()), places: Places::of(var, true).filter(|_| allowed)? });
     }
     let places = Places::of(var, false)?;
-    let exe = std::env::current_exe().ok()?;
-    // Updated under the program that runs (dnf), Linux says so after its name.
-    let exe = exe.to_str().and_then(|e| e.strip_suffix(" (deleted)")).map_or(exe.clone(), PathBuf::from);
+    let exe = crate::new_window::this_program().ok()?;
     let appimage = crate::update::appimage().and_then(|p| p.canonicalize().ok());
     let id = places.starts(&Running { exe, appimage })?;
     Some(Here { id, places })
