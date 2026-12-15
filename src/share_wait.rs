@@ -220,7 +220,7 @@ impl App {
         let refused = refused(id, detail);
         let denied = refused || matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
         let said = match (refused, denied) {
-            (true, _) => self.i18n.fault(crate::fault::Kind::Denied, Some(source::name(dir))),
+            (true, _) => self.i18n.fault(crate::fault::Kind::Denied, shown_name(dir)),
             (false, true) => self.i18n.error(id, detail),
             (false, false) => self.unreached(),
         };
@@ -300,6 +300,12 @@ impl App {
 /// 15/12 T.2). A phone that does not answer is not this: the home folder, as before.
 fn refused(id: &str, detail: &str) -> bool {
     id == "error-permission" || (id == "error-detail" && detail == mtp_rs::Error::AccessDenied.to_string())
+}
+
+/// The name a folder refused is said with: none for the top of the place (a server's starting
+/// folder, `""`), which has no name of its own; the sentence then names nothing.
+fn shown_name(dir: &str) -> Option<&str> {
+    Some(source::name(dir)).filter(|n| !n.is_empty())
 }
 
 #[cfg(test)]
@@ -469,6 +475,8 @@ mod tests {
         ] {
             assert!(!super::refused(id, detail), "{id} {detail:?} taken for access denied");
         }
+        // Said with the folder's name; the top of a server, without a name, with none.
+        assert_eq!((super::shown_name("album/locked/"), super::shown_name("")), (Some("locked"), None));
     }
 
     /// Audit 15/12 T.2: a folder a phone refuses (mtp-rs's `AccessDenied`, as `mtp::error` gives
