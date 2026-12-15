@@ -123,11 +123,17 @@ impl App {
                 if other || row.is_some() {
                     self.place_key = row;
                 }
+                // Another folder of the same server (typed in the bar): the one shown is kept, gone
+                // back to if the server refuses the new one or does not find it (audit 15/12 T.2).
+                let kept = (!other && crate::vault_page::remote(&s.base) && s.dir != self.dir).then(|| self.listings.remove(&self.dir).filter(Result::is_ok)).flatten();
                 self.keep_seen();
                 let handle = self.rt.handle().clone();
                 self.loader = Some(Loader::new(handle, s.op, s.base.clone(), self.tx.clone(), ctx.clone()));
                 self.base = s.base;
                 self.listings.clear();
+                if let Some(l) = kept {
+                    self.listings.insert(self.dir.clone(), l);
+                }
                 // A file to select belongs to the place before.
                 self.select_after = None;
                 self.listing_pending.clear();

@@ -211,14 +211,17 @@ impl App {
     /// 10/12: gvfs answered EIO within 10 s, and the old grid stayed as if reached): given up as
     /// with no answer within `GIVE_UP`; `true`, the listing dropped. Access denied is said as the
     /// reading says it, not as the share out of reach (Piero, 10/12); a server's or a phone's
-    /// (`refused`) with the folder's name (Piero, 15/12, audit T.2). F5 and an opening show it
-    /// as it came.
+    /// (`refused`) with the folder's name (Piero, 15/12, audit T.2), and a server's folder not
+    /// found as such: back to the folder before, read again (`set_dir`), so that a folder gone
+    /// leaves its grid. F5 and an opening show it as it came.
     pub(crate) fn moved_to_failed(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, source::Error>) -> bool {
         let Err((id, detail)) = r else { return false };
         let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.place.is_some())) else { return false };
         log!("network folder {dir:?}: {id} {detail:?} while waited for, given up");
         let refused = refused(id, detail);
-        let denied = refused || matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
+        // A server's folder gone meanwhile: the server answered (Piero, 15/12, audit T.2 point 3).
+        let gone = *id == source::NOT_FOUND && crate::vault_page::remote(&self.base);
+        let denied = refused || gone || matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
         let said = match (refused, denied) {
             (true, _) => self.i18n.fault(crate::fault::Kind::Denied, shown_name(dir)),
             (false, true) => self.i18n.error(id, detail),

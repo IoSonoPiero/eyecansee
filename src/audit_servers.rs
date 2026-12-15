@@ -153,3 +153,50 @@ fn a_server_folder_not_allowed_stays_where_it_was() {
     assert_eq!((h.app.base.starts_with("ftp://"), h.app.dir.clone(), h.app.error.clone()), (true, from, Some(said)), "not left on album/ with access denied said");
     assert!(h.app.shown_listing().is_some_and(|l| l.files.len() == 1), "album/'s grid not shown again");
 }
+
+/// Audit 15/12 T.2, point 3: a folder of a server gone meanwhile (deleted by another program
+/// while the grid still showed it), entered from another folder of the server, or typed in the
+/// bar. It went back to the home folder, saying the server could not be reached, while the server
+/// had answered. Piero, 15/12: «resto nella cartella dove ero, con "Non trovato: …". La griglia si
+/// rilegge, così la cartella che non c'è più sparisce.»
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_server_folder_gone_stays_where_it_was() {
+    if own_folder("audit_servers::a_server_folder_gone_stays_where_it_was") {
+        return;
+    }
+    use crate::audit_family_1::{fake_ftp, folder};
+    let local = folder("t2-gone-local", &["a.png"]);
+    let png = std::fs::read(local.join("a.png")).unwrap();
+    let mut tree = fake_ftp::Tree::default();
+    tree.folder("/album", &[("a.png", &png)]);
+    tree.folder("/album/gone", &[("b.png", &png)]);
+    let (target, tree) = fake_ftp::start(tree);
+    let mut h = Harness::start(&format!("ftp://tester:x@127.0.0.1:{}/album/", target.port));
+    h.until(|a| listed_on(a, "ftp://") && a.files().len() == 1, "album/ listed");
+    let from = h.app.dir.clone();
+    let shows_gone = |a: &App| a.shown_listing().is_some_and(|l| l.dirs.iter().any(|d| d.contains("gone")));
+    assert!(shows_gone(&h.app), "album/gone/ not in the grid");
+    // Deleted by another program: out of the server and out of its folder's listing.
+    {
+        let mut t = tree.lock().unwrap();
+        t.folders.remove("/album/gone");
+        t.folders.get_mut("/album").unwrap().retain(|(n, _)| n != "gone");
+    }
+    let not_found = h.app.i18n.error(crate::source::NOT_FOUND, "\u{1}");
+    let not_found = not_found.split('\u{1}').next().unwrap_or_default().to_string();
+    h.app.set_dir(format!("{from}gone/"));
+    h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the answer about gone/, and album/ read again");
+    assert_eq!((h.app.base.starts_with("ftp://"), h.app.dir.clone()), (true, from.clone()), "not left on album/: {:?}", h.app.error);
+    assert!(h.app.error.as_deref().is_some_and(|e| e.starts_with(&not_found) && e.contains("gone")), "not said as not found: {:?}", h.app.error);
+    assert!(h.app.shown_listing().is_some_and(|l| l.files.len() == 1) && !shows_gone(&h.app), "album/ not read again, gone/ still in its grid");
+    // Typed in the bar: the same.
+    h.app.error = None;
+    let ctx = h.ctx.clone();
+    h.app.open_source(&ctx, &format!("ftp://tester@127.0.0.1:{}/album/never/", target.port));
+    h.frame(Vec::new());
+    h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the answer about never/");
+    assert_eq!((h.app.base.starts_with("ftp://"), h.app.dir.clone()), (true, from), "typed: not left on album/: {:?}", h.app.error);
+    assert!(h.app.error.as_deref().is_some_and(|e| e.starts_with(&not_found) && e.contains("never")), "typed: not said as not found: {:?}", h.app.error);
+    assert!(h.app.shown_listing().is_some_and(|l| l.files.len() == 1), "typed: album/'s grid not shown again");
+}
